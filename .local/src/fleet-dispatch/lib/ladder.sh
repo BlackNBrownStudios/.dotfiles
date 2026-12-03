@@ -208,10 +208,19 @@ cmd_record_end() {
 # refusal, a limit, a cut, a timeout) is queued again with that end, filed unrated, so a later run scores the task.
 # Once: an item already queued again (first_started) closes ok on a second such end, whose score row reads not run, so
 # a task that always times out holds no slot for ever. A run with no score row stays open.
+# --no-start <output>: `fleet-bench canary start` failed (a dirty tree, no base commit), so no run began; the
+# item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
+# canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok
+  local slug=${1:-} it end first cause='' verdict st=ok why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
+  if [ "${2:-}" = --no-start ]; then
+    why=$(tr -s '\n' ' ' <<<"${3:-}" | sed 's/^ *//; s/ *$//' | cut -c1-200)
+    agent-queue move "$slug" done --status cancelled --why "canary start failed: ${why:-it printed nothing}" >/dev/null || return
+    say "canary-close: $slug's canary start failed, so it closes cancelled: ${why:-it printed nothing}"
+    return 0
+  fi
   IFS=$'\t' read -r end first < <(jq -r '[.end_reason // "-", .first_started // "-"] | @tsv' <<<"$it")
   run_types_ok || return 1
   if run_type_item_outside_end "$it" "$end" && [ "$first" = - ]; then
@@ -354,7 +363,7 @@ rollup_events() {
 # a second pair joins the row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv
 # (cause TAB UTC time; a stamp older than the window is dropped), so the next night counts only newer events.
 # fleet-dispatch is a runner, so the row waits in the outbox (exit 4, said as filed) until inbox-triage files
-# it; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
+# it, or notes files it at once while inbox-triage is off; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
 # outcome (rollup_done): WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.

@@ -28,6 +28,8 @@ and `tests/unit/panel_lib.bats` enforce it, so a panel that skips the convention
 
 `keys` (`Prefix+K`, or `Super+A k` then `a`/`h`/`t`/`n` for one layer) is every live key with what it is for, full screen, a tab per layer (all, Hyprland, tmux, nvim): tab / shift-tab switch, type to filter, ctrl-/ shows the command. `keys tmux` opens one tab. Each row is the bind's own `-N` note, so a new bind in `.tmux.conf` gets one (`tests/unit/tmux_keys_doc.bats` fails without it). muxpoon's `Prefix+a` / `Prefix+C-a` / `Prefix+e` / `M-1`..`M-4` come from its plugin. The prefix is `C-b`. Why a key is the key it is lives in the comment above its bind in `.tmux.conf`.
 
+Key usage: `.tmux.conf` ends with `keys wrap-tmux`, which makes every bind (copy mode and the mouse aside) log its presses to `~/.local/state/keys/usage.tsv`, note and command kept. `keys --usage [days]` lists every key with its presses and last use, least used first, so a key never pressed shows as 0.
+
 ## Window Tags
 
 `tags.sh` (on PATH as `tmux-tags`) marks windows so you, your scripts, and your
@@ -95,7 +97,8 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 | `Prefix+w` | **the sessions of the current world** - choose-tree, unchanged |
 | `Prefix+P` | **every world as a tree**: opens collapsed to the worlds; Enter goes to a world, session or window, Tab folds or unfolds a world (also bare `tmx`) |
 | `Prefix+C-h` | **the other world**: hub goes to lab, anywhere else goes to hub, back on the window you left (`tmx toggle`) |
-| `Prefix+N` | **today's daily** on hub (`tmx root hub`) |
+| `Prefix+N` | **the hub notes as you left them**, on whatever note was open (`tmx page hub`) |
+| `Prefix+C-n` | **today's daily** on hub, put back if you wandered off it (`tmx root hub`) |
 | `Prefix+H` | **the lab notes**: the projects index (`lab/projects/index.md`) in the hub editor (`tmx open hub`) |
 | `tmx ls` | every server + session counts |
 | `tmx recent [--list \| <session>]` | **reopen a session closed in the last 7 days**: pick from the list (or give a name, or `--list` to print it, newest first, with its age); it comes back under the same name on the same server, in the directory it started in. A new shell: what ran in its windows is not restored. Every arrival (`tmx mark`) refreshes one record per session in `~/.local/state/tmx/sessions/`, so it lists sessions you have been in, and its age is the last visit. A session running now, one whose directory is gone, one on a hidden world and one older than 7 days are not listed, and a closed session's record past 7 days is deleted on the next run. A session the world manifest declares comes back as the manifest builds it. A name on two servers takes the newest; `<server>/<session>` picks one |
@@ -107,9 +110,9 @@ Each world owns a socket, so one `tmux kill-server` takes out exactly one world.
 
 **From the desktop, a hop drives your terminal.** `goto`, `hop` and `open` run with no `$TMUX` and no tty (a Hyprland key, a waybar click, `agent-panel` from the pin) move the terminal you typed in last (`tmx client`) to the target and focus its window on Hyprland, instead of attaching inside a new window. With a tty they attach right where they stand, and with no terminal attached anywhere they open one kitty on the target.
 
-**Keys in a hopped worker session run at home.** After `tmx goto <host>@<server>/<session>` the attached tmux is the worker's, so its world keys (`N`, `P`, `L`, `C-h`, `H`, `i`, `f`) are handed to this machine: the worker records the verb under a token `land` put in the client's environment (`TMX_HOP_TOKEN`) and detaches the client with rc 75, `land` reads it back with `tmx hop-take`, attaches to the place the hop left and runs the verb in that client. `goto` is not handed over (it is muxpoon's, and its sessions are the worker's), `Prefix+d` still returns, and a worker without `/proc` acts on its own worlds as before. A request is run only if it is one of the key verbs.
+**Keys in a hopped worker session run at home.** After `tmx goto <host>@<server>/<session>` the attached tmux is the worker's, so its world keys (`N`, `C-n`, `P`, `L`, `C-h`, `H`, `i`, `f`) are handed to this machine: the worker records the verb under a token `land` put in the client's environment (`TMX_HOP_TOKEN`) and detaches the client with rc 75, `land` reads it back with `tmx hop-take`, attaches to the place the hop left and runs the verb in that client. `goto` is not handed over (it is muxpoon's, and its sessions are the worker's), `Prefix+d` still returns, and a worker without `/proc` acts on its own worlds as before. A request is run only if it is one of the key verbs.
 
-**Resume vs root.** `C-h` resumes: it attaches to the most recently used session of the other world that is *not* its landing page, and a session restores its own active window, so flipping between two pieces of work is one key. `N` roots: it puts hub's landing page, today's note, back on screen. `tmx root <world>` is the world's first booted entry; `tmx root <world> <session>` is that session's page.
+**Resume vs root.** `C-h` resumes: it attaches to the most recently used session of the other world that is *not* its landing page, and a session restores its own active window, so flipping between two pieces of work is one key. `C-n` roots: it puts hub's landing page, today's note, back on screen. `N` only goes there: the notes editor keeps whatever note was open, and comes back if it had exited. `tmx root <world>` is the world's first booted entry; `tmx root <world> <session>` is that session's page.
 
 **`Prefix+P` is the only view that crosses the server boundary.** `Prefix+w` is server-scoped by construction. Seeing hub and lab *together* has to be assembled from outside both, which is what `tmx pick` does. It opens collapsed, one row per world and one row for the stranded sessions after them:
 
@@ -448,6 +451,7 @@ The git and git-lfs behaviour these steps are built around, none of it obvious:
 | `Pseudo-terminal will not be allocated because stdin is not a terminal.` | `RequestTTY yes` under `Host *` in `~/.ssh/config`; printed once per git-over-ssh connection | harmless and adds no time; still open |
 | A wt LFS test passes locally but fails in CI | GitHub runners ship `/etc/gitconfig` with `filter.lfs.process`, which outranks a test's stubbed `filter.lfs.smudge` | the test sandbox sets `GIT_CONFIG_NOSYSTEM=1` (`tests/helpers/sandbox.bash`) |
 | `wt new` fails: `'<path>' is a missing but already registered worktree` | a reap killed inside `git worktree remove` (after its unlock) left the registration with no directory; orphan-gc did it by counting a live tmux server's `run-shell` jobs as a closed pane's leftovers | fixed in ar-5133: orphans spares a server's jobs, and `wt_next_slot` drops an unlocked entry too; by hand, `git -C <main checkout> worktree prune` |
+| `wt new` on a worker or the workstation: `Permission denied (publickey)`, `fetch failed; cutting off the local trunk` or `could not fetch <sha> from promisor remote` | wt ran over ssh with no agent holding the GitHub key; a fetch, a submodule clone, or a checkout in a blob:none partial clone (which fetches the blobs it lacks) went to `git@github.com` | every network git call and every checkout in wt's lib (`worktree-*.sh`) runs under `wt_host_creds` (gh's token over HTTPS, the bot token for Forgejo); a new call that can reach a remote goes through it too (ar-3218: #4522, and the checkout fix) |
 
 #### Measuring it again
 

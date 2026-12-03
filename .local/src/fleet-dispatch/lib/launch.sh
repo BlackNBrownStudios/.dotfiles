@@ -5,8 +5,8 @@
 # The env prefix that starts claude on the account claude-acct names: the one `room` picks (the best
 # with room, under its weekly pace), else `pick`, since a hand start is never refused. A run pass has
 # already chosen from `claude-acct room --json` (acct_room) and passes that account in RUN_ACCOUNT.
-# Empty for the main account or when claude-acct is missing. Accounts share ~/.claude/projects, so
-# a resumed session works from either one.
+# Empty for the main account or when claude-acct is missing. A resumed session works from any
+# account; its transcript is found on any of them (claude-transcript.sh).
 account_dir() {
   if [ "${RUN_ACCOUNT+set}" = set ]; then printf '%s' "$RUN_ACCOUNT"; return; fi
   local rows
@@ -167,11 +167,11 @@ lane_sandbox() {
 # sbx_flags, one line each.
 cmd_lane_sandbox() { local sbx_env sbx_flags; lane_sandbox "$1" || return 1; printf '%s\n%s\n' "$sbx_env" "$sbx_flags"; }
 
-# last_mode <id> -> the permission mode it last ran in, from the transcript, which outlives its
-# server: a permission-mode line, or the mode on a user turn, whichever is last.
+# last_mode <id> -> the permission mode it last ran in, from the transcript on any account, which
+# outlives its server: a permission-mode line, or the mode on a user turn, whichever is last.
 last_mode() {
   local t
-  t=$(compgen -G "$HOME/.claude/projects/*/$1.jsonl" | awk 'NR==1')
+  t=$(session_transcript "$1")
   [ -n "$t" ] || return 0
   tac "$t" | grep -m1 -o '"permissionMode":"[A-Za-z]*"' | cut -d'"' -f4
 }
@@ -251,7 +251,9 @@ replay_record() {
 # sandbox, before and after it; the run can neither reach its oracle nor write its score. The oracle
 # runs the code the model wrote, so the score runs that command back inside the jail. A start that
 # fails skips the run and the score: the tree was never put at base, so a score there would grade the
-# merged code. A trainee's run is followed by its review hand-off (cmd_trainee_review), which reads the
+# merged code. It closes the item cancelled with what the start printed (canary-close --no-start), so the
+# run is filed unrated with its reason; before, the pane closed, reap read "session gone, no PR", and 40
+# runs of 2026-11-30 left no reason at all (ar-7427). A trainee's run is followed by its review hand-off (cmd_trainee_review), which reads the
 # diff the run left whatever way the run ended; a direct run's by its landing (cmd_direct_land), given
 # the run's exit status, so a run that did not end clean lands nothing. The score is given why the
 # session ended: the tail writes it to the item (cmd_record_end, read here where the run ran), which the score
@@ -262,7 +264,7 @@ sandbox_wrap() {
   slug=$(jq -r .slug <<<"$2")
   tmo="timeout $(jq -r --arg h "$1" '.harnesses[$h].timeout_min' "$HARNESSES")m"
   if is_canary "$2"; then
-    cmd="fleet-bench canary start $(printf '%q' "$(jq -r .canary <<<"$2")") && { $tmo $cmd"
+    cmd="{ canary_err=\$(fleet-bench canary start $(printf '%q' "$(jq -r .canary <<<"$2")") 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close $(printf '%q' "$slug") --no-start \"\$canary_err\"; false; }; } && { $tmo $cmd"
     tail="fleet-dispatch record-end $(printf '%q' "$slug") $(printf '%q' "$1") $3; BENCH_CANARY_WRAP=$(printf '%q' "$4") BENCH_CANARY_HARNESS=$(printf '%q' "$1") BENCH_CANARY_MODEL=$(printf '%q' "$6") AGENT_QUEUE_ITEM=$(printf '%q' "$slug") BENCH_CANARY_RUN_LOG=$(printf '%q' "fleet-dispatch run-log $(printf '%q' "$1") $3") fleet-bench canary score $(printf '%q' "$(jq -r .canary <<<"$2")") && fleet-dispatch canary-close $(printf '%q' "$slug")"
   else
     cmd="{ $tmo $cmd"

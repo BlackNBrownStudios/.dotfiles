@@ -130,13 +130,10 @@ row_brief() {
 # on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
 # daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
 # any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
-# way notes files it only from the human, a hand session or an ingest runner (its unit): a queue item's
-# or any other runner's row goes to the outbox (exit 4) and the item is queued with no row.
-# A kept row from a queue item or runner is its follow-up: notes sends
-# it to the outbox (exit 4), and this prints `inbox` instead of a row; from a session the human opened,
-# notes checks it first and a shortlist of similar rows (exit 5) is reported on stderr, with no row, and an
-# item's own row (<keep> empty) prints `similar`, which cmd_add refuses; cmd_add's --checked ids
-# (AQ_ADD_CHECKED) go to notes as the ones the session read. `--origin agent-queue` is notes-cli's
+# way notes files it at once only from the human or an ingest runner (its unit): every other writer, a
+# session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
+# (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped
+# while triage is off. A kept row that goes to the outbox prints `inbox` instead of a row. `--origin agent-queue` is notes-cli's
 # ORIGIN_STORY (ingest.rs): the ingest record marks the row a story, which `notes log --steps` leaves
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
@@ -149,12 +146,20 @@ story_owed() {
   echo 1
 }
 
+# story_overlap <notes add output> -> `overlaps<TAB><slug>` for the live item notes reported the row is like
+# (`overlaps <slug> (...)`, ar-7421), when the add asked for it (AQ_OVERLAP_OUT: add_story reads the line).
+story_overlap() {
+  local ov
+  [ -n "${AQ_OVERLAP_OUT:-}" ] || return 0
+  ov="$(sed -n '/^overlaps [^ ]* /{s/^overlaps \([^ ]*\) .*/\1/p;q;}' <<<"$1")"
+  [ -z "$ov" ] || printf 'overlaps\t%s\n' "$ov"
+}
+
 file_story() {
-  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() checked=() tk=() tp
+  local project text="$2" prio="$3" of="" lab code row out rc=0 id brief detail=() want=() origin=() keep="${7:-}" gates="${8:-}" g gt="" untouched="" rt=() tg=() tk=() tp
   ! interrupt_tag "${9:-}" || gates+="${gates:+ }interrupt"
   for g in $gates; do gt+=" #$g"; done
   [ -z "${5:-}" ] || want=(--want "$5")
-  [ -n "$keep" ] || [ -z "${AQ_ADD_CHECKED:-}" ] || checked=("--checked=$AQ_ADD_CHECKED")
   if [ -n "${5:-}" ]; then :
   elif [ -n "${AQ_ITEM_PLAN:-}" ]; then origin=(--origin plan)
   elif [ -z "$keep" ] && [ -n "${AQ_STORY_OWED:-}" ]; then origin=(--origin agent-queue); fi
@@ -207,16 +212,12 @@ file_story() {
   # `--detail=`: a brief that opens with a dash is its value. The last is exactly `item: <slug>`, which triage reads to set the item's row: when the outbox takes the row (exit 4).
   brief="$(row_brief "$row" "${6:-}")"
   detail=(${brief:+"--detail=$brief"} ${10:+"--detail=item: ${10}"})
-  out="$(notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" "${checked[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
-  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}
+  out="$(AQ_OVERLAP_SELF="${10:-}" AQ_OVERLAP_PLAN="${AQ_ITEM_PLAN:-}" notes --profile "$lab" ptask "$project" --agent add "${detail[@]}" "${want[@]}" "${origin[@]}" -- "$row${prio:+ #$prio}$of$gt" 2>&1)" || rc=$?
+  id="$(notes row id <<<"$out")"; id=${id%%$'\n'*}; story_overlap "$out"
   case "$rc" in
     4) if [ -n "$keep" ]; then printf 'inbox\n'
        elif [ -n "${5:-}" ]; then echo "agent-queue: no story row filed on $project: a session's want goes to the outbox for triage, so the item has no row" >&2
-       else echo "agent-queue: no story row filed on $project: new work from a queue item or runner goes to the outbox for triage, so the item has no row" >&2; fi
-       return 0 ;;
-    5) printf '%s\n' "$out" >&2
-       [ -n "$keep" ] || { printf 'similar\n'; return 0; }
-       echo "agent-queue: no story row filed on $project: notes lists similar open rows (above); start the one that is this work with $(promote_cmd "$project" "<id>"), or file it with notes ptask $project --agent add --checked <their ids>" >&2
+       else echo "agent-queue: no story row filed on $project: new work from a session or runner goes to the outbox for triage, so the item has no row" >&2; fi
        return 0 ;;
     0) [ -n "$id" ] || { echo "agent-queue: story row on $project has no id, not linked: ${out##*$'\n'}" >&2; return 0; }
        [ -n "$keep" ] || notes --profile "$lab" ptask "$project" --agent start "$id" >/dev/null 2>&1 ||
@@ -290,6 +291,38 @@ live_owner() {
     | "\(.slug)\t\(.state)\t\(.session // "")"' <<<"$rows"
 }
 
+# cmd_overlaps [--self <slug>]... <row id>... -> `<id><TAB><slug><TAB><state><TAB><sessions>` for each row id an
+# active item works (`row:`, any board) or takes (`takes:`): what `notes ptask add` asks of the rows a new row is
+# like, to report the overlap (notes project_tasks/overlap.rs, ar-7421). Never an overlap: a --self item or
+# AQ_OVERLAP_SELF (the item filing, file_story), and any item of their plan or of AQ_OVERLAP_PLAN (the plan of an
+# add --plan phase filing, which file_story passes on, as this process unsets AQ_ITEM_PLAN): one plan's phases
+# share words by design. Reads only; a queue it cannot read exits non-zero, which notes warns on.
+cmd_overlaps() {
+  local self=() rows
+  while [ $# -gt 0 ]; do
+    case "$1" in
+      --self) [ -n "${2-}" ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."; self+=("$2"); shift 2 ;;
+      *) break ;;
+    esac
+  done
+  [ $# -gt 0 ] || die "usage: agent-queue overlaps [--self <slug>]... <row id>..."
+  [ -z "${AQ_OVERLAP_SELF:-}" ] || self+=("$AQ_OVERLAP_SELF")
+  rows="$(collect_rows $ACTIVE)" || return $?
+  jq -r --arg self "${self[*]-}" --arg own "${AQ_OVERLAP_PLAN:-}" "$PLAN_ITEMS_JQ"'
+    def words($f): ($f // "") | ascii_downcase | split("[ ,]+"; null) | map(select(. != ""));
+    def is($id): . == $id or endswith(":" + $id);
+    . as $all
+    | ($self | split(" ") | map(select(. != ""))) as $me
+    | ([$all[] | select(.slug as $s | $me | index($s)) | .plan // empty | select(. != "")]
+       + (if $own == "" then [] else [$own] end)) as $plans
+    | $ARGS.positional[] as $id
+    | $all[]
+    | select((.slug as $s | $me | index($s)) | not)
+    | select(. as $it | [$plans[] | . as $p | $it | names_plan($p)] | any | not)
+    | select(((.row // "") | is($id)) or (words(.takes) | any(is($id))))
+    | "\($id)\t\(.slug)\t\(.state)\t\(.sessions // "")"' --args "$@" <<<"$rows"
+}
+
 # area_held <project> <area> [<slug>] -- warn when another active item of the project already holds the area.
 # Dispatch never picks a row on a held area (fleet-dispatch queue_areas); a start by hand (add --running, a
 # session's own claim) is the human's call, so it is told who holds it and goes ahead.
@@ -359,6 +392,16 @@ task_plan_phase() {
   else return 1; fi
 }
 
+# board_row_owner <from> -- a promote's add (`--from board:<project>:<id>`) is refused, exit AQ_EX_OWNED, when another
+# live item already works or takes that row, as --row (link_row) and --takes are: one row, one live item.
+board_row_owner() {
+  local own
+  case "$1" in board:?*:?*) ;; *) return 0 ;; esac
+  own="$(live_owner row "${1#board:}")" || die "could not check the queue for an item on row ${1##*:}"
+  own="${own%%$'\t'*}"
+  [ -z "$own" ] || { echo "agent-queue: row ${1##*:}: $own already works that row; its landing closes it" >&2; exit "$AQ_EX_OWNED"; }
+}
+
 # plan_flags_ok <task words> <want> <row> <pr> <mode> <running>: the flags `add --plan` refuses, each one naming a
 # single item's work or a human's channel, which a plan's agent-made phases carry on their own.
 plan_flags_ok() {
@@ -369,12 +412,13 @@ plan_flags_ok() {
   [ "$5" = oneshot ] && [ -z "$6" ] || die "--plan items are queued oneshot items: no --mode plan or --running"
 }
 
-# add_owners <slug> <tags> <pr> <text>: the owner checks of an add, under the lock: a red's cause, the PR it
-# names (--pr), and the plan phase its first line names. A --plan phase (AQ_ITEM_PLAN) was checked as a whole
-# by add_plan; a validate item owns no PR.
+# add_owners <slug> <tags> <pr> <text> <from>: the owner checks of an add, under the lock: a red's cause, the PR it
+# names (--pr), the plan phase its first line names, and the board row a promote names (board_row_owner). A --plan
+# phase (AQ_ITEM_PLAN) was checked as a whole by add_plan; a validate item owns no PR.
 add_owners() {
   local plan ph
   cause_owner "$2"
+  board_row_owner "${5-}"
   [[ " $2 " == *" validate "* ]] || [ -z "$3" ] || pr_twin "$1" "$3"
   [ -n "${AQ_ITEM_PLAN:-}" ] || ! IFS=$'\t' read -r plan ph < <(task_plan_phase "$(head -1 <<<"$4")") || plan_phase_owner "$1" "$plan" "$ph"
 }
@@ -522,6 +566,7 @@ add_item_text() {
   [ -n "$ctype" ] && printf 'type: %s\narea: %s\n' "$ctype" "$carea"
   [ -n "$tags" ] && printf 'tags: %s\n' "$tags"
   [ -n "$after" ] && printf 'after: %s\n' "$after"
+  [ -n "${overlap-}" ] && printf 'overlaps: %s\n' "$overlap"
   [ -n "$pr" ] && printf 'pr: %s\n' "$pr"
   [ -n "${AQ_ITEM_PLAN:-}" ] && printf 'plan: %s\nphases: %s\n' "$AQ_ITEM_PLAN" "$AQ_ITEM_PHASES"
   [ -n "${AQ_ITEM_PLAN:-}" ] && [ -n "${AQ_ITEM_PHASE_KEYS:-}" ] && printf 'phase_keys: %s\n' "$AQ_ITEM_PHASE_KEYS"
@@ -556,7 +601,6 @@ add_parse_args() {
       --row) row="${2:?}"; shift 2 ;;
       --takes) takes="$takes ${2:?}"; shift 2 ;;
       --pr) pr="${2:?}"; [[ "$pr" =~ ^[^/[:space:]]+/[^/#[:space:]]+#[0-9]+$ ]] || die "--pr is <owner>/<repo>#<N>, not $pr"; shift 2 ;;
-      --checked) AQ_ADD_CHECKED="${AQ_ADD_CHECKED:+$AQ_ADD_CHECKED,}$(word_list "${2:?}" | tr ' ' ,)"; shift 2 ;;
       --running) running=1; shift ;;
       --session) session="${2:?}"; shift 2 ;;
       --plan) planf="${2:?}"; shift 2 ;;
@@ -692,7 +736,7 @@ add_admit() {
 add_hold() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug"
-  add_owners "$slug" "$tags" "$pr" "$text"
+  add_owners "$slug" "$tags" "$pr" "$text" "$from"
   # Checked before slug is reused below: an explicit --slug is the same work by name.
   [ -n "$repeat" ] || why="$(finished_ok "$slug" "${slug_from_text:+$text}" "$from")"
   [ -z "${why:-}" ] || { echo "agent-queue: $why" >&2; exit "$AQ_EX_FINISHED"; }
@@ -782,9 +826,14 @@ add_story() {
            project="$named_project" linked_row=1
            echo "agent-queue: $slug works row $named, which its title names; it closes that row when it lands" >&2
          fi
-         [ -n "$story" ] || { story="$(AQ_STORY_OWED="$(story_owed "$running" "$from")" file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags" "$slug")"; priority_given=''; }
+         [ -n "$story" ] || { story="$(AQ_OVERLAP_OUT=1 AQ_STORY_OWED="$(story_owed "$running" "$from")" file_story "$project" "${title:-$(head -1 <<<"$text")}" "$priority" "$epic" "$want" "$text" "" "" "$tags" "$slug")"; priority_given=''; }
        fi ;;
   esac
+  local l kept_lines=''
+  while IFS= read -r l; do
+    case "$l" in overlaps$'\t'*) overlap="${l#*$'\t'}" ;; *) kept_lines+="${kept_lines:+$'\n'}$l" ;; esac
+  done <<<"$story"
+  story="$kept_lines"
   story_refused "$story" "$slug" "$project"; [ -z "$story" ] || IFS=$'\t' read -r sboard sprof srow <<<"$story"
   [ -z "$linked_row" ] || brief_to_row "$sboard" "$sprof" "$srow" "$text"
   # A --running add that named no priority records its row's (ar-4374: a default high made 167 of 641
@@ -794,11 +843,19 @@ add_story() {
   fi
 }
 
+# self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
+# promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger counts every row that
+# reached the queue, not only dispatch's (ar-7277). Written once the item has its row:, as item-added is, and best effort
+# like every chain_event: a failed write is a stderr line, never a failed add. A title that names a row is no --row.
+self_door() {
+  chain_event promote promoted "$1" "$2" --id "$3" --item "$4" --to running --why "door=self"
+}
+
 # add_write: back under the lock, the item written, its row marked and, for a running add, the session started.
 add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
-  add_owners "$slug" "$tags" "$pr" "$text"
+  add_owners "$slug" "$tags" "$pr" "$text" "$from"
   if [ -n "$capped" ] && ! admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held"; then
     unlock
     [ -z "$story" ] || echo "agent-queue: row $srow on $sboard is left un-started: dispatch promotes it as the queue drains" >&2
@@ -810,6 +867,8 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
+  # Under the lock, like item_event: every ingest record is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+  [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
   [ -z "$story" ] || echo "story $srow on the $sboard agent board${epic:+, under $epic}"
@@ -822,15 +881,52 @@ add_write() {
   start_at_add "$f" "$slug" "$priority"
 }
 
+# add_overlap -- the add's row is like one a live item holds (file_story's `overlaps <slug>`, ar-7421). The item records
+# `overlaps: <slug>`, a fact and never a hold: fleet-dispatch skips a queued one while that item is running, waiting or in review
+# (overlap_why), so no close of that item, cancelled or failed, takes this one with it as an after: would (dead_root).
+# A --running add is the session's own work, never stopped: the session is told here, and overlap_settle marks or
+# tells the other once the item is written.
+add_overlap() {
+  [ -n "$overlap" ] || return 0
+  if [ -n "$running" ]; then
+    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one: agent-queue show $overlap; check its work before you build the same thing" >&2
+  else
+    echo "agent-queue: $slug overlaps $overlap, which already works a row like this one; dispatch skips it while $overlap is running, waiting or in review, unless it is urgent or red; agent-queue set $slug overlaps= clears it" >&2
+  fi
+}
+
+# overlap_settle -- a --running add that overlaps a live item (add_overlap): a queued one records `overlaps:` this item,
+# so dispatch skips it while this one runs, and a running one's session is told. Best effort: a failure is a stderr line, never a failed add.
+overlap_settle() {
+  local f st sid pane
+  [ -n "$overlap" ] && [ -n "$running" ] || return 0
+  f="$(find_item "$overlap")" && [ -n "$f" ] || return 0
+  st="$(state_of "$f")"
+  if [ "$st" = queued ]; then
+    # One it already records keeps it: a second slug would let it start when the first is still live.
+    [ -z "$(fm_get "$f" overlaps)" ] || return 0
+    "$0" set "$overlap" overlaps="$slug" >/dev/null ||
+      echo "agent-queue: $overlap did not take overlaps: $slug; mark it with agent-queue set $overlap overlaps=$slug" >&2
+    return 0
+  fi
+  sid="$(fm_get "$f" sessions)"; sid="${sid##* }"
+  [ -n "$sid" ] && command -v agent-panel >/dev/null || return 0
+  # A session in a dialog would take the text as its answer (agent-ask deliver.sh, in_dialog).
+  pane="$(agent-panel list --json 2>/dev/null | jq -rn --arg s "$sid" '[inputs | select(.session_id == $s and .status != "waiting" and (.host // "") == "") | .pane] | first // empty')"
+  [ -n "$pane" ] || return 0
+  agent-panel send --wait 0 --pane "$pane" "agent-queue: $slug (a session started by hand) works a row like this item's ($overlap): agent-queue show $slug. Check its work before you build the same thing." >/dev/null 2>&1 ||
+    echo "agent-queue: could not tell $overlap's session about the overlap" >&2
+}
+
 # cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
 # that row where it is. Only one with no row gets an overflow row: a board pull's
 # overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
-  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" AQ_ADD_CHECKED="" job_run=""
+  local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
-  local why hold_title state now sid story sboard sprof srow linked_row linked adm_held=''
+  local why hold_title state now sid story sboard sprof srow linked_row linked adm_held='' overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
   after="$(word_list "$after")"
@@ -847,8 +943,10 @@ cmd_add() {
   add_hold
   add_takes
   add_story
+  add_overlap
   takes_warn
   add_write
+  overlap_settle
 }
 
 # dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did

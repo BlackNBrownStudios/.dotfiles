@@ -289,7 +289,7 @@ fn cmd_ptask(
         ) => None,
         Some(_) => Some(project_tasks::lock(prof)?),
     };
-    let writer = project_tasks::Writer::from_env(None, Vec::new());
+    let writer = project_tasks::Writer::from_env(None);
     let Some(sub) = sub else {
         return project_tasks::list(prof, &name, None, false, lane);
     };
@@ -512,6 +512,7 @@ fn cmd_outbox(prof: &Prof, log: &Log, sub: Option<OutboxCmd>) -> Result<i32> {
         Some(OutboxCmd::Drop { why, raw }) => {
             outbox::drop_line(prof, log, &raw.join(" "), why.as_deref())
         }
+        Some(OutboxCmd::File { dry_run }) => outbox::file_waiting(prof, log, dry_run),
         Some(OutboxCmd::Tags { json }) => outbox::tags(json),
     }
 }
@@ -670,7 +671,7 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         return Ok(Some(0));
     }
     if let Some(n) = &a.commit {
-        let w = project_tasks::Writer::from_env(None, Vec::new());
+        let w = project_tasks::Writer::from_env(None);
         projects::commit_window(prof, log, n, (a.hours, a.slots), a.queue.as_deref(), &w)?;
         return Ok(Some(0));
     }

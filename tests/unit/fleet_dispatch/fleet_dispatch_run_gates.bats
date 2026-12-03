@@ -146,12 +146,13 @@ load 'common'
   assert_not_called 'wt new'
 }
 
-@test "run --dry-run names each held item and the one that would start while a pool its head feeds is starved" {
+@test "run --dry-run names each held item and the one that would start while its head's repo has a deep landing queue" {
   two_items
-  findings "$(finding starved pool:unity '["game"]')"
+  export DISPATCH_LANDING_QUEUE_MAX=15
+  landing_rows game 16
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_success
-  assert_output --partial 'queue item fix-game waits: starved pool:unity'
+  assert_output --partial 'queue item fix-game waits: landing queue game 16 PRs over 15'
   assert_output --partial 'would start queue item fix-app: app oneshot low'
   assert_not_called 'wt new'
 }
@@ -231,6 +232,8 @@ load 'common'
 
 @test "run publishes NOOP when a gate stops it or no row qualifies" {
   game_ready
+  # The low-water top-up promotes rows whatever holds starts; at 0 it stays out of this case.
+  export DISPATCH_LOW_WATER=0
   echo '30.00 30.00 30.00 1/1 1' > "$DISPATCH_LOADAVG"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(outcome)" NOOP
@@ -250,13 +253,14 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'queue item fix-game waits'
   assert_equal "$(outcome)" BLOCKED
-  stub agent-hold 'echo "held: dispatch since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up"; exit 1'
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'held (agent-hold dispatch) by dotfiles: until the queue is set up'
   assert_equal "$(outcome)" BLOCKED
   DISPATCH_STARVED_MIN=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" stopped
   assert_failure
-  assert_output --regexp '^Dispatch stopped [0-9]+s: held by dotfiles: until the queue is set up\. Clears with agent-hold release dispatch\.$'
+  assert_line --index 0 --regexp '^Dispatch stopped [0-9]+s: held by dotfiles: until the queue is set up\. Clears with agent-hold release dispatch\.$'
+  assert_line 'Dispatch held since 2026-11-12T09:04:57-0800 by dotfiles: until the queue is set up. Clears with agent-hold release dispatch.'
   assert_not_called 'wt new'
 }
 
@@ -305,9 +309,9 @@ load 'common'
 @test "a queue item still waits on every other gate, and a dry run names it and starts nothing" {
   game_ready
   agent-queue add --project game --slug mine "mine"
-  stub agent-hold 'exit 1'
+  stub agent-hold '[ "$2" = dispatch ] || exit 0; echo "held: dispatch since 2026-11-12T09:04:57-0800 by binks: load"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'held (agent-hold dispatch), queue item mine waits'
+  assert_output --partial 'held (agent-hold dispatch) by binks: load, queue item mine waits'
   stub agent-hold 'exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
   assert_output --partial 'would start queue item mine: game oneshot high'

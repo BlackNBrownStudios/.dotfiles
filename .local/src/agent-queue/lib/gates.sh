@@ -173,7 +173,7 @@ hold_for() {
         [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; } ;;
       ask:?*)
         memo "$tag" ask_pending "${tag#ask:}"
-        [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; } ;;
+        [ -z "$MEMO_V" ] || { ! ask_dead "$MEMO_V" || HOLD_DEAD=1; HOLD="$tag ($MEMO_V)${HOLD_DEAD:+, dead: that ask is closed and never releases it; settle-after --all sends it back to its row}"; return; } ;;
       hold:?*)
         memo "$tag" hold_pending "${tag#hold:}"
         # Held, an item still passes on a grant to its row, epic or plan (item_grant_names): the
@@ -591,6 +591,8 @@ ask_pending() {
   local id="${1%%=*}" want="" f st ans names
   [[ "$1" == *=* ]] && want="${1#*=}"
   [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "not an ask id"; return; }
+  # No asks root at all (a host whose asks are not synced) says nothing about this ask: never "no such ask", which is dead.
+  [ -d "$AQ_ASKS" ] || { echo "asks unreadable"; return; }
   f="$(compgen -G "$AQ_ASKS/*/$id.md" | awk 'NR==1')"
   [ -n "$f" ] || { echo "no such ask"; return; }
   st="$(sed -n '/^status: /{s///p;q;}' "$f")"
@@ -602,11 +604,27 @@ ask_pending() {
   ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
   case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac
   if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
-    names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$id" 2>/dev/null)" || names="unreadable"
+    # A failed read is no answer naming another option (ask_dead): it holds, and says so.
+    names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$id" 2>/dev/null)" || { echo "answered $ans, its option unreadable"; return; }
     [ -n "$names" ] || return 0
     case "$names" in *$'\n'*) ;; *) case "+${want,,}+" in *"+${names,,}+"*) return 0 ;; esac ;; esac
   fi
   echo "answered ${ans:-nothing}, not $want"
+}
+
+# ask_dead <ask_pending's answer> -> 0 when that answer can never change: an ask goes pending -> answered | cancelled
+# and stays there (agent-ask LIFECYCLE), so a cancelled ask, one answered with another option or with nothing, the
+# judge's answer among them, and an id no ask has hold an item for good. hold_for reads it as dead, and settle-after
+# --all settles it (settle_dead_ask). 2026-12-02: f984-once-harm-p3 and bnb-99 sat behind cancelled asks, read live.
+ask_dead() { case "$1" in cancelled* | "no such ask" | "not an ask id" | "answered "*", not "*) return 0 ;; *) return 1 ;; esac; }
+
+# dead_ask_tag <file> -> the item's first ask: tag whose ask can never release it (ask_dead), else nothing.
+dead_ask_tag() {
+  local t
+  for t in $(fm_get "$1" tags); do
+    [[ "$t" == ask:?* ]] && ask_dead "$(ask_pending "${t#ask:}")" && { printf '%s' "$t"; return 0; }
+  done
+  return 0
 }
 
 # ask_options <id> -> the ask's answer vocabulary, one option per line; nothing when it has none.
@@ -699,7 +717,8 @@ pending_gates() {
       continue
     fi
     case "$t" in
-      ask:?*) ;;
+      # A gate on an ask that does not exist waits on nothing anyone can answer, and the board could never settle it.
+      ask:?*) [ "$(ask_pending "${t#ask:}")" != "no such ask" ] || { echo "agent-queue: $slug: dropped $t from the gates, no agent-ask has that id" >&2; continue; } ;;
       # Not a gate: the rank its hold: gives it among the desk's waiters (desk_wait), which promote puts back.
       desk:?*) desk="desk/${t#desk:}"; continue ;;
       # Judged with the item's at: date, as hold_for judges a nightly: on that night.
@@ -790,6 +809,7 @@ check_tags() {
         case "$why" in
           "" | pending) ;;
           "no such ask") die "$tag: no agent-ask has that id; post the ask first" ;;
+          "asks unreadable" | *"option unreadable") die "$tag: its ask could not be read here ($why); try again once the asks are readable" ;;
           *) die "$tag: that ask can never release it ($why); post a new one with agent-ask post" ;;
         esac
         # With no option named, every answer releases the item, a "stop" among them.

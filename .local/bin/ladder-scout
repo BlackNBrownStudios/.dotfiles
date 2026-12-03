@@ -54,7 +54,6 @@ file_row() {
     "$NOTES" ptask agent-runtime --agent add "${args[@]}" "$title" </dev/null >/dev/null 2>&1; rc=$?
     case $rc in
         0|3|4) printf '%s\t%s\n' "$key" "$NOW" >> "$filed"; sent=$((sent + 1)); echo "  row: $title (exit $rc)" ;;   # 3 a twin is open, 4 the outbox has it
-        5) echo "  $key: notes wants its shortlist read first (a hand run); run from the runner to file" >&2 ;;
         *) echo "  could not file the row for $key (notes exit $rc)" >&2; bad="${bad:+$bad, }row for $key refused (notes exit $rc)" ;;
     esac
 }

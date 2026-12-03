@@ -18,23 +18,75 @@ pub struct Inner {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Tab {
     pub id: &'static str,
-    /// The sidebar heading agent-web files it under. Each group is one run of `TABS`, so a heading
-    /// never splits the order or moves a digit.
-    pub group: &'static str,
+    /// The site that shows it, a [`SITES`] id: agent-web's sidebar heading, and the host that
+    /// serves the tab once the hosts split. Each site is one run of `TABS`, so a heading never
+    /// splits the order or moves a digit.
+    pub site: &'static str,
     pub title: &'static str,
     pub question: &'static str,
     pub sections: &'static [&'static str],
     pub inner: &'static [Inner],
 }
 
-pub const TABS: [Tab; 14] = [
-    // The landing page: every action that waits on the human, then the summary lines.
+/// One site: a host's worth of tabs. Its id is what `Tab::site` names. Hostnames are not here
+/// (this source is public): home-config's `config/sites.yaml` maps each id to its host.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Site {
+    pub id: &'static str,
+    /// The sidebar heading over the site's tabs.
+    pub title: &'static str,
+}
+
+/// The sites, in the order their tabs run in `TABS`: the overview of everything, the human's work,
+/// the agents, and ops. Every tab is on exactly one (`every_tab_is_on_one_site` checks).
+pub const SITES: [Site; 4] = [
+    Site {
+        id: "kblab",
+        title: "Overview",
+    },
+    Site {
+        id: "work",
+        title: "Work",
+    },
+    Site {
+        id: "agents",
+        title: "Agents",
+    },
+    Site {
+        id: "ops",
+        title: "Ops",
+    },
+];
+
+/// The site `id` names.
+pub fn site(id: &str) -> Option<&'static Site> {
+    SITES.iter().find(|s| s.id == id)
+}
+
+/// The tabs one site shows, in order.
+pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
+    TABS.iter().filter(move |t| t.site == id)
+}
+
+pub const TABS: [Tab; 15] = [
+    // The Overview, the front page: is everything OK? Vitals first, fleet-bench's KPIs against
+    // their targets, then Money (`cards::money_card`); the headline cards of each section follow it
+    // (`cards::SECTION`).
+    Tab {
+        id: "kblab",
+        site: "kblab",
+        title: "Overview",
+        question: "Is everything OK?",
+        sections: &["vitals", "money"],
+        inner: &[],
+    },
+    // The work site's page: every action that waits on the human. Is everything OK is the Overview.
     Tab {
         id: "home",
-        group: "Today",
+        site: "work",
         title: "Home",
-        question: "What needs me, and is everything OK?",
-        sections: &["needs", "proposals", "vitals"],
+        question: "What needs me?",
+        sections: &["needs", "proposals"],
         inner: &[],
     },
     // The daily note behind its nav (the places, Daily first, then the note's parts); the outbox
@@ -42,7 +94,7 @@ pub const TABS: [Tab; 14] = [
     // The day's briefing is drawn as one of the note's sections.
     Tab {
         id: "daily",
-        group: "Today",
+        site: "work",
         title: "Daily",
         question: "What is my day?",
         sections: &["nav", "lanes", "briefing", "rollup", "sections", "outbox"],
@@ -53,7 +105,7 @@ pub const TABS: [Tab; 14] = [
     // the human's own captures; Archive is every other report by day.
     Tab {
         id: "reports",
-        group: "Today",
+        site: "work",
         title: "Reports",
         question: "What did agents report to me?",
         sections: &["needs", "stream", "digests", "captures", "archive"],
@@ -71,8 +123,98 @@ pub const TABS: [Tab; 14] = [
         ],
     },
     Tab {
+        id: "projects",
+        site: "work",
+        title: "Projects",
+        question: "Where is each project, and its tasks?",
+        sections: &[
+            "cards",
+            "board",
+            "sprints",
+            "deliverables",
+            "coverage",
+            "stages",
+            "requirements",
+        ],
+        // The project list, every project's rows on one board (the Board tab until 2026-11-12),
+        // every project's open and queued sprints with its last score (once Board's table,
+        // `hub_core::tasks::SprintRow`), the deliverables, every product's departments (`hub_core::departments`), and the stage
+        // ladder (`hub_core::stages`). A bare inner id or section after `#projects/` is the inner tab;
+        // anything else is a project, and a project with such a name opens as `<profile>/<name>`.
+        inner: &[
+            Inner {
+                id: "list",
+                title: "Projects",
+                sections: &["cards"],
+            },
+            Inner {
+                id: "all",
+                title: "Board",
+                sections: &["board"],
+            },
+            Inner {
+                id: "sprints",
+                title: "Sprints",
+                sections: &["sprints"],
+            },
+            Inner {
+                id: "deliverables",
+                title: "Deliverables",
+                sections: &["deliverables"],
+            },
+            Inner {
+                id: "coverage",
+                title: "Coverage",
+                sections: &["coverage"],
+            },
+            Inner {
+                id: "ladder",
+                title: "Ladder",
+                sections: &["stages", "requirements"],
+            },
+        ],
+    },
+    Tab {
+        id: "flow",
+        site: "agents",
+        title: "Flow",
+        question: "Where is work, and what moves it?",
+        // The rail, then the picked state's panel: its one table (`state`, under that state's
+        // chip) or, for the agent backlog, the candidates.
+        sections: &["flow", "state", "candidates"],
+        inner: &[],
+    },
+    // Every agent at work: the sessions (one row each, an opened one's page), the runners that
+    // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's
+    // pass. Runners keeps the `fleet` section id (Fleet was its own tab until 2026-11-12), so
+    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's Runners.
+    Tab {
+        id: "sessions",
+        site: "agents",
+        title: "Sessions",
+        question: "What is each agent doing, and who is working?",
+        sections: &["sessions", "detail", "fleet", "shepherd"],
+        inner: &[
+            Inner {
+                id: "sessions",
+                title: "Sessions",
+                sections: &["sessions", "detail"],
+            },
+            Inner {
+                id: "runners",
+                title: "Runners",
+                sections: &["fleet"],
+            },
+            Inner {
+                id: "shepherd",
+                title: "Shepherd",
+                sections: &["shepherd"],
+            },
+        ],
+    },
+    Tab {
         id: "log",
-        group: "Today",
+        site: "agents",
         title: "Log",
         question: "What happened?",
         sections: &[
@@ -125,129 +267,145 @@ pub const TABS: [Tab; 14] = [
             },
         ],
     },
+    // Every dollar figure the other tabs showed is here, cut eight ways; they keep a one-line
+    // badge that links in.
     Tab {
-        id: "queue",
-        group: "Agents",
-        title: "Queue",
-        question: "What will agents do next?",
+        id: "costs",
+        site: "agents",
+        title: "Costs",
+        question:
+            "How fast are the limits burning, what does the fleet cost, and is each model worth it?",
         sections: &[
-            "flow",
-            "needs",
-            "stuck",
-            "running",
-            "pr",
-            "next",
-            "candidates",
+            "totals",
+            "sessions",
+            "spend",
+            "table",
+            "sections",
+            "burn",
+            "allowance",
+            "consumers",
+            "tokens",
+            "langfuse",
+            "budget",
         ],
-        inner: &[],
-    },
-    // Every agent at work: the sessions (one row each, an opened one's page), the runners that
-    // work on their own (agentctl's lanes and budgets, each with its page), and the shepherd's
-    // pass. Runners keeps the `fleet` section id (Fleet was its own tab until 2026-11-12), so
-    // `#fleet` and `hub --tab fleet` land on it, as `ci` does on Infra's Runners.
-    Tab {
-        id: "sessions",
-        group: "Agents",
-        title: "Sessions",
-        question: "What is each agent doing, and who is working?",
-        sections: &["sessions", "detail", "fleet", "shepherd"],
+        // The strip splits the four questions; Spend opens first: its tiles (the 24h fleet figure
+        // among them), then the one spend table (who, project, harness, account or session, with a
+        // total row), the chart and period rows ($/session among them), and the outcomes cut table
+        // (human, 2026-11-12). Budget is cash (the bills we pay); the rest of the tab is list price.
         inner: &[
             Inner {
-                id: "sessions",
-                title: "Sessions",
-                sections: &["sessions", "detail"],
+                id: "spend",
+                title: "Spend",
+                sections: &["totals", "sessions", "spend", "table", "sections"],
             },
             Inner {
-                id: "runners",
-                title: "Runners",
-                sections: &["fleet"],
+                id: "limits",
+                title: "Limits",
+                sections: &["burn", "allowance", "consumers"],
             },
             Inner {
-                id: "shepherd",
-                title: "Shepherd",
-                sections: &["shepherd"],
+                id: "models",
+                title: "Models",
+                sections: &["tokens", "langfuse"],
+            },
+            Inner {
+                id: "budget",
+                title: "Budget",
+                sections: &["budget"],
             },
         ],
     },
+    // What the agent system is made of: its flows (ARCHITECTURE.md's Flows table, each the one doc
+    // section that defines it), skills, subagents, hooks and rules, each read from the file or CLI
+    // that owns it (`hub_core::stack`). Runners stay on Sessions' Runners and skill spend on
+    // Costs' Spend; this tab counts them and links there (rule 2).
     Tab {
-        id: "projects",
-        group: "Projects",
-        title: "Projects",
-        question: "Where is each project, and its tasks?",
-        sections: &[
-            "cards",
-            "board",
-            "sprints",
-            "deliverables",
-            "coverage",
-            "stages",
-            "requirements",
-        ],
-        // The project list, every project's rows on one board (the Board tab until 2026-11-12),
-        // every project's open and queued sprints with its last score (once Board's table,
-        // `hub_core::tasks::SprintRow`), the deliverables, every product's departments (`hub_core::departments`), and the stage
-        // ladder (`hub_core::stages`). A bare inner id or section after `#projects/` is the inner tab;
-        // anything else is a project, and a project with such a name opens as `<profile>/<name>`.
+        id: "stack",
+        site: "agents",
+        title: "Stack",
+        question: "What is the agent system made of, and is each part wired?",
+        sections: &["flows", "skills", "agents", "hooks", "rules"],
         inner: &[
             Inner {
-                id: "list",
+                id: "flows",
+                title: "Flows",
+                sections: &["flows"],
+            },
+            Inner {
+                id: "skills",
+                title: "Skills",
+                sections: &["skills"],
+            },
+            Inner {
+                id: "agents",
+                title: "Agents",
+                sections: &["agents"],
+            },
+            Inner {
+                id: "hooks",
+                title: "Hooks",
+                sections: &["hooks"],
+            },
+            Inner {
+                id: "rules",
+                title: "Rules",
+                sections: &["rules"],
+            },
+        ],
+    },
+    // Every operator-tunable value the fleet reads at run time, each with the value in force, its
+    // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
+    // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
+    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Intake is every gate on new
+    // agent rows and Projects each project's dispatch, share and focus. home-config's app flags
+    // are Releases' Flags (2026-12-02, P1 of i-want-to-fully-distributed-anchor.md). Switches and Watches are the live state
+    // that has a writer of its own (holds, the pause, the machine mode, a Sentinel watch's pause:
+    // `hub_core::settings_live`), which the page reads and calls. The `set-` sections are named
+    // so because Log has an `intake` section and `projects` is a tab (2026-12-01, P2 of
+    // let-do-a-pass-dapper-forest.md).
+    Tab {
+        id: "settings",
+        site: "agents",
+        title: "Settings",
+        question: "What can I change on the fleet, and what is changed from its default?",
+        sections: &[
+            "settings",
+            "set-intake",
+            "set-projects",
+            "switches",
+            "watches",
+        ],
+        inner: &[
+            Inner {
+                id: "fleet",
+                title: "Fleet",
+                sections: &["settings"],
+            },
+            Inner {
+                id: "intake",
+                title: "Intake",
+                sections: &["set-intake"],
+            },
+            Inner {
+                id: "projects",
                 title: "Projects",
-                sections: &["cards"],
+                sections: &["set-projects"],
             },
             Inner {
-                id: "all",
-                title: "Board",
-                sections: &["board"],
+                id: "switches",
+                title: "Switches",
+                sections: &["switches"],
             },
             Inner {
-                id: "sprints",
-                title: "Sprints",
-                sections: &["sprints"],
-            },
-            Inner {
-                id: "deliverables",
-                title: "Deliverables",
-                sections: &["deliverables"],
-            },
-            Inner {
-                id: "coverage",
-                title: "Coverage",
-                sections: &["coverage"],
-            },
-            Inner {
-                id: "ladder",
-                title: "Ladder",
-                sections: &["stages", "requirements"],
-            },
-        ],
-    },
-    // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
-    // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
-    // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
-    Tab {
-        id: "releases",
-        group: "Projects",
-        title: "Releases",
-        question: "What is deployed where, and which builds made it?",
-        sections: &["table", "detail", "swimlanes"],
-        // Two questions: what is deployed where (the apps and an opened one), and how a project's
-        // CI and releases moved over a window.
-        inner: &[
-            Inner {
-                id: "apps",
-                title: "Apps",
-                sections: &["table", "detail"],
-            },
-            Inner {
-                id: "flow",
-                title: "Flow",
-                sections: &["swimlanes"],
+                id: "watches",
+                title: "Watches",
+                sections: &["watches"],
             },
         ],
     },
     Tab {
         id: "alerts",
-        group: "System",
+        site: "ops",
         title: "Alerts",
         question: "What is firing, who owns it, and what fired lately?",
         // hub_core::alerts: one inner tab a question: the health chips and what fires with its
@@ -278,7 +436,7 @@ pub const TABS: [Tab; 14] = [
     },
     Tab {
         id: "infra",
-        group: "System",
+        site: "ops",
         title: "Infra",
         question: "Is the machinery healthy?",
         sections: &[
@@ -331,157 +489,45 @@ pub const TABS: [Tab; 14] = [
             },
         ],
     },
+    // The channels (`hub_core::releases`) and each opened row, then Flow: one project's CI and
+    // release runs as swimlanes over a window (`hub_core::lanes`). Every CI run, the ones tied to a
+    // release included, is Infra's Runs (`release:*`); the Apps page ends in a linked count of them.
+    Tab {
+        id: "releases",
+        site: "ops",
+        title: "Releases",
+        question: "What is deployed where, and which builds made it?",
+        sections: &["table", "detail", "swimlanes", "flags"],
+        // Three questions: what is deployed where (the apps and an opened one), how a project's
+        // CI and releases moved over a window, and which flags each app runs with.
+        inner: &[
+            Inner {
+                id: "apps",
+                title: "Apps",
+                sections: &["table", "detail"],
+            },
+            Inner {
+                id: "flow",
+                title: "Flow",
+                sections: &["swimlanes"],
+            },
+            // home-config's app flags (`hub_core::app_flags`): what each app's flag file says on
+            // master and where the rollout is, with the switches. Read only on this inner tab:
+            // Forgejo and the cluster are the slowest reads. Settings' Apps until 2026-12-02.
+            Inner {
+                id: "flags",
+                title: "Flags",
+                sections: &["flags"],
+            },
+        ],
+    },
     Tab {
         id: "schedules",
-        group: "System",
+        site: "ops",
         title: "Schedules",
         question: "What runs on its own, and why?",
         sections: &["table", "detail"],
         inner: &[],
-    },
-    // Every dollar figure the other tabs showed is here, cut eight ways; they keep a one-line
-    // badge that links in.
-    Tab {
-        id: "costs",
-        group: "System",
-        title: "Costs",
-        question:
-            "How fast are the limits burning, what does the fleet cost, and is each model worth it?",
-        sections: &[
-            "totals",
-            "sessions",
-            "spend",
-            "table",
-            "sections",
-            "burn",
-            "allowance",
-            "consumers",
-            "tokens",
-            "langfuse",
-            "budget",
-        ],
-        // The strip splits the four questions; Spend opens first: its tiles (the 24h fleet figure
-        // among them), then the one spend table (who, project, harness, account or session, with a
-        // total row), the chart and period rows ($/session among them), and the outcomes cut table
-        // (human, 2026-11-12). Budget is cash (the bills we pay); the rest of the tab is list price.
-        inner: &[
-            Inner {
-                id: "spend",
-                title: "Spend",
-                sections: &["totals", "sessions", "spend", "table", "sections"],
-            },
-            Inner {
-                id: "limits",
-                title: "Limits",
-                sections: &["burn", "allowance", "consumers"],
-            },
-            Inner {
-                id: "models",
-                title: "Models",
-                sections: &["tokens", "langfuse"],
-            },
-            Inner {
-                id: "budget",
-                title: "Budget",
-                sections: &["budget"],
-            },
-        ],
-    },
-    // What the agent system is made of: its flows (ARCHITECTURE.md's Flows table, each the one doc
-    // section that defines it), skills, subagents, hooks and rules, each read from the file or CLI
-    // that owns it (`hub_core::stack`). Runners stay on Sessions' Runners and skill spend on
-    // Costs' Spend; this tab counts them and links there (rule 2). It is the eleventh bar tab, so
-    // it has no digit and Tab reaches it (human, 2026-11-18).
-    Tab {
-        id: "stack",
-        group: "System",
-        title: "Stack",
-        question: "What is the agent system made of, and is each part wired?",
-        sections: &["flows", "skills", "agents", "hooks", "rules"],
-        inner: &[
-            Inner {
-                id: "flows",
-                title: "Flows",
-                sections: &["flows"],
-            },
-            Inner {
-                id: "skills",
-                title: "Skills",
-                sections: &["skills"],
-            },
-            Inner {
-                id: "agents",
-                title: "Agents",
-                sections: &["agents"],
-            },
-            Inner {
-                id: "hooks",
-                title: "Hooks",
-                sections: &["hooks"],
-            },
-            Inner {
-                id: "rules",
-                title: "Rules",
-                sections: &["rules"],
-            },
-        ],
-    },
-    // Every operator-tunable value the fleet reads at run time, each with the value in force, its
-    // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
-    // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
-    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Past the tenth, so Tab
-    // reaches it. Intake is every gate on new agent rows, Projects each project's dispatch, share
-    // and focus, Apps home-config's app flags (`hub_core::app_flags`, read only on that inner
-    // tab: Forgejo and the cluster are the slowest reads). Switches and Watches are the live state
-    // that has a writer of its own (holds, the pause, the machine mode, a Sentinel watch's pause:
-    // `hub_core::settings_live`), which the page reads and calls. The `set-` sections are named
-    // so because Log has an `intake` section and `projects` is a tab (2026-12-01, P2 of
-    // let-do-a-pass-dapper-forest.md).
-    Tab {
-        id: "settings",
-        group: "System",
-        title: "Settings",
-        question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &[
-            "settings",
-            "set-intake",
-            "set-projects",
-            "set-apps",
-            "switches",
-            "watches",
-        ],
-        inner: &[
-            Inner {
-                id: "fleet",
-                title: "Fleet",
-                sections: &["settings"],
-            },
-            Inner {
-                id: "intake",
-                title: "Intake",
-                sections: &["set-intake"],
-            },
-            Inner {
-                id: "projects",
-                title: "Projects",
-                sections: &["set-projects"],
-            },
-            Inner {
-                id: "apps",
-                title: "Apps",
-                sections: &["set-apps"],
-            },
-            Inner {
-                id: "switches",
-                title: "Switches",
-                sections: &["switches"],
-            },
-            Inner {
-                id: "watches",
-                title: "Watches",
-                sections: &["watches"],
-            },
-        ],
     },
 ];
 
@@ -523,11 +569,7 @@ pub const PAGE_ROWS: &[(&str, usize)] = &[
     ("rules", 30),
     ("board", 30),
     ("sessions/sessions", 20),
-    ("queue/needs", 8),
-    ("queue/stuck", 8),
-    ("queue/running", 6),
-    ("queue/pr", 6),
-    ("queue/next", 6),
+    ("flow/state", 8),
     ("candidates", 30),
     ("jobs", 200),
     ("runs", 100),
@@ -547,10 +589,11 @@ pub fn page_rows(section: &str) -> usize {
 /// Retired tab names and the tab that took their place, so a bookmark, a waybar `on-click` or
 /// `hub --tab <old>` still lands somewhere. Keep a name here for good once it has shipped.
 pub const RETIRED: &[(&str, &str)] = &[
-    // agent-web's Waiting tab (its section id was `asks`) and the TUI's Overview: both became Home.
+    // agent-web's Waiting tab (its section id was `asks`) became Home. The TUI's old Overview
+    // became Home too, and `overview` is the live Overview's title now (2026-12-02): a title
+    // resolves after this list, so the word is no longer retired.
     ("waiting", "home"),
     ("asks", "home"),
-    ("overview", "home"),
     // Home's Numbers heading: the session counts head Running and the spend is its own SPEND line.
     ("numbers", "home"),
     // agent-web's Watch and Shepherd: one row per session on Sessions, the shepherd its inner tab.
@@ -559,6 +602,9 @@ pub const RETIRED: &[(&str, &str)] = &[
     // Fleet: its runners are Sessions' Runners (the `fleet` section) and its session rows were
     // the Sessions table again (2026-11-12); `#fleet/<runner>` is links::RETIRED_TAB_PAGES.
     ("fleet", "sessions"),
+    // The Queue tab became Flow (2026-12-01, P4 of expressive-conjuring-twilight.md): the rail is
+    // its header and the queue stays the store behind it. `#queue/<item>` opens that item on Flow.
+    ("queue", "flow"),
     // The TUI's Jobs, CI and Machines tabs and agent-web's Jobs tab: sections of Infra now,
     // one MACHINES table in place of POOLS, CI by machine and the Machines tab.
     ("jobs", "infra"),
@@ -620,23 +666,44 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // (2026-12-01, P2 of let-do-a-pass-dapper-forest.md): the old anchors open it.
     ("settings", "settings-intake", "settings", "set-intake"),
     ("settings", "settings-projects", "settings", "set-projects"),
-    ("settings", "settings-apps", "settings", "set-apps"),
-    // Home's Running list: the Queue tab's Running section holds every running item, with its
-    // session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md; the section is q2 of
-    // abundant-diffie, 2026-11-24).
-    ("home", "running", "queue", "running"),
-    // The Queue's one table became a section per state (2026-11-24, q2 of abundant-diffie):
-    // `table` opens the first, an old state id its own, and Done left for Log.
-    ("queue", "table", "queue", "needs"),
-    ("queue", "waiting", "queue", "needs"),
-    ("queue", "review", "queue", "pr"),
-    ("queue", "queued", "queue", "next"),
+    ("settings", "settings-apps", "releases", "flags"),
+    // Home's Running list: Flow's one table under the running chip holds every running item,
+    // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
+    ("home", "running", "flow", "state"),
+    // The Queue's state ids and the Flow tab's sections per state: one table now, the picked
+    // state's (2026-12-02, P2 of we-ned-to-sclen-lexical-rossum.md). Each opens it under its
+    // chip (`MOVED_CHIPS`); what waits on the human is Home's Needs you, and Done left for Log.
+    ("queue", "table", "flow", "state"),
+    ("queue", "waiting", "home", "needs"),
+    ("queue", "review", "flow", "state"),
+    ("queue", "queued", "flow", "state"),
     ("queue", "done", "log", "work"),
+    ("flow", "needs", "home", "needs"),
+    ("flow", "stuck", "flow", "state"),
+    ("flow", "running", "flow", "state"),
+    ("flow", "pr", "flow", "state"),
+    ("flow", "next", "flow", "state"),
+    // Home's Vitals went to the Overview, the one is-everything-OK page (2026-12-02, P1 of
+    // i-want-to-fully-distributed-anchor.md).
+    ("home", "vitals", "kblab", "vitals"),
+    // Settings' Apps inner tab (its `set-apps` section) is Releases' Flags, beside the apps whose
+    // flags they are (the same plan).
+    ("settings", "apps", "releases", "flags"),
+    ("settings", "set-apps", "releases", "flags"),
 ];
 
 /// A moved name that opens its new table under a state chip, on both surfaces: (tab, old
 /// section, table, chip). agent-web's app.js MOVED carries the same chips as a query.
-pub const MOVED_CHIPS: &[(&str, &str, &str, &str)] = &[("infra", "cloud", "machines", "cloud")];
+pub const MOVED_CHIPS: &[(&str, &str, &str, &str)] = &[
+    ("infra", "cloud", "machines", "cloud"),
+    ("home", "running", "state", "running"),
+    ("queue", "review", "state", "on a PR"),
+    ("queue", "queued", "state", "ready"),
+    ("flow", "stuck", "state", "stuck"),
+    ("flow", "running", "state", "running"),
+    ("flow", "pr", "state", "on a PR"),
+    ("flow", "next", "state", "ready"),
+];
 
 /// A moved name that opens its new table filtered by a search, on both surfaces: (tab, old
 /// section, table, query). The query is the table's own search words, the ones `Link` carries
@@ -667,16 +734,20 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#costs/models/sections", "#costs/sections"),
     ("#settings/settings-intake", "#settings/set-intake"),
     ("#settings/settings-projects", "#settings/set-projects"),
-    ("#settings/settings-apps", "#settings/set-apps"),
+    ("#settings/settings-apps", "#releases/flags"),
+    ("#settings/set-apps", "#releases/flags"),
+    ("#settings/apps", "#releases/flags"),
+    ("#home/vitals", "#kblab/vitals"),
 ];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.
 pub fn moved_chip(tab: &str, sec: &str) -> Option<(&'static str, &'static str)> {
     let id = resolve(&tab.trim().to_ascii_lowercase())?.id;
     let sec = sec.trim().to_ascii_lowercase();
+    // A retired tab's rows (`queue review`) match as `moved` matches them.
     MOVED_CHIPS
         .iter()
-        .find(|m| m.0 == id && m.1 == sec)
+        .find(|m| m.1 == sec && resolve(m.0).is_some_and(|t| t.id == id))
         .map(|m| (m.2, m.3))
 }
 

@@ -34,12 +34,11 @@ pub fn read(runner: &dyn hub_core::session_actions::Runner) -> Read {
 /// the exit code is 1 when that part's read failed.
 pub fn print(section: Option<&str>, p: Palette, w: usize, out: &mut impl std::io::Write) -> i32 {
     let on = shown(section.unwrap_or_default());
-    // Apps is a pointer, so it reads nothing.
-    let r = (on != "apps").then(|| read(&hub_core::session_actions::System));
-    for l in lines(r.as_ref(), on, p, w) {
+    let r = read(&hub_core::session_actions::System);
+    for l in lines(Some(&r), on, p, w) {
         let _ = writeln!(out, "{}", crate::fit::plain(&l));
     }
-    i32::from(r.is_some_and(|r| failed_read(&r, on)))
+    i32::from(failed_read(&r, on))
 }
 
 /// Whether the read the inner tab `on` draws failed.
@@ -48,7 +47,12 @@ fn failed_read(r: &Read, on: &str) -> bool {
     match on {
         "intake" => r.page.error.is_some() || r.page.intake.error.is_some(),
         "projects" => r.page.projects.error.is_some(),
-        "switches" => l.pause.error.is_some() || l.mode.error.is_some() || l.holds.error.is_some(),
+        "switches" => {
+            l.stages.error.is_some()
+                || l.pause.error.is_some()
+                || l.mode.error.is_some()
+                || l.holds.error.is_some()
+        }
         "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
     }
@@ -254,11 +258,6 @@ fn today(ik: &IntakeGroup, p: Palette, w: usize) -> Line<'static> {
 pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let on = shown(on);
     let mut out = vec![innertabs::strip(tab(), on, &[], p, w)];
-    if on == "apps" {
-        // Apps reads Forgejo and the cluster, which only agent-web does.
-        out.extend(hint("Apps (each app's Forgejo repo and cluster deploy) is drawn in agent-web's Settings only.", p, w));
-        return out;
-    }
     let Some(read) = read else {
         out.push(Line::styled("Reading the settings...", p.dim()));
         return out;
@@ -418,16 +417,54 @@ fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
                 w,
             ));
         }
-        if !m.dispatch_held_by.is_empty() {
-            out.push(clip_line(
-                Line::styled(
-                    format!("dispatch is held by {}", m.dispatch_held_by),
-                    p.warn(),
-                ),
-                w,
-            ));
-        }
     }
+}
+
+/// Each pipeline stage's switch: one row per stage of the registry, held or running.
+fn stages_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
+    let st = &l.stages;
+    if let Some(e) = &st.error {
+        out.push(failed(e, p, w));
+    }
+    if st.rows.is_empty() {
+        return;
+    }
+    out.extend(
+        Table {
+            header: vec!["STAGE", "FROM -> TO", "STATE", "BY", "SINCE", "WHY"],
+            rows: st
+                .rows
+                .iter()
+                .map(|r| {
+                    let (state, by, since, why) = match &r.held {
+                        Some(h) => (
+                            cell("held".to_string(), p.warn()),
+                            h.by.clone(),
+                            h.since.clone(),
+                            h.reason.text().to_string(),
+                        ),
+                        None => (
+                            "running".into(),
+                            String::new(),
+                            String::new(),
+                            String::new(),
+                        ),
+                    };
+                    vec![
+                        cell(r.stage.clone(), p.head()),
+                        r.path.clone().into(),
+                        state,
+                        by.into(),
+                        since.into(),
+                        why.into(),
+                    ]
+                })
+                .collect(),
+            keep: vec![0, 2, 1, 3, 4, 5],
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
 }
 
 /// The holds: one row each, or none held.
@@ -511,9 +548,12 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     }
 }
 
-/// Switches: the fleet pause, the machine mode and the holds. Read-only here.
+/// Switches: each stage's switch, the fleet pause, the machine mode and the holds. Read-only here.
 fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![heading("FLEET PAUSE".into(), p, w)];
+    let mut out = vec![heading(format!("STAGES  {}", l.stages.rows.len()), p, w)];
+    stages_lines(l, p, w, &mut out);
+    out.push(Line::raw(""));
+    out.push(heading("FLEET PAUSE".into(), p, w));
     pause_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
     out.push(heading("MACHINE MODE".into(), p, w));
@@ -522,7 +562,7 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
     holds_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
-    out.extend(hint("Change these in agent-web's Settings, or with agentctl pause, machine-mode and agent-hold.", p, w));
+    out.extend(hint("Change these in agent-web's Settings, or with agent-hold (a stage's hold), agentctl pause and machine-mode.", p, w));
     out
 }
 
@@ -758,14 +798,6 @@ mod tests {
     }
 
     #[test]
-    fn apps_is_a_pointer_to_agent_web_drawn_before_any_read() {
-        let s = text(&lines(None, "apps", Palette::default(), 120));
-        assert!(s.lines().next().unwrap().contains("[Apps]"), "{s}");
-        assert!(s.contains("agent-web's Settings only"), "{s}");
-        assert!(!s.contains("Reading the settings"), "{s}");
-    }
-
-    #[test]
     fn an_unread_registry_says_so_and_a_failed_read_says_why() {
         let s = text(&lines(None, "", Palette::default(), 80));
         assert!(s.contains("Reading the settings"), "{s}");
@@ -781,20 +813,22 @@ mod tests {
     }
     fn live() -> Live {
         use hub_core::settings_live::{HoldRow, Holds, Mode, Pause, Quarantine, WatchRow, Watches};
+        let holds = Holds {
+            rows: vec![HoldRow {
+                resource: "dispatch".into(),
+                kind: "resource".into(),
+                by: "human".into(),
+                since: "Mon 30 Nov 08:00".into(),
+                until: "Mon 30 Nov 12:00".into(),
+                reason: Shown::note("deploy window"),
+                can_release: true,
+                level: "ok",
+            }],
+            ..Holds::default()
+        };
         Live {
-            holds: Holds {
-                rows: vec![HoldRow {
-                    resource: "dispatch".into(),
-                    kind: "resource".into(),
-                    by: "human".into(),
-                    since: "Mon 30 Nov 08:00".into(),
-                    until: "Mon 30 Nov 12:00".into(),
-                    reason: Shown::note("deploy window"),
-                    can_release: true,
-                    level: "ok",
-                }],
-                ..Holds::default()
-            },
+            stages: hub_core::stage_switch::Stages::of(Ok(agent_core::stages::fixture()), &holds),
+            holds,
             pause: Pause {
                 paused: true,
                 since: "Mon 30 Nov 07:00".into(),
@@ -847,6 +881,13 @@ mod tests {
         assert!(s.contains("quiet (low), set by hand"), "{s}");
         assert!(s.contains("the clock wants full"), "{s}");
         assert!(s.contains("HOLDS  1") && s.contains("deploy window"), "{s}");
+        // One row per registry stage; the held one says so.
+        let n = agent_core::stages::fixture().arrows.len();
+        assert!(s.contains(&format!("STAGES  {n}")), "{s}");
+        assert!(
+            s.contains("agent backlog -> up next") && s.contains("held"),
+            "{s}"
+        );
         assert!(!s.contains("disk-full") && !s.contains("PACE"), "{s}");
         let s = text(&lines(Some(&r), "watches", Palette::default(), 120));
         assert!(
@@ -888,7 +929,8 @@ mod tests {
     #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
         assert_eq!(shown("watches"), "watches");
-        assert_eq!(shown("set-apps"), "apps");
+        assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
+        assert_eq!(shown("apps"), "fleet");
         assert_eq!(shown(""), "fleet");
         assert_eq!(shown("nope"), "fleet");
     }

@@ -10,6 +10,7 @@
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's exit, and move the #after/ gates on a row sent to the sheet (skip_exits; each run pass does); --dry-run lists them
 #   fleet-dispatch stale [--dry-run] ask about, or keep in improvements.md and drop when #low, each agent row a skip has held DISPATCH_STALE_DAYS days (ask_stale_skips; each run pass does); --dry-run lists them
+#   fleet-dispatch drain [--dry-run] send each row dispatch judged and holds (skip, exit hold) back to intake: dropped `moved: inbox`, its text in the outbox for inbox-triage, a line of drain.tsv each (cmd_drain; by hand or an item, after the judge and `exits`: no pass runs it; nothing while inbox-triage is off)
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
@@ -21,14 +22,15 @@
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
-#                                    or a queue under DISPATCH_LOW_WATER with rows to pick and no start in twice that,
+#                                    or a queue under the low water (low_water) with rows to pick and no start in twice that,
 #                                    (a trainee pool dry that long is printed, and trips nothing)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
 #                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
-#                                    how long, why, what clears it (hub Home, the briefing, queue-starved)
+#                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
+#                                    one line per held stage of flow.json (promote, dispatch, land, intake)
 #                                    (nothing when it is missing or stale): fleet-sessions wakes a kick when the count drops
 #   fleet-dispatch stats             one JSON object: runnable work, starts and reaps in the last hour, flapping items, and each open sprint's size, rows in and out, days left
 #   fleet-dispatch stats --room      only room_max_live, the pace target the last pass published ({} when stale): the slots fleet-bench places queue items on
@@ -55,9 +57,9 @@
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason the one its harness's record says
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
-#   fleet-dispatch canary-close SLUG     the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), or queued again once when its run ended outside the model (timeout, provider)
+#   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
-#   (run, kick, reap, start, fill, promote, pull-after and exits do nothing on a machine that does not hold the fleet lease: lease_guard)
+#   (run, kick, reap, start, fill, promote, pull-after, exits and drain do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their queue-item events into this chain record (worker_records); page when a world's server died
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (wake-pace.sh), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
@@ -67,13 +69,14 @@
 # (dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
 # takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
 # The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
-# The queue comes first, and the board tops it up while fewer than DISPATCH_LOW_WATER items are runnable.
+# The queue comes first, and the board tops it up while fewer than low_water items are runnable (DISPATCH_LOW_WATER,
+# or the queue cap when that is lower).
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)
 # is one model call per pass against policy.md, cached per row in verdicts.jsonl until the
 # row's judged text changes (row_sig) or its rule leaves the policy (a policy edit only dates it; a changed rule gets a new id). A picked row is started on its sheet and added
 # to agent-queue under its id, at its own priority (`from: board:<project>:<id>`); its item gets a detached `wt new` session on the agent world
-# running its kind's entry skill (kinds.json; /one-shot for code), tagged @dispatch; the item records that session. Pause: `agent-hold set dispatch`.
+# running its kind's entry skill (kinds.json; /one-shot for code), tagged @dispatch; the item records that session. Pause starts: `agent-hold set dispatch`; the fill: `agent-hold set promote` (stage-hold.sh).
 # `start` is that same launch for a session an agent starts by hand or restores after a reboot.
 # Tier 3 runs unattended through one gate in every project (policy.md "Tier"): a tier-3 row (t3_rows)
 # merges at any hour behind the red-fix gate, which agent-land checks on the item (item_tier). The
@@ -162,7 +165,6 @@ esac
 : "${FLEET_STATE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs cpu_busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
-: "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
@@ -225,6 +227,8 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/end-reasons.sh"
 # shellcheck source=../lib/claude-end.sh
 . "$HERE/../lib/claude-end.sh"
+# shellcheck source=../lib/claude-transcript.sh
+. "$HERE/../lib/claude-transcript.sh"   # session_transcript: last_mode reads a resumed run's transcript on any account
 # The priority table reads with jq and stops the caller when it cannot; a worker verb ranks no row, and the
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
@@ -251,6 +255,7 @@ VERDICTS="$DIR/verdicts.jsonl"
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
+AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the promoted row (its board_row_owner)
 LOG="$DIR/log.md"
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
 CLAUDE_PROJECTS="${DISPATCH_CLAUDE_PROJECTS:-$HOME/.claude*/projects}"   # every account's Claude transcripts, <dir>/*/<session id>.jsonl: where item_end reads why a Claude run ended
@@ -269,6 +274,8 @@ MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench'
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted ~/.agent
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
+ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
+: "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
 TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee"   # <slug>.patch and <slug>.base: the diff a trainee run left and its base, which a batch review applies (cmd_trainee_review, trainee_batch_start)
 TRAINEE_DRY="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee-dry"   # <harness> TAB <epoch> a line: since when each trainee harness with a slot has found no queued or board row it takes (trainee_floor_start), which starved reads
 PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/provider-ends.tsv"   # <slug>@<last session id> TAB <source> TAB <hold until epoch, 0 for a run that did not end on the provider>: each recent ended run provider_hold_scan classified, so a run's end is read once
@@ -374,6 +381,10 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 . "$HERE/../lib/launch-ready.sh"   # launch_ready: set_ready, from a harness's ready in harnesses.json
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$HERE/../lib/chain-event.sh}"
+# shellcheck source=../lib/stage-hold.sh
+. "$HERE/../lib/stage-hold.sh"   # stage_held: each stage's one switch, its hold in flow.json
+# shellcheck source=../lib/caller.sh
+. "$HERE/../lib/caller.sh"   # caller_start: the human's own Start passes the promote hold (promote_held)
 
 # The kind registry, kinds.json, is keyed by notes-cli's ROW_TYPES (a bats test pins the two): per
 # type its `rank` within a priority, the `label` why names, the `entry` skill a session starts on,
@@ -638,9 +649,13 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # user unit: it gets the service manager's ssh agent, which an ssh exec lacks, and it waits on the
 # sync lock behind a run already under way, where `systemctl start` would join that run and its
 # older fetch. The check, not either exit code, is the verdict: store-sync exits 0 on a SKIP or a
-# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS
-# (the pull on the worker, ssh's own ConnectTimeout the link), so a slow remote holds a pass about
-# two minutes at most.
+# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS,
+# its wait on the sync lock included (the pull on the worker, ssh's own ConnectTimeout the link), so
+# a slow remote holds a pass about two minutes at most; a full sync took 8 to 16s on the busy fleet
+# home (2026-12-02).
+# The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
+# its write to that one and exits at once, so the worker pulled before the running move reached
+# origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
@@ -700,9 +715,9 @@ FLOOR_SHUT=10
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session
 # there cannot push its queue writes), whether ~/.notes is a clone there (without it every notes and
 # board command fails and git-sync-notes.service fails CHDIR: razer-laptop, 2026-11-19, ar-3784), its CPU temperature from
-# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), and after a "kit" line its
+# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
-# on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|->", or "unreachable",
+# on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|->", or "unreachable",
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb). HOST_MAX[<name>] is its fleet_max_live and HOST_FREE[<name>] that less the run units its live sessions hold,
 # and start_items takes each start there off it; HOST_RUNS is the runs that count, the given ones,
 # each gateway run on a worker (live_runs --gateway) and each hand start (live_hand; one here names no worker). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
@@ -761,6 +776,7 @@ REPOSED="$DIR/reposed"
 # gets one `takes <row>` phase line a row, appended to its checklist, and a second agent-queue add --plan files them
 # (plan_file_loose); a row so taken is no longer loose, so no later pass files it (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
+PLANS_HELD="$DIR/plans-held"   # the plans the day's last reconcile_plans pass left for another day (plan_held_mark)
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic

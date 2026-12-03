@@ -231,6 +231,23 @@ dispatch_here() { command -v fleet-dispatch >/dev/null 2>&1 && fleet-lease held 
 # reads its queue, fleet state and dispatch snapshot (ar-4362), and the cards chip takes only its figures.
 bar_here() { command -v hub >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1; }
 
+# watches_here -> rc 0 when this machine sends the watch states: it holds Sentinel's lease, so its
+# watch-companion state is live. A machine Sentinel left keeps the states it last wrote, and every
+# agentctl status write here republished them as live reds (razer-laptop, 64 of them, 2026-12-02).
+# Read once a run into WATCH_RC: only 1 (another machine holds it) retracts the states sent here; any
+# other rc (2 no holder known here, 127 no fleet-lease) keeps them as sent and sends no new ones.
+watches_here() { fleet-lease held --lane sentinel >/dev/null 2>&1; }
+
+# watch_manifests: sets WFILES to the manifests this run publishes (a paused one shows as paused) and
+# loads their labels, all of them where Sentinel runs (WATCH_RC 0) and none elsewhere, where main
+# retracts the ones sent before.
+watch_manifests() {
+    WFILES=()
+    [ "${WATCH_RC:-}" = 0 ] || return 0
+    load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
+    WFILES=("$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused)
+}
+
 # overview_lines <fd> -> the HA sensor lines for `hub phone --json` read from <fd>, the phone widget's
 # rows. They ride as attributes because an HA state over 255 chars is rejected; the state is the worst
 # row. A run within READER_TTL of the last send repeats it (slow_reader), and PROM_TIMEOUT keeps a dead
@@ -347,9 +364,9 @@ snapshot() {
               outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
     done
 
-    # Watches: the registry is the manifest dir; a paused manifest stays visible as paused.
-    local qnow; qnow="$(date +%s)"; load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
-    for f in "$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused; do
+    # Watches: the registry is the manifest dir, sent only where Sentinel runs (watch_manifests).
+    local qnow; qnow="$(date +%s)"; watch_manifests
+    for f in "${WFILES[@]}"; do
         [ -f "$f" ] || continue
         name="$(basename "$f")"; name="${name%.paused}"; name="${name%.yaml}"
         local ws paused=false lr stale=false since quarantined=false
@@ -501,6 +518,7 @@ publish() {
 
 main() {
     local snap topic payload f
+    WATCH_RC=0; watches_here || WATCH_RC=$?
 
     if [ "$mode" = dry ]; then
         snapshot; feed_lines
@@ -545,6 +563,7 @@ main() {
         [ -f "$f" ] || continue
         topic="$(basename "$f")"; topic="${topic//%//}"
         [ -n "${want[$topic]:-}" ] && continue
+        [ "$WATCH_RC" != 1 ] && case "$topic" in agents/"$HOST_ID"/watch/*|homeassistant/sensor/agent_"$HOST_ID"_watch_*/config) continue ;; esac
         publish "$topic" "" || { say "publish failed ($MQTT_HOST:$MQTT_PORT)"; return 1; }
         rm -f "$f"
         sent=$((sent + 1))

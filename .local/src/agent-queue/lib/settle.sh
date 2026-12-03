@@ -130,17 +130,33 @@ chain_of() {
 # runs it on a started row no active item names, before the timer. A no-PR close is written on the host of the move,
 # so a worker whose ~/.notes does not sync lost it (ar-6517: razer-laptop's notes sat in a merge conflict from
 # 2026-11-25; about 30 rows were un-started at 72h, started by the fill, refused as finished, and orphaned again).
+# A plan row, which no item's row: names, goes by the newest done item on its plan (plan_row_last_done): its close.
 cmd_reclose() {
-  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out
+  local row="${1:?usage: agent-queue reclose <board>:<key>}" f rc=0 out close=close_row_on_item
   [ "${row#*:}" != "$row" ] || die "reclose: $row is not <board>:<key>"
   f="$(row_last_done "$row")"
-  [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] && [ -z "$(fm_get "$f" pr)" ] || return 1
+  if [ -z "$f" ] || [ "$(fm_get "$f" status)" != ok ] || [ -n "$(fm_get "$f" pr)" ]; then
+    f="$(plan_row_last_done "${row#*:}")" close=close_plan_rows_on_item
+    [ -n "$f" ] && [ "$(fm_get "$f" status)" = ok ] || return 1
+  fi
   row_reopened "$row" "$(fm_get "$f" finished)" "$(fm_get "$f" profile)" || rc=$?
   [ "$rc" != 0 ] || return 1
   [ "$rc" = 1 ] || return 2
-  out="$(close_row_on_item "$(fm_get "$f" slug)" "$f")"
+  out="$("$close" "$(fm_get "$f" slug)" "$f")"
   [ -z "$out" ] || printf '%s\n' "$out"
-  [[ "$out" == *": board row ${row#*:} closed" || "$out" == *": board row ${row#*:} un-started, "* ]]
+  grep -qE -- ": board row ${row#*:} (closed\$|un-started, )" <<<"$out"
+}
+
+# plan_row_last_done <key> -> the newest done item on a plan whose `rows:` line names row <key>: a plan row is
+# named by its plan, never by an item's row:, so its close lost (the item closed before ar-6517) is found here.
+plan_row_last_done() {
+  local l f p
+  local -A has=()
+  grep -H '^plan: ' "$AQ_DIR"/done/*/*.md 2>/dev/null | while IFS= read -r l; do
+    f=${l%%:plan: *} p=$(plan_canon "${l#*:plan: }")
+    [ -n "${has[$p]+x}" ] || { has[$p]=0; plan_rows "$p" | grep -qxF -- "$1" && has[$p]=1; }
+    [ "${has[$p]}" = 0 ] || printf '%s\n' "$f"
+  done | newest_done
 }
 
 # return <slug> --why <text> -- send an item back to its board: it closes as cancelled with end_reason:
@@ -285,6 +301,8 @@ cmd_settle_after() {
   [ "${1:-}" != --all ] || { settle_after_all; return; }
   local slug="${1:?$usage}" aid="${2:-}" g i have="" row end left="" why="" rowless="" human="" SF
   local -a chain=() files=()
+  # A slug still queued is no failed close: its own ask may be dead (settle_dead_ask), which leaves any other alone.
+  [ -z "$(find_item "$slug")" ] || { settle_dead_ask "$slug" "$aid"; return; }
   # One settle at a time, from the check for an ask to its stamp: the move's own settle and a reap tick's
   # --all in the seconds an ask takes to post would each file one. A settle that waits past LOCK_WAIT
   # leaves the chain to the one running, and the next tick reads what it did.
@@ -361,7 +379,7 @@ settle_cause() { printf 'returned with %s, which closed failed%s' "$1" "${2:+ (e
 # close failed, or nothing waits on it. The caller holds the lock.
 settle_chain() {
   local s g
-  chain=() files=() SF=""
+  chain=() files=()
   [ -z "$(find_item "$1")" ] || return 1
   SF="$(latest_done "$1")"
   [ -n "$SF" ] && [ "$(fm_get "$SF" status)" = failed ] || return 1
@@ -385,13 +403,13 @@ settle_tries() {
 # settle_ask <slug> <why> <row> <rowless> <end> -- file the chain's one ask: return (every item after it has a
 # row) or keep, and drop. Its resume runs settle-after with the ask id; settle_stamp marks the items.
 settle_ask() {
-  local slug=$1 why=$2 row=$3 rowless=$4 end=$5 SF title note prof list n opts rec ctx q aid err
+  local slug=$1 why=$2 row=$3 rowless=$4 end=$5 SF title note list n opts rec ctx q aid
   local -a chain=() files=()
   lock_read
   settle_chain "$slug" || { unlock_read; return 0; }
   unlock_read
   title="$(fm_get "$SF" title)"; [ -n "$title" ] || title="$(fm_body "$SF" | awk 'NR==1')"
-  note="$(fm_get "$SF" note)" prof="$(fm_get "$SF" profile)"
+  note="$(fm_get "$SF" note)"
   list="${chain[*]}" n=${#chain[@]}
   if [ -z "$rowless" ]; then
     local wait="no longer waiting on $slug, which has no row"
@@ -406,23 +424,31 @@ settle_ask() {
   opts+="|drop=drop $list from the queue and close their board rows undelivered"
   ctx="A queue item is one task an agent session works; a board row is that task's line on the board, which dispatch turns into an item. $slug (${title:0:120}) closed failed${end:+ (end $end)}${note:+: ${note:0:200}}. The $n queued items after it ($list) start only once it lands, so as they are they never start. They were not sent back on their own because $why."
   q="$slug failed: what happens to the $n queued items waiting on it?"
-  err="$(mktemp)"
-  aid="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
-    AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" post --kind gate --project "$(fm_get "$SF" project)" \
-    ${prof:+--profile "$prof"} \
-    --options "$opts" --recommend "$rec" --why "nothing else decides it: the items wait on $slug for good" \
-    --context "$ctx" --resume "run: agent-queue settle-after $slug" -- "$q" </dev/null 2>"$err" 8>&- 9>&- | tail -n 1)"
-  if ! [[ "$aid" =~ ^[A-Za-z0-9_-]+$ ]]; then
-    echo "agent-queue: the ask for the $n items after failed $slug did not post ($(grep -m1 . "$err")), so they stay as they are for the next settle-after" >&2
-    rm -f "$err"; return 1
-  fi
-  rm -f "$err"
+  aid="$(settle_post "$slug" "$SF" "$opts" "$rec" "the items wait on $slug for good" "$ctx" "$q")" ||
+    { echo "agent-queue: the ask for the $n items after failed $slug did not post ($aid), so they stay as they are for the next settle-after" >&2; return 1; }
   settle_stamp "$slug" "$aid"
   echo "asked $aid: $slug failed, $n items after it ($list)"
 }
 
+# settle_post <slug> <file> <options> <recommend> <why> <context> <question> -> the id of the gate ask a settle files
+# about the chain of <slug>, in <file>'s project and profile, its resume running settle-after <slug> with that id;
+# fails printing why it did not post.
+settle_post() {
+  local prof err aid
+  prof="$(fm_get "$2" profile)"
+  err="$(mktemp)"
+  aid="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
+    AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" post --kind gate --project "$(fm_get "$2" project)" \
+    ${prof:+--profile "$prof"} \
+    --options "$3" --recommend "$4" --why "nothing else decides it: $5" \
+    --context "$6" --resume "run: agent-queue settle-after $1" -- "$7" </dev/null 2>"$err" 8>&- 9>&- | tail -n 1)"
+  if ! [[ "$aid" =~ ^[A-Za-z0-9_-]+$ ]]; then grep -m1 . "$err"; rm -f "$err"; return 1; fi
+  rm -f "$err"
+  printf '%s' "$aid"
+}
+
 # settle_stamp <slug> <ask id> -- each queued item after the failed <slug> that does not name the ask yet gets
-# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, stages.json).
+# dead_ask: <id>, and the record an item-set line for it (the queue stage takes only item-* actions, flow.json).
 settle_stamp() {
   local slug=$1 aid=$2 i SF
   local -a chain=() files=()
@@ -440,15 +466,10 @@ settle_stamp() {
 # the items back to their rows, drop closes them and their rows (cancel_guard reads the ask), keep leaves
 # them. An answer that picks no option is said, and leaves them as well.
 settle_answer() {
-  local slug=$1 aid=$2 pick f ans names SF
+  local slug=$1 aid=$2 pick ans SF
   local -a chain=() files=()
   exec 9>&-
-  f="$(compgen -G "$AQ_ASKS/*/$aid.md" | awk 'NR == 1')"
-  ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"; pick="${ans,,}"
-  case "$pick" in return | drop | keep) ;; *)
-    names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$aid" 2>/dev/null)" pick=""
-    [ "$(grep -c . <<<"$names")" != 1 ] || pick="${names,,}" ;;
-  esac
+  settle_pick "$aid" return drop keep
   case "$pick" in
     keep) return 0 ;;
     return | drop)
@@ -459,18 +480,143 @@ settle_answer() {
   esac
 }
 
-# settle_after_all -- settle-after for each failed slug the dead hold of a queued item names (dead_root).
+# settle_pick <ask id> <option>... -- sets the caller's pick to the option the answered ask picks: its answer's first
+# word when that is one of <option>, else the one option agent-ask answer-names finds in it, else nothing; and ans
+# to that first word.
+settle_pick() {
+  local aid=$1 f names o
+  shift
+  f="$(compgen -G "$AQ_ASKS/*/$aid.md" | awk 'NR == 1')"
+  ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
+  for o in "$@"; do [ "${ans,,}" != "$o" ] || { pick=$o; return 0; }; done
+  names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$aid" 2>/dev/null)" pick=""
+  [ "$(grep -c . <<<"$names")" != 1 ] || pick="${names,,}"
+}
+
+# settle_after_all -- settle-after for each failed slug the dead hold of a queued item names (dead_root), then
+# settle_dead_ask for each queued item whose own ask: hold is dead (dead_ask_tag).
 settle_after_all() {
   local g root rc=0
-  local -A roots=()
+  local -A roots=() asks=()
   lock_read
   while IFS= read -r g; do
-    root="$(dead_root "$g")" || continue
-    [ "${root#* }" != failed ] || roots[${root% *}]=1
+    if root="$(dead_root "$g")"; then [ "${root#* }" != failed ] || roots[${root% *}]=1
+    elif [ -n "$(dead_ask_tag "$g")" ]; then asks[$(fm_get "$g" slug)]=1; fi
   done < <(items_in "$AQ_DIR/queued")
   unlock_read
   for root in "${!roots[@]}"; do ( cmd_settle_after "$root" ) || rc=1; done
+  for root in "${!asks[@]}"; do ( settle_dead_ask "$root" ) || rc=1; done
   return "$rc"
+}
+
+# settle_dead_ask <slug> [<ask id>] -- a queued item whose ask: hold can never release (ask_dead: cancelled, gone,
+# or answered with another option) goes back to its board row with the queued items after it, as a return sends
+# them: its row carries that #ask/ gate (return_gates), so the board settles it as any dead ask gate (fleet-dispatch
+# settle_answered_gates: posed again, followed to a joined ask, dropped or held). The board row owns a wait on the
+# human, not the queue. An item in that chain with no row cannot carry it, so one ask is filed instead (release
+# the item off the closed ask, or drop the chain), its id stamped as hold_ask: on the item (not dead_ask:, which
+# settle_have reads for a failed after:); its resume runs this again with the id. A slug not queued, or with no
+# dead ask, is left alone.
+settle_dead_ask() {
+  local slug=$1 aid=${2-} have rowless="" stale="" i da err rc=0 why
+  local -a chain=() files=()
+  mkdir -p "$AQ_DIR" && exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 ||
+    { echo "agent-queue: another settle-after holds $AQ_DIR/.settle.lock, so $slug is left to it" >&2; return 0; }
+  lock_read
+  dead_ask_chain "$slug" || { unlock_read; return 0; }
+  have="$(fm_get "${files[0]}" hold_ask)"
+  for i in "${!files[@]}"; do [ -n "$(item_row "${files[i]}")" ] || rowless+=" ${chain[i]}"; done
+  unlock_read
+  [ -z "$aid" ] || [ "$aid" = "$have" ] || return 0
+  if [ -n "$have" ]; then
+    case "$(ask_pending "$have")" in
+      "") SETTLE_RESUME=$aid dead_ask_answer "$slug" "$have"; return ;;
+      cancelled* | "no such ask") stale=$have ;;
+      *) return 0 ;;
+    esac
+  fi
+  [ -z "$rowless" ] || { dead_ask_post "$slug" "${rowless# } has no board row to carry the gate"; return; }
+  exec 9>&-
+  err="$(mktemp)"
+  ( lock; dead_ask_chain "$slug" || { unlock; exit 0; }
+    return_chain "$slug" "its $da hold never releases" "" "" ) 2>"$err" || rc=$?
+  why="$(grep -m1 . "$err")"; cat "$err" >&2; rm -f "$err"
+  [ "$rc" != 0 ] || return 0
+  # A return that refused before closing anything leaves the items queued: ask, or every tick refuses again.
+  exec 9>>"$AQ_DIR/.settle.lock" && flock -w "$LOCK_WAIT" 9 || return "$rc"
+  lock_read
+  dead_ask_chain "$slug" && have="$(fm_get "${files[0]}" hold_ask)" || have=gone
+  unlock_read
+  # A stamp naming the closed ask this call found is no live ask either.
+  [ "$have" = gone ] || [ "${have:-$stale}" != "$stale" ] || dead_ask_post "$slug" "returning them failed: ${why#agent-queue: }" || true
+  return "$rc"
+}
+
+# dead_ask_chain <slug> -> fills the caller's chain and files arrays with the queued <slug> first and the queued
+# items after it (chain_of), and sets da to its ask: tag that can never release (dead_ask_tag); fails when <slug>
+# is not queued or has none. The caller holds the lock.
+dead_ask_chain() {
+  local f s g
+  chain=() files=() da=""
+  f="$(find_item "$1")"
+  [ -n "$f" ] && [ "$(state_of "$f")" = queued ] || return 1
+  da="$(dead_ask_tag "$f")"
+  [ -n "$da" ] || return 1
+  while IFS=$'\t' read -r s g; do chain+=("$s") files+=("$g"); done < <(chain_of "$1" "$f")
+}
+
+# dead_ask_post <slug> <why> -- file the one ask for a queued item whose ask: hold is dead and that could not go
+# back to its row (<why>): release (take that tag off, so it starts) or drop the chain; recommend release for a
+# cancelled or missing ask, drop for one answered with another option.
+dead_ask_post() {
+  local slug=$1 why=$2 title list n st opts rec ctx q aid da
+  local -a chain=() files=()
+  lock_read
+  dead_ask_chain "$slug" || { unlock_read; return 0; }
+  unlock_read
+  title="$(fm_get "${files[0]}" title)"; [ -n "$title" ] || title="$(fm_body "${files[0]}" | awk 'NR==1')"
+  list="${chain[*]}" n=${#chain[@]}
+  st="$(ask_pending "${da#ask:}")"
+  opts="release=take $da off $slug, so it starts on the next pass with room"
+  [ "$n" = 1 ] || opts+=" and the items after it once it lands"
+  opts+="|drop=drop $list from the queue and close their board rows undelivered"
+  case "$st" in answered*) rec=drop ;; *) rec=release ;; esac
+  ctx="A queue item is one task an agent session works; a board row is that task's line on the board. $slug (${title:0:120}) waits on $da, and that ask is $st, so it never starts$([ "$n" = 1 ] || echo ", nor do the $((n - 1)) queued items after it"). It was not sent back to its board row, where the board would settle the closed ask, because $why."
+  q="$slug waits on a closed ask: release it or drop $list?"
+  aid="$(settle_post "$slug" "${files[0]}" "$opts" "$rec" "$slug waits on a closed ask for good" "$ctx" "$q")" ||
+    { echo "agent-queue: the ask for $slug, held on dead $da, did not post ($aid), so it stays as it is for the next settle-after" >&2; return 1; }
+  lock
+  if dead_ask_chain "$slug"; then
+    fm_set "${files[0]}" hold_ask "$aid"
+    item_event item-set "${files[0]}" --why "hold_ask=$aid: $da never releases"
+  fi
+  unlock
+  echo "asked $aid: $slug waits on dead $da ($list)"
+}
+
+# dead_ask_answer <slug> <ask id> -- act on the answered ask about a queued item held on a dead ask: release takes
+# that ask: tag off the item, drop closes the chain and its rows (cancel_guard reads the ask). An answer that picks
+# neither is said on the ask's resume and leaves them.
+dead_ask_answer() {
+  local slug=$1 aid=$2 pick ans t tags="" da
+  local -a chain=() files=()
+  exec 9>&-
+  settle_pick "$aid" release drop
+  case "$pick" in
+    release)
+      lock
+      dead_ask_chain "$slug" || { unlock; return 0; }
+      for t in $(fm_get "${files[0]}" tags); do [ "$t" = "$da" ] || tags+="${tags:+ }$t"; done
+      # The stamp goes with the tag: left, it would read as answered release for the next dead ask: tag too.
+      fm_set "${files[0]}" tags "$tags" hold_ask ""
+      item_event item-set "${files[0]}" --why "tags without $da, hold_ask cleared: ask $aid answered release"
+      unlock
+      echo "released $slug off dead $da (ask $aid)" ;;
+    drop)
+      ( lock; dead_ask_chain "$slug" || { unlock; exit 0; }
+        return_chain "$slug" "its $da hold never releases" "$aid" 1 ) ;;
+    *) [ -z "${SETTLE_RESUME-}" ] || echo "agent-queue: ask $aid on $slug, held on dead $da, is answered '${ans:-nothing}', which picks neither release nor drop, so it stays queued: settle it by hand (agent-queue return $slug --why <why>)" >&2 ;;
+  esac
 }
 
 # cancel_record_only <slug>: an item whose file was deleted outside agent-queue still sits at its

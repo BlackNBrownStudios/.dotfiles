@@ -63,9 +63,8 @@ _plan_sup() { if plan_superseded "$1"; then echo 1; else echo 0; fi; }
 # unchecked, or no checklist and no `## Results` yet (a single-change plan gets one when it lands). A
 # pointer stub is judged as the plan it names (plan_pointer).
 plan_open() {
-  local f="$1" canon p
-  IFS=$'\t' read -r canon _ < <(plan_pointer "$f") || true
-  f="${canon:-$f}"
+  local f p
+  f=$(plan_canon "$1")
   [ -f "$f" ] && ! plan_superseded "$f" || return 1
   p=$(plan_phases "$f")
   case "$p" in
@@ -160,6 +159,13 @@ plan_pointer() {
   printf '%s\t%s\n' "$(realpath -q -- "$path" || printf '%s' "$path")" "$((10#$n))"
 }
 
+# plan_canon <plan file> -> the plan a pointer stub names (plan_pointer), else the file itself.
+plan_canon() {
+  local canon
+  IFS=$'\t' read -r canon _ < <(plan_pointer "$1") || true
+  printf '%s\n' "${canon:-$1}"
+}
+
 # plan_session_phases <plan file> -> plan_phase_list of the phases the session on this plan works: the
 # file's own, or for a pointer stub only the canonical plan's phase N (the stub owns no checklist).
 plan_session_phases() {
@@ -191,8 +197,7 @@ plan_epic_new() {
 
 # plan_overlap_ids [<plan file>] -> each row id on the `Overlap:` line of the plan's `## Reviewed` and the
 # lines under it, up to the next label (`Existing:`, any capitalized word and a colon) or heading. An
-# `epic: new` names every row of its shortlist there (plan-standard.sh), and the approval passes them as
-# `--checked`. Reads stdin with no file.
+# `epic: new` names every row of its shortlist there (plan-standard.sh). Reads stdin with no file.
 plan_overlap_ids() {
   [ $# -eq 0 ] || [ -f "$1" ] || return 0
   awk '/^```/ { f = !f; next } f { next }
@@ -329,11 +334,23 @@ epic_plans() {
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
-# open rows the plan answers (a request row like ucp-134), which agent-land closes once the plan's
-# last phase lands, so the row the human filed closes with the work and not by hand.
+# open rows the plan answers (a request row like ucp-134), which close once the plan's last phase
+# lands (plan_rows_due), so the row the human filed closes with the work and not by hand.
 plan_rows() {
   [ -f "$1" ] || return 0
   sed -nE '/^rows: *(.*)$/{s//\1/p;q;}' "$1" | tr -cs 'A-Za-z0-9-' '\n' | { grep -xiE '[a-z0-9]+-[0-9]+' || true; } | tr 'A-Z' 'a-z' | sort -u
+}
+
+# plan_rows_due <plan file> -> its rows (plan_rows) once nothing of the plan is left to run, the one test of
+# when a plan's rows close: agent-land once it ticks the last phase, and agent-queue when an item closes ok on a
+# plan already finished (a last phase other work landed, closed by its session or settle_landed; ar-6517).
+# rc 0 with the ids; 1 with a phase open or no rows: line; 2 superseded; 3 a deferred phase (its rows wait).
+plan_rows_due() {
+  local ids
+  ids=$(plan_rows "$1") && [ -n "$ids" ] && [ "$(plan_left "$1")" = 0 ] || return 1
+  ! plan_superseded "$1" || return 2
+  ! plan_phase_list "$1" | jq -e 'any(.[]; .state == "deferred")' >/dev/null || return 3
+  printf '%s\n' "$ids"
 }
 
 # phase_takes <phase text> -> each board row the phase line says it takes (`takes ucp-2701`, `takes board
@@ -711,4 +728,16 @@ plan_carried() {
       { split("", r); k = split($2, t, ","); for (i = 1; i <= k; i++) r[t[i]] = 1
         ok = 1; m = split(o, c, ","); for (i = 1; i <= m; i++) if (!(c[i] in r)) ok = 0; if (ok) f = 1 }
       END { exit !f }' "$filed"
+}
+
+# plan_held_today <plan> -> `day` or `big` when the last reconcile_plans pass left the plan for another day
+# (PLANS_HELD, plan_held_mark; big: more open phases than a whole DISPATCH_PLAN_RECONCILE_DAY, filed only by hand),
+# rc 1 when it did not. A record from yesterday still holds until the new day's first pass rewrites it, so the plans
+# it held do not count between midnight and that pass; an older one holds nothing. Keyed by file name, as plan_carried is. fleet-bench's plans_unqueued leaves such a plan out: a
+# hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
+plan_held_today() {
+  local held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-held}"
+  [ -s "$held" ] || return 1
+  awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
+    n == b && ($2 == d || $2 == y) { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"
 }

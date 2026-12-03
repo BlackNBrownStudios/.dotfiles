@@ -126,7 +126,6 @@ start_items() {
     items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
     [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
     [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
-    [ "$rc" -eq 0 ] && [ -n "${PICK_PPASS:-}" ] && POOL_PASSED=1   # pool_pass: spent only by a start
     [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
     [ "$rc" -eq 0 ] && [ "${CHAIN_PASS:-0}" = 1 ] && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
     # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
@@ -138,7 +137,6 @@ start_items() {
     if [ "$rc" -eq 0 ] && [ -n "$PLACE_HOST" ]; then HOST_FREE[$PLACE_HOST]=$(( HOST_FREE[$PLACE_HOST] - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
     elif [ "$rc" -eq 0 ]; then
       UNITS_FREE=$(( UNITS_FREE - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
-      LOCAL_FREE=$(( ${LOCAL_FREE:-$TARGET} - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
     fi
     [ "$rc" -eq 4 ] && taken=$((taken + 1)) || n=$((n + 1))
   done
@@ -189,17 +187,68 @@ start_failed_end() {
 # "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450). A tie keeps
 # the order finding, cluster, load.
 held_pass_why() {
-  local lead='machine pace' top tally
-  tally=$(awk 'NF { if (!($0 in n)) o[++k] = $0; n[$0]++ } END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] }' <<<"$7" \
+  local lead='machine pace' top tally lk='' projs
+  # <causes> lines are "<kind>\t<cause>\t<project>": the tally groups by cause and names the projects
+  # of a project-scoped one; the lead names the projects of its own kind, so no reader takes a
+  # finding or the cluster for a full stop (ar-7280).
+  tally=$(awk -F'\t' 'NF { if (!($2 in n)) o[++k] = $2; n[$2]++
+      if ($3 != "" && $1 != "units" && $1 != "machine" && !(($2, $3) in seen)) { seen[$2, $3] = 1; if (++pc[$2] <= 3) pj[$2] = pj[$2] (pj[$2] == "" ? "" : "/") $3 } }
+    END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$7" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 + $4 )) = 0 ]; then [ "$6" = 0 ] || lead='sprint slots full'; [ "$5" = 0 ] || lead='project share full'
+  elif [ $(( $2 + $3 + $4 )) = 0 ]; then [[ $'\n'"$7" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [ "$6" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$5" = 0 ] || { lead='project share full' lk=share; }
   else
-    lead='finding firing' top=$2
-    [ "$3" -le "$top" ] || lead=cluster top=$3
-    [ "$4" -le "$top" ] || lead='machine pace'
+    lead='finding firing' top=$2 lk=finding
+    [ "$3" -le "$top" ] || { lead=cluster top=$3 lk=cluster; }
+    [ "$4" -le "$top" ] || { lead='machine pace' lk=''; }
+  fi
+  if [ -n "$lk" ]; then
+    projs=$(awk -F'\t' -v k="$lk" '$1 == k && $3 != "" && !($3 in s) { s[$3] = 1; if (++c <= 3) printf "%s%s", (c > 1 ? ", " : ""), $3 } END { if (c > 3) printf ", %d more", c - 3 }' <<<"$7")
+    [ -z "$projs" ] || lead="$lead for $projs"
   fi
   echo "$lead: ${tally:+$tally; }$8"
+}
+
+# held_waits <waits> <causes> -> the tail of a held pass's reason. "every queue item waits" reads as a full
+# stop when a project-scoped hold (finding, cluster, share) is in the mix, so it says what waits on units or pace instead
+# (ar-7280). Any other <waits> (a floor pass's own) stands.
+held_waits() {
+  local n
+  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(finding|cluster|share|sprint)$/ { f = 1 } END { exit !f }' <<<"$2"; then
+    echo "$1"; return
+  fi
+  n=$(awk -F'\t' '$1 == "units" || $1 == "machine" { c++ } END { print c + 0 }' <<<"$2")
+  if [ "$n" = 0 ]; then echo "no item waits on run units or machine pace"
+  elif [ "$n" = 1 ]; then echo "1 other item waits on run units or machine pace"
+  else echo "$n other items wait on run units or machine pace"; fi
+}
+
+# overlap_why <item json> -> why the item waits on live work its row overlaps (`overlaps: <slug>`, agent-queue
+# add_overlap, ar-7421): that item is running, waiting or in review. Nothing for none, for an urgent, red or interrupt
+# item, or once that item is queued again or closed in any way. Read each pass and never stored as a hold, so
+# a cancelled or failed item frees this one on the next pass instead of taking it down, as an after: would (dead_root).
+overlap_why() {
+  local o st
+  [[ "$1" == *'"overlaps":"'?* ]] || return 0
+  o=$(jq -r 'select(.priority != "urgent" and ((" \(.tags // "") ") | test(" #?(red|interrupt) ") | not)) | .overlaps // empty' <<<"$1")
+  [ -n "$o" ] || return 0
+  st=$(agent-queue show "$o" --json 2>/dev/null | jq -r '.state // empty')
+  case "$st" in running | waiting | review) echo "its row overlaps $o's, which is $st (agent-queue set $(jq -r .slug <<<"$1") overlaps= clears it)" ;; esac
+}
+
+# pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the cluster
+# for cluster work, a firing finding, then live work its row overlaps (overlap_why). It sets pick_item's why, cause
+# and kind and counts the hold in chit or fhit (bash scope is dynamic), and reads the cluster once a pick (cread).
+pick_holds() {
+  # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable; nothing else does.
+  if cluster_item "$1"; then
+    [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
+    [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords kind=cluster; return; }
+  fi
+  why=$(held_by "$1" "$FIRING")
+  [ -z "$why" ] || { fhit=$(( fhit + 1 )) cause=$why kind=finding; return; }
+  why=$(overlap_why "$1")
+  [ -z "$why" ] || cause='live work overlaps' kind=overlap
 }
 
 # pick_item <item json lines> -- PICKED is the first item that has a place and no firing finding
@@ -208,61 +257,46 @@ held_pass_why() {
 # PICK_NOTE names the items ahead of PICKED that the project share cap held (share_why), so the start's
 # activity.log line shows the hold firing, or that the cap let PICKED go (its share_door reads let-go). The cap never lets go onto
 # this machine's units while an item it does not hold waits on them (uheld).
-# The place is the host with the most free room (room_share) among this machine, while the item fits in
-# UNITS_FREE and, when there are fleet workers to go to, its own pace is open (machine_why), and every
-# worker that takes it (place_host): a tie stays here, and a worker gets a start while this machine
-# still has room, once it has more. With this machine held or full, the roomiest worker that takes it;
-# the worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first names its class ahead of
-# this machine (place_host first): the dispatcher keeps its own units for the human and plain work.
+# The place is the roomiest worker that takes the item (place_host), whatever this machine's own room:
+# the workstation runs the human's sessions and the work only it can do, so it takes a start only when no worker
+# can (every one full, held or unplaced) or the item stays here (a red, needs:cluster, a stacked item,
+# a codex resume; host_takers), and then while it fits in UNITS_FREE and, when there are fleet workers to
+# go to, its own pace is open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker
+# whose fleet_first names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
 # floor's, so PICK_WHY says so and names the gate (FLOOR_GATE) the rest of the queue waits on: on
 # 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
 # project while the other 40 waited on account pace, which the message never named.
 pick_item() {
   local items="$1" it why need free host mwhy='' mread=0 fhit=0 uwait=0 held=() waits="every queue item waits" reserved='' kept=''
-  local shold=0 sfirst='' shost='' swhy='' mhit=0 ppass='' uheld='' uneed=0 chit=0 cread=0 cwords='' lshare='' sfull slhit=0 cause causes=''
+  local shold=0 sfirst='' shost='' swhy='' mhit=0 uheld='' uneed=0 chit=0 cread=0 cwords='' sfull slhit=0 cause kind causes=''
   share_state; sprint_rows_ready; sfull=$(sprint_slots_full)   # in this shell: one share count and the sprints a process, their live slots a pick
   if [ "${RED_PASS:-0}" = 1 ]; then waits="every red item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${CHAIN_PASS:-0}" = 1 ]; then waits="every chain item waits; the rest wait on ${FLOOR_GATE:-the gate}"
   elif [ "${TRAINEE_PASS:-0}${BATCH_PASS:-0}" != 00 ]; then waits="the trainee floor's item waits"; fi
-  PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED='' PICK_NOTE='' PICK_PPASS=''
+  PICKED='' PICK_WHY='' PICK_FULL=1 PLACE_HOST='' PICK_RESERVED='' PICK_NOTE=''
   load_findings || { PICK_WHY="fleet-bench findings unreadable"; PICK_FULL=0; return 1; }
   free=${UNITS_FREE:-$TARGET}
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
-    host='' why='' uwait=0 cause='run units'
+    host='' why='' uwait=0 cause='run units' kind=units
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
     # so a trainee start reads it here either way.
     if host=$(place_host "$it" first); then :
-    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
-      # Here has room: a worker takes the start only when it has more (place_host's third word).
-      host=''
-      if [ ${#HOST_PROBE[@]} -gt 0 ]; then
-        [ -n "$lshare" ] || lshare=$(local_share)
-        host=$(place_host "$it" '' "$lshare") || host=''
-      fi
     elif host=$(place_host "$it"); then :
+    elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
+      host=''   # no worker takes it, or each is full or held: it starts here
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
       ! cluster_login_item "$it" || why+=", and it needs the cluster login (needs:cluster), so no fleet worker takes it"
-    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; mhit=$(( mhit + 1 )) cause='machine pace'
-    else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace'
+    elif cluster_login_item "$it"; then why="$mwhy, and it needs the cluster login (needs:cluster), which only this machine has"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
+    else why="$mwhy, and no fleet worker takes it"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
     fi
-    ppass=''
-    # Cluster work waits while the cluster (`fleet-shepherd infra`) is red or unreadable, read once a pick; nothing else does.
-    if [ -z "$why" ] && cluster_item "$it"; then
-      [ "$cread" = 1 ] || { cwords=$(fleet-shepherd infra 2>/dev/null); cread=1; }
-      [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords; }
-    fi
-    if [ -z "$why" ]; then
-      why=$(held_by "$it" "$FIRING")
-      if pool_pass "$it" "$why"; then ppass=$why why=''; fi
-      [ -z "$why" ] || { fhit=$(( fhit + 1 )) cause=$why; }
-    fi
-    if [ -z "$why" ]; then why=$(sprint_slots_why "$it" "$sfull"); [ -z "$why" ] || slhit=$(( slhit + 1 )) cause='sprint slots'; fi
+    [ -n "$why" ] || pick_holds "$it"
+    if [ -z "$why" ]; then why=$(sprint_slots_why "$it" "$sfull"); [ -z "$why" ] || slhit=$(( slhit + 1 )) cause='sprint slots' kind=sprint; fi
     if [ -z "$why" ]; then
       why=$(share_why "$it")
-      [ -z "$why" ] || { shold=$(( shold + 1 )) cause='project share'; [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
+      [ -z "$why" ] || { shold=$(( shold + 1 )) cause='project share' kind=share; [ -n "$sfirst" ] || { sfirst=$it shost=$host swhy=$why; }; }
     fi
     # The first urgent item or fresh ask (runs_now) that waits only on units, and could fit them all,
     # keeps the free ones: a later item that would use them waits too, or a stream of light items starves a heavy one.
@@ -285,12 +319,11 @@ pick_item() {
     if [ -z "$why" ]; then
       PICKED=$it PLACE_HOST=$host
       [ "$shold" = 0 ] || PICK_NOTE="; passed $shold item$([ "$shold" = 1 ] || echo s) held by $swhy"
-      [ -z "$ppass" ] || { PICK_PPASS=1; PICK_NOTE+="; urgent, it went past the finding $ppass (one a pass)"; }
       return 0
     fi
     [ "$DRY" = 0 ] || say "queue item $(jq -r .slug <<<"$it") waits: $why"
     held+=("$(jq -r .slug <<<"$it") ($why)")
-    causes+="$cause"$'\n'; [ "$cause" = 'run units' ] || PICK_FULL=0   # units alone held them all, or not
+    causes+="$kind"$'\t'"${cause//[$'\t\n']/ }"$'\t'"$(jq -r '.project // ""' <<<"$it")"$'\n'; [ "$cause" = 'run units' ] || PICK_FULL=0   # units alone held them all, or not
   done <<<"$items"
   # The project share cap lets go when nothing else can start: the first item it held takes the place
   # it had, unless the free units wait for a reserved item or one the share does not hold (uheld); a
@@ -309,7 +342,7 @@ pick_item() {
     fi
   fi
   PICK_WHY=$(held_pass_why "$PICK_FULL" "$fhit" "$chit" "$mhit" "$shold" "$slhit" "$causes" \
-    "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$waits")
+    "$(printf '%s, ' "${held[@]:0:3}")${held[3]:+$(( ${#held[@]} - 3 )) more, }$(held_waits "$waits" "$causes")")
   return 1
 }
 
@@ -381,7 +414,7 @@ preempt_pick() {
   # open worker) it would interrupt a session for a start that cannot run here.
   [ "${OTHER_PASS:-0}" = 0 ] && [ -n "${PICK_RESERVED:-}" ] && [ -z "$(machine_why)" ] && preempt_for "$PICK_RESERVED" || return 1
   PREEMPT_PARKED=1
-  UNITS_FREE=$(( TARGET - $(live_units) )) LOCAL_FREE=$UNITS_FREE
+  UNITS_FREE=$(( TARGET - $(live_units) ))
   pick_item "$PICK_RESERVED"
 }
 
@@ -422,7 +455,7 @@ unpark_preempted() {
   local ledgers f free key sess server w units out items urgent keep=0 held first
   ledgers=$(parked_by preempt)
   [ -n "$ledgers" ] || return 0
-  agent-hold check dispatch >/dev/null 2>&1 || return 0
+  ! stage_held dispatch >/dev/null || return 0
   urgent=$(preempt_items) || return 0
   if [ -n "$urgent" ]; then
     first=$(head -n 1 <<<"$urgent")

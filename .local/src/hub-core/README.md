@@ -12,7 +12,8 @@ Each module's first `//!` line says what it reads and for which part; this map o
 
 | Part | Modules |
 |---|---|
-| Home | `home`, `cards`, `vitals`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `briefing` |
+| Overview | `vitals`, `money` |
+| Home | `home`, `cards`, `signals`, `pager`, `widget_doc`, `phone`, `bar`, `chain`, `briefing` |
 | Daily and Reports | `focus`, `outbox`, `intake`, `intake_review`, `reports`, `proposals` |
 | Log | `actions`, `worklog`, `intake_trace`, `outcomes`, `audit` |
 | Queue | `queue`, `item_history`, `queue_verdict`, `jobs`, `holds`, `flow`, `pipeline` |
@@ -23,5 +24,5 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Infra: machines and pools | `infra`, `machines`, `machine_page`, `host_now`, `host_history`, `pool_page`, `workload`, `jobpods`, `kube_proxy`, `prom` |
 | Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine` |
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `tokens`, `money`, `outbound` |
-| Schedules, Stack, Settings | `schedules`, `stack`, `settings`, `settings_page`, `settings_live`, `app_flags` |
+| Schedules, Stack, Settings | `schedules`, `stack`, `settings`, `settings_page`, `settings_live`, `stage_switch`, `app_flags` |
 | Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `priority`, `plans`, `areas` |

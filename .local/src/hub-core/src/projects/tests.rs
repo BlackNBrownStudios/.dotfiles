@@ -215,15 +215,15 @@ fn a_card_sends_its_in_flight_as_a_count_linking_to_its_queue_never_a_table() {
         ..Default::default()
     };
     let l = flight_line(&c);
-    assert_eq!(l.says, "In flight: 2 running -> Queue (project:focus)");
+    assert_eq!(l.says, "In flight: 2 running -> Flow (project:focus)");
     assert_eq!(l.n, Some(2));
-    assert_eq!(l.href, "#queue?q=project:focus");
+    assert_eq!(l.href, "#flow?q=project:focus");
     let wire = to_json(&Projects {
         cards: vec![c.clone()],
         ..Default::default()
     });
     assert_eq!(wire["cards"][0]["flight"]["n"], 2);
-    assert_eq!(wire["cards"][0]["flight"]["href"], "#queue?q=project:focus");
+    assert_eq!(wire["cards"][0]["flight"]["href"], "#flow?q=project:focus");
     assert!(wire["cards"][0].get("running_table").is_none());
     assert_eq!(wire["cards"][0]["running"][0]["slug"], "b");
     c.running.clear();
@@ -1242,12 +1242,24 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
         agent_queued: 20,
         epic_open: 3,
         epic_backlog: 9,
+        human: 5,
+        profiles: vec![crate::tasks::ProfileTotal {
+            profile: "bnb".into(),
+            agent: 75,
+            human: 5,
+        }],
         ..Default::default()
     }));
     assert_eq!(
         (p.board_open, p.board_running, p.board_queued),
         (Some(75), Some(10), Some(20))
     );
+    assert_eq!(
+        p.board_human,
+        Some(5),
+        "the human sheets' rows ride beside the agent board's"
+    );
+    assert_eq!(p.board_profiles[0].profile, "bnb");
     assert_eq!(
         (p.board_waiting, p.board_epics),
         (Some(45), Some(12)),
@@ -1265,4 +1277,5 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
         ),
         (None, None, None, None, None)
     );
+    assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
 }

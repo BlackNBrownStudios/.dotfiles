@@ -203,7 +203,7 @@ fn a_rolled_off_sheet_row_reopens_from_the_agent_note() {
     );
     let s = fs::read_to_string(&sheet).unwrap();
     assert!(
-        s.contains("- [ ] feat(ui): one #high <!-- id:sc-1 -->"),
+        s.contains("- [ ] feat(ui): one #high <!-- id:sc-1 reopened:"),
         "{s}"
     );
     assert!(!fs::read_to_string(&note).unwrap().contains("sc-1"));
@@ -541,7 +541,7 @@ fn an_origin_counts_only_from_the_runner_or_the_script_it_names() {
     let zsh = "/bin/zsh -c notes";
     // A queue item's claim alone is named for the outbox note.
     let claimed = w(s("q1"), None, Some("agent-ask"), zsh, false);
-    assert!(claimed.inboxes() && !claimed.self_checks());
+    assert!(claimed.inboxes());
     assert_eq!(claimed.refused.as_deref(), Some("agent-ask"));
     // The named script vouches for the name, which labels the row but files nothing: a queue
     // item's row still waits for ingest.
@@ -576,22 +576,22 @@ fn an_origin_counts_only_from_the_runner_or_the_script_it_names() {
 }
 
 #[test]
-fn a_hand_session_checks_its_own_add_and_its_tool_does_not_and_a_person_neither() {
+fn the_humans_own_session_takes_the_one_path_whatever_it_runs_and_a_person_files_now() {
     let argv = |a: &str| a.split(' ').map(str::to_string).collect::<Vec<_>>();
     let w =
         |o, parent: &str, plan| Writer::of(None, Some("c1".into()), None, o, &argv(parent), plan);
     let zsh = "/bin/zsh -c notes";
-    // A hand session (no queue item or runner) checks its own add, whatever --origin it
-    // types; its own tool (agent-queue's story row) files without the check, and any other
-    // script it runs is that script's row, which waits for ingest.
-    let hand = w(Some("plan"), zsh, true);
-    assert!(!hand.inboxes() && hand.self_checks());
+    // The human's own session (no queue item or runner) waits for intake whatever --origin it
+    // types or tool it runs (ar-7422): an unvouched `plan` is refused, a vouched story row is
+    // named, and both wait.
+    let typed = w(Some("plan"), zsh, true);
+    assert!(typed.inboxes() && typed.refused.as_deref() == Some("plan"));
     let story = w(Some("agent-queue"), "bash /b/agent-queue", false);
-    assert!(!story.inboxes() && !story.self_checks());
+    assert!(story.inboxes() && story.carried());
     assert!(w(Some("agent-ask"), "bash /b/agent-ask", false).inboxes());
-    // A person's terminal is no automated writer, whatever it passes.
+    // NEGATIVE CONTROL: a person's terminal is no automated writer, whatever it passes.
     let person = |o| Writer::of(None, None, None, o, &argv(zsh), false);
-    assert!(!person(Some("anything")).inboxes() && !person(Some("anything")).self_checks());
+    assert!(!person(Some("anything")).inboxes() && !person(Some("anything")).held_to_grammar());
     assert!(person(None).person);
 }
 
@@ -659,7 +659,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
         ..Writer::human()
     };
     let add_as = |text: &str, want: Option<&str>, w: &Writer| {
-        add_via(
+        intake::file(
             &v.p,
             &v.log,
             "scratch",
@@ -733,7 +733,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     let argv = vec!["/bin/zsh".to_string()];
     let s = |v: &str| Some(v.to_string());
     let item = Writer::of(s("q1"), None, None, None, &argv, false);
-    let hand = Writer::of(None, s("c1"), None, None, &argv, false);
+    let session = Writer::of(None, s("c1"), None, None, &argv, false);
     let person = Writer::of(None, None, None, None, &argv, false);
     let id = |i: &str| Pick::Id(i.to_string());
     let held = id("sc-1");
@@ -749,7 +749,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
         move_task(&v.p, &v.log, "scratch", pick, "v0.1.1", Lane::Human, w)
     };
     refused(mv(&held, &item));
-    refused(mv(&held, &hand));
+    refused(mv(&held, &session));
     refused(step(&v.p, &v.log, "scratch", &held, 1, Lane::Human, &item));
     let urgent = ["urgent".to_string()];
     let high = ["high".to_string()];
@@ -761,7 +761,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
         &high,
         &urgent,
         Lane::Human,
-        &hand,
+        &session,
     ));
     refused(tag(
         &v.p,
@@ -789,7 +789,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
             w,
         )
     };
-    refused(words("fix(a): committed row #v0.1.1", &hand));
+    refused(words("fix(a): committed row #v0.1.1", &session));
     assert_eq!(v.read(), before, "a refusal writes nothing");
     // New words that keep the priority and the version aim are an edit like any other.
     assert_eq!(words("fix(a): the committed row", &item).unwrap(), 0);
@@ -812,7 +812,7 @@ fn only_a_person_moves_reprioritizes_or_relocks_an_open_sprints_rows() {
     assert_eq!(mv(&id("sc-2"), &item).unwrap(), 0);
     // A relock replaces a snapshot, so only a person takes one; an empty version queues.
     assert!(crate::window::refuse_relock(&dir, open, &item).is_err());
-    assert!(crate::window::refuse_relock(&dir, open, &hand).is_err());
+    assert!(crate::window::refuse_relock(&dir, open, &session).is_err());
     assert!(crate::window::refuse_relock(&dir, open, &person).is_ok());
     assert!(crate::window::refuse_relock(&dir, next, &item).is_ok());
     // NEGATIVE CONTROL: the person moves the committed row.

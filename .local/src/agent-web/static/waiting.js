@@ -27,7 +27,7 @@ const refreshAsks = coalesce(async () => {
 const refreshWaiting = coalesce(async () => {
   try { st.waiting = await api("/api/home/waiting"); } catch (e) { st.waiting = null; }
   renderBadge();
-  if (st.tab === "queue") qst.render();
+  if (st.tab === "flow") qst.render();
   if (st.tab === "infra") renderInfra();
 });
 function renderBadge() {

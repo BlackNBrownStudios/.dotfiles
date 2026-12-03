@@ -839,7 +839,7 @@ mod tests {
             (fix.assignee.as_str(), fix.assignee_state.as_str()),
             ("agent-28", "running")
         );
-        assert_eq!(fix.assignee_href, "#queue/ar-10");
+        assert_eq!(fix.assignee_href, "#flow/ar-10");
         assert_eq!(fix.prs[0].text, "#14");
         assert_eq!(fix.prs[0].state, "", "a PR the store lacks has no state");
         let wip = &p.rows[0];

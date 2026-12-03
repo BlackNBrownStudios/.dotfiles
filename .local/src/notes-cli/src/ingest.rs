@@ -54,15 +54,15 @@ pub struct Event {
     /// The channel a human's want entered by (`--want`), on the write that stamped `#requested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub want: Option<String>,
-    /// For a row a hand session filed after its self-check (`why: self-check`): the shortlist ids it
-    /// was shown and named in `--checked` as other work.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checked: Vec<String>,
     /// For an `added` agent row: its writer, `ptask add --origin`, else the agentctl runner.
     /// [`ORIGIN_STORY`] is a story row, the board's copy of a queue item added already started,
     /// which `notes log --steps` leaves out of the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// For an `added` row: the live agent-queue item whose row it overlaps (`project_tasks::overlap`),
+    /// which the add holds a queued item after or flags on a running one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlaps: Option<String>,
     /// The agent-queue item the write belongs to or names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -93,7 +93,7 @@ pub fn set(v: Option<&str>) -> Option<String> {
 pub const ORIGIN_STORY: &str = "agent-queue";
 
 /// The stages the inbox page and the board channel read: intake's own lines ([`Event::new`]) and the row
-/// writes ([`Event::row`], stage `backlog`). Every other ledger stage the registry (`stages.json`) names is
+/// writes ([`Event::row`], stage `backlog`). Every other ledger stage the registry (`flow.json`) names is
 /// a chain step that `notes ingest record --stage` writes, so a stage added there stays off the page.
 const INTAKE_STAGES: [&str; 2] = ["intake", "backlog"];
 

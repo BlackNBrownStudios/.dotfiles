@@ -758,6 +758,7 @@ handed_item() {
 # PR sibling_pr found, else the clone's origin, compared case-insensitively; a bare pr: number names no repo and so no PR
 # here. An item running, waiting or parked in this session (item_of's here rule: its session:, or its sessions: with no
 # session:) is this session's own even when item_of could not join it, so it owns nothing here.
+# A fleet worker's item records the bare <server>:<session> of its <host>@ row: with its sessions: id it is the row's own (ar-5878).
 pr_owner() {
   local repo="${3:--}"
   [[ "${4:-}" =~ ^[0-9]+$ ]] || return 0
@@ -765,7 +766,7 @@ pr_owner() {
   jq -rn --arg p "${repo,,}#$4" --arg sid "${5:-}" --arg me "${6:-}" 'first(inputs
     | select((.state // "") | test("^(queued|running|waiting|review)$"))
     | select((.state == "queued") or ((((.session // "") == $me and $me != "")
-        or ((.session // "") == "" and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
+        or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
     | select(.pr // "" | tostring | ascii_downcase | split(" ") | any(. == $p)) | .slug) // empty' <<<"$1" 2>/dev/null
 }
 

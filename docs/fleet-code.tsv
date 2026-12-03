@@ -946,6 +946,7 @@ fleet-dispatch	restoring	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_row_tries	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	item_ask	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	close_row	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	settle_held	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	settle_row	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	row_newer_item	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	item_pr_state	.local/src/fleet-dispatch/lib/settle.sh
@@ -1027,8 +1028,6 @@ fleet-dispatch	pace_target	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_state	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_set	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_count	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	share_full	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	share_full_names	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_floor	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_why	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	share_door_of	.local/src/fleet-dispatch/lib/pace.sh
@@ -1069,7 +1068,6 @@ fleet-dispatch	other_source_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	short_floor_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	load_findings	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	landing_deep	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	pool_pass	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	finding_hold	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_by	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	firing_findings	.local/src/fleet-dispatch/lib/pace.sh
@@ -1093,6 +1091,8 @@ fleet-dispatch	low_water_floors	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	held_state	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	held_clears	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_stopped	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	stopped_line	.local/src/fleet-dispatch/lib/status.sh
+fleet-dispatch	stage_stopped	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	starved_side	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	dead_holds	.local/src/fleet-dispatch/lib/status.sh
@@ -1108,6 +1108,7 @@ fleet-dispatch	last_run_start	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	headroom_last	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	dispatch_stats	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	ready_probe_why	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	probe_models_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	harness_ready_why	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_harness_ready	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_kit	.local/src/fleet-dispatch/lib/hosts.sh
@@ -1123,11 +1124,11 @@ fleet-dispatch	host_agent	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_lacks_clone	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_takers	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	room_share	.local/src/fleet-dispatch/lib/hosts.sh
-fleet-dispatch	mem_avail_pct	.local/src/fleet-dispatch/lib/hosts.sh
-fleet-dispatch	local_share	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_share	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	place_host	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	stuck_on	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	host_alerts	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	host_fails	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_rows	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	hosts_write	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_hosts	.local/src/fleet-dispatch/lib/hosts.sh
@@ -1157,14 +1158,16 @@ fleet-dispatch	fill_now	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	judge_once	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	day_picks	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	row_task	.local/src/fleet-dispatch/lib/fill.sh
-fleet-dispatch	finding_held_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	fill_day	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	top_up_fill	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	fill_promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	item_tag_depth	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	project_gaps	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	floor_shortfall	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	class_gap	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	take_epic	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	promote	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_promote	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_pull_after	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	pull_closed_after	.local/src/fleet-dispatch/lib/fill.sh
@@ -1422,7 +1425,11 @@ fleet-bench	release_kpis	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_counts	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_origins	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_defaults	.local/src/fleet-bench/lib/chain.sh
-fleet-bench	row_reopens	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	row_last	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_grace	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	stores_behind	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphans_unless_behind	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_links	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_release	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_board	.local/src/fleet-bench/lib/chain.sh

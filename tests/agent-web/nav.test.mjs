@@ -48,8 +48,8 @@ test("the open tab's anchors are listed under its button, by their own headings"
 });
 
 test("a fold is listed by its heading's title, without the count beside it", () => {
-  show("queue", [anchor("sec-flow", "Flow"), anchor("sec-candidates", "Candidates", "DETAILS")]);
-  assert.match(outline.innerHTML, /data-sec="candidates">Candidates</);
+  show("log", [anchor("sec-work", "Work"), anchor("sec-history", "History", "DETAILS")]);
+  assert.match(outline.innerHTML, /data-sec="history">History</);
 });
 
 test("a record's anchor (an Archive day) is not listed, only the sections around it", () => {
@@ -93,7 +93,7 @@ test("a repaint with the same sections writes nothing", () => {
 
 test("a click opens that section on the showing board, not a same-named one on a hidden board", () => {
   const hidden = anchor("sec-table", "Queue", "DETAILS");
-  boards.queue = { querySelectorAll: () => [hidden] };
+  boards.flow = { querySelectorAll: () => [hidden] };
   const here = anchor("sec-table", "Costs", "DETAILS");
   show("costs", [anchor("sec-burn", "Burn"), here]);
   outline.onclick({ target: { closest: () => ({ dataset: { sec: "table" } }) } });

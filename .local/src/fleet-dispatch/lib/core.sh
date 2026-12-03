@@ -118,7 +118,7 @@ pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
-# steps go under their own stage of the registry (stages.json): promote_event, settle_event.
+# steps go under their own stage of the registry (flow.json): promote_event, settle_event.
 dispatch_event() { chain_event dispatch "$@" --by fleet-dispatch; }
 # promote_event <action> <project> <text> [record flags...] -> a row promoted (board -> queue) or refused.
 promote_event() { chain_event promote "$@" --by fleet-dispatch; }
@@ -286,22 +286,26 @@ cmd_item_tier() {
   item_tier "$it"
 }
 
-# rows <profile> <project> <lane> -> "<key>\t<raw line>" for each OPEN row on the open version. The
-# key is the row's id, which outlives an edit to its text; a row with no id yet goes by its text
-# until promote starts it, which stamps one.
+# rows <profile> <project> <lane> [all] -> "<key>\t<raw line>" for each OPEN row on the open version, or with
+# `all` on every release (notes' fifth column, the version, cut). The key is the row's id, which outlives an
+# edit to its text; a row with no id yet goes by its text until promote starts it, which stamps one.
 rows() {
-  local flag=()
+  local flag=() all=()
   [ "$3" = agent ] && flag=(--agent)
-  np "$1" ptask "$2" "${flag[@]}" list 2>/dev/null | cut -f3- |
+  [ "${4:-}" != all ] || all=(--all)
+  np "$1" ptask "$2" "${flag[@]}" list "${all[@]}" 2>/dev/null | cut -f3,4 |
     sed -E 's/^[^\t]*\t(.*<!--([^>]* )?id:([a-z]{2,4}-[0-9]+)( [^>]*)?-->[[:space:]]*)$/\3\t\1/'
 }
 
 # row_line <profile> <project> <lane> <key> -> that row's raw line, nothing when it is not on the
 # board. The board is read whole first: piped into something that stops early, a large board dies
-# of SIGPIPE and pipefail reads the 141 as "not there".
+# of SIGPIPE and pipefail reads the 141 as "not there". It reads every release, as fleet-triage's
+# board_key_rows does: a row is found by its key wherever it is aimed. Read on the open release alone,
+# triage found a watch red's row aimed at v0.3.1 and promote refused it as "not on the board as given"
+# every pass, so store-sync-fresh sat 7h paged with no item (2026-12-01, ar-7282).
 row_line() {
   local board
-  board=$(rows "$1" "$2" "$3")
+  board=$(rows "$1" "$2" "$3" all)
   K="$4" awk -F'\t' '$1 == ENVIRON["K"] { print substr($0, length($1) + 2); exit }' <<<"$board"
 }
 
@@ -447,6 +451,30 @@ queue_headroom() {
   agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
 }
 
+# trim_to_cap -- agent-queue trim: an over-cap queue's last-ranked runnable items go back to their board rows, so
+# the queue is at its cap before triage queues reds (make_room takes a red in only exactly at the cap) and before
+# the fill reads queue_headroom. Exempt adds, holds that clear and requeues raise the count with no add checked
+# (agent-queue cmd_trim, ar-5767). A failed trim is a line and never stops the pass: admission still holds each add.
+trim_to_cap() {
+  local out rc
+  out=$(agent-queue trim 2>&1); rc=$?   # stderr is each return's lines, and on a failure its reason
+  if [ "$rc" = 0 ]; then
+    out=$(grep '^trim: ' <<<"$out"); [ -z "$out" ] || say "$out"
+  else say "trim: agent-queue trim exited $rc (${out##*$'\n'}), so the queue may stay over its cap this pass"; fi
+}
+
+# low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
+# when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
+# so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
+# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). The cap is read as agent-queue's aq_cap reads it
+# (AGENT_QUEUE_CAP, else the setting queue.cap; 0 is no cap), not by `agent-queue admission`, which takes 0.8s
+# against 0.04s and held CI shards past their 10 minutes. Unreadable or 0, it is DISPATCH_LOW_WATER.
+low_water() {
+  local cap
+  cap=${AGENT_QUEUE_CAP:-$(settings get queue.cap 2>/dev/null)}
+  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
+}
+
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
@@ -457,7 +485,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | exits | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | exits | drain | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
   case "${1:-}" in
     run)
@@ -465,19 +493,19 @@ main() {
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
-      # After the pass, so the floors and the cap's let-go have started what they would; under its lock.
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || held_return
+      # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }
       pass_mark share
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || ! adopt_due || cmd_adopt_prs >/dev/null || true
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
       if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
-      # rows unjudged. A pass whose fill judged already does not judge again (judge_once).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || ! agent-hold check dispatch >/dev/null 2>&1 || { load_pool_idle; judge_once; } || true
+      # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
@@ -498,7 +526,7 @@ main() {
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
-    exits) shift; skip_exits "$@" ;;
+    exits) shift; skip_exits "$@" ;; drain) shift; cmd_drain "$@" ;;   # one line: main() is at its shape-grow limit
     stale) shift; ask_stale_skips "$@" ;;
     reap) cmd_reap ;;
     starved) cmd_starved ;;

@@ -93,7 +93,7 @@ impl App {
         if (home || self.tab == Tab::Schedules) && self.schedules_due() {
             self.read_schedules();
         }
-        if self.tab == Tab::Queue {
+        if self.tab == Tab::Flow {
             self.read_pipeline();
         }
         if self.tab == Tab::Log {
@@ -106,6 +106,31 @@ impl App {
         if home {
             self.read_home();
             self.read_cards();
+        }
+    }
+
+    /// The polled reads: the result lands, and the next read starts while its tab is open.
+    fn handle_polled(&mut self, m: Msg) {
+        match m {
+            Msg::Stack(s) => {
+                self.stv.clamp(self.polls.stack.got(*s));
+                if self.polls.stack.read.done() && self.tab == Tab::Stack {
+                    self.read_stack();
+                }
+            }
+            Msg::Settings(s) => {
+                self.polls.settings.got(*s);
+                if self.polls.settings.read.done() && self.tab == Tab::Settings {
+                    self.read_settings();
+                }
+            }
+            Msg::Money(m) => {
+                self.polls.money.got(*m);
+                if self.polls.money.read.done() && self.tab == Tab::Overview {
+                    self.read_money();
+                }
+            }
+            _ => {}
         }
     }
 
@@ -140,18 +165,7 @@ impl App {
                     self.read_costs();
                 }
             }
-            Msg::Stack(s) => {
-                self.stv.clamp(self.stack.got(*s));
-                if self.stack.read.done() && self.tab == Tab::Stack {
-                    self.read_stack();
-                }
-            }
-            Msg::Settings(s) => {
-                self.settings.got(*s);
-                if self.settings.read.done() && self.tab == Tab::Settings {
-                    self.read_settings();
-                }
-            }
+            m @ (Msg::Stack(_) | Msg::Settings(_) | Msg::Money(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -352,8 +366,9 @@ impl App {
                     self.read_runner();
                 }
             }
+            Msg::Stages(s) => self.line.stages = *s,
             Msg::Pipeline(r) => {
-                self.pipeline = Some(r);
+                self.line.pipeline = Some(r);
                 if self.pipeline_read.done() {
                     self.read_pipeline();
                 }
@@ -548,7 +563,7 @@ impl App {
         if k.modifiers.contains(KeyModifiers::CONTROL) && matches!(k.code, KeyCode::Char('d' | 'u'))
         {
             let half = (self.page / 2).max(1);
-            if self.tab == Tab::Queue {
+            if self.tab == Tab::Flow {
                 self.queue_key(k);
                 self.read_history();
             } else if k.code == KeyCode::Char('d') {
@@ -581,7 +596,7 @@ impl App {
         if self.tab == Tab::Sessions && self.sessions_key(k) {
             return true;
         }
-        if self.tab == Tab::Queue {
+        if self.tab == Tab::Flow {
             let took = self.queue_key(k);
             self.read_history();
             if took {
@@ -598,7 +613,7 @@ impl App {
         if self.tab == Tab::Schedules && self.schedules_key(k) {
             return true;
         }
-        if self.tab == Tab::Stack && self.stv.key(k, self.stack.data.as_ref(), self.page) {
+        if self.tab == Tab::Stack && self.stv.key(k, self.polls.stack.data.as_ref(), self.page) {
             return true;
         }
         self.tab == Tab::Releases && self.releases_key(k)
@@ -694,7 +709,7 @@ impl App {
         if self.tab == Tab::Costs {
             self.read_costs();
         }
-        if self.tab == Tab::Queue {
+        if self.tab == Tab::Flow {
             self.read_candidates();
             self.read_pipeline();
         }
@@ -771,7 +786,7 @@ impl App {
         true
     }
 
-    /// `hub tab 'queue <word>'`: the Queue table under that word; an item's slug also selects
+    /// `hub tab 'flow <word>'`: the Flow table under that word; an item's slug also selects
     /// the item and opens its record, as `#queue/<slug>` does on the web.
     pub(super) fn open_queue(&mut self, q: &str) {
         self.qv.open(q);
@@ -927,7 +942,7 @@ impl App {
                     }
                 }
             }
-            (Tab::Queue, Some(q)) => self.open_queue(&q),
+            (Tab::Flow, Some(q)) => self.open_queue(&q),
             // An inner tab's or a section's name (`runners`, `fleet`, `shepherd`) shows that inner
             // tab; any other word is a session to open.
             (Tab::Sessions, Some(q)) => match crate::innertabs::named(sessions_tab(), &q) {

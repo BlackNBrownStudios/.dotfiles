@@ -166,11 +166,16 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         ..Default::default()
     });
     assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
-    // Done answers once the queue is read; with no day-log record its PRs are a dash, never 0.
-    assert_eq!((g[0].tab, g[0].big.as_str()), ("done", "-"));
+    // Done answers once the queue is read: the shipped count is its headline, and with no day-log
+    // record the PRs merged are a dash, never 0.
+    assert_eq!((g[5].tab, g[5].big.as_str()), ("done", "0"));
+    assert_eq!(g[5].level, Level::Warn);
+    assert_eq!(
+        g[5].parts.last().map(|p| p.value.as_str()),
+        Some(crate::reading::NOT_READ)
+    );
+    assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
     assert_eq!(g[0].level, Level::Nodata);
-    assert_eq!((g[1].big.as_str(), g[1].unit.as_str()), ("-", "reading"));
-    assert_eq!(g[1].level, Level::Nodata);
     assert_eq!(
         (g[7].tab, g[7].big.as_str(), g[7].error.as_deref()),
         ("costs", "NO DATA", Some("prometheus: timeout"))
@@ -180,8 +185,8 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[0].link.href(), g[1].link.href()),
-        ("#queue".to_string(), "#infra".to_string())
+        (g[5].link.href(), g[0].link.href()),
+        ("#flow".to_string(), "#infra".to_string())
     );
 }
 
@@ -375,17 +380,10 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         .parts
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
-        .take(4)
+        .take(2)
         .collect();
-    assert_eq!(
-        parts,
-        [
-            ("Running", "1"),
-            ("On a PR", "1"),
-            ("On deck", "1"),
-            ("Held", "1")
-        ]
-    );
+    // Running and On a PR are the Home head's counts, so the card does not say them twice.
+    assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
     // A waiting item is Needs you's fact (Blocked), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
@@ -393,7 +391,7 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
     assert_eq!(c.lists.last().unwrap().head, "Flow");
     assert_eq!(
         (flow(&c)[0].text.as_str(), flow(&c)[0].sub.as_str()),
-        ("Bottleneck: needs you, age p90 9h00m (225% of 4h00m).", "")
+        ("Bottleneck: waiting, age p90 9h00m (225% of 4h00m).", "")
     );
     // A snapshot that could not be read is said on the card, never as no bottleneck.
     let c = queue(&held, Some(&Err("state.json: bad json".into())), 0);
@@ -469,11 +467,8 @@ fn queue_lists_the_running_the_parked_and_the_next_with_an_empty_state_for_each(
     assert_eq!(queue(&many, None, 0).lists[0].rows.len(), SHOWN_FIRST);
 }
 
-#[test]
-fn queue_rows_are_the_flow_verdict_with_its_do_and_the_card_wears_the_worst() {
-    use crate::flow::tests::{pipe, queue as q};
-    use crate::prom::Series;
-    let s = |topic: &str, name: &str, v: f64| Series {
+fn mqtt(topic: &str, name: &str, v: f64) -> crate::prom::Series {
+    crate::prom::Series {
         labels: [
             ("__name__".to_string(), format!("mqtt_{name}")),
             ("topic".to_string(), format!("agents_h1_main_{topic}")),
@@ -481,51 +476,59 @@ fn queue_rows_are_the_flow_verdict_with_its_do_and_the_card_wears_the_worst() {
         .into(),
         value: Some(v),
         points: vec![],
-    };
-    let mut held = q();
+    }
+}
+
+/// A queue whose dispatch hold starved it: the worst tone is red, with exceptions to draw.
+fn held_queue() -> crate::queue::Queue {
+    let mut held = crate::flow::tests::queue();
     held.verdict = Some(crate::queue_verdict::Verdict::from_series(
         &[
-            s("summary_dispatch", "runnable", 2.0),
-            s("summary_dispatch", "last_pass_epoch", 990.0),
-            s("summary_dispatch", "held_s", 600.0),
-            s("summary_dispatch", "room_held_load", 1.0),
-            s("summary_dispatch", "room_load", 11.0),
-            s("summary_dispatch", "room_load_at_hold", 30.0),
-            s("summary_dispatch", "room_load_cap", 25.0),
-            s("summary_dispatch", "room_max_live", 40.0),
-            s("summary_dispatch", "room_total_live", 20.0),
-            s("summary_shepherd", "unhandled", 1.0),
-            s("watch_queue_starved", "tripped", 1.0),
+            mqtt("summary_dispatch", "runnable", 2.0),
+            mqtt("summary_dispatch", "last_pass_epoch", 990.0),
+            mqtt("summary_dispatch", "held_s", 600.0),
+            mqtt("summary_dispatch", "room_held_load", 1.0),
+            mqtt("summary_dispatch", "room_load", 11.0),
+            mqtt("summary_dispatch", "room_load_at_hold", 30.0),
+            mqtt("summary_dispatch", "room_load_cap", 25.0),
+            mqtt("summary_dispatch", "room_max_live", 40.0),
+            mqtt("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_shepherd", "unhandled", 1.0),
+            mqtt("watch_queue_starved", "tripped", 1.0),
         ],
         1000,
     ));
+    held
+}
+
+#[test]
+fn the_card_wears_the_verdict_worst_and_its_flow_rows_are_the_headline_then_the_exception_count() {
+    use crate::flow::tests::pipe;
+    let held = held_queue();
     let c = queue(&held, Some(&Ok(Some(pipe(2.25)))), 1000);
     assert_eq!(c.level, Level::Red, "a hold that starved the queue is red");
+    // The lines are drawn under their nodes on the Flow tab, so the card says the snapshot's
+    // headline and how many exceptions there are, never a second copy of each line.
     let rows: Vec<_> = flow(&c)
         .iter()
-        .map(|r| (r.level, r.text.as_str(), r.sub.as_str()))
+        .map(|r| (r.level, r.text.as_str()))
         .collect();
-    assert_eq!(
-        rows[0],
-        (
-            Level::Red,
-            "Dispatch paused 10m: load 30 is over its cap of 25",
-            "See the fleet-pace skill"
-        )
+    assert_eq!(rows.len(), 2, "{rows:?}");
+    assert_eq!(rows[0].0, Level::Warn);
+    assert!(rows[0].1.starts_with("Bottleneck: waiting, "), "{rows:?}");
+    assert_eq!(rows[1].0, Level::Red);
+    assert!(
+        rows[1].1.ends_with("exception(s), drawn on the Flow tab"),
+        "{rows:?}"
     );
-    assert_eq!(
-        rows[rows.len() - 2],
-        (
-            Level::Warn,
-            "1 shepherd due line(s) unhandled",
-            "Use the shepherd skill, triage"
-        )
-    );
-    assert!(rows
-        .last()
-        .unwrap()
-        .1
-        .starts_with("Bottleneck: needs you, "));
+    // With no headline there is only the count.
+    let c2 = queue(&held, None, 1000);
+    let rows: Vec<_> = flow(&c2)
+        .iter()
+        .map(|r| (r.level, r.text.as_str()))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, Level::Red);
     let part = |l: &str| {
         c.parts
             .iter()
@@ -534,11 +537,15 @@ fn queue_rows_are_the_flow_verdict_with_its_do_and_the_card_wears_the_worst() {
     };
     assert_eq!(part("Sessions"), Some(("20 of 40", Level::Ok)));
     assert_eq!(part("Load"), Some(("30 of 25", Level::Red)));
-    // Negative control: the same queue flowing is one green "Flowing" row and an ok card.
+}
+
+#[test]
+fn the_same_queue_flowing_is_one_green_row_and_an_ok_card() {
+    let mut held = held_queue();
     held.verdict = Some(crate::queue_verdict::Verdict::from_series(
         &[
-            s("summary_dispatch", "runnable", 2.0),
-            s("summary_dispatch", "last_pass_epoch", 990.0),
+            mqtt("summary_dispatch", "runnable", 2.0),
+            mqtt("summary_dispatch", "last_pass_epoch", 990.0),
         ],
         1000,
     ));
@@ -549,15 +556,19 @@ fn queue_rows_are_the_flow_verdict_with_its_do_and_the_card_wears_the_worst() {
         ["Flowing"]
     );
     assert!(c.parts.iter().all(|p| p.label != "Sessions"));
-    // The load is judged on its fractions (24.6 is over a cap of 24.5), and a pass that sent no
-    // load has a Sessions part and no Load part, never a load of 0.
+}
+
+#[test]
+fn the_load_is_judged_on_its_fractions_and_a_pass_with_no_load_has_no_load_part() {
+    // 24.6 is over a cap of 24.5; a pass that sent no load has a Sessions part and no Load part.
+    let mut held = held_queue();
     let mut room = |load: &[(&str, f64)]| {
         let mut series = vec![
-            s("summary_dispatch", "last_pass_epoch", 990.0),
-            s("summary_dispatch", "room_max_live", 40.0),
-            s("summary_dispatch", "room_total_live", 20.0),
+            mqtt("summary_dispatch", "last_pass_epoch", 990.0),
+            mqtt("summary_dispatch", "room_max_live", 40.0),
+            mqtt("summary_dispatch", "room_total_live", 20.0),
         ];
-        series.extend(load.iter().map(|(k, v)| s("summary_dispatch", k, *v)));
+        series.extend(load.iter().map(|(k, v)| mqtt("summary_dispatch", k, *v)));
         held.verdict = Some(crate::queue_verdict::Verdict::from_series(&series, 1000));
         let c = queue(&held, None, 1000);
         let load = c.parts.iter().find(|p| p.label == "Load");
@@ -1075,7 +1086,7 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
     );
     assert_eq!(
         to(&Some(need(Kind::Queue, "q1", None).link())).as_deref(),
-        Some("#queue/q1")
+        Some("#flow/q1")
     );
     // Negative control: a card with no view of its own keeps the plain part, which opens its tab.
     assert_eq!(
@@ -1209,4 +1220,229 @@ fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {
     assert_eq!(v["bar"][0]["tone"], "bad");
     assert_eq!(v["parts"][0]["tone"], "warn");
     assert_eq!(v["lists"][0]["rows"][0]["tone"], "ok");
+}
+
+#[test]
+fn a_pause_with_no_other_exception_is_still_an_exception_never_flowing() {
+    let mut q = crate::flow::tests::queue();
+    q.verdict = Some(crate::queue_verdict::Verdict {
+        paused: Some("load 37 is over its cap of 36".into()),
+        ..Default::default()
+    });
+    let c = queue(&q, None, 1000);
+    let rows: Vec<_> = flow(&c)
+        .iter()
+        .map(|r| (r.level, r.text.as_str()))
+        .collect();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].0, Level::Warn);
+    assert!(rows[0].1.starts_with("1 exception(s)"), "{rows:?}");
+}
+
+#[test]
+fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
+    let q = crate::queue::Queue::default();
+    let m = vec!["o/app".to_string(); 9];
+    let d = crate::phone::Done::read(Some(&q), Some(&m), 0);
+    let by = vec![("app".to_string(), 2), ("web".to_string(), 1)];
+    let c = done(d.as_ref(), Some(Ok(by)));
+    // 9 PRs merged are detail: nothing shipped, so the headline is 0.
+    assert_eq!(
+        (c.big.as_str(), c.unit.as_str(), c.level),
+        ("0", "shipped", Level::Ok)
+    );
+    let parts: Vec<_> = c
+        .parts
+        .iter()
+        .map(|p| (p.label.as_str(), p.value.as_str()))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("Shipped", "0"),
+            ("Checks", "0"),
+            ("PRs merged", "9"),
+            ("Deploys", "3")
+        ]
+    );
+    let rows: Vec<_> = c.lists[1]
+        .rows
+        .iter()
+        .map(|r| (r.text.as_str(), r.sub.as_str()))
+        .collect();
+    assert_eq!(rows, [("app", "2 deploys"), ("web", "1 deploy")]);
+    // Releases unread: the part is a dash, never a 0, and the card keeps its figures.
+    let c = done(d.as_ref(), Some(Err("release-state: boom")));
+    assert_eq!(
+        c.parts.last().map(|p| p.value.as_str()),
+        Some(crate::reading::NOT_READ)
+    );
+    assert!(c.error.is_none());
+    // Still reading: no Deploys part at all.
+    assert!(done(d.as_ref(), None)
+        .parts
+        .iter()
+        .all(|p| p.label != "Deploys"));
+}
+
+#[test]
+fn every_card_sits_in_exactly_one_overview_section() {
+    // One row per ORDER card, in ORDER, so a section filters the one order.
+    let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
+    assert_eq!(ids, ORDER);
+    for (card, site) in SECTION {
+        let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
+        assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
+        // A card named for a tab sits in the tab's site.
+        if let Some(t) = crate::layout::resolve(card) {
+            assert_eq!(t.site, *site, "{card} follows its tab");
+        }
+    }
+    assert_eq!(section("infra"), Some("ops"), "an old id finds its card");
+    assert_eq!(section("nope"), None);
+    let all: usize = ["work", "agents", "ops"]
+        .iter()
+        .map(|s| in_section(s).count())
+        .sum();
+    assert_eq!(all, ORDER.len());
+    assert_eq!(in_section("ops").next(), Some("red"));
+}
+
+fn made(name: &str, basis: &str, usd: f64) -> crate::money::Source {
+    use crate::money::{Amount, Source};
+    Source {
+        name: name.into(),
+        basis: basis.into(),
+        made: Some(vec![Amount {
+            currency: "USD".into(),
+            amount: usd,
+        }]),
+        ..Default::default()
+    }
+}
+
+fn unread(name: &str, basis: &str) -> crate::money::Source {
+    crate::money::Source {
+        name: name.into(),
+        basis: basis.into(),
+        error: Some("no data at 00:00".into()),
+        ..Default::default()
+    }
+}
+
+fn day(
+    sales: Result<Vec<crate::money::Source>, String>,
+    trader: Vec<crate::money::Source>,
+) -> crate::money::Read {
+    crate::money::Read {
+        day: "2026-12-01".into(),
+        sales,
+        trader,
+    }
+}
+
+fn part<'a>(c: &'a Card, label: &str) -> &'a Part {
+    c.parts
+        .iter()
+        .find(|p| p.label == label)
+        .unwrap_or_else(|| panic!("no {label} part"))
+}
+
+#[test]
+fn money_sums_the_usd_read_with_a_sign_and_one_line_per_source() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Ok(vec![made("App Store", "proceeds", 12.5)]),
+        vec![made("Alpaca (paper)", PNL, -3.0)],
+    ));
+    assert_eq!(
+        (c.big.as_str(), c.unit.as_str()),
+        ("+$9.50", "made yesterday")
+    );
+    assert_eq!(c.level, Level::Ok);
+    assert_eq!(part(&c, "Stores").value, "+$12.50");
+    assert_eq!(part(&c, "Trader").value, "-$3.00");
+    let rows = &c.lists[0].rows;
+    assert_eq!(c.lists[0].head, "Yesterday");
+    assert_eq!(rows.len(), 2, "no source is cut off the card");
+    assert_eq!(rows[1].text, "Alpaca (paper): lost $3.00 yesterday.");
+    assert_eq!(
+        c.link.href(),
+        "#daily",
+        "the briefing's Money section is the one place"
+    );
+    assert!(
+        !ORDER.contains(&"money"),
+        "Home asks what needs me: Money is the Overview's"
+    );
+}
+
+#[test]
+fn a_money_source_not_read_is_amber_and_never_a_zero() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Ok(vec![made("App Store", "proceeds", 2.0)]),
+        vec![
+            unread("Alpaca (paper)", PNL),
+            made("Kalshi paper league", PNL, 1.0),
+        ],
+    ));
+    assert_eq!(c.big, "+$3.00");
+    assert_eq!(c.level, Level::Warn);
+    assert_eq!(part(&c, "Trader").level, Level::Warn, "one of two read");
+    assert!(c
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("Alpaca (paper): no data"));
+    let down = &c.lists[0].rows[1];
+    assert_eq!(down.level, Level::Warn);
+    assert!(
+        down.text.starts_with("Alpaca (paper): not read"),
+        "{}",
+        down.text
+    );
+}
+
+#[test]
+fn money_with_no_source_read_is_no_data_with_every_reason() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Err("store-sales: not found".into()),
+        vec![unread("Alpaca (paper)", PNL)],
+    ));
+    assert_eq!(c.big, NO_DATA.to_uppercase());
+    assert_eq!(c.level, Level::Nodata);
+    let why = c.error.unwrap();
+    assert!(why.contains("store-sales: not found"), "{why}");
+    assert!(why.contains("Alpaca (paper): no data"), "{why}");
+}
+
+#[test]
+fn a_down_store_reader_leaves_stores_no_data_beside_a_read_trader() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Err("store-sales: not found".into()),
+        vec![made("Alpaca (paper)", PNL, 0.0)],
+    ));
+    assert_eq!(c.big, "$0.00", "a read flat day is a zero");
+    assert_eq!(c.level, Level::Warn);
+    let stores = part(&c, "Stores");
+    assert_eq!(
+        (stores.value.as_str(), stores.level),
+        (NO_DATA, Level::Nodata)
+    );
+    assert_eq!(part(&c, "Trader").value, "$0.00");
+}
+
+#[test]
+fn a_store_paid_in_euros_is_amber_and_says_the_sum_leaves_it_out() {
+    let mut s = made("App Store", "proceeds", 0.0);
+    s.made = Some(vec![crate::money::Amount {
+        currency: "EUR".into(),
+        amount: 120.0,
+    }]);
+    let c = money_card(&day(Ok(vec![s]), vec![]));
+    assert_eq!(c.level, Level::Warn, "a green zero would hide the euros");
+    assert_eq!(c.error.as_deref(), Some("EUR is not in the USD sum"));
 }

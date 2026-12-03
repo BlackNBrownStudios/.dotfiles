@@ -12,8 +12,6 @@
 
 // The switches are files and a CLI no event follows, so they are read again at the cadence the server keeps them (LIVE_SECS in settings.rs).
 const SETTINGS_LIVE_MS = 15e3;
-// How long the toast of a click stays, in ms: a UI timer, there is no event to end it.
-const SETTINGS_TOAST_MS = 10e3;
 
 const slive = {
   // The switches, the last refusal per section, the action waiting on its second click ("kind:arg") and the one write in flight.
@@ -77,7 +75,7 @@ const LIVE_TOAST = {
 function settingsShowToast(t) {
   clearTimeout(settingsToastTimer);
   slive.toast = t;
-  if (t) settingsToastTimer = setTimeout(() => { slive.toast = null; settingsRender(); }, SETTINGS_TOAST_MS);
+  if (t) settingsToastTimer = setTimeout(() => { slive.toast = null; settingsRender(); }, TOAST_MS);
 }
 
 const settingsToast = () => slive.toast
@@ -108,9 +106,8 @@ function settingsMode(m) {
   const pick = (name, label, on) => `<button class="${on ? "on" : ""}" data-lk="mode" data-la="${esc(name)}" aria-pressed="${on}"${slive.busy === `mode:${name}` ? " disabled" : ""}>${esc(label)}</button>`;
   const modes = m.modes.map((r) => pick(r.name, r.name, m.by === "hand" && r.name === m.mode)).join("") + pick("auto", "auto", m.by !== "hand");
   const off = m.off_clock ? `<div class="warn">Set by hand: the clock wants ${esc(m.clock_mode)} in the ${esc(m.part)} (${esc(m.window)}). Auto gives it back.</div>` : "";
-  const held = m.dispatch_held_by ? `<div class="warn">Dispatch is held by ${esc(m.dispatch_held_by)}.</div>` : "";
   return `<div class="panel set-form"><div class="set-row"><b>Machine mode</b> <span>${esc(m.mode)}</span> <span class="muted">${esc(m.level)} load, ${m.by === "hand" ? "set by hand" : "by the clock"}</span></div>` +
-    `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${held}${liveMsg("mode")}` +
+    `<div class="seg fseg" role="group" aria-label="Machine mode">${modes}</div>${off}${liveMsg("mode")}` +
     `<div class="muted fold">The same switch as <code>machine-mode</code>; auto returns to the clock. It paces how fast work starts: see <a href="${hrefTo("section", "infra/machines")}">Infra</a> and <a href="${hrefTo("tab", "ci")}">CI</a>.</div></div>`;
 }
 
@@ -124,13 +121,14 @@ function settingsHolds(h) {
   const table = h.rows.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">Nothing is held.</div>`;
-  const note = h.dispatch_held
-    ? `<div class="muted">${h.rows.some((r) => r.resource === "dispatch" && r.can_release) ? "Dispatch is held: release it above to start sessions again." : "Dispatch is held by a session's claim: its holder releases it."}</div>`
-    : "";
-  const form = note + `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="dispatch" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
+  const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="dispatch" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
 }
+
+// A stage's switch sits on its connector in Flow (flow.js `railSwitch`); Settings keeps the one line
+// that says so, and the Holds list below still shows a stage's hold with the rest.
+const settingsStages = () => `<div class="panel muted">Each stage's switch is on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>; a held one shows under Holds.</div>`;
 
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
 // status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
@@ -158,7 +156,9 @@ function settingsSwitches(d) {
   const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
   const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() + secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
+  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() +
+    secHead("settings-stages", "Stages", null, "", "h3") + settingsStages() +
+    secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
 // A red watch's quarantine, held by its owner until a time, or the form to take one: how long, and what the red waits on (the CLI refuses one with no reason).

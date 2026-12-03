@@ -44,7 +44,7 @@ impl App {
         if t == Tab::Reports {
             self.read_reports();
         }
-        if t == Tab::Queue {
+        if t == Tab::Flow {
             self.read_queue();
             self.read_candidates();
             self.read_pipeline();
@@ -210,7 +210,7 @@ impl App {
         }
     }
 
-    /// The Queue tab's own keys (queuetab.rs): j/k, PgUp/PgDn, space, g/G and Ctrl-d/Ctrl-u
+    /// The Flow tab's own keys (queuetab.rs): j/k, PgUp/PgDn, space, g/G and Ctrl-d/Ctrl-u
     /// pick a row or a candidate, `/ f s S x` are the shared table's, Enter opens a row's detail
     /// and Esc closes it or clears the view, c arms a cancel and +/- move the priority of an
     /// active item, C folds or opens the candidates (open at first) and p promotes one. The draw keeps the selected row
@@ -225,24 +225,8 @@ impl App {
             KeyCode::Char('G') | KeyCode::End => self.scroll = usize::MAX / 2,
             _ => {}
         }
-        let line_key = matches!(
-            k.code,
-            KeyCode::Char('[' | ']' | '{' | '}') | KeyCode::Esc | KeyCode::Enter
-        );
-        if line_key && !typing && !k.modifiers.contains(KeyModifiers::CONTROL) {
-            if let Some(q) = &self.queue {
-                let rail =
-                    hub_core::flow::Rail::build(Some(q), self.pipeline.as_ref(), jobs::now());
-                match self.qv.line.key(k.code, &rail) {
-                    flowline::Took::No => {}
-                    flowline::Took::Moved => return true,
-                    flowline::Took::Open(slug) => {
-                        self.open_queue(&slug);
-                        self.scroll = 0;
-                        return true;
-                    }
-                }
-            }
+        if !typing && self.rail_key(k) {
+            return true;
         }
         match self.qv.key(
             k,
@@ -274,6 +258,40 @@ impl App {
             }
             queuetab::Ask::Follow(l) => {
                 self.follow(&l);
+                true
+            }
+        }
+    }
+
+    /// The rail's keys over the Flow table (flowline.rs): `[ ] { }` move the pick, Enter opens
+    /// the marked problem's item and Esc unmarks it. A new pick on the rail picks the table's state
+    /// with it.
+    fn rail_key(&mut self, k: KeyEvent) -> bool {
+        let line_key = matches!(
+            k.code,
+            KeyCode::Char('[' | ']' | '{' | '}') | KeyCode::Esc | KeyCode::Enter
+        );
+        let Some(q) = self.queue.as_ref().filter(|_| line_key) else {
+            return false;
+        };
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        let rail = self.rail(q, jobs::now());
+        let was = self.qv.line.picked(&rail).map(|e| e.key().to_string());
+        match self.qv.line.key(k.code, &rail) {
+            flowline::Took::No => false,
+            flowline::Took::Moved => {
+                if let Some(e) = self.qv.line.picked(&rail) {
+                    if was.as_deref() != Some(e.key()) {
+                        self.qv.follow(e);
+                    }
+                }
+                true
+            }
+            flowline::Took::Open(slug) => {
+                self.open_queue(&slug);
+                self.scroll = 0;
                 true
             }
         }
@@ -650,7 +668,7 @@ impl App {
             queue: self.queue.as_ref().map(Ok),
             merged: merged.as_deref(),
             now: jobs::now(),
-            pipeline: self.pipeline.as_ref(),
+            pipeline: self.line.pipeline.as_ref(),
             alerts: self.alerts.as_ref().map(Ok),
             infra: infra.map(Ok),
             costs: self.costs.as_ref().map(Ok),
@@ -1023,7 +1041,7 @@ impl App {
             },
             KeyCode::Char('i') => match sel.filter(|a| !a.slug.is_empty()) {
                 Some(a) => {
-                    self.go(Tab::Queue);
+                    self.go(Tab::Flow);
                     self.qv.open(&a.slug);
                 }
                 None => return false,
@@ -1214,14 +1232,14 @@ impl App {
     pub(super) fn releases_key(&mut self, k: KeyEvent) -> bool {
         let typing = self.rv.table.typing.is_some();
         let on = self.rv.on();
-        // Left and Right switch the inner tabs (Apps, Flow).
+        // Left and Right switch the inner tabs (Apps, Flow, Flags); Flags is a pointer with no keys of its own.
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
             let to = crate::innertabs::step(releases::tab(), on, k.code == KeyCode::Left);
             self.rv.show(to);
             return true;
         }
-        if on == "flow" {
-            return self.flow_key(k);
+        if matches!(on, "flow" | "flags") {
+            return on == "flow" && self.flow_key(k);
         }
         if self.rv.table.key::<ReleaseApp>(k.code) != Took::No {
             self.sync_changelog();

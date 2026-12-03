@@ -80,6 +80,24 @@ SH
   [ "$(tip "$ORIGIN")" = "$(git -C "$SANDBOX/a" rev-parse HEAD)" ]
 }
 
+@test "a fresh-clone join keeps the machine's no-lease marker, so the new peer never takes the lease" {
+  # As the fleet-agent entrypoint leaves a container's store: no clone, only the marker.
+  mkdir -p "$SANDBOX/a/.sync" && touch "$SANDBOX/a/.sync/no-lease"
+  run on a join
+  assert_success
+  assert_output --partial "fresh peer clone"
+  [ -f "$SANDBOX/a/.sync/peer" ]
+  [ -f "$SANDBOX/a/.sync/no-lease" ]
+}
+
+@test "a fresh-clone join of a store with no marker writes none" {
+  mkdir -p "$SANDBOX/a/queue"
+  run on a join
+  assert_success
+  [ -f "$SANDBOX/a/.sync/peer" ]
+  [ ! -e "$SANDBOX/a/.sync/no-lease" ]
+}
+
 @test "a machine with no store joins by a fresh clone" {
   run on new join
   assert_success
@@ -354,6 +372,29 @@ EOF
   [ -f "$SANDBOX/b/.sync/conflict" ]
 }
 
+@test "a retry on a moved pair keeps the conflict file's first time, so the page says when it stuck" {
+  peer b
+  local other="$SANDBOX/other"
+  git init -q -b master "$other"
+  echo x > "$other/x.md"
+  git -C "$other" add -A && git -C "$other" commit -q -m other
+  git init -q --bare -b master "$R/other.git"
+  git -C "$other" push -q "$R/other.git" master
+  conf "$R/other.git"
+  echo 'state: b' > "$SANDBOX/b/queue/item.md"
+  run on b
+  assert_failure
+  touch -d '2026-12-01 09:58:00' "$SANDBOX/b/.sync/conflict"
+  # A new local commit moves the pair, so the next sync rewrites the file.
+  echo 'state: b2' > "$SANDBOX/b/queue/item.md"
+  git -C "$SANDBOX/b" commit -q -am b2
+  run on b
+  assert_failure
+  assert_equal "$(git -C "$SANDBOX/b" rev-parse HEAD) $(git -C "$SANDBOX/b" rev-parse origin/master)" "$(cat "$SANDBOX/b/.sync/conflict")"
+  assert_equal "$(date -r "$SANDBOX/b/.sync/conflict" '+%Y-%m-%d %H:%M')" "2026-12-01 09:58"
+  [ ! -e "$SANDBOX/b/.sync/conflict.new" ]
+}
+
 @test "a merge being resolved by hand is left alone: no sync stages its conflicted files" {
   peer a; peer b
   echo 'state: a' > "$SANDBOX/a/queue/item.md"
@@ -584,6 +625,25 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
   run flock -n "$SANDBOX/a/.sync/now-wait" true
   assert_success
+}
+
+@test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
+  # fleet-dispatch's worker start pushes this way before the worker pulls: its --now push returned at
+  # once behind a waiter, the worker pulled a stale queued copy, and its session's move conflicted.
+  peer a
+  echo 'state: running' > "$SANDBOX/a/queue/item.md"
+  mkdir -p "$SANDBOX/a/.sync"
+  local before; before=$(tip "$ORIGIN")
+  exec 6>"$SANDBOX/a/.sync/now-wait"
+  flock 6
+  # Negative control: the --now push the start used returns with origin unchanged.
+  run on a --now
+  assert_success
+  assert_equal "$(tip "$ORIGIN")" "$before"
+  run on a
+  exec 6>&-
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: running'
 }
 
 @test "the deploy key goes to ssh as one word, even from a path with a space" {

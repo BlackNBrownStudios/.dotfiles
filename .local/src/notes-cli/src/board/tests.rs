@@ -525,7 +525,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
         ..rows[0].clone()
     });
     assert_eq!(
-        Totals::of(&with_focus, std::slice::from_ref(&proj)),
+        Totals::of(&with_focus, std::slice::from_ref(&proj)).without_profiles(),
         Totals {
             open: 4,
             doing: 1,
@@ -598,45 +598,49 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
 
     // The serialized names are the contract the UIs read.
     let v = serde_json::to_value(&rows[0]).unwrap();
-    for k in [
-        "profile",
-        "project",
-        "lane",
-        "version",
-        "game",
-        "state",
-        "priority",
-        "tier",
-        "worker",
-        "requested",
-        "id",
-        "type",
-        "area",
-        "size",
-        "points",
-        "text",
-        "tags",
-        "tags_cased",
-        "marker",
-        "since",
-        "filed",
-        "sheet",
-        "line",
-        "raw",
-        "automation",
-        "untriaged",
-        "section",
-        "rank",
-        "due",
-        "parent",
-        "weight",
-        "closed",
-        "prs",
-    ] {
+    for k in FEED_KEYS {
         assert!(v.get(k).is_some(), "missing {k}: {v}");
     }
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// The serialized names of a feed row: the contract the UIs read.
+const FEED_KEYS: [&str; 34] = [
+    "profile",
+    "project",
+    "lane",
+    "version",
+    "game",
+    "state",
+    "priority",
+    "tier",
+    "worker",
+    "requested",
+    "id",
+    "type",
+    "area",
+    "size",
+    "points",
+    "text",
+    "tags",
+    "tags_cased",
+    "marker",
+    "since",
+    "filed",
+    "sheet",
+    "line",
+    "raw",
+    "automation",
+    "untriaged",
+    "unbriefed",
+    "section",
+    "rank",
+    "due",
+    "parent",
+    "weight",
+    "closed",
+    "prs",
+];
 
 // The dispatch-relevant tags are fields, not strings a UI greps out of `tags`: the row's own
 // target release, `#plan` as the mode, `#go` and an `#ask/` gate (plan phase 1).
@@ -674,6 +678,59 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
     // `#planet` and `#askew` are other words, not the tags.
     let r = row("- [ ] fix(x): c #planet #askew/1 #gone <!-- id:dm-3 -->");
     assert_eq!((r.mode, r.go, r.ask), (None, false, false));
+}
+
+// `unbriefed` is doctor's `no brief` test on one row (`needs_brief`), read by
+// `agentctl-inbox-plan --backfill`: an open agent row with no goal+check is unbriefed; a briefed
+// row, an exempt one, a closed one and a human-lane row are not.
+#[test]
+fn an_open_agent_row_with_no_brief_is_unbriefed() {
+    let sheet = std::path::Path::new("agent/README.md");
+    let row = |lane: &'static str, line: &str, details: &[&str]| {
+        let o = Origin {
+            profile: "p",
+            project: Some("demo"),
+            lane,
+            version: Some("v0.3.0"),
+            game: None,
+            sheet,
+            sheet_row: true,
+            aim: None,
+        };
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 2).unwrap();
+        let details = details.iter().map(|d| d.to_string()).collect();
+        feed_row(&o, (1, line), details, today).unbriefed
+    };
+    let bare = "- [ ] fix(x): a one-liner #high <!-- id:dm-1 -->";
+    assert!(row("agent", bare, &[]));
+    assert!(
+        row("agent", bare, &["goal: g"]),
+        "a goal alone is half a brief"
+    );
+    assert!(row(
+        "agent",
+        "- [/] fix(x): doing #high <!-- id:dm-2 -->",
+        &[]
+    ));
+    // Negative controls.
+    assert!(!row("agent", bare, &["goal: g", "check: c"]));
+    assert!(!row("agent", bare, &["item: some-plan-p1"]));
+    assert!(!row(
+        "agent",
+        "- [ ] epic(x): an outcome <!-- id:dm-3 -->",
+        &[]
+    ));
+    assert!(!row(
+        "agent",
+        "- [ ] check(watch): web flipped red <!-- id:dm-4 -->",
+        &[]
+    ));
+    assert!(!row(
+        "agent",
+        "- [x] fix(x): closed <!-- id:dm-5 pr:1 -->",
+        &[]
+    ));
+    assert!(!row("human", bare, &[]));
 }
 
 // The feed says where the sweep lays each row out and in what order, so a view groups and

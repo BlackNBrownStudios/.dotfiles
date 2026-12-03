@@ -101,13 +101,13 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
             &hub_core::session_actions::System,
         ));
         // The Queue card's bottleneck is the snapshot's.
-        a.pipeline = Some(hub_core::pipeline::read());
+        a.line.pipeline = Some(hub_core::pipeline::read());
         // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
         // which the live app reads in a worker.
         a.boards = Some(app::Boards::read(&a.files, None));
     }
     // Home counts the queue too, so it is read for the default pages as well.
-    if matches!(tab, None | Some(Tab::Home | Tab::Queue)) {
+    if matches!(tab, None | Some(Tab::Home | Tab::Flow)) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
@@ -119,8 +119,8 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
     let Once { tab, section, w } = o;
     let owned = section.map(str::to_owned);
     let code = match (tab, section) {
-        (Some(Tab::Queue), _) => {
-            once_queue(a, owned);
+        (Some(Tab::Flow), _) => {
+            once_flow(a, owned);
             write_page(a, w, out);
             0
         }
@@ -147,13 +147,14 @@ pub(crate) fn print_own_tab(a: &mut App, o: Once, out: &mut impl Write) -> Optio
     Some(code)
 }
 
-/// Reads the Queue tab's sources and makes it the page.
-fn once_queue(a: &mut App, section: Option<String>) {
-    a.tab = Tab::Queue;
-    a.pipeline = Some(hub_core::pipeline::read());
+/// Reads the Flow tab's sources and makes it the page.
+fn once_flow(a: &mut App, section: Option<String>) {
+    a.tab = Tab::Flow;
+    a.line.pipeline = Some(hub_core::pipeline::read());
+    a.line.stages = hub_core::stage_switch::Stages::read();
     // The Candidates fold, with its `as of`: fleet-dispatch's snapshot, a file read.
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
-    // `--tab 'queue candidates'` opens the fold, as the tab request does.
+    // `--tab 'flow candidates'` opens the fold, as the tab request does.
     a.open_query(section);
     // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
     a.infra = Some(hub_core::infra::Infra {
@@ -238,9 +239,14 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
         // The live app reads each card's tab off-thread; a printed page waits for them here.
         a.read_home_cards_now();
     }
+    // The Overview's Money is a read of its own (`store-sales`, Prometheus), not the infra checks.
+    if matches!(tab, None | Some(Tab::Overview)) {
+        let day = hub_core::briefing::date_before(hub_core::jobs::now(), 1);
+        a.polls.money.data = Some(hub_core::money::read(&day));
+    }
     let tabs = match tab {
         Some(t) => vec![t],
-        None => vec![Tab::Home, Tab::Alerts, Tab::Infra],
+        None => vec![Tab::Overview, Tab::Home, Tab::Alerts, Tab::Infra],
     };
     for (n, t) in tabs.into_iter().enumerate() {
         if n > 0 {

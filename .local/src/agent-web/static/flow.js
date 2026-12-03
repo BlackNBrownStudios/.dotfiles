@@ -1,52 +1,186 @@
 "use strict";
-// The pipeline line that leads the Queue tab: hub-core's `flow::Rail` (`line` in /api/flow), one
-// point per step on a rail, the picked step's detail after it. A click picks a step (the same one
-// again shuts it); none is open at first. Amber is past its bound, red is nothing can leave, and a problem alone is
-// neither. The hub draws the same builder (`flowline.rs`).
+// The rail that heads the Flow tab: hub-core's `flow::Rail` (`line` in /api/flow), the six main
+// states in flow order with the link (stage) that feeds each drawn before it. The picked entry's
+// panel sits under the rail (`railPanel`, drawn by queue.js over the one table): the head's entry
+// (`open`) starts picked; a click picks another, the same one again shuts it. A state is amber
+// past its bound and red when nothing can leave it; a link is red when a hold stops it and amber
+// when a gate paused it. A link's switch holds or releases its stage (`hold-set`,
+// `hold-release`), asked first and undone from its toast. The hub draws the same builder
+// (`flowline.rs`) and writes no hold.
 
-// A step's view: the Queue's section for its state, or the tab it names on its chip. A tab can
-// carry its section (`projects/all`), so it takes the nested slot, which keeps the slash.
+// A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip.
+// A tab can carry its section (`projects/all`), so it takes the nested slot, which keeps the slash.
 function flowHref(to) {
-  if (to.section) return hrefTo("section", to.tab + "/" + to.section);
-  return hrefTo("section", to.tab) + (to.state ? "?s=" + encodeURIComponent(to.state) : "");
+  const chip = to.state ? "?s=" + encodeURIComponent(to.state) : "";
+  return hrefTo("section", to.section ? to.tab + "/" + to.section : to.tab) + chip;
 }
+
+// A sub line under a state's count: `past bound, +752 in 24h`, `23 ready`, `7 waiting`. One that
+// another page owns (`to`) links there from the state's panel, since the point is a button.
+const railSub = (s) => `<span class="rsub${s.hot ? " hot" : ""}">${esc(s.text)}</span>`;
+
+// A rail entry's tone: a stopped state or a held link is bad, a hot one or a link a gate paused
+// amber. The rail draws it as its class, the picked panel's head as its level.
+const railTone = (e) => (e.stopped || e.state === "held" ? "bad" : e.hot || e.state === "paused" ? "warn" : null);
+const railCls = (e) => ({ bad: " stopped", warn: " hot" })[railTone(e)] || "";
 
 function railNode(n, open) {
-  const cls = "rnode" + (n.stopped ? " stopped" : n.hot ? " hot" : "") + (open ? " sel" : "");
-  const mark = n.stopped || n.hot ? "!" : "";
+  const cls = "rnode" + railCls(n) + (open ? " sel" : "");
   return `<button class="${cls}" data-rail="${esc(n.key)}" aria-pressed="${open}"><span class="rdot"></span>` +
-    `<span class="rcount">${mark}${esc(n.count ?? "-")}</span><span class="rlabel">${esc(n.label)}</span>` +
-    `<span class="rsub">${esc(n.sub)}</span></button>`;
+    `<span class="rcount">${esc(n.count ?? "-")}</span><span class="rlabel">${esc(n.label)}</span>` +
+    n.subs.map(railSub).join("") + `</button>`;
 }
+
+// A link's switch (hub-core `Toggle`): `on` holds it, `held` releases it, a session's claim is
+// `held` with no button (its holder releases it), and a gate pause or unread holds draw only the
+// state word, since a hold would change nothing there.
+function railSwitch(l) {
+  const busy = rsw.busy === l.key, a = ` data-switch="${esc(l.key)}"${busy ? " disabled" : ""}`;
+  if (l.switch === "hold") return `<button class="rsw"${a} aria-label="${esc(l.label)} is on: hold it">${busy ? "..." : "on"}</button>`;
+  if (l.switch === "release") return `<button class="rsw held"${a} aria-label="${esc(l.label)} is held: release it">${busy ? "..." : "held"}</button>`;
+  if (l.switch === "locked") return `<span class="rsw held" title="its holder releases it">held</span>`;
+  return l.state !== "on" ? `<span class="rsub">${esc(l.state)}</span>` : "";
+}
+
+// A link: its 24h moves and words, then its switch. The pick and the switch are two buttons, so
+// the entry is a span that carries the key.
+function railLink(l, open) {
+  const cls = "rnode arrow" + railCls(l) + (open ? " sel" : "");
+  return `<span class="${cls}" data-rail="${esc(l.key)}"><button class="rpick" aria-pressed="${open}"><span class="rdot"></span>` +
+    `<span class="rcount">${esc(l.count ?? "-")}</span><span class="rlabel">${esc(l.label)}</span></button>${railSwitch(l)}</span>`;
+}
+
+// The switch's own hold, never the Settings Hold form's draft: a span from HOLD_HOURS
+// (hub-core settings_live; agent-web assets.rs checks it) and a reason that says where it came from.
+const RAIL_HOLD = { hours: 4, reason: "held from Flow" };
+// The write in flight (a link key), its refusal, and the toast of the last one with its Undo.
+const rsw = { busy: "", msg: "", toast: null };
+let railToastTimer = 0;
+function railToast(t, paint) {
+  clearTimeout(railToastTimer);
+  rsw.toast = t;
+  if (t) railToastTimer = setTimeout(() => { rsw.toast = null; paint(); }, TOAST_MS);
+}
+
+// One hold write (the action table's `hold-set` or `hold-release`), asked first unless it is an
+// Undo, then the rail read again.
+async function railWrite(key, name, body, ask, toast, paint) {
+  if (ask && !confirm(ask)) return;
+  rsw.busy = key; rsw.msg = ""; railToast(null, paint);
+  paint();
+  try { await actRun(name, body, true); railToast(toast, paint); } catch (e) { rsw.msg = `${key}: ${e.message}`; }
+  rsw.busy = "";
+  paint();
+  refreshFlow();
+}
+
+// A click on a switch, an Undo or a Dismiss under the rail; false for any other click.
+function railClick(t, r, paint) {
+  if (t.closest("[data-rail-undo]")) {
+    const u = rsw.toast?.undo;
+    railToast(null, paint);
+    if (u) railWrite(u.key, u.name, u.body, null, null, paint); else paint();
+    return true;
+  }
+  if (t.closest("[data-rail-x]")) { rsw.msg = ""; railToast(null, paint); paint(); return true; }
+  const b = t.closest("[data-switch]");
+  if (!b) return false;
+  const l = r?.links.find((k) => k.key === b.dataset.switch);
+  if (!l || rsw.busy) return true;
+  const held = { target: l.hold, hours: String(RAIL_HOLD.hours), reason: RAIL_HOLD.reason }, free = { target: l.hold };
+  if (l.switch === "hold") {
+    railWrite(l.key, "hold-set", held, `Hold ${l.label} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
+      { text: `${l.label} held for ${RAIL_HOLD.hours} hours (was on).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
+  } else if (l.switch === "release") {
+    railWrite(l.key, "hold-release", free, `Release ${l.label}? Work moves ${l.path} again.`,
+      // Its Undo is a new hold of Flow's own span: the old hold's end and reason are gone with it.
+      { text: `${l.label} released (was held by ${l.held?.by || "?"}).`, again: `Hold again for ${RAIL_HOLD.hours} hours`, undo: { key: l.key, name: "hold-set", body: held } }, paint);
+  }
+  return true;
+}
+
+// The last switch's refusal until dismissed, or its toast with an Undo that posts the opposite.
+const railNote = () => (rsw.msg ? errPanel(rsw.msg) + `<button class="btn sm" data-rail-x>Dismiss</button>` : "") + (rsw.toast
+  ? `<div class="toast" role="status"><span>${esc(rsw.toast.text)}</span> <button class="btn sm primary" data-rail-undo>${esc(rsw.toast.again || "Undo")}</button> <button class="btn sm" data-rail-x>Dismiss</button></div>`
+  : "");
 
 function railProblem(t) {
   return t.item ? `<a class="rprob" href="${esc(hrefTo("queue", t.item))}">${esc(t.text)}</a>`
     : `<span class="rprob">${esc(t.text)}</span>`;
 }
 
-// A step's problems are a count and one-line rows behind its click, the newest few; what the
-// step shows on the hub TUI is the same cut (`flowline.rs` SHOWN_PROBLEMS).
+// An entry's problems are a count and one-line rows, the newest few; the hub TUI shows the same
+// cut (`flowline.rs` SHOWN_PROBLEMS).
 const RAIL_PROBLEMS = 5;
-function railDetail(n) {
-  const view = n.to ? ` <a class="glink" href="${esc(flowHref(n.to))}">open</a>` : "";
-  const rows = n.problems.slice(0, RAIL_PROBLEMS), more = n.problems_n - rows.length;
-  return `<div class="rdetail">` +
-    (n.stop ? `<div class="rstop">Stopped: ${esc(n.stop)}</div>` : "") +
-    n.facts.map((f) => `<div>${esc(f)}</div>`).join("") +
-    (n.problems_n ? `<div class="rphead">Problems, 24h: ${n.problems_n}${view}</div>${rows.map(railProblem).join("")}` +
-      (more > 0 ? `<div class="muted">and ${more} more</div>` : "") : view && `<div>${view}</div>`) +
-    (n.elsewhere ? `<div class="muted">${esc(n.elsewhere)}</div>` : "") + `</div>`;
+function railProblems(e, view) {
+  const rows = e.problems.slice(0, RAIL_PROBLEMS), more = e.problems_n - rows.length;
+  return e.problems_n ? `<div class="rphead">Problems, 24h: ${e.problems_n}${view}</div>${rows.map(railProblem).join("")}` +
+    (more > 0 ? `<div class="muted">and ${more} more</div>` : "") : view && `<div>${view}</div>`;
 }
 
-function railHtml(r, picked, grafana) {
-  // No step opens until one is picked: the line is one row, and its detail is behind a click.
-  const at = r.nodes.findIndex((n) => n.key === picked);
-  const pts = r.nodes.map((n, i) => railNode(n, i === at) + (i === at ? railDetail(n) : "")).join("");
-  const age = r.as_of ? `<span class="${r.stale ? "rstop" : ""}">as of ${esc(r.as_of)}${r.stale ? " (stale)" : ""}</span>`
-    : r.stale ? `<span class="rstop">age unknown</span>` : r.reading ? "reading" : "";
-  const trouble = r.error ? `inbox, agent backlog: ${r.error}` : r.absent ? "inbox, agent backlog: no snapshot" : "";
+// A loop or exit that leaves the state: its words, 24h count (`-` unread) and path.
+const railMove = (m) => `<div>${esc(m.kind)} ${esc(m.label)} <b>${esc(m.count ?? "-")}</b>: ${esc(m.path)}</div>`;
+
+// A held link's stop is hub-core's whole sentence (`held by human since ... until ...: why`).
+const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
+function railStop(e, isLink) {
+  if (!e.stop) return "";
+  const text = !isLink ? `Stopped: ${e.stop}` : e.state === "held" ? railCap(e.stop) : `Paused: ${e.stop}`;
+  return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
+}
+
+// The picked entry's panel lines: why it stopped, a link's path and owner, its facts, the views
+// its subs open elsewhere, its moves (a state's loops and exits) and its problems. A view on the
+// Flow tab itself is the table under the panel, so only another page's gets an `open` link.
+function railPanel(e, isLink) {
+  const off = e.table && !(e.table.tab === "flow" && e.table.section);
+  const view = off ? ` <a class="glink" href="${esc(flowHref(e.table))}">open</a>` : "";
+  const stop = railStop(e, isLink);
+  const where = isLink ? `<div class="muted">${esc(e.path)}${e.owner ? `, owner: ${esc(e.owner)}` : ""}</div>` : "";
+  const subs = isLink ? "" : e.subs.filter((s) => s.to).map((s) => `<div><a class="glink" href="${esc(flowHref(s.to))}">${esc(s.text)}</a></div>`).join("");
+  return `<div class="rdetail">${stop}${where}` + e.facts.map((f) => `<div>${esc(f)}</div>`).join("") + subs +
+    (isLink ? "" : e.moves.map(railMove).join("")) + railProblems(e, view) + `</div>`;
+}
+
+// The entry `key` names, with whether it is a link; null when the rail has none.
+function railEntry(r, key) {
+  return railWalk(r).find(([e]) => e.key === key) || null;
+}
+
+// The rail in drawing order, which hub-core sends as `order` (`Rail::walk`): each entry with
+// whether it is a link.
+function railWalk(r) {
+  const at = new Map([...r.nodes.map((n) => [n.key, [n, false]]), ...r.links.map((l) => [l.key, [l, true]])]);
+  return r.order.map((k) => at.get(k)).filter(Boolean);
+}
+
+// The flow verdict's lines (hub-core `queue_verdict`), each under the rail in its tone's hue and
+// named by the entry it is about, with the page that shows its cause. A line whose Do is a runner's
+// pass carries that runner (`run`): its Run now sits on the line. The ones that name no entry (the
+// verdict could not be read) come first.
+function railSaid(r, walk) {
+  const row = (who, l) => `<div class="cline qverdict ${toneClass(l.tone)}">${who ? `<b>${esc(who)}</b> ` : ""}${esc(l.line)}` +
+    `${l.to ? ` <a class="glink" href="${esc(l.to)}">open</a>` : ""}` +
+    `${l.run ? " " + actBar(`flow:${l.run}`, ["runner-run"], { target: l.run }, refreshQueue, { label: `Run ${l.run} now` }) : ""}</div>`;
+  return (r.unplaced || []).map((l) => row("", l)).join("") +
+    walk.flatMap(([e]) => (e.said || []).map((l) => row(e.label, l))).join("");
+}
+
+// `picked` is the entry whose panel is open under the rail, "" for none.
+function railHtml(r, picked) {
+  const walk = railWalk(r);
+  const pts = walk.map(([e, isLink]) => (isLink ? railLink : railNode)(e, e.key === picked)).join("");
+  const trouble = [r.error ? `inbox: ${r.error}` : r.absent ? "inbox: no snapshot" : "",
+    r.stages_error ? `stages: ${r.stages_error}` : ""].filter(Boolean);
+  return `<div class="flow">${railNote()}<div class="rail">${pts}</div>${railSaid(r, walk)}` +
+    (r.moves_note ? `<div class="muted fnote">${esc(r.moves_note)}</div>` : "") +
+    trouble.map((t) => `<div class="rstop">${esc(t)}</div>`).join("") + `</div>`;
+}
+
+// The page head's right side: the snapshot's age (red when stale) and the graph of it.
+function railAge(r, grafana) {
+  const age = r?.as_of ? (r.stale ? `<span class="rstop">as of ${esc(r.as_of)} (stale)</span>` : `as of ${esc(r.as_of)}`)
+    : r?.stale ? `<span class="rstop">age unknown</span>` : r?.reading ? "reading" : "";
   const graph = grafana ? ` <a class="glink" href="${esc(grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : "";
-  return `<div class="flow"><div class="rail">${pts}</div>` +
-    (trouble ? `<div class="rstop">${esc(trouble)}</div>` : "") +
-    (age || graph ? `<div class="muted fnote">${age}${graph}</div>` : "") + `</div>`;
+  return age || graph ? `<span class="muted fnote">${age}${graph}</span>` : "";
 }

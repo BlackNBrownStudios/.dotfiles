@@ -58,9 +58,9 @@ unset AGENT_STORE_HOOK
 # settings_registry.bats keeps equal to the private file. Overrides and history default under HOME,
 # so a suite that calls sandbox_home writes them inside $SANDBOX.
 export SETTINGS_REGISTRY="$TESTS_DIR/fixtures/settings/settings.json"
-# The stage registry (~/.config/agentctl/stages.json, private): `notes ingest record` refuses every chain write
-# without it, so every suite reads the public fixture, which stages_registry.bats keeps equal to the private file.
-export AGENT_STAGES_FILE="$TESTS_DIR/fixtures/stages/stages.json"
+# The stage registry (~/.config/agentctl/flow.json, private): `notes ingest record` refuses every chain write
+# without it, so every suite reads the public fixture, which flow_registry.bats keeps equal to the private file.
+export AGENT_FLOW_FILE="$TESTS_DIR/fixtures/flow/flow.json"
 unset SETTINGS_OVERRIDES SETTINGS_HISTORY SETTINGS_NOW
 
 # sandbox_worlds -- the manifests the fleet scripts ask `tmux-world` about: agents on lab, the

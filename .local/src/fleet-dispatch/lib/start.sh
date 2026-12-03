@@ -23,7 +23,7 @@ validate_self_why() {
 
 worker_store_pull() {
   local st
-  timeout "$WORKER_PULL_SECS" store-sync --now >/dev/null 2>&1
+  timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1
   fleet_host_run "$1" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
     { say "start: $1 could not run its store sync, so its store may not hold $2 as running; a close there before its next sync conflicts"; return 0; }
   st=$(fleet_host_run "$1" agent-queue show "$2" 2>/dev/null | sed -n '1s/^state: //p')
@@ -413,7 +413,7 @@ start_fresh() {
 #                           only): how agent-ask reopen hands an ended session the answer to its ask.
 #                           It leaves the pane it opened in START_PANE, which its caller clears (restore_world tags it).
 cmd_start() {
-  local base='' start_now='' START_NOW='' PROMOTE_RESTART='' project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
+  local base='' start_now='' START_NOW='' PROMOTE_RESTART='' PROMOTE_HAND=1 project='' prof='' lane=human agent_work=1 key='' server='' model='' brief_file='' trn='' drc='' \
     resume='' cwd='' session='' window='' joined='' target='' area='' item='' it='' st='' flags='' ready='' harness='' prompt='' sid='' on='' verdict='' sbx_env='' sbx_flags='' host='' hjson='' hwhy='' rh='' qmode='' eff='' hold='' brief cmd label origin acct mode rec size
   start_parse_args "$@" || return
   START_NOW=$start_now   # the parse sets the lowercase local: START_NOW is a global others read
@@ -902,7 +902,7 @@ start_job() {
 # by the dispatch hold (agent-hold) as every start is.
 start_jobs() {
   local it
-  agent-hold check dispatch >/dev/null 2>&1 || return 0   # exit 0 is nothing holding dispatch; a hold (exit 1) starts nothing
+  ! stage_held dispatch >/dev/null || return 0   # the dispatch stage's hold starts nothing
   agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.hold == null and .mode == "job")' |
     while IFS= read -r it; do [ -z "$it" ] || start_job "$it"; done
   return 0

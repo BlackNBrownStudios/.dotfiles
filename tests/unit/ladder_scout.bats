@@ -161,14 +161,6 @@ E
   assert_output --partial "held to the next run"
 }
 
-@test "notes exit 5 (a hand run's shortlist) files nothing and does not fail the run" {
-  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
-  FAKE_NOTES_RC=5 run --separate-stderr "$SCOUT"
-  assert_success
-  [[ "$stderr" == *"shortlist"* ]] || fail "$stderr"
-  [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
-}
-
 @test "under agentctl each pass declares its outcome: NOOP when quiet, WORKED when it files, FAILED when a source is unread; -n declares none" {
   export AGENTCTL_NAME=ladder-scout
   out="$AGENTCTL_STATE_DIR/ladder-scout/last-outcome"

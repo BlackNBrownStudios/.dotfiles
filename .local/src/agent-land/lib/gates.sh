@@ -56,15 +56,19 @@ workflow_gate() {
   exit "$HUMAN_MERGE"
 }
 
-# hold_gate: a hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path
-# in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
+# hold_gate: the land stage's hold (agent-hold set land, read through stage_held) refuses every merge it does not grant.
+# A hold whose --scope covers a file this PR changes (agent-hold covers: its repo, or a path in it) refuses the merge, whatever project the item is from, unless the hold grants the item (its row,
 # epic or plan: agent-queue grant-names) or this session. Checked before the checks and again on the
 # head that would merge, so a hold set during the wait still stops it. A repo no scope names costs no
 # file read; a file list or a hold that cannot be read, or a PR whose repo it cannot name, refuses. Why: home-config #1333, a
 # unity-core-playground row's work, changed apps/ci-runner-governor 40 minutes after the human locked
 # home-config by #hold/ tags on its own rows (2026-11-20, ar-4187).
 hold_gate() {
-  local name='' scopes files names out
+  local name='' scopes files names='' out
+  [ -z "${item:-}" ] || names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
+  # shellcheck disable=SC2086 # a word list: one --for name each
+  out=$(STAGE_HOLD_BIN=$HOLD_BIN stage_held land ${names:+--for $names}) &&
+    fail hold "land is held: ${out#held: }. Nothing merged: wait for agent-hold release land, or ask its setter for agent-hold grant land ${item:-<item>}"
   scopes=$("$HOLD_BIN" scopes 2>&1) || fail hold "agent-hold scopes: $(lastline "$scopes"), so whether a hold locks #$pr's files is unknown; re-run"
   [ -n "$scopes" ] || return 0
   if [[ "$pr_ref" == */*#* ]]; then name=${pr_ref%#*}; elif [ -n "${repo:-}" ]; then name=$repo; else name=$(origin_repo .) || name=''; fi
@@ -72,7 +76,6 @@ hold_gate() {
   [ -n "$name" ] || fail hold "could not tell #$pr's repo, and a hold has a --scope, so whether it locks #$pr's files is unknown; re-run with --repo <owner>/<repo>"
   awk -F'\t' -v r="${name,,}" 'tolower($2) == r { f = 1 } END { exit !f }' <<<"$scopes" || return 0
   files=$(pr_files 2>&1) || fail hold "could not read #$pr's changed files ($(lastline "$files")), and a hold scopes $name; re-run"
-  names=$(aq_retry grant-names "$item" 2>/dev/null) || names=$item
   # gate: al-hold-gate
   # shellcheck disable=SC2086 # a word list: one --for name each
   out=$("$HOLD_BIN" covers "$name" ${names:+--for $names} <<<"$files" 2>&1) && return 0
@@ -332,8 +335,7 @@ watch_gate() {
 
 # unlisted_repo <store key>: the merged PR's repo is in no `schedules-sync repos` list (sync-prs exit
 # 3). Says so with the fix, and files it on the outbox (notes exits 3 while a like row is open, so a
-# second landing there files nothing new; 5, a hand session's shortlist to read, files nothing and
-# prints the add to run by hand). Never fails the landing: the merge stands.
+# second landing there files nothing new). Never fails the landing: the merge stands.
 unlisted_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
   # The agent store (`.agent`) is not on the Forgejo host the exporter reads (its repo API and git
@@ -350,7 +352,6 @@ unlisted_repo() {
   case "$rc" in
     0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
     3) echo "prs: a like row is already open on $board" >&2 ;;
-    5) echo "prs: not filed, notes wants its shortlist read first: notes ptask $board --agent add --why runtime-fault --checked <ids> '$row'" >&2 ;;
     *) echo "prs: could not file it on $board ($(lastline "$out"))" >&2 ;;
   esac
 }

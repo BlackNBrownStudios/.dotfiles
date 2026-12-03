@@ -11,10 +11,11 @@
 #       when none is left.
 #   fleet-node ready
 #       whether this peer can hold the fleet lease and run every singleton lane, checked here
-#       rather than found missing at failover: one line per need it lacks (each signin line,
+#       rather than found missing at failover: one line per need it lacks (a board notes cannot
+#       list, each signin line,
 #       a dotfiles checkout behind origin/main or one that is shallow or fetches only some
-#       branches, a store remote it cannot reach, a home-k3s call
-#       the lanes make that its kubeconfig may not, agent-web), exit 1; nothing and exit 0 when
+#       branches, a fleet-agent image older than its pin's cadence, a store remote it cannot
+#       reach, a home-k3s call the lanes make that its kubeconfig may not, agent-web), exit 1; nothing and exit 0 when
 #       it lacks none. It fetches both dotfiles checkouts and asks the store remotes and the
 #       cluster, so it takes seconds.
 #   fleet-node ready tools
@@ -26,9 +27,16 @@
 #       when it lacks none. Local reads only, no network: fleet-lease asks it before each take.
 #   fleet-node ready claude
 #       exit 0 when every Claude account has a token here: fleet-dispatch's kit check.
+#   fleet-node home <since> <host>...
+#       the first <host> that may hold the fleet lease now, by the records publish writes: one whose record is
+#       fresh, a candidate and ready, and was written after <since> (the epoch the caller's tenure began), so a
+#       machine that died with a fresh record is not handed the lease back. This machine counts unless its own
+#       fresh record says it may not, so missing data never moves the lease. Nothing when none qualifies.
+#       Local reads only: the fleet lease holder asks it each minute with its home order (fleet-lease).
 #   fleet-node publish
-#       write what `ready` found to lease-ready/<host> in the store and push it (fleet-node-publish.timer,
-#       every machine), so any peer can count the others.
+#       write what `ready` found to lease-ready/<host> in the store and push it
+#       (fleet-node-publish.timer, every machine), so any peer can count the others. A machine that does not
+#       hold the lease and cannot read the board also writes .sync/no-lease, and removes that marker once it can.
 #   fleet-node peers [--names] [--tools]
 #       one line per machine that published: lease-ready, never holds the lease (no-lease), not ready and
 #       why, or silent for too long; then "N lease-ready of M". Exit 1 when N is under FLEET_LEASE_MIN_READY
@@ -42,14 +50,23 @@ set -euo pipefail
 : "${FLEET_LEASE_MIN_READY:=2}"   # lease-ready peers the fleet keeps, so one loss leaves a taker (N+1)
 : "${FLEET_READY_REFRESH_S:=1800}"   # publish rewrites an unchanged record after this long: its `at` is the peer's liveness
 : "${FLEET_READY_STALE_S:=5400}"   # a record older than this (3 refreshes) is a peer that stopped publishing
+# An image peer's dotfiles is the image's snapshot, so it is as far behind as the image is old.
+# Renovate bumps home-config's fleet_agent_image pin weekly, to a build up to a day old, and the play applies it once that PR merges.
+# mechanism: the pin's cadence, a week, plus the build's day and two for the merge and the play
+: "${FLEET_IMAGE_MAX_AGE_S:=864000}"
+# home reads no record older than this: publish rewrites one at least every refresh, on a 10-minute timer.
+: "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
 STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
 READY_DIR="$STORE/lease-ready"
+NOLEASE="$STORE/.sync/no-lease"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$here/../lib/dotfiles-repos.sh"
 dotfiles=$(cd "$here/../.." && pwd)
+# The sibling in this checkout, so a run over ssh finds it (tests point it at a stub).
+LEASE="${FLEET_NODE_LEASE:-$here/fleet-lease}"
 # The accounts file claude-acct itself reads (its CONF), so the two cannot name different accounts.
 accounts="${CLAUDE_ACCT_CONFIG:-${XDG_CONFIG_HOME:-$HOME/.config}/claude-acct/accounts}"
 
@@ -90,6 +107,7 @@ missing() {
 # its pull is in flight.
 behind() {
   local pub="$PUB" priv="$PRIV" repo
+  image_behind
   for repo in "$pub" "$priv"; do
     [ ! -e "$repo/.git" ] || timeout 30 git -C "$repo" fetch -q origin main >/dev/null 2>&1 || true
   done
@@ -101,6 +119,22 @@ behind() {
   jq -r --arg pub "$pub" --arg priv "$priv" '.findings[] | select(.type == "BEHIND")
     | (if .repo == "public" then $pub else $priv end) as $p
     | "\($p) is behind origin/main (\(.detail)): dotfiles-autopull --now \($p)"' <<<"$drift"
+}
+
+# image_behind -> one line when the public dotfiles is a fleet-agent image's snapshot (no .git, and
+# the image's ~/.fleet-agent-rev, "<commit> <UTC build time>") older than FLEET_IMAGE_MAX_AGE_S.
+# dotfiles-drift skips a tree with no .git, so without this an image peer read current at any age.
+image_behind() {
+  local stamp="$HOME/.fleet-agent-rev" rev at built age
+  [ ! -e "$PUB/.git" ] && [ -r "$stamp" ] || return 0
+  read -r rev at <"$stamp" || true
+  # Checked first: date reads an empty or partial string as some time today, so a bad stamp would read fresh.
+  [[ "${at:-}" =~ ^[0-9]{8}T[0-9]{6}Z$ ]] &&
+    built=$(date -u -d "${at:0:4}-${at:4:2}-${at:6:2} ${at:9:2}:${at:11:2}:${at:13:2} UTC" +%s 2>/dev/null) ||
+    { echo "cannot read the fleet-agent image's build time from $stamp ('${at:-}')"; return 0; }
+  age=$(( $(date +%s) - built ))
+  (( age <= FLEET_IMAGE_MAX_AGE_S )) ||
+    echo "$PUB is the fleet-agent image's snapshot of ${rev:-?}, built $(( age / 86400 ))d ago: bump home-config's fleet_agent_image pin, then re-run the fleet-worker play"
 }
 
 # clone_shape -> one line per fault in each stowed dotfiles checkout's shape, with the command that fixes
@@ -193,6 +227,27 @@ kube_needs() {
   return 0
 }
 
+# The board dispatch reads first: a peer whose notes cannot list it fails every dispatch run (hp-victus,
+# 2026-12-02: no ~/.config/notes/config.toml there, so notes saw no project).
+: "${FLEET_NODE_BOARD:=agent-runtime}"
+# The first line of a no-lease marker publish writes for a board it cannot read, so it removes only its own.
+BOARD_MARK="fleet-node: no board read"
+
+# board_needs -> one line when notes cannot list FLEET_NODE_BOARD here. A line that starts "notes took"
+# is a slow read, not a missing board, so mark_board does not step this machine out for it.
+board_needs() {
+  # Over ssh, PATH has no ~/.local/bin, where notes installs.
+  local notes err rc=0
+  notes=$(command -v notes 2>/dev/null) || notes="$HOME/.local/bin/notes"
+  [ -x "$notes" ] || { echo "notes is not installed: dispatch reads the board with it (install.sh)"; return 0; }
+  err=$(timeout 30 "$notes" ptask "$FLEET_NODE_BOARD" list 2>&1 >/dev/null) || rc=$?
+  case "$rc" in
+    0) ;;
+    124) echo "notes took over 30s to list the $FLEET_NODE_BOARD board: dispatch reads it each pass" ;;
+    *) echo "notes cannot read the $FLEET_NODE_BOARD board here (${err%%$'\n'*}): a missing ~/.config/notes/config.toml is the usual cause, copy it from the lease holder" ;;
+  esac
+}
+
 # web_needs -> what agent-web lacks here: the holder serves it (home-config fleet-worker tasks/peer.yml).
 web_needs() {
   # The path its unit runs, not PATH: over ssh, PATH has no ~/.local/bin.
@@ -230,8 +285,34 @@ tools_needs() {
   return 0
 }
 
-# lease_needs -> every line `fleet-node ready` prints.
+# home <since> <host>... -> home's line (see the usage); rc 1 when <since> is not a number. A record that does
+# not parse, or names another host than its file, is skipped.
+home() {
+  [[ "${1:-}" =~ ^[0-9]+$ ]] || return 1
+  local since=$1 h f now=${FLEET_NODE_NOW:-$(date +%s)}
+  shift
+  for h in "$@"; do
+    [[ "$h" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || continue
+    f="$READY_DIR/$h"
+    if [ "$h" = "$HOST" ]; then
+      # This machine: only its own fresh record saying it may not hold the lease passes it over.
+      jq -e --arg h "$h" --argjson now "$now" --argjson fresh "$FLEET_READY_FRESH_S" \
+        '.host == $h and $now - (.at // 0) <= $fresh and (.candidate != true or .ready != true)' "$f" >/dev/null 2>&1 ||
+        { echo "$h"; return 0; }
+    elif jq -e --arg h "$h" --argjson now "$now" --argjson since "$since" --argjson fresh "$FLEET_READY_FRESH_S" \
+      '.host == $h and .candidate == true and .ready == true and (.at | type) == "number"
+        and .at > $since and $now - .at <= $fresh' "$f" >/dev/null 2>&1; then
+      echo "$h"
+      return 0
+    fi
+  done
+  return 0
+}
+
+# lease_needs [<board_needs line>] -> every line `fleet-node ready` prints; publish passes the board line
+# it already read, so its marker and its record come from one read.
 lease_needs() {
+  if [ $# -gt 0 ]; then [ -z "$1" ] || printf '%s\n' "$1"; else board_needs; fi
   missing
   behind
   clone_shape
@@ -240,24 +321,40 @@ lease_needs() {
   web_needs
 }
 
+# mark_board <board_needs line> -> a peer that cannot read the board writes the no-lease marker, so it
+# never takes even a lapsed lease, and removes it once the board reads again. A marker it did not write
+# (home-config's fleet-worker play, the drill) is left alone. The holder writes none: its not-ready record
+# hands the lease to the next ready home (fleet-lease rehome), and a fleet left with no holder has no
+# Sentinel to say so.
+mark_board() {
+  if [ -z "$1" ]; then
+    [ "$(head -n 1 "$NOLEASE" 2>/dev/null)" != "$BOARD_MARK" ] || rm -f "$NOLEASE"
+  elif [[ "$1" != "notes took"* ]] && [ ! -e "$NOLEASE" ] && ! "$LEASE" held >/dev/null 2>&1; then
+    printf '%s\n%s\n' "$BOARD_MARK" "$1" >"$NOLEASE"
+  fi
+  return 0
+}
+
 # publish -> this machine's record in lease-ready/<host>: whether it may hold the lease (no no-lease marker)
 # and what `ready` found lacking. Written whole, and only when it differs from the last or the last is
-# FLEET_READY_REFRESH_S old, so a steady peer costs two store commits an hour.
+# FLEET_READY_REFRESH_S old.
 publish() {
   [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "fleet-node: this machine's name $HOST cannot name a record" >&2; return 2; }
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$STORE/.sync" ] || { echo "fleet-node: $STORE is no store peer, so nothing was published" >&2; return 2; }
-  local needs tneeds cand=true f="$READY_DIR/$HOST" now rec old
+  local needs tneeds board cand=true f="$READY_DIR/$HOST" now rec
+  board=$(board_needs)
+  mark_board "$board"
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
-  [ -f "$STORE/.sync/peer" ] && [ ! -e "$STORE/.sync/no-lease" ] || cand=false
-  needs=$(lease_needs)
+  [ -f "$STORE/.sync/peer" ] && [ ! -e "$NOLEASE" ] || cand=false
+  needs=$(lease_needs "$board")
   tneeds=$(tools_needs)
   now=$(date +%s)
   rec=$(jq -cn --arg host "$HOST" --argjson cand "$cand" --arg needs "$needs" --arg tneeds "$tneeds" --argjson at "$now" \
     '{host: $host, at: $at, candidate: $cand, ready: ($needs == ""), needs: ($needs | split("\n") | map(select(. != ""))),
       tools_ready: ($tneeds == ""), tools_needs: ($tneeds | split("\n") | map(select(. != "")))}')
-  if [ -f "$f" ] && old=$(jq -c 'del(.at)' "$f" 2>/dev/null) && [ "$old" = "$(jq -c 'del(.at)' <<<"$rec")" ] &&
-    [ $((now - $(jq -r '.at // 0' "$f"))) -lt "$FLEET_READY_REFRESH_S" ]; then
+  if [ -f "$f" ] && jq -e --argjson n "$rec" --argjson now "$now" --argjson refresh "$FLEET_READY_REFRESH_S" '
+    del(.at) == ($n | del(.at)) and $now - (.at // 0) < $refresh' "$f" >/dev/null 2>&1; then
     return 0
   fi
   mkdir -p "$READY_DIR"
@@ -302,6 +399,10 @@ peers() {
 
 case "${1:-}" in
   publish) publish ;;
+  home)
+    shift
+    home "$@" || { echo "usage: fleet-node home <since epoch> <host>..." >&2; exit 2; }
+    ;;
   peers)
     shift
     for a in "$@"; do
@@ -335,7 +436,7 @@ case "${1:-}" in
     sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0"
     ;;
   *)
-    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|publish|peers [--names] [--tools]" >&2
+    echo "usage: fleet-node install|signin|tools|ready [claude|tools]|home <since> <host>...|publish|peers [--names] [--tools]" >&2
     exit 2
     ;;
 esac

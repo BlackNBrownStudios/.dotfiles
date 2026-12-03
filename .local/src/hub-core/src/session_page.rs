@@ -891,7 +891,7 @@ mod tests {
                 .map(Link::href)
         };
         let some = |s: &str| Some(s.to_string());
-        assert_eq!(link("Queue item"), some("#queue/the-item"));
+        assert_eq!(link("Queue item"), some("#flow/the-item"));
         assert_eq!(link("Project"), some("#projects/agent-runtime"));
         assert_eq!(link("Board row"), some("#projects/all?q=id:=ar-455"));
         assert_eq!(link("Epic"), some("#projects/all?q=id:=ar-400"));
@@ -906,7 +906,7 @@ mod tests {
             .as_array()
             .unwrap()
             .iter()
-            .any(|x| x["link"] == "#queue/the-item"));
+            .any(|x| x["link"] == "#flow/the-item"));
         assert_eq!(p.outcome, "", "a live session has no card to show");
         assert!(p.errors.is_empty(), "{:?}", p.errors);
     }

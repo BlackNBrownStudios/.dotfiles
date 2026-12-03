@@ -3,7 +3,7 @@
 #
 #   add [--project p] [--mode oneshot|plan|job [--run "<runner> [args]"]] [--priority urgent|high|normal|low] [--tags "t1 t2"]
 #       [--weight heavy|light] [--after slug|row-id[,...]] [--from human|session|shepherd|canary|trainee|research:<facet>|auto:<filer>|item:<slug>|ask:<id>|board:<project>:<key>] [--agent claude] [--slug s] [--title t]
-#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--checked <id>[,...]] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
+#       [--row <code>-<N>] [--takes <id>[,...]] [--pr <owner>/<repo>#<N>] [--epic <code>-<N>] [--want <channel>] [--running [--session s]] [--repeat] [task...]    the task from args, or stdin when there are none
 #       --running with no --from or --want is from item:<$AGENT_QUEUE_ITEM> in a queue item's session, from session in any
 #       other Claude session, and from human only at a terminal; a hand session records the human's own want with --want human.
 #       A --running add (or a session's own claim) from a worktree session on a machine that is not the fleet lease holder records `host:` too, so the holder's reap checks that worker's tmux (hand_host).
@@ -30,11 +30,13 @@
 #       --takes names further open rows, on either lane, that the item's landing closes and no other item may work: the item's `takes:`, in a plan phase's `takes <row-id>` words
 #       (takes_resolve, mark_row starts each, return un-starts them, live_owner row sees them). set <slug> takes=<id>[,...] changes it.
 #       --row names the open agent board row this --running item works on: see link_row. Without --running it queues
-#       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door). With no --row,
+#       nothing and exits AQ_EX_HELD, naming `fleet-dispatch promote --row <id>`, the one door from board to queue (row_door); the --running link
+#       writes the promote ledger's step `promoted` with why door=self (self_door). With no --row,
 #       --epic or --want, a title whose subject is one open row id works that row too (named_row).
-#       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). When notes refuses that row for
-#       similar open rows (a hand session's check), nothing is queued (exit AQ_EX_SIMILAR): start one with fleet-dispatch promote --row <id>, or
-#       rerun with --checked <the ids it listed> when none is this work, which notes then files. A slug that already
+#       A story row notes reports overlaps a live item's row (`overlaps <slug>`, its overlaps verb) records overlaps: <slug>, a fact, never a hold:
+#       fleet-dispatch skips the item while that one is running, waiting or in review; a --running add marks that item likewise, or tells its session (add_overlap, overlap_settle; ar-7421).
+#       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
+#       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
 #       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
 #   add --plan <plan.md> [--dry-run | --check] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--repeat]
@@ -53,7 +55,7 @@
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
 #       bump (and set priority=) of an item with a board row retags the row, which the order reads (ar-3011)
 #       urgent also puts the PR label ci-front on the item's GitHub PR (open_pr:, pr:) until the item is not urgent or closes: that label sends the PR's CI run to GitHub-hosted runners (front_sync, the label's only writer)
-#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
+#   reclose <board>:<key>   the row close a done item's move lost: when the row's newest done item closed ok with no PR and the row was not reopened since (row_reopened), close_row_on_item closes it, the item as proof, or un-starts a parent with open children; a row on a plan's rows: line that no item names goes by the newest done ok item on that plan (plan_row_last_done) once nothing of the plan is left to run. Exit 0 when it closed or un-started the row, 1 when it had nothing to close, 2 when the notes log could not be read.
 #   return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]    send an item back to its board: closed cancelled with end_reason: returned, its row un-started
 #       (--drop: dropped), and every queued item after: it (transitively) goes back with it, cancel_cause: "returned with <slug>", never left dead;
 #       the chain record's item-cancelled event says "returned: <why>"; exit 1 when a row stayed started. Each --gate (a board gate tag
@@ -65,7 +67,9 @@
 #       returned to their rows as above, cancel_cause: naming the failed item and each row gated after/<its row>, when that row has
 #       tries left (fleet-dispatch row-tries), every item has a row and none is the human's work; else one ask for the chain
 #       (return or keep, drop), its id stamped as dead_ask: so no second one is filed, acted on once answered (its resume runs this
-#       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it)
+#       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
+#       held on a closed ask (cancelled, missing, answered with another option: ask_dead), returned with the items after it to
+#       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
 #       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; any other tag is "none". --all: every gate tag on the board's open rows
@@ -93,10 +97,13 @@
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
 #       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox or an inbox) gets a story row with its brief: the row is the one record of a brief
-#   link <slug> <board>:<id> [profile=<p>]    give an item that ran with no row its filed story row and mark the row by the item's state (triage's link_item); refused when it has a row
+#   link <slug> <board>:<id> [profile=<p>] [lane=<l>]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
+#   overlaps [--self <slug>]... <row id>...   each row id an active item works or takes, "<id>\t<slug>\t<state>\t<sessions>",
+#       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
+#       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
 #   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to queued, held on that agent-hold
 #       or ask (hold:<res>, ask:<id>), row or no row: dispatch starts it once that clears
@@ -114,6 +121,8 @@
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
 #   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
+#   trim                  over the cap, returns the last-ranked runnable items that may go back to their board rows until
+#                         the queue is at it (fleet-dispatch, once a pass); silent at or under the cap. See cmd_trim.
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -128,7 +137,7 @@
 # Holds: `after <slug>...` (until every slug named closed ok), and the tags at:HH:MM (that time of day), at:YYYY-MM-DDTHH:MM (that moment)
 # pr:<owner>/<repo>#<N> (until that PR merges; closed unmerged, it says it never releases) and nightly:<repo> (until that repo's night set, the night and wide workflows of its
 # config/ci/nightly.json, has finished its full runs on its at: date, else its newest ones; never a cron; see nightly_pending) and ask:<id>[=<option>[+<option>]] (until that agent-ask is answered, by the human, the judge or an agent,
-# with one of those options when named, or in free text; see ask_pending) and hold:<resource> (while agent-hold holds it; see
+# with one of those options when named, or in free text; see ask_pending; a closed ask holds as dead, ask_dead) and hold:<resource> (while agent-hold holds it; see
 # hold_pending) and rbw:<folder>/<name> (until rbw lists that entry; see rbw_pending). A start on a later day is the dated form, never a held session.
 # The board form (at/..., rbw/..., the #gate on a row) is not an item's tag: add and set tags= refuse it naming the queue form, and one already there holds as dead (ar-6837).
 # A queued item whose body's last Blocked heading has no Unblocked one after it holds too (ITEM_JQ).
@@ -311,13 +320,15 @@ AQ_EX_FINISHED=4
 # it live, and AGENT_QUEUE_CAP still wins for a test or a hand run. Why the number, and when to revisit it: its
 # provisional rules.jsonl row (`fleet-bench rules`).
 AQ_EX_HELD=5
-# An add whose own story row notes refused for similar open rows (its exit 5, a hand session's check): no
-# item is written, since a rowless item lands a PR no board row records (ar-4657, release-links).
-AQ_EX_SIMILAR=7
 # An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
 # is read only from its own verb.
 AQ_EX_GATED=6
+# A promote's add (--from board:<project>:<id>) whose row another live item already works or takes (live_owner row):
+# nothing is written, and the row stays that item's. Two items on one row lose a close: agent-land leaves the row to
+# the other item's landing, and when that item is returned instead, the row goes back open with its work merged
+# (2026-12-01: ucp-3386 after #3553, ar-6521).
+AQ_EX_OWNED=8
 # Minutes a queued item waits before it ranks one tier higher (ORDER's tier, ar-4554); 0 turns it off.
 # Provisional, confidence low (rules.jsonl): 120 takes a low item to high at 240m, inside the 420m
 # step_age_p90_queued_max with the 7m dwell p50 of the high tier to spare. Revisit when queued age p90
@@ -397,6 +408,12 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # blocked note, landing.md) holds on it, so dispatch never starts it and the age check does not age
 # it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 # queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
+# A queued item whose `outside_hold` names another open red that holds it (fleet-dispatch outside_mark: a
+# red cluster, a firing finding) has no ready either, but no hold: dispatch still weighs it each pass and
+# starts it once that red clears. Its `outside_cleared` (when dispatch last saw that red clear) counts as
+# a return to the queue, as `requeued` does; one that started before a pass cleared its mark is ready at its
+# start, since the red let it go at most one pass before. Why: the queued age p90 counted each outage's held items
+# twice, once on the outage's own watch and again as a stuck queue (ar-4554, ask eUUTE6).
 # An item with no weight line gets weight_of's answer, so every reader sees a weight, and one with
 # no priority line reads high, add's default: a missing key there broke every read of the queue (ar-1399).
 # `row` is the "<board>:<key>" of the sheet row the item closes on merge, the board being the item's
@@ -429,9 +446,10 @@ ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | lo
   | (if (.origin // "") == "" then . else .by = ('"$ORIGIN_BY"'[.origin] // .origin) end)
   | (if (.hold // "") != "" then null
      else ([.queued, ($x.afin // "" | select(. != ""))] + at_ready(.tags // ""; .queued)) | max end) as $first_due
-  | (if $first_due == null then null else [$first_due, (.requeued // empty)] | max end) as $due
+  | (if $first_due == null then null else [$first_due, (.requeued // empty), (.outside_cleared // empty)] | max end) as $due
   | (if $due != null and (.started // "") != "" and $due > .started then .started else $due end) as $ready
-  | (if $ready then .ready = $ready else . end)
+  | (if $ready == null then . elif (.outside_hold // "") == "" then .ready = $ready
+     elif .state == "queued" then . else .ready = (.started // $ready) end)
   | (if $first_due != null and (.first_started // "") != "" then .first_ready = ([$first_due, .first_started] | min) else . end)
   | if (.row // "") != "" then . elif (.from // "" | startswith("board:")) then .row = (.from | ltrimstr("board:"))
     else del(.row) end)'
@@ -560,7 +578,7 @@ SIZING_DONE_DAYS=60
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
 # writes it). The board row's own words are its sheet's: `notes ptask edit`.
-SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door "
+SETTABLE=" asked asker title project mode run priority tags type after agent started waiting review finished session window account model effort size lane_run end_reason salvage branch lost plan phases pr open_pr merged landed_by partial closing_pr fix_tries land_tries partial_parked takeover_tries provider_tries rerun_tries regate_wait pr_owner fix_human cost_usd gateway_cost_usd work_min report ask note status area origin lane profile from touches row takes host routed canary trainee direct review_fix proves_at validate verdict verdict_head share_door outside_hold outside_cleared overlaps "
 
 # One landed_by pair, <session id>=<owner>/<repo>#<N> (cmd_set).
 LANDED_PAIR='[^= ]+=[^# ]+/[^# ]+#[0-9]+'
@@ -670,10 +688,11 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | trim | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
+  overlaps) shift; cmd_overlaps "$@" ;;
   grant-names) shift; cmd_grant_names "$@" ;;
   ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;

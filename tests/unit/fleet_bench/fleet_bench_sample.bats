@@ -150,7 +150,7 @@ agent_bench_vital{question="outcome",kpi="landed_unverified"} 3
 agent_bench_vital{question="quality",kpi="rework_candidate_7d"} 4
 agent_bench_vital{question="quality",kpi="first_pass_share"} 5
 agent_bench_vital{question="cost",kpi="cost_per_merged_item"} 6
-# HELP agent_chain_wip Items at each step of the work chain now, from the state files.
+# HELP agent_chain_wip Items at each step (a stage-registry state) of the work chain now, from the state files, and at each stage that counts one: promote the rows the queue cap held in 24h, dispatch what could start.
 # TYPE agent_chain_wip gauge
 agent_chain_wip{step="queued"} 0
 agent_chain_wip{step="running"} 0
@@ -158,7 +158,7 @@ agent_chain_wip{step="review"} 0
 agent_chain_wip{step="waiting"} 0
 # HELP agent_chain_age_ratio Each step's age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.
 # TYPE agent_chain_age_ratio gauge
-# HELP agent_chain_score Each step's measure over its bound (fleet-bench pipeline): an age p90, the rows admission held in 24h, or the minutes dispatch has been held; 1 or more is over.
+# HELP agent_chain_score Each step's or stage's measure over its bound (fleet-bench pipeline): a step's age p90, the rows the queue cap held from promote in 24h, or the minutes dispatch has been held; 1 or more is over.
 # TYPE agent_chain_score gauge
 # HELP agent_chain_moves Items each step took in and let out over the last hour, from the record.
 # TYPE agent_chain_moves gauge

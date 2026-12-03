@@ -34,7 +34,7 @@ const WARMED: [&str; 25] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 14] = [
+const ON_OPEN: [(&str, &str); 15] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -72,6 +72,10 @@ const ON_OPEN: [(&str, &str); 14] = [
         (
             "sprints-across",
             "one per project, keyed by the Sprint tab opened; its open window draws without it",
+        ),
+        (
+            "money-card",
+            "the Overview's Money, its own read under the vitals, which draw without it; store-sales calls the stores' and the broker's APIs, so a restart (one per landing) does not",
         ),
     ];
 /// Like `machine-page`: a page per name.
@@ -307,7 +311,7 @@ fn home_query_reads_needs_you_and_proposals_apart() {
     assert_eq!(out["table"]["q"], "project:b");
     assert!(
         out.get("running").is_none() && out.get("running_table").is_none(),
-        "Home lists no running items: the Queue tab does"
+        "Home lists no running items: the Flow tab does"
     );
 
     let Query(plain) = Query::<HomeQuery>::try_from_uri(&"/api/home?q=x".parse().unwrap()).unwrap();
@@ -678,7 +682,7 @@ async fn through_layers(method: &str, headers: &[(&str, &str)], body: &str) -> S
     app.oneshot(req).await.unwrap().status()
 }
 
-const COOKIE: (&str, &str) = ("cookie", "agent_web=abc");
+const COOKIE: (&str, &str) = ("cookie", "__Host-agent_web=abc");
 
 #[tokio::test]
 async fn a_write_from_another_origin_is_refused_whatever_it_carries() {
@@ -807,7 +811,7 @@ mod phone_routes {
     /// Stub `notes` programs and the audit log, written once before any test runs one: a script
     /// written while another test forks cannot be executed ("text file busy"). `ok` answers the
     /// list with a document and any other verb with its own argv; `miss` exits 3 and `fail` 1.
-    fn stubs() -> &'static Path {
+    pub(super) fn stubs() -> &'static Path {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         DIR.get_or_init(|| {
             let dir =
@@ -835,15 +839,29 @@ mod phone_routes {
 
     /// The router over `new_state`, and a signed-in session's cookie.
     fn app(token: Option<&str>, notes: &str) -> (Router, String) {
+        app_on(token, notes, Arc::new(sites::Sites::none()))
+    }
+
+    /// `app` over a site list.
+    pub(super) fn app_on(
+        token: Option<&str>,
+        notes: &str,
+        sites: Arc<sites::Sites>,
+    ) -> (Router, String) {
         let (events, _) = broadcast::channel(16);
         let (stop, stopping) = watch::channel(false);
         std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
-        let cookie = format!("agent_web={}", sessions.create("kblack0610").unwrap());
+        let cookie = format!(
+            "{}={}",
+            auth::SESSION_COOKIE,
+            sessions.create("kblack0610").unwrap()
+        );
         let state = Arc::new(new_state(
             auth::OAuth::for_test(BASE),
             sessions,
+            sites,
             phone::Config::new(
                 token.map(String::from),
                 &stubs().join(notes).to_string_lossy(),
@@ -1129,5 +1147,212 @@ mod phone_routes {
             .await;
             assert_eq!(code, want, "{path} {body}: {out}");
         }
+    }
+}
+
+/// The Host header picks the site: the allowlist, each site's page, the per-host sign-in and
+/// write check (the plan's negative controls, `i-want-to-fully-distributed-anchor.md`).
+mod hosts {
+    use super::*;
+    use tower::ServiceExt;
+
+    const OPS: &str = "ops.example";
+
+    /// The router over the test list, and a signed-in cookie.
+    fn app() -> (Router, String) {
+        phone_routes::app_on(
+            None,
+            "ok",
+            Arc::new(sites::Sites::fixed(sites::TEST_LIST, "https")),
+        )
+    }
+
+    /// One request: its status, `Location` and body.
+    async fn send(
+        app: &Router,
+        method: &str,
+        host: Option<&str>,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, String, String) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(h) = host {
+            req = req.header("host", h);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let code = res.status();
+        let loc = res
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let body = axum::body::to_bytes(res.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        (code, loc, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn a_list_that_was_never_read_fails_closed_not_open() {
+        let copy =
+            std::env::temp_dir().join(format!("no-sites-{}.json", auth::random_hex(6).unwrap()));
+        let sites = sites::Sites::load(Some("http://127.0.0.1:9/sites.json".into()), "https", copy);
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites));
+        for host in ["hass.example", "ops.example"] {
+            let (code, ..) = send(&app, "GET", Some(host), "/", &[("cookie", &cookie)]).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{host}");
+        }
+        // A machine route still answers: it needs no site.
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+        // Its prefix is a path boundary, not a string prefix.
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5"), "/healthzx", &[]).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn a_host_not_in_the_list_is_a_404_and_builds_nothing() {
+        let (app, cookie) = app();
+        for host in [Some("hass.example"), Some("ops.example.evil"), None] {
+            for path in [
+                "/",
+                "/login",
+                "/login?next=%2Fx",
+                "/api/agents",
+                "/oauth/callback",
+            ] {
+                let (code, loc, body) = send(&app, "GET", host, path, &[("cookie", &cookie)]).await;
+                assert_eq!(code, StatusCode::NOT_FOUND, "{host:?} {path}");
+                assert!(
+                    loc.is_empty() && !body.contains("hass.example"),
+                    "{host:?} {path}"
+                );
+            }
+        }
+        // A machine's routes carry their own key and never a cookie: the probe still answers.
+        let (code, ..) = send(&app, "GET", Some("10.42.0.9:8787"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+        // A listed host, port and case aside, is served.
+        let (code, ..) = send(&app, "GET", Some("OPS.example:443"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn each_host_serves_its_own_tabs_and_the_brand_goes_to_the_front() {
+        let (app, cookie) = app();
+        let page = |host| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                send(&app, "GET", Some(host), "/", &[("cookie", &cookie)])
+                    .await
+                    .2
+            }
+        };
+        let ops = page(OPS).await;
+        assert!(ops.contains(r#"id="tab-infra">"#), "ops shows Infra");
+        assert!(
+            ops.contains(r#"id="tab-flow" hidden>"#),
+            "ops hides the agents' Flow"
+        );
+        assert!(
+            ops.contains(r#"id="tab-home" hidden>"#),
+            "ops hides Work's Needs you"
+        );
+        assert!(ops.contains(r#"<a class="kb-brand" href="https://kblab.example">kblab</a>"#));
+        assert!(ops.contains(r#"<nav class="kb-apps" aria-label="Apps">"#));
+        assert!(ops.contains(r#"<a href="https://ops.example" aria-current="page">Ops</a>"#));
+        assert!(ops.contains(r#"<a href="https://status.example">Status</a>"#));
+        assert!(
+            ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
+        );
+        assert!(!ops.contains("{{"), "a placeholder was left in the page");
+        let agents = page("agents.example").await;
+        assert!(
+            agents.contains(r#"id="tab-flow">"#) && agents.contains(r#"id="tab-infra" hidden>"#)
+        );
+        // The front's brand stays on its own page.
+        let front = page("kblab.example").await;
+        assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
+        assert!(
+            front.contains(r#"id="tab-kblab">"#) && front.contains(r#"id="tab-infra" hidden>"#)
+        );
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_returns_to_the_host_it_started_on() {
+        let (app, _) = app();
+        for (host, want) in [
+            (OPS, "https%3A%2F%2Fops.example%2Foauth%2Fcallback"),
+            (
+                "agents.example:8443",
+                "https%3A%2F%2Fagents.example%2Foauth%2Fcallback",
+            ),
+        ] {
+            let (code, loc, _) = send(&app, "GET", Some(host), "/login", &[]).await;
+            assert_eq!(code, StatusCode::SEE_OTHER);
+            assert!(loc.contains(&format!("redirect_uri={want}")), "{loc}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_write_is_checked_against_the_exact_host_it_is_sent_to() {
+        let (app, cookie) = app();
+        let post = |host, origin| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                send(
+                    &app,
+                    "POST",
+                    Some(host),
+                    "/logout",
+                    &[("cookie", &cookie), ("origin", origin)],
+                )
+                .await
+                .0
+            }
+        };
+        assert_eq!(
+            post(OPS, "https://ops.example").await,
+            StatusCode::SEE_OTHER
+        );
+        // Same-site siblings, and a host the list does not name, are other origins.
+        for o in [
+            "https://agents.example",
+            "https://hass.example",
+            "https://ops.example.evil",
+            "http://ops.example",
+        ] {
+            assert_eq!(post(OPS, o).await, StatusCode::FORBIDDEN, "{o}");
+        }
+        // The cookie on a write with no Origin is refused on every host, as before.
+        let (code, ..) = send(&app, "POST", Some(OPS), "/logout", &[("cookie", &cookie)]).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn with_no_list_every_host_serves_every_tab_as_before() {
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("anything.example"),
+            "/",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(body.contains(r#"id="tab-infra">"#) && body.contains(r#"id="tab-flow">"#));
+        assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains("kb-apps"));
+        assert!(body.contains(r#"<h1 class="kb-brand">Agents</h1>"#));
     }
 }

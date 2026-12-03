@@ -568,7 +568,8 @@ pub fn redate(
 /// id goes back to todo (`[ ]`), and what `done` or `drop` stamped on its marker comes off, so a
 /// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
 /// another repo's PR, after agent-land closed it from the wrong session). A row already archived
-/// into its version note moves back onto its sheet. The why goes to the log. An id names one row
+/// into its version note moves back onto its sheet. The why goes to the log, and the row's marker
+/// takes a `reopened:<UTC second>` token ([`reopened_token`]). An id names one row
 /// across both lanes (`next_id` never reuses one), so a row the other lane holds reopens there:
 /// on 2026-11-12 `reopen ucp-1978` without `--agent` read only the human sheet and found nothing.
 pub fn reopen(
@@ -609,7 +610,7 @@ pub fn reopen(
             println!("reopened {}", row.trim());
         };
         if let Some((new, _)) =
-            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose(l)))
+            md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
         {
             write_sheet(&sheet, &new)?;
             let row = new
@@ -630,7 +631,7 @@ pub fn reopen(
                 else {
                     continue;
                 };
-                let mut block = vec![unclose(&row)];
+                let mut block = vec![unclose_now(&row)];
                 block.extend(detail);
                 // The board first: a failure between the two writes leaves the row in both, never
                 // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
@@ -657,8 +658,8 @@ pub fn reopen(
 /// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
 /// row, which no step moves (the orphan_request_rows KPI): ar-6522, ucp-3293 reopened under
 /// ucp-196, dropped as split in the meantime. It moves under the nearest open row above that
-/// parent, or loses the tag when none is open. A parent that is no row of this project's tree
-/// (another project's) is left as written: this tree cannot judge it.
+/// parent, or loses the tag when none is open. Another project's parent is judged in that
+/// project's tree ([`crate::epics::Parents`]); one no project holds is left as written.
 /// [`settle_parent`] after a reopen already written: a failure only warns, since the reopen held.
 pub(super) fn settle_parent_or_warn(p: &Profile, log: &Logger, name: &str, row: &str) {
     if let Err(e) = settle_parent(p, log, name, row) {
@@ -671,7 +672,7 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
         return Ok(());
     };
     let dir = projects::project_dir(p, name)?;
-    let Some(moved) = relink(&dir, &parent) else {
+    let Some(moved) = relink(p, &dir, &parent) else {
         return Ok(());
     };
     let why = format!("{} (reopened {id})", moved.why());
@@ -681,18 +682,19 @@ pub(super) fn settle_parent(p: &Profile, log: &Logger, name: &str, row: &str) ->
     Ok(())
 }
 
-/// `line` open again: `[ ]`, and the marker without what a close stamped. `done` puts its
-/// `done:<day>` token first and the proof after it, `drop` its `dropped:` or `dup:`; each only
-/// appends, so the close is that token and everything after it. The tokens before it (the id)
-/// stay, and so does any text after the marker; a title that quotes one is never read, since only
-/// the last marker is. Total: a row is never lost, since `edit_first_in_section` deletes on None.
-pub(super) fn unclose(line: &str) -> String {
+/// `line` open again: `[ ]`, and the marker without what a close stamped, plus `stamp` (the
+/// reopen's [`reopened_token`], in place of an earlier one). `done` puts its `done:<day>` token
+/// first and the proof after it, `drop` its `dropped:` or `dup:`; each only appends, so the close is
+/// that token and everything after it. The tokens before it (the id) stay, and so does any text
+/// after the marker; a title that quotes one is never read, since only the last marker is. Total:
+/// a row is never lost, since `edit_first_in_section` deletes on None.
+pub(super) fn unclose(line: &str, stamp: &str) -> String {
     let t = line.trim_end();
     let marker = t
         .rfind("<!--")
         .and_then(|at| Some((at, at + t[at..].find("-->")?)));
     let Some((at, end)) = marker else {
-        return md::set_checkbox(t, ' ');
+        return format!("{} <!-- {stamp} -->", md::set_checkbox(t, ' '));
     };
     let inner: Vec<&str> = t[at + 4..end].split_whitespace().collect();
     let cut = inner
@@ -705,10 +707,26 @@ pub(super) fn unclose(line: &str) -> String {
         .unwrap_or(inner.len());
     let head = md::set_checkbox(t[..at].trim_end(), ' ');
     let tail = &t[end + 3..];
-    match &inner[..cut] {
-        [] => format!("{head}{tail}"),
-        keep => format!("{head} <!-- {} -->{tail}", keep.join(" ")),
-    }
+    let mut keep: Vec<&str> = inner[..cut]
+        .iter()
+        .copied()
+        .filter(|k| !k.starts_with("reopened:"))
+        .collect();
+    keep.push(stamp);
+    format!("{head} <!-- {} -->{tail}", keep.join(" "))
+}
+
+/// [`unclose`] stamped with this second.
+fn unclose_now(line: &str) -> String {
+    unclose(line, &reopened_token(chrono::Utc::now()))
+}
+
+/// The marker token a reopen stamps: when, to the UTC second. The row carries it in the shared
+/// store, so a host that did not reopen it can tell a reopen from a close a landing lost: the
+/// `reopened` event is only in the record of the host that wrote it (fleet-bench merged_open_rows,
+/// ar-6521: the workstation reopened ar-4272, and razer-laptop's count read a lost close).
+pub(crate) fn reopened_token(at: chrono::DateTime<chrono::Utc>) -> String {
+    format!("reopened:{}", at.format("%Y-%m-%dT%H:%M:%SZ"))
 }
 
 /// The marker token `done` stamps beside the proof: the day the row closed, what a project's
@@ -748,7 +766,7 @@ pub fn tag(
     let add: Vec<String> = add
         .into_iter()
         .filter(
-            |t| match t.strip_prefix("#of/").and_then(|q| relink(&dir, q)) {
+            |t| match t.strip_prefix("#of/").and_then(|q| relink(p, &dir, q)) {
                 Some(m) => {
                     moves.push(m);
                     false
@@ -784,14 +802,14 @@ pub fn tag(
     Ok(rc)
 }
 
-/// `line` linked under each move's open row, unless that row is `line` itself: a row tagged
-/// under its own closed child would name itself.
+/// `line` moved under each move's open row, or unlinked when none is open, and off the closed
+/// parent should it carry that link already, unless the open row is `line` itself: a row tagged
+/// under its own closed child would name itself. Why: tagging a row with the closed parent it
+/// already named kept both links (ar-6522).
 fn relinked(line: &str, moves: &[crate::epics::Relink]) -> String {
     moves.iter().fold(line.to_string(), |l, m| match &m.onto {
-        Some(q) if md::row_id(&l).as_deref() != Some(q.as_str()) => {
-            md::add_tag(&l, &format!("#of/{q}"))
-        }
-        _ => l,
+        Some(q) if md::row_id(&l).as_deref() == Some(q.as_str()) => l,
+        _ => m.apply(&l),
     })
 }
 

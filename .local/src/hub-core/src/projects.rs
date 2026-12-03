@@ -671,6 +671,10 @@ pub struct Projects {
     pub board_queued: Option<usize>,
     pub board_waiting: Option<usize>,
     pub board_epics: Option<usize>,
+    /// The human sheets' open rows (the feed's `totals.human`), beside `board_open`; and both
+    /// per profile (org). None and empty when the feed failed.
+    pub board_human: Option<usize>,
+    pub board_profiles: Vec<crate::tasks::ProfileTotal>,
     /// The whole agent board's points over the last 7 days, from the same day-log records as the
     /// cards' `board_7d`; None when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
@@ -682,6 +686,12 @@ impl Projects {
     /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
     /// the board never counts. All `None` when the feed failed.
     pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
+        self.board_human = totals.as_ref().map(|t| t.human);
+        self.board_profiles = totals
+            .as_ref()
+            .map(|t| t.profiles.clone())
+            .unwrap_or_default();
+        let totals = totals.as_ref();
         self.board_open = totals.map(|t| t.agent);
         self.board_running = totals.map(|t| t.agent_running);
         self.board_queued = totals.map(|t| t.agent_queued);
@@ -1150,7 +1160,7 @@ pub fn build(
             .then_with(|| a.name.cmp(&b.name))
     });
     out.cards = cards;
-    out.set_board(feed.and_then(|f| f.totals));
+    out.set_board(feed.and_then(|f| f.totals.clone()));
     out
 }
 
@@ -1205,14 +1215,14 @@ pub fn running_areas(c: &Card) -> Vec<(String, usize)> {
     v
 }
 
-/// The card's In flight as a linked count: how many items run, and the Queue tab filtered to
+/// The card's In flight as a linked count: how many items run, and the Flow tab filtered to
 /// this project, where the Running table is the one full home of them (docs/dashboards.md
 /// rule 2). The page's own counts line (`counts`) stays beside it.
 pub fn flight_line(c: &Card) -> crate::count_line::CountLine {
     use crate::links::{Kind, Link};
     let n = c.running.len();
     crate::count_line::CountLine::new(
-        format!("In flight: {n} running -> Queue (project:{})", c.name),
+        format!("In flight: {n} running -> Flow (project:{})", c.name),
         n,
         crate::vocab::Level::Neutral,
         Link::to(Kind::ProjectQueue, &c.name),

@@ -35,6 +35,8 @@ check_set_enum() {
     verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
     verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
     effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
+    # overlaps: the live item whose row this one's is like (add_overlap), which dispatch skips it behind; empty clears it.
+    overlaps) [[ "$2" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || die "overlaps is one item slug, or empty to clear it, not $2" ;;
   esac
 }
 
@@ -168,22 +170,27 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
-# link <slug> <board>:<id> [profile=<p>] -- give an item that ran with no board row the story row filed for it
-# (inbox-triage, when a line from the outbox lands; ar-7103), and mark that row by the item's state as a move
-# to it would: started for a queued item, running for an active one (mark_row), closed for one done ok
-# (close_row_on_item, a PR's item too: done ok with a PR means merged, cmd_move, and its landing found no row
-# to close). A failed or dropped item's row stands. An item that already has a row is refused: that row is the
-# item's, and `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its callers
-# (agent-land, credit-backfill) write the row's state themselves.
+# link <slug> <board>:<id> [profile=<p>] [lane=<l>] -- give an item with no board row the row filed for
+# it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
+# Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
+# running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too: done ok with
+# a PR means merged, cmd_move, and its landing found no row to close). Marked, the row reads taken: one an item
+# works but left open read free, and a promote queued a second item on it (ucp-3386 beside #3553, ar-6521). A
+# failed or dropped item's row stands. An item that already has a row is refused: that row is the item's, and
+# `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its other callers
+# (agent-land after a close, credit-backfill) write the row's state themselves. The lane is agent unless named.
 cmd_link() {
-  local slug="${1:?usage: agent-queue link <slug> <board>:<id> [profile=<p>]}" to="${2:-}" f had
+  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [lane=<l>]"
+  local slug="${1:?$usage}" to="${2:-}" f had lane=agent kv kept=()
   shift 2 || true
-  [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]"
-  case "${1:-}" in '' | profile=?*) ;; *) die "usage: agent-queue link <slug> <board>:<id> [profile=<p>]" ;; esac
+  [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "$usage"
+  for kv in "$@"; do
+    case "$kv" in profile=?*) kept+=("$kv") ;; lane=?*) lane=${kv#lane=} ;; *) die "$usage" ;; esac
+  done
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   had="$(item_row "$f")"
   [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
-  cmd_set "$slug" "row=$to" lane=agent "$@" || return
+  cmd_set "$slug" "row=$to" "lane=$lane" ${kept[@]+"${kept[@]}"} || return
   f="$(find_item "$slug" any)" || return 0
   command -v notes >/dev/null || return 0
   case "$(state_of "$f")" in

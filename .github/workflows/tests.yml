@@ -88,7 +88,7 @@ defaults:
 # shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps at most N shards of a run on the
 # pool, only those past what hosted fits (tests/shard.sh --matrix), the last ones of the tiers
 # with the most shards, and sends the rest to GitHub-hosted; the split
-# gives a pool shard half a hosted one's load (the matrix `runner` and `pool_shards` fields,
+# gives a pool shard a third of a hosted one's load (the matrix `runner` and `pool_shards` fields,
 # tests/shard.sh --matrix), and a fork's shards always
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
@@ -159,7 +159,10 @@ jobs:
       actions: read
       pull-requests: read
     env:
-      FAST_SHARDS: unit=24 integ=6 editors=2
+      # unit 24 -> 32 (2026-12-02): a 159-file pick, 17333 s predicted, put pool shards at the 10-minute cap on
+      # three tries of PR #4389: 7 pool shards at 1.3-2x their predicted seconds and 17 hosted at 0.6x held less
+      # than the pick's 17333 s inside the cap. 32 shards put the pick's load on 25 hosted and 7 pool.
+      FAST_SHARDS: unit=32 integ=6 editors=2
       # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
       SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')) && '1' || '' }}
@@ -428,16 +431,18 @@ jobs:
       # The list is taken in its own step so a failed split stops the job (bash -e) before any
       # test runs. A tier that picked nothing gets one empty shard, not a failure; every shard
       # puts its predicted seconds beside the actual ones on the Summary page, so a skewed split
-      # shows. The split loads the tier's pool shards (pool_shards, the last of them) at half a
+      # shows. The split loads the tier's pool shards (pool_shards, the last of them) at a third of a
       # hosted shard's: a pool shard ran 0.6-1.7 times its predicted seconds and a hosted one
-      # 0.3-0.75 times, in runs 46377873989 and 46386750753 (2026-11-30).
+      # 0.3-0.75 times, in runs 46377873989 and 46386750753 (2026-11-30); in run 46798454531
+      # (2026-12-02, 32 unit shards at speed 2) the pool shards ran 1.4-2.0 times, 604 s at worst,
+      # and the hosted ones 0.5-0.6 times, 375 s at worst.
       - name: The shard's files
         id: pick
         env:
           PICKED: ${{ needs.weights.outputs.picked }}
           WEIGHTS_TABLE: ${{ needs.weights.outputs.table }}
           SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}
-          SHARD_HOSTED_SPEED: 2
+          SHARD_HOSTED_SPEED: 3
         run: |
           if [ -n "$WEIGHTS_TABLE" ]; then
             printf '%s\n' "$WEIGHTS_TABLE" >"$RUNNER_TEMP/weights.tsv"
@@ -786,12 +791,22 @@ jobs:
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
   # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
   # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
+  # Since only a run that is not a pull request saves (with no push trigger, ar-7177: the daily schedule
+  # or a manual run) and those crates change several times a day,
+  # it hit 5 of 135 jobs (2026-12-02); the misses pay Restore cargo (p50 26 s) and Build notes (p50 19 s).
   # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
   # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
   # pulled (run 46513903818, cut at the guard in its second test step), 11 and 1 s on a quiet node
-  # (ar-6999). With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
+  # (ar-6999). After it, 135 PR jobs (2026-12-02 01:48-15:42 UTC) reached the first bats step in
+  # p50 64 s, p90 103 s, max 180 s, where a dind job on 2026-11-26 spent 3m48 in test-image and 2m05
+  # starting the build's container (ar-7345). Green jobs read p50 290 s, p90 393 s, so the job is still
+  # over its budget, on test time and not setup: mostly the inbox step (p50 170 s, p90 252 s), serial
+  # because the runner books 750m (home-config apps/actions-runner-controller/repo-scale-sets.yaml,
+  # CI_CPU_MILLI) and cpus.sh gives --jobs 1. The one guard cut, run 46810584959 beside the schedule's
+  # full suite, was that step at 442 s after 66 s of setup.
+  # With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
   # and tests/Makefile resolves it against the checkout.
   notes:

@@ -69,6 +69,9 @@ pub const STACK_REFRESH: Duration = Duration::from_secs(120);
 /// A setting changes by hand (agent-web or the `settings` CLI) and no file is watched, so the tick
 /// re-reads the registry this often while the tab is shown; `r` reads it at once.
 pub const SETTINGS_REFRESH: Duration = Duration::from_secs(60);
+/// The Overview's Money covers a finished day and `store-sales` is slow, so the tick re-reads it
+/// this often while the tab is shown; entering it and `r` read at once.
+pub const MONEY_REFRESH: Duration = Duration::from_secs(600);
 /// The Costs sources are written nightly or per call and none is watched, so the tick re-reads
 /// them this often while the tab is shown; entering it and `r` read at once.
 pub const COSTS_REFRESH: Duration = Duration::from_secs(300);
@@ -87,10 +90,11 @@ pub enum Opened {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Overview,
     Home,
     Daily,
     Reports,
-    Queue,
+    Flow,
     Projects,
     Sessions,
     Alerts,
@@ -105,47 +109,50 @@ pub enum Tab {
 
 impl Tab {
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 14] = [
+    pub const ALL: [Tab; 15] = [
+        Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
-        Tab::Log,
-        Tab::Queue,
-        Tab::Sessions,
         Tab::Projects,
-        Tab::Releases,
-        Tab::Alerts,
-        Tab::Infra,
-        Tab::Schedules,
+        Tab::Flow,
+        Tab::Sessions,
+        Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Alerts,
+        Tab::Infra,
+        Tab::Releases,
+        Tab::Schedules,
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
     /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
-    pub const SHOWN: [Tab; 13] = [
+    pub const SHOWN: [Tab; 14] = [
+        Tab::Overview,
         Tab::Home,
         Tab::Reports,
-        Tab::Log,
-        Tab::Queue,
-        Tab::Sessions,
         Tab::Projects,
-        Tab::Releases,
-        Tab::Alerts,
-        Tab::Infra,
-        Tab::Schedules,
+        Tab::Flow,
+        Tab::Sessions,
+        Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Alerts,
+        Tab::Infra,
+        Tab::Releases,
+        Tab::Schedules,
     ];
     pub fn title(self) -> &'static str {
         match self {
+            Tab::Overview => "Overview",
             Tab::Home => "Home",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
-            Tab::Queue => "Queue",
+            Tab::Flow => "Flow",
             Tab::Projects => "Projects",
             Tab::Sessions => "Sessions",
             Tab::Alerts => "Alerts",
@@ -189,8 +196,9 @@ impl Tab {
     fn dashboard(self) -> Option<&'static str> {
         match self {
             Tab::Home => Some("kb-command-center"),
+            Tab::Overview => Some("kb-agents-overview"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Queue | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
             | Tab::Reports
             | Tab::Projects
@@ -275,7 +283,7 @@ pub struct BoardFiles {
     pub releases: PathBuf,
     /// schedules-sync's run ledger behind Infra's CI runs and Releases' Release runs count.
     pub builds: builds::Paths,
-    /// The Queue tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
+    /// The Flow tab's Candidates: the snapshot each real `fleet-dispatch run` writes.
     pub candidates: PathBuf,
     /// Sentinel's state directory: a watch tripping or clearing rewrites its `.state` file.
     pub watches: PathBuf,
@@ -459,6 +467,8 @@ pub enum Msg {
     Costs(Box<hub_core::costs::Costs>),
     /// The Stack tab's read of what the agent system is made of (hub_core::stack::read).
     Stack(Box<hub_core::stack::Stack>),
+    /// The Overview's Money: yesterday's stores and trader (hub_core::money::read).
+    Money(Box<hub_core::money::Read>),
     /// The Settings tab's read: the registry and the live switches (settingstab::read).
     Settings(Box<crate::settingstab::Read>),
     Fleet(Box<hub_core::fleet::Fleet>),
@@ -472,6 +482,8 @@ pub enum Msg {
     InfraPage(Box<InfraPage>),
     /// The pipeline summary from `agent_chain_*` (hub_core::pipeline); Ok(None) when absent.
     Pipeline(Result<Option<hub_core::pipeline::Pipeline>, String>),
+    /// The stage registry joined to the holds, read beside the pipeline for the flow strip's arrows.
+    Stages(Box<hub_core::stage_switch::Stages>),
     /// The machinery's actions over the last `logtab::ACTIONS_HOURS`, for Log's Actions section.
     Actions(Box<hub_core::actions::Gathered>),
     /// Log's Work table, every project's done and not done.
@@ -531,6 +543,15 @@ impl Read {
     }
 }
 
+/// The polled reads: the Stack tab's (`STACK_REFRESH`), the Settings tab's (`SETTINGS_REFRESH`)
+/// and the Overview's Money (`MONEY_REFRESH`).
+#[derive(Default)]
+pub struct Polls {
+    pub stack: Polled<hub_core::stack::Stack>,
+    pub settings: Polled<crate::settingstab::Read>,
+    pub money: Polled<hub_core::money::Read>,
+}
+
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
 /// for the tick's refresh (`Polled::due`).
 pub struct Polled<T> {
@@ -559,6 +580,14 @@ impl<T> Polled<T> {
         self.at = Some(std::time::Instant::now());
         self.data.insert(v)
     }
+}
+
+/// The pipeline line's sources: fleet-bench's snapshot (None until the first read) and the stage
+/// registry with its holds (empty until then), read together by `read_pipeline`.
+#[derive(Default)]
+pub struct LineRead {
+    pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
+    pub stages: hub_core::stage_switch::Stages,
 }
 
 pub struct App {
@@ -612,15 +641,13 @@ pub struct App {
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The Stack tab's read, polled by `STACK_REFRESH`.
-    pub stack: Polled<hub_core::stack::Stack>,
-    /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
-    pub settings: Polled<crate::settingstab::Read>,
+    /// The reads no file feeds: Stack, Settings and the Overview's Money.
+    pub polls: Polls,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
-    /// The Queue tab's pipeline line: None until the first read.
-    pub pipeline: Option<Result<Option<hub_core::pipeline::Pipeline>, String>>,
+    /// The Flow tab's pipeline line's sources.
+    pub line: LineRead,
     /// Sessions' Runners table: `/` query, `f` state, `s`/`S` sort, `x` clear (datatable), and
     /// the row j/k pick and Enter opens, an index into `fleettab::shown`.
     pub fleet_table: DataTable,
@@ -656,12 +683,12 @@ pub struct App {
     pub on: InnerOn,
     /// The day the Daily tab shows (`YYYY-MM-DD`); None is today.
     pub focus_day: Option<String>,
-    /// agent-queue's items and week, for the Queue tab and Home's running list and numbers.
+    /// agent-queue's items and week, for the Flow tab and Home's running list and numbers.
     pub queue: Option<Queue>,
     pub qv: QueueView,
-    /// The ranked board rows for the Queue tab's Candidates fold.
+    /// The ranked board rows for the Flow tab's Candidates fold.
     pub candidates: Option<Result<Candidates, String>>,
-    /// agent-queue's store, watched so the Queue tab follows it; it is never read here.
+    /// agent-queue's store, watched so the Flow tab follows it; it is never read here.
     pub queue_dir: PathBuf,
     /// Every project's open rows, for the Projects tab; None until the first read.
     pub tasks: Option<Result<Feed, String>>,
@@ -811,6 +838,16 @@ impl Default for InnerOn {
 }
 
 impl App {
+    /// The Flow tab's rail over the queue `q` at `now`, its agent backlog the Candidates read's.
+    pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
+        let l = &self.line;
+        let backlog = match &self.candidates {
+            Some(Ok(c)) => c.backlog_at(now),
+            _ => None,
+        };
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, backlog, now)
+    }
+
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
         App {
             tab,
@@ -844,12 +881,11 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            stack: Polled::default(),
-            settings: Polled::default(),
+            polls: Polls::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
-            pipeline: None,
+            line: LineRead::default(),
             focus: None,
             daily_outbox: false,
             fleet_table: DataTable::default(),

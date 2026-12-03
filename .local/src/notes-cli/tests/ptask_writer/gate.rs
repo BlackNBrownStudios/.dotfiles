@@ -1,7 +1,8 @@
-//! A gated board: what a hand session may file, the daily cap and the follow-ups it holds.
+//! A gated board: what a session files while inbox-triage is off, the daily cap and the follow-ups
+//! it holds.
 
 use super::caller::as_writer;
-use super::{add_as, add_from, ids, ok, Home, HAND};
+use super::{add_as, add_from, ids, ok, Home, HAND, TRIAGE_OFF};
 use std::fs;
 
 impl Home {
@@ -12,6 +13,16 @@ impl Home {
         let cfg = fs::read_to_string(&path).unwrap();
         fs::write(&path, format!("intake_gated = [\"demo\"]\n{cfg}")).unwrap();
     }
+
+    /// The record holds `verify-dm-1-1`, the verify item fleet-dispatch queued for epic dm-1
+    /// (agent-queue's item-added).
+    fn verify_item(&self) {
+        let record = self.0.join(".local/state/notes/ingest.jsonl");
+        let mut log = fs::read_to_string(&record).unwrap_or_default();
+        log.push_str(r#"{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"demo","to":"queued","lane":"","text":"check(epics): verify dm-1 the pause menu epic","item":"verify-dm-1-1"}"#);
+        log.push('\n');
+        fs::write(&record, log).unwrap();
+    }
 }
 
 #[test]
@@ -19,7 +30,7 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
     let h = Home::new("gate-hand");
     let polish = "chore(ui): tidy the menu colours #low #size/s";
     // NEGATIVE CONTROL: with no gate the same add files.
-    ok(&add_as(&h, &[HAND], &[], polish));
+    ok(&add_as(&h, &[HAND, TRIAGE_OFF], &[], polish));
     h.gate();
     for (flags, text) in [
         (vec![], "feat(ui): a sparkline on the menu #normal #size/s"),
@@ -36,7 +47,7 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
             "feat(ui): a badge it tagged itself #high #requested #size/s",
         ),
     ] {
-        let o = add_as(&h, &[HAND], &flags, text);
+        let o = add_as(&h, &[HAND, TRIAGE_OFF], &flags, text);
         assert_eq!(
             o.status.code(),
             Some(6),
@@ -57,20 +68,20 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
     );
     ok(&add_as(
         &h,
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--why", "runtime-fault"],
         "fix(api): the export times out #size/s",
     ));
     ok(&add_as(
         &h,
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--want", "human"],
         "feat(cli): a json flag the person asked for #high #size/s",
     ));
     // Health work, as `notes improve --check` judges it, whatever reason it names.
     ok(&add_as(
         &h,
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--why", "upkeep"],
         "test(parser): add a regression test for quoted heredoc lines #size/s",
     ));
@@ -145,7 +156,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     h.gate();
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the eleventh row of the ingest runner and a hand session's evidenced fault are
+    // NEGATIVE CONTROL: the eleventh row of the ingest runner and a session's evidenced fault are
     // all held, with the cap named and nothing written.
     let held = [
         add_as(
@@ -156,7 +167,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         ),
         add_as(
             &h,
-            &[HAND],
+            &[HAND, TRIAGE_OFF],
             &["--why", "runtime-fault"],
             "fix(z3): a session's evidenced fault #size/s",
         ),
@@ -213,17 +224,17 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     );
     // Only the person's own words are admitted on the full day, and work already on the board: a
     // story row, the board's copy of an item already started, and a plan's phase, each from the
-    // hand session that runs agent-queue (a queue item's goes to the outbox).
+    // session that runs agent-queue while inbox-triage is off (while it is on, they wait for it).
     ok(&add_as(
         &h,
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
     ok(&add_from(
         &h,
         "agent-queue",
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--agent"],
         &["--origin", "agent-queue"],
         "chore(w3): a story row of an item already started #size/s",
@@ -231,7 +242,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     ok(&add_from(
         &h,
         "agent-queue",
-        &[HAND, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
+        &[HAND, TRIAGE_OFF, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
         &["--agent"],
         &["--origin", "plan"],
         "feat(w5): a plan phase past the cap #size/s",
@@ -286,7 +297,7 @@ fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
     );
     ok(&add_as(
         &off,
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
@@ -298,8 +309,8 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     let h = Home::new("gate-cap-free");
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the next ingest row and hand row are held by the cap alone: the gate is
-    // off for demo, so a hand row with no reason is no evidence-gate refusal.
+    // NEGATIVE CONTROL: the next ingest row and a session's row are held by the cap alone: the gate
+    // is off for demo, so a session's row with no reason is no evidence-gate refusal.
     let held = [
         add_as(
             &h,
@@ -307,7 +318,12 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
             &[],
             "fix(z1): the twelfth breaks #size/s",
         ),
-        add_as(&h, &[HAND], &[], "chore(z3): more polish #low #size/s"),
+        add_as(
+            &h,
+            &[HAND, TRIAGE_OFF],
+            &[],
+            "chore(z3): more polish #low #size/s",
+        ),
     ];
     for o in &held {
         let err = String::from_utf8_lossy(&o.stderr);
@@ -321,14 +337,14 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     ok(&add_from(
         &h,
         "agent-queue",
-        &[HAND, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
+        &[HAND, TRIAGE_OFF, ("AQ_ITEM_PLAN", "/tmp/plan.md")],
         &["--agent"],
         &["--origin", "plan"],
         "feat(z2): a plan phase past the cap #size/s",
     ));
     ok(&add_as(
         &h,
-        &[HAND],
+        &[HAND, TRIAGE_OFF],
         &["--want", "human"],
         "feat(w1): a json flag the person asked for #high #size/s",
     ));
@@ -404,12 +420,7 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         "epic(ui): the pause menu feels instant",
     ]));
     fill_the_day(&h);
-    // The record holds the verify item fleet-dispatch queued for epic dm-1 (agent-queue's item-added).
-    let record = h.0.join(".local/state/notes/ingest.jsonl");
-    let mut log = fs::read_to_string(&record).unwrap_or_default();
-    log.push_str(r#"{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"demo","to":"queued","lane":"","text":"check(epics): verify dm-1 the pause menu epic","item":"verify-dm-1-1"}"#);
-    log.push('\n');
-    fs::write(&record, log).unwrap();
+    h.verify_item();
     let sheet = h.sheet().replace(
         "## Inbox\n",
         "## Inbox\n\
@@ -455,4 +466,47 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         "{board}"
     );
     assert_eq!(h.cap_today(), (10, 3));
+}
+
+#[test]
+fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_holds_the_rest() {
+    let h = Home::new("gate-verify-self");
+    h.gate();
+    ok(&h.run(&[
+        "ptask",
+        "demo",
+        "add",
+        "epic(ui): the pause menu feels instant",
+    ]));
+    h.verify_item();
+    let add = |item: &str, row: &str| {
+        let mut c = h.cmd(&["ptask", "demo", "--agent", "add", row]);
+        as_writer(&mut c, &[("AGENT_QUEUE_ITEM", item), TRIAGE_OFF]);
+        c.output().unwrap()
+    };
+    // The verify pass's gap under its epic passes the gate, as it does when triage files it (ar-6520).
+    let gap = "fix(ui): the pause menu drops its focus ring #normal #size/s #of/dm-1";
+    ok(&add("verify-dm-1-1", gap));
+    assert!(h.board().contains("drops its focus ring"), "{}", h.board());
+    // NEGATIVE CONTROLS: the same pass's row not under its epic, and another item's row under it.
+    for (item, row) in [
+        (
+            "verify-dm-1-1",
+            "fix(ui): the pause menu logs twice #normal #size/s",
+        ),
+        (
+            "ar-9",
+            "fix(ui): the pause menu drops input on resume #normal #size/s #of/dm-1",
+        ),
+    ] {
+        let o = add(item, row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("evidenced fault"), "{err}");
+    }
+    let board = h.board();
+    assert!(
+        !board.contains("logs twice") && !board.contains("drops input"),
+        "{board}"
+    );
 }

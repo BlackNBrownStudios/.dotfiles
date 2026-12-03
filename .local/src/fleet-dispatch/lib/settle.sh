@@ -51,9 +51,12 @@ panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
 claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; }
 
-# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago.
+# past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
+# no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight
+# such an item read as just started and reap left it (fleet_dispatch_reap_partial.bats red at 00:02 UTC).
 past_reap_grace() {
   local t
+  [ -n "$1" ] || return 0
   t=$(date -d "$1" +%s 2>/dev/null) || return 1
   [ $(( $(date +%s) - t )) -ge "$DISPATCH_REAP_GRACE" ]
 }
@@ -216,8 +219,9 @@ reap_close_ok() {
 # the agent board) of the board the item came from (a dotfiles item's row is on agent-runtime), else
 # its project's, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
 # reads from the drop reason skip_exits writes). Each caller's stamp files a row once; from the
-# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage, and from a hand start it
-# is filed. Exit 3 is a twin already open. A refused row is said on stderr here, so no caller has to.
+# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
+# notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
+# from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, so no caller has to.
 # Each non-empty detail line goes under the row (--detail).
 file_row() {
   local prof sheet row out re id='' rc=0 lane=() what=sheet det=() l
@@ -328,6 +332,11 @@ item_ask() {
     END { print (id != "" ? id : (mine != "" ? mine : run)) }' <<<"$asks"
 }
 
+# settle_held -> rc 0 while the land stage's hold (stage_held land) stops settling: the registry folds settle
+# (merged -> done) into land, so the one switch stops both. No row is closed or handed back, and once it is released
+# the next pass settles them (close_row, settle_row, unstart_orphans). Nothing is logged: `stopped` and Home show the hold.
+settle_held() { stage_held land >/dev/null; }
+
 # close_row <slug> [open] [item json] -- an item with a row, done ok, whose row is still started (or, with `open`, not
 # started yet: a row gated on a cancelled ask or held by failures, land_row): the session died before
 # agent-land closed it, or closed the item before its PR merged (land_orphan). Closed only on merge proof (agent-merge-proof.sh) of the item's
@@ -336,6 +345,7 @@ item_ask() {
 # refuses (an open child row) goes the same way: its first error line is logged, keyed on the row so a changing error is one fact.
 close_row() {
   local it=${3:-} row prof project lane key flag=() oid pr dir out err rc=1 info state r line MERGE_PROOF_REMOTE=${MERGE_PROOF_REMOTE:-origin}
+  ! settle_held || return 0
   [ -n "$it" ] || it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   row=$(item_board_row "$it"); [ -n "$row" ] || return 0
   IFS=$'\x1f' read -r prof project lane key <<<"$row"
@@ -398,6 +408,7 @@ close_row() {
 # so is a row a newer item names (row_newer_item).
 settle_row() {
   local it row prof project lane key flag=()
+  ! settle_held || return 0
   it=$(agent-queue show "$1" --json 2>/dev/null) || return 0
   [ "$(jq -r '.state + "/" + (.status // "")' <<<"$it")" = done/ok ] && return 0
   [ "$(jq -r .state <<<"$it")" = "done" ] || return 0
@@ -502,7 +513,8 @@ after_cleared_since() {
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
 # (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
 # its PRs merged (partial_rest_merged: ar-4985's .dotfiles#3343 merged 11-24 03:02, 76 minutes after it parked,
-# and it sat a week, ar-7078). A run that ends without the landing again parks for good. Like the two below,
+# and it sat a week, ar-7078). A run that ends without the landing again parks for good. The first requeue moves
+# with cause partial, so its run is filed unrated; the unpark's requeue rates the parked run. Like the two below,
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
 settle_partial() {
@@ -543,7 +555,11 @@ settle_partial() {
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
     ! partial_owned "$it"; }; then
-    [ -z "$cleared$merged" ] || partial_unpark "$1" "$it"; set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    set_end
+    # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
+    # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
+    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; elif [ -z "$why" ]; then end+=(--cause partial); fi
+    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
@@ -906,6 +922,12 @@ settle_sessionless() {
 # with the PR that landed it, `- [x] ... (#N)` as agent-land ticks or `(<owner>/<repo>#N)`, each one merged, closes
 # ok with no ask: pr: and merged: from those lines, `end_reason: landed_by_other` (an unrated end: a run it had did
 # not do the work), and its board row, started or not, closes on merge proof. A bare #N is the project's origin repo.
+# A closing parenthesis that lists more, split on `,` or `;`, counts when its first element is a bare ref: every bare
+# ref element must be merged, an element that starts with words is a note, never checked, and a ref with words after
+# it is a caveat that settles nothing: `(#N, #M; not deployed)` reads #N and #M, `private #M` names no repo it can
+# read, and `(#N reverted)`, `(#N, #M reverted)` or `(#N / #M)` closes nothing.
+# Why: 591 of about 6000 ticked lines read that way, and a done phase item sat queued 8.5h, the oldest
+# item when queue-age tripped on 2026-12-01 (ar-4554).
 # A line ticked with a PR not merged, or one its forge cannot read, closes nothing and is logged once a verdict
 # ($DIR/landed-wait/<slug>); so is an item recording a PR of its own, which settle_item and agent-land settle.
 # Why: "done by other work" was no way to close, so a session cancelled the item and the cancel guard asked the
@@ -922,8 +944,12 @@ settle_landed() {
     IFS=$'\x1f' read -r slug st plan phases project own < <(jq -r 'join("\u001f")' <<<"$line")
     [ -n "${lists[$plan]+x}" ] || lists[$plan]=$(plan_phase_list "$plan")
     refs=$(jq -r --arg ph "$phases" '. as $l | [$ph | split(" ")[] | select(. != "") as $n | [$l[] | select((.n | tostring) == $n)]
-      | if length == 1 and .[0].state == "done" then ((.[0].name | capture("\\((?<r>([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)\\)\\s*$") | .r) // "?") else "?" end]
-      | select(length > 0 and all(. != "?")) | unique | join(" ")' <<<"${lists[$plan]:-[]}" 2>/dev/null)
+      | if length == 1 and .[0].state == "done" then
+          ((.[0].name | capture("\\((?<p>[^()]*)\\)\\s*$") | .p | [splits("\\s*[,;]\\s*") | sub("^\\s+"; "")]
+            | map((capture("^(?<r>([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)?#[0-9]+)(?<w>.*)$") | if .w | test("^\\s*$") then .r else "?" end) // null)
+            | if .[0] == null then null else map(strings) end) // ["?"])
+        else ["?"] end]
+      | flatten | select(length > 0 and all(. != "?")) | unique | join(" ")' <<<"${lists[$plan]:-[]}" 2>/dev/null)
     [ -n "$refs" ] || continue
     prs=() oids='' soft='' why=${own:+it records a PR of its own, $own, which settles it}
     for ref in $refs; do

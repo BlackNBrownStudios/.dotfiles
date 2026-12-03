@@ -25,8 +25,8 @@ fn read_sessions_now_fills_everything_the_tab_draws() {
 fn o_on_the_queue_tab_opens_the_agents_overview_through_the_shared_grafana_path() {
     // `o` is not a Queue key (queuetab::key passes it), so the app-wide `o` handles it;
     // Queue was the only tab with trends in Grafana and no dashboard named.
-    assert_eq!(Tab::Queue.dashboard(), Some("kb-agents-overview"));
-    let mut a = app(Tab::Queue);
+    assert_eq!(Tab::Flow.dashboard(), Some("kb-agents-overview"));
+    let mut a = app(Tab::Flow);
     assert_eq!(
         queuetab::QueueView::default().key(
             KeyEvent::new(KeyCode::Char('o'), KeyModifiers::NONE),
@@ -44,7 +44,7 @@ fn o_on_the_queue_tab_opens_the_agents_overview_through_the_shared_grafana_path(
 
 #[test]
 fn a_queue_request_opens_the_table_on_the_chip_an_old_section_id_names() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.open_query(Some("waiting".into()));
     assert_eq!(a.qv.table.view.state, "needs you");
@@ -69,13 +69,13 @@ fn a_queue_request_opens_the_table_on_the_chip_an_old_section_id_names() {
 #[test]
 fn typing_a_queue_query_keeps_every_key_for_the_query_and_the_footer_says_so() {
     let esc = || Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc)));
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.handle(key('/'));
     a.handle(key('3'));
     a.handle(key('q'));
     a.handle(key('g'));
-    assert!(a.qv.table.typing.as_deref() == Some("3qg") && a.tab == Tab::Queue && !a.quit);
+    assert!(a.qv.table.typing.as_deref() == Some("3qg") && a.tab == Tab::Flow && !a.quit);
     let s = screen(&mut a, 140, 30);
     assert!(
         s.lines()
@@ -99,33 +99,43 @@ fn typing_a_queue_query_keeps_every_key_for_the_query_and_the_footer_says_so() {
 
 #[test]
 fn the_queue_tab_leads_with_the_line_and_its_keys_walk_it() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
-    // Nine steps draw the arrow form from about 150 columns; narrower pages get one step a line.
+    a.handle(Msg::Stages(Box::new(hub_core::stage_switch::Stages::of(
+        Ok(agent_core::stages::fixture()),
+        &Default::default(),
+    ))));
+    // The six states on one row, the links on theirs, the head's entry (dispatch) open.
     let top = |a: &mut App| {
         a.page_lines(180)
             .iter()
-            .take(5)
+            .take(8)
             .map(|l| l.to_string())
             .collect::<Vec<_>>()
     };
+    let has = |t: &[String], s: &str| t.iter().any(|l| l.contains(s));
     let t = top(&mut a);
-    assert!(t[0].starts_with("PIPELINE  reading"), "{t:?}");
+    assert!(t[0].starts_with("FLOW  reading"), "{t:?}");
+    assert!(t[1].starts_with("Bottleneck: dispatch, "), "{t:?}");
     assert!(
-        t[1].starts_with("INBOX -> agent backlog -> promote -> up next"),
+        has(&t, "inbox -> agent backlog -> up next -> running"),
+        "{t:?}"
+    );
+    assert!(
+        has(&t, "links 24h  intake -  promote -  DISPATCH -"),
         "{t:?}"
     );
     a.handle(Msg::Pipeline(Ok(None)));
-    let t = top(&mut a);
-    assert!(t[1].contains("no snapshot"), "{t:?}");
+    assert!(has(&top(&mut a), "no snapshot"), "{:?}", top(&mut a));
+    // `]` walks on from dispatch to the state it feeds.
     press(&mut a, KeyCode::Char(']'));
     let t = top(&mut a);
-    assert!(t[2].starts_with("inbox -> AGENT BACKLOG"), "{t:?}");
+    assert!(has(&t, "-> RUNNING") && !has(&t, "DISPATCH"), "{t:?}");
 }
 
 #[test]
 fn the_queue_page_follows_the_selection_past_the_bottom() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(long_queue(40))));
     assert!(!screen(&mut a, 80, 20).contains("Task 30"));
     for _ in 0..30 {
@@ -141,7 +151,7 @@ fn the_queue_page_follows_the_selection_past_the_bottom() {
 
 #[test]
 fn g_and_shift_g_jump_the_queue_selection_and_the_page_with_it() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(long_queue(40))));
     screen(&mut a, 80, 20);
     a.handle(key('G'));
@@ -162,7 +172,7 @@ fn g_and_shift_g_jump_the_queue_selection_and_the_page_with_it() {
 
 #[test]
 fn ctrl_d_and_ctrl_u_move_the_queue_selection_half_a_page() {
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.handle(Msg::Queue(Box::new(long_queue(40))));
     screen(&mut a, 80, 20);
     let half = a.page / 2;
@@ -277,7 +287,7 @@ fn a_link_opens_the_tab_and_the_word_its_tab_args_name() {
     a.follow(&Link::to(Kind::Session, "lab/x:1"));
     assert_eq!(a.tab, Tab::Sessions);
     a.follow(&Link::to(Kind::Queue, "the-item"));
-    assert_eq!(a.tab, Tab::Queue);
+    assert_eq!(a.tab, Tab::Flow);
     a.follow(&Link::to(Kind::Row, "ar-1"));
     assert_eq!(a.tab, Tab::Projects, "the Board is the Projects tab's rows");
     a.follow(&Link::to(Kind::CiRun, "4412"));
@@ -361,7 +371,7 @@ fn a_run_link_opens_its_record_now_or_once_the_ledger_is_read() {
 #[test]
 fn a_session_link_opens_by_its_target_or_its_queue_item() {
     use hub_core::links::{Kind, Link};
-    let mut a = app(Tab::Queue);
+    let mut a = app(Tab::Flow);
     a.controls.set(crate::controls::tests::fixture());
     a.follow(&Link::to(Kind::Session, "fix-the-thing"));
     assert_eq!(a.tab, Tab::Sessions);
@@ -379,7 +389,7 @@ fn the_sessions_tab_is_one_row_per_session_with_a_confirm() {
     a.controls.set(crate::controls::tests::fixture());
     let s = screen(&mut a, 140, 30);
     let lines: Vec<&str> = s.lines().collect();
-    assert!(lines[0].contains("5 Sessions"), "{s}");
+    assert!(lines[0].contains("6 Sessions"), "{s}");
     assert!(lines[1].starts_with("[Sessions] Runners  Shepherd"), "{s}");
     assert!(lines[2].contains("Reading the board files..."), "{s}");
     assert!(lines[3].starts_with("live 2  running"), "{s}");
@@ -820,8 +830,8 @@ fn logs_actions_table_takes_its_keys_and_gives_them_back() {
     a.handle(key('q'));
     assert!(!a.quit, "q is typed into the query");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Esc))));
-    a.handle(key('4'));
-    a.handle(key('3'));
+    a.handle(key(Tab::Flow.digit()));
+    a.handle(key(Tab::Log.digit()));
     assert_eq!(
         a.log_inner, "actions",
         "coming back shows the inner tab it left"
@@ -1026,15 +1036,12 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
     let s = screen(&mut a, 140, 50);
     let lines: Vec<&str> = s.lines().collect();
     assert!(
-            lines[0].contains(
-                "1 Home  2 Reports  3 Log  4 Queue  5 Sessions  6 Projects  7 Releases  8 Alerts  9 Infra  0 Schedules  Costs  Stack"
-            ),
-            "{s}"
-        );
+        lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules"),
+        "{s}"
+    );
     // The Queue card counts the queue Home holds; the others read until their tab answers.
     assert!(
         s.contains("QUEUE  1 running")
-            && s.contains("Running 1")
             && !s.contains("On a PR")
             && !s.contains("Ready")
             && !s.contains("Held")
@@ -1047,12 +1054,12 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
     );
     assert!(!s.contains("RUNNING (1)"), "{s}");
 
-    a.handle(key('4'));
-    assert_eq!(a.tab, Tab::Queue);
+    a.handle(key(Tab::Flow.digit()));
+    assert_eq!(a.tab, Tab::Flow);
     let s = screen(&mut a, 140, 30);
     assert!(
         s.contains(
-            "active 4  needs you 1  running 1  on a PR 0  ready 2  done 1  cancelled 0  all 5"
+            "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 1  cancelled 0  all 5"
         ),
         "{s}"
     );
@@ -1060,14 +1067,14 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
         s.lines().last().unwrap().contains("c cancel  +/- priority"),
         "{s}"
     );
-    a.handle(key('1'));
+    a.handle(key(Tab::Home.digit()));
     assert_eq!(a.tab, Tab::Home);
 }
 
 #[test]
 fn a_confirmed_cancel_runs_agent_queue_through_hub_core() {
     let (tx, rx) = std::sync::mpsc::channel();
-    let mut a = with_tx(Tab::Queue, tx);
+    let mut a = with_tx(Tab::Flow, tx);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
@@ -1108,7 +1115,7 @@ fn the_queue_tab_reads_candidates_and_p_promotes_through_fleet_dispatch() {
     std::fs::write(&a.files.candidates, "").unwrap();
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.handle(Msg::QueueFiles);
-    a.handle(key('4'));
+    a.handle(key(Tab::Flow.digit()));
     // Both workers reply when their read ends: wait for the two messages, not a timer.
     let (mut queue, mut cands) = (false, false);
     while !(queue && cands) {
@@ -1156,7 +1163,7 @@ fn p_on_a_row_toggles_its_focus_through_the_cli_and_an_empty_view_writes_nothing
     let mut a = with_tx(Tab::Home, tx);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
-    a.handle(key('6'));
+    a.handle(key(Tab::Projects.digit()));
     settle(&mut a, &rx);
     a.handle(Msg::Tasks(Box::new(Ok(crate::tasktab::tests::fixture()))));
     let mut l = loaded();

@@ -42,7 +42,7 @@ pub enum Kind {
     ReleaseRuns,
     /// Infra's Jobs filtered by a query, as its search box takes it (`jobs::UNITY_FAILED`).
     JobsView,
-    /// One project's queue: the Queue tab filtered to `project:<name>`.
+    /// One project's queue: the Flow tab filtered to `project:<name>`.
     ProjectQueue,
     /// One session's row in Costs' Spend table, by its session id: the per-session cost has its
     /// one full home there, so a session's page links to it instead of drawing a column.
@@ -217,7 +217,7 @@ impl Link {
         match kind {
             Kind::Tab => format!("#{seg}"),
             Kind::Project => format!("#projects/{seg}"),
-            Kind::Queue => format!("#queue/{seg}"),
+            Kind::Queue => format!("#flow/{seg}"),
             // `id:ar-1` alone would match `ar-10`.
             Kind::Row => format!("#projects/all?q=id:={seg}"),
             // Every lane's rows: Board opens on `mine`, and an epic's rows are mostly the agents'.
@@ -228,7 +228,7 @@ impl Link {
             Kind::ReleaseRuns => format!("#infra/runs?bq=release:{}", crate::table::ANY),
             // The query is a table's, so `q=` carries it whole: its spaces and colons escaped.
             Kind::JobsView => format!("#infra/jobs?q={seg}"),
-            Kind::ProjectQueue => format!("#queue?q=project:{seg}"),
+            Kind::ProjectQueue => format!("#flow?q=project:{seg}"),
             Kind::SessionCost => format!("#costs/spend?sid={seg}"),
             // A cron row's name (`repo / Tests (all)`) holds spaces: quoted, it stays one term.
             Kind::Schedule if id.chars().any(char::is_whitespace) => {
@@ -283,14 +283,14 @@ impl Link {
                 return crate::layout::resolve(id).map(|t| (t.id, section));
             }
             Kind::Project => ("projects", id.clone()),
-            Kind::Queue => ("queue", id.clone()),
+            Kind::Queue => ("flow", id.clone()),
             Kind::Row => ("projects", format!("all id:={id}")),
             Kind::Children => ("projects", format!("all tag:=of/{id}")),
             Kind::Alert => ("alerts", String::new()),
             Kind::PrRuns => ("infra", format!("runs pr:={id}")),
             Kind::ReleaseRuns => ("infra", format!("runs release:{}", crate::table::ANY)),
             Kind::JobsView => ("infra", format!("jobs {id}")),
-            Kind::ProjectQueue => ("queue", format!("project:{id}")),
+            Kind::ProjectQueue => ("flow", format!("project:{id}")),
             Kind::SessionCost => ("costs", format!("spend sid={id}")),
             // The hub's Schedules tab takes no word (hub-tui main.rs), so it opens unfiltered.
             Kind::Schedule => ("schedules", String::new()),
@@ -458,8 +458,8 @@ mod tests {
             (
                 Kind::ProjectQueue,
                 "dotfiles",
-                "#queue?q=project:dotfiles",
-                "queue",
+                "#flow?q=project:dotfiles",
+                "flow",
                 "project:dotfiles",
             ),
         ];
@@ -570,7 +570,7 @@ mod tests {
         );
         assert_eq!(
             both(Kind::Queue, "the-item"),
-            ("#queue/the-item".into(), a("queue", "the-item"))
+            ("#flow/the-item".into(), a("flow", "the-item"))
         );
         assert_eq!(
             both(Kind::Row, "ar-455"),

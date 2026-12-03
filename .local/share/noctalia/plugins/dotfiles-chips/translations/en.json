@@ -9,7 +9,7 @@
       "label": "Click opens the dropdown"
     },
     "module": {
-      "description": "The waybar module id in config.base, such as custom/ci",
+      "description": "The waybar module id in config.base, such as custom/chain-review",
       "label": "Waybar module"
     }
   }

@@ -30,7 +30,7 @@ STUB
   export FLEET_AGENT_MEM=4g
 }
 
-@test "up starts the image behind sshd with the home and host-key volumes, the keys file and a cpuset" {
+@test "up starts the image under systemd with the home and host-key volumes, the keys file and a cpuset" {
   run "$FLEET_AGENT" up
   assert_success
   assert_output --partial 'started ghcr.io/kblack0610/fleet-agent:latest on port 2223 (6 cores, 4g)'
@@ -41,6 +41,9 @@ STUB
   assert_output --partial '-v fleet-agent-home:/home/kblack0610'
   assert_output --partial '-v fleet-agent-hostkeys:/etc/ssh/keys'
   assert_output --partial "-v $FLEET_AGENT_KEYS:/etc/fleet-agent/authorized_keys:ro"
+  # systemd as PID 1 needs the host's cgroup tree and a tmpfs /run.
+  assert_output --partial '--cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw'
+  assert_output --partial '--tmpfs /run --tmpfs /run/lock'
   assert_output --partial "--label fleet-agent.spec=sha256:img 2223 6 4g $FLEET_AGENT_KEYS"
   refute_output --partial '/.ssh:'
 }

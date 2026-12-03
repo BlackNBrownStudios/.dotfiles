@@ -11,6 +11,7 @@ held_short() {
   # lead is the stop itself (a pass with nothing else to do) and stays, the notes after it go.
   sed -E 's/^(budget: could not judge the new rows[^;]*; )?((tagged [0-9]+ for a plan|could not judge the new rows[^;]*); )+/\1/
     s/,? (queue item [^ ]+|every queue item) waits$//
+    s/, (no item waits on run units or machine pace|[0-9]+ other items? waits? on run units or machine pace)$//
     s/, runs out [^,]* at this rate//
     s/ \([^)]*\)//g' <<<"$1"
 }
@@ -25,7 +26,7 @@ pass_gate() {
     *"human is not away"*) echo "the human is here"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(finding firing|cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -91,12 +92,10 @@ pass_record() {
 }
 
 # settle_board <outcome> <why> -- settle a pass on its board step. A pass that came here past held
-# queue items, or whose fill left rows on the board for a firing finding (ROWS_HELD), and starts nothing is
-# BLOCKED by the hold, never a NOOP that dashboards read as green.
+# queue items and starts nothing is BLOCKED by the hold, never a NOOP that dashboards read as green.
 settle_board() {
   if [ "${STARTED:-0}" -gt 0 ] && [ "$1" = NOOP ]; then say "$2"   # the pass already published WORKED
   elif [ -n "${QUEUE_HELD:-}" ] && [ "$1" = NOOP ]; then settle BLOCKED "$QUEUE_HELD; $2"
-  elif [ -n "${ROWS_HELD:-}" ] && [ "$1" = NOOP ]; then settle BLOCKED "$ROWS_HELD; $2"
   elif [ -n "${SHARE_HELD:-}" ] && [ "$1" = NOOP ]; then settle NOOP "$SHARE_HELD; $2"; else settle "$@"; fi
 }
 
@@ -139,7 +138,6 @@ pass_room() {
   # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
   # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
   gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
-  LOCAL_FREE=$UNITS_FREE
   [ "$room" -le "$gap" ] || room=$gap
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
@@ -277,8 +275,8 @@ kick_start() {
   local live room gap
   KICK_AT_CAP=0
   fleet_hosts >/dev/null
-  # `agent-hold check` exits 0 when nothing holds dispatch, as cmd_run reads it.
-  agent-hold check dispatch >/dev/null 2>&1 || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
+  # The dispatch stage's hold (stage_held, stage-hold.sh) starts nothing, as cmd_run reads it.
+  ! stage_held dispatch >/dev/null || { settle NOOP "kick: held (agent-hold dispatch), starting nothing"; return 0; }
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
   # within a kick, not at the next timed pass.
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
@@ -351,12 +349,12 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { pull_closed_after; pass_mark pulled; trim_to_cap; pass_mark trimmed; }   # the trim after the reap's requeues and the after: pulls, before triage's reds
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
   # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || ! agent-hold check dispatch >/dev/null 2>&1 || { skip_exits; ask_stale_skips; }; pass_mark exits
+  [ "$DRY" = 1 ] || stage_held promote >/dev/null || { skip_exits; ask_stale_skips; }; pass_mark exits
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
@@ -429,21 +427,21 @@ cmd_run() {
     fi
     PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
+  # The queue comes first; the board tops it up while fewer than low_water items are
   # runnable, so the next pass has work before this one runs dry. An item a firing finding holds is
-  # not runnable, so the pass goes on to the board, where a row the same holds would hold stays put
-  # (finding_held_rows) and the rest are promoted. On 2026-11-05 held
+  # not runnable, so the pass goes on to the board and promotes rows, the ones the same finding would hold
+  # included: a finding holds starts, never the queue. On 2026-11-05 held
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps only=''; items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw only=''; lw=$(low_water); items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
     HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
-      if [ "$depth" -lt "$DISPATCH_LOW_WATER" ]; then
-        say "runnable $depth is under the low water $DISPATCH_LOW_WATER, topping the queue up from the board"
+      if [ "$depth" -lt "$lw" ]; then
+        say "runnable $depth is under the low water $lw, topping the queue up from the board"
       else
         rgap=$(class_gap requested requested); cgap=$(class_gap cleanup cleanup); pgaps=$(project_gaps)
         only=$(low_water_floors "$rgap" "$cgap" "$pgaps"); [ -n "$only" ] || return 0
@@ -458,7 +456,7 @@ cmd_run() {
   fi
   room=$(( room - STARTED ))
   # Promote to the low water, or to the units this pass can start if that is more.
-  want=$(( DISPATCH_LOW_WATER - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
+  want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
   if [ -n "$only" ]; then
     want=0
     [[ " $only " != *" requested "* ]] || want=$rgap
@@ -468,8 +466,6 @@ cmd_run() {
   # The floors and the low water top up under the cap, never past it; committed rows take what it leaves.
   local qroom; qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
 
-  # Unread findings would hold whatever fill promotes, so they stop the pass before the judge.
-  load_findings || { settle_board NOOP "fleet-bench findings unreadable, starting nothing"; [ "$DRY" = 1 ] || return 0; }
   fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0

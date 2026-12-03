@@ -15,7 +15,7 @@ load 'fleet_dispatch_run_holds'
   stub fleet-shepherd 'echo "infra: k3s nodes red"'
   agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'cluster: fix-hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
+  assert_output --partial 'cluster for home-config: fix-hc (infra: k3s nodes red, and this is cluster work (DISPATCH_CLUSTER_PROJECTS))'
   assert_not_called 'wt new'
   agent-queue add --project game --slug fix-game --priority low "fix the game" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -23,6 +23,41 @@ load 'fleet_dispatch_run_holds'
   assert_output --partial 'started queue item fix-game'
   refute_output --partial 'started queue item fix-hc'
   [ -n "$(qitem queued fix-hc)" ] || fail "the home-config item left the queue on a red cluster"
+}
+
+# ar-4554 (ask eUUTE6): hc-1103 waited 435m behind NotReady k3s nodes and tripped queue-age, which the
+# node watch had already reported.
+@test "an item another red holds records it as its outside hold, so it has no ready; once that red clears it is ready from then, with no hold either way" {
+  project home-config beta "$SANDBOX/repos/home-config"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
+  agent-queue add --project home-config --slug fix-hc --priority high "fix the cluster janitor" >/dev/null
+  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued fix-hc)"
+  # The negative control: findings that cannot be read change no mark.
+  stub fleet-bench 'exit 1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ "$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.slug == "fix-hc") | .ready')" = 2026-01-01T00:00:00Z ] || fail "unread findings marked the item"
+  findings
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, .ready, .hold]'"
+  assert_output '["cluster infra: k3s nodes red",null,null]'
+  # Held now by this machine's load alone: the outside hold clears and ready starts at the clear.
+  stub fleet-shepherd 'exit 0'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  export DISPATCH_RUN_FLOOR=0 DISPATCH_RED_FLOOR=0
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ -n "$(qitem queued fix-hc)" ] || fail "fix-hc started; this step needs it held by load"
+  run bash -c "agent-queue list --json --state queued 2>/dev/null | jq -c 'select(.slug == \"fix-hc\") | [.outside_hold, (.ready == .outside_cleared and .ready > \"2026-01-01T00:00:00Z\"), .hold]'"
+  assert_output '["",true,null]'
+  # Marked again, stats holds it too, and once it starts before a pass clears the mark it is ready at its start.
+  agent-queue set fix-hc outside_hold="cluster infra: k3s nodes red" >/dev/null
+  run bash -c "agent-queue stats --json 2>/dev/null | jq -c '.sitting | [.runnable, .held_by.cluster]'"
+  assert_output '[0,1]'
+  agent-queue move fix-hc running >/dev/null
+  run bash -c "agent-queue list --json --state running 2>/dev/null | jq -r 'select(.slug == \"fix-hc\") | .ready == .started'"
+  assert_output true
 }
 
 # ar-5793 (ask wkvV3B): ar-5373 waited 114m at 34-49 live against a target of 25, and tripped chain-lag (ar-4436).
@@ -220,74 +255,50 @@ chain_phase() {
   assert_output --partial 'started game-agent-1'
 }
 
-@test "a starved pool holds only the items whose repo waits in it, and the pass starts the next one" {
-  two_items
-  findings "$(finding starved pool:unity '["game"]')"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: app: fix-app'
-  [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
-}
-
-@test "a pool starved on labels holds nothing: a held session would not free it" {
-  two_items
-  # 2026-11-05: a frame sweep pinned to one host starved pool:other, and dispatch held the repo for 7h.
-  findings "$(finding starved pool:other '["game"]' labels)" "$(finding starved pool:unity '["game"]' labels)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: game: fix-game'
-}
-
-@test "a pool that is off holds nothing: no session starting or not changes its slots" {
-  two_items
-  # ar-7201: Unity at maxRunners 0 starves pool:unity for good, so a hold on it would never lift.
-  findings "$(finding starved pool:unity '["game"]' off)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: game: fix-game'
-}
-
-@test "a pool starved on capacity still holds its repo's items" {
-  two_items
-  findings "$(finding starved pool:unity '["game"]' capacity)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: app: fix-app'
-  [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
-}
-
-@test "a pool starved on admission holds its repo's items as capacity does" {
-  two_items
-  # ar-3132: withheld or offline runners shrank the pool, so another session's gate would queue too.
-  findings "$(finding starved pool:unity '["game"]' admission)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'started game-agent-1: app: fix-app'
-  [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
-}
-
-# 2026-11-22: the hold kept urgent ucp-3033 queued 100 min while 25 other items started (ar-3172).
-@test "an urgent item goes past a pool starved on capacity, one a pass; a high one and another finding still hold" {
+# 2026-12-01: starved pool:unity held every game row on the board from 20:41 while the fleet ran under its pace target (the human: block none).
+@test "a starved pool on any bind holds no item and no board row: the pass promotes and starts game work" {
   project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
+  agent-queue add --project game --slug fix-game --priority high "fix the game" >/dev/null
+  row game human 'fix game crash' "- [ ] fix game crash #high $T"
+  verdict game human 'fix game crash' dispatch
+  local b
+  for b in '' labels off capacity admission; do
+    findings "$(finding starved pool:unity '["game"]' "$b")"
+    run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+    assert_output --partial 'would start queue item fix-game'
+    refute_output --partial 'starved pool:unity'
+  done
+  # A pool that names no repos holds nothing either. The pass queues the game row and starts game work.
+  export DISPATCH_PER_PASS=1
+  findings "$(finding starved pool:unity)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1: game: '
+  refute_output --partial 'every board row it holds waits'
+  refute_output --partial 'starved pool:unity'
+  [ -n "$(agent-queue list --json 2>/dev/null | jq -r 'select(.title | test("fix game crash")) | .slug')" ] || fail "the game row stayed on the board under a starved pool"
+  assert_equal "$(outcome)" WORKED
+  # Negative control: a firing finding that is not a CI pool still holds the game item.
+  agent-queue add --project game --slug fix-game-2 --priority high "fix it again" >/dev/null
+  findings "$(finding starved host)"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
+  assert_output --partial 'queue item fix-game-2 waits: starved host'
+  refute_output --partial 'would start queue item fix-game-2'
+}
+
+# 2026-12-01: no urgent pass any more (the human: block none): a starved pool holds nothing, and any other finding holds every item, urgent or not.
+@test "a firing non-pool finding still holds the item, an urgent one too" {
+  project game beta "$SANDBOX/repos/game"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   agent-queue add --project game --slug urgent-1 --priority urgent "first urgent"
-  agent-queue add --project game --slug urgent-2 --priority urgent "second urgent"
-  findings "$(finding starved pool:unity '["game"]' capacity)"
-  # Room for three starts, so only the one-a-pass rule keeps urgent-2 queued.
-  export DISPATCH_PER_PASS=3
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial ': game: urgent-1'
-  assert_output --partial 'urgent, it went past the finding starved pool:unity (one a pass)'
-  [ -n "$(qitem queued urgent-2)" ] || fail "a second urgent item waits for the next pass"
-  [ -n "$(qitem queued fix-game)" ] || fail "the high item stays held"
-  # A finding other than a starved pool holds the urgent item too.
   findings "$(finding starved host)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  refute_output --partial ': game: urgent-2'
-  [ -n "$(qitem queued urgent-2)" ] || fail "another finding holds an urgent item"
+  refute_output --partial ': game: urgent-1'
+  refute_output --partial 'went past the finding'
+  [ -n "$(qitem queued urgent-1)" ] || fail "another finding holds an urgent item"
+  [ -n "$(qitem queued fix-game)" ] || fail "another finding holds a high item"
+  assert_equal "$(outcome)" BLOCKED
 }
 
 # 2026-11-24: 30 to 45 unity-core-playground PRs sat in the landing queue, waits passed 3h, and dispatch kept
@@ -337,82 +348,62 @@ chain_phase() {
   held_game_app_row
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'finding firing: fix-game (starved pool:unity), every queue item waits'
+  assert_output --partial 'finding firing for game: fix-game (landing queue game 16 PRs over 15), no item waits on run units or machine pace'
   assert_output --partial 'queued app: '
   assert_output --partial 'started game-agent-1: app: '
   assert_equal "$(outcome)" WORKED
   [ -n "$(qitem queued fix-game)" ] || fail "the held item stays queued"
 }
 
-# 2026-11-28 (ar-5767): 26 of 29 queued items were unity-core-playground rows the fill promoted while
-# starved pool:unity and the repo's landing queue held them, so the queue sat at the admission cap.
-@test "the fill leaves a row a firing finding would hold on the board, promotes the rest, and takes it once the finding clears" {
+# 2026-12-01: a finding held game rows on the board while the fleet ran under its pace target (the human: block none).
+@test "the fill promotes a row a firing finding would hold: the finding holds its start, never the queue" {
   project game beta "$SANDBOX/repos/game"
-  project app beta "$SANDBOX/repos/app"
   row game human 'fix game crash' "- [ ] fix game crash #high $T"
   verdict game human 'fix game crash' dispatch
-  row app human 'fix app crash' "- [ ] fix app crash #high $T"
-  verdict app human 'fix app crash' dispatch
-  findings "$(finding starved pool:unity '["game"]')"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_output --partial 'fill: finding firing: fix game crash (starved pool:unity), every board row it holds waits'
-  assert_output --partial 'queued app: '
-  refute_output --partial 'queued game: '
-  [ -z "$(agent-queue list --json 2>/dev/null | jq -r 'select(.project == "game") | .slug')" ] || fail "the held game row was queued"
-  # A landing queue over its max holds the repo's rows the same way, but an urgent one.
-  findings
   export DISPATCH_LANDING_QUEUE_MAX=15
   landing_rows game 16
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'fill: finding firing: fix game crash (landing queue game 16 PRs over 15)'
-  refute_output --partial 'would queue: game'
-  # Negative control: with nothing firing the row is promoted.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  refute_output --partial 'every board row it holds waits'
+  assert_output --partial 'queued game: '
+  assert_output --partial '(landing queue game 16 PRs over 15)'
+  assert_not_called 'wt new'
+  local slug; slug=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.project == "game") | .slug')
+  [ -n "$slug" ] || fail "the row a finding would hold stayed on the board"
+  # A firing finding holds the item it promoted. Negative control: once it clears the item starts.
+  findings "$(finding starved host)"
   landing_rows game 15
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  refute_output --partial 'every board row it holds waits'
-  assert_output --partial 'would queue: game'
+  assert_output --partial "queue item $slug waits: starved host"
+  findings
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial "started queue item $slug"
 }
 
-# 2026-11-28 (ar-4554): the landing-queue finding held 19 unity-core-playground items in queued/ 5h and more,
-# and the queued age p90 read 667m against its 420m bound (watch queue-age): the fill kept new rows back,
-# but nothing returned the items queued before the finding began.
-@test "a board item a firing finding has held DISPATCH_STARVED_MIN goes back to its row; a fresh, a red or a handed-off one stays" {
+# 2026-12-01: held_return sent finding-held board items back to their rows, where the fill kept them (the human: block none).
+@test "held_return returns no board item a firing finding holds: it stays queued and records the finding as its outside hold" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix crash on load' "- [ ] fix crash on load #high $T"
   verdict game human 'fix crash on load' dispatch
   row game human 'fix crash on save' "- [ ] fix crash on save #high $T"
   verdict game human 'fix crash on save' dispatch
-  row game human 'fix crash on quit' "- [ ] fix crash on quit #high $T"
-  verdict game human 'fix crash on quit' dispatch
   DISPATCH_PER_PASS=0 run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
   assert_success
-  local old fresh red hand=hand-it
+  local old fresh
   old=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("load")) | .slug')
   fresh=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("save")) | .slug')
-  red=$(agent-queue list --json --state queued 2>/dev/null | jq -r 'select(.title | test("quit")) | .slug')
-  [ -n "$old" ] && [ -n "$fresh" ] && [ -n "$red" ] || fail "the fill queued no item for each row"
-  agent-queue add --project game --slug "$hand" --from board:game:gm-98 "finish the handed-off fix" >/dev/null
-  sed -i '0,/^queued: .*/s//&\nhandoff: 1 of 2, batch branch unpushed/' "$(qitem queued "$hand")"
-  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")" "$(qitem queued "$red")" "$(qitem queued "$hand")"
+  [ -n "$old" ] && [ -n "$fresh" ] || fail "the fill queued no item for each row"
+  sed -i 's/^queued: .*/queued: 2026-01-01T00:00:00Z/' "$(qitem queued "$old")"
   export DISPATCH_STARVED_MIN=60 DISPATCH_TARGET_AWAY=0
-  # The negative control: with nothing firing nothing goes back.
-  findings
+  findings "$(finding starved host)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
   refute_output --partial 'to its board row'
-  [ -n "$(qitem queued "$old")" ] || fail "an item went back with no finding firing"
-  # Tagged red only now: with nothing firing, the red floor would have started it.
-  agent-queue set "$red" tags=red >/dev/null
-  findings "$(finding starved pool:unity '["game"]' capacity)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial "returned queue item $old to its board row: the finding starved pool:unity"
-  [ -z "$(agent-queue list --json --state active 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | .slug')" ] || fail "the held item stayed in the queue"
-  [ -n "$(qitem queued "$fresh")" ] || fail "the item held under DISPATCH_STARVED_MIN left the queue"
-  # A red item and a handed-off one are the share cap's exemptions (share_passes): they stay queued.
-  refute_output --partial "returned queue item $red"
-  refute_output --partial "returned queue item $hand"
-  [ -n "$(qitem queued "$red")" ] || fail "the red item went back to its row"
-  [ -n "$(qitem queued "$hand")" ] || fail "the handed-off item went back to its row"
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued "$old")" ] || fail "the item held past DISPATCH_STARVED_MIN went back to its row"
+  [ -n "$(qitem queued "$fresh")" ] || fail "the fresh item left the queue"
+  # What stays queued records the finding as its outside hold, so the queued age skips it (ar-4554).
+  [ "$(agent-queue list --json --state queued 2>/dev/null | jq -r --arg s "$old" 'select(.slug == $s) | "\(.outside_hold) \(.ready)"')" = "finding starved host null" ] || fail "the held item kept its ready behind the finding"
 }
 
 @test "a pass past held queue items that starts no board row either is BLOCKED by the hold, never NOOP" {
@@ -421,14 +412,14 @@ chain_phase() {
   : > "$NOTES_FIXTURE/rows.app.human"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  assert_output --partial 'finding firing: fix-game (starved pool:unity), every queue item waits'
+  assert_output --partial 'finding firing for game: fix-game (landing queue game 16 PRs over 15), no item waits on run units or machine pace'
   assert_not_called 'wt new'
   assert_equal "$(outcome)" BLOCKED
 }
 
 # ar-3991: a throughput drop names no stage that binds, so a hold on it starves the merges it waits
-# on. It holds nothing; a pool that binds on capacity still holds the items of its repo.
-@test "a throughput drop holds no queue item, while a pool starved on capacity still holds its repo's" {
+# on. It holds nothing; a starved host still holds every item.
+@test "a throughput drop holds no queue item, while a starved host still holds them" {
   two_items
   export DISPATCH_PER_PASS=1
   findings "$(finding throughput-drop game)"
@@ -437,17 +428,17 @@ chain_phase() {
   refute_output --partial 'finding firing'
   assert_output --partial 'started queue item fix-game'
   assert_equal "$(outcome)" WORKED
-  # Negative control: the same drop beside a pool starved on capacity for the game repo holds the next game item.
+  # Negative control: the same drop beside a starved host holds the next game item.
   agent-queue add --project game --slug fix-game-2 --priority high "fix it again"
-  findings "$(finding throughput-drop game)" "$(finding starved pool:unity '["game"]' capacity)"
+  findings "$(finding throughput-drop game)" "$(finding starved host)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run --dry-run
-  assert_output --partial 'queue item fix-game-2 waits: starved pool:unity'
+  assert_output --partial 'queue item fix-game-2 waits: starved host'
   refute_output --partial 'throughput-drop'
 }
 
 @test "run starts past a finding that stopped firing, or one that is not a shared fault" {
   game_ready
-  stub fleet-bench "jq -cn --argjson e \$(( \$(date +%s) - 21 * 60 )) '{rule: \"starved\", scope: \"pool:unity\", epoch: \$e}'
+  stub fleet-bench "jq -cn --argjson e \$(( \$(date +%s) - 21 * 60 )) '{rule: \"starved\", scope: \"host\", epoch: \$e}'
     jq -cn --argjson e \$(date +%s) '{rule: \"host-overload\", scope: \"mac-studio\", epoch: \$e}'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
@@ -459,7 +450,7 @@ chain_phase() {
   agent-queue add --project game --slug fix-game "fix the game" >/dev/null
   stub fleet-bench '[ "$1" = findings ] && echo "{\"rule\":\"starved\",\"scope\":\"host\"}"; exit 0'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_output --partial 'every queue item waits'
+  assert_output --partial 'no item waits on run units or machine pace'
   assert_equal "$(outcome)" BLOCKED
 }
 
@@ -717,9 +708,12 @@ chain_phase() {
   assert_called 'ssh -n -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -p 22 kb@192.0.2.26 PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env '\''tmux'\'' '\''-L'\'' '\''lab'\'' '\''set-option'\'''
   # The start reaches origin, then the worker's store pulls it and reads it running, so a close there
   # moves running to done instead of a stale queued copy (a rename/rename that stopped razer-laptop's
-  # sync, ar-3439).
+  # sync, ar-3439). The push is a full sync in the foreground: a --now one leaves its write to a sync
+  # already waiting and returns before origin has it (cachyos-x8664-main, 2026-12-02).
   local push pull check
-  push=$(grep -n '^store-sync --now$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
+  # The first bare sync after wt new is the start's own push.
+  push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||

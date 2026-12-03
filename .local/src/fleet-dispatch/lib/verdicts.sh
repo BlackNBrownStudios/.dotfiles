@@ -216,6 +216,15 @@ human_merge_set() {
 HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
   "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" end;
 '
+# TOO_BIG_JQ: too_big_row($parents; $elig; $ss) -> this agent row takes the too-big plan exit with no verdict: sized L or XL, not an
+# epic or a parent, in a project the judge covers, no failed session, no #after/ or #pr/ gate, and no exit on record but a spent
+# plan (the row now has its goal, the `planned` of ROW_JQ).
+TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downcase | IN("l", "xl")) and (.type // "") != "epic"
+  and ($parents[.id] | not) and (.project as $pj | $elig | index($pj)) != null
+  and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
+  and (any((.tags_cased // .tags // [])[]?; startswith("after/") or startswith("pr/")) | not)
+  and (($ss.rows["\(.project)\t\(.id)"].exit == null) or ($ss.rows["\(.project)\t\(.id)"].exit == "plan" and planned));
+'
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row.
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
@@ -303,7 +312,7 @@ skip_exits() {
   rows=$(jq -r --argjson prules "$(policy_rules)" --argjson n "$DISPATCH_DETAIL_CHARS" \
       --arg off "$off" --argjson elig "$elig" --argjson hm "$hm" --slurpfile ssf <(printf '%s\n' "$ss") \
       --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" \
-      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ"'
+      --slurpfile v <(latest_verdicts) "$ROW_JQ$HUMAN_ROW_JQ$TOO_BIG_JQ"'
     ($v | map(select((.lane == "agent" or .lane == "human") and .verdict == "skip" and .exit == null and usable($prules)))
        | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
     | ($v | map(select(.lane == "agent" and .exit != null))
@@ -323,11 +332,7 @@ skip_exits() {
         "\(.profile)\t\(.project)\t\(.id)\t\($d.line)\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\t\(planned)\t\($d | tojson)\t\(.raw)"
       elif $off[.type // ""] and ($parents[.id] | not) and ($gone["\(.project)\t\(.id)"] | not) then
         "\(.profile)\t\(.project)\t\(.id)\t-\t-\t\(details_json($n))\tkind\t\(.requested == true)\tfalse\t\({project, lane: "agent", key: .id, verdict: "skip", rule: "kind", reason: "kind \(.type) is off", at: $at, policy: $sig} | tojson)\t\(.raw)"
-      elif ((.size // "") | ascii_downcase | IN("l", "xl")) and (.type // "") != "epic" and ($parents[.id] | not)
-          and (.project as $pj | $elig | index($pj)) != null
-          and (($ss.rows["\(.project)\t\(.id)"].failed // false) | not)
-          and (any((.tags_cased // .tags // [])[]?; startswith("after/") or startswith("pr/")) | not)
-          and (($ss.rows["\(.project)\t\(.id)"].exit == null) or ($ss.rows["\(.project)\t\(.id)"].exit == "plan" and planned)) then
+      elif too_big_row($parents; $elig; $ss) then
         "\(.profile)\t\(.project)\t\(.id)\t-\t-\t\(details_json($n))\ttoo-big\t\(.requested == true)\t\(planned and $ss.sent[.id] == true)\t\({project, lane: "agent", key: .id, verdict: "skip", size: (.size | ascii_upcase), rule: "too-big", reason: "row is size \(.size | ascii_upcase)", at: $at, policy: $sig} | tojson)\t\(.raw)"
       else empty end' <<<"$board")
   # raw last: read hands it the rest of the line; details_json and the verdict are JSON, with no bare
@@ -577,6 +582,103 @@ ask_stale_skips() {
     for e in "${!c[@]}"; do printf '%s %s\n' "$e" "${c[$e]}"; done | sort | paste -sd' ' | sed 's/^/stale: /'
   fi
   return 0
+}
+
+# drain_rows <notes board --json> -> cmd_drain's candidates, a tab line each (profile, project, lane, id, verdict line
+# and dsig, details json, details joined, tags, raw): open agent or human rows, not an epic, a parent, a plan, a keyed
+# or a #requested row, in a project exits_eligible covers, whose latest usable verdict is a skip with exit hold and,
+# on the human lane, a rule that names no person.
+drain_rows() {
+  jq -r --argjson elig "$(exits_eligible)" --argjson n "$DISPATCH_DETAIL_CHARS" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
+      --arg hrules " $DISPATCH_HUMAN_RULES kind human-merge " "$ROW_JQ"'
+    ($v | map(select(.verdict == "skip" and .exit == "hold" and usable($prules)
+        and (.lane == "agent" or (.rule as $r | $hrules | contains(" \($r) ") | not))))
+      | map({key: "\(.project)\t\(.lane)\t\(.key)", value: .}) | from_entries) as $by
+    | (.open_of // error("notes board --json has no open_of (an old notes? notes-bootstrap --build-only)")) as $parents
+    | .rows[]? | select(.state == "open" and .id != null and (.lane == "agent" or .lane == "human") and (.type // "") != "epic"
+        and ($parents[.id] | not) and (plan_tagged | not) and (bench_keyed | not) and (.requested != true)
+        and (.project as $pj | $elig | index($pj)) != null)
+    | $by["\(.project)\t\(.lane)\t\(.id)"] as $d | select($d != null)
+    | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\((.tags_cased // .tags // []) | if length > 0 then join(" ") else "-" end)\t\(.raw)"' <<<"$1"
+}
+
+# triage_off -> true only when `agentctl enabled inbox-triage` exits 1 (off, or a malformed override): the
+# one switch notes also reads (its stages::triage_off) to file an automated row itself instead of in the
+# outbox. An agentctl that cannot run reads on, as in notes.
+triage_off() {
+  local rc=0
+  agentctl enabled inbox-triage >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+}
+
+# cmd_drain [--dry-run] -- send each row dispatch has judged and holds back to intake: the board's own
+# reset, so a row nobody will start does not sit open on a lane (ar-7226). A row is drained when its latest
+# verdict still holds for its text and details, is a skip, and carries the exit `hold` (so `exits` has run:
+# a skip with no exit yet, a plan tag or an exit to the sheet is not the drain's), in a project the judge
+# covers (exits_eligible: a game is off, a draft is not judged), and the row is open, not an epic or a
+# parent, carrying no gate tag of any form (GATE_ST: #after/, #pr/, #ask/, #hold/ ...; a failed gate read drains nothing), not a keyed triage row.
+# A human-lane row drains only when its rule names no person (DISPATCH_HUMAN_RULES, kind, human-merge): a human-lane skip
+# takes `hold` whatever its rule (skip_exit_pick), and a row a person must do belongs on their sheet. Each is dropped with `--why "moved: inbox"`,
+# then its text goes to the outbox as `#p:<project> <text> (was <id>)` with no `#agent`, so inbox-triage
+# files it again on whichever lane fits and the judge reads it new. The drop goes first: a row both open and
+# in the outbox would read as a twin, and a failed outbox line reopens the row. Every row moved is a line of
+# `$DIR/drain.tsv` (day, project, lane, id, raw, body, details), the manifest. `notes ptask <p> reopen --why <why> <id>` only reopens the dropped row: the outbox line and the manifest line stay, so a reopened row is never drained again and its outbox line files a twin unless `notes outbox drop` cancels it first.
+# Its detail lines ride on the outbox line after ` | ` and in the manifest. A text already in the manifest is
+# not drained twice (a trailing ` (was <id>)` from an earlier drain is stripped first, as triage files the row back with it), and a `#requested` row is the person's own want: both stay where they are, so a row
+# triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
+# judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
+# While inbox-triage is off (triage_off) nothing reads the outbox, so the drain moves no row (ar-7321).
+cmd_drain() {
+  local tab=$'\t' key m g dry='' board rows prof p lane id raw line dsig dj body det tags moved=0 failed=0
+  local -a flag
+  local -A seen=()
+  case "${1:-}" in
+    '') ;;
+    --dry-run) dry=1 ;;
+    *) say "usage: fleet-dispatch drain [--dry-run]"; return 2 ;;
+  esac
+  if triage_off; then say "drain: inbox-triage is off, so nothing reads the outbox and no row is drained"; return 0; fi
+  load_gates
+  [ -z "$GATES_FAILED" ] || { say "drain: $GATES_FAILED, so no row is drained"; return 1; }
+  board=$(notes board --json 2>/dev/null) || { say "drain: notes board --json failed"; return 1; }
+  rows=$(drain_rows "$board") || return 1
+  while IFS=$'\t' read -r prof p lane id line dsig dj det tags raw; do
+    [ -n "$id" ] || continue
+    # a gate of any form is something the row waits on, as ask_stale_skips reads it
+    for g in $tags; do [ -z "${GATE_ST[$g]+x}" ] || continue 2; done
+    [ "$line" = - ] || [ "$(row_sig "$raw")" = "$line" ] || continue
+    [ "$dsig" = - ] || [ "$(detail_sig "$dj")" = "$dsig" ] || continue
+    body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
+    body=$(sheet_body "$body"); body=${body//$tab/ }
+    while [[ $body =~ ^(.*[^[:space:]])[[:space:]]+\(was\ [^\)\ ]+\)$ ]]; do body=${BASH_REMATCH[1]}; done
+    key=$p$tab$body
+    [ -z "${seen["$key"]:-}" ] || continue
+    if [ -f "$DIR/drain.tsv" ]; then
+      m=0; P="$p" B="$body" awk -F'\t' '$2 == ENVIRON["P"] && ("" $6) == ("" ENVIRON["B"]) { f = 1 } END { exit !f }' "$DIR/drain.tsv" 2>/dev/null || m=$?
+      [ "$m" != 0 ] || continue
+      [ "$m" = 1 ] || { say "drain: cannot read $DIR/drain.tsv; $p $id left as it is"; failed=$(( failed + 1 )); continue; }
+    fi
+    if [ -n "$dry" ]; then seen["$key"]=1; printf 'drain\t%s\t%s\t%s\n' "$p" "$lane" "$id"; moved=$(( moved + 1 )); continue; fi
+    flag=(); [ "$lane" = human ] || flag=(--agent)
+    if ! np "$prof" ptask "$p" "${flag[@]}" drop "$id" --why "moved: inbox" </dev/null >/dev/null 2>&1; then
+      say "drain: could not drop $p $lane row $id; left as it is"; failed=$(( failed + 1 )); continue
+    fi
+    if ! np "$prof" outbox add "#p:$p $body (was $id)$([ "$det" = - ] || printf ' | %s' "$det")" </dev/null >/dev/null 2>&1; then
+      np "$prof" ptask "$p" reopen --why "drain: the outbox line failed" "$id" </dev/null >/dev/null 2>&1 ||
+        say "drain: $p $id is dropped and not in the outbox, and would not reopen: $raw"
+      failed=$(( failed + 1 )); continue
+    fi
+    mkdir -p "$DIR"
+    seen["$key"]=1
+    if printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%F)" "$p" "$lane" "$id" "$raw" "$body" "$det" >> "$DIR/drain.tsv"; then
+      moved=$(( moved + 1 ))
+    else
+      say "drain: $p $id is in the outbox and not in drain.tsv, so triage may send it back: $raw"; failed=$(( failed + 1 ))
+    fi
+  done <<<"$rows"
+  if [ -n "$dry" ]; then printf 'drain: %s\n' "$moved"; return 0; fi
+  say "drain: $moved row(s) back to intake, $failed refused"
+  [ "$failed" = 0 ]
 }
 
 # suggest [--json] -- the Candidates list: every open agent-lane row (and every row a worker takes)

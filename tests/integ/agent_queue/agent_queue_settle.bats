@@ -281,7 +281,7 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   grep -q "hb is work the human asked for" "$a"
   [ -n "$(item queued hb)" ]
   [ "$(field "$(item queued hb)" dead_ask)" = "$id" ]
-  # The stamp is an item-set under queue, a pair stages.json takes; an `asked` there is refused and dropped.
+  # The stamp is an item-set under queue, a pair flow.json takes; an `asked` there is refused and dropped.
   assert_called "--stage queue --action item-set --from game --item hb"
   assert_called "--why dead_ask=$id: ha failed"
   run grep -q -- '--stage queue --action asked' "$NOTES_FIXTURE/calls.log"
@@ -351,6 +351,82 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   assert_output ""
   assert_not_called "ptask"
   [ -z "$(asks)" ]
+}
+
+# 2026-12-02: f984-once-harm-p3 and bnb-99 sat queued behind cancelled asks, which held them for good and nothing
+# settled (ar-7308). A closed ask is a dead hold, and the reap guard sends its item back to the board row, which
+# owns a wait on the human and settles the dead #ask/ gate itself (fleet-dispatch settle_answered_gates).
+@test "a cancelled, missing or other-answered ask is a dead hold the reap guard returns to its row, gate and all; a pending ask still holds (ar-7308)" {
+  settle_fd 2
+  mkdir -p "$HOME/.agent/asks/game"
+  ask() { printf 'id: %s\nstatus: %s\nanswer: %s\nanswered_by: %s\noptions: go|stop\n' "$1" "$2" "${3:-}" "${4:-}" > "$HOME/.agent/asks/game/$1.md"; }
+  ask c1 cancelled; ask o1 answered stop judge; ask p1 pending
+  legacy dc "tags: ask:c1=go" --project game --from shepherd "cancelled ask"
+  legacy dd "after: dc" --project game --from shepherd "after it"
+  legacy dm "tags: ask:m1" --project game --from shepherd "missing ask"
+  legacy dj "tags: ask:o1=go" --project game --from shepherd "judge answered stop"
+  legacy dp "tags: ask:p1=go" --project game --from shepherd "pending ask"
+  legacy dn "tags: ask:c1=go ask:m1" --project game --from shepherd "no row"
+  "$AQ" set dc row=game:gm-1; "$AQ" set dd row=game:gm-2; "$AQ" set dm row=game:gm-3
+  "$AQ" set dj row=game:gm-4; "$AQ" set dp row=game:gm-5
+  run bash -c "'$AQ' show dc --json | jq -r .hold"
+  assert_output --partial "ask:c1=go (cancelled), dead"
+  run bash -c "'$AQ' show dj --json | jq -r .hold"
+  assert_output --partial "answered stop, not go), dead"
+  run bash -c "'$AQ' show dm --json | jq -r .hold"
+  assert_output --partial "(no such ask), dead"
+  # NEGATIVE CONTROL: a pending ask holds, and is not dead.
+  run bash -c "'$AQ' show dp --json | jq -r .hold"
+  assert_output --partial "ask:p1=go (pending)"
+  refute_output --partial dead
+  # NEGATIVE CONTROL: with no asks root to read, an ask is unreadable, not dead, and nothing is returned.
+  run bash -c "AGENT_ASK_ROOT='$SANDBOX/no-asks' '$AQ' show dc --json | jq -r .hold"
+  assert_output --partial "asks unreadable"
+  refute_output --partial dead
+  : > "$NOTES_FIXTURE/calls.log"
+  run env AGENT_ASK_ROOT="$SANDBOX/no-asks" "$AQ" settle-after --all
+  assert_success
+  assert_not_called "ptask"
+  run "$AQ" settle-after --all
+  assert_success
+  for s in dc dd dm dj; do [ "$(field "$(done_item $s)" end_reason)" = returned ]; done
+  [ "$(field "$(done_item dd)" cancel_cause)" = "returned with dc" ]
+  # Each row takes the closed ask's gate, for the board to settle, and the row after it waits on it.
+  assert_called "ptask game --agent tag --add ask/c1/go gm-1"
+  assert_called "ptask game --agent tag --add after/gm-1 gm-2"
+  assert_called "ptask game --agent tag --add ask/o1/go gm-4"
+  # A gate on an ask that does not exist goes nowhere: the row goes back with no gate.
+  assert_not_called "ask/m1"
+  for r in gm-1 gm-2 gm-3 gm-4; do assert_called "ptask game --agent unstart $r"; done
+  assert_called "--why returned: its ask:c1=go hold never releases"
+  [ -n "$(item queued dp)" ]
+  assert_not_called "gm-5"
+  # dn has no row to carry the gate: one ask, stamped on it.
+  a="$(grep -rl "dn waits on a closed ask" "$HOME/.agent/asks")"
+  [ "$(grep -c . <<<"$a")" = 1 ]
+  id="$(basename "$a" .md)"
+  grep -q "^recommend: release" "$a"
+  grep -q "dn has no board row to carry the gate" "$a"
+  [ "$(field "$(item queued dn)" hold_ask)" = "$id" ]
+  # A second pass, the ask pending, files nothing and touches no row.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" settle-after --all
+  assert_success
+  assert_not_called "ptask"
+  [ "$(grep -rl "dn waits on a closed ask" "$HOME/.agent/asks" | wc -l)" = 1 ]
+  # Answered release, its resume takes the dead tag off, and dn starts.
+  env -u AGENT_CALLER_FAKE "$SANDBOX/bin/agent-ask" answer "$id" release >/dev/null
+  run "$AQ" settle-after dn "$id"
+  assert_success
+  assert_output --partial "released dn off dead ask:c1=go"
+  [ "$(field "$(item queued dn)" tags)" = "ask:m1" ]
+  [ -z "$(field "$(item queued dn)" hold_ask)" ]
+  # Its other dead tag is not released on that answer: the next pass asks about it afresh.
+  run "$AQ" settle-after --all
+  assert_success
+  [ "$(grep -rl "dn waits on a closed ask" "$HOME/.agent/asks" | wc -l)" = 2 ]
+  [ "$(field "$(item queued dn)" tags)" = "ask:m1" ]
+  [ -n "$(field "$(item queued dn)" hold_ask)" ] && [ "$(field "$(item queued dn)" hold_ask)" != "$id" ]
 }
 
 # 2026-11-12: a cleanup cancelled 220 from: human items by looping a dead chain (mkt-17 after

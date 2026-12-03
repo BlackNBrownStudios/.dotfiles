@@ -27,6 +27,7 @@ mod laddertab;
 mod logtab;
 mod machinetab;
 mod outboxtab;
+mod overviewtab;
 mod pipetab;
 mod pooltab;
 mod printonce;
@@ -81,7 +82,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           projects takes a project: `hub tab projects agent-runtime` opens its rows (a name
           no card has opens every project's rows searched for it, as `/` would); sessions takes
           `runners/RUNNER` (`hub tab sessions runners/inbox-triage` opens its page, as the
-          retired `fleet RUNNER` does), `sessions/ID` a session or an inner tab, queue an
+          retired `fleet RUNNER` does), `sessions/ID` a session or an inner tab, flow an
           item's slug, and board a row's `id:=ar-1`: what each link in hub_core::links opens
   tabs    the landed tabs as id<TAB>title<TAB>question, in layout order (control-menu)
   ci      the CI runners board: one line per slot and queued job (hub_core::ci); --json gives it
@@ -109,7 +110,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
   ui-text every text Home, the board, the projects cards and the briefing send, one JSON line each
           ({ts, path, role, text}), what comms-lint grades under its `ui` channel
   bar     what the queue and sessions chip hovers lay out as {as_of, sessions, ready,
-          candidates, drain, errors} (hub_core::bar): live sessions worst first, the items ready
+          candidates, drain, hosts, chain, errors} (hub_core::bar); chain is one node per stage
+          (In, Board, Q, sessions, CI, Done) with its count, tone and dropdown rows. Also: live
+          sessions worst first, the items ready
           to start in start order, the top cleared board candidates; agent-mqtt-publish sends it
           retained as summary/bar. A source it could not read is in errors and the exit is still 0
   briefing the human overview (what needs you, what landed, a line per project, builds and
@@ -119,7 +122,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           Nightly, Delivery, Costs, and the detail) from the same read. Exits 1 when a source
           could not be read (the output says which)
   projects every project's card as {cards, unlinked, errors}, each card with its summary line
-          and in_flight: what the waybar projects chip reads
+          and in_flight
   projects --page NAME
           one project's page, what its card shows when opened: the flow line, what needs you,
           the epics by system with each system's criteria, the next stage and shipped versions
@@ -618,7 +621,7 @@ fn cards(args: Vec<String>) -> i32 {
             got(infra),
             got(tasks),
         );
-        (a.proposals, a.pipeline, a.boards) = (proposals, pipeline, boards);
+        (a.proposals, a.line.pipeline, a.boards) = (proposals, pipeline, boards);
         (a.queue, a.infra, a.tasks) = (queue, infra, tasks);
     });
     a.read_home_cards_now();
@@ -646,6 +649,11 @@ fn phone(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     let projects = hub_core::projects::gather();
+    let now = chrono::Utc::now().timestamp();
+    let backlog = hub_core::queue::candidates(&hub_core::boards::candidates_file())
+        .ok()
+        .and_then(|c| c.backlog_at(now));
+    let chain = hub_core::chain::Chain::live(&queue, backlog, now);
     let phone = hub_core::phone::build(
         &home,
         &hub_core::phone::Inputs {
@@ -654,7 +662,8 @@ fn phone(args: Vec<String>) -> i32 {
             infra: Some(&infra),
             projects: Some(&projects),
             merged: hub_core::phone::merged_today(),
-            now: chrono::Utc::now().timestamp(),
+            chain: Some(&chain),
+            now,
         },
     );
     println!("{}", serde_json::to_string(&phone).unwrap_or_default());
@@ -842,6 +851,10 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
     // Each inner tab's exit code is its own reads' errors: Flow reads both, the Apps page
     // Apps the snapshot.
     let errors = match on {
+        "flags" => {
+            lines.extend(releases::flags_lines(a.p, w));
+            vec![]
+        }
         "flow" => {
             let flow = a.rv.flow(&b, &s, now);
             lines.extend(releases::flow_lines(&flow, a.p, now, w));
@@ -1036,7 +1049,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
     if app.tab == Tab::Home {
         app.read_home();
     }
-    if app.tab == Tab::Queue {
+    if app.tab == Tab::Flow {
         app.read_candidates();
     }
     if app.tab == Tab::Sessions {

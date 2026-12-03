@@ -7,8 +7,9 @@
 # The waybar chips, each a dotfiles-chips widget naming its module in config.base, grouped by job
 # (waybar keeps config.desktop's order); Noctalia's own widgets stand in for waybar's
 # built-ins. Noctalia clips the start side where the end side begins, so both sides together
-# must fit the screen; the fleet and host pods stay in start, since with every chip in end,
-# timebox through ci fell off a 1920 px screen. The clock is last in end, clear of the left pods.
+# must fit the screen; the work and host pods stay in start, since with every chip in end,
+# timebox through ci fell off a 1920 px screen. The work pod is the heart, Needs, then the work
+# chain in flow.json order (plan jsut-vectorized-crown); the fleet dots sit in sys beside load. The clock is last in end, clear of the left pods.
 # The bar itself is clear and each group of chips sits in its own pod (a capsule group),
 # as on the CachyOS default. A group does not inherit the bar's capsule_* style, so each
 # one repeats fill, border and padding; desk.bats checks they all match.
@@ -17,7 +18,7 @@
 # so a hidden chip takes its divider with it.
 [bar.default]
 position = "top"
-start = ["workspaces", "group:live", "group:fleet", "group:host"]
+start = ["workspaces", "group:live", "group:work", "group:host"]
 center = []
 end = ["group:sound", "group:sys", "group:tray", "clock"]
 background_opacity = 0.0
@@ -25,7 +26,7 @@ shadow = false
 capsule = true
 capsule_fill = "surface_container_high"
 capsule_border = "on_surface_variant"
-capsule_padding = 10.0
+capsule_padding = 8.0
 # The default end margin left ~110 px blank at each end (measured on HDMI-A-2, 2026-12-01)
 # while the start pods clipped off.
 margin_ends = 8
@@ -35,48 +36,48 @@ id = "live"
 members = ["passthrough", "gungan", "webcam", "timebox"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
-id = "fleet"
-members = ["needs", "health", "fleet", "projects", "ai-agents", "queue", "ci"]
+id = "work"
+members = ["health", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "chain-review", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "sound"
 members = ["volume", "audio-input", "bluetooth", "network"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "sys"
-members = ["load", "cpu-temp", "gpu-temp", "memory", "storage"]
+members = ["fleet", "load", "cpu-temp", "gpu-temp", "memory", "storage"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "host"
 members = ["printer", "caffeine", "machine-mode", "notify"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "tray"
 members = ["tray", "control-center"]
 fill = "surface_container_high"
 border = "on_surface_variant"
-padding = 10.0
-widget_spacing = 10
+padding = 8.0
+widget_spacing = 6
 
 # The time, then the date to its right, on one line (waybar splits them into clock#date and
 # clock#time, with a calendar hover Noctalia has no setting for).
@@ -124,24 +125,34 @@ type = "dotfiles/chips:chip"
 module = "custom/fleet"
 divider = "after"
 
+[widget.chain-inbox]
+type = "dotfiles/chips:chip"
+module = "custom/chain-inbox"
+divider = "after"
+
 [widget.projects]
 type = "dotfiles/chips:chip"
 module = "custom/projects"
 divider = "after"
 
-[widget.ai-agents]
+[widget.chain-queued]
 type = "dotfiles/chips:chip"
-module = "custom/ai-agents"
+module = "custom/chain-queued"
 divider = "after"
 
-[widget.queue]
+[widget.chain-running]
 type = "dotfiles/chips:chip"
-module = "custom/queue"
+module = "custom/chain-running"
 divider = "after"
 
-[widget.ci]
+[widget.chain-review]
 type = "dotfiles/chips:chip"
-module = "custom/ci"
+module = "custom/chain-review"
+divider = "after"
+
+[widget.chain-done]
+type = "dotfiles/chips:chip"
+module = "custom/chain-done"
 
 [widget.printer]
 type = "dotfiles/chips:chip"

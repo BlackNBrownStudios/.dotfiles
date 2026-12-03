@@ -114,9 +114,6 @@ setup() {
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  # This machine's MemAvailable for its free share (local_share): 90% free unless a test is about it.
-  export DISPATCH_PROC_MEMINFO="$SANDBOX/meminfo"
-  printf 'MemTotal: 1000 kB\nMemAvailable: 900 kB\n' > "$DISPATCH_PROC_MEMINFO"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
@@ -217,6 +214,9 @@ case "${args[0]}" in
   log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
   improve)   # exit 3 is the real notes' refusal of health work, when $F/improve.health exists
     [ ! -f "$F/improve.health" ] || { echo "health work, not an improvement" >&2; exit 3; } ;;
+  outbox)   # outbox add <line>: logged; $F/outbox.fail refuses it
+    [ ! -f "$F/outbox.fail" ] || exit 1
+    echo "${args[2]}" >> "$F/outbox.log" ;;
   projects)
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
@@ -268,7 +268,13 @@ case "${args[0]}" in
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"   # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the daily cap)
     [ -f "$f" ] || exit 0
     case "${args[2]}" in
-      list) awk -F'\t' -v f="$f" '$2 ~ /^- \[[ \/]\]/ { print f "\t" NR "\t" $1 "\t" $2 }' "$f" ;;
+      # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
+      # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
+      list) all=0; [[ " ${args[*]} " != *" --all "* ]] || all=1
+        awk -F'\t' -v f="$f" -v all="$all" -v later="$(cat "$F/later.version" 2>/dev/null)" '$2 ~ /^- \[[ \/]\]/ {
+          v = (later != "" && index($2, "#" later)) ? later : "v1.0.0"
+          if (v != "v1.0.0" && !all) next
+          print f "\t" NR "\t" $1 "\t" $2 (all ? "\t" v : "") }' "$f" ;;
       start|unstart)
         n=$(cat "$F"/rows.*.* | grep -c 'id:gm-'); [ ! -f "$F/nocode.$p" ] || n=''
         Q="${args[3]}" awk -F'\t' -v OFS='\t' -v exact="$exact" -v n="$n" -v out="$f.out" -v verb="${args[2]}" '
@@ -294,6 +300,11 @@ case "${args[0]}" in
       drop)   # drop <id> --why <why>: ticked, the why in its marker, as the real CLI keeps it
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
+          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+      reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
+        [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
+        Q="${args[5]}" awk -F'\t' -v OFS='\t' '
+          !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
@@ -463,7 +474,7 @@ red_held_machine() {
   export DISPATCH_RUN_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_RED_FLOOR=2
 }
 
-# finding <rule> <scope> [repos json] -- one finding row fleet-bench reports as firing now
+# finding <rule> <scope> [repos json] [bind] -- one finding row fleet-bench reports as firing now
 finding() { jq -cn --arg r "$1" --arg s "$2" --argjson repos "${3:-null}" --arg b "${4:-}" --argjson e "$(date +%s)" '{rule: $r, scope: $s, repos: $repos, epoch: $e} + (if $b == "" then {} else {bind: $b} end)'; }
 # findings <row>... -- fleet-bench reports exactly those rows
 findings() { printf '%s\n' "$@" > "$SANDBOX/findings.out"; stub fleet-bench "cat '$SANDBOX/findings.out'"; }
@@ -476,14 +487,26 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
-# held_game_app_row: a game queue item a starved unity pool holds, and an app board row it does not
+# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
+# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
+landing_rows() {
+  local p="$1"; shift
+  fleet_state 0
+  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
+    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
+    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+}
+
+# held_game_app_row: a game queue item the game repo's deep landing queue holds (the one hold scoped to a
+# repo), and an app board row it does not
 held_game_app_row() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   verdict app human 'fix app crash' dispatch
-  findings "$(finding starved pool:unity '["game"]')"
+  export DISPATCH_LANDING_QUEUE_MAX=15
+  landing_rows game 16
 }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,

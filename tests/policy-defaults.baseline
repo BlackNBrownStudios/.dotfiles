@@ -343,7 +343,6 @@
 .local/src/fleet-dispatch/lib/pace.sh PLAN_PASS
 .local/src/fleet-dispatch/lib/pace.sh PLAN_PASS
 .local/src/fleet-dispatch/lib/pace.sh PLAN_STARTED
-.local/src/fleet-dispatch/lib/pace.sh POOL_PASSED
 .local/src/fleet-dispatch/lib/pace.sh RED_PASS
 .local/src/fleet-dispatch/lib/pace.sh RED_STARTED
 .local/src/fleet-dispatch/lib/pace.sh RED_WATCH
@@ -647,7 +646,6 @@
 .local/src/hub-core/src/queue/memo.rs DONE_DAYS
 .local/src/hub-core/src/queue/memo.rs MEMO_SECS
 .local/src/hub-core/src/queue/write.rs HELD
-.local/src/hub-core/src/queue_verdict.rs BANNER_LINES
 .local/src/hub-core/src/queue_verdict.rs PASS_LATE_SECS
 .local/src/hub-core/src/queue_verdict.rs ROOM_LATE_SECS
 .local/src/hub-core/src/reds.rs DAYS
@@ -807,7 +805,6 @@
 .local/src/notes-cli/src/project_tasks/proposed.rs DROPPED_DAYS
 .local/src/notes-cli/src/project_tasks/similar.rs EPIC_MIN_SIMILAR
 .local/src/notes-cli/src/project_tasks/similar.rs EPIC_SHORTLIST_TOP
-.local/src/notes-cli/src/project_tasks/similar.rs EXIT_SHORTLIST
 .local/src/notes-cli/src/project_tasks/similar.rs MIN_SIMILAR
 .local/src/notes-cli/src/project_tasks/similar.rs NEAR_DUP
 .local/src/notes-cli/src/project_tasks/similar.rs SHORTLIST_TOP

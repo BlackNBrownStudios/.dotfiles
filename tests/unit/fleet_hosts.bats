@@ -382,6 +382,18 @@ roster_lists() {
   assert_equal "$stderr" "fleet-hosts: $HC has no default branch on a remote, so the fleet roster reads as empty"
 }
 
+@test "a Forgejo-canonical checkout with no origin reads the roster from the remote it lands on" {
+  home_config_fixture
+  git -C "$HC" fetch -q forgejo
+  git -C "$HC" symbolic-ref --delete refs/remotes/origin/HEAD
+  mkdir -p "$HC/.forgejo/workflows" && touch "$HC/.forgejo/workflows/mirror-to-github.yaml"
+  git -C "$HC" remote set-url forgejo https://forge.test/o/home-config.git
+  export SO_FORGEJO_HOSTS=forge.test FORGE_STATE_DIR="$SANDBOX/forge-state"
+  touch "$(_fh_stamp "$HC")"   # fetched just now, so the read does not fetch
+  assert_equal "$(fleet_inventory)" "$HC forgejo/master:ansible/inventory.yml"
+  assert_equal "$(fleet_host razer-laptop | jq -r .dest)" '192.0.2.26'
+}
+
 @test "a worker's panel rows carry the worker and a host@ target; a gap (3) still prints, a down worker (255) prints none" {
   printf '%s\n' '{"target":"lab/dotfiles:1","pane":"lab/%3","session_id":"s1"}' 'not json' > "$NOTES_FIXTURE/ssh.out"
   run fleet_host_panel hp-victus

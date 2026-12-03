@@ -328,18 +328,20 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   # Negative controls: the brief naming a plan file that is gone, a row that only mentions a plan,
   # and the same brief from no board pull are each held at the cap.
   mv "$SANDBOX/pp.md" "$SANDBOX/pp.gone"
-  run "$AQ" add --project level --priority low --from board:level:lv-9 --slug lv-9 "feat(level): pp P2: two" $'\n'"$brief"
+  run "$AQ" add --project level --priority low --from board:level:lv-12 --slug lv-12 "feat(level): pp P2: two" $'\n'"$brief"
   assert_failure 5
   mv "$SANDBOX/pp.gone" "$SANDBOX/pp.md"
   run "$AQ" add --project level --priority low --from board:level:lv-7 --slug lv-7 "feat(level): the plan of the planet, phase 2"
   assert_failure 5
   run env -u AGENT_CALLER_FAKE "$AQ" add --project level --priority low --slug p-human "$brief"
   assert_failure 5
-  # Dispatch's pull of that row, as fleet-dispatch pull-after promotes it, goes in past the cap.
-  run "$AQ" add --project level --priority low --from board:level:lv-9 --slug lv-9 "feat(level): pp P2: two" $'\n'"$brief"
+  # Dispatch's pull of that row, as fleet-dispatch pull-after promotes it, goes in past the cap. The stub
+  # files every story row as lv-9, which pp-p1 now works (a promote of it is refused, ar-6521), so the
+  # older chain's row is lv-12.
+  run "$AQ" add --project level --priority low --from board:level:lv-12 --slug lv-12 "feat(level): pp P2: two" $'\n'"$brief"
   assert_success
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
-  assert_output "lv-9,pp-p1,pp-p2"
+  assert_output "lv-12,pp-p1,pp-p2"
 }
 
 @test "only the board fills the queue: an agent's or a filer's add is filed as a board row, the human's and dispatch's go in" {
@@ -616,4 +618,45 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   run "$AQ" add --project game --plan "$SANDBOX/p.md"
   assert_failure; assert_output --partial "already queued"
   [ ! -s "$SANDBOX/gh.log" ] || fail "a writer asked gh: $(cat "$SANDBOX/gh.log")"
+}
+
+@test "trim returns the overflow of a queue past its cap, last-ranked board pulls first, never work make_room keeps or an exempt add; silent at the cap" {
+  # ar-5767, 2026-11-25 to 12-02: exempt adds, cleared holds and requeues carried the queue past its cap, where
+  # admission (per add) and make_room (exactly at the cap) never bring it back; dispatch now trims it each pass.
+  export AGENT_QUEUE_CAP=0
+  "$AQ" add --project game --from shepherd --priority high --slug a "a" >/dev/null
+  "$AQ" add --project game --from shepherd --priority normal --slug b "b" >/dev/null
+  "$AQ" add --project game --from shepherd --priority low --slug c "c" >/dev/null
+  "$AQ" add --project game --from shepherd --priority low --slug k "a canary" >/dev/null
+  "$AQ" add --project game --from shepherd --priority low --tags red --slug r "red" >/dev/null
+  legacy p "pr: Org/game#9" --project game --from shepherd --priority low "recorded pr"
+  "$AQ" add --project game --priority low --slug h "the human's" >/dev/null
+  for s in a b c k r p h; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  # a, b, c, r and p are the board's pulls; k is a canary, an add the cap exempts, which a trim never undoes.
+  for s in a b c r p; do sed -i "s/^from: shepherd\$/from: board:game:gm-$s/" "$(item queued "$s")"; done
+  sed -i 's/^from: shepherd$/from: canary/' "$(item queued k)"
+  export AGENT_QUEUE_CAP=5
+  run "$AQ" trim
+  assert_success
+  assert_output --partial "trim: returned 2 of the 2 runnable items over the cap of 5 to their board rows"
+  run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
+  assert_output "a,h,k,p,r"
+  run jq -r 'select(.why == "trimmed") | "\(.slug) \(.from) \(.runnable) \(.limit)"' "$AGENT_QUEUE_DIR/admission.jsonl"
+  assert_output "c agent-queue:trim 7 5
+b agent-queue:trim 7 5"
+  # Trims count apart from make_room's returns and from the holds.
+  assert_equal "$("$AQ" admission --json | jq -c '[.held_7d, .returned_7d, .trimmed_7d]')" '[0,0,2]'
+  # At the cap it is silent and moves nothing.
+  run "$AQ" trim
+  assert_success
+  assert_output ""
+  # Negative control: past the cap with only kept work left (red, a recorded PR, the human's, the canary), it returns none and says so.
+  "$AQ" cancel a --why test >/dev/null
+  export AGENT_QUEUE_CAP=2
+  run "$AQ" trim
+  assert_success
+  refute_output --partial "returned"
+  assert_output --partial "trim: 2 stay over the cap of 2: no other runnable item may go back"
+  run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
+  assert_output "h,k,p,r"
 }
