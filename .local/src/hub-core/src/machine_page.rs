@@ -967,9 +967,9 @@ mod tests {
         assert_eq!(p.recent[0].link("repo"), Some(Link::to(Kind::CiRun, "3")));
     }
 
-    #[test]
-    fn a_reboot_5_minutes_ago_names_the_jobs_it_cut() {
-        // Booted 2026-12-02T17:00:00Z, read at 17:05.
+    /// The workstation booted 2026-12-02T17:00:00Z and read at 17:05, with an archive of four jobs
+    /// around that boot.
+    fn reboot_case() -> (Infra, String) {
         let mut i = infra();
         crate::machines::tests::booted(&mut i, 1_796_231_100, &[("workstation", 300)]);
         (i.machines, i.pools) = machines(&i);
@@ -978,70 +978,74 @@ mod tests {
                 r#"{{"forge":"github","repo":"o/r","run_id":{run},"attempt":1,"jobs":[{{"id":{run}0,"name":"rust","conclusion":{end_as},"runner_name":"{runner}","started_at":"{start}","completed_at":{end},"url":"https://gh/j/{run}"}}]}}"#
             )
         };
+        let (lost, failed) = (r#""2026-12-02T17:14:00Z""#, r#""failure""#);
         let text = [
             // An ARC pod on the node at the boot, marked lost 14 minutes later: cut.
-            job(
-                1,
-                "arc-runner-a",
-                "2026-12-02T16:50:00Z",
-                r#""2026-12-02T17:14:00Z""#,
-                r#""failure""#,
-            ),
+            job(1, "arc-runner-a", "2026-12-02T16:50:00Z", lost, failed),
             // Ended before the boot: not cut.
             job(
                 2,
                 "ws-unity-1",
                 "2026-12-02T16:40:00Z",
                 r#""2026-12-02T16:55:00Z""#,
-                r#""failure""#,
+                failed,
             ),
             // Not marked yet: cut.
             job(3, "ws-unity-2", "2026-12-02T16:58:00Z", "null", "null"),
             // A pod on another node: not this machine's.
-            job(
-                4,
-                "arc-runner-b",
-                "2026-12-02T16:50:00Z",
-                r#""2026-12-02T17:14:00Z""#,
-                r#""failure""#,
-            ),
+            job(4, "arc-runner-b", "2026-12-02T16:50:00Z", lost, failed),
         ]
         .join("\n");
-        let read = |pods: Option<Result<Vec<String>, String>>| {
-            let m = find(&i, "workstation").unwrap();
-            let names = names(&i, &m.host);
-            let down = "prometheus down".to_string();
-            build(
-                &i,
-                m,
-                names,
-                Err(down.clone()),
-                Err(down),
-                Ok(text.clone()),
-                Ok(&[]),
-                pods,
-                1_796_231_100,
-            )
-        };
-        let p = read(Some(Ok(vec!["arc-runner-a".into()])));
-        let part = p.parts.iter().find(|x| x.label == "Rebooted").unwrap();
+        (i, text)
+    }
+
+    fn reboot_page(
+        i: &Infra,
+        text: &str,
+        pods: Option<Result<Vec<String>, String>>,
+    ) -> MachinePage {
+        let m = find(i, "workstation").unwrap();
+        let down = "prometheus down".to_string();
+        let (history, live) = (Err(down.clone()), Err(down));
+        build(
+            i,
+            m,
+            names(i, &m.host),
+            history,
+            live,
+            Ok(text.into()),
+            Ok(&[]),
+            pods,
+            1_796_231_100,
+        )
+    }
+
+    fn rebooted_part(p: &MachinePage) -> Option<&Part> {
+        p.parts.iter().find(|x| x.label == "Rebooted")
+    }
+
+    #[test]
+    fn a_reboot_5_minutes_ago_names_the_jobs_it_cut() {
+        let (i, text) = reboot_case();
+        let p = reboot_page(&i, &text, Some(Ok(vec!["arc-runner-a".into()])));
+        let part = rebooted_part(&p).unwrap();
         assert!(part.warn);
         assert!(
             part.text.starts_with("rebooted 5m ago, at "),
             "{}",
             part.text
         );
-        assert!(
-            part.text.ends_with(
-                "; it cut rust (o/r run 1 on arc-runner-a), rust (o/r run 3 on ws-unity-2)"
-            ),
-            "{}",
-            part.text
-        );
+        let cut = "; it cut rust (o/r run 1 on arc-runner-a), rust (o/r run 3 on ws-unity-2)";
+        assert!(part.text.ends_with(cut), "{}", part.text);
         assert_eq!(part.link, Some(Link::Url("https://gh/j/1".into())));
+    }
+
+    #[test]
+    fn a_reboot_whose_pods_were_not_read_says_so_and_no_boot_has_no_part() {
+        let (i, text) = reboot_case();
         // Pods unread: the page says so, never that nothing was cut.
-        let p = read(Some(Err("503".into())));
-        let part = p.parts.iter().find(|x| x.label == "Rebooted").unwrap();
+        let p = reboot_page(&i, &text, Some(Err("503".into())));
+        let part = rebooted_part(&p).unwrap();
         assert!(
             part.text.ends_with("; the jobs it cut were not read"),
             "{}",
@@ -1049,10 +1053,7 @@ mod tests {
         );
         assert!(p.errors.contains(&"pods at boot: 503".to_string()));
         // A machine that did not reboot has no such part.
-        assert!(!page(&infra(), "workstation", &text, &[])
-            .parts
-            .iter()
-            .any(|x| x.label == "Rebooted"));
+        assert!(rebooted_part(&page(&infra(), "workstation", &text, &[])).is_none());
     }
 
     #[test]
