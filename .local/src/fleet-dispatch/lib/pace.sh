@@ -191,11 +191,15 @@ held_return() {
 # outside_mark -- records on each queued item the other open red that holds it, as agent-queue's
 # `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work, else "finding <held_by>"), and clears
 # it with an `outside_cleared` stamp once that red no longer holds it, so `ready` and the queued age
-# count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The landing queue (DEEP_LANDING) is a
-# dispatch gate, not another red, so it is left out. The item keeps no hold, so the pass weighs it as before. Unread findings change no mark.
+# count only the wait dispatch itself owns (ask eUUTE6, ar-4554). A landing queue over its max (landing_held)
+# is one too, "landing queue <repo> over <max>", with no depth, so the mark does not change each pass the
+# depth moves: the queue drains at the repo's merge rate, which its own train watch reads (unity-core-playground:
+# playground-train-stuck). The item keeps no hold, so the pass weighs it as before. Unread findings change no mark.
 # Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
 # a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
-# made the p90 436m against its 420m bound, while each outage had its own watch.
+# made the p90 436m against its 420m bound, while each outage had its own watch. On 2026-12-03 the tail was
+# apo-240, db-623 and ucp-4161 (560m to 573m), each held only by unity-core-playground's 24-PR landing queue,
+# whose playground-train-stuck watch had read red for 21h.
 outside_mark() {
   local it slug why was now cwords='' cread=0
   load_findings || return 0
@@ -208,6 +212,7 @@ outside_mark() {
       [ -z "$cwords" ] || why="cluster $cwords"
     fi
     [ -n "$why" ] || { why=$(DEEP_LANDING='' finding_hold "$it"); why=${why:+finding $why}; }
+    [ -n "$why" ] || { why=$(landing_held "$it"); why=${why:+landing queue ${why% *} over $DISPATCH_LANDING_QUEUE_MAX}; }
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
     slug=$(jq -r .slug <<<"$it")
@@ -730,19 +735,28 @@ finding_hold() { held_by "$1" "$FIRING"; }
 # a red one (the red on main is often why the queue backs up) and the human's own ask (human_ask), the
 # items the project share cap lets through too.
 held_by() {
-  local repo f d out=()
-  repo=$(item_repo "$(jq -r .project <<<"$1")")
+  local f l out=()
   while IFS= read -r f; do
     [ -n "$f" ] || continue
     out+=("$(jq -r '"\(.rule) \(.scope)"' <<<"$f")")
   done <<<"$2"
-  if [ -n "$repo" ] && [ -n "${DEEP_LANDING:-}" ] && ! jq -e "$HUMAN_ASK_JQ"'
-      .priority == "urgent" or ((" " + (.tags // "") + " ") | contains(" red ")) or human_ask' <<<"$1" >/dev/null; then
-    # Two projects on one repo give a line each: the deepest is the repo's.
-    d=$(awk -v r="$repo" '$1 == r && $2 > m { m = $2 } END { if (m) print m }' <<<"$DEEP_LANDING")
-    [ -z "$d" ] || out+=("landing queue $repo $d PRs over $DISPATCH_LANDING_QUEUE_MAX")
-  fi
+  l=$(landing_held "$1")
+  [ -z "$l" ] || out+=("landing queue ${l% *} ${l##* } PRs over $DISPATCH_LANDING_QUEUE_MAX")
   [ ${#out[@]} -eq 0 ] || (IFS=,; echo "${out[*]}")
+}
+
+# landing_held <item json> -> "<repo> <depth>" when a landing queue deeper than DISPATCH_LANDING_QUEUE_MAX
+# (DEEP_LANDING) holds the item, else nothing: held_by's landing test, and outside_mark's.
+landing_held() {
+  [ -n "${DEEP_LANDING:-}" ] || return 0
+  local repo d
+  repo=$(item_repo "$(jq -r .project <<<"$1")")
+  [ -n "$repo" ] || return 0
+  ! jq -e "$HUMAN_ASK_JQ"'
+      .priority == "urgent" or ((" " + (.tags // "") + " ") | contains(" red ")) or human_ask' <<<"$1" >/dev/null || return 0
+  # Two projects on one repo give a line each: the deepest is the repo's.
+  d=$(awk -v r="$repo" '$1 == r && $2 > m { m = $2 } END { if (m) print m }' <<<"$DEEP_LANDING")
+  [ -z "$d" ] || echo "$repo $d"
 }
 
 # firing_findings -> the shared faults firing now, one per line. Open is not firing: a finding stays
