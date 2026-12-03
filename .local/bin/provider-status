@@ -36,9 +36,9 @@ trap 'rm -rf "$tmp"' EXIT
 rc=0
 : > "$tmp/rows"
 
-# row <name> <kind> <page> <state> <incidents json>: one roster row's verdict; an incident
+# verdict <name> <kind> <page> <state> <incidents json>: one roster row's verdict; an incident
 # outranks an unreachable feed in the exit code.
-row() {
+verdict() {
   case "$4" in
     incident) rc=1 ;;
     unreachable) [ "$rc" = 0 ] && rc=2 ;;
@@ -81,19 +81,19 @@ if [ -r "$ROSTER" ]; then
     tabs="${line//[^$'\t']/}"
     if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
       echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
-      row "$name" "$kind" "https://$host" unreachable '[]'
+      verdict "$name" "$kind" "https://$host" unreachable '[]'
     elif all="$(incidents "$kind" "$feed")" \
        && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null)})" <<<"$all" 2>/dev/null)"; then
-      if [ "$hits" = '[]' ]; then row "$name" "$kind" "https://$host" ok '[]'
-      else row "$name" "$kind" "https://$host" incident "$hits"; fi
+      if [ "$hits" = '[]' ]; then verdict "$name" "$kind" "https://$host" ok '[]'
+      else verdict "$name" "$kind" "https://$host" incident "$hits"; fi
     else
-      row "$name" "$kind" "https://$host" unreachable '[]'
+      verdict "$name" "$kind" "https://$host" unreachable '[]'
     fi
   done 3< "$ROSTER"
 fi
 if [ "$rows" = 0 ]; then
   echo "provider-status: no roster rows in $ROSTER" >&2
-  row roster roster "$ROSTER" unreachable '[]'
+  verdict roster roster "$ROSTER" unreachable '[]'
 fi
 
 if [ "$json" = 1 ]; then
