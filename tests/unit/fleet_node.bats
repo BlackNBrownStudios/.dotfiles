@@ -525,6 +525,11 @@ tools_all() {
   # Both contexts for `config get-contexts`, yes for every can-i the ready check asks.
   printf '#!/bin/sh\nif [ "$1" = config ]; then printf "home-k3s\\nprod-ctx\\n"; else echo yes; fi\n' >"$SANDBOX/bin/kubectl"
   chmod +x "$SANDBOX/bin/kubectl"
+  # The private NAS share mounted: findmnt finds it in the mount table.
+  export FLEET_TOOLS_MOUNTS_FILE="$SANDBOX/tools-mounts"
+  printf '# the mounts\n/mnt/nas/private\n' >"$FLEET_TOOLS_MOUNTS_FILE"
+  printf '#!/bin/sh\nexit 0\n' >"$SANDBOX/bin/findmnt"
+  chmod +x "$SANDBOX/bin/findmnt"
 }
 
 @test "tools names each need of the tools lease a worker lacks, and nothing when every one is there" {
@@ -550,6 +555,16 @@ tools_all() {
   assert_failure 1
   assert_output --partial 'no admin kubeconfig context prod-ctx'
   refute_output --partial 'rbw'
+  assert_equal "${#lines[@]}" 1
+}
+
+@test "a tools mount missing from the mount table is the only line tools prints (ar-7448)" {
+  tools_all
+  # findmnt finds no mount at the path, as on a worker with no private NAS share.
+  printf '#!/bin/sh\nexit 1\n' >"$SANDBOX/bin/findmnt"
+  run "$FLEET_NODE" tools
+  assert_failure 1
+  assert_output --partial '/mnt/nas/private is not mounted (a lease: tools watch reads it)'
   assert_equal "${#lines[@]}" 1
 }
 
