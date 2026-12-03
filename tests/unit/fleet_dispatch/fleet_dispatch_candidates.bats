@@ -643,6 +643,21 @@ ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
   assert_output 0
 }
 
+@test "skip_exits: a needs-person skip leaves the agent lane only when it names a human-only capability, else plan (ar-7495)" {
+  exits_fixture
+  run skip_exits --dry-run
+  assert_line 'improve	game	gx-3	needs-person'
+  # NEGATIVE CONTROL: the same row naming no key, then a key the human-only table lacks, takes the plan exit
+  local cap
+  for cap in '' mac-mini; do
+    SKIPV_CAP=$cap skipv gx-3 needs-person
+    run skip_exits --dry-run
+    assert_line 'plan	game	gx-3	needs-person'
+  done
+  # design is a policy decision, which needs no key: it still goes to the sheet
+  assert_line 'sheet	game	gx-2	design'
+}
+
 @test "skip_exits: a #low row that is health work goes to the human sheet, not improvements.md (ar-5401)" {
   exits_fixture
   touch "$NOTES_FIXTURE/improve.health"

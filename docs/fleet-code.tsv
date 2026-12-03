@@ -503,7 +503,6 @@ agent-ask	human_said	.local/src/agent-ask/lib/judge.sh
 agent-ask	held_credential	.local/src/agent-ask/lib/judge.sh
 agent-ask	post_settle	.local/src/agent-ask/lib/judge.sh
 agent-ask	route_knowledge	.local/src/agent-ask/lib/judge.sh
-agent-ask	human_only_keys	.local/src/agent-ask/lib/judge.sh
 agent-ask	capability_unkeyed	.local/src/agent-ask/lib/judge.sh
 agent-ask	route_physical	.local/src/agent-ask/lib/judge.sh
 agent-ask	ask_shape	.local/src/agent-ask/lib/judge.sh

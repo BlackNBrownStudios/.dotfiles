@@ -182,6 +182,7 @@ esac
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip sends an agent row to inbox-plan (skip_exits)
 : "${DISPATCH_HUMAN_RULES:=needs-person release prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet or improvements.md (skip_exits)
+: "${DISPATCH_KEYED_RULES:=needs-person personal}"   # human rules that move a row only when the verdict names a capabilities.md human-only key (skip_exit_pick); the rest are policy decisions
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
@@ -189,6 +190,9 @@ esac
 : "${DISPATCH_SCHEMA:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${SCHEMA:-}")}"
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
+: "${DISPATCH_CAPABILITIES_DOC:=$HERE/../src/docs/capabilities.md}"   # the human-only keys (capability_keyed)
+# shellcheck source=../lib/capabilities.sh
+. "$HERE/../lib/capabilities.sh"   # capability_keys: the human-only keys a needs-person skip must name
 # shellcheck source=../lib/row-tags.sh
 . "$HERE/../lib/row-tags.sh"   # tag_of, row_size_set: a row's #<namespace>/ tags and its size
 # shellcheck source=../lib/fmt.sh

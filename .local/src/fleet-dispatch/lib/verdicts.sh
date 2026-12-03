@@ -82,8 +82,12 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   if [ -n "$DISPATCH_SCHEMA" ]; then
     # The rule is held to the policy's ids too: "(stage)" (now stage-limit), copied with the policy's parentheses, was
     # an error verdict on 2026-11-14 that kept runner-score red for a day.
-    jq --argjson n "$n" --argjson rules "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
-        | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end' "$DISPATCH_SCHEMA" > "$wd/schema.json" ||
+    # capability is held to capabilities.md's human-only keys the same way, so a needs-person skip names one
+    jq --argjson n "$n" --argjson rules "$3" --argjson keys "$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(. != ""))')" \
+        '.properties.verdicts += {minItems: $n, maxItems: $n}
+        | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end
+        | if ($keys | length) > 0 and .properties.verdicts.items.properties.capability != null
+          then .properties.verdicts.items.properties.capability += {enum: ([""] + $keys)} else . end' "$DISPATCH_SCHEMA" > "$wd/schema.json" ||
       { rm -rf -- "$wd"; JUDGE_WHY="could not read the schema at $DISPATCH_SCHEMA"; return 1; }
     schema=(--schema "$wd/schema.json")
   fi
@@ -102,7 +106,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
         and (.project | type) == "string" and (.lane | type) == "string"
         and (.key | type) == "string" and (.verdict == "dispatch" or .verdict == "skip"))
       | ([.project, .lane, .key] | tostring) as $k | select(any($c[]; .k == $k))
-      | {project, lane, key, tier, size, area, clear, agent_only, verdict, rule, reason, at: $at,
+      | {project, lane, key, tier, size, area, clear, agent_only, capability, verdict, rule, reason, at: $at,
          policy: $sig, line: ([$c[] | select(.k == $k) | .line] | first),
          dsig: ([$c[] | select(.k == $k) | .dsig] | first), judge_call: $call}
       | . as $v | if any($rules[]; . == $v.rule) then $v
@@ -430,7 +434,10 @@ spent_plan_lines() {
 # for the exit a skip takes, or nothing when it takes none this pass. A waits skip gates on what it names
 # when that is safe, else takes the plan exit; a plan rule takes it; a human rule is a person only when the
 # judge also set agent_only false (agent_only true is its word that none is needed), so it takes the plan
-# exit instead. A plan exit already spent on the row is `hold`: a second plan would not help, and the row
+# exit instead. A DISPATCH_KEYED_RULES skip (a person must act) is a person only when the verdict's
+# capability is a human-only key of capabilities.md (capability_keyed); with none it is agent work that
+# needs a plan, not a row on the human's sheet (ar-7495: 214 of 422 sheet rows were skips that named no key).
+# A plan exit already spent on the row is `hold`: a second plan would not help, and the row
 # stays on the agent board. A too-big row is the exception: still L after its plan, it takes the human exit.
 skip_exit_pick() {
   [ "$(jq -r '.lane' <<<"$5")" != human ] || { printf 'hold\t\n'; return; }
@@ -444,7 +451,9 @@ skip_exit_pick() {
   elif [[ " $DISPATCH_PLAN_RULES " == *" $rule "* ]]; then e=plan
   elif [ "$rule" = kind ] || [ "$rule" = human-merge ]; then e=human
   elif [[ " $DISPATCH_HUMAN_RULES " == *" $rule "* ]]; then
-    if [ "$(jq -r '.agent_only // false' <<<"$d")" = true ]; then e=plan; else e=human; fi
+    if [ "$(jq -r '.agent_only // false' <<<"$d")" = true ]; then e=plan
+    elif [[ " $DISPATCH_KEYED_RULES " == *" $rule "* ]] && ! capability_keyed "$d"; then e=plan
+    else e=human; fi
   fi
   [ -n "$e" ] || return 0
   if [ "$e" = plan ] && [ "$planned" = true ]; then
@@ -454,6 +463,16 @@ skip_exit_pick() {
     if [ "$rule" = too-big ]; then e=human; else e=hold; fi
   fi
   printf '%s\t%s\n' "$e" "$gate"
+}
+
+# capability_keyed <verdict json> -- the verdict names a human-only key as its capability. With no keys
+# readable every verdict passes, as agent-ask's post check does, so a moved doc never hides a person's row.
+capability_keyed() {
+  local keys cap
+  keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC")
+  [ -n "$keys" ] || return 0
+  cap=$(jq -r '.capability // ""' <<<"$1")
+  [ -n "$cap" ] && grep -qxF -- "$cap" <<<"$keys"
 }
 
 # sheet_body <body> -> the row's text for the sheet or improvements.md: its #worker/ tag off, so no

@@ -274,7 +274,7 @@ route_knowledge() {
   esac
   case "$type" in
     credential_or_account | human_physical_action)
-      keys="$(human_only_keys)"
+      keys="$(capability_keys "$AGENT_ASK_CAPABILITIES_DOC")"
       if held="$(capability_unkeyed "$f" "$keys")" &&
           close_ask cancelled "$(field "$f" id)" "refused at post: $held" 2>/dev/null; then
         echo "agent-ask post: no ask filed: $held. Any action outside the human-only table of $AGENT_ASK_CAPABILITIES_DOC is yours: do it by the tool its agent table names. One inside it is asked with a line of its own in --context, after the plain-words first line: capability: <key>, one of: $(paste -sd' ' <<<"$keys")." >&2
@@ -283,13 +283,6 @@ route_knowledge() {
   esac
   [ "$type" = human_physical_action ] && route_physical "$f" && return 2
   return 1
-}
-
-# human_only_keys: the keys of the human-only table in capabilities.md (the `## The human's`
-# section, first cell of each row), one per line.
-human_only_keys() {
-  awk -F'|' '/^## / { on = ($0 ~ /^## The human/); next }
-    on && $2 ~ /^ *`[a-z0-9-]+` *$/ { k = $2; gsub(/[ `]/, "", k); print k }' "$AGENT_ASK_CAPABILITIES_DOC" 2>/dev/null
 }
 
 # capability_unkeyed <file> <keys>: when the ask's context names none of <keys> (the human-only

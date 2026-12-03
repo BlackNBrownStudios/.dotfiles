@@ -63,6 +63,10 @@
           "agent_only": {
             "type": "boolean"
           },
+          "capability": {
+            "type": "string",
+            "description": "For a needs-person or personal skip: the human-only key of capabilities.md the human's step needs; empty otherwise"
+          },
           "verdict": {
             "type": "string",
             "enum": [

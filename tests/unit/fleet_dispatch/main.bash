@@ -22,13 +22,15 @@ gate_ask() {
 item_tags() { sed -n 's/^tags: //p' "$AGENT_QUEUE_DIR"/*/*-"$1".md; }
 
 # skipv <key> <rule> [reason] [clear] -- a skip verdict on a game agent row, under the current policy; a human
-# rule's judge said a person is needed (agent_only false), any other rule's that none is, unless SKIPV_AO says
+# rule's judge said a person is needed (agent_only false), any other rule's that none is, unless SKIPV_AO says.
+# A needs-person or personal skip names the capability `physical`, unless SKIPV_CAP says (set empty: none).
 skipv() {
-  local ao=true
+  local ao=true cap=''
   [[ " design needs-person release prod-write compliance personal " != *" $2 "* ]] || ao=false
+  [[ " needs-person personal " != *" $2 "* ]] || cap=${SKIPV_CAP-physical}
   verdict game agent "$1" skip
-  jq -c --arg k "$1" --arg r "$2" --arg why "${3:-r}" --argjson c "${4:-true}" --argjson ao "${SKIPV_AO:-$ao}" \
-    'if .key == $k then .rule = $r | .reason = $why | .clear = $c | .agent_only = $ao else . end' \
+  jq -c --arg k "$1" --arg r "$2" --arg why "${3:-r}" --argjson c "${4:-true}" --argjson ao "${SKIPV_AO:-$ao}" --arg cap "$cap" \
+    'if .key == $k then .rule = $r | .reason = $why | .clear = $c | .agent_only = $ao | .capability = $cap else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
