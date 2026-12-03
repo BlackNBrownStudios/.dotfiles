@@ -266,15 +266,15 @@ web_needs() {
 # home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
 # reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
 # 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
-# not make every home unready and leave the lease with no holder. A home that is down or slow is no need, for
-# the same reason.
+# not make every home unready at once. A home that is down or slow is no need, for the same reason. With no
+# home ready the holder keeps the lease (fleet-lease rehome) and a lapsed one is still taken.
 home_logins() {
   # shellcheck source=../lib/fleet-hosts.sh
   . "$here/../lib/fleet-hosts.sh"
   local h err
   fleet_hosts >/dev/null
   for h in $("$LEASE" homes 2>/dev/null); do
-    [ "$h" != "$FLEET_HOST" ] || continue
+    [ "$h" != "$HOST" ] || continue
     # fleet_host_run bounds the connect (FLEET_SSH_TIMEOUT).
     err=$(fleet_host_run "$h" true 2>&1) && continue
     case "$err" in

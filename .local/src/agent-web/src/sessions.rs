@@ -43,7 +43,8 @@ pub(crate) struct Read {
     state: Vec<Value>,
     buckets: Vec<String>,
     errors: Vec<String>,
-    /// The machines that did not answer the pass (`session_table::silent`), also in `errors`.
+    /// The machines that did not answer the pass (`session_table::silent`): the table shows them
+    /// after `errors`, and Home's card names them.
     pub(crate) silent: Vec<String>,
 }
 
@@ -52,7 +53,7 @@ struct Shown<'a> {
     rows: Vec<&'a SessionRow>,
     /// The state document's bucket order, for the page's colours and lanes.
     buckets: &'a [String],
-    errors: &'a [String],
+    errors: Vec<&'a String>,
     table: Summary,
 }
 
@@ -88,7 +89,7 @@ fn render(r: &Read, q: &TableQuery) -> String {
     let out = Shown {
         rows,
         buckets: &r.buckets,
-        errors: &r.errors,
+        errors: r.errors.iter().chain(&r.silent).collect(),
         table,
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
@@ -125,7 +126,7 @@ impl Cache {
                     rows,
                     state,
                     buckets: vocab.buckets().to_vec(),
-                    errors: feed.errors.into_iter().chain(silent.clone()).collect(),
+                    errors: feed.errors,
                     silent,
                 }
             })
