@@ -13,6 +13,7 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 - [kblab-panel.md](kblab-panel.md): `kblab-app`, the home-lab sites in their own windows in a drop-down panel.
 - [laptop-keyboard.md](laptop-keyboard.md): `laptop-kbd`, which turns the laptop keyboard off and on.
 - [controllers.md](controllers.md): the slot map and per-OS steps for moving the pocket Bluetooth controllers between devices.
+- [phone.md](phone.md): the Android phone in Termux: set up, update, the extra-keys row, ssh in, troubleshooting.
 
 ## Operations
 
