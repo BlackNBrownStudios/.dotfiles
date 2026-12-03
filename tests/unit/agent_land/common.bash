@@ -112,6 +112,8 @@ case "$1 $2" in
   esac ;;
 'pr checks')
   case "$*" in
+  # checks.superseded: head_run_replaces' failed or cancelled checks as JSON before the gate ([] when absent)
+  *'!= "skipping")]'*) cat "$NOTES_FIXTURE/checks.superseded" 2>/dev/null || echo '[]' ;;
   # checks.live: head_checks_live's answer before the gate, live, stale or none (none when absent)
   *'"live"'*) cat "$NOTES_FIXTURE/checks.live" 2>/dev/null || echo none ;;
   # checks.red: head_checks_red's answer before the gate, true or false (false when absent)

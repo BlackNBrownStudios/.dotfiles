@@ -501,24 +501,56 @@ head_checks_red() {
 }
 
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
-# pending, passed or skipped (a gh read that a network error lost counts as pending); before_waits
-# is the catch_up after count its run starts at. A re-run after a
-# checks timeout merged a moved base before the gate every time, so a run slower than the wait never
-# finished (ar-5865: #3800 merged main up three times in three hours on a saturated runner pool).
+# pending, passed or skipped (a gh read that a network error lost counts as pending), or an open run
+# on the head that replaces every other one (head_run_replaces); before_waits is the catch_up after
+# count its run starts at. A re-run after a checks timeout merged a moved base before the gate every
+# time, so a run slower than the wait never finished (ar-5865: #3800 merged main up three times in
+# three hours on a saturated runner pool; dotfiles#3778 three times on 2026-11-27, ar-7348).
 head_checks_live() {
   [ -z "$fj" ] || return 1
-  local live
+  local live why=''
   git fetch -q "$remote" 2>/dev/null || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
   pr_checks_read live --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
-  [ "$live" = live ] || { [ -z "$live" ] && net_error "$gh_err"; } || return 1
+  if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
+    why=$(head_run_replaces "$live") || return 1
+  fi
   # A head that is itself a merge-up of <base> (an earlier run's catch_up) is waiting on the merged-up
   # head's re-check, so catch_up after counts it as one: else every re-run merged the base up once more.
   if git rev-parse -q --verify 'HEAD^2' >/dev/null 2>&1 && git merge-base --is-ancestor 'HEAD^2' "$remote/$base" 2>/dev/null; then
     before_waits=$CATCHUP_WAITS
   fi
-  echo "fetch: the head's own checks are pending or green; waiting on them before any merge of $remote/$base"
+  if [ -n "$why" ]; then
+    echo "fetch: the head's own run is still to come ($why); waiting on it before any merge of $remote/$base"
+  else
+    echo "fetch: the head's own checks are pending or green; waiting on them before any merge of $remote/$base"
+  fi
+}
+
+# head_run_replaces <none|stale>: prints why a head whose checks read none, or failed or cancelled,
+# still has its run coming: an open run on the head when none is listed, or for each failed or
+# cancelled check a newer run of its workflow open on the head (newer_runs, as wait_checks waits on
+# it). Under a full runner pool that state lasts as long as the queue: a ci-front label cancels the
+# pool run for a hosted one, a re-run drops a failed job's check, and a merge-up here would cancel the
+# queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
+# replaces them or a read fails.
+head_run_replaces() {
+  local n bad c
+  case $1 in
+  none)
+    pr_runs_read n --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length' || return 1
+    [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
+    echo "no check listed yet, but a run is open on the head" ;;
+  stale)
+    pr_checks_read bad --json name,bucket,workflow,event,completedAt,link -q '[.[] | select(.bucket != "pass" and .bucket != "pending" and .bucket != "skipping")]' || true  # gh exits 1 while a check fails
+    jq -e 'type == "array" and length > 0' <<<"$bad" >/dev/null 2>&1 || return 1
+    while IFS= read -r c; do
+      n=$(newer_runs "[$c]") && [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
+    done < <(jq -c '.[]' <<<"$bad")
+    echo "$(jq -r 'map(.name) | join(", ")' <<<"$bad") failed or cancelled, and a newer run of its workflow is open on the head" ;;
+  *) return 1 ;;
+  esac
 }
 
 catch_up() {
