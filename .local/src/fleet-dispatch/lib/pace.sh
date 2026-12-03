@@ -181,7 +181,7 @@ share_door_of() {
 }
 
 # held_return -- a canary queue item its pinned source holds goes back to its lane (canary_return) once it has
-# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: a finding or the project share cap
+# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: the project share cap
 # holds starts, never the queue (the human, 2026-12-01: nothing stops board -> queue but the cap). Run after the pass.
 held_return() {
   canary_return "$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)"
@@ -189,16 +189,15 @@ held_return() {
 }
 
 # outside_mark -- records on each queued item the other open red that holds it, as agent-queue's
-# `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work, "finding <held_by>" for a firing finding), and clears
+# `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work), and clears
 # it with an `outside_cleared` stamp once that red no longer holds it, so `ready` and the queued age
 # count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass
-# weighs it as before. Unread findings change no mark.
+# weighs it as before.
 # Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
 # a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
 # made the p90 436m against its 420m bound, while each outage had its own watch.
 outside_mark() {
   local it slug why was now cwords='' cread=0
-  load_findings || return 0
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -207,7 +206,6 @@ outside_mark() {
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
     fi
-    [ -n "$why" ] || { why=$(finding_hold "$it"); why=${why:+finding $why}; }
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
     slug=$(jq -r .slug <<<"$it")
@@ -682,47 +680,6 @@ short_floor_start() {
   SHORT_PASS=1 FLOOR_GATE=$3; start_items "$short" "$2"; rc=$?
   SHORT_PASS=0 FLOOR_GATE=''
   return "$rc"
-}
-
-# load_findings -- FIRING is the findings firing now, read once a pass; rc 1 when they cannot be
-# read, which holds every item.
-load_findings() {
-  [ "${FIRING+set}" = set ] && return 0
-  local f
-  f=$(fleet-bench findings --json 2>/dev/null) && f=$(firing_findings <<<"$f") || return 1
-  FIRING=$f
-}
-
-# finding_hold <item json> -> the findings in FIRING that hold the item (held_by): the test the reserve,
-# preempt and starved share with the pick.
-finding_hold() { held_by "$1" "$FIRING"; }
-
-# held_by <item json> <findings> -> "<rule> <scope>" of each firing finding that holds this item,
-# comma-joined, else nothing. Every firing finding holds every item (firing_findings leaves out the
-# ones that hold nothing).
-held_by() {
-  local f out=()
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    out+=("$(jq -r '"\(.rule) \(.scope)"' <<<"$f")")
-  done <<<"$2"
-  [ ${#out[@]} -eq 0 ] || (IFS=,; echo "${out[*]}")
-}
-
-# firing_findings -> the shared faults firing now, one per line. Open is not firing: a finding stays
-# open for an hour after its last sample, which would hold starts long after the fault cleared.
-# A blind finding is not one: it says a reader has a gap (a worktree name the merges source cannot
-# map, say), not that new work would make anything worse, so it holds nothing. Nor is a throughput
-# drop: it names no stage that binds, so holding starts on it lowers the merges and live sessions
-# it waits on, and it clears only once the fleet has starved to its demand floor (ar-3991). Nor is a
-# starved CI pool, on any bind: CI queues its own jobs and each PR waits at its gate, so a session held
-# back frees no slot, it only idles. On 2026-12-01 starved pool:unity held every game row on the board
-# from 20:41 while the fleet ran under its pace target (the human: block none).
-# Each line is {rule, scope}.
-firing_findings() {
-  jq -c --argjson now "$(date +%s)" --argjson fresh "$DISPATCH_FINDING_FRESH_MIN" '
-    select(.rule == "starved" and ((.scope // "") | startswith("pool:") | not))
-    | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope}'
 }
 
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
