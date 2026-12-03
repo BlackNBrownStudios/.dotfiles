@@ -532,7 +532,7 @@ refused_wait() {
 # (pr, open_pr) list the PR, else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
 open_pr_owner() {
   jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" 'first(inputs
-    | select((.state // "") | test($keep))
+    | select(.state // "" | tostring | test($keep))
     | select(.slug as $s | $own | contains("," + $s + ",") | not)
     | select((.state == "queued") or ((((.session // "") == $me and $me != "")
         or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
