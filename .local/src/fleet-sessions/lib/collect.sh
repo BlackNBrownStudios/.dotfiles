@@ -101,20 +101,21 @@ collect_fields() {
   # The separator is a unit separator, not a tab: read collapses an empty tab-separated field and
   # shifts every later one left, so a park ledger with no cwd put plan_file's "-" in ctx and
   # json_rows died on it (ar-1500). A number a source left empty or null is 0.
-  IFS=$'\x1f' read -r target pane status plan sid cwd since ctx planf started cpid host cwin shown mman < <(jq -r '
+  IFS=$'\x1f' read -r target pane status plan sid cwd since ctx planf started cpid host cwin shown mman wwait < <(jq -r '
     def s: (. // "") | tostring | gsub("[\n\u001f]"; " ");
     def n: tonumber? // 0;
     [(.target | s), ((.pane // "") | sub(".*/"; "") | s), (.status | s),
     (if .plan_mode then 1 else 0 end), (.session_id | s), (.cwd | s), (.idle_since | n), (.context_tokens | n),
     (.plan_file | s | if . == "" then "-" else . end), (.started_at | s | if . == "" then "-" else . end), (.pid | n),
     (.host | s | if . == "" then "-" else . end),
-    (.context_window | n), (if .attached then 1 else 0 end), (if .manual_mode then 1 else 0 end)] | join("\u001f")' <<<"$line")
+    (.context_window | n), (if .attached then 1 else 0 end), (if .manual_mode then 1 else 0 end),
+    (if (.host | s) != "" and (.wait | type) == "object" then .wait | tojson else "" end)] | join("\u001f")' <<<"$line")
   # A worker's session: its cwd, pid, plan file and panes are paths and ids on that machine, so
   # nothing here reads them (a worktree of the same name here is another session's). Its row says
   # what its agent-panel says; its PR is its queue item's.
   [ "$host" = - ] || planf=-
-  # wwait: a worker row's live processes, read on the worker (wp_wait); empty for a local row, which reads /proc here.
-  wwait=""; [ "$host" = - ] || wwait="$(jq -c '.wait // empty | select(type == "object")' <<<"$line" 2>/dev/null)"
+  # wwait, the last field: a worker row's live processes, read on the worker (wp_wait); empty for a local row, which
+  # reads /proc here.
   edited="$(jq -r '.edited_files // [] | .[]' <<<"$line")"
   # read splits on tabs and collapses an empty field, so every text field here is - when empty.
   IFS=$'\t' read -r transcript work jobs human parked compactions topic doing said gate test ojob acct mdl harn < <(jq -r '

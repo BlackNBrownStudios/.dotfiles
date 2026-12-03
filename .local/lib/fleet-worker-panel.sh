@@ -342,11 +342,12 @@ gate_log_min() {
 # null)}. A worker row's gate was never seen without them: 2026-11-29 razer unity-core-playground-agent-10 read STALLED
 # 1.7h while its gate-and-land.sh ran (ar-7461).
 wp_wait() {
-  local cwd="$1" root alone=false lines="" pids
-  [ -n "$cwd" ] && [ -d "$cwd" ] || cwd=""
-  [ -z "$cwd" ] || ! checkout_alone "$cwd" "$3" "$4" || alone=true
-  root="$(git -C "${cwd:-/nonexistent}" rev-parse --show-toplevel 2>/dev/null)" || root="$cwd"
-  [ -z "$cwd" ] || lines="$(wp_procs "$5" "$cwd" "$2")"
+  local cwd="$1" root="" alone=false lines="" pids
+  if [ -n "$cwd" ] && [ -d "$cwd" ]; then
+    if checkout_alone "$cwd" "$3" "$4"; then alone=true; fi
+    root="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || root="$cwd"
+    lines="$(wp_procs "$5" "$cwd" "$2")"
+  fi
   pids="$(cut -f1 <<<"$lines" | paste -sd, -)"
   # "pid<TAB>age<TAB>cmd": one ps for the ages; a process gone since the snapshot drops out.
   [ -z "$pids" ] || lines="$(awk -F'\t' 'FILENAME == ARGV[1] { split($0, a, " "); age[a[1]] = a[2]; next }
