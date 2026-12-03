@@ -709,8 +709,11 @@ def prom_series_errors(doc):
     ]
 
 
-KUBE_CONTEXT = re.compile(r"--context[\s=]+['\"]?([A-Za-z0-9._-]+)")
-# The context the fleet lanes' scoped kubeconfig carries on every peer (lib/fleet-kubeconfig.sh).
+# A literal context: kubectl/k9s --context, helm --kube-context, kubectl config use-context. A name read
+# from a variable or inside a helper is not seen; such a watch writes `lease: tools` by hand.
+KUBE_CONTEXT = re.compile(r"(?:--(?:kube-)?context[\s=]+|\buse-context\s+)['\"]?([A-Za-z0-9._-]+)")
+# The context the fleet lanes' scoped kubeconfig carries on every peer (lib/fleet-kubeconfig.sh). Its
+# read-only grants still cannot exec or read secrets, which this lint does not judge.
 FLEET_CONTEXTS = tuple(os.environ.get("SENTINEL_FLEET_CONTEXTS", "home-k3s").split())
 
 
@@ -734,7 +737,7 @@ def lease_errors(doc):
         ctx = scalar(doc.get("target")).split("/", 1)[0]
         if ctx in admin:
             return [f"a kubectl probe of the context {ctx!r} runs where the fleet lease sits, which lacks it; "
-                    "write it as a command probe with `lease: tools`"]
+                    "write it as a command probe with `lease: tools` (rollout: `kubectl --context <ctx> -n <ns> rollout status <deploy> --timeout=60s`)"]
         return []
     if probe != "command" or scalar(doc.get("lease")) == "tools":
         return []

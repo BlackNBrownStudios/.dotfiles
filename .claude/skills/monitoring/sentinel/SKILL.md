@@ -77,7 +77,7 @@ Picking the probe (deterministic-first):
 | "is <url> up / returning 200" | `http` | `target`, `expect_status`, optional `expect_body_contains` |
 | "alert if <metric> goes above/below N" | `metric` | `target` (a /metrics URL), `expect_metric`, `expect_op`, `expect_threshold` |
 | "watch pod restarts / is the rollout healthy" | `kubectl` | `target: ctx/ns/selector`, `expect_restarts_max` or `expect_rollout: ready` |
-| "run this check / exit code" | `command` | `expect_cmd`, `expect_exit` |
+| "run this check / exit code" | `command` | `expect_cmd`, `expect_exit`; `lease: tools` when it reads rbw, a codex login, the age key or an admin kube context other than home-k3s (it then runs on the tools lease holder; `--strict` refuses a literal admin `--context` without it) |
 | "does X *look* healthy / are payments flowing / something off" | `agent` | `agent_question`, a `signal:` list, slow `interval`, `expiry` if temporary |
 
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and

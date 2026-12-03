@@ -675,6 +675,20 @@ kube_watch() {
   assert_success
 }
 
+@test "--strict reads the =, quoted, helm and use-context forms, and a lease other than tools does not count" {
+  local form
+  for form in "--context=prod-ctx" "--context 'prod-ctx'" "--kube-context prod-ctx" "config use-context prod-ctx"; do
+    kube_watch home-k3s
+    sed -i "s|--context home-k3s|$form|" "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "names the kubectl context 'prod-ctx'"
+  done
+  echo 'lease: fleet' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+}
+
 @test "--strict lets the fleet's own context run anywhere, and skips the check on a host with no tools-contexts" {
   kube_watch home-k3s
   run "$SM" validate --strict "$M"
