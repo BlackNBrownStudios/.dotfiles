@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# item-first-edit.sh - PreToolUse (Edit|Write|MultiEdit|NotebookEdit): a hand session is told once, at its
-# first edit, to record its work as a queue item before it starts.
+# item-first-edit.sh - PreToolUse on the edit tools (its settings.json matcher): a hand session is told once,
+# at its first edit, to record its work as a queue item before it starts.
 #
 # P3 of plan jaunty-dancing-goblet (ar-7423). On 2026-12-02 a hand session built the bar for half an hour
 # with no item, so dispatch started a second session on the same work: intake (`intake::file`) can match a
@@ -13,7 +13,7 @@
 # skipped. A write to a plan file, an edit manual mode denies and a check that could not read the queue do
 # not use up the one telling, since none of them is the session starting its work.
 # Warns, never denies: the message is PreToolUse's hookSpecificOutput.additionalContext on stdout, and
-# every error exits 0 with nothing printed.
+# every error exits 0 with nothing printed. `settings set hook.item-first-edit.MODE off` turns it off.
 
 set -uo pipefail
 
@@ -35,6 +35,9 @@ mark="$state/$sid"
 [ "$(jq -r '.permission_mode // empty' <<<"$payload" 2>/dev/null)" != default ] || exit 0
 
 here="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../.."
+# shellcheck source=/dev/null
+. "$here/.local/lib/settings.sh" 2>/dev/null || exit 0
+[ "$(hook_mode item-first-edit)" != off ] || exit 0
 # shellcheck source=/dev/null
 . "$here/.local/lib/caller.sh" 2>/dev/null || exit 0
 command -v agent-queue >/dev/null 2>&1 || exit 0

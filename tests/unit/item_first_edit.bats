@@ -9,6 +9,7 @@ setup() {
   D="$BATS_TEST_TMPDIR"
   mkdir -p "$D/bin" "$D/home"
   export HOME="$D/home" ITEM_FIRST_EDIT_STATE="$D/state" PATH="$D/bin:$PATH"
+  export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$D/overrides"
   unset AGENT_QUEUE_ITEM
   export AGENT_CALLER_FAKE='{"kind":"human","claude":true,"headless":false}'
   cat >"$D/bin/agent-panel" <<'EOF'
@@ -93,6 +94,17 @@ edit() {
   assert_output ''
   run edit s1 "$HOME/.agent/plans/_live/p.md"
   assert_output ''
+  run edit s1
+  assert_output --partial 'item-first-edit: '
+}
+
+@test "hook.item-first-edit.MODE off tells nothing and spends no telling; back on, the first edit is told" {
+  printf 'hook.item-first-edit.MODE|off|0||t\n' >"$SETTINGS_OVERRIDES"
+  run edit s1
+  assert_success
+  assert_output ''
+  [ ! -e "$D/aq.calls" ]
+  : >"$SETTINGS_OVERRIDES"
   run edit s1
   assert_output --partial 'item-first-edit: '
 }
