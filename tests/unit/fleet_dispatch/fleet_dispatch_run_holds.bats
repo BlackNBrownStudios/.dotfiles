@@ -708,9 +708,11 @@ chain_phase() {
   assert_called 'ssh -n -T -o BatchMode=yes -o ConnectTimeout=5 -o ServerAliveInterval=5 -o ServerAliveCountMax=2 -p 22 kb@192.0.2.26 PATH="$HOME/.local/bin:$PATH" LANG="${LANG:-C.UTF-8}" exec env '\''tmux'\'' '\''-L'\'' '\''lab'\'' '\''set-option'\'''
   # The start reaches origin, then the worker's store pulls it and reads it running, so a close there
   # moves running to done instead of a stale queued copy (a rename/rename that stopped razer-laptop's
-  # sync, ar-3439).
+  # sync, ar-3439). The push is a full sync in the foreground: a --now one leaves its write to a sync
+  # already waiting and returns before origin has it (cachyos-x8664-main, 2026-12-02).
   local push pull check
-  push=$(grep -n '^store-sync --now$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
+  push=$(grep -nxE 'store-sync *' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||
