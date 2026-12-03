@@ -383,11 +383,9 @@ checks_spent() {
 # OUTAGE_WAIT s after the first read that named an outage, however many it waits out.
 outage_wait() {
   [ -z "$fj" ] && head_has_workflows .github/workflows || return 1
-  local js inc
-  js=$("${PROVIDER_STATUS_BIN:-provider-status}" --json GitHub 2>/dev/null) || true
-  # "?": no ok or incident row was read (provider-status unreachable, or no output)
-  inc=$(jq -er --argjson c "$OUTAGE_COMPONENTS" '.[0] | select(.state == "ok" or .state == "incident")
-    | [.incidents[]? | select(any(.components[]?; IN($c[]))) | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null) || inc='?'
+  local inc
+  # "?": no ok or incident row was read (lib/outage.sh)
+  inc=$(outage_incident) || inc='?'
   if [ "$inc" = '?' ]; then
     [ -n "$outage_open" ] || return 1
     inc=$outage_open
@@ -400,7 +398,7 @@ outage_wait() {
   fi
   [ -n "$outage_t0" ] || outage_t0=$SECONDS
   if [ $((SECONDS - outage_t0)) -ge "$OUTAGE_WAIT" ]; then
-    fail checks "outage: GitHub: $inc, still open after ${OUTAGE_WAIT}s with no checks on the head $(git rev-parse --short HEAD): re-run once githubstatus.com reads it resolved"
+    fail checks "outage: GitHub: $inc, still open after ${OUTAGE_WAIT}s with no checks on the head $(git rev-parse --short HEAD): re-run once githubstatus.com reads it resolved; or the human, from their own session, runs agent-land $pr --outage, which tests the pick on a fleet worker and merges past the gate"
   fi
   [ "$inc" = "$outage_open" ] || echo "outage: GitHub: $inc; no checks on the head, so the land waits for GitHub to recover (up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s)"
   outage_open=$inc
