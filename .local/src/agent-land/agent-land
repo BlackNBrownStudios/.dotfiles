@@ -653,11 +653,11 @@ elif [ "${#b[@]}" -gt 0 ]; then
         fi
       fi
     elif [[ "$out" == *"no open task matches "* ]]; then
-      # A row neither open nor closed (never on this board, or dropped) is a line too (ar-6683 / #3983).
+      # A row neither open nor closed (never on this board, or dropped) has nothing to close: a line, as close_rows prints (ar-7460).
       if row_closed "$row_board" "${b[-3]}"; then
         echo "board: \"${b[-3]}\" was already closed, left as is"
       else
-        echo "board: \"${b[-3]}\" is neither open nor closed ($(lastline "$out")); close by hand: notes ${b[*]}"
+        echo "board: \"${b[-3]}\" is neither open nor done on $row_board ($(lastline "$out")), left as is"
       fi
     else
       fail board "$(lastline "$out")"

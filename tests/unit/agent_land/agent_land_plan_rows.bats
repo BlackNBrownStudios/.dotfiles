@@ -656,7 +656,7 @@ EOF2
   run "$LAND" 42 --item fix --plan "$PLAN" --phase "6. agent-land"
   mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
   assert_success
-  assert_line 'board: "gm-1" is neither open nor closed (no open task matches '\''gm-1'\'' in game); close by hand: notes ptask game done gm-1 --proof pr:o/r#42 commit:fedcba987654'
+  assert_line 'board: "gm-1" is neither open nor done on game (no open task matches '\''gm-1'\'' in game), left as is'
   refute_output --partial 'was already closed'
   assert_line 'plan: ticked "6. agent-land"'
   assert_line --index -1 'landed #42'
