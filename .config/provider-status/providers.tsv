@@ -1,0 +1,38 @@
+# provider-status roster: one upstream the fleet depends on a row; .local/bin/provider-status is
+# its one reader (the sentinel watch and the hub read through it).
+#
+# Columns, tab-separated: name, kind, feed URL, and a jq test on one incident: does it touch a
+# component we use? Lines starting with # and blank lines are skipped.
+# Kinds:
+#   statuspage  an Atlassian Statuspage api/v2/incidents/unresolved.json feed, tested as is
+#   aws-health  health.aws.amazon.com/public/currentevents (UTF-16 JSON). Each open event becomes
+#               an incident whose components are the service keys it names (ec2-us-east-2,
+#               multipleservices-us-east-2, iam), and status 1/2/3 the impact minor/major/critical.
+# A feed that cannot be read, or a kind the script does not know, reads unreachable, never ok.
+#
+# GitHub: the components CI, pushes and landing go through; its feed is mostly Copilot.
+# Claude: Claude Code connector incidents are not ours; the API is.
+# Cloudflare products the fleet uses, from its "Sites and Services" group (components.json group
+# id 1km35smx8p41): calls by API token, Tunnel and Access in front of home services, proxied
+# sites, cert-manager DNS-01, and the Workers AI LLM route. Any Tunnel or DNS component counts at
+# any impact. A major incident naming only other products (Magic Transit 2026-11-24, the Dashboard
+# 2026-11-28, R2 uploads 2026-12-01, ar-4698) is not ours. A component outside that group is a
+# regional data center, which counts, so a changed group id trips on every major incident and
+# never hides one.
+# Mistral, Cerebras, SambaNova: the free LLM hosts; their API components, not their consoles.
+# Groq, OpenRouter, Hugging Face and Together have no Statuspage JSON feed (read 2026-11-19): no row.
+# DigitalOcean: the app platform prod cluster (its infra/environments/prod, region nyc3). Its
+# components are regions ("Global", "NYC3") inside a product group, so the test reads the group
+# ids (components.json, read 2026-12-03) of Kubernetes, Managed Databases, Container Registry,
+# Spaces, Spaces CDN, Load Balancers, Droplets, Volumes, VPC and Networking, plus the top-level API.
+# AWS: the aws-burst CI runners (the app platform infra/aws-ci-burst, region us-east-2): EC2, Systems
+# Manager (the SSM tunnel), S3 (the libraries bucket), STS, VPC, internet connectivity, a
+# region-wide event, and IAM, which is global.
+GitHub	statuspage	https://www.githubstatus.com/api/v2/incidents/unresolved.json	any(.components[]?.name; IN("Git Operations","API Requests","Pull Requests","Actions","Webhooks"))
+Claude	statuspage	https://status.claude.com/api/v2/incidents/unresolved.json	any(.components[]?.name; startswith("Claude API"))
+Cloudflare	statuspage	https://www.cloudflarestatus.com/api/v2/incidents/unresolved.json	any(.components[]?.name; (. // "") | test("Tunnel|DNS")) or ((.impact | IN("major","critical")) and ((.components // []) == [] or any(.components[]; .group_id != "1km35smx8p41" or IN(.name; "API","Tunnel","Access","Zero Trust","CDN/Cache","Network","Infrastructure","WebSockets","SSL Certificate Provisioning","Workers AI"))))
+Mistral	statuspage	https://status.mistral.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; IN("Completion API","Embedding API"))
+Cerebras	statuspage	https://status.cerebras.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; . != "Developer Console")
+SambaNova	statuspage	https://status.sambanova.ai/api/v2/incidents/unresolved.json	any(.components[]?.name; . == "SambaCloud API Gateway")
+DigitalOcean	statuspage	https://status.digitalocean.com/api/v2/incidents/unresolved.json	any(.components[]?; (IN(.name; "Global","NYC3") and IN(.group_id; "gb3gs5vj7js2","kl8qv98c9brp","nmb3bbtqfgsj","fdg768pfw7v3","0fycrqvyvqf3","jg6pzd84p7bn","4rgs7bbljl8d","hjz5ry9b7nl6","0m9zj5r96xhd","sjlhrm4vf4pr")) or (.group_id == null and .name == "API"))
+AWS	aws-health	https://health.aws.amazon.com/public/currentevents	any(.components[]?.name; IN("ec2-us-east-2","ec2systemsmanager-us-east-2","s3-us-east-2","sts-us-east-2","vpc-us-east-2","internetconnectivity-us-east-2","multipleservices-us-east-2","iam"))
