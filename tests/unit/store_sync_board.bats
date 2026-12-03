@@ -149,15 +149,15 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   assert_line "- [ ] from b"
 }
 
-@test "two hosts appending to a project's improvements.md keep both bullets, in the personal and a profile tree" {
+@test "two hosts appending to a project's improvements.md keep both bullets, in the personal, an org and a job tree" {
   local f t
-  for t in "$P" lab/bnb/projects/current/unity-core-playground; do
+  for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
     f=$t/improvements.md
     mkdir -p "$SANDBOX/a/$t"
     printf '# Improvements\n\n- first\n- promoted\n' > "$SANDBOX/a/$f"
   done
   sync_on a; sync_on b
-  for t in "$P" lab/bnb/projects/current/unity-core-playground; do
+  for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
     f=$t/improvements.md
     printf '# Improvements\n\n- first\n- from a\n' > "$SANDBOX/a/$f"
     printf '%s\n' '- from b' >> "$SANDBOX/b/$f"
@@ -165,7 +165,7 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   sync_on a
   run sync_on b
   assert_success
-  for t in "$P" lab/bnb/projects/current/unity-core-playground; do
+  for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
     run cat "$SANDBOX/b/$t/improvements.md"
     assert_output "$(printf '# Improvements\n\n- first\n- from b\n- from a')"
   done
