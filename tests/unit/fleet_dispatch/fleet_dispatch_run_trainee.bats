@@ -271,7 +271,18 @@ load 'fleet_dispatch_run_trainee'
   row game agent tr-ok "- [ ] fix(menu): fix scripts/setup #pts/1 #low $T <!-- id:tr-ok -->"
   # A watch red on the board triage files on is triage_promote's alone (ar-6096).
   row game agent tr-red "- [ ] check(watch): game-budget tripped since 2026-11-16, expected: x #pts/1 #low $T <!-- id:tr-red -->"
-  export KPI_BOARD=game
+  # So is a keyed red its route queues: the trainee floor promoted the release-window unit row while the
+  # nightly red held its cause (2026-12-03, ar-7445).
+  row game agent tr-unit "- [ ] fix(unit): agentctl@release-window.service failed: exit-code #pts/1 #low $T <!-- id:tr-unit -->"
+  export KPI_BOARD=game TRIAGE_ROUTES="$SANDBOX/triage-routes"
+  printf '%s\tagent\tfleet-runners\tfix it\t-\n' '^fix\(unit\): ([^ ]+) failed' > "$TRIAGE_ROUTES"
+  run trainee_rows
+  assert_success
+  assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
+  # Negative control: with no route that queues it, the unit row is the trainee floor's to take.
+  TRIAGE_ROUTES="$SANDBOX/no-such-routes" run trainee_rows
+  assert_success
+  assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output" | sort | paste -sd,)" tr-ok,tr-unit
   run trainee_rows
   assert_success
   assert_equal "$(jq -r 'select(.key | startswith("tr-")) | .key' <<<"$output")" tr-ok
