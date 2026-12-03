@@ -149,6 +149,28 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   assert_line "- [ ] from b"
 }
 
+@test "two hosts appending to a project's improvements.md keep both bullets, in the personal, an org and a job tree" {
+  local f t
+  for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
+    f=$t/improvements.md
+    mkdir -p "$SANDBOX/a/$t"
+    printf '# Improvements\n\n- first\n- promoted\n' > "$SANDBOX/a/$f"
+  done
+  sync_on a; sync_on b
+  for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
+    f=$t/improvements.md
+    printf '# Improvements\n\n- first\n- from a\n' > "$SANDBOX/a/$f"
+    printf '%s\n' '- from b' >> "$SANDBOX/b/$f"
+  done
+  sync_on a
+  run sync_on b
+  assert_success
+  for t in "$P" lab/bnb/projects/current/unity-core-playground employment/jobs/acme/projects/current/site; do
+    run cat "$SANDBOX/b/$t/improvements.md"
+    assert_output "$(printf '# Improvements\n\n- first\n- from b\n- from a')"
+  done
+}
+
 @test "a conflict in another notes file still stops the sync: the drivers cover the board files only" {
   echo 'x from a' > "$SANDBOX/a/today.md"
   echo 'x from b' > "$SANDBOX/b/today.md"
@@ -171,6 +193,47 @@ origin_file() { git -C "$ORIGIN" show "master:$1"; }
   assert_success
   local ids; ids=$({ origin_file "$BOARD"; origin_file "$P/README.md"; } | grep -o 'id:ar-68[0-9]*' | sort)
   assert_equal "$ids" "$(printf 'id:ar-6800\nid:ar-6818\nid:ar-6819\nid:ar-6820\nid:ar-6821\nid:ar-6822')"
+}
+
+# ar-6521: one host gave hc-1536 to a human-sheet row and the other to an agent-sheet row; the per-file check
+# kept both, and the chain KPI read the open human row as the done item's. A row moved across sheets keeps its id.
+@test "an id both hosts took in different sheets of one project is a collision; a row moved across sheets is not" {
+  seed "$P/README.md" '# agent-runtime\n\n## Inbox\n- [ ] h base <!-- id:ar-6800 -->\n'
+  sync_on b >/dev/null
+  mkdir -p "$SANDBOX/bin"
+  cat > "$SANDBOX/bin/agent-queue" <<'STUB'
+#!/usr/bin/env bash
+case "$1" in
+  list) printf '%s\n' '{"slug":"b-item","row":"agent-runtime:ar-6819","task":"human sheet crowdsec helm"}' ;;
+  rehome) echo "$*" >> "$AQ_LOG"; echo "${10}: row $4:$8" ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/agent-queue"
+  export AQ_LOG="$SANDBOX/aq.log"
+  add_rows a $BOARD '- [ ] a agent sheet row <!-- id:ar-6819 -->'
+  printf -- '- [ ] b human sheet crowdsec helm <!-- id:ar-6819 -->\n' >> "$SANDBOX/b/$P/README.md"
+  # b moves the base agent row ar-6700 to the human sheet: one row, its id kept. b's agent-sheet child of its
+  # human row follows the renumber; nothing of a's does.
+  sed -i '/id:ar-6700/d' "$SANDBOX/b/$BOARD"
+  add_rows b $BOARD '- [ ] b child #of/ar-6819 <!-- id:ar-6799 -->'
+  printf -- '- [ ] tail row <!-- id:ar-6700 -->\n' >> "$SANDBOX/b/$P/README.md"
+  sync_on a >/dev/null
+  run sync_on b
+  assert_success
+  run origin_file "$BOARD"
+  assert_line --partial "- [ ] a agent sheet row <!-- id:ar-6819 -->"
+  assert_line --partial "- [ ] b child #of/ar-6820 <!-- id:ar-6799 -->"
+  refute_output --partial "id:ar-6700"
+  run origin_file "$P/README.md"
+  assert_line --partial "- [ ] b human sheet crowdsec helm <!-- id:ar-6820 -->"
+  assert_line --partial "- [ ] tail row <!-- id:ar-6700 -->"
+  refute_output --partial "id:ar-6819"
+  grep -q "ar-6819 was taken on both hosts, the other's in another file of the project; this side's row is now ar-6820" "$SANDBOX/home-b/.local/state/notes-sync/sync.log"
+  # The merge was amended before its push, so origin holds one merge and b's item followed its row.
+  run git -C "$SANDBOX/b" status --porcelain -- lab
+  assert_output ""
+  run cat "$AQ_LOG"
+  assert_output "rehome ar-6819 --from agent-runtime --board agent-runtime --to ar-6820 --slug b-item"
 }
 
 # ar-6517: b's renumbered row left its running item on the old id, a started row no item named

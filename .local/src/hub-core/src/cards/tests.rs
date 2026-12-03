@@ -168,14 +168,14 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[0].tab, g[0].big.as_str()), ("done", "0"));
-    assert_eq!(g[0].level, Level::Warn);
+    assert_eq!((g[5].tab, g[5].big.as_str()), ("done", "0"));
+    assert_eq!(g[5].level, Level::Warn);
     assert_eq!(
-        g[0].parts.last().map(|p| p.value.as_str()),
+        g[5].parts.last().map(|p| p.value.as_str()),
         Some(crate::reading::NOT_READ)
     );
-    assert_eq!((g[1].big.as_str(), g[1].unit.as_str()), ("-", "reading"));
-    assert_eq!(g[1].level, Level::Nodata);
+    assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
+    assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
         (g[7].tab, g[7].big.as_str(), g[7].error.as_deref()),
         ("costs", "NO DATA", Some("prometheus: timeout"))
@@ -185,7 +185,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[0].link.href(), g[1].link.href()),
+        (g[5].link.href(), g[0].link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
 }
@@ -380,17 +380,10 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         .parts
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
-        .take(4)
+        .take(2)
         .collect();
-    assert_eq!(
-        parts,
-        [
-            ("Running", "1"),
-            ("On a PR", "1"),
-            ("On deck", "1"),
-            ("Held", "1")
-        ]
-    );
+    // Running and On a PR are the Home head's counts, so the card does not say them twice.
+    assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
     // A waiting item is Needs you's fact (Blocked), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
@@ -1290,4 +1283,166 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .parts
         .iter()
         .all(|p| p.label != "Deploys"));
+}
+
+#[test]
+fn every_card_sits_in_exactly_one_overview_section() {
+    // One row per ORDER card, in ORDER, so a section filters the one order.
+    let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
+    assert_eq!(ids, ORDER);
+    for (card, site) in SECTION {
+        let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
+        assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
+        // A card named for a tab sits in the tab's site.
+        if let Some(t) = crate::layout::resolve(card) {
+            assert_eq!(t.site, *site, "{card} follows its tab");
+        }
+    }
+    assert_eq!(section("infra"), Some("ops"), "an old id finds its card");
+    assert_eq!(section("nope"), None);
+    let all: usize = ["work", "agents", "ops"]
+        .iter()
+        .map(|s| in_section(s).count())
+        .sum();
+    assert_eq!(all, ORDER.len());
+    assert_eq!(in_section("ops").next(), Some("red"));
+}
+
+fn made(name: &str, basis: &str, usd: f64) -> crate::money::Source {
+    use crate::money::{Amount, Source};
+    Source {
+        name: name.into(),
+        basis: basis.into(),
+        made: Some(vec![Amount {
+            currency: "USD".into(),
+            amount: usd,
+        }]),
+        ..Default::default()
+    }
+}
+
+fn unread(name: &str, basis: &str) -> crate::money::Source {
+    crate::money::Source {
+        name: name.into(),
+        basis: basis.into(),
+        error: Some("no data at 00:00".into()),
+        ..Default::default()
+    }
+}
+
+fn day(
+    sales: Result<Vec<crate::money::Source>, String>,
+    trader: Vec<crate::money::Source>,
+) -> crate::money::Read {
+    crate::money::Read {
+        day: "2026-12-01".into(),
+        sales,
+        trader,
+    }
+}
+
+fn part<'a>(c: &'a Card, label: &str) -> &'a Part {
+    c.parts
+        .iter()
+        .find(|p| p.label == label)
+        .unwrap_or_else(|| panic!("no {label} part"))
+}
+
+#[test]
+fn money_sums_the_usd_read_with_a_sign_and_one_line_per_source() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Ok(vec![made("App Store", "proceeds", 12.5)]),
+        vec![made("Alpaca (paper)", PNL, -3.0)],
+    ));
+    assert_eq!(
+        (c.big.as_str(), c.unit.as_str()),
+        ("+$9.50", "made yesterday")
+    );
+    assert_eq!(c.level, Level::Ok);
+    assert_eq!(part(&c, "Stores").value, "+$12.50");
+    assert_eq!(part(&c, "Trader").value, "-$3.00");
+    let rows = &c.lists[0].rows;
+    assert_eq!(c.lists[0].head, "Yesterday");
+    assert_eq!(rows.len(), 2, "no source is cut off the card");
+    assert_eq!(rows[1].text, "Alpaca (paper): lost $3.00 yesterday.");
+    assert_eq!(
+        c.link.href(),
+        "#daily",
+        "the briefing's Money section is the one place"
+    );
+    assert!(
+        !ORDER.contains(&"money"),
+        "Home asks what needs me: Money is the Overview's"
+    );
+}
+
+#[test]
+fn a_money_source_not_read_is_amber_and_never_a_zero() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Ok(vec![made("App Store", "proceeds", 2.0)]),
+        vec![
+            unread("Alpaca (paper)", PNL),
+            made("Kalshi paper league", PNL, 1.0),
+        ],
+    ));
+    assert_eq!(c.big, "+$3.00");
+    assert_eq!(c.level, Level::Warn);
+    assert_eq!(part(&c, "Trader").level, Level::Warn, "one of two read");
+    assert!(c
+        .error
+        .as_deref()
+        .unwrap()
+        .contains("Alpaca (paper): no data"));
+    let down = &c.lists[0].rows[1];
+    assert_eq!(down.level, Level::Warn);
+    assert!(
+        down.text.starts_with("Alpaca (paper): not read"),
+        "{}",
+        down.text
+    );
+}
+
+#[test]
+fn money_with_no_source_read_is_no_data_with_every_reason() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Err("store-sales: not found".into()),
+        vec![unread("Alpaca (paper)", PNL)],
+    ));
+    assert_eq!(c.big, NO_DATA.to_uppercase());
+    assert_eq!(c.level, Level::Nodata);
+    let why = c.error.unwrap();
+    assert!(why.contains("store-sales: not found"), "{why}");
+    assert!(why.contains("Alpaca (paper): no data"), "{why}");
+}
+
+#[test]
+fn a_down_store_reader_leaves_stores_no_data_beside_a_read_trader() {
+    use crate::money::PNL;
+    let c = money_card(&day(
+        Err("store-sales: not found".into()),
+        vec![made("Alpaca (paper)", PNL, 0.0)],
+    ));
+    assert_eq!(c.big, "$0.00", "a read flat day is a zero");
+    assert_eq!(c.level, Level::Warn);
+    let stores = part(&c, "Stores");
+    assert_eq!(
+        (stores.value.as_str(), stores.level),
+        (NO_DATA, Level::Nodata)
+    );
+    assert_eq!(part(&c, "Trader").value, "$0.00");
+}
+
+#[test]
+fn a_store_paid_in_euros_is_amber_and_says_the_sum_leaves_it_out() {
+    let mut s = made("App Store", "proceeds", 0.0);
+    s.made = Some(vec![crate::money::Amount {
+        currency: "EUR".into(),
+        amount: 120.0,
+    }]);
+    let c = money_card(&day(Ok(vec![s]), vec![]));
+    assert_eq!(c.level, Level::Warn, "a green zero would hide the euros");
+    assert_eq!(c.error.as_deref(), Some("EUR is not in the USD sum"));
 }

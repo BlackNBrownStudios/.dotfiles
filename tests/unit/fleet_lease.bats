@@ -423,6 +423,20 @@ EOS
   assert_output "origin lease expires in 50s, so the renewer on b has stopped (fleet-lease.timer)"
   run -2 on a held --lease nonsense
   assert_output --partial "usage: --lease"
+  # --lane reads the lease the lane's conf names: a holds fleet but not tools, so comms is not its
+  run -1 on a held --lane comms
+  assert_output --partial "b holds the tools lease"
+  run on b held --lane comms
+  assert_success
+  run on a held --lane fleet-dispatch
+  assert_success
+  # a LEASE= that is no lease is fleet, as the gate reads it; an every-node lane is held everywhere
+  printf 'KIND=oneshot\nSCOPE=singleton\nLEASE=tool\n' > "$AGENTCTL_CONF_DIR/typo.conf"
+  run on a held --lane typo
+  assert_success
+  printf 'KIND=oneshot\nSCOPE=every-node\nLEASE=tools\n' > "$AGENTCTL_CONF_DIR/each.conf"
+  run on a held --lane each
+  assert_success
 }
 
 @test "renew takes the tools lease only where the tools are, keeps it when they lapse, and stops its lanes elsewhere" {

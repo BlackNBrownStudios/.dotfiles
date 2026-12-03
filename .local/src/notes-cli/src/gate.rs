@@ -6,13 +6,14 @@
 //! runtime fault that happens now or recurs) or is `sot`, or the row is health work as
 //! `notes improve --check` judges it (`improve::health_of`, which `notes improve` itself refuses).
 //! Anything else is an improvement, kept by `notes improve`, never a row dispatch can pick. A plan's
-//! phases come through `agent-queue add --plan`: from a hand session they file as its own tool and
-//! from a queue item they wait in the outbox, carrying `#origin/plan`.
+//! phases come through `agent-queue add --plan` and wait in the outbox carrying `#origin/plan`
+//! while inbox-triage reads it, or file at once while it is off; either way they pass by that origin.
 //!
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
-//! ([`verify_gap`]; ar-6520), a hand session's own tool and the person at a terminal each have one.
+//! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, a plan's phase or
+//! story row (by its carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
 //! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
@@ -116,10 +117,20 @@ fn refusal_in(
 /// or epic work, never a feature or polish the session thought of on the way (ar-5824 review).
 const SPLIT: [&str; 2] = ["fault", "epic-turn"];
 
-/// Whether `row`, filed for a session's follow-up `line`, is a pass of a plan phase the gate admits:
-/// its reason is one of [`SPLIT`] and `line` is part of a plan phase ([`plan_phase`]).
-pub(crate) fn split_admits(p: &Profile, line: &str, row: &str) -> bool {
-    admission::exempt(admission::GATE_SPLIT) && split_reason(row) && plan_phase(p, line)
+/// Whether the gate's refusal of `row` is lifted by the pass it comes from: a plan phase's split
+/// ([`split_admits`]) or a verify pass's gap under its epic ([`verify_gap`]). `from` is the queue
+/// item the row came from: an outbox line's `#from/` when triage files it, or the writer itself
+/// when it files its own row while inbox-triage is off (ar-7321), so both doors admit one set of
+/// rows (ar-6520: the self-filing door had neither, and refused every verify gap).
+pub(crate) fn pass_admits(p: &Profile, from: Option<&str>, row: &str) -> bool {
+    let from = from.map(str::to_lowercase);
+    from.is_some_and(|f| split_admits(p, &f, row) || verify_gap(p, &f, row))
+}
+
+/// Whether `row`, from item `from`, is a pass of a plan phase the gate admits: its reason is one
+/// of [`SPLIT`] and `from` is a plan phase ([`plan_phase`]).
+fn split_admits(p: &Profile, from: &str, row: &str) -> bool {
+    admission::exempt(admission::GATE_SPLIT) && split_reason(row) && plan_phase(p, from)
 }
 
 /// Whether `row`'s `#why/` is one of [`SPLIT`].
@@ -127,17 +138,13 @@ fn split_reason(row: &str) -> bool {
     reasons::slug_of(row).is_some_and(|s| SPLIT.contains(&s.as_str()))
 }
 
-/// Whether a session's follow-up `line` is part of a plan phase: its `#from/<id>` names a row a
-/// plan filed (`agent-queue add --plan`, recorded `added` with origin `plan`, or `filed` with it
-/// when its line waited in the outbox as `#origin/plan`). A follow-up from any
-/// other item, or with no `#from/`, is not. The tie is the record's, not the phase row's state: the
-/// phase's session often lands before the sweep files its split.
-fn plan_phase(p: &Profile, line: &str) -> bool {
-    let Some(from) = crate::project_tasks::origin_item(line) else {
-        return false;
-    };
+/// Whether item `from` is a plan phase: it names a row a plan filed (`agent-queue add --plan`,
+/// recorded `added` with origin `plan`, or `filed` with it when its line waited in the outbox as
+/// `#origin/plan`). A follow-up from any other item is not. The tie is the record's, not the phase
+/// row's state: the phase's session often lands before the sweep files its split.
+fn plan_phase(p: &Profile, from: &str) -> bool {
     let mark = format!("\"origin\":\"{}\"", crate::project_tasks::ORIGIN_PLAN);
-    phase_of(&ingest::matching(p, |l| l.contains(&mark)), &from)
+    phase_of(&ingest::matching(p, |l| l.contains(&mark)), from)
 }
 
 /// Whether `events` hold the `added` or `filed` event of row `id` with origin `plan`.
@@ -149,23 +156,27 @@ fn phase_of(events: &[Event], id: &str) -> bool {
     })
 }
 
-/// Whether `row`, filed for a session's follow-up `line`, is a gap a verify pass found in the epic
-/// it checks: `line`'s `#from/<item>` is a `check(epics): verify <epic>` item in the record
-/// ([`verified_epic`]; fleet-dispatch reconcile_epics) and `row` sits under that epic (`#of/<epic>`).
-/// The gate admits it as a plan phase's pass and `notes improve` refuses it: a gap kept as an
-/// improvement leaves its epic with every leaf landed and its verify slug spent, so nothing ever
-/// checks it again (ar-6520: 33 gaps of 13 passes went to improvements, 14 epics stuck).
-pub(crate) fn verify_gap(p: &Profile, line: &str, row: &str) -> bool {
+/// Whether `row`, from item `from`, is a gap a verify pass found in the epic it checks: `from` is a
+/// `check(epics): verify <epic>` item in the record ([`verified_epic`]; fleet-dispatch
+/// reconcile_epics) and `row` sits under that epic (`#of/<epic>`). The gate admits it as a plan
+/// phase's pass and `notes improve` refuses it: a gap kept as an improvement leaves its epic with
+/// every leaf landed and its verify slug spent, so nothing ever checks it again (ar-6520: 33 gaps
+/// of 13 passes went to improvements, 14 epics stuck).
+fn verify_gap(p: &Profile, from: &str, row: &str) -> bool {
     admission::exempt(admission::GATE_VERIFY_GAP)
-        && verify_epic_of(p, line).is_some_and(|epic| under_epic(row, &epic))
+        && verify_epic_from(p, from).is_some_and(|epic| under_epic(row, &epic))
 }
 
 /// The epic `line`'s `#from/<item>` verifies, when that item is a `check(epics): verify <epic>`
 /// item in the record ([`verified_epic`]), else None. `notes improve` refuses any follow-up of one.
 pub(crate) fn verify_epic_of(p: &Profile, line: &str) -> Option<String> {
-    let from = crate::project_tasks::origin_item(line)?;
+    verify_epic_from(p, &crate::project_tasks::origin_item(line)?)
+}
+
+/// The epic item `from` verifies ([`verified_epic`]), else None.
+fn verify_epic_from(p: &Profile, from: &str) -> Option<String> {
     let mark = format!("\"item\":\"{from}\"");
-    verified_epic(&ingest::matching(p, |l| l.contains(&mark)), &from)
+    verified_epic(&ingest::matching(p, |l| l.contains(&mark)), from)
 }
 
 /// The epic queue item `item` verifies, from its `check(epics): verify <epic> ...` text in the

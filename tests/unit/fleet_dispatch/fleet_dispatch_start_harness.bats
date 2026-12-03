@@ -14,7 +14,7 @@ agy_ready() {
   harness_set '.harnesses.agy = {source: "agy", end_classifier: "agy", headless: true, timeout_min: 180, projects: ["game"], sandbox: "pub", models: {flash: "gemini-3.8-flash-medium"}}'
   export SANDBOX_AGY_STATE="$HOME/.gemini/antigravity-cli"
   mkdir -p "$SANDBOX_AGY_STATE"
-  stub agy 'exit 0'   # the start runs only its /usage check; ~/.local/bin, on PATH here, may hold the real one
+  stub agy '[ "$*" != models ] || echo "Gemini 3.8 Flash (Medium)"'   # the start runs only its /usage and models checks; ~/.local/bin, on PATH here, may hold the real one
   cp "$REPO_ROOT/.local/bin/agent-agy" "$SANDBOX/bin/agent-agy"   # copied, never linked (helpers/sandbox.bash)
   mkdir -p "$HOME/.local/lib" && cp "$REPO_ROOT/.local/lib/agy-result.jq" "$HOME/.local/lib/agy-result.jq"   # item-end reads it at its default path
   canary_item fix-menu c-7

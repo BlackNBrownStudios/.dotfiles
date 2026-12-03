@@ -8,6 +8,7 @@
 #                                fleet holder hands `fleet` to a peer with more headroom (PREFER_* below)
 #   fleet-lease held [--lease L | --lane N]  what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
+#   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
 #   fleet-lease check [--lease L]  the watch probe, from any machine: exit 0 the remote that decides
 #                                names a holder with more than MARGIN_S left, and this machine's record
@@ -409,8 +410,15 @@ cmd_renew() {
 
 # cmd_held: the lease as this machine last wrote or read it (renew, every minute; a gate), with no
 # network or lock, for callers that must answer fast: agentctl liveness, a hand fleet-dispatch verb.
+# `--lane <lane>` reads the lease that lane's conf names, as its gate does, so a caller judging one
+# lane (fleet-triage's runner rows) never parses SCOPE= or LEASE= itself.
 cmd_held() {
   local h e r
+  if [ "${1:-}" = --lane ]; then
+    [[ "${2:-}" =~ ^[A-Za-z0-9@._-]+$ ]] || die "usage: fleet-lease held --lane <lane>"
+    [ "$(scope "$2")" = singleton ] || exit 0
+    use_lease "$(lease_of "$2")"
+  fi
   held && exit 0
   [ ! -f "$NOLEASE" ] || { echo "fleet-lease: $ME never holds the $NAME lease ($NOLEASE)"; exit 1; }
   [ -f "$PEER" ] || { echo "fleet-lease: $STORE is not a peer clone (store-sync join), so $ME cannot hold the $NAME lease"; exit 2; }
@@ -474,7 +482,7 @@ cmd_check() {
 
 case "${1:-}" in
   renew) cmd_renew ;;
-  held) shift; pick_lease "$@"; cmd_held ;;
+  held) shift; pick_lease "$@"; cmd_held "${ARGS[@]}" ;;
   status) shift; pick_lease "$@"; cmd_status "${ARGS[@]}" ;;
   check) shift; pick_lease "$@"; cmd_check ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;

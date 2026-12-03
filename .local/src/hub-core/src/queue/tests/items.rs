@@ -394,10 +394,7 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
     assert_eq!(s.to_pr_minutes_median, Some(95));
     assert_eq!(s.run_minutes_median, None);
     assert_eq!(s.by_project["game"].prs, 2);
-    assert_eq!(
-        s.line(),
-        "3 done since 2026-10-27, wait median 12m, to PR median 1h35m"
-    );
+    assert_eq!(s.wait_minutes_median, Some(12));
 
     let q = Queue::read(&Fake::default());
     assert!(q.items.is_empty() && q.stats.is_none());
@@ -615,7 +612,7 @@ fn the_candidates_table_searches_every_row_and_facets_each_reason() {
     assert_eq!(values, [("judge: skip", 1), ("size/l: too big", 1)]);
     assert_eq!(
         s.states.iter().map(|c| (c.name, c.n)).collect::<Vec<_>>(),
-        [("all", 91), ("clear", 90), ("blocked", 1)]
+        [("agent", 91), ("clear", 90), ("blocked", 1), ("all", 91)]
     );
     assert_eq!(s.links[90]["project"], "#projects/trader");
 }
@@ -634,6 +631,39 @@ fn candidates_count_every_row_and_list_the_first_shown() {
         [("tier 3: past the ceiling".to_string(), CANDIDATES_SHOWN + 8)]
     );
     assert_eq!(c.urgent_blocked, 0, "a row with no prio is not urgent");
+}
+
+#[test]
+fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
+    let row = |k: &str, lane: &str| format!(r#"{{"key":"{k}","lane":"{lane}"}}"#);
+    let mut lines = vec![row("h-1", "human")];
+    lines.extend((0..CANDIDATES_SHOWN + 2).map(|i| row(&format!("a-{i}"), "agent")));
+    lines.push(row("h-2", "human"));
+    let c = parse_candidates(&lines.join("\n"));
+    assert_eq!(c.backlog(), CANDIDATES_SHOWN + 2);
+    assert_eq!(
+        (c.rows[0].key.as_str(), c.rows[0].rank),
+        ("a-0", 2),
+        "rank is still its line"
+    );
+    assert!(c.shown().iter().all(Candidate::in_backlog));
+    assert_eq!(
+        c.shown().len() + c.more(),
+        c.backlog(),
+        "the fold never counts h-1 or h-2"
+    );
+    let (_, s) = crate::table::View::new::<Candidate>("", "", "", "").summary(&c.rows);
+    let n = |name: &str| s.states.iter().find(|x| x.name == name).map(|x| x.n);
+    assert_eq!(
+        (n("agent"), n("all")),
+        (Some(c.backlog()), Some(c.rows.len()))
+    );
+    // A pass older than the bar's bound is no live count anywhere.
+    let mut old = c.clone();
+    old.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000));
+    let at = |secs: i64| old.backlog_at(1_000 + secs);
+    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS), Some(c.backlog()));
+    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS + 1), None);
 }
 
 #[test]

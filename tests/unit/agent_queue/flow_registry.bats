@@ -3,7 +3,7 @@
 # ar-7261): the one list of the work flow's states, arrows, loops and exits, the private overlay's
 # ~/.config/agentctl/flow.json. Code reads it; CI reads this public fixture, tests/fixtures/flow/flow.json, as
 # its copy. This file pins:
-#   (a) the table is well formed: version, the seven states in order with a label, a store and a bound; an arrow's
+#   (a) the table is well formed: version, the seven states in order with a label, a chip, a store and a bound; an arrow's
 #       fields, hold and ledger names; each loop and exit over states that exist, counted by a ledger stage and
 #       action the registry takes; one id across arrows, loops and exits;
 #   (b) planted errors are each reported (negative controls): an extra arrow with no owner over an unknown state
@@ -87,6 +87,8 @@ check_schema() {
     (if [.states[]?.id] == ["inbox","backlog","queued","running","review","waiting","done"] then empty
       else "states are not inbox backlog queued running review waiting done, in that order" end),
     (.states[]? | select((.label | type) != "string" or (.label | length) == 0) | "state \(.id // "?"): no label"),
+    (.states[]? | select(.id != "waiting" and ((.chip | type) != "string" or (.chip | length) == 0)) | "state \(.id // "?"): no chip"),
+    (.states[]? | select(.id == "waiting" and has("chip")) | "state waiting: has a chip, but waiting is Needs, not a stage of the chain"),
     (.states[]? | select((.store | type) != "string" or (.store | length) == 0) | "state \(.id // "?"): no store"),
     (.states[]? | select((has("bound") | not) or ((.bound | type) != "string" and .bound != null)) | "state \(.id // "?"): bound is missing or neither a string nor null"),
     (if ((.points // []) | all(type == "string")) then empty else "points is not a list of strings" end),
@@ -209,6 +211,13 @@ check_schema() {
   assert_success
   run missing_bounds "$REAL"
   assert_output ''
+}
+
+@test "negative control: a state with no chip, and a chip on waiting, are reported" {
+  jq '.states[0] |= del(.chip) | .states[5].chip = "W"' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_schema "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'state inbox: no chip'
+  assert_output --partial 'state waiting: has a chip'
 }
 
 @test "negative control: a planted bound that kpi-thresholds lacks is reported" {

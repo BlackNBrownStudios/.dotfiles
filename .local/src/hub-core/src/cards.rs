@@ -192,6 +192,8 @@ fn opens(id: &str) -> &str {
         "needs" | "red" => "home",
         "done" | "queue" => "flow",
         "health" => "infra",
+        // The briefing's Money section is the one place the lines are written down.
+        "money" => "daily",
         tab => tab,
     }
 }
@@ -300,8 +302,7 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
 /// running items, the ones parked on a PR and the next to start (`bar::ready`, in start order), each
 /// `SHOWN_FIRST` rows, then Flow (`queue_verdict`): the head verdict, then the item a hold keeps
 /// waiting and each other exception, each with its Do, worst first, uncapped; the card wears the
-/// worst. The waybar queue chip lays this card out from summary/cards, and the Queue tabs draw the
-/// same lines, so the three agree.
+/// worst. The hub and web Queue tabs draw these lines, so they agree.
 pub fn queue(
     q: &crate::queue::Queue,
     pipeline: Option<&Result<Option<crate::pipeline::Pipeline>, String>>,
@@ -325,9 +326,9 @@ pub fn queue(
         running + review + on_deck.map_or(queued, |n| n as usize),
         0,
         0,
-    )
-    .part("Running", running, Level::Ok)
-    .part("On a PR", review, Level::Ok);
+    );
+    // Running and On a PR are the Home head's (chain `running` and `review`): the card keeps the
+    // rows behind them (the Running and On a PR lists), not the count a second time.
     // The On deck and Held parts are what waybar's Q: sums, so with no stats they are absent and Q: says -,
     // never the queued count the headline falls back to.
     if let (Some(d), Some(h)) = (on_deck, held) {
@@ -1125,7 +1126,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     };
     let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r))).collect();
     let at = |l: Level| looked.iter().filter(|(_, x)| *x == Some(l)).count();
-    let Some(t) = f.totals else {
+    let Some(t) = &f.totals else {
         return Card::failed(
             "board",
             "Board",
@@ -1302,22 +1303,59 @@ pub fn main_red(home: &crate::home::Home) -> Card {
 
 /// Home's card order on every surface. Needs you and Main red lead the widgets, and Needs you the
 /// web Home (agent-web `cards::page`, where Main red is Needs you's red rows); the TUI Home has
-/// both as its Needs you list, so it draws `grid`, the rest of this list.
+/// both as its Needs you list, so it draws `grid`, the rest of this list. After Needs you and
+/// Health the cards follow the work chain, board to done (`chain.rs`, the Home head's order).
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
-    "done",
     "health",
-    "ci",
-    "sessions",
-    "queue",
     "board",
+    "queue",
+    "sessions",
+    "ci",
+    "done",
     "alerts",
     "costs",
     "releases",
     "schedules",
     "projects",
 ];
+
+/// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
+/// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
+/// so a section is a filter of the one order and never a second list; the hostnames stay in
+/// home-config `config/sites.yaml`.
+pub const SECTION: &[(&str, &str)] = &[
+    ("needs", "work"),
+    ("red", "ops"),
+    ("health", "ops"),
+    ("board", "work"),
+    ("queue", "agents"),
+    ("sessions", "agents"),
+    ("ci", "ops"),
+    ("done", "agents"),
+    ("alerts", "ops"),
+    ("costs", "agents"),
+    ("releases", "ops"),
+    ("schedules", "ops"),
+    ("projects", "work"),
+];
+
+/// The Overview section `card` sits in, or none for an id no card has.
+pub fn section(card: &str) -> Option<&'static str> {
+    SECTION
+        .iter()
+        .find(|(c, _)| *c == id(card))
+        .map(|(_, s)| *s)
+}
+
+/// The cards in Overview section `site`, in `ORDER`.
+pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
+    ORDER
+        .iter()
+        .copied()
+        .filter(move |c| section(c) == Some(site))
+}
 
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
 /// (`layout.rs` holds the retired tab names beside this).
@@ -1372,12 +1410,12 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         ),
     };
     vec![
-        done_today,
         one(r.infra, "health", "Health", health),
-        one(r.infra, "ci", "CI", ci),
-        one(r.sessions, "sessions", "Sessions", sessions),
-        one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.board, "board", "Board", board),
+        one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
+        one(r.sessions, "sessions", "Sessions", sessions),
+        one(r.infra, "ci", "CI", ci),
+        done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
         one(r.costs, "costs", "Costs", costs),
         one(r.releases, "releases", "Releases", releases),
@@ -1385,6 +1423,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.projects, "projects", "Projects", projects),
     ]
 }
+
+mod money_card;
+pub use money_card::money_card;
 
 #[cfg(test)]
 mod tests;

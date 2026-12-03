@@ -2,8 +2,9 @@
 //! sessions worst first, the items ready to start in agent-queue's order, the top cleared board
 //! candidates, the drain and each machine's share of the sessions. One document, `hub bar --json`, so the chips only lay it out
 //! (dashboards.md rule 8); `agent-mqtt-publish` sends it retained as `agents/<host>/summary/bar`
-//! from the lease holder, the one host whose state files are current. The counts stay on
-//! Prometheus: nothing here restates them.
+//! from the lease holder, the one host whose state files are current. `chain` is the six-stage
+//! work chain (`chain::Chain`, built on the Flow tab's Rail): the one count of each stage the bar chips,
+//! tmux and the phone read. The machine counts stay on Prometheus: nothing here restates them.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -295,6 +296,9 @@ pub struct Bar {
     pub drain: Option<String>,
     /// Each machine with a live session or a worker slot, most sessions first, then by name.
     pub hosts: Vec<BarHost>,
+    /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
+    /// what the six stage chips, tmux and the phone read.
+    pub chain: crate::chain::Chain,
     /// `<source>: <why>` for each source that could not be read or is stale: a reader shows
     /// the rows it has and says what is missing (dashboards.md rule 6).
     pub errors: Vec<String>,
@@ -303,12 +307,15 @@ pub struct Bar {
 /// The document from what was read. `state` is fleet-sessions' state document (Null when it
 /// could not be read), `items` and `stats` agent-queue's, `candidates` and `workers` the last
 /// dispatch pass's snapshots; a source that failed is named in `errors` and leaves its part empty.
+/// `pipeline` is fleet-bench's snapshot read, `stages` the flow registry with its holds, and `merged`
+/// the project of each PR merged today: the chain's inbox, board and done read them.
 pub fn build(
     state: &Value,
     items: Result<Vec<queue::Item>, String>,
     stats: Result<Stats, String>,
     candidates: Result<Candidates, String>,
     workers: Result<Workers, String>,
+    reads: &ChainReads,
     now: i64,
 ) -> Bar {
     let mut bar = Bar {
@@ -335,30 +342,55 @@ pub fn build(
     bar.errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
-    match candidates {
-        Ok(c) if stale(c.written_epoch(), now) => bar.errors.push(format!(
-            "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
-            agent_core::fmt::age(now - c.written_epoch().unwrap_or(0))
-        )),
-        Ok(c) => {
-            bar.candidates = c
-                .rows
-                .iter()
-                .filter(|r| r.blocked.is_empty())
-                .take(CANDIDATES_SENT)
-                .map(|r| BarCandidate {
-                    project: r.project.clone(),
-                    key: r.key.clone(),
-                    priority: r.priority.clone(),
-                    title: crate::display::Shown::name(&r.title()),
-                })
-                .collect()
+    let (sent, backlog) = candidates_of(candidates, now, &mut bar.errors);
+    bar.candidates = sent;
+    let slots = slots_of(workers, now, &mut bar.errors);
+    bar.hosts = hosts(&bar.sessions, &slots, now);
+    bar.chain = chain_of(&bar, &queue, reads, backlog, now);
+    bar
+}
+
+/// The cleared candidates the bar sends and the agent backlog the chain counts (the snapshot's
+/// agent rows, unread while it is stale), or none and why in `errors`.
+fn candidates_of(
+    candidates: Result<Candidates, String>,
+    now: i64,
+    errors: &mut Vec<String>,
+) -> (Vec<BarCandidate>, Option<usize>) {
+    let backlog = candidates.as_ref().ok().and_then(|c| c.backlog_at(now));
+    let sent = match candidates {
+        Ok(c) if stale(c.written_epoch(), now) => {
+            errors.push(format!(
+                "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
+                agent_core::fmt::age(now - c.written_epoch().unwrap_or(0))
+            ));
+            vec![]
         }
-        Err(e) => bar.errors.push(format!("dispatch candidates: {e}")),
-    }
-    let slots = match workers {
+        Ok(c) => c
+            .rows
+            .iter()
+            .filter(|r| r.blocked.is_empty())
+            .take(CANDIDATES_SENT)
+            .map(|r| BarCandidate {
+                project: r.project.clone(),
+                key: r.key.clone(),
+                priority: r.priority.clone(),
+                title: crate::display::Shown::name(&r.title()),
+            })
+            .collect(),
+        Err(e) => {
+            errors.push(format!("dispatch candidates: {e}"));
+            vec![]
+        }
+    };
+    (sent, backlog)
+}
+
+/// The workers' slots, or none and why in `errors` when the snapshot is stale or unreadable.
+fn slots_of(workers: Result<Workers, String>, now: i64, errors: &mut Vec<String>) -> Vec<Slot> {
+    match workers {
         Ok(w) if stale(w.written_epoch(), now) => {
-            bar.errors.push(format!(
+            errors.push(format!(
                 "dispatch hosts: the snapshot was written {} ago, so the workers' slots are not shown",
                 agent_core::fmt::age(now - w.written_epoch().unwrap_or(0))
             ));
@@ -366,12 +398,47 @@ pub fn build(
         }
         Ok(w) => w.rows,
         Err(e) => {
-            bar.errors.push(format!("dispatch hosts: {e}"));
+            errors.push(format!("dispatch hosts: {e}"));
             vec![]
         }
-    };
-    bar.hosts = hosts(&bar.sessions, &slots, now);
-    bar
+    }
+}
+
+/// The chain over the Rail of the live queue, with the bar's sessions, ready items and candidates.
+fn chain_of(
+    bar: &Bar,
+    queue: &Queue,
+    reads: &ChainReads,
+    backlog: Option<usize>,
+    now: i64,
+) -> crate::chain::Chain {
+    let rail = flow::Rail::build(
+        Some(queue),
+        Some(&reads.pipeline),
+        &reads.stages,
+        backlog,
+        now,
+    );
+    crate::chain::Chain::build(
+        &rail,
+        &reads.stages,
+        &crate::chain::Feeds {
+            queue,
+            sessions: &bar.sessions,
+            ready: &bar.ready,
+            candidates: &bar.candidates,
+            merged: reads.merged.as_deref(),
+            now,
+        },
+    )
+}
+
+/// The reads only the chain needs: fleet-bench's snapshot, the flow registry with its holds, and
+/// the PRs merged today.
+pub struct ChainReads {
+    pub pipeline: Result<Option<crate::pipeline::Pipeline>, String>,
+    pub stages: crate::stage_switch::Stages,
+    pub merged: Option<Vec<String>>,
 }
 
 /// The tmux space of a target, `[<host>@]<server>/<session>:<window>`: its server.
@@ -519,6 +586,11 @@ pub fn gather() -> Bar {
         stats,
         queue::candidates(&crate::boards::candidates_file()),
         workers(&crate::boards::dispatch_hosts_file()),
+        &ChainReads {
+            pipeline: crate::pipeline::read(),
+            stages: crate::stage_switch::Stages::read(),
+            merged: crate::phone::merged_today(),
+        },
         chrono::Utc::now().timestamp(),
     )
 }
@@ -529,6 +601,15 @@ mod tests {
     use serde_json::json;
 
     const NOW: i64 = 1_794_000_000;
+
+    /// The chain's reads with no snapshot and the fixture registry, nothing held.
+    fn reads() -> ChainReads {
+        ChainReads {
+            pipeline: Ok(None),
+            stages: crate::flow::tests::stages(),
+            merged: None,
+        }
+    }
 
     fn state(sessions: Value) -> Value {
         json!({"generated_epoch": NOW - 30, "vocab": {"buckets": [
@@ -564,6 +645,7 @@ mod tests {
             Ok(Stats::default()),
             Ok(queue::parse_candidates("")),
             Ok(Workers::default()),
+            &reads(),
             NOW,
         )
     }
@@ -660,6 +742,7 @@ mod tests {
             Ok(Stats::default()),
             Ok(Candidates::default()),
             Ok(Workers::default()),
+            &reads(),
             NOW,
         );
         let by = |t: &str| bar.sessions.iter().find(|s| s.target == t).unwrap();
@@ -701,22 +784,13 @@ mod tests {
             }
             s
         };
+        let razer = Some("razer-laptop");
         let mut st = state(json!([
             on("lab/a:1", "WORKING", None, "opus"),
             on("lab/b:1", "NEEDS", None, "opus"),
             on("hub/c:1", "WORKING", None, "sonnet"),
-            on(
-                "razer-laptop@lab/d:1",
-                "STALLED",
-                Some("razer-laptop"),
-                "opus"
-            ),
-            on(
-                "razer-laptop@lab/e:1",
-                "WORKING",
-                Some("razer-laptop"),
-                "sonnet"
-            ),
+            on("razer-laptop@lab/d:1", "STALLED", razer, "opus"),
+            on("razer-laptop@lab/e:1", "WORKING", razer, "sonnet"),
         ]));
         st["host"] = json!("workstation");
         let slots = json!([{"name": "razer-laptop", "max_live": 7, "free": 1},
@@ -728,6 +802,7 @@ mod tests {
                 Ok(Stats::default()),
                 Ok(Candidates::default()),
                 w,
+                &reads(),
                 NOW,
             )
         };
@@ -834,6 +909,7 @@ mod tests {
             Ok(Stats::default()),
             Ok(Candidates::default()),
             Ok(Workers::default()),
+            &reads(),
             NOW,
         );
         assert!(bar.sessions.is_empty());
@@ -856,6 +932,7 @@ mod tests {
             Ok(Stats::default()),
             Ok(Candidates::default()),
             Ok(Workers::default()),
+            &reads(),
             NOW,
         );
         assert_eq!(bar.sessions.len(), 1);
@@ -912,6 +989,7 @@ mod tests {
             Ok(Stats::default()),
             Ok(queue::parse_candidates(&body)),
             Ok(Workers::default()),
+            &reads(),
             NOW,
         );
         let keys: Vec<&str> = bar.candidates.iter().map(|c| c.key.as_str()).collect();
@@ -935,6 +1013,7 @@ mod tests {
                 Ok(Stats::default()),
                 Ok(c),
                 Ok(Workers::default()),
+                &reads(),
                 NOW,
             )
         };
@@ -961,6 +1040,7 @@ mod tests {
             Err("agent-queue stats: boom".into()),
             Err("no snapshot yet".into()),
             Err("no snapshot yet".into()),
+            &reads(),
             NOW,
         );
         assert_eq!(bar.sessions.len(), 1);
@@ -979,6 +1059,21 @@ mod tests {
     }
 
     #[test]
+    fn the_document_carries_the_chain_from_the_one_rail() {
+        let bar = built(json!([]), vec![item("a", "running", "high", "fix(x): a")]);
+        let keys: Vec<&str> = bar.chain.nodes.iter().map(|n| n.key.as_str()).collect();
+        assert_eq!(
+            keys,
+            ["inbox", "backlog", "queued", "running", "review", "done"]
+        );
+        let json = serde_json::to_value(&bar).unwrap();
+        assert_eq!(json["chain"]["nodes"][3]["count"], "1");
+        // No snapshot was read, so the inbox is unread: null and red, never 0.
+        assert!(json["chain"]["nodes"][0]["count"].is_null());
+        assert_eq!(json["chain"]["nodes"][0]["tone"], "bad");
+    }
+
+    #[test]
     fn the_drain_is_the_flow_rule_over_the_recent_counts() {
         let stats = Stats {
             recent: Some(queue::Recent {
@@ -994,6 +1089,7 @@ mod tests {
             Ok(stats),
             Ok(Candidates::default()),
             Ok(Workers::default()),
+            &reads(),
             NOW,
         );
         assert_eq!(bar.drain.as_deref(), Some("6h +9/-4 growing"));

@@ -210,6 +210,33 @@ record_here() {
 # wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.
 wound_down() { compgen -G "$HOME/.agent/spin-down/$1.[rf]*" >/dev/null || compgen -G "$HOME/.agent/spin-down/*__$1.[rf]*" >/dev/null; }
 
+# restore_tree <pane> <cwd> <conversation> <gone 1|''> -- put back the tree a conversation resumes
+# in, or say why it is skipped (rc 1). A reaped worktree is revived (wt revive, as agent-ask reopen
+# does): claude --resume finds the conversation by the directory it ran in. A linked worktree still
+# there goes through wt revive too, which refuses one wt new re-cut for another branch, so the
+# conversation is not resumed in another session's tree (ar-7353). A folder wt cannot put back (or one
+# it puts back without this subdirectory) is listed, not reopened.
+restore_tree() {
+  local pane=$1 cwd=$2 id=$3 gone=$4 out
+  [ -n "$gone" ] || is_linked_checkout "$cwd" || return 0
+  if ! out=$(wt revive "$cwd" --branch "$("$HERE/sessions" _branch "$id")" </dev/null 2>&1); then
+    if [ -n "$gone" ]; then
+      echo "$pane: $cwd is gone and wt could not put it back (${out##*$'\n'}), skipped (claude --resume $id)"
+    else
+      echo "$pane: $cwd is on another branch than its conversation now (${out##*$'\n'}), skipped (claude --resume $id)"
+    fi
+    return 1
+  fi
+  echo "$pane: ${out##*$'\n'}"
+  [ -d "$cwd" ] || { echo "$pane: wt put the tree back but $cwd is not in it, skipped (claude --resume $id)"; return 1; }
+}
+
+# tree_note <cwd> <gone 1|''> -- what a dry run says restore_tree would do first.
+tree_note() {
+  if [ -n "$2" ]; then echo ' (gone: wt revive is tried first)'
+  elif is_linked_checkout "$1"; then echo ' (a linked worktree: wt revive checks its branch first)'; fi
+}
+
 # restore_world <lost record> <dry run 0|1> -- reopen each conversation as a window of the session
 # it was in, through start, with the running or waiting queue item that lists its Claude session
 # (`agent-queue mine --sid --newest`: when several do, a running one, then the one updated last),
@@ -223,7 +250,7 @@ wound_down() { compgen -G "$HOME/.agent/spin-down/$1.[rf]*" >/dev/null || compge
 # meanwhile stays owed. Each reopened pane is tagged @fleet_restored with the record's time, when its
 # server was last seen alive, so fleet-sessions runs its close timer on from the quiet it had then.
 restore_world() {
-  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said out gone failed=0 opened=0 owed=0 walked alive
+  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=
@@ -240,23 +267,15 @@ restore_world() {
     if [ "$(jq -r '[.state, .agent // "claude"] | join(" ")' <<<"$it" 2>/dev/null)" = 'running claude' ]; then
       prompt=${RESTORE_PROMPT//\%s/$item}; said=', prompted to carry on'
     fi
-    if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd${gone:+ (gone: wt revive is tried first)} ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
+    if [ "$dry" = 1 ]; then echo "$srv:$sess:$win: would reopen $id in $cwd$(tree_note "$cwd" "$gone") ($mode)${item:+ for queue item $item}$said${prompt:+, in a wake batch}"; continue; fi
     # A prompted reopen is a wake: it reruns the session's gate, suite or Unity run. It waits on the
     # lost record for a batch (wake_take) and comes back with its prompt then, never at an empty one
     # nobody nudges.
     if [ -n "$prompt" ] && ! wake_take restore "$id"; then
       echo "$srv:$sess:$win: waits for a wake batch${item:+ (queue item $item)}"; RESTORE_OWED+=("$id"); owed=$((owed + 1)); continue
     fi
-    # A reaped worktree is put back first (wt revive, as agent-ask reopen does): claude --resume finds the
-    # conversation by the directory it ran in. Only once its wake batch is due, so an owed pane's tree is not
-    # cut early. A folder wt cannot put back (or one it puts back without this subdirectory) is listed, not reopened.
-    if [ -n "$gone" ]; then
-      if ! out=$(wt revive "$cwd" --branch "$("$HERE/sessions" _branch "$id")" </dev/null 2>&1); then
-        echo "$srv:$sess:$win: $cwd is gone and wt could not put it back (${out##*$'\n'}), skipped (claude --resume $id)"; continue
-      fi
-      echo "$srv:$sess:$win: ${out##*$'\n'}"
-      [ -d "$cwd" ] || { echo "$srv:$sess:$win: wt put the tree back but $cwd is not in it, skipped (claude --resume $id)"; continue; }
-    fi
+    # Its tree first, once its wake batch is due, so an owed pane's tree is not cut early.
+    restore_tree "$srv:$sess:$win" "$cwd" "$id" "$gone" || continue
     project=$(resolve_project_name "$cwd")
     if cmd_start --project "$project" --server "$srv" --session "$sess" --window "$win" \
         --cwd "$cwd" --resume "$id" ${item:+--item "$item"} ${prompt:+--prompt "$prompt"} </dev/null >/dev/null; then

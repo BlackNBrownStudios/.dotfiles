@@ -1,35 +1,30 @@
 #!/usr/bin/env bash
-# Waybar module: the projects chip (custom/projects), every lab project's progress at a glance.
-# The bar is the icon, how many projects have work in flight (a session running or an ask
-# waiting), B: with <waiting>/<total> of the agent board's rows (amber when the board grew over 7 days), then one
-# <label>:<rows> per pinned project the config passes as `<project>=<label>`, and S: with
-# the running sprint, its version and delivered/committed (absent with none, +N past one); the
-# hover leads with one line per running sprint, then the projects in flight, each with its running
-# work by category, then one line naming the projects not running, then the Board: its total and
-# 7-day flow, its split into running, queued, waiting and epics, and each project's rows on it
-# with its 7-day net.
+# Waybar module: the projects chip (custom/projects), every lab project's progress and the board.
+# The bar is the icon, A: the agent board's rows and H: the human sheets' rows, every org summed
+# (A: amber when the board grew over 7 days). The hover leads with one line per running sprint,
+# then the projects in flight, each with its running work by category, one line naming the rest,
+# then the Board: agent and human rows per org, the agent board's split and 7-day flow, and each
+# project's agent rows with its 7-day net.
 #
 # It computes nothing: `hub projects --json` is hub-core's join (projects::gather), the same cards
-# the hub Projects tab, agent-web and the phone read, with the open window already scored, and
-# its `figures` are the Projects card's (in flight, the project count, sprints), which hub drops
-# on a partial read, so those then read ? and -. The board total is hub's `board_open` (the feed's
-# `totals.agent`, the Projects tab's Board count) and a project's rows its `agent_tiers.board`.
-# The split is hub's `board_running` (a row a session works now, `run:` in its marker),
-# `board_queued` (a doing row no session has started), `board_waiting` (open rows, the B: left
-# of the slash) and `board_epics` (counted apart). An unread feed reads B:? in amber. hub
-# unreadable reads ? in amber.
+# the hub Projects tab, agent-web and the phone read, and its `figures` are the Projects card's
+# (in flight, the project count), which hub drops on a partial read, so those then read -. The
+# board figures are the notes feed's `totals` as hub passes them: `board_open` (agent),
+# `board_human`, `board_profiles` (both per org), `board_running`, `board_queued`,
+# `board_waiting`, `board_epics` and `board_7d`; a project's rows are its `agent_tiers.board`.
+# An unread feed reads A:? H:? in amber; hub unreadable reads ? in amber.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=pango.sh
 . "$here/pango.sh"
 
-HUB="${HUB:-$HOME/.local/bin/hub}"
 # nf-fa-tasks, written as an escape so an editor cannot strip it.
 ICON=$'\uf0ae'
 title="<b>Projects</b>"
 
-raw="$("$HUB" projects --json 2>&1)" || waybar_unknown "$ICON" "$title" "hub projects failed: ${raw:0:200}"
+err="$(mktemp)"; trap 'rm -f "$err"' EXIT
+raw="$(timeout "$HUB_TIMEOUT" "$HUB" projects --json 2>"$err")" || waybar_unknown "$ICON" "$title" "hub projects failed: $(head -c 200 "$err")"
 jq -e '.cards | type == "array"' <<< "$raw" > /dev/null 2>&1 || waybar_unknown "$ICON" "$title" "hub projects: not JSON"
 
 # The hover body: one row per project in flight (running or waiting), in hub's order, with its
@@ -91,68 +86,44 @@ sprints="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_
   .cards[] | select(.sprint_says != null)
   | ({"ok": $g, "warn": $y, "bad": $r}[.state_level // ""] // $d) as $h
   | "\(.name | esc)  \(.sprint_says | esc)  <span color=\"\($h)\">\(st | esc)</span>"' <<< "$raw")"
-read -r flying total running errors board waiting grew < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
-  (.figures.projects_sprints // "-"), (.errors | length), (.board_open // "-"), (.board_waiting // "-"), ((.board_7d.net // 0) > 0)] | @tsv' <<< "$raw")
+read -r flying total errors agent human grew < <(jq -r '[(.figures.projects_in_flight // "-"), (.figures.projects_headline // "-"),
+  (.errors | length), (.board_open // "-"), (.board_human // "-"), ((.board_7d.net // 0) > 0)] | @tsv' <<< "$raw")
 
-# The Board block: the total and the fleet's 7-day flow in points (hub's `board_7d`, left out when
-# no day-log record carries points), then one row per project with rows on the board, the most
-# first, its rows and its 7-day net in points (`net7d_cell`), amber when it grew (`growing`).
+# The Board block: agent and human rows, every org and then each one; the agent board's split
+# and its 7-day flow in points (left out when no day-log record carries points); then one row per
+# project with agent rows, the most first, with its 7-day net (`net7d_cell`), amber when it grew.
 boardblock="$(jq -r --arg y "$C_YEL" "$JQ_PANGO"'
-  "<b>Board</b>  \(.board_open // "?") rows"
-    + (.board_7d | if . == null then ""
-       else ", net \(.net | if . > 0 then "+\(.)" else tostring end) pts in 7d (\(.in) in, \(.done) done, \(.dropped) dropped)" end),
-  "  running \(.board_running // "?"), queued \(.board_queued // "?"), waiting \(.board_waiting // "?"), epics \(.board_epics // "?")",
+  def n: if . == null then "?" else tostring end;
+  "<b>Board</b>  \(.board_open | n) agent, \(.board_human | n) human",
+  (.board_profiles // []) as $o
+  | ([$o[].profile | length] + [3] | max) as $w
+  | if ($o | length) > 0 then "<tt>" + ([("  " + ("ORG" | pad($w)) + "  AGENT  HUMAN")]
+      + [$o[] | "  " + (.profile | pad($w) | esc) + "  " + (.agent | tostring | lpad(5)) + "  " + (.human | tostring | lpad(5))]
+      | join("\n")) + "</tt>"
+    else empty end,
+  "  agent: running \(.board_running | n), queued \(.board_queued | n), waiting \(.board_waiting | n); epics \(.board_epics | n)",
+  (.board_7d | select(. != null)
+    | "  7d: net \(.net | if . > 0 then "+\(.)" else tostring end) pts (\(.in) in, \(.done) done, \(.dropped) dropped)"),
   ([.cards[] | select((.agent_tiers.board // 0) > 0)] | sort_by(-.agent_tiers.board, .name)) as $b
   | ([$b[].name | length] + [7] | max) as $w
-  | ([$b[].agent_tiers.board | tostring | length] + [4] | max) as $nw
+  | ([$b[].agent_tiers.board | tostring | length] + [5] | max) as $nw
   | ([$b[].net7d_cell // "-" | length] + [6] | max) as $cw
-  | if ($b | length) > 0 then "<tt>" + ([("  " + ("PROJECT" | pad($w)) + "  " + ("ROWS" | lpad($nw)) + "  " + ("7D NET" | lpad($cw)))]
+  | if ($b | length) > 0 then "<tt>" + ([("  " + ("PROJECT" | pad($w)) + "  " + ("AGENT" | lpad($nw)) + "  " + ("7D NET" | lpad($cw)))]
       + [$b[] | . as $c | (.net7d_cell // "-") as $n
         | "  " + (.name | pad($w) | esc) + "  " + (.agent_tiers.board | tostring | lpad($nw))
           + "  " + (" " * ($cw - ($n | length))) + ($n | if $c.growing then paint($y) else . end)] | join("\n")) + "</tt>"
     else empty end
 ' <<< "$raw")"
 head="$title  $flying in flight, $total total"
-text="$ICON"
-if [ "$flying" = - ]; then
-  text+=" $(paint "$C_YEL" ?)"
-elif ((flying > 0)); then
-  text+=" $flying"
-fi
-# The board's waiting rows over its total, amber when the board grew; an unread feed is B:? in amber.
-if [ "$board" = - ] || [ "$waiting" = - ]; then
-  b="$(paint "$C_YEL" '?')"
+# The agent board's rows (amber when it grew) and the human sheets' rows; unread reads ? in amber.
+if [ "$agent" = - ] || [ "$human" = - ]; then
+  counts="$(paint "$(label_colour)" A:)$(paint "$C_YEL" '?') $(paint "$(label_colour)" H:)$(paint "$C_YEL" '?')"
 else
-  b="$waiting/$board"
-  [ "$grew" != true ] || b="$(paint "$C_YEL" "$b")"
+  a="$agent"
+  [ "$grew" != true ] || a="$(paint "$C_YEL" "$a")"
+  counts="$(paint "$(label_colour)" A:)$a $(paint "$(label_colour)" H:)$human"
 fi
-text+="  $(paint "$(label_colour)" B:)$b"
-# Pinned projects, the config's `<project>=<label>` arguments: each one's rows on the board after
-# B:, its card's `agent_tiers.board`, amber when hub says it grew (`growing`, the Board row's rule).
-# A name with no card or no board count, or a failed read, reads <label>:? in amber; a pin with no
-# =<label> is labelled with its project name.
-for pin in "$@"; do
-  name="${pin%%=*}" label="${pin#*=}" rows=- up=false
-  read -r rows up < <(jq -r --arg n "$name" '[.cards[] | select(.name == $n)][0]
-    | [(.agent_tiers.board // "-"), (.growing // false)] | @tsv' <<< "$raw")
-  r="$rows"
-  [ "$rows" != - ] || r='?'
-  [ "$rows" != - ] && [ "$up" != true ] || r="$(paint "$C_YEL" "$r")"
-  text+="  $(paint "$(label_colour)" "$(pango_esc "$label"):")$r"
-done
-# With no Sprints figure the bar's sprint is ? while the cards still name one.
-if [ "$running" = - ] && [ -n "$sprints" ]; then
-  text+="  $(paint "$(label_colour)" S:)$(paint "$C_YEL" ?)"
-elif [ "$running" != - ] && ((running > 0)); then
-  read -r risky sprint < <(jq -r '[.cards[] | select(.sprint_says != null)
-    | {risky: (.state_level == "warn" or .state_level == "bad"), w: .window}]
-    | (map(select(.risky)) + map(select(.risky | not)))[0]
-    | "\(.risky) \(.w.version) \(.w.delivered)/\(.w.committed)"' <<< "$raw")
-  sprint="$(pango_esc "$sprint")"
-  ((running == 1)) || sprint+=" +$((running - 1))"
-  [[ "$risky" == false ]] || sprint="$(paint "$C_YEL" "$sprint")"
-  text+="  $(paint "$(label_colour)" S:)$sprint"
-fi
+text="$ICON $counts"
 if [ -n "$sprints" ]; then
   head+=$'\n\n'"<b>Sprint</b>"
   while IFS= read -r line; do head+=$'\n'"  $line"; done <<< "$sprints"

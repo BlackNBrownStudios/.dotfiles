@@ -136,22 +136,22 @@
     // runtime: while a module is off the gate prints nothing and waybar drops it.
     // "signal": 10 is the shared re-run signal every gated module listens on.
     // See modules.registry and PIN.md.
-    // The status cluster: our own custom modules, one divider line between each
-    // VISIBLE member (layout.css). A member added here gets its divider for free,
-    // and one that is hidden (toggled off, or shown on the pin) takes its line
-    // with it. Order is left to right.
+    // The status cluster: the heart, Needs, then the work chain in flow.json order (Noctalia's
+    // `work` pod), one divider line between each VISIBLE member (layout.css). A member added here
+    // gets its divider for free, and one that is hidden (toggled off, or shown on the pin) takes
+    // its line with it. Timebox, fleet and printer sit in config.desktop and config.laptop beside
+    // their Noctalia pods (live, sys, host). Order is left to right.
     "group/status": {
         "orientation": "horizontal",
         "modules": [
-            "custom/needs",
-            "custom/timebox",
             "custom/health",
-            "custom/fleet",
+            "custom/needs",
+            "custom/chain-inbox",
             "custom/projects",
-            "custom/ai-agents",
-            "custom/queue",
-            "custom/ci",
-            "custom/printer"
+            "custom/chain-queued",
+            "custom/chain-running",
+            "custom/chain-review",
+            "custom/chain-done"
         ]
     },
     // CPU use, load and temperature read as one pill (layout.css). custom/load prints the CPU
@@ -224,19 +224,79 @@
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
         "tooltip": true
     },
-    // Agents: the robot coloured by fleet health, then the live total and its working and ready parts on the bar (what needs you is
-    // custom/needs); the hover is one sentence, then Waiting, Stuck and Working sections, a row per session from summary/bar, capped
-    // by the comms-lint bar channel (ai_agents.sh). 15s because fleet-sessions ticks once a minute. Click opens agent-panel,
-    // right-click the hub board on Sessions.
-    "custom/ai-agents": {
+    // The work chain: one chip per stage, each the node of `hub bar --json` .chain (hub-core chain.rs)
+    // that chain.sh lays out, from the retained summary/bar. The six share one broker read a tick.
+    // 30s: the publisher resends the document every minute.
+    // In: inbox lines per project and the oldest. Click opens the hub on Daily (the Outbox), right-click Projects.
+    "custom/chain-inbox": {
         "format": "{}",
         "return-type": "json",
-        "interval": 15,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/ai-agents /home/kblack0610/.config/waybar/ai_agents.sh",
+        "interval": 30,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-inbox $HOME/.config/waybar/chain.sh inbox",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab daily",
+        "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
+        "tooltip": true
+    },
+    // Projects: A: the agent board's rows and H: the human sheets' rows, every org summed; the hover has the running sprints,
+    // each project in flight, the rows per org and per project (projects.sh, from `hub projects --json`). Click opens Projects, right-click Flow.
+    "custom/projects": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 60,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/projects $HOME/.config/waybar/projects.sh",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
+        "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
+        "tooltip": true
+    },
+    // Q: up next by priority, held. Click opens the hub on Flow.
+    "custom/chain-queued": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 30,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-queued $HOME/.config/waybar/chain.sh queued",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
+        "tooltip": true
+    },
+    // The robot: live sessions, working and stuck, ready to close. Click opens agent-panel, right-click the hub on Sessions.
+    "custom/chain-running": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 30,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-running $HOME/.config/waybar/chain.sh running",
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/agent-panel",
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab sessions",
+        "tooltip": true
+    },
+    // CI: agent PRs by check state, red first. Click opens the hub on Flow, right-click Infra CI.
+    "custom/chain-review": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 30,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-review $HOME/.config/waybar/chain.sh review",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
+        "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra ci'",
+        "tooltip": true
+    },
+    // Done: items shipped today by project, checks closed, PRs merged. Click opens the hub on Log, right-click Releases.
+    "custom/chain-done": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 30,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-done $HOME/.config/waybar/chain.sh done",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab log",
+        "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab releases",
         "tooltip": true
     },
     // Fleet pulse: shown beside the health heart only while a machine is not up (fleet_pulse.sh
@@ -261,19 +321,6 @@
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra machines'",
-        "tooltip": true
-    },
-    // CI: jobs running and queued on the bar (CI run N wait N), no runner count or red; runners by machine and the last day's finished
-    // jobs on hover (ci_runners.sh). 60s because the exporter and rules move once a minute.
-    "custom/ci": {
-        "format": "{}",
-        "return-type": "json",
-        "interval": 60,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/ci $HOME/.config/waybar/ci_runners.sh",
-        "signal": 10,
-        "hide-empty-text": true,
-        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra ci'",
-        "on-click-right": "sh -c '. $HOME/.config/command-center/env 2>/dev/null; xdg-open ${CC_GRAFANA_URL:-https://grafana.example.com}'",
         "tooltip": true
     },
     // 3D printers: N for the Neptune with its progress or a check when done, B for the A1 while on, hidden when idle or off (printer.sh); the addresses are in
@@ -301,19 +348,6 @@
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
         "tooltip": true
     },
-    // Projects: how many have work in flight, B: the agent board's open rows, then each pinned project's rows (the `<project>=<label>` args), and the running sprint (`S:v0.5.4 10/15`, +N past one); the hover leads with
-    // the running sprints, then each project in flight with its running work by epic system (projects.sh, from `hub projects --json`). Click opens the hub
-    // board on Projects.
-    "custom/projects": {
-        "format": "{}",
-        "return-type": "json",
-        "interval": 60,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/projects $HOME/.config/waybar/projects.sh agent-runtime=ar",
-        "signal": 10,
-        "hide-empty-text": true,
-        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab projects",
-        "tooltip": true
-    },
     // Machine mode: the mode's initial, in every mode. Placed by config.desktop only (right of
     // custom/storage), so the laptop has no chip.
     "custom/machine-mode": {
@@ -324,19 +358,6 @@
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "$HOME/.config/waybar/machine_mode_click.sh",
-        "tooltip": true
-    },
-    // Queue: Q ready to start and D done today; the hover leads with whether work flows and
-    // what to fix, then Up next by name, In flight, Today and Room (queue.sh). Click opens the hub on Queue.
-    "custom/queue": {
-        "format": "{}",
-        "return-type": "json",
-        "interval": 60,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/queue $HOME/.config/waybar/queue.sh",
-        "signal": 10,
-        "hide-empty-text": true,
-        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
-        "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup",
         "tooltip": true
     },
     "custom/timebox": {

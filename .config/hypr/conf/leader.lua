@@ -53,8 +53,9 @@ local function paused(script) return float("sh -c '" .. script .. " ; echo ; rea
 local PANELS = {
     { "u", "needs you", "custom/needs" },
     { "h", "health", "custom/health" }, { "f", "fleet", "custom/fleet" },
-    { "p", "projects", "custom/projects" }, { "a", "agents", "custom/ai-agents" },
-    { "d", "queue", "custom/queue" }, { "c", "ci", "custom/ci" },
+    { "e", "inbox", "custom/chain-inbox" }, { "p", "projects", "custom/projects" },
+    { "d", "queue", "custom/chain-queued" }, { "a", "sessions", "custom/chain-running" },
+    { "c", "ci", "custom/chain-review" }, { "g", "done", "custom/chain-done" },
     { "t", "timebox", "custom/timebox" }, { "w", "webcam", "custom/webcam" },
     { "x", "passthrough", "custom/passthrough" }, { "r", "printer", "custom/printer" },
     { "l", "load", "custom/load" }, { "s", "storage", "custom/storage" },
@@ -85,6 +86,7 @@ k.submap("pinbar", function()
     branch("u", "utils >", "pinbar-utils")
     branch("s", "settings >", "pinbar-settings")
     branch("d", "desk parts >", "pinbar-desk")
+    branch("l", "kblab panel >", "pinbar-kblab")
     k.bind("b", "bar panels >", k.run(dsp.exec_cmd(LETTERS_ON), dsp.exec_cmd(hint("pinbar-panels")),
         dsp.submap("pinbar-panels")), "submap pinbar-panels", through)
     exits(nil)
@@ -108,6 +110,18 @@ k.submap("pinbar-agents", function()
     leaf("n", "pick a page", BIN .. "tmx popup " .. BIN .. "agent-notify pick")
     leaf("o", "open the newest page", BIN .. "agent-notify open")
     leaf("h", "triage the newest page", BIN .. "agent-notify triage")
+    exits("pinbar")
+end)
+
+-- The kblab panel (kblab-app): a section opens or focuses its window, by the name sites.conf
+-- gives its address; a view sets the panel's geometry (views.conf).
+k.submap("pinbar-kblab", function()
+    for _, l in ipairs({ { "k", "overview" }, { "w", "work" }, { "a", "agents" }, { "o", "ops" } }) do
+        leaf(l[1], l[2], BIN .. "kblab-app section " .. l[2])
+    end
+    for _, l in ipairs({ { "s", "side" }, { "e", "wide" }, { "f", "full" } }) do
+        leaf(l[1], "view: " .. l[2], BIN .. "kblab-app view " .. l[2])
+    end
     exits("pinbar")
 end)
 
@@ -157,7 +171,7 @@ k.submap("pinbar-utils", function()
 end)
 
 k.submap("pinbar-settings", function()
-    for _, l in ipairs({ { "a", "agents" }, { "f", "fleet" }, { "t", "timebox" }, { "m", "machines" } }) do
+    for _, l in ipairs({ { "a", "session" }, { "f", "fleet" }, { "t", "timebox" }, { "m", "machines" } }) do
         leaf(l[1], "hide/show " .. l[2], "~/.config/waybar/modules.sh toggle " .. l[2])
     end
     leaf("l", "module list", float("~/.config/waybar/modules.sh menu"))

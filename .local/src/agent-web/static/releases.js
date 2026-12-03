@@ -39,7 +39,7 @@ const relst = tblTab({
   lead: () => innerStrip("releases", relFlagged()),
   body: (t) => releasesBody(t.data), tiles: (t) => releasesTiles(t.data),
   wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data)),
-  tail: () => innerWrap("releases", "swimlanes", relFlowBlock()),
+  tail: () => innerWrap("releases", "swimlanes", relFlowBlock()) + innerWrap("releases", "flags", relFlagsBlock()),
 });
 // The apps table's footer: the Release runs count, served (Releases::release_runs, hub_core::builds
 // release_line) and linking to Infra's Runs with the release facet, which owns the runs. A failed
@@ -372,6 +372,60 @@ function relFlowBlock() {
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(empty)}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
 }
+// Flags: the flags of home-config's apps on Forgejo master (/api/settings/apps), which was Settings'
+// Apps until the sites split put it beside the apps' releases. A flip is a commit that Flux rolls
+// out, so its row says pending until the cluster holds the value; a flag that guards auth or
+// compliance asks to be confirmed first. PMP's own in-app flags are a link. Forgejo and the cluster
+// are slow, so the read runs only while the Flags inner tab shows.
+const REL_FLAGS_REFRESH_MS = 300e3;
+const flst = { data: null, err: null, msg: {}, busy: "" };
+const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
+const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
+
+function flagsFlag(a, f) {
+  const key = `${a.app}/${f.name}`, busy = flst.busy === key;
+  const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
+    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || flst.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
+  return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
+    (flst.msg[key] ? `<tr><td colspan="4">${errPanel(flst.msg[key])}</td></tr>` : "");
+}
+
+function flagsApp(a) {
+  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
+  const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
+    `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">flag</th><th>value</th><th>gates</th><th></th></tr>${a.items.map((f) => flagsFlag(a, f)).join("")}</table></div>`;
+  return cfold("flags:" + a.app, sum, `<div class="sdet">${inner}</div>`, REL_OPEN);
+}
+
+function relFlagsBlock() {
+  const d = flst.data;
+  if (!d) return readPanel(flst.err, "Reading the app flags...");
+  const stale = flst.err ? errPanel(`The last read failed, these are from an earlier one: ${flst.err}`, { card: true }) : "";
+  if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
+  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
+  return secHead("flags", "Flags", d.apps.length) + stale +
+    `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
+    `${d.apps.map(flagsApp).join("")}${links}</div>`;
+}
+
+const flagsRefresh = coalesce(async () => {
+  try { flst.data = await api("/api/settings/apps"); flst.err = null; } catch (e) { flst.err = e.message; }
+  relst.render();
+});
+
+// A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
+async function flagsFlip(key, to) {
+  const [app, name] = key.split("/"), it = flst.data?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
+  if (!it) return;
+  if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
+  flst.busy = key; flst.msg[key] = "";
+  relst.render();
+  try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
+  catch (e) { flst.msg[key] = e.message; }
+  flst.busy = "";
+  flagsRefresh();
+}
+const pollFlags = poll("releases", flagsRefresh, REL_FLAGS_REFRESH_MS, relFlagsOn);
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
 // through Prometheus, which has no push, so the open page re-reads on this cadence.
@@ -556,6 +610,8 @@ function appStatus() {
 
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
+  const flip = t.closest("[data-flip]");
+  if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlow.window = win.dataset.flowWin; relFlow.from = relFlow.to = ""; relFlowRefresh(); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select") || t.closest("tr.rcd")) return;
@@ -602,7 +658,8 @@ TABS.releases = {
     if (page !== vrst.page) { Object.assign(vrst, { page, data: null, err: null }); if (relVersion()) refreshVersion(); }
     relFeed.show(true); ageReleases(); pollAppPage();
     if (relFlowOn()) relFlowFeed.show(!relFlow.data);
+    if (relFlagsOn()) pollFlags();
   },
-  inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); },
+  inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); if (id === "flags") pollFlags(); },
   onEvent(ev) { relFeed.onEvent(ev); relFlowFeed.onEvent(ev); },
 };

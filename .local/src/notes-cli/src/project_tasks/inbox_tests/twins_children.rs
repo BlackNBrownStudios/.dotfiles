@@ -120,7 +120,7 @@ fn a_shortlist_for_a_row_that_is_no_epic_is_the_top_rows_of_both_lanes_as_before
     let (lanes, plans) = crowded();
     let text = "feat(ui): a lobby the player can open with friends";
     let hits = shortlist(&lanes, &plans, text);
-    // what self_check listed before epics had slots: each lane's top rows, merged best first
+    // what the shortlist listed before epics had slots: each lane's top rows, merged best first
     let mut before: Vec<(usize, String)> = lanes
         .iter()
         .flat_map(|(_, c)| similar(c, text, SHORTLIST_TOP))

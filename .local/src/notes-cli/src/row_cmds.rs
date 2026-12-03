@@ -269,7 +269,6 @@ pub(super) fn ptask_add(
         detail,
         want,
         origin,
-        checked,
         why,
         key,
         text,
@@ -286,7 +285,7 @@ pub(super) fn ptask_add(
         to.as_deref(),
         want.as_deref(),
         lane,
-        &project_tasks::Writer::from_env(origin.as_deref(), checked).keyed(key),
+        &project_tasks::Writer::from_env(origin.as_deref()).keyed(key),
     )
 }
 

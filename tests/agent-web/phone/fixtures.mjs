@@ -82,45 +82,33 @@ export const pageRows = (section) => {
   return Number(m[1]);
 };
 // Queue: hub_core::queue, live-sized: the active items of 2026-11-12 (637), titles that wrap and a note on some.
-// The Queue tab: one search bar (facets only) over a section per state (hub_core::queue::Section),
-// each its own table with every column, its own sort and page size. Finished work is Log's.
+// The Flow tab's one table: the picked state's rows (hub_core::queue's /api/queue read), every
+// column, the page size of `flow/state`. Up next is the pick a page opens on; finished work is Log's.
 const QUEUE_COLS = ["#", "title", "project", "priority", "state", "hold", "from", "in", "wait", "run", "pr", "row", "kind", "size", "pts", "acct", "mode", "plan", "session", "ci"];
-const QUEUE_BAR = table(637, [], [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], from: ["human", "board"], kind: ["fix", "feat"], acct: ["main", "bnb"] });
+const QUEUE_BAR = table(582, QUEUE_COLS, [], { project: PROJECTS.slice(0, 3), priority: ["urgent", "high"], from: ["human", "board"], kind: ["fix", "feat"], acct: ["main", "bnb"] });
 QUEUE_BAR.states = [];
 const qTitle = (i) => (i % 3 ? TEXT[i % TEXT.length] : `${TEXT[i % TEXT.length]}, and ${TEXT[(i + 1) % TEXT.length]}`);
 const qItem = (i, state, o = {}) => ({ slug: `${pick(SLUGS, i)}-${i}`, title: shown("name", qTitle(i)), project: pick(PROJECTS, i), state, status: "ok", priority: pick(["urgent", "high", "normal"], i), start: null, hold: "", waits_for: "", source: pick(["human", "board"], i), row_id: i % 2 ? `ar-${1100 + i}` : "", mode: "oneshot", plan_label: "", type: pick(["fix", "feat", "chore"], i), size: pick(["s", "m", "l"], i), account: pick(["main", "bnb", "alt"], i), pr: i > 3 ? `#${1590 + i}` : "", pr_label: i > 3 ? `#${1590 + i}` : "", pr_url: i > 3 ? `https://github.com/Kblack0610/.dotfiles/pull/${1590 + i}` : "", pr_merged: false, note: i % 4 ? "" : TEXT[(i + 3) % TEXT.length], unproven: false, timing: { in_state: 14 + i * 9, wait: 3 + i, run: 22 + i * 6 }, ...o });
-// [id, title, prefix, count, the item's state, what each row adds]
-const QUEUE_SECTIONS = [
-  ["needs", "Needs you", "nd", 6, "waiting", (i) => ({ waits_for: `ask ${SLUGS[i % SLUGS.length]}` })],
-  ["stuck", "Stuck", "sk", 5, "running", (i) => ({ stuck: true, state_word: "stalled", state_why: `STALLED 42m idle: ${TEXT[i % TEXT.length]}` })],
-  ["running", "Running", "rn", 9, "running", () => ({ state_word: "running" })],
-  ["pr", "On a PR", "pr", 40, "review", (i) => ({ state_word: "on a PR", waits_for: i % 3 ? "CI" : "a merge" })],
-  ["next", "Up next", "nx", 582, "queued", (i) => ({ start: i + 1 })],
-];
-const queue = {
-  at: NOW, table: QUEUE_BAR, needs_you: 6, done_today: 38, checks_today: 5, finished_at: "#log/work", sel: null, flow: [],
-  sections: QUEUE_SECTIONS.map(([id, title, pre, n, state, extra]) => {
-    const all = rows(n, (i) => qItem(i, state, extra(i)));
-    const t = { ...table(n, QUEUE_COLS), states: [] };
-    const p = paged({ rows: all, table: t }, `flow/${id}`);
-    return { id, title, pre, items: p.rows, table: p.table };
-  }),
-};
+const queue = (() => {
+  const p = paged({ rows: rows(QUEUE_BAR.total, (i) => qItem(i, "queued", { start: i + 1 })), table: { ...QUEUE_BAR, state: "ready" } }, "flow/state");
+  return { at: NOW, state: "ready", table: p.table, items: p.rows, all: QUEUE_BAR.total, stuck: 0, stuck_on: false, needs_you: 6, sel: null };
+})();
 // Candidates: fleet-dispatch's snapshot as /api/queue/candidates sends it (the first page of rows on
-// the shared table), and the counts its `?counts=1` read sends for the heading.
+// the shared table), the agent backlog's panel.
 const candRow = (i) => ({ profile: "personal", project: pick(PROJECTS, i), lane: "agent", key: `ar-${1400 + i}`, text: TEXT[i % TEXT.length], title: TEXT[i % TEXT.length], stage: "alpha", priority: pick(["urgent", "high", "normal"], i), why: `${pick(PROJECTS, i)} is behind its pace and this row unblocks ${TEXT[(i + 2) % TEXT.length]}`, auto: i % 3 === 0, verdict: i % 5 ? "start" : "hold", held: i % 5 === 0, area: "ui", prio: i % 7 ? 2 : 0, blocked: i % 4 ? [] : ["no worker covers the project", "size l over the slot"], start_label: pick(["oneshot", "plan"], i) });
 const CAND_TABLE = table(2612, ["rank", "project", "key", "task", "start", "why", "blocked"], ["all", "clear", "blocked"], { project: PROJECTS.slice(0, 3), blocked: ["no worker", "size"] });
 CAND_TABLE.states = [["all", 2612], ["clear", 2140], ["blocked", 472]].map(([name, n]) => ({ name, n, tone: name === "blocked" ? "warn" : undefined }));
 const candidates = { ...paged({ rows: rows(CAND_TABLE.total, (i) => ({ rank: i + 1, ...candRow(i) })), table: CAND_TABLE }, "candidates"), auto: 412, urgent_blocked: 3, uncovered: PROJECTS.slice(2, 4), as_of: "13:10" };
-const candCounts = { total: CAND_TABLE.total, auto: candidates.auto, urgent_blocked: candidates.urgent_blocked, as_of: candidates.as_of };
-const queueStats = { line: "Done 212 in 7d, 38 today; waits 7m, runs 38m, 52m to a PR" };
-// /api/flow: hub_core::flow::Rail as `line`, the step `worst` names open (a stopped dispatch here) and the headline naming it.
-const RAIL = [["inbox", "inbox", null], ["backlog", "agent backlog", { tab: "projects/all", state: "agents" }], ["promote", "promote", null], ["queued", "up next", { tab: "queue", state: "ready", section: "next" }], ["dispatch", "dispatch", { tab: "queue", state: "", section: "" }], ["running", "running", { tab: "queue", state: "running", section: "running" }], ["review", "on a PR", null], ["needs", "needs you", { tab: "queue", state: "needs you", section: "needs" }], ["done", "done", { tab: "log", state: "", section: "" }]];
+// /api/flow: hub_core::flow::Rail as `line`: six states, the link feeding each before it, the head's
+// entry open and the head naming it: up next past its bound, so the page opens on its table.
+const RAIL = [["inbox", "inbox", { tab: "daily", state: "", section: "" }], ["backlog", "agent backlog", { tab: "flow", state: "", section: "candidates" }], ["queued", "up next", { tab: "flow", state: "ready", section: "state" }], ["running", "running", { tab: "flow", state: "running", section: "state" }], ["review", "on a PR", { tab: "flow", state: "on a PR", section: "state" }], ["done", "done today", { tab: "log", state: "", section: "" }]];
+const LINKS = [["intake", "want", "backlog"], ["promote", "backlog", "queued"], ["dispatch", "queued", "running"], ["land", "review", "done"]];
 const flow = {
   grafana: home.grafana,
   line: {
-    worst: 4, headline: "Bottleneck: dispatch, stopped 1h04m (106% of 1h): fleet-assess says HOLD. Clears when the machine's load falls.", as_of: "13:20", stale: false, reading: false, error: null, absent: false,
-    nodes: RAIL.map(([key, label, to], i) => ({ key, label, count: String(12 - i), sub: key === "done" ? "24h" : `${60 + i * 7}%`, hot: i === 7, stopped: i === 4, to, stop: i === 4 ? "fleet-assess says HOLD" : null, facts: [`${12 - i} in the step, bound 30m`], problems_n: i === 4 ? 2 : 0, problems: i === 4 ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], elsewhere: null })),
+    head: { text: "Bottleneck: up next, 582 items past their bound.", tone: "warn", key: "queued" }, open: "queued", order: ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"], unplaced: [], moves_note: null, as_of: "13:20", stale: false, reading: false, error: null, absent: false, stages_error: null,
+    nodes: RAIL.map(([key, label, table], i) => ({ key, label, count: String(12 - i), subs: key === "queued" ? [{ text: "past bound, +41 in 24h", to: null, hot: true }, { text: "23 ready", to: null, hot: false }] : key === "running" ? [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }] : [], hot: key === "queued", stopped: false, to: table, table, stop: null, facts: [`p90 ${20 + i}m, oldest ${40 + i}m, limit 7h`], problems_n: key === "running" ? 2 : 0, problems: key === "running" ? [{ text: `01:16  ${SLUGS[0]}  failed  ${TEXT[0]}`, item: SLUGS[0] }, { text: `00:42  inbox line  ${TEXT[1]}`, item: null }] : [], moves: key === "running" ? [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }] : [], said: [] })),
+    links: LINKS.map(([key, from, to], i) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "fleet-dispatch", count: 100 + i * 50, state: key === "dispatch" ? "held" : "on", stop: key === "dispatch" ? "human: verify the gate change" : null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [] })),
   },
 };
 
@@ -543,7 +531,7 @@ const settings = {
   },
 };
 
-// Settings' Apps group: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
+// Releases' Flags: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
 const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
@@ -707,6 +695,20 @@ const reports = {
   moved: "2 unread moved to archive", archive: reportArchive, older_days: 3, unread: 4,
 };
 
+// /api/home/chain: hub_core::chain::Chain, the six nodes Home's head strip draws (chain.rs ChainNode); Session is the one off.
+const chainNode = (key, chip, label, count, sub, tone, why, rows, to) => ({ key, chip, label, count, sub, tone, why, rows, more: 0, to });
+const homeChain = {
+  nodes: [
+    chainNode("inbox", "In", "Inbox", "3", null, "ok", null, [], { tab: "queue", state: "inbox" }),
+    chainNode("board", "Board", "Board", "14", null, "ok", null, [], { tab: "board" }),
+    chainNode("queue", "Q", "Queue", "12", "9 ready", "ok", null, [], { tab: "queue", state: "queued" }),
+    chainNode("session", "S", "Session", "5", "2 stuck", "warn", "2 sessions past the stall bound", ["dotfiles ar-7301 stalled 41m"], { tab: "sessions" }),
+    chainNode("ci", "CI", "CI", "2", null, "ok", null, [], { tab: "ci" }),
+    chainNode("done", "Done", "Done", "7", null, "ok", null, [], { tab: "queue", state: "done" }),
+  ],
+  stale: false, as_of: null, error: null, line: "In 3 Board 14 Q 12 S 5 CI 2 Done 7",
+};
+
 // The one order every surface draws (hub_core::cards::ORDER), read from hub-core so a change there
 // moves the fixture too.
 const CARDS_RS = readFileSync(new URL("../../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8");
@@ -716,8 +718,8 @@ export const CARD_ORDER = ids("ORDER");
 const homeCards = CARD_ORDER.filter((t) => t !== "red").map(byTab);
 export const FIXTURES = {
   "/api/agents": [], "/api/asks/parked": [], "/api/home/waiting": { count: home.needs.length, sessions: 0, href: "#home" }, "/api/session-options": { actions: [], accounts: [] },
-  "/api/home": home, "/api/home/cards": homeCards, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
-  "/api/queue": queue, "/api/queue/stats": queueStats, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/candidates?counts=1": candCounts, "/api/queue/projects": PROJECTS.slice(0, 5),
+  "/api/home": home, "/api/home/cards": homeCards, "/api/home/chain": homeChain, "/api/briefing": briefing, "/api/home/proposals": { proposals: home.proposals, proposals_head: home.proposals_head, proposals_table: home.proposals_table, proposals_failed: false },
+  "/api/queue": queue, "/api/flow": flow, "/api/queue/candidates": candidates, "/api/queue/projects": PROJECTS.slice(0, 5),
   "/api/projects": projects, "/api/deliverables": deliverables, "/api/coverage": coverage, "/api/stages": stages, "/api/stages/requirements": stageReqs, "/api/board": board, "/api/sprints": sprints, [`/api/projects/${BIG_PROJECT.name}/page`]: bigPage,
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,

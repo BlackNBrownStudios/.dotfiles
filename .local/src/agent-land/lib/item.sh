@@ -317,7 +317,9 @@ deploy_steps() {
     rc=0
     # the repo last: agent-queue cuts a slug at 40 characters
     slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
-    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
+    # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
+    # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
+    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
       "chore(deploy): $step (left by $pr_ref)"$'\n\n'"$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." 2>&1) || rc=$?
     case "$rc" in
       0) echo "deploy: added $slug: $step" ;;

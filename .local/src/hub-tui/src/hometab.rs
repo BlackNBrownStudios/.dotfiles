@@ -1,4 +1,4 @@
-//! The Home tab: a status card per tab (`hub_core::cards`), the vitals, what needs you, what
+//! The Home tab: a status card per tab (`hub_core::cards`), what needs you, what
 //! changed since last night and what analysis proposes, one row per stream, from `hub_core::home`
 //! and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
 //! tab's. The machines, pools and CI that sat under it until phase 4 are the Infra tab's
@@ -8,8 +8,8 @@ use std::collections::BTreeMap;
 
 use hub_core::briefing::{self, Fix, Night};
 use hub_core::cards::Card;
+use hub_core::chain::Chain;
 use hub_core::home::{Home, Level, Need, SHOWN};
-use hub_core::vitals::Vitals;
 use ratatui::text::{Line, Span};
 
 use crate::datatable::DataTable;
@@ -119,45 +119,6 @@ fn needs(h: &Home, view: &DataTable, p: Palette, now: i64, w: usize) -> Vec<Line
     };
     out.extend(t.fit_wrapped(w, p.dim()).0);
     more(&mut out, rows.len(), SHOWN, "more", p);
-    out
-}
-
-/// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row
-/// too wide for the screen stacks its clauses under the question.
-fn vitals(v: &Vitals, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let head = if v.all_ok { p.good() } else { p.warn() };
-    let mut out = vec![Line::from(vec![
-        Span::styled("VITALS    ", p.head()),
-        Span::styled(v.head.clone(), head),
-    ])];
-    if v.all_ok {
-        return out;
-    }
-    for r in &v.rows {
-        let style = if r.level == Level::Warn {
-            p.warn()
-        } else {
-            p.dim()
-        };
-        let lead = format!("  {:<8}{}  ", r.question, r.mark());
-        let room = w.saturating_sub(lead.len());
-        let parts = if r.text().len() <= room {
-            vec![r.text()]
-        } else {
-            r.parts.clone()
-        };
-        for (i, part) in parts.into_iter().enumerate() {
-            let label = if i == 0 {
-                lead.clone()
-            } else {
-                " ".repeat(lead.len())
-            };
-            out.push(clip_line(
-                Line::from(vec![Span::styled(label, style), Span::raw(part)]),
-                w,
-            ));
-        }
-    }
     out
 }
 
@@ -378,26 +339,76 @@ pub fn cards(cards: &[Card], p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// The work chain as Home's head: one line of the six nodes (`hub_core::chain::Chain`, the count
+/// each state's own tab shows), each in its tone, then the worst node's words when one is off. None is a
+/// queue not read yet.
+pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let head = |rest: Vec<Span<'static>>| {
+        let mut spans = vec![Span::styled("CHAIN     ", p.head())];
+        spans.extend(rest);
+        clip_line(Line::from(spans), w)
+    };
+    let Some(c) = c else {
+        return vec![head(vec![Span::styled("reading", p.dim())])];
+    };
+    if let Some(e) = &c.error {
+        return vec![head(vec![Span::styled(e.clone(), p.warn())])];
+    }
+    let mut spans = vec![];
+    for (i, n) in c.nodes.iter().enumerate() {
+        if i > 0 {
+            spans.push(Span::styled(" > ", p.dim()));
+        }
+        let sub = n
+            .sub
+            .as_ref()
+            .map(|s| format!(" ({s})"))
+            .unwrap_or_default();
+        spans.push(Span::styled(
+            format!("{} {}{sub}", n.said(), n.plain()),
+            p.hue(n.tone),
+        ));
+    }
+    let mut out = vec![head(spans)];
+    if let Some(why) = c.notice() {
+        out.push(clip_line(
+            Line::from(vec![Span::raw("          "), Span::styled(why, p.warn())]),
+            w,
+        ));
+    }
+    out
+}
+
+/// Home's errors, then the chain, then a card per tab, each its tab's own read (dashboards rule 3, Tile pattern).
+fn head(
+    h: &Home,
+    chain: Option<&Chain>,
+    grid: &[Card],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let mut out: Vec<_> = h
+        .errors
+        .iter()
+        .map(|e| clip_line(Line::styled(e.clone(), p.warn()), w))
+        .collect();
+    out.extend(chain_lines(chain, p, w));
+    out.push(Line::raw(""));
+    out.extend(cards(grid, p, w));
+    out
+}
+
 /// Home as lines.
 pub fn page(
     h: &Home,
-    grid: &[Card],
+    (chain, grid): (Option<&Chain>, &[Card]),
     view: &HomeView,
     night: &NightView,
     p: Palette,
     now: i64,
     w: usize,
 ) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    for e in &h.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
-    }
-
-    // A card per tab leads, each its tab's own read (dashboards rule 3, Tile pattern).
-    out.extend(cards(grid, p, w));
-    if let Some(v) = &h.vitals {
-        out.extend(vitals(v, p, w));
-    }
+    let mut out = head(h, chain, grid, p, w);
     out.push(Line::raw(""));
 
     out.extend(needs(h, &view.needs, p, now, w));
@@ -496,11 +507,19 @@ mod tests {
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
         let v = NightView { night: n, fixes };
         let grid = hub_core::cards::grid(&Default::default());
-        page(h, &grid, view, &v, Palette { no_color: true }, 1_000, w)
-            .iter()
-            .map(plain)
-            .collect::<Vec<_>>()
-            .join("\n")
+        page(
+            h,
+            (None, &grid),
+            view,
+            &v,
+            Palette { no_color: true },
+            1_000,
+            w,
+        )
+        .iter()
+        .map(plain)
+        .collect::<Vec<_>>()
+        .join("\n")
     }
 
     /// Three rows: a question on `dodginballs`, your turn on `hub`, a failing `repo`.
@@ -593,12 +612,80 @@ mod tests {
         assert!(out.contains("KIND") && out.contains("WHAT"), "{out}");
     }
 
+    fn node(
+        key: &str,
+        chip: &str,
+        label: &str,
+        count: Option<&str>,
+        tone: hub_core::vocab::Level,
+    ) -> hub_core::chain::ChainNode {
+        hub_core::chain::ChainNode {
+            key: key.into(),
+            chip: chip.into(),
+            label: label.into(),
+            count: count.map(str::to_string),
+            sub: None,
+            tone,
+            why: None,
+            rows: vec![],
+            more: 0,
+            to: None,
+            head: vec![],
+            table: vec![],
+            table_at: 0,
+        }
+    }
+
+    #[test]
+    fn the_chain_head_is_one_line_of_counts_and_the_worst_nodes_words() {
+        use hub_core::vocab::Level as L;
+        let mut stuck = node("running", "\u{f06a9}", "running", Some("5"), L::Warn);
+        (stuck.sub, stuck.why) = (Some("2 stuck".into()), Some("2 past the bound".into()));
+        stuck.rows = vec!["ar-1 stalled 41m".into()];
+        let c = hub_core::chain::Chain {
+            nodes: vec![
+                node("backlog", "In", "inbox", Some("1448"), L::Ok),
+                node("queued", "Q", "queued", None, L::Bad),
+                stuck,
+            ],
+            ..Default::default()
+        };
+        let t: Vec<String> = chain_lines(Some(&c), Palette { no_color: true }, 100)
+            .iter()
+            .map(plain)
+            .collect();
+        assert_eq!(
+            t[0], "CHAIN     1.4k In > - Q > 5 Running (2 stuck)",
+            "{t:#?}"
+        );
+        // The red node outranks the amber one; its words are whatever it has, here none.
+        assert!(t[1].trim_start().starts_with("queued:"), "{t:#?}");
+        assert_eq!(
+            chain_lines(None, Palette { no_color: true }, 40)
+                .iter()
+                .map(plain)
+                .collect::<Vec<_>>(),
+            ["CHAIN     reading"]
+        );
+        let ok = hub_core::chain::Chain {
+            nodes: vec![node("backlog", "In", "inbox", Some("3"), L::Ok)],
+            ..Default::default()
+        };
+        assert_eq!(
+            chain_lines(Some(&ok), Palette { no_color: true }, 100).len(),
+            1
+        );
+    }
+
     #[test]
     fn the_cards_lead_and_home_lists_nothing_the_queue_tab_lists() {
         let out = text(&home());
-        // The cards lead, Done today first, reading until each read answers; no Flow or Spend
-        // line (HEALTH is now a card's title, so it is no longer a sign of the old Health line).
-        assert!(out.starts_with("DONE TODAY  - reading"), "{out}");
+        // The chain heads the page, then the cards, Health first, reading until each read answers; no
+        // Flow or Spend line (HEALTH is now a card's title, so it is no longer a sign of the old Health line).
+        assert!(
+            out.starts_with("CHAIN     reading\n\nHEALTH  - reading"),
+            "{out}"
+        );
         for gone in ["FLOW", "SPEND"] {
             assert!(!out.contains(gone), "{gone}: {out}");
         }
@@ -630,10 +717,8 @@ mod tests {
         let at80 = grid_text(&all, 80);
         // Eleven cards, two across: six rows of four lines and a blank.
         assert_eq!(at80.len(), 6 * 5, "{at80:#?}");
-        assert!(
-            at80[0].starts_with("DONE TODAY  - reading") && at80[0].contains("HEALTH  - reading")
-        );
-        assert_eq!(at80[0].find("HEALTH"), Some(39 + 2), "{:?}", at80[0]);
+        assert!(at80[0].starts_with("HEALTH  - reading") && at80[0].contains("BOARD  - reading"));
+        assert_eq!(at80[0].find("BOARD"), Some(39 + 2), "{:?}", at80[0]);
         assert!(at80[20].starts_with("RELEASES") && at80[20].contains("SCHEDULES"));
         assert!(at80[25].starts_with("PROJECTS"));
         assert!(at80.iter().all(|l| l.chars().count() <= 80));
@@ -880,68 +965,5 @@ mod tests {
         assert_eq!(next_fix(&n, &fixes).unwrap().0, "Nightly");
         let out = night_text(&home(), Some(&n), &fixes);
         assert!(out.contains("queued 2026-fix-from-web"), "{out}");
-    }
-
-    fn fleet_vitals() -> Vitals {
-        use hub_core::vitals::Row;
-        let row = |q: &str, level, parts: &[&str]| Row {
-            question: q.into(),
-            level,
-            parts: parts.iter().map(|s| s.to_string()).collect(),
-        };
-        Vitals {
-            head: "1 of 2 off target".into(),
-            line: "1 of 2 off target: Outcome".into(),
-            all_ok: false,
-            rows: vec![
-                row("Cost", Level::Ok, &["$12.54 per merged item"]),
-                row(
-                    "Outcome",
-                    Level::Warn,
-                    &["Oldest request 340h, limit 72h", "12 unverified, limit 0"],
-                ),
-            ],
-        }
-    }
-
-    fn drawn(v: &Vitals, w: usize) -> String {
-        vitals(v, Palette { no_color: true }, w)
-            .iter()
-            .map(plain)
-            .collect::<Vec<_>>()
-            .join("\n")
-    }
-
-    #[test]
-    fn vitals_is_the_mockup_at_80_columns() {
-        assert_eq!(
-            drawn(&fleet_vitals(), 80),
-            "VITALS    1 of 2 off target\n  \
-             Cost       $12.54 per merged item\n  \
-             Outcome !  Oldest request 340h, limit 72h; 12 unverified, limit 0"
-        );
-    }
-
-    #[test]
-    fn a_vitals_row_too_wide_stacks_its_clauses_and_loses_none() {
-        let out = drawn(&fleet_vitals(), 50);
-        assert!(
-            out.contains("  Outcome !  Oldest request 340h, limit 72h\n"),
-            "{out}"
-        );
-        assert!(
-            out.ends_with("\n             12 unverified, limit 0"),
-            "{out}"
-        );
-    }
-
-    #[test]
-    fn vitals_all_on_target_is_one_line() {
-        let v = Vitals {
-            head: "2 of 2 on target".into(),
-            all_ok: true,
-            ..fleet_vitals()
-        };
-        assert_eq!(drawn(&v, 80), "VITALS    2 of 2 on target");
     }
 }

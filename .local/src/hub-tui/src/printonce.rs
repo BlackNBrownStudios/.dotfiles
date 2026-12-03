@@ -239,9 +239,14 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
         // The live app reads each card's tab off-thread; a printed page waits for them here.
         a.read_home_cards_now();
     }
+    // The Overview's Money is a read of its own (`store-sales`, Prometheus), not the infra checks.
+    if matches!(tab, None | Some(Tab::Overview)) {
+        let day = hub_core::briefing::date_before(hub_core::jobs::now(), 1);
+        a.polls.money.data = Some(hub_core::money::read(&day));
+    }
     let tabs = match tab {
         Some(t) => vec![t],
-        None => vec![Tab::Home, Tab::Alerts, Tab::Infra],
+        None => vec![Tab::Overview, Tab::Home, Tab::Alerts, Tab::Infra],
     };
     for (n, t) in tabs.into_iter().enumerate() {
         if n > 0 {
