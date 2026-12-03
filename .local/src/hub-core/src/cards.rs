@@ -229,10 +229,30 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
     }
 }
 
-/// Sessions: the live sessions by fleet-sessions bucket, need-you first. `silent` is the state
-/// document's unread machines (`session_table::silent`): their sessions are in no row, so the card
-/// says so, and with no live row at all it has no count to show, never a 0 (dashboards.md rule 6).
-pub fn sessions(rows: &[crate::session_table::SessionRow], silent: &[String]) -> Card {
+/// The Sessions card with the state document's unread machines (`session_table::silent`) named
+/// first: their sessions are in no row, so with no live row at all it has no count to show, never
+/// a 0 (dashboards.md rule 6). A list and not `error`, which would drop the count of every machine
+/// that did answer from the figures (`widget_doc::figures`) while one laptop sleeps.
+fn unread(mut c: Card, silent: &[String]) -> Card {
+    if silent.is_empty() {
+        return c;
+    }
+    let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
+    let head = "Missing machines".into();
+    let rows = rows.collect();
+    c.lists.insert(0, Rows { head, rows });
+    if c.level != Level::Red {
+        c.level = Level::Warn;
+    }
+    if c.big == "0" {
+        c.big = "-".into();
+        c.parts.clear();
+    }
+    c
+}
+
+/// Sessions: the live sessions by fleet-sessions bucket, need-you first.
+pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     use crate::session_table::{live_bucket, Source};
     // The fleet's own sessions (the shepherd) are no one's task: fleet-sessions' `.counts`, which
     // Home's "need you" header reads, leave them out, so this card does too (one number per fact).
@@ -269,19 +289,6 @@ pub fn sessions(rows: &[crate::session_table::SessionRow], silent: &[String]) ->
     .part("Other", ok - n("WORKING") - n("CHAT"), Level::Ok);
     c.big = live.len().to_string();
     c.unit = "live sessions".into();
-    if !silent.is_empty() {
-        // A list and not `error`, which would drop the count of every machine that did answer from
-        // the figures (`widget_doc::figures`) while one laptop sleeps.
-        let unread = silent.iter().map(|s| row(s, "", Level::Warn, None));
-        c = c.rows("Missing machines", unread.collect());
-        if c.level != Level::Red {
-            c.level = Level::Warn;
-        }
-        if live.is_empty() {
-            c.big = "-".into();
-            c.parts.clear();
-        }
-    }
     let look = ["NEEDS", "STALLED"]
         .into_iter()
         .flat_map(|b| live.iter().filter(move |r| !r.done && r.bucket == b));
@@ -1431,7 +1438,7 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.sessions, "sessions", "Sessions", |s| {
-            sessions(s, r.silent)
+            unread(sessions(s), r.silent)
         }),
         one(r.infra, "ci", "CI", ci),
         done_today,
