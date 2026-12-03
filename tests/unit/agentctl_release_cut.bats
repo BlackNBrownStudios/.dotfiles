@@ -397,6 +397,15 @@ board() {
   [ ! -e "$F/dispatched" ]
 }
 
+@test "stats jq cannot read (an entry that is not an object) fail that project's cut instead of reading as no unverified epic (ar-7445)" {
+  echo '[5]' > "$F/stats.json"
+  board - g-1:done g-9:done
+  RELEASE_CUT_NOW=2026-11-19T08:00 run "$BIN"
+  assert_failure
+  assert_output --partial "FAILED game v1.2.0: cannot read its epics' proof from the stats, so no early cut"
+  [ ! -e "$F/dispatched" ]
+}
+
 @test "0.0.0 is never cut; --dry-run counts after the project name; a date-only cut= is cut at cut_hour" {
   board - g-1:done
   echo v0.0.0-test > "$F/ver"
