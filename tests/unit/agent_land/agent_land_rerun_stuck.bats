@@ -85,3 +85,17 @@ old_jobs() {
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }
+
+@test "a timed-out watch whose rollup passes beside an open re-run lands: a check left IN_PROGRESS keeps its run open (ar-7472 review)" {
+  echo "$GATE_RULE" >"$NOTES_FIXTURE/rules.json"
+  twin_rollup "$(twin_entry 'gate' 'shell tests' SUCCESS 100 7)"
+  echo '[{"databaseId":100,"status":"in_progress","workflowName":"shell tests","attempt":2}]' >"$NOTES_FIXTURE/runs.open"
+  printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"
+  chmod +x "$SANDBOX/bin/timeout"
+  fake_sleep
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_output --partial 'green so far'
+  assert_line 'checks: green'
+  assert_line 'landed #42'
+}
