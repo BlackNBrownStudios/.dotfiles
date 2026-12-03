@@ -229,6 +229,28 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
     }
 }
 
+/// The Sessions card with the state document's unread machines (`session_table::silent`) named
+/// first: their sessions are in no row, so with no live row at all it has no count to show, never
+/// a 0 (dashboards.md rule 6). A list and not `error`, which would drop the count of every machine
+/// that did answer from the figures (`widget_doc::figures`) while one laptop sleeps.
+fn with_unread(mut c: Card, silent: &[String]) -> Card {
+    if silent.is_empty() {
+        return c;
+    }
+    let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
+    let head = "Missing machines".into();
+    let rows = rows.collect();
+    c.lists.insert(0, Rows { head, rows });
+    if c.level != Level::Red {
+        c.level = Level::Warn;
+    }
+    if c.big == "0" {
+        c.big = "-".into();
+        c.parts.clear();
+    }
+    c
+}
+
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first.
 pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
     use crate::session_table::{live_bucket, Source};
@@ -1209,6 +1231,8 @@ pub type Got<'a, T> = Option<Result<&'a T, &'a str>>;
 #[derive(Default)]
 pub struct Reads<'a> {
     pub sessions: Got<'a, [crate::session_table::SessionRow]>,
+    /// The machines `sessions` has no rows of (`session_table::silent`).
+    pub silent: &'a [String],
     pub board: Got<'a, crate::tasks::Feed>,
     pub queue: Got<'a, crate::queue::Queue>,
     /// The project of each PR merged today (`phone::merged_today`); None with no day-log record.
@@ -1413,7 +1437,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.infra, "health", "Health", health),
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
-        one(r.sessions, "sessions", "Sessions", sessions),
+        one(r.sessions, "sessions", "Sessions", |s| {
+            with_unread(sessions(s), r.silent)
+        }),
         one(r.infra, "ci", "CI", ci),
         done_today,
         one(r.alerts, "alerts", "Alerts", alerts),

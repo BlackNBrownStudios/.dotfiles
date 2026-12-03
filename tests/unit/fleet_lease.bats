@@ -473,6 +473,13 @@ EOS
 # homes <host>...: the fleet lease's home order, first choice first.
 homes() { printf '%s\n' '# first choice first' "$@" > "$FLEET_LEASE_HOMES_FILE"; }
 
+@test "homes prints the lease homes in order, with no comment line" {
+  homes b a
+  run on a homes
+  assert_success
+  assert_output $'b\na'
+}
+
 # record <machine> <host> <ready> <at, seconds past T0>: <host>'s lease-ready record as <machine>'s store has it.
 record() {
   mkdir -p "$SANDBOX/$1/lease-ready"
