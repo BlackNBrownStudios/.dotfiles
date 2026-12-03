@@ -371,19 +371,23 @@ PR_PARK_JQ='(.sessions // [])[]
 # whose slug is taken by an item that does not own the test, files nothing, so the row stays a
 # `shared red:` line the pass escalates; a queue that reads empty or a document that cannot be
 # read changes nothing.
-# SHARED_WORD_JQ: `word`, a name as a regex that matches it whole, not inside a longer name or a dotted path.
-SHARED_WORD_JQ='def word: gsub("(?<c>[^A-Za-z0-9_])"; "\\\(.c)") | "(^|[^A-Za-z0-9_.])" + . + "($|[^A-Za-z0-9_])";'
-# SHARED_OWNER_JQ: the active items as inputs, $t the test without its parameters, $q main's
-# unexpired quarantine entries, $full the test as it failed; each owning item's slug out, then
-# row:<row> per quarantine row. A quarantine entry with no parameters covers every case.
+# SHARED_WORD_JQ: `word`, a name as a regex that matches it whole, not inside a longer name or a dotted path;
+# `tooling`, true for a title that names a script or workflow file. Such an item is about that tool, not a
+# test's failing cause, so it owns no shared red by name or by class (ar-7454: on 2026-12-03 ucp-4209,
+# "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests nothing", took a NetProtocolTests red).
+SHARED_WORD_JQ='def word: gsub("(?<c>[^A-Za-z0-9_])"; "\\\(.c)") | "(^|[^A-Za-z0-9_.])" + . + "($|[^A-Za-z0-9_])";
+  def tooling: test("[A-Za-z0-9_-]\\.(sh|py|ya?ml|ps1|js|ts|rb)($|[^A-Za-z0-9_])");'
+# SHARED_OWNER_JQ: the active items as inputs, $proj the project the reds are in (an item of another
+# project cannot fix them, ar-7454), $t the test without its parameters, $q main's unexpired quarantine
+# entries, $full the test as it failed; each owning item's slug out, then row:<row> per quarantine row. A quarantine entry with no parameters covers every case.
 SHARED_OWNER_JQ="$SHARED_WORD_JQ"'
   ($t | split(".")) as $p | ($p[-2:] | join(".")) as $cm
   | [$q[] | select(.test == $full or .test == $t) | .row // "" | select(. != "")] as $rows
   | select($t != "")
-  | ( inputs | select((.priority // "") != "low")
-      | ((.task // "") + " " + (.title // "")) as $text
-      | select(($text | test($t | word) or test($cm | word))
-          or ((.slug // "" | startswith("nightly-fix-")) and ($p | length) > 1
+  | ( inputs | select(.project == $proj and (.priority // "") != "low")
+      | ((.task // "") + " " + (.title // "")) as $text | (.title // "" | tooling | not) as $cause
+      | select($cause and ($text | test($t | word) or test($cm | word))
+          or ($cause and (.slug // "" | startswith("nightly-fix-")) and ($p | length) > 1
               and ($text | test($p[-1] | word) and test($p[-2] | word)))
           or (.type == "fix" and (.row // "" | sub("^[^:]*:"; "") | IN($rows[]))))
       | .slug ),
@@ -394,17 +398,17 @@ SHARED_OWNER_JQ="$SHARED_WORD_JQ"'
 # is appended there (shared_fold): the owner a sibling method's episode holds, else a live fix item
 # that is not low and whose title names the class, else an open fix row on the board that names it
 # and no live item works. An item that only cites the class in its brief, or is no fix, owns nothing.
-# SHARED_CLASS_JQ: the active items as inputs, $c the class; each owning item's slug out.
+# SHARED_CLASS_JQ: the active items as inputs, $proj the project, $c the class; each owning item's slug out.
 SHARED_CLASS_JQ="$SHARED_WORD_JQ"'
-  select($c != "") | inputs | select((.priority // "") != "low" and .type == "fix")
-  | select(.title // "" | test($c | word)) | .slug'
+  select($c != "") | inputs | select(.project == $proj and (.priority // "") != "low" and .type == "fix")
+  | select(.title // "" | test($c | word) and (tooling | not)) | .slug'
 # SHARED_CLASS_ROW_JQ: the board as input, $worked the rows live items work, $p the project, $c the
 # class; the open agent-lane fix rows (the lane shared_fold edits) that name it and no live item
 # works, as board:<project>:<id>.
 SHARED_CLASS_ROW_JQ="$SHARED_WORD_JQ"'
   .rows[]? | select(.project == $p and .lane == "agent" and .type == "fix" and (.priority // "") != "low")
   | select((.project + ":" + .id) | IN($worked[]) | not)
-  | select(.text // "" | test($c | word)) | "board:" + .project + ":" + .id'
+  | select(.text // "" | test($c | word) and (tooling | not)) | "board:" + .project + ":" + .id'
 
 # The routing table: function -> skill -> due-line prefixes -> section, one row per function.
 # `.config/fleet-lead/functions.tsv` in the checkout this script lives in (a stow link resolves to it),

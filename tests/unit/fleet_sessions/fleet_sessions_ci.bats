@@ -447,6 +447,24 @@ load 'common'
   [ "$(jq -r '.owners | length' <<<"$shared")" = 0 ]
 }
 
+@test "end to end: a test FLEET_SHARED_RED_OWN names is each branch's own red on any number of branches, not SHARED (ar-7454)" {
+  # 2026-12-03: agents 53, 55 and 58 each bumped the unity-core pin, so NetProtocolTests printed a new hash on
+  # each, and the SHARED row sent all three to a merge-main.sh tooling item instead of to their own append.
+  landed_fixture
+  local now f t=Playground.Tests.NetProtocolTests.TheWireShapeMatchesTheProtocol
+  now="$(date +%s)" f="$XDG_STATE_HOME/unity-test-runs/test-failures.tsv"
+  mkdir -p "${f%/*}"
+  printf '%s\t%s\t%s\t%s\n' $((now - 900)) wt feat/x "$t" $((now - 800)) uc-b feat/b "$t" $((now - 600)) uc-c feat/c "$t" \
+    $((now - 500)) uc-d feat/d "$t.Other" $((now - 400)) uc-e feat/e "$t.Other" $((now - 300)) uc-f feat/f "$t.Other" > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  # a test whose name only starts like it is still shared
+  [ "$(jq -r 'select(.bucket == "SHARED") | .target' <<<"$output")" = "$t.Other" ]
+  # negative control: with the list off, the same reds are one SHARED row
+  FLEET_SHARED_RED_OWN='' run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.bucket == "SHARED") | .target' <<<"$output" | sort | paste -sd' ')" = "$t $t.Other" ]
+}
+
 @test "a repo's runs are read from the run ledger once per pass; a failed read is UNKNOWN, a repo it does not sync has no runs" {
   # 2026-10-29: every caller listed actions/runs itself, and the fleet spent GitHub's 5,000/hr REST
   # limit; the ledger has one writer (schedules-sync), and every reader goes through it.
