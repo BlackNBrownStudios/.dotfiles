@@ -61,9 +61,9 @@
 # API instead of gh (lib/forge.sh, the one forge adapter: pr_view, pr_edit_body, pr_wait_checks,
 # pr_merge pinned by head_commit_id, pr_files, pr_statuses, pr_post_status, pr_branch_policy) and its git steps through that remote, so this is its one writer too. Why: 12 Forgejo
 # merges on 2026-11-07..09 went through a raw API call and were recorded on no item (ar-1213).
-# A GitHub head with no checks after those waits, while provider-status names an open GitHub incident on
-# Actions or Webhooks, waits that out instead of giving up (outage_wait, an "outage:" line), up to
-# OUTAGE_WAIT, holding off the handoff; on recovery it re-triggers CI, a merge-up push when catch_up makes
+# A GitHub head with no checks after those waits, on a land that would refuse none, while provider-status
+# names an open GitHub incident on Actions or Webhooks, waits that out instead of giving up (outage_wait, an
+# "outage:" line), up to OUTAGE_WAIT, holding off the handoff; on recovery it re-triggers CI, a merge-up push when catch_up makes
 # one, else a close and reopen of the PR, and waits on that run as on a first one.
 # --dry-run prints the commands and runs none. No reap: `wt done` from inside the worktree
 # ends the caller's own tmux session, so wind-down releases the worktree.
@@ -157,14 +157,15 @@ CHECKS_TRIES="${AGENT_LAND_CHECKS_TRIES:-12}" # mechanism: a poll count, since G
 # The same count bounds the wait for a required check to register on a head that lists none of it yet
 # (required_unlisted).
 CHECKS_FIRST_RUN_TRIES="${AGENT_LAND_CHECKS_FIRST_RUN_TRIES:-20}" # mechanism: a poll count sized to the merge-ref delay
-# A head with no checks once those waits are spent, during a GitHub incident, waits it out (outage_wait):
-# one provider-status read per CHECKS_QUEUED_POLL, since GitHub sends no recovery event, up to OUTAGE_WAIT.
-OUTAGE_WAIT="${AGENT_LAND_OUTAGE_WAIT:-21600}" # mechanism: a cap on one outage wait; GitHub's long Actions incidents run hours
+# A head with no checks once those waits are spent, during a GitHub incident, on a land that would refuse
+# none, waits it out (outage_wait): one provider-status read per CHECKS_QUEUED_POLL, since GitHub sends no
+# recovery event, up to OUTAGE_WAIT.
+OUTAGE_WAIT="${AGENT_LAND_OUTAGE_WAIT:-21600}" # mechanism: a cap on a land's outage waits; GitHub's long Actions incidents run hours
 case $OUTAGE_WAIT in '' | *[!0-9]*) OUTAGE_WAIT=21600 ;; esac
 # GitHub status components whose incident means no run is coming; narrower than the roster's GitHub row,
 # which also trips on Git Operations, API Requests and Pull Requests.
 OUTAGE_COMPONENTS='["Actions","Webhooks"]'
-# outage_t0: SECONDS when this outage's wait began; outage_open: the incident it waits on (both empty: none).
+# outage_t0: SECONDS when the land's first outage wait began (empty: none); outage_open: the incident it waits on now.
 outage_t0='' outage_open=''
 # How many merged PRs into <base> dead_required reads for a required check that never reports.
 CHECKS_DEAD_PRS="${AGENT_LAND_CHECKS_DEAD_PRS:-10}"
@@ -444,7 +445,7 @@ if [ "$dry" -eq 1 ]; then
     echo "loose: plan_loose_rows $(jq -r .plan <<<"$it") $item  (notes log, then notes board --json --id: an open agent row $item filed that no phase line takes stops the landing)"
   [ -n "$fj" ] || echo "workflow: gh api repos/<owner>/<repo>/pulls/$pr/files  (a PR that changes .github/workflows: its workflow patches (jq .patch) are read, and one that changes gate-guard.yml, has a changed line naming one of WORKFLOW_HUMAN's words (secrets, permissions, a write grant, the token, a privileged trigger), or a file with no patch stops here, before the checks, exit $HUMAN_MERGE: agent-queue set $item pr=<it> pr_owner=human, agent-queue move $item review, unless the landing is --partial or the item is done or records another PR; the human merges it; any other waits on a second agent at validate; files or patches it cannot read refuse)"
   echo "shape: shape-grow --body - \$(git merge-base HEAD origin/<base>) HEAD, unless a workflow at HEAD runs it  (no function or file over its cap grows and no copy is added; each \"Dup: <row id> <name>...\" line (a copy only) names an open or started row that names each one)"
-  echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES; still none while provider-status --json GitHub names an incident on Actions or Webhooks: waits up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s, then on recovery merges up and pushes or runs gh pr close $pr and gh pr reopen $pr, AGENT_LAND_OUTAGE_WAIT)"
+  echo "checks: gh pr checks $pr${repo:+ -R $repo} --watch --fail-fast -i $CHECKS_WATCH_INTERVAL  (must pass, or report none on a tier 1 or 2 item; a land that would refuse none, on a head with workflow files, first waits up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for its first run, and as long for a check the base requires to register once the others are green, AGENT_LAND_CHECKS_FIRST_RUN_TRIES; still none on such a land while provider-status --json GitHub names an incident on Actions or Webhooks: waits up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s, then on recovery merges up and pushes or runs gh pr close $pr and gh pr reopen $pr, AGENT_LAND_OUTAGE_WAIT)"
   echo "fetch: git fetch origin && git rev-list --count HEAD..origin/<base of #$pr>  (0 before the checks; after them a GitHub base without strict checks lands the green head behind it unless the move changes lines near the head's own or conflicts, else git merge origin/<base> && git push, then the checks again on that head; first, while another PR's landing is in flight on that base (gh pr list --base <base> --json number,isDraft,headRefOid,statusCheckRollup), it waits for that one: on a strict base before a merge-up, on any other before landing or merging up beside a merged-up head carrying $LANDING_TRAILER that shares a file)"
   [ -z "$verdict" ] || echo "verdict: gh api repos/<owner>/<repo>/statuses/\$(git rev-parse HEAD) -X POST -f state=<success|failure> -f context=$REVIEW_CONTEXT -f description=\"<validate item>: <note>\"  (only from the session of $item's validate item, at the head it names; a fail sends $item back to the queue and stops)"
   [ -z "$fj" ] || echo "fetch: on Forgejo a base that moved on during the checks is merged up and re-checked every time, landed behind only when moved_misses_pick clears it; still moving after $FJ_CATCHUP_MAX merged-up runs exits 3, nothing merged"

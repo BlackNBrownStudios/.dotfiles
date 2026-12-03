@@ -24,8 +24,9 @@ no_checks_then() {
 # #4530 (2026-12-03): its pull_request events fell in an Actions incident, no run ever came, and the land
 # gave up after 20 minutes of reads; GitHub never replays a dropped event.
 @test "no checks while GitHub has an Actions incident: it waits the incident out, then closes and reopens the PR and lands on that run's green" {
-  no_checks_then 4 green
-  printf '%s\n' "$INCIDENT" "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
+  no_checks_then 5 green
+  # a page that cannot be read mid-outage is no recovery: the wait goes on
+  printf '%s\n' "$INCIDENT" 'not json' "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
   fake_sleep
   land_outage
   assert_success
@@ -36,11 +37,11 @@ no_checks_then() {
   # one "outage:" line per incident, not one per read
   run grep -c '^outage: GitHub' <<<"$output"
   assert_output 1
-  # three reads, GitHub's row only: incident, incident, clear
+  # four reads, GitHub's row only: incident, unread, incident, clear
   run sort -u "$NOTES_FIXTURE/provider.calls"
   assert_output 'provider-status --json GitHub'
   run grep -c . "$NOTES_FIXTURE/provider.calls"
-  assert_output 3
+  assert_output 4
   # the close and reopen come after the last empty watch and before the watch that went green
   local c o m
   c=$(grep -n '^gh pr close 42' "$LOG" | cut -d: -f1)
@@ -48,10 +49,10 @@ no_checks_then() {
   m=$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)
   [ -n "$c" ] && [ "$c" -lt "$o" ] && [ "$o" -lt "$(grep -n 'pr checks 42 --watch' "$LOG" | tail -1 | cut -d: -f1)" ] && [ "$o" -lt "$m" ]
   run grep -c 'pr checks 42 --watch' "$LOG"
-  assert_output 5
+  assert_output 6
   # each read during the incident waits the queued cadence
   run grep -c '^sleep 7$' "$LOG"
-  assert_output 2
+  assert_output 3
 }
 
 @test "NEGATIVE CONTROL: no checks and no GitHub incident on Actions or Webhooks keeps today's give-up, with no outage wait" {
@@ -73,6 +74,12 @@ no_checks_then() {
   done
   run grep -c 'pr close\|pr reopen' "$LOG"
   assert_output 0
+  # a land that would land on none (tier 1 or 2, no --ran-checks) lands at once, incident or not
+  printf '%s\n' "$INCIDENT" >"$NOTES_FIXTURE/provider.json"
+  AGENT_LAND_CHECKS_POLL=0 AGENT_LAND_CHECKS_TRIES=2 run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'checks: none reported'
+  refute_output --partial 'outage:'
 }
 
 @test "a head with no workflow files never reads the status page: its missing checks are not the outage's" {

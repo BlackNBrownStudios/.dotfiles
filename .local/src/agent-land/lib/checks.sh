@@ -327,11 +327,11 @@ wait_checks() {
 }
 
 # checks_spent: wait_checks past CHECKS_TRIES with no check and no open run. Status 0 to read again, after
-# a first-run wait or an outage wait (which holds wait_checks' deadline off, by dynamic scope); 1 once
-# no_checks has decided.
+# a first-run wait or, on a land that would refuse none, an outage wait (which holds wait_checks' deadline
+# off, by dynamic scope); 1 once no_checks has decided.
 checks_spent() {
   ! first_run_wait "$try" || return 0
-  outage_wait && { deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)); return 0; }
+  no_checks_refusal && outage_wait && { deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)); return 0; }
   no_checks
   return 1
 }
@@ -341,18 +341,23 @@ checks_spent() {
 # CHECKS_QUEUED_POLL sleep while provider-status names an open incident on an OUTAGE_COMPONENTS component
 # (an "outage:" line when the incident is new), and once it clears after such a wait, with CI re-triggered
 # (outage_retrigger) and wait_checks' try reset, by dynamic scope, so its run is waited on as a first one.
-# 1 when none is open, the page cannot be read or the land is on Forgejo, so no_checks decides as before.
-# Each outage stops at checks OUTAGE_WAIT s after the first read that named it.
+# 1 when none is open, the page cannot be read before one is, or the land is on Forgejo, so no_checks
+# decides as before; a page that cannot be read during one keeps the wait. The land stops at checks
+# OUTAGE_WAIT s after the first read that named an outage, however many it waits out.
 outage_wait() {
   [ -z "$fj" ] && head_has_workflows .github/workflows || return 1
   local js inc
   js=$("${PROVIDER_STATUS_BIN:-provider-status}" --json GitHub 2>/dev/null) || true
-  inc=$(jq -r --argjson c "$OUTAGE_COMPONENTS" '[.[]?.incidents[]? | select(any(.components[]?; IN($c[])))
-    | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null) || inc=''
-  if [ -z "$inc" ]; then
+  # "?": no ok or incident row was read (provider-status unreachable, or no output)
+  inc=$(jq -er --argjson c "$OUTAGE_COMPONENTS" '.[0] | select(.state == "ok" or .state == "incident")
+    | [.incidents[]? | select(any(.components[]?; IN($c[]))) | "\(.name) (\(.impact))"] | join("; ")' <<<"$js" 2>/dev/null) || inc='?'
+  if [ "$inc" = '?' ]; then
+    [ -n "$outage_open" ] || return 1
+    inc=$outage_open
+  elif [ -z "$inc" ]; then
     [ -n "$outage_open" ] || return 1
     echo "outage: over ($outage_open), after $(((SECONDS - outage_t0) / 60))m; the head still has no checks, so CI is re-triggered"
-    outage_open='' outage_t0='' try=0
+    outage_open='' try=0
     outage_retrigger
     return 0
   fi
