@@ -288,7 +288,7 @@ shape_gate() {
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
   done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
-  if git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
+  if [ "${outage:-0}" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0
   fi
