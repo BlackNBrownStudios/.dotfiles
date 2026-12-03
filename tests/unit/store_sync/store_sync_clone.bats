@@ -627,6 +627,25 @@ EOF
   assert_success
 }
 
+@test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
+  # fleet-dispatch's worker start pushes this way before the worker pulls: its --now push returned at
+  # once behind a waiter, the worker pulled a stale queued copy, and its session's move conflicted.
+  peer a
+  echo 'state: running' > "$SANDBOX/a/queue/item.md"
+  mkdir -p "$SANDBOX/a/.sync"
+  local before; before=$(tip "$ORIGIN")
+  exec 6>"$SANDBOX/a/.sync/now-wait"
+  flock 6
+  # Negative control: the --now push the start used returns with origin unchanged.
+  run on a --now
+  assert_success
+  assert_equal "$(tip "$ORIGIN")" "$before"
+  run on a
+  exec 6>&-
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: running'
+}
+
 @test "the deploy key goes to ssh as one word, even from a path with a space" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\nprintf "%%s\\n" "$@" > "%s"\nexit 255\n' "$SANDBOX/ssh.args" > "$SANDBOX/bin/ssh"
