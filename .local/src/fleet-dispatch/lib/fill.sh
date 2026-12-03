@@ -661,7 +661,7 @@ pull_closed_after() {
 # their sheet (plan id-like-to-go-fluffy-pelican).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local board room id tags c g gs ok n=0 err rc PROMOTED   # promote sets it; local, so the slug stays here
+  local PROMOTED board room id tags c g gs ok err rc n=0   # promote sets PROMOTED
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   room=$(queue_headroom); err=$(mktemp) || return 0
   while IFS=$'\t' read -r -u 3 id tags c; do
