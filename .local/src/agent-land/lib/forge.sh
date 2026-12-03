@@ -256,6 +256,15 @@ pr_head_checks() {
   so_forgejo_checks "$fj" "$1" 2>&1
 }
 
+# pr_reopen: close and reopen the PR, so GitHub sends a reopened event and starts its pull_request runs
+# (outage_retrigger). GitHub only. A reopen that fails leaves the PR closed, so it stops at checks naming
+# the command that reopens it.
+pr_reopen() {
+  local out
+  out=$(gh pr close "$pr" "${R[@]}" 2>&1) || fail checks "closing #$pr to re-trigger its CI: $(lastline "$out")"
+  out=$(gh pr reopen "$pr" "${R[@]}" 2>&1) || fail checks "#$pr is closed and its reopen failed ($(lastline "$out")): gh pr reopen $pr${R[*]:+ ${R[*]}}, then re-run"
+}
+
 # pr_wait_checks: wait for the PR's checks on its forge: gh's watch, or Forgejo's status polling.
 pr_wait_checks() {
   [ -z "$fj" ] || { fj_wait_checks; return; }
