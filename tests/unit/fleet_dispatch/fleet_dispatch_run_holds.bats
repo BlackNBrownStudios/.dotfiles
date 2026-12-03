@@ -712,7 +712,8 @@ chain_phase() {
   # already waiting and returns before origin has it (cachyos-x8664-main, 2026-12-02).
   local push pull check
   ! grep -qx 'store-sync --now' "$NOTES_FIXTURE/calls.log" || fail "the start pushed with a --now sync, which can return before origin has the move"
-  push=$(grep -nxE 'store-sync *' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
+  # The first bare sync after wt new is the start's own push.
+  push=$(awk -v w="$wtnew" 'NR > w && /^store-sync *$/ { print NR; exit }' "$NOTES_FIXTURE/calls.log")
   pull=$(grep -n '^systemd-run --user --wait --quiet --collect store-sync$' "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   check=$(grep -nF "exec env 'agent-queue' 'show' 'fix-menu'" "$NOTES_FIXTURE/calls.log" | head -1 | cut -d: -f1)
   [ -n "$push" ] && [ -n "$pull" ] && [ -n "$check" ] && [ "$wtnew" -lt "$push" ] && [ "$push" -lt "$pull" ] && [ "$pull" -lt "$check" ] ||

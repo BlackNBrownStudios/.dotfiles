@@ -633,8 +633,13 @@ EOF
   peer a
   echo 'state: running' > "$SANDBOX/a/queue/item.md"
   mkdir -p "$SANDBOX/a/.sync"
+  local before; before=$(tip "$ORIGIN")
   exec 6>"$SANDBOX/a/.sync/now-wait"
   flock 6
+  # Negative control: the --now push the start used returns with origin unchanged.
+  run on a --now
+  assert_success
+  assert_equal "$(tip "$ORIGIN")" "$before"
   run on a
   exec 6>&-
   assert_success
