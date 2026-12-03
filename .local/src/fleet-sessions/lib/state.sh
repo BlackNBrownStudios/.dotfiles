@@ -555,23 +555,25 @@ close_self_held() {
 # at all: a Forgejo PR the holder's store had not listed left "N file(s) not on the default branch, no PR"
 # after the landing (hc-1550: home-config#1996). prs_for asks the store to read the forge first
 # (store_refresh, CLOSE_SELF is set). An OPEN PR is looked up by number in the row's checkout here; a row
-# with no PR by the checkout's branch, newest first (never the default branch). MERGED or CLOSED replaces the
+# with a "no PR" blocker by the checkout's branch, newest first (never the default branch), its head in HEAD. MERGED or CLOSED replaces the
 # row's open-PR and no-PR blockers with what work_blockers says for that state; files after the merge stay
 # held by the "not on the default branch" blocker close_self_held adds. A store that cannot be read is a wait
 # (exit 1, said on stdout), never the holder's stale OPEN; a PR the store here does not list (no origin, an
-# unlisted repo) or still reads open keeps the holder's row, which keeps the session. The lookup is in the
+# unlisted repo), still reads open, or (for a no-PR row) cannot be read keeps the holder's row, which keeps the session. The lookup is in the
 # cwd's repo only: a worker row's PR is always its checkout's (worker_git_facts).
 held_pr_now() {
-  local row="$1" pr state cwd branch line line_pr s ci why what
+  local row="$1" pr state cwd branch base line line_pr s ci head why what
   IFS=$'\t' read -r pr state cwd < <(jq -r '[.pr // "-", .pr_state // "-", .cwd // "-"] | @tsv' <<<"$row")
   if ! { [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; }; then printf '%s\n' "$row"; return 0; fi
   if [[ "$pr" =~ ^[0-9]+$ ]]; then
     [ "$state" = OPEN ] || { printf '%s\n' "$row"; return 0; }
   else
-    pr=""
-    branch="$(git -C "$cwd" branch --show-current 2>/dev/null)"
-    { [ -n "$branch" ] && [ "$branch" != "$(base="$(wp_base "$cwd")" && echo "${base#*/}")" ]; } \
-      || { printf '%s\n' "$row"; return 0; }
+    # Only a row that says it has no PR, on a branch that is not the default one (an unresolved base reads nothing).
+    pr="" base="$(wp_base "$cwd")" branch="$(git -C "$cwd" branch --show-current 2>/dev/null)"
+    if [ -z "$base" ] || [ -z "$branch" ] || [ "$branch" = "${base#*/}" ] \
+       || ! jq -e '(.blockers // []) | any(test(", no PR$"))' <<<"$row" >/dev/null 2>&1; then
+      printf '%s\n' "$row"; return 0
+    fi
   fi
   # Its own pass cache (prs_for and store_refresh write under CACHE), local so a caller's pass cache is untouched.
   local CACHE
@@ -581,17 +583,22 @@ held_pr_now() {
   else what="branch $branch" line="$(prs_for "$cwd" | awk -F'\t' -v b="$branch" '$1 == b {print; exit}')"; fi
   # Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
   if grep -q -e '^PR store refresh (' -e '^PR store (' "$CACHE/unreadable" 2>/dev/null; then
+    # A no-PR row the store cannot answer for keeps the holder's row, which keeps the session; only a stale OPEN is a wait.
+    [ -n "$pr" ] || { printf '%s\n' "$row"; return 0; }
     echo "after: this worker could not read $(sort -u "$CACHE/unreadable" | paste -sd, -) for $what; ask again once it reads"
     return 1
   fi
-  IFS=$'\t' read -r _ line_pr s ci _ <<<"$line"
+  IFS=$'\t' read -r _ line_pr s ci head _ <<<"$line"
   case "${s:-}" in MERGED|CLOSED) ;; *) printf '%s\n' "$row"; return 0 ;; esac
+  # A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
+  [ -n "$pr" ] || git -C "$cwd" merge-base --is-ancestor "${head:--}" HEAD 2>/dev/null || { printf '%s\n' "$row"; return 0; }
+  local nopr=false; [ -n "$pr" ] || nopr=true
   pr="$line_pr"
   why="$(work_blockers '' idle 0 0 0 30 1 0 0 "$pr" "$s" "${ci:--}" 1 - 1/1 -)"
   # A merge settles the plan-less "nothing merged" reason too (work_blockers' merged); a close without one does not.
-  jq -c --arg n "$pr" --arg s "$s" --arg ci "${ci:--}" --arg why "$why" '
+  jq -c --arg n "$pr" --arg s "$s" --arg ci "${ci:--}" --arg why "$why" --argjson nopr "$nopr" '
     .pr = $n | .pr_state = $s | .ci = (if $ci == "-" then null else $ci end)
-    | .blockers = ([(.blockers // [])[] | select(test("^PR #" + $n + " (open|failed validation)") or test(", no PR$")
+    | .blockers = ([(.blockers // [])[] | select(test("^PR #" + $n + " (open|failed validation)") or ($nopr and test(", no PR$"))
                      or ($s == "MERGED" and test("^(no plan file|plan has no ## Phases checklist) and nothing merged$")) | not)]
                    + ($why | split("; ") | map(select(. != ""))))' <<<"$row"
 }
@@ -606,13 +613,13 @@ held_item_now() {
   local -a done_slugs=()
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
-    st="$(agent-queue show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
+    st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
     [ "$st" = "done" ] && done_slugs+=("$slug")
   done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) is (running here|still open with every phase done or queued)$").s' <<<"$row" 2>/dev/null)
   [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
   jq -c --args '($ARGS.positional) as $d
     | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) is (running here|still open with every phase done or queued)$").s // "") as $s
-                     | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row"
+                     | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 
 # worker_state_push <state document>: on the lease holder, each fleet worker with a session in the document gets
