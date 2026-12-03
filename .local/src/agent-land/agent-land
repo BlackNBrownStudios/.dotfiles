@@ -652,8 +652,13 @@ elif [ "${#b[@]}" -gt 0 ]; then
           echo "item: $item row not re-pointed ($(lastline "$out")): agent-queue set $item row=$row_board:$row_key lane=$row_lane profile=$row_prof"
         fi
       fi
-    elif [[ "$out" == *"no open task matches "* ]] && row_closed "$row_board" "${b[-3]}"; then
-      echo "board: \"${b[-3]}\" was already closed, left as is"
+    elif [[ "$out" == *"no open task matches "* ]]; then
+      # A row neither open nor closed (never on this board, or dropped) has nothing to close: a line, as close_rows prints (ar-7460).
+      if row_closed "$row_board" "${b[-3]}"; then
+        echo "board: \"${b[-3]}\" was already closed, left as is"
+      else
+        echo "board: \"${b[-3]}\" is neither open nor done on $row_board ($(lastline "$out")), left as is"
+      fi
     else
       fail board "$(lastline "$out")"
     fi
