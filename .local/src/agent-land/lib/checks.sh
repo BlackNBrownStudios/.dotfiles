@@ -55,18 +55,17 @@ rerun_pending() {
 # RERUN_START_BUDGET; past it, it stops at checks naming the run, the wait and its failed jobs. Status 1
 # when there is none; a job read that fails counts as none, so the caller's own wait goes on.
 rerun_stuck() {
-  local run jobs hits='' age id wf att failed repo=''
-  while IFS= read -r run; do
+  local run jobs age id wf att failed what
+  IFS=$'\t' read -r age id wf att failed < <(while IFS= read -r run; do
     gh_read jobs run view "$(jq -r .databaseId <<<"$run")" "${R[@]}" --json jobs </dev/null || continue
-    hits+=$(jq -r --argjson r "$run" '(.jobs // []) as $j
+    jq -r --argjson r "$run" '(.jobs // []) as $j
       | select(($j | length) > 0 and all($j[]; .status == "completed") and ($r.startedAt // "") > ([$j[].completedAt // ""] | max))
       | [((now - ($r.startedAt | fromdateiso8601)) | floor), $r.databaseId, $r.workflowName, ($r.attempt // 1),
-         ([$j[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .name] | join(", "))] | @tsv' <<<"$jobs" 2>/dev/null)$'\n' || true
-  done < <(jq -c '.[] | select((.status | IN("queued", "requested", "pending")) and (.databaseId // 0) > 0)' <<<"$1" 2>/dev/null)
-  IFS=$'\t' read -r age id wf att failed < <(grep . <<<"$hits" | sort -rn | head -n 1) || return 1
-  [ "${#R[@]}" -eq 0 ] || repo=" ${R[*]}"
-  [ "$age" -lt "$RERUN_START_BUDGET" ] || fail checks "the re-run of $wf run $id, asked for $(since "$age") ago, never started: it is still attempt $att with no new job, past the $(since "$RERUN_START_BUDGET") CI budget, so its failed jobs stand: ${failed:-none named}. gh run cancel $id$repo, then gh run rerun $id$repo --failed (or push), and re-run"
-  echo "checks: not green: the re-run of $wf run $id, asked for $(since "$age") ago, has not started (still attempt $att, no new job); waiting up to $(since "$RERUN_START_BUDGET")"
+         ([$j[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .name] | join(", "))] | @tsv' <<<"$jobs" 2>/dev/null || true
+  done < <(jq -c '.[] | select((.status | IN("queued", "requested", "pending")) and (.databaseId // 0) > 0)' <<<"$1" 2>/dev/null) | sort -rn | awk 'NR == 1') || return 1
+  what="the re-run of $wf run $id, asked for $(since "$age") ago"
+  [ "$age" -lt "$RERUN_START_BUDGET" ] || fail checks "$what, never started: it is still attempt $att with no new job, past the $(since "$RERUN_START_BUDGET") CI budget, so its failed jobs stand: ${failed:-none named}. gh run cancel $id${R[*]:+ ${R[*]}}, then gh run rerun $id${R[*]:+ ${R[*]}} --failed (or push), and re-run"
+  echo "checks: not green: $what, has not started (still attempt $att, no new job); waiting up to $(since "$RERUN_START_BUDGET")"
   sleep "$CHECKS_QUEUED_POLL"
 }
 
@@ -78,13 +77,7 @@ since() { if [ "$1" -lt 120 ]; then echo "${1}s"; else echo "$(($1 / 60))m"; fi;
 # required-check count), or on a check the base requires that the head does not list (required_unlisted).
 # Every "checks: green" on GitHub passes it, the watch's and the rollup's alike: the rollup read after a
 # timed-out watch skipped both, so a re-run that dropped a failed required check read green (ar-7472).
-green_held() {
-  if rerun_pending "$1"; then
-    unlisted=0
-    return 0
-  fi
-  required_unlisted "$1"
-}
+green_held() { { rerun_pending "$1" && unlisted=0; } || required_unlisted "$1"; }
 
 # dead_required <names json>: whether none of the last CHECKS_DEAD_PRS PRs merged into <base> reported
 # any of these checks, so its app is gone and the ruleset only names it: fleet-platform's main kept
