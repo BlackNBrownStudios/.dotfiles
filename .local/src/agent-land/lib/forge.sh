@@ -161,22 +161,24 @@ pr_open_naming() {
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
 # body search a script can trust (its keyword index may be off), so this lists them all, a page of
 # SO_FORGEJO_PAGE at a time, and split_gate reads each body.
-# On a GitHub landing, an owner Forgejo has no user for (its message "... does not exist") has no PRs there, so it lists none; without this a GitHub org with no Forgejo namesake could never land.
-# Any other failure, and that one on a Forgejo landing (whose owner must exist), refuses loudly, never passes on an empty list.
+# On a GitHub landing, an owner Forgejo has no user for has no PRs there, so it lists none. That is asked first, of the public
+# user lookup without the token (404), not read from the search's 400: a token without read:issue gets a 403 for every owner
+# and a worker with no token gets none, so a GitHub org with no Forgejo namesake could never land (ar-7359, since #4360).
+# A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
+# Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
   local host out all='[]' page=1
   host=${fj%%/*}
   [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
   [ -n "$host" ] || { echo '[]'; return 0; }
+  [ -n "$fj" ] || [ "$("${SO_CURL:-curl}" -s -o /dev/null -w '%{http_code}' --max-time 30 "https://$host/api/v1/users/$1" 2>/dev/null)" != 404 ] ||
+    { echo '[]'; return 0; }
   [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
   while :; do
     # out holds curl's stderr, then the body: the message is read from the JSON line.
-    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) || {
-      [[ -z "$fj" && "$page" = 1 && "$(jq -rR 'fromjson? | .message? // empty' <<<"$out" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]] &&
-        { echo '[]'; return 0; }
-      echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1
-    }
+    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) ||
+      { echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1; }
     all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
       { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
     [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break

@@ -439,21 +439,25 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
 }
 
 @test "a GitHub owner with no Forgejo user has no Forgejo PRs, so the split search passes it" {
-  # NEGATIVE CONTROL: before this, Forgejo's 400 "user does not exist" for a GitHub org with no Forgejo
-  # namesake refused every landing of that org. Another 400 still refuses.
+  # NEGATIVE CONTROL: before ar-7359 the owner was read from the search's 400, which a token without
+  # read:issue never reached (a 403 for every owner), so every landing of that org was refused.
   forgejo
-  touch "$NOTES_FIXTURE/fj.search.bad400"
-  run "$LAND" 42 --item ship
-  assert_failure 2
-  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
-  rm "$NOTES_FIXTURE/fj.search.bad400"
-  touch "$NOTES_FIXTURE/fj.search.noowner"
-  : >"$LOG"
+  touch "$NOTES_FIXTURE/fj.user.none" "$NOTES_FIXTURE/fj.search.bad400"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'item: ship done with pr:o/r#42'
-  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=1$' "$LOG"
+  run grep -c '^curl GET users/o$' "$LOG"
   assert_output 1
+  run grep -c 'issues/search' "$LOG"
+  assert_output 0
+}
+
+@test "an owner lookup that gets no answer goes on to the search, which still refuses a failure" {
+  forgejo
+  touch "$NOTES_FIXTURE/fj.user.down" "$NOTES_FIXTURE/fj.search.bad400"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
 }
 
 @test "a failed split search refuses the full landing with nothing touched" {
