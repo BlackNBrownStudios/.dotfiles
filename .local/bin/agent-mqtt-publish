@@ -234,8 +234,8 @@ bar_here() { command -v hub >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1;
 # watches_here -> rc 0 when this machine sends the watch states: it holds Sentinel's lease, so its
 # watch-companion state is live. A machine Sentinel left keeps the states it last wrote, and every
 # agentctl status write here republished them as live reds (razer-laptop, 64 of them, 2026-12-02).
-# Read once a run into WATCH_RC: 1 means another machine holds it, so the states sent here are
-# retracted; 2 means no holder is known here (no lease record yet), so they are kept as sent.
+# Read once a run into WATCH_RC: only 1 (another machine holds it) retracts the states sent here; any
+# other rc (2 no holder known here, 127 no fleet-lease) keeps them as sent and sends no new ones.
 watches_here() { fleet-lease held --lane sentinel >/dev/null 2>&1; }
 
 # watch_manifests: sets WFILES to the manifests this run publishes (a paused one shows as paused) and
@@ -243,7 +243,7 @@ watches_here() { fleet-lease held --lane sentinel >/dev/null 2>&1; }
 # retracts the ones sent before.
 watch_manifests() {
     WFILES=()
-    [ "$WATCH_RC" = 0 ] || return 0
+    [ "${WATCH_RC:-}" = 0 ] || return 0
     load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
     WFILES=("$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused)
 }
@@ -563,7 +563,7 @@ main() {
         [ -f "$f" ] || continue
         topic="$(basename "$f")"; topic="${topic//%//}"
         [ -n "${want[$topic]:-}" ] && continue
-        [ "$WATCH_RC" = 2 ] && case "$topic" in agents/"$HOST_ID"/watch/*|homeassistant/sensor/agent_"$HOST_ID"_watch_*/config) continue ;; esac
+        [ "$WATCH_RC" != 1 ] && case "$topic" in agents/"$HOST_ID"/watch/*|homeassistant/sensor/agent_"$HOST_ID"_watch_*/config) continue ;; esac
         publish "$topic" "" || { say "publish failed ($MQTT_HOST:$MQTT_PORT)"; return 1; }
         rm -f "$f"
         sent=$((sent + 1))

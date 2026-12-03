@@ -191,16 +191,19 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   grep -q "^agents/testhost/runner/alpha"$'\t' "$PUBLOG"
 }
 
-# A machine with no lease record yet (rc 2) cannot tell whether it runs Sentinel, so it keeps the
-# watch states it sent instead of clearing every watch entity until its next renew.
+# A machine with no lease record yet (rc 2), or whose fleet-lease is missing or broken (127), cannot
+# tell whether it runs Sentinel, so it keeps the watch states it sent instead of clearing every watch
+# entity until its next renew.
 @test "a machine that knows no holder of Sentinel's lease keeps the watches it sent" {
   "$PUB" --quiet
-  : > "$PUBLOG"
-  FLEET_LEASE_SENTINEL_RC=2 run "$PUB" --quiet
-  assert_success
-  run grep -q "watch" "$PUBLOG"
-  assert_failure
-  [ -f "$HOME/.local/state/agent-mqtt/sent/agents%testhost%watch%skill_drift" ]
+  for rc in 2 127; do
+    : > "$PUBLOG"
+    FLEET_LEASE_SENTINEL_RC=$rc run "$PUB" --quiet
+    assert_success
+    run grep -q "watch" "$PUBLOG"
+    assert_failure
+    [ -f "$HOME/.local/state/agent-mqtt/sent/agents%testhost%watch%skill_drift" ]
+  done
 }
 
 # ar-4306: a peer that does not hold the lease (its store clone may be days stale) sends no
