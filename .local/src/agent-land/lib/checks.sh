@@ -294,7 +294,7 @@ wait_checks() {
     esac
     # A failed read is not "0 queued": it would reach no_checks and land on the local gate with a run
     # still queued. A count that is not a number is a failed read too.
-    pr_runs_read queued --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length' && [[ $queued =~ ^[0-9]+$ ]] || {
+    head_open_runs queued && [[ $queued =~ ^[0-9]+$ ]] || {
       [ -n "$gh_err" ] || gh_err="not a count: $queued"
       net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
       net_retry "$gh_err"
@@ -309,6 +309,12 @@ wait_checks() {
     [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }
     sleep "$CHECKS_POLL"
   done
+}
+
+# head_open_runs VAR: how many runs on HEAD have not completed, into VAR (pr_runs_read's status): what
+# wait_checks waits on while no check is listed, and what head_run_replaces keeps before the gate.
+head_open_runs() {
+  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length'
 }
 
 # no_checks: none reported after CHECKS_TRIES polls and any first-run wait, on either forge. Lands
@@ -501,8 +507,9 @@ head_checks_red() {
 }
 
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
-# pending, passed or skipped (a gh read that a network error lost counts as pending), or an open run
-# on the head that replaces every other one (head_run_replaces); before_waits is the catch_up after
+# pending, passed or skipped (a gh read that a network error lost counts as pending), or its run is
+# still to come: none listed but a run open on the head, or each failed or cancelled check replaced
+# by a newer open run of its workflow (head_run_replaces); before_waits is the catch_up after
 # count its run starts at. A re-run after a checks timeout merged a moved base before the gate every
 # time, so a run slower than the wait never finished (ar-5865: #3800 merged main up three times in
 # three hours on a saturated runner pool; dotfiles#3778 three times on 2026-11-27, ar-7348).
@@ -539,11 +546,11 @@ head_run_replaces() {
   local n bad c
   case $1 in
   none)
-    pr_runs_read n --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length' || return 1
+    head_open_runs n || return 1
     [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
     echo "no check listed yet, but a run is open on the head" ;;
   stale)
-    pr_checks_read bad --json name,bucket,workflow,event,completedAt,link -q '[.[] | select(.bucket != "pass" and .bucket != "pending" and .bucket != "skipping")]' || true  # gh exits 1 while a check fails
+    pr_checks_read bad --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "cancel")) + map(select(.bucket == "fail"))' || true  # gh exits 1 while a check fails
     jq -e 'type == "array" and length > 0' <<<"$bad" >/dev/null 2>&1 || return 1
     while IFS= read -r c; do
       n=$(newer_runs "[$c]") && [[ $n =~ ^[1-9][0-9]*$ ]] || return 1

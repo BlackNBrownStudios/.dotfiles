@@ -175,7 +175,7 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
 @test "behind main before the checks with a cancelled check whose newer run is queued on the head: that run is waited on, nothing pushed, and the green head lands behind a move that picks its tests (ar-7348)" {
   touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
   echo stale >"$NOTES_FIXTURE/checks.live"
-  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.superseded"
+  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
   echo "$QUEUED_RUN" >"$NOTES_FIXTURE/runs.open"
   printf '2\n' >"$NOTES_FIXTURE/behind"
   run "$LAND" 42 --item ship
@@ -193,10 +193,22 @@ QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"C
   no_merge_up
 }
 
+@test "behind main before the checks with two cancelled checks and a newer run for only one: merged up before the gate, as before (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  jq -c '. + [.[0] | .name = "gate guard" | .workflow = "gate guard"]' <<<"$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  echo "$QUEUED_RUN" >"$NOTES_FIXTURE/runs.open"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "waiting on it before any merge"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
 @test "behind main before the checks with a cancelled check and no newer run of its workflow on the head: merged up before the gate, as before (ar-7348)" {
   touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
   echo stale >"$NOTES_FIXTURE/checks.live"
-  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.superseded"
+  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
   run "$LAND" 42 --item ship
   assert_success
