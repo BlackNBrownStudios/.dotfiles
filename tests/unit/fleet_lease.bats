@@ -323,7 +323,7 @@ EOS
   run on a check
   assert_success
   assert_output ""
-  # Another machine holding a live lease is a state: Sentinel holds tools and checks fleet from there.
+  # Another machine holding a live lease is a state, so the check reads the same from any machine.
   run on b check
   assert_success
   assert_output ""

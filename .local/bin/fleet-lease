@@ -461,7 +461,7 @@ cmd_status() {
 }
 
 # cmd_check: the lease as the remote that decides (the first that answers) holds it, read from any
-# machine: Sentinel holds `tools`, so it checks `fleet` from wherever that is. A fault is no holder, the
+# machine, so Sentinel need not hold the lease it checks. A fault is no holder, the
 # expiry closing in (the holder's renewer stopped, a MARGIN_S before it lapses; the renewer writes with
 # half the TTL left, so a live one never gets that close), or this machine's own record disagreeing with
 # the remote about whether this machine holds it. Another machine holding the lease is a state.
