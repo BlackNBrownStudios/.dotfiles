@@ -323,7 +323,7 @@ EOS
   run on a check
   assert_success
   assert_output ""
-  # Another machine holding a live lease is a state, so the check reads the same from any machine.
+  # Another machine holding a live lease is a state, not a fault: check passes from a non-holder.
   run on b check
   assert_success
   assert_output ""
