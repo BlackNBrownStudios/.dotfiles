@@ -377,11 +377,12 @@ fn read_costs() -> crate::costs::Costs {
     costs
 }
 
-/// The queue head must be the chain line, whose Done count is the Done card's shipped.
+/// The queue head must be the chain line, whose last count (the done node, named by its
+/// `plain()` word: an icon chip reads as its label) is the Done card's shipped.
 fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
-    let done = format!("Done {shipped}");
-    (!chain.starts_with("Chain: ") || !chain.ends_with(&done))
-        .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
+    let last = chain.rsplit(' ').next();
+    (!chain.starts_with("Chain: ") || last != Some(shipped))
+        .then(|| format!("phone queue: {chain:?}, the Done card says {shipped}"))
 }
 
 /// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and
@@ -624,7 +625,7 @@ fn the_queue_line_is_the_chain_and_says_how_long_the_oldest_waited() {
     assert_eq!(
         texts(&p, "queue"),
         [
-            "Chain: In 4 Board 312 Q 2 Running 1 CI 0 Done 0",
+            "Chain: Inbox 4 Board 312 Up next 2 Running 1 On a PR 0 Done today 0",
             "oldest waited 37h, $6.54 per PR (28d $7.00)",
         ]
     );
@@ -792,7 +793,7 @@ fn an_all_green_fleet_is_one_line_a_section() {
             "unity-core-playground 57 PRs",
             "dotfiles 28 PRs",
             "Agents: 2 working",
-            "Chain: In 4 Board 312 Q 0 Running 1 CI 0 Done 0",
+            "Chain: Inbox 4 Board 312 Up next 0 Running 1 On a PR 0 Done today 0",
             "CI: 6 running, 1/1 up",
         ]
     );
