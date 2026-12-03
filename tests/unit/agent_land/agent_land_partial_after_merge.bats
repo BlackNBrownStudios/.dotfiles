@@ -460,6 +460,21 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
 }
 
+@test "an owner lookup that is not Forgejo's own 'does not exist' goes on to the search, which still refuses a failure" {
+  forgejo
+  touch "$NOTES_FIXTURE/fj.search.bad400"
+  for f in fj.user.proxy404 fj.user.403 ''; do
+    [ -z "$f" ] || touch "$NOTES_FIXTURE/$f"
+    : >"$LOG"
+    run "$LAND" 42 --item ship
+    assert_failure 2
+    assert_output --partial 'split: the search for open PRs naming ship failed'
+    run grep -c 'issues/search' "$LOG"
+    assert_output 1
+    [ -z "$f" ] || rm "$NOTES_FIXTURE/$f"
+  done
+}
+
 @test "a failed split search refuses the full landing with nothing touched" {
   touch "$NOTES_FIXTURE/search.fail"
   run "$LAND" 42 --item ship

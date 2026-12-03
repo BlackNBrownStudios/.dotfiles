@@ -404,12 +404,15 @@ forgejo() {
   cat >"$SANDBOX/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 F=$NOTES_FIXTURE
-# fj.user.none: Forgejo has no user named as the owner (404); fj.user.down: the lookup gets no answer.
+# fj.user.none: Forgejo has no user named as the owner (404 with its message); fj.user.proxy404: a bare 404; fj.user.403; fj.user.down: the lookup gets no answer.
 # The lookup is public: it sends no token, so it is answered before the token check.
 case "${*: -1}" in https://forgejo.example/api/v1/users/*)
   printf 'curl GET users/%s\n' "${*: -1}" | sed 's#https://forgejo.example/api/v1/users/##' >>"$F/calls.log"
   [ ! -f "$F/fj.user.down" ] || exit 7
-  [ -f "$F/fj.user.none" ] && echo 404 || echo 200
+  if [ -f "$F/fj.user.none" ]; then printf '{"message":"user does not exist [uid: 0, name: o]"}\n404\n'
+  elif [ -f "$F/fj.user.proxy404" ]; then printf 'not found\n404\n'
+  elif [ -f "$F/fj.user.403" ]; then printf '{"message":"token scope"}\n403\n'
+  else printf '{"login":"o"}\n200\n'; fi
   exit 0 ;; esac
 grep -q 'Authorization: token tok' || { echo 'curl: no token on stdin' >&2; exit 2; }
 url=${*: -1} method=GET data=''

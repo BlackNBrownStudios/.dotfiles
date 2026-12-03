@@ -162,7 +162,7 @@ pr_open_naming() {
 # body search a script can trust (its keyword index may be off), so this lists them all, a page of
 # SO_FORGEJO_PAGE at a time, and split_gate reads each body.
 # On a GitHub landing, an owner Forgejo has no user for has no PRs there, so it lists none. That is asked first, of the public
-# user lookup without the token (404), not read from the search's 400: a token without read:issue gets a 403 for every owner
+# user lookup without the token (a 404 with Forgejo's own "does not exist" message, so a proxy's 404 is no answer), not read from the search's 400: a token without read:issue gets a 403 for every owner
 # and a worker with no token gets none, so a GitHub org with no Forgejo namesake could never land (ar-7359, since #4360).
 # A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
@@ -172,8 +172,10 @@ fj_open_prs() {
   host=${fj%%/*}
   [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
   [ -n "$host" ] || { echo '[]'; return 0; }
-  [ -n "$fj" ] || [ "$("${SO_CURL:-curl}" -s -o /dev/null -w '%{http_code}' --max-time 30 "https://$host/api/v1/users/$1" 2>/dev/null)" != 404 ] ||
-    { echo '[]'; return 0; }
+  if [ -z "$fj" ] && out=$("${SO_CURL:-curl}" -s -w '\n%{http_code}' --max-time 30 "https://$host/api/v1/users/$1" 2>/dev/null) &&
+    [ "${out##*$'\n'}" = 404 ] && [[ "$(jq -rR 'fromjson? | .message? // empty' <<<"${out%$'\n'*}" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]]; then
+    echo '[]'; return 0
+  fi
   [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
   while :; do
     # out holds curl's stderr, then the body: the message is read from the JSON line.
