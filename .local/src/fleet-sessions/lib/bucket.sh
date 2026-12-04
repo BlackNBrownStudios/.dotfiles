@@ -654,6 +654,9 @@ bucket_facts() {
         "failed "*) validate_failed_bucket "$pr" "${wait_on#failed }" "$item" "$dirty" "$inpr"; return ;;
         *) echo "WORKING PR #$pr waiting on $wait_on"; return ;;
       esac
+      if pr_left "$item" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then
+        local s="${item#moved:}"; echo "DONE PR #$pr stays with its item ${s%% *}, which ${s#* }"; return
+      fi
       case "$ci" in
         FAIL)    echo "STALLED PR #$pr CI red" ;;
         NOSTART) echo "WORKING PR #$pr CI never started (its jobs ran no steps), waiting on billing" ;;
@@ -710,6 +713,21 @@ validate_failed_bucket() {
 
 # validate_failed_done <item> <dirty> <in_pr>: validate_failed_bucket reads DONE.
 validate_failed_done() { [[ "$1" == moved:* ]] && [ "$2" = 0 ] && [ "$3" = 1 ]; }
+
+# pr_left <item> <pr> <ci> <dirty> <in_pr> [<job>]: the session's open PR stays with an item that closed without landing
+# it (cancelled or failed, item_of's where), nothing here is outside the PR, and no gate or queue waiter still runs.
+# The item's close note and its board row own the PR and any phase the close dropped, as with handed_off and
+# validate_failed_done, so the session is DONE. Not one: a PR other than the one the item recorded (when it recorded
+# one), a red PR (nobody else will see it), an item that landed (an open PR beside it is unlanded), or one requeued or
+# running elsewhere (it may still take this session's commits, validate_failed_bucket). Why: db-527 closed cancelled
+# with unity-core #1271 open and green for a later run (judge split, ask qFFOuS), and agent-20 read STALLED green, not
+# merged, 9.6h (ar-5878, 2026-12-03).
+pr_left() {
+  local w="${1##* moved on (}"; w="${w%)}"
+  [[ "$1" == moved:*" moved on ("*")" ]] && [[ "${w%% *}" == cancelled || "${w%% *}" == failed ]] || return 1
+  [[ "$w" != *" pr "* ]] || [ "${w##* pr }" = "${2##*#}" ] || return 1
+  [ "$3" != FAIL ] && [ "$4" = 0 ] && [ "$5" = 1 ] && [ "${6:--}" != gate ] && [ "${6:--}" != queue ]
+}
 
 # handed_off <item> <pr> <dirty> <in_pr> [<job>] -> exit 0 when this session's open PR is another item's and
 # nothing here is outside it: no dirty file, HEAD inside the PR, and no live waiter (gate or queue) still
@@ -814,7 +832,7 @@ session_finished() {
 work_blockers() {
   local ids="$1"; shift
   local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 vfail=0 out="" nm="" mwhy="nothing merged" cs=""
+        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
   [ "${18:--}" = - ] || nm=" (${18})"
   # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
   # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
@@ -834,10 +852,11 @@ work_blockers() {
       [ "$inpr" != 1 ] && b+=("commits after merged PR #$pr") ;;
     OPEN) if handed_off "${20:--}" "$pr" "$dirty" "$inpr" "${17:--}"; then merged=1
           elif [[ "${21:--}" == "failed "* ]]; then
-            if validate_failed_done "${20:--}" "$dirty" "$inpr"; then merged=1 vfail=1
+            if validate_failed_done "${20:--}" "$dirty" "$inpr"; then merged=1 left=1
             else b+=("PR #$pr failed validation (${21#failed })"); fi
           elif [[ "${21:--}" == "lapsed "* ]]; then b+=("PR #$pr open, ${21#lapsed } has nobody landing it")
           elif [ "${21:--}" != - ]; then b+=("PR #$pr open, waiting on ${21}")
+          elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1
           else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
@@ -849,8 +868,8 @@ work_blockers() {
         [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
       fi ;;
   esac
-  # A failed validation sent the item and its phase back to the queue (validate_failed_bucket): no phase is left here.
-  [ "$vfail" = 1 ] ||
+  # A failed validation (validate_failed_bucket) or an item that moved on with the PR (pr_left) took its phases along: none is left here.
+  [ "$left" = 1 ] ||
   case "$phases" in
     # An item that moved on took the work with it: nothing here is left to finish.
     -) [ "$merged" = 1 ] || [[ "${20:--}" == moved:* ]] || b+=("no plan file and $mwhy") ;;
