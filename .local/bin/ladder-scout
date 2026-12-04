@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # ladder-scout [-n]: list the models each litellm-key source's key may call (`claude-acct models`, one call a run),
 # check each against harnesses.json models, canary-lanes and lanes.yaml trainee.candidates, and file one board row
-# per gap (one the intake gate refuses is kept with `notes improve`). Edits no tracked file; -n files nothing; exit 1 when a source is unread. Method: fleet-bench skill.
+# per gap. Edits no tracked file; -n files nothing; exit 1 when a source is unread. Method: fleet-bench skill.
 
 set -uo pipefail
 
@@ -59,9 +59,10 @@ file_row() {
     # files it again. ar-4272: every exit 6 read as a failure, so nightly-measure failed every night after the
     # 11-29 gate.
     if (( rc == 6 )) && grep -qF "takes a session's row only as an evidenced fault" <<<"$err"; then
-        "$NOTES" improve agent-runtime --why "ladder-scout gap; the intake gate takes no gap row" -- "$title" </dev/null >/dev/null 2>&1; rc=$?
+        # Exit 0 for a line already there too; exit 3 says the text is board work, which the gate just refused: a fault.
+        err=$("$NOTES" improve agent-runtime --why "ladder-scout gap; the intake gate takes no gap row" -- "$title" </dev/null 2>&1 >/dev/null); rc=$?
         (( rc == 0 )) && { printf '%s\t%s\n' "$key" "$NOW" >> "$filed"; kept=$((kept + 1)); echo "  kept as an improvement (the intake gate takes no gap row): $title"; return 0; }
-        echo "  could not keep the improvement for $key (notes improve exit $rc)" >&2; bad="${bad:+$bad, }improvement for $key refused (notes improve exit $rc)"; return 0
+        echo "  could not keep the improvement for $key (notes improve exit $rc${err:+: ${err:0:200}})" >&2; bad="${bad:+$bad, }improvement for $key refused (notes improve exit $rc)"; return 0
     fi
     if (( rc == 6 )) && grep -qE 'intake\.daily_cap|is paused for intake|intake is closed for every board' <<<"$err"; then
         held=$((held + 1)); echo "  held by the board's intake (daily cap, pause or hold), filed again next run: $title"; return 0
