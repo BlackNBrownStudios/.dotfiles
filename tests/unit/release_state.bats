@@ -13,7 +13,7 @@ setup() {
   load '../helpers/sandbox'
   load '../helpers/store'
   sandbox_init basic
-  load '../helpers/release_state'
+  load 'release_state/common'
   release_state_setup
 }
 
