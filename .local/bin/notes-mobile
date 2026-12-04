@@ -8,8 +8,9 @@
 # Designed for the Termux:Widget home-screen shortcut (~/.shortcuts/notes) but works on
 # any machine for testing.
 #
-# Both tmux clients that draw run with -u: a Termux:Widget tap can start with no UTF-8 locale,
-# and tmux then draws every non-ASCII character as `_` (ar-7513).
+# Every tmux client a tap starts is told the terminal is UTF-8 (Termux always is): the phone's
+# with -u, the PC's hub client with LC_CTYPE, since a tap and an ssh command can both come up
+# with no locale, and tmux then draws every non-ASCII character as `_` (ar-7513).
 #
 # The persistent `notes` tmux session is what makes it "stay there": reopening
 # the phone reattaches to the same nvim, switched to today's note once the day
@@ -71,7 +72,7 @@ hub_reachable() { ssh "${SSH_OPTS[@]}" "$HUB_HOST" true </dev/null >/dev/null 2>
 # screen until Enter rather than closing the window with no word.
 open_hub() {
     # shellcheck disable=SC2016 # expanded by the inner bash, from its own arguments
-    local run='ssh -t "$@" "~/.local/bin/tmx root hub" && exit
+    local run='ssh -t "$@" "LC_CTYPE=C.UTF-8 ~/.local/bin/tmx root hub" && exit
 printf "\nhub failed on %s (exit %s); Enter closes\n" "${@: -1}" "$?"; read -r _'
     if ! command -v tmux >/dev/null 2>&1; then
         bash -c "$run" _ "${SSH_OPTS[@]}" "$HUB_HOST"
