@@ -324,7 +324,7 @@ launch_env() {
     local f="$HOME/.config/shared-hooks/claude-telemetry.sh" env
     [[ -z "${2:-}" ]] || printf 'AGENT_QUEUE_ITEM=%q ' "$2"
     # shellcheck disable=SC2016
-    env=$(AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env "$2"' _ "$f" "$1") ||
+    [ -f "$f" ] && env=$(AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env "$2"' _ "$f" "$1") ||
         { echo "claude-acct: no launch env from $f; the resume exports no telemetry" >&2; return 0; }
     printf '%s' "$env"
 }

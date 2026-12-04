@@ -43,7 +43,7 @@ token_env() {
 telemetry_env() {
   local f="$HOME/.config/shared-hooks/claude-telemetry.sh" env
   # shellcheck disable=SC2016
-  env=$(AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env "$2"' _ "$f" "$1") ||
+  [ -f "$f" ] && env=$(AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env "$2"' _ "$f" "$1") ||
     { say "no launch env from $f, so this start exports no telemetry and keeps the tmux server's Claude session vars"; return 0; }
   printf '%s' "$env"
 }
