@@ -83,7 +83,7 @@ test("components.css defines each primitive and its tones from tokens.css alone,
   const css = read("components.css");
   for (const c of PRIMITIVES) assert.match(css, new RegExp(`(^|\\n)\\.${c} \\{`), `no components.css rule for .${c}`);
   for (const t of ["ok", "warn", "bad"]) assert.match(css, new RegExp(`\\.kb-tile\\[data-tone=${t}\\]`), `no kb-tile tone ${t}`);
-  assert.equal(css.match(/#[0-9a-f]{3,8}\b|rgba?\(|font-family/gi), null, "use tokens.css values (ui.md rule 1)");
+  assert.equal(css.match(/#[0-9a-f]{3,8}\b|rgba?\(|font-family:(?!\s*var\()/gi), null, "use tokens.css values (ui.md rule 1)");
   const phone = readFileSync(new URL("static/ui.js", awDir), "utf8").match(/PHONE_WIDTH = "\(max-width: (\d+)px\)"/)[1];
   assert.match(css, new RegExp(`@media \\(max-width: ${phone}px\\) \\{[^}]*\\.kb-card \\{`), "the card's phone layout sits at the width ui.js names (ui.md rule 14)");
 });
