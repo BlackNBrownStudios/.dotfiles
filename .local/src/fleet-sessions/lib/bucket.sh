@@ -856,8 +856,7 @@ work_blockers() {
             else b+=("PR #$pr failed validation (${21#failed })"); fi
           elif [[ "${21:--}" == "lapsed "* ]]; then b+=("PR #$pr open, ${21#lapsed } has nobody landing it")
           elif [ "${21:--}" != - ]; then b+=("PR #$pr open, waiting on ${21}")
-          elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1
-          else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
+          elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1; else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
       cs="$(canary_open "${20:--}")"
