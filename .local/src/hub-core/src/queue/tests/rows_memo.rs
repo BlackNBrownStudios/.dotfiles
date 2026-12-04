@@ -713,7 +713,15 @@ fn an_unchanged_store_runs_list_and_stats_once_for_every_view() {
 
 #[test]
 fn a_queue_change_reads_today_again_and_keeps_the_earlier_finished_days() {
-    let r = Rig::new("past", true);
+    for shared in [false, true] {
+        today_and_past_days(shared);
+    }
+}
+
+/// The split read, on one thread or on two (`Runner::shared`, what `System` offers).
+fn today_and_past_days(shared: bool) {
+    let mut r = Rig::new(if shared { "past-shared" } else { "past" }, true);
+    r.shared = shared;
     let old = days_ago(2);
     std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
     r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
@@ -747,6 +755,13 @@ fn a_queue_change_reads_today_again_and_keeps_the_earlier_finished_days() {
     );
     window();
     assert_eq!(r.runs(), 4);
+    r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.touch("queue/queued/q.md", "z", 40);
+    assert_eq!(
+        list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap_err(),
+        "agent-queue: store unreadable",
+        "a failed read of today is the list's error, never the kept days alone"
+    );
 }
 
 #[test]

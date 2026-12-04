@@ -261,7 +261,8 @@ impl Memo {
     }
 
     /// The items that finished in the window before today: `agent-queue list --state done
-    /// --since <DONE_DAYS - 1 days ago>` less today's, which `today` holds. Days that hold no item
+    /// --since <DONE_DAYS - 1 days ago>` less today's, which `today` holds (agent-queue has no
+    /// end day, so the run lists today's too and they are dropped here). Days that hold no item
     /// run nothing.
     fn past(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
         let ttl = self.ttl.max(Duration::from_secs(PAST_SECS));
