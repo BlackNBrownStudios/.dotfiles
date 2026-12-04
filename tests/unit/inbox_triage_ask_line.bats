@@ -13,7 +13,7 @@ setup() {
   agent_conf_seed
   # shellcheck source=/dev/null
   . "$REPO_ROOT/.local/bin/agentctl-inbox-triage"
-  LOG="$BATS_TEST_TMPDIR"
+  LOG="$BATS_TEST_TMPDIR"; : >"$LOG/moved"
   say() { :; }
   note() { :; }
   split_waiting() { :; }
