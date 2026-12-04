@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-web's Queue, answer, Home and Projects cards, the Daily tab, the Log's hour chart and project groups, the Sessions list and its conversation, the Sessions Runners rows, Infra's Red fixes and the shared table on Infra's Jobs, the Schedules tab, the Costs tab and the tab skeleton they share (tblTab)
-# are drawn by the real scripts, so they are tested against them (tests/agent-web/{queue,waiting,home,overview,projects,focus,log,intake,triage,sessions,convo,fleet,alerts,infra,jobs,schedules,releases,costs,settings,table,heads,look,readers,links,drawn,pack,text,kit}.test.mjs); skips where node is absent.
+# are drawn by the real scripts, so they are tested against them (tests/agent-web/{queue,waiting,home,overview,projects,focus,log,intake,triage,sessions,convo,fleet,alerts,infra,jobs,schedules,releases,costs,settings,table,heads,look,readers,links,drawn,pack,text,kit,sites}.test.mjs); skips where node is absent.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -180,5 +180,10 @@ setup() {
 
 @test "web-kit kb-ui.js, ui.css and components.css: the shared renderers, primitives and their rules (ui.md rules 15, 16)" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/kit.test.mjs"
+  assert_success
+}
+
+@test "agent-web app.js: a site's tab hops to its host at most once, and a bare address stays (ar-7550)" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/sites.test.mjs"
   assert_success
 }
