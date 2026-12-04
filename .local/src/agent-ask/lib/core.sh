@@ -72,12 +72,8 @@ load_ask() {
   done < "$1"
 }
 
-# path of an ask id, searching every project dir; prints nothing if not found
-find_ask() {
-  local id="$1" f
-  f="$(find "$ASKS_ROOT" -mindepth 2 -maxdepth 2 -name "${id}.md" -print -quit 2>/dev/null)"
-  [ -n "$f" ] && printf '%s\n' "$f"
-}
+# path of an ask id, searching every project dir; prints nothing if not found (ask-store.sh)
+find_ask() { ask_file "$1"; }
 
 # queue_changed: the queue's one change signal. fleet-state.path watches this file, so a post,
 # answer or cancel refreshes the fleet state document (and the phone) within seconds, not at
