@@ -396,6 +396,43 @@ answer() {
   pt "$p" "$lane" done "$id" --proof "ingest:$(date +%F)"
 }
 
+# ask_project_of <text>: the project of the asks a line names by id (a word of six letters and
+# digits, agent-ask's mktemp name, found in the store), when all of them are on that one project.
+# Fails when it names no ask, or asks on two projects.
+ask_project_of() {
+  local w f p="" words
+  read -r -a words <<<"${1//[^A-Za-z0-9_-]/ }"
+  for w in "${words[@]}"; do
+    [[ "$w" =~ ^[A-Za-z0-9]{6}$ ]] || continue
+    f="$(ask_file "$w")" || continue
+    f="${f%/*}"; f="${f##*/}"
+    [ -z "$p" ] || [ "$p" = "$f" ] || return 1
+    p="$f"
+  done
+  [ -n "$p" ] && printf '%s\n' "$p"
+}
+
+# asks_out <seen> <missed> <asked> <fresh>: pass's outbox lines (its `ob`) that name asks of one
+# project move there with no model, as a `#p:` tag does, and leave `ob`: the ask already says
+# where its work is, and asking the person which project kept both waiting (ar-7529). Only the
+# person's lines, not yet seen or asked about: a session's line goes to the model, since it may be
+# about the ask system itself. A line that does not move (an ask on no project the CLI knows, a
+# failed move) stays in `ob` for the model.
+asks_out() {
+  local named='[]' raw text ap mrc rc=0
+  while IFS=$'\x1f' read -r -d '' raw text; do
+    ap="$(ask_project_of "$text")" || continue
+    [ -z "$ONLY" ] || [ "$ap" = "$ONLY" ] || continue
+    move_out "$ap" "$raw" "$text" "names an ask on $ap" tagged; mrc=$?
+    [ "$mrc" = 0 ] || { [ "$mrc" = "$EX_NO_PROJECT" ] || rc=1; continue; }
+    named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")"
+  done < <(jq -j --argjson seen "$1" --argjson missed "$2" --argjson asked "$3" --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" ".[]
+    | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
+    | {from: \"outbox\", raw, text} | $4 | .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
+  ob="$(jq -c --argjson n "$named" '[.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
+  return "$rc"
+}
+
 # The flag every notes inbox writer touches (`ptask add`, the Focus sweep): its stamp, or empty.
 flag_state() { [ -n "$FLAG" ] && cat "$FLAG" 2>/dev/null; }
 
