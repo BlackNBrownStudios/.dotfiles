@@ -492,6 +492,41 @@ sessions_figures() {
   [ "$(cat "$NOTES_FIXTURE/getent.calls")" = 3 ]
 }
 
+# --runner is agentctl's report after a skipped start: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541), and a skip changes one runner's status.
+@test "--runner sends that runner's entity alone: no summary reader runs and nothing is deleted (ar-7541)" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  seed_runner beta
+  seed_status beta idle '' '' 1789700200
+  rm "$AGENTCTL_CONF_DIR/alpha.conf"
+  overview_stub 'echo x >> "$NOTES_FIXTURE/phone.runs"; exit 1'
+  run "$PUB" --quiet --runner beta
+  assert_success
+  assert_equal "$(wc -l < "$PUBLOG")" 2
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/runner/beta)")" idle
+  run grep -c '^agents/testhost/runner/alpha'$'\t' "$PUBLOG"
+  assert_output 0
+  [ ! -e "$NOTES_FIXTURE/phone.runs" ]
+  # Negative control: the whole run does read the summaries and delete the runner whose conf went.
+  run "$PUB" --quiet
+  assert_success
+  [ -e "$NOTES_FIXTURE/phone.runs" ]
+  grep -qxF "agents/testhost/runner/alpha"$'\t' "$PUBLOG"
+}
+
+@test "--runner: a runner with no conf sends nothing; a name that is not one is refused" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  run "$PUB" --quiet --runner ghost
+  assert_success
+  [ ! -s "$PUBLOG" ]
+  run "$PUB" --quiet --runner '../alpha'
+  assert_failure 2
+  run "$PUB" --quiet --runner
+  assert_failure 2
+}
+
 @test "dry-run prints the snapshot and never calls the broker" {
   run "$PUB" --dry-run
   assert_success
