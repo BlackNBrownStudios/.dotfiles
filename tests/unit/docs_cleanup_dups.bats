@@ -12,7 +12,6 @@ setup() {
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
   mkdir -p "$BIN" "$HOME/.local/lib" "$HOME/.agent/lessons"
   cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/dotfiles-repos.sh" "$HOME/.local/lib/"
   # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
   printf 'proof_outcome() { :; }\n' > "$HOME/.local/lib/agent-proof.sh"
@@ -130,32 +129,61 @@ STUB
   assert_output --partial 'knowledge-retired failed'
 }
 
-@test "the copy stock is scanned over the default repos and written to stock.txt; an over line is no drift" {
-  STOCK_OUT=$'dotfiles_sites=345\nover dotfiles_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+# stock_remote <name>: a remote repo with one commit, at file://$BATS_TEST_TMPDIR/remotes/<name>.git.
+stock_remote() {
+  local src="$BATS_TEST_TMPDIR/src/$1"
+  git init -q -b main "$src"
+  git -C "$src" -c user.name=t -c user.email=t@t commit -q --allow-empty -m one
+  git clone -q --bare "$src" "$BATS_TEST_TMPDIR/remotes/$1.git"
+}
+
+@test "the copy stock reads each remote's fetched tip in a mirror, never a checkout; an over line is no drift" {
+  stock_remote alpha
+  stock_remote beta-two
+  mkdir -p "$HOME/.config/agentctl"
+  printf '# the repos\nalpha file://%s/remotes/alpha.git  # api\n\nbeta-two file://%s/remotes/beta-two.git\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT=$'alpha_sites=345\nover alpha_sites 345 (baseline 300)' STOCK_RC=1 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
   run grep -c '^over ' "$AGENTCTL_INBOX"/*/stock.txt
   assert_output 1
-  assert_equal "$(cat "$HOME/stock.args")" "--stock --check $HOME/.dotfiles $HOME/.dotfiles-private"
-}
-
-@test "copy-stock-repos names the repos to scan; a scan that cannot run leaves no stock.txt and the pass still runs" {
-  mkdir -p "$HOME/.config/agentctl"
-  printf '# the repos\n~/dev/platform  # api\n/srv/other\n' > "$HOME/.config/agentctl/copy-stock-repos"
+  m="$HOME/.cache/agentctl/copy-stock"
+  assert_equal "$(cat "$HOME/stock.args")" "--stock --check --ref refs/stock/tip $m/alpha.git $m/beta-two.git"
+  assert_equal "$(git -C "$m/alpha.git" rev-parse refs/stock/tip)" "$(git -C "$BATS_TEST_TMPDIR/remotes/alpha.git" rev-parse HEAD)"
+  # The remote moves on: the next night reads its new tip.
+  git -C "$BATS_TEST_TMPDIR/src/alpha" -c user.name=t -c user.email=t@t commit -q --allow-empty -m two
+  git -C "$BATS_TEST_TMPDIR/src/alpha" push -q "$BATS_TEST_TMPDIR/remotes/alpha.git" main
   DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
-  assert_equal "$(cat "$HOME/stock.args")" "--stock --check $HOME/dev/platform /srv/other"
-  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_equal "$(git -C "$m/alpha.git" rev-parse refs/stock/tip)" "$(git -C "$BATS_TEST_TMPDIR/src/alpha" rev-parse HEAD)"
+}
+
+@test "a scan that cannot run (a failed fetch, no list, a list with no repo, shape-grow exit 2) leaves no stock.txt and the pass still runs" {
+  stock_remote alpha
+  mkdir -p "$HOME/.config/agentctl"
+  printf 'alpha file://%s/remotes/alpha.git\ngone file://%s/remotes/gone.git\n' "$BATS_TEST_TMPDIR" "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
   assert_output --partial 'no drift ('
   run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
   assert_failure
-}
-
-@test "a copy-stock-repos with only comments scans the default repos" {
-  mkdir -p "$HOME/.config/agentctl"
+  run cat "$AGENTCTL_INBOX"/*/stock.err
+  assert_output --partial 'fetch of gone'
+  [ ! -e "$HOME/stock.args" ]
+  # Negative control: the same list without the gone repo scans.
+  printf 'alpha file://%s/remotes/alpha.git\n' "$BATS_TEST_TMPDIR" > "$HOME/.config/agentctl/copy-stock-repos"
+  STOCK_OUT='alpha_sites=1' DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  run cat "$AGENTCTL_INBOX"/*/stock.txt
+  assert_output 'alpha_sites=1'
+  STOCK_RC=2 DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
+  assert_success
+  run compgen -G "$AGENTCTL_INBOX/*/stock.txt"
+  assert_failure
   printf '# none yet\n   \n' > "$HOME/.config/agentctl/copy-stock-repos"
+  rm -f "$HOME/stock.args"
   DUPS_JSON='{"pairs":60,"max":60,"over":0}' run "$BIN/agentctl-docs-cleanup" --dry-run
   assert_success
-  assert_equal "$(cat "$HOME/stock.args")" "--stock --check $HOME/.dotfiles $HOME/.dotfiles-private"
+  run cat "$AGENTCTL_INBOX"/*/stock.err
+  assert_output --partial 'names no repo'
+  [ ! -e "$HOME/stock.args" ]
 }
