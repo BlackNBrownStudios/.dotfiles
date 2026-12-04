@@ -416,15 +416,15 @@ ask_project_of() {
 # project move there with no model, as a `#p:` tag does, and leave `ob`: the ask already says
 # where its work is, and asking the person which project kept both waiting (ar-7529). Only the
 # person's lines, not yet seen or asked about: a session's line goes to the model, since it may be
-# about the ask system itself. An ask on no project the CLI knows leaves the line for the model.
+# about the ask system itself. A line that does not move (an ask on no project the CLI knows, a
+# failed move) stays in `ob` for the model.
 asks_out() {
   local named='[]' raw text ap mrc rc=0
   while IFS=$'\x1f' read -r -d '' raw text; do
     ap="$(ask_project_of "$text")" || continue
     [ -z "$ONLY" ] || [ "$ap" = "$ONLY" ] || continue
     move_out "$ap" "$raw" "$text" "names an ask on $ap" tagged; mrc=$?
-    [ "$mrc" = "$EX_NO_PROJECT" ] && continue
-    [ "$mrc" = 0 ] || rc=1
+    [ "$mrc" = 0 ] || { [ "$mrc" = "$EX_NO_PROJECT" ] || rc=1; continue; }
     named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")"
   done < <(jq -j --argjson seen "$1" --argjson missed "$2" --argjson asked "$3" --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" ".[]
     | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
