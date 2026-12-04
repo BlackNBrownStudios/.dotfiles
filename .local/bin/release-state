@@ -444,9 +444,16 @@ live() {
     dep="$(jq -r '.live.k8s.deployment' <<<"$t")"
     ctr="$(jq -r '.live.k8s.container // empty' <<<"$t")"
     local src="k8s $ctx $ns/$dep"
-    local jp='{.spec.template.spec.containers[0].image}'
+    local jp='{.spec.template.spec.containers[0].image}' out ready
     [ -n "$ctr" ] && jp="{.spec.template.spec.containers[?(@.name==\"$ctr\")].image}"
-    if ! img="$(timeout "$PROBE_TIMEOUT" "$KUBECTL" --context "$ctx" -n "$ns" get deploy "$dep" -o jsonpath="$jp" </dev/null 2>/dev/null)" || [ -z "$img" ]; then
+    # The image tab ready replicas: a Deployment scaled to 0 still names its image, so the image
+    # alone would call a dead target live (bk-304). The API omits readyReplicas at 0.
+    jp="$jp{\"\\t\"}{.status.readyReplicas}"
+    out="$(timeout "$PROBE_TIMEOUT" "$KUBECTL" --context "$ctx" -n "$ns" get deploy "$dep" -o jsonpath="$jp" </dev/null 2>/dev/null)" || out=""
+    img="${out%%$'\t'*}" ready=0
+    [[ "$out" == *$'\t'* ]] && ready="${out#*$'\t'}"
+    [[ "$ready" =~ ^[0-9]+$ ]] || ready=0
+    if [ -z "$img" ]; then
       jq -nc --arg s "$src" '{value: null, source: $s, error: "kubectl get failed"}'
       return
     fi
@@ -457,7 +464,7 @@ live() {
     else
       v=latest
     fi
-    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" '{value: $v, source: $s, image: $i}'
+    jq -nc --arg v "$v" --arg s "$src" --arg i "$img" --argjson r "$ready" '{value: $v, source: $s, image: $i, ready: $r}'
   elif jq -e '.live.health' <<<"$t" >/dev/null 2>&1; then
     url="$(jq -r '.live.health.url' <<<"$t")"
     field="$(jq -r '.live.health.field // "commit"' <<<"$t")"
@@ -709,9 +716,9 @@ row() {
 
 # stage_facts <state-file> <labs-file> -> {stages: {project: {stage, rungs, needs}}}: what each
 # registered project's lab stage asks of its deploys (~/.local/src/docs/stages.md, "The ladder").
-# A live target serves the rung the registry's `channels` maps its channel to; `rungs` are the
-# rungs served, low to high (the stage gate's rows read them against the stage being checked, so
-# a project with no stage yet has them too), `needs` the rungs from alpha up to the stage nothing
+# A live target (read, and a k8s one with a ready replica) serves the rung the registry's
+# `channels` maps its channel to; `rungs` are the rungs served, low to high (the stage gate's
+# rows read them against the stage being checked, so a project with no stage yet has them too), `needs` the rungs from alpha up to the stage nothing
 # serves (game and app only: infra deploys by stow or Flux). A target above the stage is fine: a
 # deploy is not the app being live, so the stage never caps where it deploys. `stage` is null when
 # the lab sheet names none on the ladder, and then nothing is needed. The rung order is
@@ -734,7 +741,7 @@ stage_facts() {
         | .key as $p | select($p | visible($m))
         | (if $rank[$at[$p] // ""] != null then $at[$p] else null end) as $s
         | (.value.type // null) as $t
-        | [$rows[] | select(.project == $p and (.implicit | not) and .live.value != null)
+        | [$rows[] | select(.project == $p and (.implicit | not) and .live.value != null and (.live.ready // 1) > 0)
            | {rung: ($ch[.channel] // "")} | select($rank[.rung] != null)] as $live
         | {key: $p, value: {stage: $s,
             rungs: ([$live[].rung] | unique | sort_by($rank[.])),
