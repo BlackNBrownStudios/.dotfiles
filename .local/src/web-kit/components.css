@@ -1,0 +1,29 @@
+/* web-kit components: the primitives every kblab site draws the same way (README.md, Components).
+   Only tokens.css values. A site adds its own variants in its own CSS, loaded after this file, and
+   gives these names no other meaning. A tone is data-tone="ok|warn|bad", the status hues (ui.md rule 4). */
+
+/* A card: one opened record or one block of text on the page (ui.md rule 9). */
+.kb-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; margin: 0 auto 12px; }
+
+/* KPI tiles: a grid of boxes, each a label (.tl) over its value (.tv), with an optional sub line (.ts1).
+   --c hues the value and a selected (.on) tile's border and fill; data-tone sets --c from a status hue.
+   A tile is a <div>, or a <button> or <a> when it filters or links. */
+.kb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
+.kb-tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 10px 12px; font: inherit; overflow: hidden; }
+button.kb-tile, a.kb-tile { cursor: pointer; }
+a.kb-tile { text-decoration: none; }
+button.kb-tile:hover, a.kb-tile:hover { border-color: var(--c, var(--accent)); }
+.kb-tile.on { border-color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 8%, var(--panel)); }
+.kb-tile[data-tone=ok] { --c: var(--idle); } .kb-tile[data-tone=warn] { --c: var(--busy); } .kb-tile[data-tone=bad] { --c: var(--wait); }
+.kb-tile .tl { font-size: var(--fs-xs); letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.kb-tile .tv { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--c, var(--ink)); }
+.kb-tile .ts1 { font-size: var(--fs-md); font-family: var(--mono); }
+
+/* A badge: a small count on a tab or a button, in the broken hue unless its tone says otherwise. */
+.kb-badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bad-bg); color: var(--wait); font-size: var(--fs-xs); font-weight: 600; text-align: center; margin-left: 4px; }
+.kb-badge[data-tone=ok] { background: var(--ok-bg); color: var(--idle); } .kb-badge[data-tone=warn] { background: var(--warn-bg); color: var(--busy); }
+
+/* Phone width: the one breakpoint ui.css's dialog uses. Tiles already wrap to the screen. */
+@media (max-width: 760px) {
+  .kb-card { padding: 12px; }
+}

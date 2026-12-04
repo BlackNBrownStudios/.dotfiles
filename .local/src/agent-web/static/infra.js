@@ -49,7 +49,7 @@ const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-
 function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
   tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
-  return `<div class="tiles roomy">${tiles.join("")}</div>`;
+  return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
 
 // The Space section (hub_core::workload::Space): the cluster's cores and memory by class, the
@@ -224,7 +224,7 @@ const INFRA_T = {
 function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
-  const tiles = `<div class="tiles roomy">${
+  const tiles = `<div class="kb-tiles roomy">${
     tile("CI RUNS", t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
     tile("FAILED ON MAIN", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile("FAILED ON BRANCHES", t.failed_branch, "var(--b-stalled)")}${

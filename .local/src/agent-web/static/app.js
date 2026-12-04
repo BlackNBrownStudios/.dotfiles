@@ -158,7 +158,7 @@ function renderPin() {
   el.dataset.key = key;
   el.innerHTML = sessionCard(a, true);
 }
-$("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".card"); if (c) answerCard(c, e); });
+$("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".kb-card"); if (c) answerCard(c, e); });
 $("ask-pin").addEventListener("keydown", (e) => answerOnEnter(e));
 
 function select(a) {

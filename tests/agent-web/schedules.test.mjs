@@ -76,7 +76,7 @@ test("the table draws its head, the mock's columns and a missing purpose", () =>
   assert.match(h, /<td class="">green 9<\/td>/);
   assert.match(h, /journal-sync <span class="warn"[^>]*>no purpose<\/span>/, "a missing purpose is amber");
   assert.match(h, /queued nightly-triage-1/);
-  assert.match(h, /<button class="tile on[^"]*" data-ts=""[^>]*><span class="tl">FAILING<\/span><span class="tv">2<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">FAILING<\/span><span class="tv">2<\/span><\/button>/);
   assert.match(h, /id="sched-q"/);
 });
 
