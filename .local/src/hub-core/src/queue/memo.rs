@@ -12,6 +12,12 @@ pub const DONE_DAYS: i64 = 7;
 /// roots below, so this bounds how stale any of those reads.
 pub const MEMO_SECS: u64 = 60;
 
+/// How long the window's earlier finished days stand while their directories are unchanged. They
+/// carry no hold or age, so this bounds only the size and points joined from a board row, which
+/// their key leaves out: a board sheet moves every few seconds, and with the past days a list
+/// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's (ar-7288).
+pub const PAST_SECS: u64 = 600;
+
 /// The files under a path: how many, their total size, and the newest mtime of any file or
 /// directory, so a rewrite inside one clock tick that changes the size is still seen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -55,8 +61,8 @@ impl Stamp {
     }
 }
 
-/// What a kept read is keyed by: the queue store's items (the states' files and the last
-/// `DONE_DAYS` done days) and the board sheets a size and points are joined from.
+/// What a kept read is keyed by: the queue store's items it reads (`Memo::store`) and the board
+/// sheets a size and points are joined from.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct Key {
     store: Stamp,
@@ -77,15 +83,16 @@ impl<T> Slot<T> {
         }
     }
 
-    /// The kept value when its key is `key()` now and it is under `ttl` old, else `read`'s. The
-    /// key is made after the lock is taken and before the read, so a store that changes during
-    /// the read is a miss next time. No key (a store that cannot be read) and a failed read keep
-    /// nothing, so the view shows agent-queue's own error, never an older list.
+    /// The kept value when its key is `key()` now and it is under `ttl` old, else `read`'s, which
+    /// is handed that key. The key is made after the lock is taken and before the read, so a
+    /// store that changes during the read is a miss next time. No key (a store that cannot be
+    /// read) and a failed read keep nothing, so the view shows agent-queue's own error, never an
+    /// older list.
     pub(super) fn get(
         &self,
         ttl: Duration,
         key: impl FnOnce() -> Option<Key>,
-        read: impl FnOnce() -> Result<T, String>,
+        read: impl FnOnce(Option<&Key>) -> Result<T, String>,
     ) -> Result<Arc<T>, String> {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let key = key();
@@ -95,7 +102,7 @@ impl<T> Slot<T> {
             }
         }
         *kept = None;
-        let v = Arc::new(read()?);
+        let v = Arc::new(read(key.as_ref())?);
         if let Some(key) = key {
             *kept = Some((key, Instant::now(), Arc::clone(&v)));
         }
@@ -104,13 +111,16 @@ impl<T> Slot<T> {
 }
 
 /// The `all` list and the stats `agent-queue` printed, kept until the store or a board sheet
-/// moves (`Key`) or `MEMO_SECS` pass. Every view in the process reads these two, so a change to
-/// the store costs one list and one stats run, not one per view per refresh.
+/// moves (`Key`) or `MEMO_SECS` pass. Every view in the process reads these, so a change to the
+/// store costs one list and one stats run, not one per view per refresh. The list is two reads:
+/// `today` (every active item and today's finished ones), which a queue change runs again, and
+/// `past` (the window's earlier finished days), which only a change in one of those days does.
 pub struct Memo {
     store: PathBuf,
     boards: Vec<PathBuf>,
     ttl: Duration,
-    items: Slot<Vec<Item>>,
+    today: Slot<Vec<Item>>,
+    past: Slot<Vec<Item>>,
     stats: Slot<Stats>,
 }
 
@@ -120,7 +130,8 @@ impl Memo {
             store,
             boards,
             ttl,
-            items: Slot::new(),
+            today: Slot::new(),
+            past: Slot::new(),
             stats: Slot::new(),
         }
     }
@@ -143,57 +154,139 @@ impl Memo {
         })
     }
 
-    /// None when the store cannot be read: the read then runs, and says why.
-    pub(super) fn key(&self) -> Option<Key> {
-        let since = days_ago(DONE_DAYS - 1);
+    /// The store's items: with `active`, every state directory agent-queue keeps but `done`, and
+    /// from `done` the days from `from` on, before `until` when given. The loose files beside
+    /// the states (its logs) are written on every pass and are not items. None when the store
+    /// cannot be read.
+    fn store(&self, active: bool, from: &str, until: Option<&str>) -> Option<Stamp> {
         let mut store = Stamp::default();
-        // Every state directory agent-queue keeps, and from `done` only the window's days; the
-        // loose files beside them (its logs) are written on every pass and are not items.
         for e in std::fs::read_dir(&self.store).ok()?.flatten() {
             let path = e.path();
             if !path.is_dir() {
                 continue;
             }
             if e.file_name() != "done" {
-                store.walk(&path, 0).ok()?;
+                if active {
+                    store.walk(&path, 0).ok()?;
+                }
                 continue;
             }
-            store.note(&e.metadata().ok()?);
+            if active {
+                store.note(&e.metadata().ok()?);
+            }
             for d in std::fs::read_dir(&path).ok()?.flatten() {
-                if d.file_name().to_str().is_some_and(|n| n >= since.as_str()) {
+                let name = d.file_name();
+                let Some(day) = name.to_str() else { continue };
+                if day >= from && until.is_none_or(|u| day < u) {
                     store.walk(&d.path(), 0).ok()?;
                 }
             }
         }
+        Some(store)
+    }
+
+    /// The board sheets: <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>.
+    fn boards(&self) -> Option<Stamp> {
         let mut boards = Stamp::default();
         for root in &self.boards {
-            // <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>
             boards.walk(root, 3).ok()?;
         }
+        Some(boards)
+    }
+
+    /// The whole window's key, the one `stats` covers: every state, `DONE_DAYS` done days, boards.
+    fn key(&self) -> Option<Key> {
+        let since = days_ago(DONE_DAYS - 1);
         Some(Key {
-            store,
-            boards,
+            store: self.store(true, &since, None)?,
+            boards: self.boards()?,
             since,
         })
     }
 
-    /// `agent-queue list --state all --since <DONE_DAYS - 1 days ago>`: every active item and
-    /// each finished in the window, which `list` and `list_since` pick from.
+    /// `today`'s key: the active states, today's done directory and the boards.
+    fn today_key(&self) -> Option<Key> {
+        let since = days_ago(0);
+        Some(Key {
+            store: self.store(true, &since, None)?,
+            boards: self.boards()?,
+            since,
+        })
+    }
+
+    /// `past`'s key: the window's done directories before today, and no board (`PAST_SECS`).
+    fn past_key(&self) -> Option<Key> {
+        let since = days_ago(DONE_DAYS - 1);
+        let today = days_ago(0);
+        Some(Key {
+            store: self.store(false, &since, Some(&today))?,
+            boards: Stamp::default(),
+            since,
+        })
+    }
+
+    /// Every active item and each finished in the window, which `list` and `list_since` pick
+    /// from, as `agent-queue list --state all --since <DONE_DAYS - 1 days ago>` lists them save
+    /// the order: `today`'s items in agent-queue's order, then the earlier days' finished ones in
+    /// theirs. When both miss (a cold start), they run side by side on a runner that allows it.
     pub(super) fn items(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
-        self.items.get(
+        let (today, past) = match runner.shared() {
+            Some(r) => std::thread::scope(|s| {
+                let past = s.spawn(|| self.past(r));
+                let today = self.today(r);
+                let past = past
+                    .join()
+                    .unwrap_or_else(|_| Err("agent-queue list: panicked".into()));
+                (today, past)
+            }),
+            None => {
+                let today = self.today(runner)?;
+                (Ok(today), self.past(runner))
+            }
+        };
+        let (today, past) = (today?, past?);
+        if past.is_empty() {
+            return Ok(today);
+        }
+        Ok(Arc::new(today.iter().chain(past.iter()).cloned().collect()))
+    }
+
+    /// `agent-queue list --state all --since <today>`: every active item and today's finished ones.
+    fn today(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
+        self.today.get(
             self.ttl,
-            || self.key(),
-            || {
-                run_list(
+            || self.today_key(),
+            |_| run_list(runner, &["--state", "all", "--since", &days_ago(0)]),
+        )
+    }
+
+    /// The items that finished in the window before today: `agent-queue list --state done
+    /// --since <DONE_DAYS - 1 days ago>` less today's, which `today` holds. Days that hold no item
+    /// run nothing.
+    fn past(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
+        let ttl = self.ttl.max(Duration::from_secs(PAST_SECS));
+        self.past.get(
+            ttl,
+            || self.past_key(),
+            |key| {
+                if key.is_some_and(|k| k.store.files == 0) {
+                    return Ok(vec![]);
+                }
+                let today = days_ago(0);
+                let done = run_list(
                     runner,
-                    &["--state", "all", "--since", &days_ago(DONE_DAYS - 1)],
-                )
+                    &["--state", "done", "--since", &days_ago(DONE_DAYS - 1)],
+                )?;
+                Ok(done
+                    .into_iter()
+                    .filter(|i| done_day(i).is_some_and(|d| d < today.as_str()))
+                    .collect())
             },
         )
     }
 
     pub(super) fn stats(&self, runner: &dyn Runner) -> Result<Arc<Stats>, String> {
         self.stats
-            .get(self.ttl, || self.key(), || run_stats(runner))
+            .get(self.ttl, || self.key(), |_| run_stats(runner))
     }
 }

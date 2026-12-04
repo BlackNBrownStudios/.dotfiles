@@ -712,6 +712,44 @@ fn an_unchanged_store_runs_list_and_stats_once_for_every_view() {
 }
 
 #[test]
+fn a_queue_change_reads_today_again_and_keeps_the_earlier_finished_days() {
+    let r = Rig::new("past", true);
+    let old = days_ago(2);
+    std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
+    r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
+    let window = || list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap();
+    let slugs = |items: Vec<Item>| items.into_iter().map(|i| i.slug).collect::<Vec<_>>();
+    assert_eq!(
+        slugs(window()),
+        ["q", "old"],
+        "today's read, then the earlier days' less today's"
+    );
+    assert_eq!(
+        slugs(list(&r, "all").unwrap()),
+        ["q"],
+        "today's list holds no earlier day"
+    );
+    assert_eq!(r.runs(), 2);
+    r.touch("queue/running/q.md", "y", 10);
+    r.touch("boards/game/agent/README.md", "- [ ] row", 20);
+    window();
+    assert_eq!(
+        r.runs(),
+        3,
+        "a queue or board change reads today alone again"
+    );
+    r.touch(&format!("queue/done/{old}/old.md"), "o2", 30);
+    window();
+    assert_eq!(
+        r.runs(),
+        4,
+        "a rewrite in an earlier day reads those days alone again"
+    );
+    window();
+    assert_eq!(r.runs(), 4);
+}
+
+#[test]
 fn the_same_reads_with_no_memo_run_every_time() {
     let r = Rig::new("control", false);
     r.touch("queue/queued/q.md", "x", 0);
