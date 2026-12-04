@@ -479,3 +479,22 @@ done_on() {
   assert_output --partial 'started queue item fix-menu on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
 }
+
+# ar-4554: 2026-12-03 razer-laptop held the lease with no unity-core clone; the workstation took the item,
+# and every start failed on the lease holder's missing checkout for 10h.
+@test "a placed start cuts its worktree on the worker when this machine has no clone of the repo" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  rm -rf "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'no repo to cut a worktree from'
+  assert_output --partial 'started queue item fix-menu on razer-laptop'
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu $LAUNCH_ENV"
+  # Negative control: a local start still needs the checkout here.
+  agent-queue add --project game --slug fix-hud --priority high "Fix the hud" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-hud
+  assert_failure
+  assert_output --partial 'start: no repo to cut a worktree from for game (--cwd)'
+}
