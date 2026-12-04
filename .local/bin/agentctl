@@ -421,7 +421,7 @@ status_write() {
     if command -v agent-mqtt-publish >/dev/null 2>&1; then
         publish() {
             AGENT_MQTT_TIMEOUT=2 AGENT_MQTT_RETRIES=0 timeout -k 1 "${AGENTCTL_MQTT_BUDGET:-5}" \
-                agent-mqtt-publish --quiet "${STATUS_PUBLISH_ARGS[@]}" </dev/null >/dev/null 2>&1
+                agent-mqtt-publish --quiet ${STATUS_PUBLISH_ARGS[@]+"${STATUS_PUBLISH_ARGS[@]}"} </dev/null >/dev/null 2>&1
         }
         if [ "$STATUS_PUBLISH_ASYNC" = 1 ]; then
             publish </dev/null >/dev/null 2>&1 &

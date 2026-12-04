@@ -525,6 +525,18 @@ sessions_figures() {
   assert_failure 2
   run "$PUB" --quiet --runner
   assert_failure 2
+  run "$PUB" --quiet --full --runner alpha
+  assert_failure 2
+}
+
+@test "--runner still sends the feed line, so a lease skip on a former holder turns its lease_holder false" {
+  "$PUB" --quiet
+  assert_equal "$(payload agents/testhost/summary/feed)" '{"lease_holder":true}'
+  : > "$PUBLOG"
+  FLEET_LEASE_RC=1 run "$PUB" --quiet --runner alpha
+  assert_success
+  assert_equal "$(wc -l < "$PUBLOG")" 1
+  assert_equal "$(payload agents/testhost/summary/feed)" '{"lease_holder":false}'
 }
 
 @test "dry-run prints the snapshot and never calls the broker" {
