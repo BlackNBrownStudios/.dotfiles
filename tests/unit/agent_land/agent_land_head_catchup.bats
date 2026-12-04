@@ -798,6 +798,52 @@ EOS
   assert_output 1
 }
 
+# foreign_fixture: real git, no stubs. A PR branch cut from main merges a mirror's main (its own root,
+# like GitHub's main before the catch-up), then main moves on and the branch merges it up, so the
+# catch-up merge sits under a merge-up. HEAD is that merge-up.
+foreign_fixture() {
+  export PATH="${PATH#"$SANDBOX/bin:"}"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+  local w="$SANDBOX/fwork"
+  git init -q --bare -b main "$SANDBOX/f.git"
+  git clone -q "$SANDBOX/f.git" "$w" 2>/dev/null
+  cd "$w"
+  git commit -q --allow-empty -m base && git push -q origin main
+  git checkout -q --orphan mirror && git commit -q --allow-empty -m mirror-work
+  git checkout -q -b pr origin/main
+  git merge -q --no-edit --allow-unrelated-histories mirror
+  CATCHUP=$(git rev-parse HEAD)
+  git checkout -q main && git commit -q --allow-empty -m moved && git push -q origin main
+  git checkout -q pr && git merge -q --no-edit origin/main
+}
+
+# land_method: the method foreign_merge picks on this checkout, from the shipped libs.
+land_method() {
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  remote=origin base=main pr=42 method=--squash
+  foreign_merge
+  echo "method $method"
+}
+
+@test "foreign_merge, real git: a catch-up merge under a merge-up of main lands as a merge commit (ar-7535)" {
+  foreign_fixture
+  run land_method
+  assert_success
+  assert_line "merge: ${CATCHUP:0:8} merges a history from outside origin/main onto it, so #42 lands as a merge commit, which keeps that parent, not a squash"
+  assert_line 'method --merge'
+}
+
+@test "foreign_merge, real git: a PR's own commits merged up with main still squash (ar-7535)" {
+  foreign_fixture
+  git reset -q --hard origin/main~1
+  git commit -q --allow-empty -m own-work
+  git merge -q --no-edit origin/main
+  run land_method
+  assert_success
+  assert_output 'method --squash'
+}
+
 @test "--merge-commit --dry-run names the merge-commit method" {
   run "$LAND" 42 --item ship --merge-commit --dry-run
   assert_success
