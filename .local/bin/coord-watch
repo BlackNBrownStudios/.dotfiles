@@ -106,19 +106,16 @@ filter() {
              (if $why != "" then "why=\($why[0:300])" else empty end),
              "| \($text[0:160])"] | join(" ") | gsub("[\n\u001f]"; " "))
       end'; }
-  last=$since
   while :; do
-    # --batch: the first match starts the window; reading stops at its end, so the cursor stays
-    # on the last event read and a re-arm replays whatever came after.
+    # --batch: the first match starts the window; reading stops at its end, so the cursor stays on the
+    # newest event read (forward only: tail -F gives the record, then the older feed) and a re-arm replays the rest.
     if [ -n "$deadline" ]; then
       left=$((deadline - EPOCHSECONDS))
       [ "$left" -gt 0 ] && IFS=$'\x1f' read -r -t "$left" kind ts out || break
     else
       IFS=$'\x1f' read -r kind ts out || break
     fi
-    # Forward only: tail -F gives the record's lines, then the pull feed's, so an older feed line
-    # must not pull the cursor back under events already read and replay them on a re-arm.
-    if [ -n "$cursor" ] && [[ "$ts" > "$last" ]]; then last=$ts; printf '%s\n' "$ts" > "$cursor"; fi
+    if [ -n "$cursor" ] && [[ "$ts" > "${last:-$since}" ]]; then last=$ts; printf '%s\n' "$ts" > "$cursor"; fi
     [ "$kind" = E ] || continue
     if [ -n "$ts" ]; then
       [ -n "${printed["$ts $out"]+x}" ] && continue
