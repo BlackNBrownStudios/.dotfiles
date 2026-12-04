@@ -38,8 +38,6 @@ INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/docs-cleanup}"
 LESSONS="${DOCS_CLEANUP_LESSONS:-$HOME/.agent/lessons}"
 # Tools by path beside this script, so a worktree run counts with the worktree's copy.
 HERE="$(dirname "$(readlink -f "$0")")"
-# shellcheck source=../lib/dotfiles-repos.sh
-. "$HERE/../lib/dotfiles-repos.sh"
 DRIFT="$HERE/skill-drift"
 stamp="$(date +%Y%m%d)"
 dir="$INBOX/$stamp"
@@ -65,18 +63,33 @@ fi
 # --check exits 1 over the dup_pairs_max baseline in kpi-thresholds and still prints the JSON; with no
 # such row it exits 2 with no JSON, so a lost baseline reads FAILED, never "no drift".
 snap dups --dups --check --json
-# The copy stock of each repo in copy-stock-repos (default: the two dotfiles checkouts) against
-# copy-stock-baseline: `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one,
-# not drift a pass fixes. A scan that cannot
-# run (exit 2: a baseline not deployed yet, a missing checkout; 124: the timeout) is no reason to skip the pass:
+# The copy stock of each repo in copy-stock-repos (`<name> <url>` lines) against copy-stock-baseline:
+# `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one, not drift a pass fixes.
+# It reads the tip of each remote's default branch, fetched into a shallow bare mirror per repo, never a
+# workstation checkout: those sat hundreds of commits behind (unity-core 374, asset-library 232), and one
+# that was deleted (ebay-lister) failed every night's scan (ar-7544). A scan that cannot run (a failed fetch,
+# an empty list, exit 2 such as a baseline not deployed yet, 124 the timeout) is no reason to skip the pass:
 # it leaves no stock.txt, so the KPI reads ?, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
-stock_dirs=
-[ -r "$STOCK_REPOS" ] && stock_dirs="$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s#^~/#$HOME/#" "$STOCK_REPOS" | grep .)"
-[ -n "$stock_dirs" ] || stock_dirs="$PUB
-$PRIV"
-mapfile -t stock_args <<<"$stock_dirs"
-timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check "${stock_args[@]}" > "$dir/stock.txt" 2>"$dir/stock.err"
+STOCK_MIRRORS="${COPY_STOCK_MIRRORS:-$HOME/.cache/agentctl/copy-stock}"
+STOCK_REF=refs/stock/tip
+stock_scan() {
+    local name url m mirrors=()
+    [ -r "$STOCK_REPOS" ] || { echo "no $STOCK_REPOS"; return 2; }
+    while read -r name url; do
+        [ -n "$name" ] || continue
+        [ -n "$url" ] || { echo "copy-stock-repos: $name has no url"; return 2; }
+        m="$STOCK_MIRRORS/$name.git"
+        [ -d "$m" ] || git init -q --bare "$m" || return 2
+        GIT_TERMINAL_PROMPT=0 timeout "${COPY_STOCK_FETCH_TIMEOUT:-600}" \
+            git -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
+            || { echo "copy-stock: fetch of $name ($url) failed"; return 2; }
+        mirrors+=("$m")
+    done < <(sed -e 's/#.*//' "$STOCK_REPOS")
+    [ ${#mirrors[@]} -gt 0 ] || { echo "$STOCK_REPOS names no repo"; return 2; }
+    timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
+}
+stock_scan > "$dir/stock.err" 2>&1
 [ $? -le 1 ] || rm -f "$dir/stock.txt"
 # A chain whose target is still in the file is archived by script (the corrector stays, its marker goes),
 # so the chains below are the ones a session has to read: a dangling marker.
