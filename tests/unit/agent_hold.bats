@@ -73,6 +73,43 @@ setup() {
   assert_output ''
 }
 
+@test "aged leaves out an agent-ask chore hold while its sheet row is open, and names it once the row closes (ar-4665)" {
+  back() { sed -i "s/^since: .*/since: $(date -d "-$2 days" +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/$1"; }
+  local sheet="$HOME/.notes/lab/projects/current/demo/README.md"
+  mkdir -p "${sheet%/*}"
+  "$HOLD" set human-Ab12 --kind resource --by agent-ask "the human must: plug in the drive? (agent-ask Ab12, a row on the demo sheet); release when done"
+  back human-Ab12 2
+  printf '%s\n' '- [ ] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->' > "$sheet"
+  run "$HOLD" aged
+  assert_success
+  assert_output ''
+  # a started row is still open
+  sed -i 's/- \[ \]/- [\/]/' "$sheet"
+  run "$HOLD" aged
+  assert_success
+  # negative control: the row closed, so the hold is work over and left on
+  sed -i 's/- \[\/\]/- [x]/' "$sheet"
+  run "$HOLD" aged
+  assert_failure 1
+  assert_line --index 0 --partial 'human-Ab12: held 2d'
+  # a doc quoting the open row is no record of it; a row still in the outbox is
+  grep -h 'dm-1' "$sheet" | sed 's/- \[x\]/- [ ]/' > "${sheet%/*}/improvements.md"
+  run "$HOLD" aged
+  assert_failure 1
+  grep -h 'dm-1' "${sheet%/*}/improvements.md" > "$HOME/.notes/outbox.md"
+  run "$HOLD" aged
+  assert_success
+  rm "$HOME/.notes/outbox.md"
+  # negative control: another setter's hold named on an open row still pages
+  sed -i 's/- \[x\]/- [ ]/' "$sheet"
+  "$HOLD" release human-Ab12
+  "$HOLD" set human-Ab12 --kind resource --by coordinator "lockdown"
+  back human-Ab12 2
+  run "$HOLD" aged
+  assert_failure 1
+  assert_line --index 0 --partial 'by coordinator: lockdown'
+}
+
 @test "set --by human needs --until at most 24h; past it check and list read it released and list --expired names it (ar-6059)" {
   run "$HOLD" set critical --kind resource --by human "lockdown"
   assert_failure 2

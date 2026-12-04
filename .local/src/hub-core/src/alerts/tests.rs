@@ -85,6 +85,7 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         ends: false,
         until: None,
         reason: format!("why {resource}"),
+        chore_open: false,
     };
     let mut ws = ok_watches();
     ws.push(watch(HOLD_WATCH, "TRIP", "high", Some(NOW - 600)));
