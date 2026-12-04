@@ -83,9 +83,12 @@ ask_stub() {
   run "$TRIAGE"
   assert_success
   # The line on one project's asks is that project's inbox line now; the rest reach the model from the outbox.
-  grep -q '^[0-9]*\. \[other\] Wear the EPOC X headset: gbLMPs and AF8i7p' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
+  # (prompt.1.txt: the first call; a second asks again the lines the reply did not answer.)
+  p1="$NOTES_FIXTURE/prompt.1.txt"
+  grep -q '^[0-9]*\. \[other\] Wear the EPOC X headset: gbLMPs and AF8i7p' "$p1" || fail "$(cat "$p1")"
+  ! grep -qF '[outbox] Wear the EPOC' "$p1" || fail "the moved line reached the model from the outbox"
   for t in 'both gbLMPs and suqc44' 'fix(asks): the card for gbLMPs' 'only Zq81xw' 'a plain line'; do
-    grep -qF "[outbox] $t" "$NOTES_FIXTURE/prompt.txt" || fail "not routed by the model: $t: $(cat "$NOTES_FIXTURE/prompt.txt")"
+    grep -qF "[outbox] $t" "$p1" || fail "not routed by the model: $t: $(cat "$p1")"
   done
   run cat "$HOME/.notes/outbox.md"
   refute_output --partial 'EPOC X'
