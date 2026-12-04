@@ -394,7 +394,7 @@ agent-ask	post_session_name	.local/src/agent-ask/lib/post.sh
 agent-ask	post_one_per_session	.local/src/agent-ask/lib/post.sh
 agent-ask	post_kind_floor	.local/src/agent-ask/lib/post.sh
 agent-ask	post_check_recommend	.local/src/agent-ask/lib/post.sh
-agent-ask	post_gh_login	.local/src/agent-ask/lib/post.sh
+agent-ask	post_check	.local/src/agent-ask/lib/post.sh
 agent-ask	post_blocker_lock	.local/src/agent-ask/lib/post.sh
 agent-ask	post_new_file	.local/src/agent-ask/lib/post.sh
 agent-ask	post_write_ask	.local/src/agent-ask/lib/post.sh
@@ -411,8 +411,10 @@ agent-ask	add_context	.local/src/agent-ask/lib/post.sh
 agent-ask	join_blocker	.local/src/agent-ask/lib/post.sh
 agent-ask	detach_session	.local/src/agent-ask/lib/post.sh
 agent-ask	gh_login_ask	.local/src/agent-ask/lib/post.sh
-agent-ask	gh_clean_on	.local/src/agent-ask/lib/post.sh
-agent-ask	gh_login_settle	.local/src/agent-ask/lib/post.sh
+agent-ask	check_passes	.local/src/agent-ask/lib/post.sh
+agent-ask	check_answer	.local/src/agent-ask/lib/post.sh
+agent-ask	check_settle	.local/src/agent-ask/lib/post.sh
+agent-ask	cmd_check	.local/src/agent-ask/lib/post.sh
 agent-ask	judge_line	.local/src/agent-ask/lib/view.sh
 agent-ask	render_ask	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_list	.local/src/agent-ask/lib/view.sh

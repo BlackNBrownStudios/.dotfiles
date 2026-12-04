@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agent-ask blockers: one ask per blocker, shared across sessions, its answer typed into each, reopen on answer for them, and a gh-login ask against the live login.
+# agent-ask blockers: one ask per blocker, shared across sessions, its answer typed into each, reopen on answer for them, and an ask's check: a gh-login ask against the live login, any ask against its own.
 # One file per ask at ~/.agent/asks/{project}/{id}.md, flat `key: value`; HOME is sandboxed, so ASKS_ROOT lands inside the test tmpdir.
 # The setup and helpers are in common.bash beside it.
 # shard-seconds: 11 (split from the old agent_ask.bats, pro rata to its lines; an estimate, never measured)
@@ -229,18 +229,18 @@ SH
   local q='gh is signed out on the workstation: can you run gh auth login so the soccer work can land?'
   run --separate-stderr "$AGENT_ASK" post --project demo "$q"
   [ "$status" -eq 2 ]
-  [[ "$stderr" == *"gh auth status is clean on"*"Rerun the step that failed"* ]]
+  [[ "$stderr" == *"its check passes on"*"(gh auth status --hostname github.com --active)"*"Rerun the step that failed"* ]]
   [ -z "$(ls "$HOME/.agent/asks/demo" 2>/dev/null)" ]
   assert_called 'gh auth status --hostname github.com --active'
   # A blocker on the gh login is the same ask, whatever its question says.
   run --separate-stderr "$AGENT_ASK" post --project demo --blocker ws/gh:auth 'can you sign the workstation in?'
   [ "$status" -eq 2 ]
-  [[ "$stderr" == *"gh auth status is clean on"* ]]
+  [[ "$stderr" == *"its check passes on"* ]]
   [ -z "$(ls "$HOME/.agent/asks/demo" 2>/dev/null)" ]
   touch "$GH_FIXTURE/auth.fail"
   local id; id="$(FLEET_HOST=ws "$AGENT_ASK" post --project demo "$q")"
   run "$AGENT_ASK" show "$id"
-  assert_line 'login: gh'
+  assert_line 'check: gh auth status --hostname github.com --active'
   assert_line 'host: ws'
   # Negative controls: an ask about anything else, one that quotes someone saying it, an approval
   # and an audit neither run gh nor carry the fields.
@@ -249,7 +249,7 @@ SH
     'the judge answered "gh is signed out: will you run gh auth login?" with "a"; your pick?'; do
     id="$("$AGENT_ASK" post --project other "$q")"
     run "$AGENT_ASK" show "$id"
-    refute_line --partial 'login:'
+    refute_line --partial 'check:'
   done
   id="$("$AGENT_ASK" post --project other --kind approval 'gh is signed out: approve rotating the runner token?')"
   "$AGENT_ASK" post --project other --audit-of "$id" 'gh is signed out: was that right?' >/dev/null
@@ -277,10 +277,10 @@ SH
   run "$AGENT_ASK" show "$id"
   assert_line 'status: answered'
   assert_line 'answered_by: judge'
-  assert_line 'judge_rule: gh-login'
+  assert_line 'judge_rule: check'
   refute_line --partial 'judge_type:'
   refute_line --partial 'judge_level:'
-  assert_line --regexp '^answer: gh is signed in again on ws \(gh auth status clean at [0-9:]+\)\. Rerun the step that needed it\.$'
+  assert_line --regexp '^answer: done: its check passed on ws at [0-9:]+ \(gh auth status --hostname github\.com --active\)\. Rerun the step that needed it\.$'
   assert_line 'delivery: queued'
 }
 
@@ -294,7 +294,104 @@ SH
   assert_line 'status: pending'
   sandbox_fleet w1 0
   run "$AGENT_ASK" sweep demo
-  assert_output --partial "$id	answered gh-login	gh-login	gh auth status is clean on w1"
+  assert_output --partial "$id	answered check	check	its check passed on w1 at"
   run "$AGENT_ASK" show "$id"
   assert_line 'answered_by: judge'
+}
+
+# -- any ask against its own check --
+# 2026-12-03: ask Rc359I's why said razer ssh worked since 12-02 14:20, a claim no pass re-ran; the
+# judge sent it to the human, and the high H2 item held on it waited until 12-03 10:36 (ar-7494).
+
+@test "check: an ask the judge sent to the human is answered with its recommendation once the asker's check passes, and the item held on it is released" {
+  fake_judge "$(SCORE_TYPE=engineering_design score knowledge)"
+  # A queue stand-in: ask-holds prints the holds file; nothing else is held or the human's.
+  cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
+#!/usr/bin/env bash
+case "\$1" in ask-holds) cat "$SANDBOX/holds" 2>/dev/null ;; esac
+exit 0
+FAKE
+  chmod +x "$BATS_TEST_TMPDIR/aq"
+  export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq" FLEET_HOST=ws
+  local id ok="$BATS_TEST_TMPDIR/ssh ok"
+  id="$("$AGENT_ASK" post --project demo --options 'fixed=I restored the key; ssh works|leave=razer stays unreachable' \
+    --recommend fixed --why 'ssh to razer works again' 'Will you restore the workstation ssh key on razer?' 2>/dev/null)"
+  printf 'h2-p1\t%s\tfixed\n' "$id" > "$SANDBOX/holds"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'judge: human'
+  # The asker may not answer it, and the refusal names the check.
+  run "$AGENT_ASK" answer --by agent "$id" fixed
+  assert_failure
+  assert_output --partial "agent-ask check $id"
+  # A check that fails now is kept, and the ask stays pending.
+  run "$AGENT_ASK" check "$id" "test -f '$ok'"
+  assert_success
+  assert_output --partial 'keeps its check'
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line "check: test -f '$ok'"
+  assert_line 'host: ws'
+  touch "$ok"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'answer: fixed'
+  assert_line 'answered_by: judge'
+  assert_line 'judge_rule: check'
+  assert_line --regexp "^judge_reason: its check passed on ws at [0-9:]+: test -f '.*ssh ok'$"
+  assert_line 'delivery: queued'
+}
+
+@test "check: refused on an approval, a judge-authority ask, more than one command word, and post while it passes; with no recommendation it answers done; a held item it would not release keeps the ask" {
+  cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
+#!/usr/bin/env bash
+case "\$1" in ask-holds) cat "$SANDBOX/holds" 2>/dev/null ;; esac
+exit 0
+FAKE
+  chmod +x "$BATS_TEST_TMPDIR/aq"
+  export AGENT_ASK_QUEUE_CMD="$BATS_TEST_TMPDIR/aq" FLEET_HOST=ws
+  local id
+  id="$("$AGENT_ASK" post --project demo --kind approval 'approve the deploy?' 2>/dev/null)"
+  run "$AGENT_ASK" check "$id" true
+  assert_failure 2
+  run "$AGENT_ASK" post --project demo --kind approval --check true 'approve the deploy?'
+  assert_failure 2
+  # An ask naming the judge's own authority is the human's, whatever a check says: one posted before
+  # that rule (its question edited in here, since post now makes it an approval) is refused too.
+  id="$("$AGENT_ASK" post --project demo 'may I widen the gate?' 2>/dev/null)"
+  sed -i 's/^question: .*/question: may I widen judge.sh so it answers approvals?/' "$(ask_file "$id")"
+  AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md" run "$AGENT_ASK" check "$id" true
+  assert_failure 2
+  assert_output --partial "names judge.sh"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  # The command is one quoted argument, kept as typed: unquoted words are refused, not joined.
+  id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' 'a or b?' 2>/dev/null)"
+  run "$AGENT_ASK" check "$id" test -f '/tmp/a b'
+  assert_failure 2
+  assert_output --partial "one quoted line"
+  # With options and no recommendation, a passing check answers done, as the gh check always has.
+  run "$AGENT_ASK" check "$id" 'test  -n x'
+  assert_success
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'check: test  -n x'
+  assert_line --regexp '^answer: done: its check passed on ws at [0-9:]+ \(test -n x\)\. Rerun the step that needed it\.$'
+  # post refuses an ask whose check passes already: it would wait on nothing.
+  run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check true 'a or b?'
+  [ "$status" -eq 2 ]
+  [[ "$stderr" == *"its check passes on ws (true)"* ]]
+  # A held item that only `b` releases: answering `a` would leave it held, so the ask stays pending.
+  id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check false 'a or b?' 2>/dev/null)"
+  printf 'item-1\t%s\tb\n' "$id" > "$SANDBOX/holds"
+  run "$AGENT_ASK" check "$id" true
+  assert_success
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  assert_line 'check: true'
+  : > "$SANDBOX/holds"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answer: a'
 }

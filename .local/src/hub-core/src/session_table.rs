@@ -190,9 +190,6 @@ impl Row for SessionRow {
     ];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["bucket", "project", "idle"];
-    /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does too.
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[("needs you", crate::vocab::Level::Bad)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -234,6 +231,19 @@ impl Row for SessionRow {
             "stalled" => self.bucket == "STALLED",
             "ended today" => self.done,
             _ => false,
+        }
+    }
+
+    /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does
+    /// too; a stalled row is amber and an ended one green, each on the chip `in_state` puts it
+    /// under. A running row has no hue.
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+        use crate::vocab::Level;
+        match self.bucket.as_str() {
+            "NEEDS" => Some(("needs you", Level::Bad)),
+            "STALLED" => Some(("stalled", Level::Warn)),
+            _ if self.done => Some(("ended today", Level::Ok)),
+            _ => None,
         }
     }
 }
@@ -1016,11 +1026,16 @@ mod tests {
             ]
         );
         let tone = |name| v.states(&r).iter().find(|c| c.name == name).map(|c| c.tone);
+        // The chip reads its rows' tone, with no override on the table.
+        assert!(<SessionRow as Row>::TONES.is_empty());
         assert_eq!(
             tone("needs you"),
             Some(Some(crate::vocab::Level::Bad)),
             "red like its NEEDS badge"
         );
+        assert_eq!(tone("ended today"), Some(Some(crate::vocab::Level::Ok)));
+        // live and all group rows and name no row's state, so they stay plain over a red one.
+        assert_eq!((tone("live"), tone("all")), (Some(None), Some(None)));
         let v = View::new::<SessionRow>("", "Needs You", "", "");
         assert_eq!(v.apply(&r).len(), 1);
     }
