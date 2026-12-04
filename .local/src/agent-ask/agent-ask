@@ -17,6 +17,9 @@
 #                       answer is that answer's review, not a decision of its own
 #     --preview <file>  an image the card shows above the answers, repeatable; agent-web serves
 #                       one only from under the outbound ledger dir, where `mkt draft` puts them
+#     --check '<cmd>'   a command that exits 0 once what the ask waits on is done; post refuses
+#                       the ask while it passes, and assume-due answers it with --recommend once
+#                       it does (see "THE CHECK")
 #     A knowledge ask is routed at post, once the judge names its type (see "KNOWLEDGE ASKS"):
 #     a credential we hold is refused (exit 2, the mint path on stderr), and a physical action
 #     becomes a hold plus a human-sheet row, with no ask (exit 2, the hold on stderr).
@@ -97,9 +100,11 @@
 #                                       one line per ask. Run it after the policy or DELAY_RULES
 #                                       changes. A verdict whose `settled_by` names an older ask
 #                                       on the same question joins it (see "SETTLED ALREADY")
+#   agent-ask check <id> <command...>   give a pending ask its check, the proof that what it asks
+#                                       for is done, and answer it at once when it passes here
 #   agent-ask assume-due                answer every armed ask whose wait has passed, once it
-#                                       re-checks, and every gh-login ask whose host's gh auth
-#                                       status is clean; judge once more one ask whose judge
+#                                       re-checks, and every ask whose check passes on its
+#                                       host; judge once more one ask whose judge
 #                                       call post's guard ended; run `expire`; put an agent-answered ask
 #                                       something still holds back to pending (fleet-state.service,
 #                                       each pass)
@@ -331,22 +336,25 @@ FM_FLAT=1   # an ask is flat: no line of it is a body
 # all: deliver types it into each live one, and `reopen` restarts each one that closed with
 # reopen-on-answer (its `reopen: <sid>` line).
 
-# --- the gh login ----------------------------------------------------------
+# --- the check -------------------------------------------------------------
 #
-# THE GH LOGIN. An ask that says gh is signed out waits on nothing once gh is signed in again, and
-# nobody tells its session. 2026-11-17: gh was back by 16:30, agents filed asks at 17:00, 17:02 and
-# 18:18 saying it had been signed out since 15:49, and 4 waited 6h on the human until the shepherd
-# answered them (uvpJYi, WZSUYM, mPaMUq, G0quqU). So `post` runs `gh auth status` before filing one
-# and refuses while it is clean; the ask it files carries `login: gh` and `host:`, and assume-due
-# (each fleet-state pass) and sweep answer it as the judge once gh auth status is clean on that host.
-
-# gh_clean_on <host>: whether gh auth status is clean for github.com's active account on <host>:
-# here, or on a roster worker through fleet_host_run. Any failure (no login, no network, a host out
-# of reach, no `timeout` there) reads as not clean, so nothing is refused or answered on a guess,
-# and the ask stays the human's as before. Each host is checked once a run (GH_CLEAN), so one
-# assume-due pass costs one call per host, inside fleet-state's start timeout. The timeout guards a
-# network call: gh auth status checks the token against the API.
-declare -gA GH_CLEAN=()
+# THE CHECK. An ask that waits on an act (a login, a key restored, a host back) waits on nothing once
+# the act is done, and nobody tells its session. An ask's `check:` is a command that exits 0 once it
+# is, run on its `host:` (post's machine, or the one `agent-ask check` ran on): `post --check` refuses
+# the ask while it passes, and assume-due (each fleet-state pass) and sweep answer it as the judge
+# (rule `check`) once it does, with its recommendation, which releases the queue items held on it.
+# A question saying gh is signed out gets GH_CHECK with no flag. 2026-11-17: gh was back by 16:30,
+# and asks filed at 17:00, 17:02 and 18:18 waited 6h on the human (uvpJYi, WZSUYM, mPaMUq, G0quqU).
+# 2026-12-03: ask Rc359I's why said razer ssh worked since 12-02 14:20, a claim no pass re-ran, and
+# its high H2 item waited for the human until 12-03 10:36 (ar-7494).
+GH_CHECK='gh auth status --hostname github.com --active'
+# The guard on one check (seconds): a check reaches a network or a host. Any failure (a host out of
+# reach, no network, the timeout) reads as not passed, so nothing is refused or answered on a guess.
+: "${AGENT_ASK_CHECK_TIMEOUT:=10}"
+# check_passes <host> <command>: whether the command exits 0 on <host>, here or on a roster worker
+# through fleet_host_run. Each host and command runs once a run (CHECK_RAN), so one assume-due pass
+# costs one call per distinct check, inside fleet-state's start timeout.
+declare -gA CHECK_RAN=()
 
 # --- list / count ----------------------------------------------------------
 
@@ -379,7 +387,7 @@ declare -gA GH_CLEAN=()
 # drops the row from the conf by PR.
 
 # VERDICT_FIELDS: the judge_* fields one verdict writes beside `judge`, dropped before the next
-# verdict (cmd_judge, gh_login_settle) so none outlives the verdict that wrote it.
+# verdict (cmd_judge, check_settle) so none outlives the verdict that wrote it.
 VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer'
 
 # verdict_save <file> / verdict_restore <file>: the ask's verdict keys to and from `<file>.first`,
@@ -461,6 +469,7 @@ case "$sub" in
   park)   cmd_park "$@" ;;
   unpark) cmd_unpark "$@" ;;
   recommend)    cmd_recommend "$@" ;;
+  check)        cmd_check "$@" ;;
   resumable)    cmd_resumable "$@" ;;
   mark-resumed) cmd_mark_resumed "$@" ;;
   settle-session) cmd_settle_session "$@" ;;
