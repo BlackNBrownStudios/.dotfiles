@@ -105,6 +105,8 @@ A page draws these through `kbUi` and never hand-builds the markup (ui.md rules 
 | `.kb-tile` | One KPI: a label (`.tl`) over its value (`.tv`), an optional sub line (`.ts1`). `--c` (inline style) or `data-tone` hues the value; `.on` marks the selected one. A `<button>` filters, an `<a>` links | `<button class="kb-tile on" data-tone="bad"><span class="tl">STUCK</span><span class="tv">3</span></button>` |
 | `.kb-badge` | A count on a tab or a button, in the broken hue unless `data-tone` says `ok` or `warn` | `<span class="kb-badge">2</span>` |
 
+A tile's `.tl`, `.tv` and `.ts1` are defined only inside `.kb-tile`, so a site may use those names for something else elsewhere. `errPanel`'s `card` option draws `kb-card`, so a site that passes it serves `components.css`: a pinned site adds the name to its `kit.lock` `files` and bumps.
+
 ```html
 <link rel="stylesheet" href="/static/tokens.css">
 <link rel="stylesheet" href="/static/components.css">

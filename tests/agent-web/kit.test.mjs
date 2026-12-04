@@ -97,7 +97,10 @@ test("agent-web loads components.css and draws the kit's names, never its own co
   for (const c of PRIMITIVES) assert.doesNotMatch(app, new RegExp(`(^|\\n)\\.${c} \\{`), `app.css redefines .${c}; it belongs to components.css`);
   const dir = new URL("static/", awDir);
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".js"))) {
-    const old = [...readFileSync(new URL(f, dir), "utf8").matchAll(/class=\\?"([^"\\]*)/g)].flatMap((m) => m[1].split(/\s+/)).filter((c) => /^(card|tiles|tile|badge)$/.test(c));
-    assert.deepEqual(old, [], `${f} draws ${old.join(", ")}; use the kit's kb- names`);
+    const src = readFileSync(new URL(f, dir), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const old = [...src.matchAll(/class=\\?"([^"\\]*)/g)].flatMap((m) => m[1].split(/\s+/)).filter((c) => /^(card|tiles|tile|badge)$/.test(c));
+    // A class list passed as an argument or a default (fold("card rd"), cls = "card muted").
+    const passed = [...src.matchAll(/["'`]((?:card|tiles|tile|badge)(?: [a-z][\w-]*)*)["'`]/g)].map((m) => m[1]);
+    assert.deepEqual([...old, ...passed], [], `${f} draws ${[...old, ...passed].join(", ")}; use the kit's kb- names`);
   }
 });

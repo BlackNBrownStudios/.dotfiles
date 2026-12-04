@@ -155,7 +155,7 @@ async function answerSession(card, e) {
   card.querySelector("[data-free]").value = "";
 }
 
-// A card from the click to the server's reply: locked (app.css .card.sending), its status line
+// A card from the click to the server's reply: locked (app.css .kb-card.sending), its status line
 // saying what went out, so a slow answer never reads as a dead click. A failure unlocks it and
 // says why; a sent ask leaves Home's list when the badge and Home read again.
 const sendingCls = (key) => (askst.sending[key] ? " sending" : "");
