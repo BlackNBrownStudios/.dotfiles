@@ -152,10 +152,16 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_output --partial PARTIAL
 }
 
-# online <gh stderr>: a run that reaches gh, whose `run view` (a job's log) fails with that message
+# online <gh stderr> [down]: a run that reaches gh, whose `run view` (a job's log) fails with that message;
+# with "down", the repo read (`gh api repos/o/r`) fails too, as when GitHub itself is down
 online() {
   printf '%s\n' "$1" > "$GH_FIXTURE/err"
-  gh_script '[ "$1 $2" = "run view" ] && { cat "$GH_FIXTURE/err" >&2; exit 1; }; echo "[]"'
+  printf '%s\n' "${2:-}" > "$GH_FIXTURE/down"
+  gh_script <<'SH'
+[ "$1 $2" = "run view" ] && { cat "$GH_FIXTURE/err" >&2; exit 1; }
+[ "$1 $2" = "api repos/o/r" ] && grep -q down "$GH_FIXTURE/down" && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+echo "[]"
+SH
   rm -f "$CACHE/log-1061.txt"
   python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
 }
@@ -167,10 +173,37 @@ online() {
   assert_equal "$(python3 -c "import json,sys; print([r['line'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 106][0])" "$output")" "(no log on GitHub)"
 }
 
-@test "negative control: any other gh error on a log is PARTIAL, exit 3, and partial_why names the call" {
-  run --separate-stderr online "HTTP 502: Bad Gateway"
+@test "negative control: a 5xx on a log while the repo read fails too (GitHub down) is PARTIAL, exit 3, and partial_why names the call" {
+  run --separate-stderr online "HTTP 502: Bad Gateway" down
   assert_failure 3
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh run view -R o/r --job 1061 --log-failed: HTTP 502: Bad Gateway"
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'], d['unserved'])" "$output")" "True gh run view -R o/r --job 1061 --log-failed: HTTP 502: Bad Gateway []"
+}
+
+@test "negative control: any gh error but a 5xx on a log is PARTIAL, though the repo answers" {
+  run --separate-stderr online "HTTP 401: Bad credentials"
+  assert_failure 3
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['unserved'])" "$output")" "True []"
+}
+
+@test "a 5xx on a log while the repo answers is unserved, not PARTIAL, and is not cached (106, ar-4272)" {
+  run --separate-stderr online "HTTP 502: Bad Gateway"
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['unserved'], d['red_runs'])" "$output")" "False ['gh run view -R o/r --job 1061 --log-failed: HTTP 502: Bad Gateway'] 5"
+  [ ! -e "$CACHE/log-1061.txt" ]
+}
+
+@test "an attempt's jobs list GitHub will not serve is unserved; the rest of the window is read in full (104, ar-4272)" {
+  jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  gh_script <<'SH'
+case "$2" in */attempts/*/jobs*) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;; esac
+echo "[]"
+SH
+  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], d['unserved'])" "$output")" "False 4 ['gh api repos/o/r/actions/runs/104/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)']"
+  [ ! -e "$CACHE/jobs-104-1.json" ]
+  run python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3
+  assert_output --partial "not served by GitHub"
 }
 
 # gh's own run-log cache is kept private by the wrapper (gh_wrapper.bats, ar-3387); this cache is the script's.

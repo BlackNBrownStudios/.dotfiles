@@ -540,7 +540,7 @@ def ci_failures(repo, base, start, end):
         return None, err
     return {"runs": got.get("runs"), "red": got.get("red_runs"), "pending": got.get("pending_runs"),
             "cancelled": got.get("cancelled"), "partial": got.get("partial"), "partial_why": got.get("partial_why"),
-            "buckets": got.get("buckets")}, None
+            "unserved": got.get("unserved"), "buckets": got.get("buckets")}, None
 
 
 def ci_pass(start, end, branch=None):
