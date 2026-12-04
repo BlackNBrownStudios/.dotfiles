@@ -81,6 +81,20 @@ setup() {
   [[ " $INSTALL_OPTIONAL_MODULES " == *" music "* ]]
 }
 
+# fleet-node install skips dev, and on a Mac the Brewfile is the base, so a hook tool listed only
+# under dev left the mac-mini's pre-push refusing every push (ar-7543).
+@test "what the pre-push hooks need is in the base set of every OS that installs it, and the Brewfile" {
+  load_config
+  [[ " $PACKAGES_BASIC_DEBIAN " == *" shellcheck "* ]]
+  local os list
+  for os in ARCH MAC; do
+    list="PACKAGES_BASIC_$os"
+    [[ " ${!list} " == *" shellcheck "* && " ${!list} " == *" kustomize "* ]] || { echo "$list: ${!list}"; return 1; }
+  done
+  grep -qx 'brew "shellcheck"' "$REPO_ROOT/.config/brewfile/Brewfile"
+  grep -qx 'brew "kustomize"' "$REPO_ROOT/.config/brewfile/Brewfile"
+}
+
 # setup_dotfiles_private under a throwaway HOME, with stow and deploy_skills stubbed. `load
 # sandbox` alone leaves HOME live, and this function pulls, configures and links under it.
 overlay_install() {
