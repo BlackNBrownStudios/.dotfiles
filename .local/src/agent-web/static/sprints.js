@@ -41,12 +41,12 @@ function spgHead(d) {
   return `<nav class="crumb" aria-label="breadcrumb"><a href="#" id="spg-back">All sprints</a> <span class="muted">&gt;</span> <b>${esc(g.version)}</b>` +
     ` ${near(g.prev, "previous")} ${near(g.next, "next")}</nav>` +
     secHead("p-sprint-page", `Sprint ${g.version}`, null) +
-    `<div class="card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
+    `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
     (g.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join("") +
     secHead("p-sprint-areas", "By area", g.by_area.length) +
     (g.by_area.length
       ? `<div class="panel scroll" data-tbl="sp"><table class="tbl"><tr>${keys.map((k) => `<th${k === "group" ? "" : ` class="n"`}${AREA_ROLE[k] ? ` data-role="${AREA_ROLE[k]}" data-named` : ""}>${esc(heads[k])}</th>`).join("")}</tr>${g.by_area.map(area).join("")}</table></div>`
-      : `<div class="card muted">No row in this window.</div>`) +
+      : `<div class="kb-card muted">No row in this window.</div>`) +
     secHead("p-sprint-rows", "Rows", d.table.total);
 }
 
@@ -119,18 +119,18 @@ function sprTable(d, rows) {
 function sprAll(d) {
   const last = d.last || [];
   return secHead("sprints", "Sprints", d.rows.length) +
-    (d.rows.length ? sprTable(d, d.rows) : `<div class="card muted">No window is open or queued.</div>`) +
+    (d.rows.length ? sprTable(d, d.rows) : `<div class="kb-card muted">No window is open or queued.</div>`) +
     secHead("", "Last score", last.length) +
     (last.length ? `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">PROJECT</th><th>VERSION</th><th>SCORE</th></tr>` +
       last.map((l) => `<tr><td>${esc(l.project)}</td><td>${esc(l.version)}</td><td class="wrap muted">${esc(l.line)}</td></tr>`).join("") + `</table></div>`
-      : `<div class="card muted">No project has a scored window.</div>`);
+      : `<div class="kb-card muted">No project has a scored window.</div>`);
 }
 
 const SPR_PAST = [["version", "VERSION", "lead"], ["opened", "OPENED", ""], ["cut", "CUT", ""], ["committed", "COMMITTED", ""],
   ["delivered", "DELIVERED", "glance"], ["carried", "CARRIED", ""], ["dropped", "DROPPED", ""], ["interrupted", "INTERRUPTED", ""], ["timing", "TIMING", "glance"]];
 // The scored windows, newest first; the version links to its page.
 function sprPast(past) {
-  if (!past.length) return `<div class="card muted">No window has been cut with a score yet.</div>`;
+  if (!past.length) return `<div class="kb-card muted">No window has been cut with a score yet.</div>`;
   const body = past.map((p) => `<tr>${SPR_PAST.map(([k]) => k === "version" ? `<td>${tblLink(p.link, p.version)}</td>` :
     `<td${p.timing && p.timing !== "on time" && k === "timing" ? ` class="warn"` : ""}>${pDash(p[k])}</td>`).join("")}</tr>`).join("");
   return `<div class="panel scroll"><table class="tbl"><tr>${SPR_PAST.map(([, h, r]) => `<th data-role="${r}" data-label="${h}">${h}</th>`).join("")}</tr>${body}</table></div>`;
@@ -141,7 +141,7 @@ function sprPast(past) {
 function sprAcross(a) {
   if (!a) return `<div class="muted">Reading the sprints...</div>`;
   const errs = a.errors.map((e) => `<div class="panel down">${esc(e)}</div>`).join("");
-  if (!a.lines.length) return errs + `<div class="card muted">No window has a row yet.</div>`;
+  if (!a.lines.length) return errs + `<div class="kb-card muted">No window has a row yet.</div>`;
   const head = `<tr><th data-role="lead" data-label="AREA">AREA</th>${a.heads.map((h) => `<th class="n" data-label="${esc(h.version)}">${tblLink(h.link, h.version)}</th>`).join("")}</tr>`;
   const row = (l) => `<tr><td>${esc(l.group)}</td>${l.cells.map((c) => (c == null ? `<td class="n muted">-</td>` : `<td class="n">${esc(c)}</td>`)).join("")}</tr>`;
   return errs + `<div class="panel scroll"><table class="tbl">${head}${a.lines.map(row).join("")}</table></div>`;

@@ -464,7 +464,7 @@ test("a suite whose failures are all quarantined is amber, and its tests say qua
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="warn">quarantined<\/span> held one/);
-  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="tiles stiles">.*<button class="tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 
@@ -605,7 +605,7 @@ test("opening a suite reads its tests then, failed first with result tiles count
   assert.deepEqual(asked, ["/api/tests/cases?run=9&tier=unit&suite=a.bats"]);
   let b = tests_.innerHTML;
   assert.match(b, /<span class="bad">failed<\/span> fails here <span class="muted">0.20s<\/span><pre class="joblog">line 2: \[ 1 -gt 2 \] failed<\/pre>/);
-  assert.match(b, /<button class="tile t-bad" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">310<\/span><\/button>/);
+  assert.match(b, /<button class="kb-tile" data-tone="bad" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">310<\/span><\/button>/);
   assert.match(b, /<input id="cas-q" data-tsearch/);
   assert.match(b, /<div data-tbl="c">.*<nav class="tpager".*rows 1-100 of 312<\/span><\/nav>/s, "the cases' own pager, under their block");
   assert.doesNotMatch(b, /not shown/);

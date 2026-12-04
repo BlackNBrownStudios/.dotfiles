@@ -27,7 +27,7 @@ function cBody(d) {
   const t = d.table;
   const legend = t.legend ? `<div class="muted qstats">${esc(t.legend)}</div>` : "";
   if (d.rows.length) return `<div class="panel scroll"><table class="tbl">${tblHead(t, C_COLS)}${d.rows.map((r, i) => cRow(r, i, t, d.departments)).join("")}</table></div>` + legend;
-  return `<div class="card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
+  return `<div class="kb-card muted">${esc(t.total ? "No product matches." : "No typed project: project-map.json gives none a type.")}</div>`;
 }
 
 function cRead() { if (cShown()) covst.refresh(); }
@@ -46,21 +46,21 @@ const deptTotal = (key) => deptGot[key]?.data?.dept_total || 0;
 
 const D_PART = {
   "-needs": (d, sec) => secHead(sec, "Needs you", d.needs.length, d.needs[0]?.level) + (d.needs.length
-    ? `<div class="card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
-    : `<div class="card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
+    ? `<div class="kb-card">${d.needs.map((n) => `<div class="${n.level === "ok" ? "" : esc(n.level)}">${esc(shownFull(n.says))}</div>`).join("")}</div>`
+    : `<div class="kb-card muted">${d.due_at ? `Nothing; ${esc(shownFull(d.title))} is due at ${esc(d.due_at)}.` : "Nothing."}</div>`),
   "-outbound": (d, sec) => secHead(sec, "Outbound", d.outbound.length ? `${d.outbound.filter((i) => i.state === "sent").length} sent in 30d` : null) + (d.outbound.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th>when</th><th>channel</th><th>kind</th><th data-role="lead">item</th><th>review</th><th data-role="glance">state</th><th>result</th></tr>` +
       d.outbound.map((i) => `<tr><td>${when(i.sent || i.created)}</td><td>${esc(i.channel)}</td><td>${esc(i.kind)}</td>` +
         `<td class="wrap">${tblLink(i.url, shownFull(i.title))} <span class="muted">${esc(i.id)}</span></td>` +
         `<td>${pDash([i.verdict, i.reviewed_by].filter(Boolean).join(" by "))}</td>` +
         `<td class="${i.state === "sent" ? "" : i.state === "review" ? "warn" : "muted"}">${esc(i.state)}</td><td>${pDash(i.results)}</td></tr>`).join("") + `</table></div>`
-    : `<div class="card muted">${esc(d.outbound_says || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
+    : `<div class="kb-card muted">${esc(d.outbound_says || "Nothing in the outbound ledger: mkt draft opens an item, mkt log records a hand post.")}</div>`),
   "-checks": (d, sec) => secHead(sec, "Checklist", d.checks.length ? `${d.checks.filter((c) => c.state === "ok").length} of ${d.checks.length}` : null) + (d.checks.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">item</th><th data-role="glance">state</th><th>says</th><th>evidence</th></tr>` +
       d.checks.map((c) => `<tr><td>${esc(c.item)}</td><td class="${levelClass(c.level) || (c.state === "ok" ? "" : "muted")}">${esc(c.state)}</td>` +
         `<td>${pDash(shownFull(c.says))}</td><td class="wrap">${/^https?:/.test(c.evidence) ? tblLink(c.evidence, c.evidence) : pDash(c.evidence)}</td></tr>`).join("") + `</table></div>`
-    : `<div class="card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
-  "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="card">` + (d.numbers.length
+    : `<div class="kb-card muted">No store file yet: game.json or mobile/metadata.yaml.</div>`),
+  "-numbers": (d, sec) => secHead(sec, "Numbers", d.numbers.length || null) + `<div class="kb-card">` + (d.numbers.length
     ? d.numbers.map((n) => `<div class="cline"><b>${esc(n.metric)}</b> ${esc(shownFull(n.says))}</div>`).join("")
     : `<div class="muted">${esc(d.numbers_says)}</div>`) +
     (d.grafana ? `<div class="cline">${tblLink(d.grafana, "trends in Grafana")}</div>` : "") + `</div>`,
@@ -69,7 +69,7 @@ const D_PART = {
       d.pipes.map((p) => `<tr><td>${esc(p.source)}</td><td>${esc(p.kind)}</td><td class="muted">${p.shared ? "every product" : "this one"}</td>` +
         `<td${p.found === "ok" ? "" : p.found === "missing" ? ` class="${p.shared ? "warn" : "bad"}"` : ` class="muted"`}>${pDash(p.last_says)}</td>` +
         `<td class="${levelClass(p.level)}">${pDash(p.verdict)}</td><td class="wrap">${pDash(p.record)}</td></tr>`).join("") + `</table></div>`
-    : `<div class="card muted">No pipeline in departments.tsv feeds ${esc(shownFull(d.title))}.</div>`),
+    : `<div class="kb-card muted">No pipeline in departments.tsv feeds ${esc(shownFull(d.title))}.</div>`),
 };
 
 // A department pane: its question, then each section PROJECT_DEPTS gives it, in that order.
@@ -78,7 +78,7 @@ function deptPane(key, id) {
   if (!got) return `<div class="muted">Reading the departments...</div>`;
   if (got.err) return `<div class="panel down">${esc(got.err)}</div>`;
   const d = deptOf(key, id);
-  if (!d) return `<div class="card muted">${esc(got.data.says || NOT_READ)}</div>`;
+  if (!d) return `<div class="kb-card muted">${esc(got.data.says || NOT_READ)}</div>`;
   const secs = PROJECT_DEPTS.find((t) => t[0] === id)[2];
   return `<div class="muted qstats">${esc(d.question)}</div>` +
     secs.map((s) => D_PART[s.slice(s.lastIndexOf("-"))](d, s)).join("");

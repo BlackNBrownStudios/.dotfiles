@@ -161,7 +161,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /data-itab="machines" class="on" [^>]*>Machines<\/button>/);
   assert.match(main, /data-itab="jobs" [^>]*>Jobs<\/button>/);
   // The open inner tab shows; another one's sections are in the page, hidden.
-  assert.match(main, /<div data-in="machines"><div class="tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
+  assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
   assert.match(main, /href="#alerts\/watches"/, "the watches tile opens Alerts' Watches");
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">Runners /);
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">/);
@@ -498,7 +498,7 @@ test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's
   assert.equal(hue("SESSIONS"), "--b-working", "a count with no verdict is not red or green");
   assert.match(h, /AGENT RUNNERS<\/span><span class="tv">6 failed<\/span><span class="ts1">of 122; agents rollup NO DATA/);
   assert.match(h, /CI RUNNING[\s\S]*?>5<[\s\S]*?23 queued, 12\/12 runners up; ci rollup RED/);
-  assert.match(h, /<a class="tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
+  assert.match(h, /<a class="kb-tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
   // SPEND (a link to Costs) is the page's own and sits before SESSIONS.
   assert.ok(h.indexOf(">SPEND<") > h.indexOf(">WATCHES<") && h.indexOf(">SPEND<") < h.indexOf(">SESSIONS<"));
 });

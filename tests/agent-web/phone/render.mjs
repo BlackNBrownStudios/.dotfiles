@@ -94,7 +94,7 @@ const TALL = [
     ? INNER[t.tab].tabs.map(([id]) => ({ name: `${t.tab}/${id}`, hash: `${t.tab}/${id}`, el: t.tab, ready: `#${t.tab} [data-in="${id}"]:not([hidden])` }))
     : [{ name: t.tab, hash: t.tab, el: t.tab, ready: t.row }]),
   ...Object.entries(PAGE_HEAD).map(([inner, sec]) => ({ name: `project/${inner}`, big: true, hash: `projects/${BIG_PROJECT.profile}/${BIG_PROJECT.name}/${inner}`, el: "projects", ready: `#sec-${sec}` })),
-  ...Object.keys(RUNNER_PAGES).map((name) => ({ name: `runner/${name}`, hash: `sessions/runners/${name}`, el: "sessions", ready: "#ov-runners .tiles" })),
+  ...Object.keys(RUNNER_PAGES).map((name) => ({ name: `runner/${name}`, hash: `sessions/runners/${name}`, el: "sessions", ready: "#ov-runners .kb-tiles" })),
 ];
 
 const args = process.argv.slice(2);

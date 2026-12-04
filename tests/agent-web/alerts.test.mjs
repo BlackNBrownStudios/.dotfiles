@@ -254,9 +254,9 @@ const section = (h, k, next) => h.slice(h.indexOf(`id="sec-${k}"`), next ? h.ind
 
 test("watches are a shared table: state tiles in their hue, a search bar on the rows, every watch in the reader's order", () => {
   const sec = section(show(data(), "watches"), "watches", "history");
-  assert.match(sec, /<div class="tiles stiles"><button class="tile t-bad" data-ts="trip"><span class="tl">TRIP<\/span><span class="tv">1<\/span><\/button>/);
-  assert.match(sec, /<button class="tile t-ok" data-ts="ok"><span class="tl">OK<\/span><span class="tv">1<\/span>/);
-  assert.match(sec, /<button class="tile zero" data-ts="new">/, "a state no watch is in is plain");
+  assert.match(sec, /<div class="kb-tiles stiles"><button class="kb-tile" data-tone="bad" data-ts="trip"><span class="tl">TRIP<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(sec, /<button class="kb-tile" data-tone="ok" data-ts="ok"><span class="tl">OK<\/span><span class="tv">1<\/span>/);
+  assert.match(sec, /<button class="kb-tile zero" data-ts="new">/, "a state no watch is in is plain");
   assert.match(sec, /<div class="tqbar"><input id="al-w-q" data-tsearch/);
   assert.ok(sec.indexOf("tqbar") < sec.indexOf("<table"), "the bar sits on top of the table");
   const at = ["playground-nightly", "dream", "disk"].map((n) => sec.indexOf(`<td>${n}</td>`));
@@ -307,7 +307,7 @@ test("a page pick under the open fixes asks the server for that page by `fpg`, b
 
 test("an error body with no counts shows its error, not a blank tab", () => {
   const h = show({ rows: [], errors: ["join panicked"] });
-  assert.match(h, /<div class="card err">join panicked<\/div>/);
+  assert.match(h, /<div class="kb-card err">join panicked<\/div>/);
 });
 
 // hub_core::action_table's rows as GET /api/action lists them (only what the page reads).

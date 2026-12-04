@@ -61,7 +61,7 @@ test("no answer yet waits, a failed first read says why as an error", async () =
   run(`one.data = null; one.err = null; one.render()`);
   assert.equal(box("tt").innerHTML, `<div class="empty">Loading...</div>`);
   run(`one.err = "502 bad gateway"; one.render()`);
-  assert.equal(box("tt").innerHTML, `<div class="card err">502 bad gateway</div>`);
+  assert.equal(box("tt").innerHTML, `<div class="kb-card err">502 bad gateway</div>`);
 });
 
 test("a whole draw keeps the scroller where the reader left it", () => {
@@ -440,7 +440,7 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
-  assert.match(h, /^<div id="tt-tiles"><div class="tiles stiles"><button class="tile on t-bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
+  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
@@ -450,14 +450,14 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="tiles stiles"><button class="tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="tile" data-ts="agents">/);
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
   ctx.t = { ...summary, state: "agents", states };
-  assert.match(run(`tblTiles(t)`), /<button class="tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
+  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
 });
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
   ctx.t = { total: 9, state: "", q: "  area:ui ", states: [{ name: "mine", n: 0 }, { name: "all", n: 9 }] };
-  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
+  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="kb-card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
   ctx.t = { total: 0, states: [] };
   assert.equal(run(`tblEmpty(t, "No <rows>.", "empty")`), '<div class="empty">No &lt;rows&gt;.</div>', "an empty table has nothing to clear");
   ctx.t = { total: 3, state: "failed", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 0 }] };
@@ -465,7 +465,7 @@ test("an empty view names the chip and search that hide its rows, and its button
   ctx.t = { total: 3, state: "", q: "x", states: [{ name: "active", n: 0 }] };
   assert.match(run(`tblEmpty(t, "")`), /data-tall="">Clear search<\/button>/, "on the first chip only the search goes");
   ctx.t = { total: 3, state: "", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 3 }] };
-  assert.equal(run(`tblEmpty(t, "")`), '<div class="card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
+  assert.equal(run(`tblEmpty(t, "")`), '<div class="kb-card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
   assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
 });

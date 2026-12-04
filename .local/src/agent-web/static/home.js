@@ -218,7 +218,7 @@ function needCard(n) {
     : n.kind === "sheet" ? sheetClose(n)
     : NEED_ACTS[n.kind] ? needAction(n) : "";
   const close = n.kind === "sheet" && ROW_ID.test(n.id) ? ` data-close="${esc(n.id)}" data-closeproj="${esc(n.project)}"` : "";
-  return `<div class="card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${esc(n.text)}</div>${btn}</div>`;
+  return `<div class="kb-card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${esc(n.text)}</div>${btn}</div>`;
 }
 
 // The control a hold's or a stopped runner's card carries, the one its text names
@@ -398,7 +398,7 @@ const HOME_TABLES = { "home-prop": propT, "home-need": needT };
 const renderHome = () => {
   const busy = Object.values(HOME_TABLES).find((t) => t.repaint());
   if (busy) { for (const [id, t] of Object.entries(HOME_TABLES)) if (t !== busy && $(id + "-body")) t.redraw(); return; }
-  keepTyping("#home .card", drawHome);
+  keepTyping("#home .kb-card", drawHome);
 };
 
 $("home").addEventListener("click", (e) => {
@@ -425,12 +425,12 @@ $("home").addEventListener("click", (e) => {
   if (e.target.dataset.tab) { setTab(e.target.dataset.tab); return; }
   const nact = t.closest("[data-nact]");
   if (nact) { needActClick(nact, t); return; }
-  const closing = t.closest(".card[data-close]");
+  const closing = t.closest(".kb-card[data-close]");
   if (closing) {
     if (t.closest("[data-closego]")) closeSheetRow(closing.dataset.close, closing.dataset.closeproj);
     return;
   }
-  const card = e.target.closest(".card[data-t], .card[data-id]");
+  const card = e.target.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(refreshHome); return; }
   const row = e.target.closest("tr.jr[data-need]");
   if (row) {
@@ -440,14 +440,14 @@ $("home").addEventListener("click", (e) => {
   }
 });
 $("home").addEventListener("keydown", (e) => {
-  const closing = e.target.closest && e.target.closest(".card[data-close]");
+  const closing = e.target.closest && e.target.closest(".kb-card[data-close]");
   if (!closing) { answerOnEnter(e); return; }
   if (e.key === "Enter" && e.target.matches("[data-closewhy]")) { e.preventDefault(); closeSheetRow(closing.dataset.close, closing.dataset.closeproj); }
 });
 for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
   const nact = e.target.closest && e.target.closest("[data-nact]");
   if (nact && e.target.matches("[data-nusd]")) { (hst.act[nact.dataset.nact] ??= {}).usd = e.target.value; return; }
-  const closing = e.target.closest && e.target.closest(".card[data-close]");
+  const closing = e.target.closest && e.target.closest(".kb-card[data-close]");
   if (!closing) return;
   const c = hst.close[closing.dataset.close] ??= {};
   if (e.target.matches("[data-closehow]")) c.how = e.target.value;

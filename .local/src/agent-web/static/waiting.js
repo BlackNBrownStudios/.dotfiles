@@ -32,7 +32,7 @@ const refreshWaiting = coalesce(async () => {
 });
 function renderBadge() {
   const w = st.waiting;
-  const badge = (n) => w === undefined ? "" : w === null ? `<span class="badge" title="${NOT_READ}">?</span>` : n ? `<span class="badge">${n}</span>` : "";
+  const badge = (n) => w === undefined ? "" : w === null ? `<span class="kb-badge" title="${NOT_READ}">?</span>` : n ? `<span class="kb-badge">${n}</span>` : "";
   for (const id of ["ask-badge", "menu-badge"]) $(id).innerHTML = badge(w?.count);
   // Sessions' tab shows its own share of that count (Waiting.sessions), not a count of /api/agents.
   $("wait-badge").innerHTML = badge(w?.sessions);
@@ -65,7 +65,7 @@ function sessionCard(a, here = false) {
   const open = here ? "" : `<button class="btn sm" data-open>Open session</button>`;
   const lead = q.kind === "plan" ? `<div class="opts">${opts}${open}</div>${body}<div class="opts">${reply}</div>`
     : `${body}<div class="opts">${opts}${open}${reply}</div>`;
-  return `<div class="card need k-${k}${sendingCls(`ses:${a.target}`)}" data-t="${esc(a.target)}" data-kind="${esc(q.kind)}">${band}${title}${lead}${more}${statusLine(`ses:${a.target}`)}</div>`;
+  return `<div class="kb-card need k-${k}${sendingCls(`ses:${a.target}`)}" data-t="${esc(a.target)}" data-kind="${esc(q.kind)}">${band}${title}${lead}${more}${statusLine(`ses:${a.target}`)}</div>`;
 }
 
 // An ask's Full log, read when its fold opens (askTrace) and kept here by id, so a redraw shows
@@ -130,7 +130,7 @@ function askCard(n) {
   const log = cfold(`trace:${a.id}`, "Full log", askst.trace[a.id] || '<div class="muted">Reading...</div>', askst.open);
   const more = cfold(`ask:${a.id}`, "Details", facts([["id", a.id], ["kind", a.kind], ["filed by", a.session], ["claude session", a.claude_session],
     ["judge", a.judge], ["rule", a.rule], ["reason", a.reason], ["answered by", a.answered_by], ["answer note", a.answer_note]]) + log, askst.open);
-  return `<div class="card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
+  return `<div class="kb-card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
     `${body ? `<div class="q md">${md(body)}</div>` : ""}${tail}${more}${statusLine(`ask:${a.id}`)}</div>`;
 }
 
@@ -165,7 +165,7 @@ const statusLine = (key) => askst.sending[key]
 // Every drawn card for `key` (a session's card can show on Home and pinned in its conversation),
 // found afresh, since a redraw mid-send replaces the clicked one.
 const cardKey = (c) => (c.dataset.t ? `ses:${c.dataset.t}` : `ask:${c.dataset.id}`);
-const cardsFor = (key) => [...document.querySelectorAll(".card[data-t], .card[data-id]")].filter((c) => cardKey(c) === key);
+const cardsFor = (key) => [...document.querySelectorAll(".kb-card[data-t], .kb-card[data-id]")].filter((c) => cardKey(c) === key);
 function markSending(key, what, error = "") {
   if (what) askst.sending[key] = what; else delete askst.sending[key];
   for (const card of cardsFor(key)) {

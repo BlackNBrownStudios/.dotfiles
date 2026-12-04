@@ -170,7 +170,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   red.table = { ...red.table, total: 1, shown: 1, states: [{ name: "all", n: 1 }, { name: "mismatch", n: 1, tone: "warn", means: "a runner on a budget of another priority" }] };
   const h = show(board({ consumers: red }));
   assert.match(h, /data-k="consumers" id="sec-consumers" open><summary><h2 class="sec bad">Consumers <span class="n">1<\/span><\/h2><\/summary>/);
-  assert.match(h, /<button class="tile t-warn" data-ts="mismatch" title="a runner on a budget of another priority"><span class="tl">MISMATCH<\/span><span class="tv">1<\/span><\/button>/, "a mismatch is its table's amber tile");
+  assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="mismatch" title="a runner on a budget of another priority"><span class="tl">MISMATCH<\/span><span class="tv">1<\/span><\/button>/, "a mismatch is its table's amber tile");
   assert.doesNotMatch(h, /MISMATCH: a runner/, "and no line beside it says it again");
   assert.match(h, /<td class="bad">nightly-thing<\/td>.*?<td class="bad">MISMATCH: lazer-pool is low priority<\/td>/);
   // negative control: the reader's fold wins over the open default, and a stale read says why
@@ -259,7 +259,7 @@ test("a failed read says why instead of drawing an empty table", () => {
   run("st.tab = 'costs'");
   Object.assign(cost, { data: null, err: "502 bad gateway" });
   run("cost.render()");
-  assert.match(box.innerHTML, /<div class="card err">502 bad gateway<\/div>/);
+  assert.match(box.innerHTML, /<div class="kb-card err">502 bad gateway<\/div>/);
 });
 
 test("the burn section leads the tab: headline, drip with its hold link, pace and a row per source", () => {

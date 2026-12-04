@@ -44,7 +44,7 @@ const qst = tblTab({
     // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
     // reply half typed into an answer card.
     if (qcd.repaint()) return;
-    abKeep(() => keepTyping("#flow .card", () => { $("q-list").innerHTML = html; }));
+    abKeep(() => keepTyping("#flow .kb-card", () => { $("q-list").innerHTML = html; }));
   },
 });
 
@@ -153,7 +153,7 @@ const refreshQueue = coalesce(async () => {
 
 function renderQueueBadge() {
   const n = qst.needs;
-  $("queue-badge").innerHTML = n ? `<span class="badge">${n}</span>` : "";
+  $("queue-badge").innerHTML = n ? `<span class="kb-badge">${n}</span>` : "";
 }
 
 // This item's panes; hub-core `with_items` makes that join. An item that recorded its window has
@@ -273,7 +273,7 @@ function qBody() {
   const t = qst.table, labels = Q_COLS[qst.state] || Q_COLS.ready;
   if (!qst.items.length) {
     const q = (t.q || "").trim(), what = qst.stuckOn ? "Nothing stuck" : "No item";
-    return `<div class="card muted">${esc(q ? `${what} matches "${q}".` : `${what} ${qst.state === "ready" ? "up next" : qst.state}.`)}` +
+    return `<div class="kb-card muted">${esc(q ? `${what} matches "${q}".` : `${what} ${qst.state === "ready" ? "up next" : qst.state}.`)}` +
       (q ? ` <button type="button" class="btn sm" data-tqc="">Clear search</button>` : "") + `</div>`;
   }
   return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}` +
@@ -307,7 +307,7 @@ function qDetail(i) {
       `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select>` +
       `<button class="btn sm quiet" data-cancel="${esc(i.slug)}">${i.state === "queued" ? "Cancel" : "Stop and cancel"}</button></div>`
     : "";
-  return `<div class="card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
+  return `<div class="kb-card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
     cardLine([esc(i.project), i.harness && `<span title="harness">${esc(i.harness)}</span>`, p ? `phase ${p.done}/${p.total}` : "", active ? etaText(p) : "", qPr(i), qCost(i), qProof(i)]) + qLinks(i) +
     (line ? `<div class="cline">${line}</div>` : "") +
     (i.note ? `<div class="qhold">${esc(i.note)}</div>` : "") +
@@ -409,9 +409,9 @@ function qPanelHead() {
 
 // Running and on a PR filter to their stuck rows: `[all N] [stuck M]`, the pick in the URL.
 function qStuckChips() {
-  const tile = (on, v, label, n) => `<button class="tile${on ? " on" : ""}${n ? "" : " zero"}${v && n ? " t-warn" : ""}" data-qstuck="${v}" aria-pressed="${on}">` +
+  const tile = (on, v, label, n) => `<button class="kb-tile${on ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qstuck="${v}" aria-pressed="${on}">` +
     `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
-  return `<div class="tiles stiles">${tile(!qst.stuckOn, "", "ALL", qst.all)}${tile(qst.stuckOn, "1", "STUCK", qst.stuck)}</div>`;
+  return `<div class="kb-tiles stiles">${tile(!qst.stuckOn, "", "ALL", qst.all)}${tile(qst.stuckOn, "1", "STUCK", qst.stuck)}</div>`;
 }
 
 // Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the
@@ -454,7 +454,7 @@ function qCandHead(t) {
 const qCandShown = () => st.tab === "flow" && qPick()?.[0]?.key === "backlog";
 function qCandFold() {
   if (qcd.data) return qcd.html();
-  return qcd.err ? `<div class="panel down">No candidates: ${esc(qcd.err)}</div>` : `<div class="card muted">Reading candidates...</div>`;
+  return qcd.err ? `<div class="panel down">No candidates: ${esc(qcd.err)}</div>` : `<div class="kb-card muted">Reading candidates...</div>`;
 }
 
 // A read of the candidates repaints their panel alone, so the queue's search box and a reply half

@@ -131,7 +131,7 @@ function renderLog() {
     <button class="btn" data-step="1"${i >= 0 && i < ds.length - 1 ? "" : " disabled"}>Next day</button>
     <button class="btn" data-today${lst.day ? "" : " disabled"}>Today</button></span>
     <span class="muted">[ ] day, t today${(rec.unreadable || []).length ? `, ${NOT_READ}: ` + esc(rec.unreadable.join(", ")) : ""}</span></div>`;
-  html += `<div class="tiles roomy">${tile("MERGED", n.merged, "var(--c1)", `${n.repos} repo(s)`)}${tile("OPEN", n.open, "var(--b-working)")}${
+  html += `<div class="kb-tiles roomy">${tile("MERGED", n.merged, "var(--c1)", `${n.repos} repo(s)`)}${tile("OPEN", n.open, "var(--b-working)")}${
     tile("WAITING", nWait, nWait ? "var(--b-needs)" : "var(--b-done)", `${n.nightly} nightly, ${n.asks} asks, on Home`, st.waiting ? esc(st.waiting.href) : "")}${
     tile("SPEND", "on Costs", "var(--c2)", "by project, last 24h", withQuery(hrefTo("cost_by", "project"), "w=24h"))}${tile("SESSIONS", total.sessions ?? "-", "var(--c3)")}</div>`;
   if (rec.bench && rec.bench.headline) html += `<div class="headline muted">${esc(rec.bench.headline)}</div>`;

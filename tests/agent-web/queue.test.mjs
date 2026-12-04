@@ -309,7 +309,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
   assert.match(h, /<div id="sec-state" class="spanel"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><div class="rdetail"><div>p90 23m, oldest 23m, limit 7h<\/div><div>Wait median 12m<\/div>/, "the picked state's panel heads the table, its median among its facts");
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
-  assert.doesNotMatch(h, /data-qstuck|data-ts=|class="tile/, "up next has no stuck filter and the table no chips");
+  assert.doesNotMatch(h, /data-qstuck|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
   assert.deepEqual(heads(h), ["#", "title", "project", "priority", "waited"]);
   assert.match(h, /<tr class="qr" data-slug="q2"><td class="n">2<\/td>.*?<td class="n">1h05<\/td><\/tr>/);
 });
@@ -332,7 +332,7 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
 test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
   load(answer(running, "running"));
   let h = draw();
-  assert.match(h, /<div class="tiles stiles"><button class="tile on" data-qstuck="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="tile t-warn" data-qstuck="1" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
+  assert.match(h, /<div class="kb-tiles stiles"><button class="kb-tile on" data-qstuck="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qstuck="1" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
   assert.match(h, /<tr class="qr warn" data-slug="s1"><td class="btitle"><div class="c1" title="title s1"><span class="bt">title s1<\/span><\/div><div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "a stuck row is amber, its why under the title");
   assert.match(h, /<tr class="qr" data-slug="r1">/, "the control: a fine row is not");
   asked = [];
@@ -348,8 +348,8 @@ test("running and on a PR filter to their stuck rows, amber with the server's wh
     // NEGATIVE CONTROL: nothing stuck is said so, and zero tiles are muted.
     load(answer([], "on a PR", { rest: { stuck_on: true } }));
     h = draw();
-    assert.match(h, /<div class="card muted">Nothing stuck on a PR\.<\/div>/);
-    assert.match(h, /class="tile on zero" data-qstuck="1"/);
+    assert.match(h, /<div class="kb-card muted">Nothing stuck on a PR\.<\/div>/);
+    assert.match(h, /class="kb-tile on zero" data-qstuck="1"/);
   } finally { reply = {}; }
 });
 
@@ -533,7 +533,7 @@ test("a link to a finished item opens it alone over the table, and keeps the URL
     assert.equal(run("qst.sel"), "d1");
     assert.equal(run("st.views.flow"), "s=ready");
     const h = parts["q-list"].innerHTML;
-    assert.match(h, /<div class="panel"><div class="card qitem done">/);
+    assert.match(h, /<div class="panel"><div class="kb-card qitem done">/);
     assert.match(h, /PR <a[^>]*>r#7<\/a> merged/);
     assert.ok(h.indexOf("qitem done") < h.indexOf('id="qt-q"'), "the opened item, then the table");
     assert.doesNotMatch(h, /data-cancel|data-bump/, "a finished item has no actions");
@@ -564,7 +564,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.match(h, /<div class="cline warn">Worked on today, and no worker covers a row: trader<\/div>/);
     assert.match(h, /<b>auto<\/b> 2, <b>as of<\/b> 10:20/);
     assert.match(h, /<div data-tbl="c">.*id="qc-q"/s, "its bar sits in its own block, so its keys are c-prefixed");
-    assert.match(h, /<button class="tile t-warn" data-ts="blocked"><span class="tl">BLOCKED<\/span><span class="tv">11<\/span><\/button>/);
+    assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">BLOCKED<\/span><span class="tv">11<\/span><\/button>/);
     for (const c of ["rank", "project", "key", "task", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
@@ -719,7 +719,7 @@ test("a row opens its detail: every header, the stages with gaps, the task folde
   load(answer([w], "running"));
   fire("click", { type: "click", target: target({}, "w1") });
   const h = parts["q-list"].innerHTML;
-  assert.match(h, /<tr class="qr sel" data-slug="w1">.*?<\/tr><tr class="wdet"><td colspan="5"><div class="card qitem running">/, "the detail opens right under its row, across the table");
+  assert.match(h, /<tr class="qr sel" data-slug="w1">.*?<\/tr><tr class="wdet"><td colspan="5"><div class="kb-card qitem running">/, "the detail opens right under its row, across the table");
   assert.match(h, /queued [^>]*? -> started [^>]*? \(\+5m\) -> merged abcdef01/);
   assert.match(h, /<details class="cfold" data-k="task:w1"><summary>Full task and details<\/summary><dl>/);
   for (const k of ["state", "in state", "wait", "run", "project", "kind", "size", "acct"]) assert.match(h, new RegExp(`<dt>${k}</dt>`), k);
@@ -776,7 +776,7 @@ test("a waiting item a link opened links the server's count of what waits on you
     opened(item("w1", { state: "waiting", session: "lab:w-1" }));
     let h = draw();
     assert.match(h, /<div class="qhold" title="tmux session lab:w-1">Waiting on you: <a href="#home">2 on Home<\/a><\/div>/);
-    assert.doesNotMatch(h, /class="card need|data-id="A1"|data-k="1"/, "the answers are Home's, not a second set here");
+    assert.doesNotMatch(h, /class="kb-card need|data-id="A1"|data-k="1"/, "the answers are Home's, not a second set here");
     run(`st.waiting = null`);
     assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
     run(`st.waiting = { count: 0, href: "#home" }`);

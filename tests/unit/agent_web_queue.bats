@@ -178,7 +178,7 @@ setup() {
   assert_success
 }
 
-@test "web-kit kb-ui.js and ui.css: the shared renderers and their rules (ui.md rule 16)" {
+@test "web-kit kb-ui.js, ui.css and components.css: the shared renderers, primitives and their rules (ui.md rules 15, 16)" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/kit.test.mjs"
   assert_success
 }
