@@ -953,14 +953,16 @@ pace.W|5|1000|1100|hand'
   assert_output '["item-added","ar-90","x-p2","running","p","the second phase","store-sync",true]'
   # The close: b moves it to done with its PR and status, as agent-queue writes it.
   mkdir -p "$SANDBOX/b/queue/done/2026-12-03"
-  sed 's/^pr: $/pr: o\/r#5/; s/^---$/status: ok\n---/' "$SANDBOX/b/queue/running/x-p2.md" > "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"
+  # The close rewrites the body past git's rename similarity, so the move comes as a delete plus an add.
+  { sed 's/^pr: $/pr: o\/r#5/; s/^---$/status: ok\n---/; /^body$/d' "$SANDBOX/b/queue/running/x-p2.md"; seq -f 'outcome line %g' 40; } \
+    > "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"
   rm "$SANDBOX/b/queue/running/x-p2.md"
   run on b
   run on a
   assert_success
   run jq -c 'select(.action == "item-moved") | [.id, .to, .pr, (.why | sub(" from .*"; ""))]' "$feed_a"
   assert_output '["ar-90","done","o/r#5","running -> done (ok), pulled by store-sync"]'
-  [ "$(jq -r .ts "$feed_a" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.0{9}[+-][0-9]{2}:[0-9]{2}$')" = 2 ] ||
+  [ "$(jq -r .ts "$feed_a" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.[0-9]{9}[+-][0-9]{2}:[0-9]{2}$')" = 2 ] ||
     fail "a ts is not the record's local form: $(jq -r .ts "$feed_a")"
   # Negative control: an edit in place (no state change) and a path that is not an item feed nothing.
   printf 'cost_usd: 1\n' >> "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"

@@ -84,7 +84,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/feed-pulled.sh"
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -1379,7 +1379,7 @@ cmd_sync() {
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
-  . "$(dirname "$(realpath "$0")")/../src/store-sync/feed-pulled.sh"; trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
+  trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
 
   local round=0 again r rc rs=() conflict=""
   declare -A down=() why=()

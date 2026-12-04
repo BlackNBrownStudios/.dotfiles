@@ -16,7 +16,7 @@
 # progress under a tracked item (CHILD_PROGRESS); every other action passes, so an unlisted failure
 # still reaches the coordinator.
 # Sources: this machine's chain record, which holds only what ran here (the fleet lease holder also
-# imports its workers' lines), and store-sync's pull feed: one item-added or item-moved line per queue
+# imports its workers' lines), and store-sync's pull feed: one item-added, -moved or -claimed line per queue
 # item a pull brought into a new state, so a close on any peer of the store reaches a coordinator on
 # any other (2026-12-03: hc-1467 closed on razer-laptop at 11:06 and the workstation's coordinator
 # slept until 16:45, ar-7518). On the lease holder a worker's close can arrive by both; the pull's
@@ -57,7 +57,7 @@ filter() {
   # printed: each match already printed. A prune replaces the record and `tail -F` re-reads it
   # whole, so a match seen again is a replay. A set, not a newest ts: two writers can append out
   # of ts order, and a newest-ts skip would drop the later-written one.
-  local writers=("") since="" cursor="" batch="" deadline="" left tracked kind ts out any=
+  local writers=("") since="" cursor="" batch="" deadline="" left tracked kind ts out any="" last
   local -A printed=()
   [ -n "${AGENT_QUEUE_ITEM:-}" ] && writers+=("$AGENT_QUEUE_ITEM")
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && writers+=("${CLAUDE_CODE_SESSION_ID:0:8}")
@@ -106,6 +106,7 @@ filter() {
              (if $why != "" then "why=\($why[0:300])" else empty end),
              "| \($text[0:160])"] | join(" ") | gsub("[\n\u001f]"; " "))
       end'; }
+  last=$since
   while :; do
     # --batch: the first match starts the window; reading stops at its end, so the cursor stays
     # on the last event read and a re-arm replays whatever came after.
@@ -115,7 +116,9 @@ filter() {
     else
       IFS=$'\x1f' read -r kind ts out || break
     fi
-    [ -n "$cursor" ] && [ -n "$ts" ] && printf '%s\n' "$ts" > "$cursor"
+    # Forward only: tail -F gives the record's lines, then the pull feed's, so an older feed line
+    # must not pull the cursor back under events already read and replay them on a re-arm.
+    if [ -n "$cursor" ] && [[ "$ts" > "$last" ]]; then last=$ts; printf '%s\n' "$ts" > "$cursor"; fi
     [ "$kind" = E ] || continue
     if [ -n "$ts" ]; then
       [ -n "${printed["$ts $out"]+x}" ] && continue
