@@ -3,6 +3,7 @@
 # runs against (its header says what each stub does). Loaded from its setup, after sandbox.bash.
 
 release_state_setup() {
+  # shellcheck disable=SC2034 # read by the tests that load this
   RS="$REPO_ROOT/.local/bin/release-state"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
   export GIT_RELEASE_LIB
@@ -107,6 +108,3 @@ EOF
   chmod +x "$SANDBOX/bin/notes"
   printf '%s' "$1" > "$SANDBOX/stats.json"
 }
-
-row() { jq -c --arg id "$1" '.rows[] | select(.id == $id)' "$RELEASE_STATE_DIR/state.json"; }
-field() { row "$1" | jq -r "$2"; }

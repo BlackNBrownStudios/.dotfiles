@@ -17,6 +17,9 @@ setup() {
   release_state_setup
 }
 
+row() { jq -c --arg id "$1" '.rows[] | select(.id == $id)' "$RELEASE_STATE_DIR/state.json"; }
+field() { row "$1" | jq -r "$2"; }
+
 @test "GUARD: release-state is executable" {
   [ -x "$RS" ]
 }
