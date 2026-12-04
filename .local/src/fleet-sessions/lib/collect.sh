@@ -26,11 +26,12 @@ collect_sources() {
   # item reaches before the answer (ar-764); handed_asks says which sessions those are.
   qheld="$(jq -r '(.sessions // "") as $s | (.tags // "") | splits("\\s+")
   | select(startswith("ask:")) | .[4:] | sub("=.*"; "") | "\(.)\t\($s)"' <<<"$qjson" 2>/dev/null)"
-  # "<state>\t<session>\t<sessions>\t<slug>\t<finished epoch>" per item, for item_of.
+  # "<state>\t<session>\t<sessions>\t<slug>\t<finished epoch>\t<pr>\t<outcome: agent-queue stamps it on every close>" per item, for item_of.
   qitems="$(jq -r '[.state, (.session // "" | if . == "" then "-" else . end),
     (.sessions // "" | if . == "" then "-" else . end), .slug,
     (.finished // "" | fromdateiso8601? // 0),
-    (.pr // "" | tostring | sub(".*#"; "") | if . == "" then "-" else . end)] | map(tostring) | @tsv' "$CACHE/qall" 2>/dev/null)"
+    (.pr // "" | tostring | sub(".*#"; "") | if . == "" then "-" else . end),
+    (.outcome // "" | if . == "" then "-" else . end)] | map(tostring) | @tsv' "$CACHE/qall" 2>/dev/null)"
   # "<slug>\t<project>: <slug>" for each item dispatch started in a tmux session: the [dispatch:] tag.
   items="$(jq -r <<<"$qjson" '
   select(.state != "queued" and ((.session // "") | contains(":")))
