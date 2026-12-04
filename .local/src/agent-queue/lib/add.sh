@@ -46,7 +46,7 @@ row_reopened() {
 interrupt_tag() { [[ " $1 " == *" interrupt "* || " $1 " == *" #interrupt "* ]]; }
 
 # row_prios <states...> -> {"<board>:<id>": priority} of each open board row an item in those states
-# (done aside) works (its row: or from: board: header, ITEM_JQ's .row), one `notes board --json` read,
+# (done aside) works (its row: or from: board: header, ITEM_JQ's .row), one board_ids read of those rows,
 # or nothing when no item works a row or notes cannot answer (each item then keeps its own line). The
 # row is where an item's priority lives (ar-3011): ORDER's row_prio reads it, so a retag re-ranks the
 # item. Only the rows items work: the map is bound into the jq program text, and the whole board's
@@ -61,7 +61,8 @@ row_prios() {
   keys="$(awk 'FNR == 1 { fm = 1 } /^---$/ { fm = 0 } fm && sub(/^(row|from): *(board:)?/, "") { sub(/[ \t\r]+$/, ""); if (index($0, ":")) print }' \
     "${files[@]}" /dev/null 2>/dev/null | sort -u)"
   [ -n "$keys" ] || return 0
-  notes board --json 2>/dev/null | jq -c --arg keys "$keys" --argjson rank "$PRIO_RANK_JSON" '($keys | split("\n") | map({(.): true}) | add) as $want
+  # shellcheck disable=SC2086 # board keys hold no space
+  board_ids $keys 2>/dev/null | jq -c --arg keys "$keys" --argjson rank "$PRIO_RANK_JSON" '($keys | split("\n") | map({(.): true}) | add) as $want
     | [.rows[]? | select((.state == "open" or .state == "doing") and .project != null and .id != null
       and ($rank[.priority // ""] != null))
       | {key: "\(.project):\(.id)", value: .priority}

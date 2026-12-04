@@ -776,7 +776,7 @@ fn the_same_reads_with_no_memo_run_every_time() {
 }
 
 #[test]
-fn a_store_change_reads_again() {
+fn a_store_change_reads_the_list_again_and_keeps_the_stats() {
     let r = Rig::new("store", true);
     r.touch("queue/queued/q.md", "x", 0);
     list(&r, "all").unwrap();
@@ -787,8 +787,8 @@ fn a_store_change_reads_again() {
     stats(&r).unwrap();
     assert_eq!(
         r.runs(),
-        4,
-        "an item that moved state is a new list and stats"
+        3,
+        "an item that moved state is a new list; the week's stats stand for the TTL"
     );
 }
 

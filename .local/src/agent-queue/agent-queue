@@ -45,7 +45,7 @@
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-#       list joins each item's board row (`notes board --json`, one read of the whole board): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
+#       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
 #   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id>] | bump <slug> <priority>
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
@@ -568,11 +568,10 @@ PHASE_KEY_JQ='def phase_key: sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | 
 PLAN_LOCK_TRIES=6
 
 # sizing_join <items json array> -> the array with each item's `points` and `size` band read from the
-# board row it works (item_row's "<board>:<key>"), the one size store: `notes board --json` names
-# both on every row, open or closed in the last SIZING_DONE_DAYS. An item with no row, or whose row
-# is gone, keeps the `size:` it was started with and has no points. A board that cannot be read joins
-# nothing: the list is still the queue.
-SIZING_DONE_DAYS=60
+# board row it works (item_row's "<board>:<key>"), the one size store: `notes board --json --id` names
+# both on every row, open or closed (board_ids). An item with no row, or whose row is gone, keeps the
+# `size:` it was started with and has no points. A board that cannot be read joins nothing: the list is
+# still the queue.
 
 # The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
