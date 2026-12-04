@@ -446,13 +446,19 @@ live() {
     local src="k8s $ctx $ns/$dep"
     local jp='{.spec.template.spec.containers[0].image}' out ready
     [ -n "$ctr" ] && jp="{.spec.template.spec.containers[?(@.name==\"$ctr\")].image}"
-    # The image tab ready replicas: a Deployment scaled to 0 still names its image, so the image
-    # alone would call a dead target live (bk-304). The API omits readyReplicas at 0.
+    # The image, a tab, then the ready replicas: a Deployment scaled to 0 still names its image,
+    # so the image alone would call a dead target live (bk-304). The API omits readyReplicas at 0,
+    # so a tab with nothing after it is 0; output with no tab or a non-number leaves ready unset
+    # (null), and stage_facts then counts the target as before rather than calling it dead.
     jp="$jp{\"\\t\"}{.status.readyReplicas}"
     out="$(timeout "$PROBE_TIMEOUT" "$KUBECTL" --context "$ctx" -n "$ns" get deploy "$dep" -o jsonpath="$jp" </dev/null 2>/dev/null)" || out=""
-    img="${out%%$'\t'*}" ready=0
-    [[ "$out" == *$'\t'* ]] && ready="${out#*$'\t'}"
-    [[ "$ready" =~ ^[0-9]+$ ]] || ready=0
+    img="${out%%$'\t'*}" ready=null
+    if [[ "$out" == *$'\t'* ]]; then
+      ready="${out#*$'\t'}"
+      if [ -z "$ready" ]; then ready=0
+      elif [[ "$ready" =~ ^[0-9]+$ ]]; then ready=$((10#$ready))
+      else ready=null; fi
+    fi
     if [ -z "$img" ]; then
       jq -nc --arg s "$src" '{value: null, source: $s, error: "kubectl get failed"}'
       return
@@ -716,7 +722,8 @@ row() {
 
 # stage_facts <state-file> <labs-file> -> {stages: {project: {stage, rungs, needs}}}: what each
 # registered project's lab stage asks of its deploys (~/.local/src/docs/stages.md, "The ladder").
-# A live target (read, and a k8s one with a ready replica) serves the rung the registry's
+# A live target (read, and a k8s one with a ready replica at the refresh, so a rollout of a
+# single replica can drop its rung for one refresh) serves the rung the registry's
 # `channels` maps its channel to; `rungs` are the rungs served, low to high (the stage gate's
 # rows read them against the stage being checked, so a project with no stage yet has them too), `needs` the rungs from alpha up to the stage nothing
 # serves (game and app only: infra deploys by stow or Flux). A target above the stage is fine: a

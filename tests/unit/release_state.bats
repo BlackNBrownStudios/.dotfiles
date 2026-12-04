@@ -40,7 +40,12 @@ EOF
   cat > "$SANDBOX/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 [ "${KUBE_FAIL:-0}" = 1 ] && exit 1
-printf '%s\t%s' "${KUBE_IMAGE:-reg/web:v1.0.0}" "${KUBE_READY-1}"
+# The ready count rides behind a tab only when the probe asks for it, so a jsonpath that lost
+# the suffix reads as an image with no ready count.
+case "$*" in
+  *'{"\t"}{.status.readyReplicas}'*) printf '%s\t%s' "${KUBE_IMAGE:-reg/web:v1.0.0}" "${KUBE_READY-1}" ;;
+  *) printf '%s' "${KUBE_IMAGE:-reg/web:v1.0.0}" ;;
+esac
 EOF
   chmod +x "$SANDBOX/bin/kubectl"
 
@@ -1468,8 +1473,15 @@ EOF
   notes_stub '[{"name": "web", "stage": "alpha"}]'
   KUBE_READY= "$RS" refresh >/dev/null
   [ "$(field web-prod .live.ready)" = 0 ]
+  # Only the stage rungs read ready: the row still shows the image it runs.
+  [ "$(field web-prod .live.value)" = v1.0.0 ]
   run jq -c '.stages.web | [.rungs, .needs]' "$RELEASE_STATE_DIR/state.json"
   assert_output '[[],["alpha"]]'
+  # A ready count it cannot parse is unknown, not dead: the rung stays.
+  KUBE_READY=x "$RS" refresh >/dev/null
+  [ "$(field web-prod .live.ready)" = null ]
+  run jq -c '.stages.web.needs' "$RELEASE_STATE_DIR/state.json"
+  assert_output '[]'
   # Negative control: one ready replica serves the rung again.
   KUBE_READY=1 "$RS" refresh >/dev/null
   [ "$(field web-prod .live.ready)" = 1 ]
