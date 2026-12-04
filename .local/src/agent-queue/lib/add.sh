@@ -53,7 +53,7 @@ interrupt_tag() { [[ " $1 " == *" interrupt "* || " $1 " == *" #interrupt "* ]];
 # (4,700 rows) was past the kernel's argument limit, so every ordered list failed. An untagged row reads
 # normal in the feed, as fleet-dispatch row_priority maps it.
 row_prios() {
-  local keys s f files=()
+  local keys s f files=() ka=()
   for s in "$@"; do
     case "$s" in queued | running | waiting | review) for f in "$AQ_DIR/$s"/*.md; do [ ! -e "$f" ] || files+=("$f"); done ;; esac
   done
@@ -61,8 +61,8 @@ row_prios() {
   keys="$(awk 'FNR == 1 { fm = 1 } /^---$/ { fm = 0 } fm && sub(/^(row|from): *(board:)?/, "") { sub(/[ \t\r]+$/, ""); if (index($0, ":")) print }' \
     "${files[@]}" /dev/null 2>/dev/null | sort -u)"
   [ -n "$keys" ] || return 0
-  # shellcheck disable=SC2086 # board keys hold no space
-  board_ids $keys 2>/dev/null | jq -c --arg keys "$keys" --argjson rank "$PRIO_RANK_JSON" '($keys | split("\n") | map({(.): true}) | add) as $want
+  mapfile -t ka <<<"$keys"
+  board_ids "${ka[@]}" 2>/dev/null | jq -c --arg keys "$keys" --argjson rank "$PRIO_RANK_JSON" '($keys | split("\n") | map({(.): true}) | add) as $want
     | [.rows[]? | select((.state == "open" or .state == "doing") and .project != null and .id != null
       and ($rank[.priority // ""] != null))
       | {key: "\(.project):\(.id)", value: .priority}

@@ -222,9 +222,9 @@ queue_index() {
     shift
     [ $# -gt 0 ] && [ -d "$AQ_DIR/done" ] || return 0
     find "$AQ_DIR/done" -mindepth 2 -maxdepth 2 -name '*.md' ! -name '.*' ! -path "$AQ_DIR/done/.*" -printf '%T@\t%p\n' |
-      awk -F '\t' -v want="$*" 'BEGIN { n = split(want, w, " "); for (i = 1; i <= n; i++) k[w[i]] = 1 }
+      awk -F '\t' 'NR == FNR { k[$0] = 1; next }
         { b = $2; sub(/.*\//, "", b); sub(/\.md$/, "", b); sub(/^[0-9]+-[0-9]+-/, "", b); s = b; sub(/-[0-9]+$/, "", s)
-          if ((b in k) || (s in k)) print }'
+          if ((b in k) || (s in k)) print }' <(printf '%s\n' "$@") -
   else
     for s in $ACTIVE; do [ -d "$AQ_DIR/$s" ] && d+=("$AQ_DIR/$s"); done
     [ "${#d[@]}" -eq 0 ] || find "${d[@]}" -maxdepth 1 -name '*.md' ! -name '.*' -printf '%T@\t%p\n'
@@ -500,10 +500,9 @@ board_ids() {
 # is gone, keeps the `size:` it was started with and has no points. A board that cannot be read joins
 # nothing: the list is still the queue.
 sizing_join() {
-  local joined keys
-  keys="$(jq -r '.[].row // empty' <<<"$1" 2>/dev/null)"
-  # shellcheck disable=SC2086 # board keys hold no space
-  [ -n "$keys" ] && command -v notes >/dev/null && joined="$(jq -c --slurpfile b <(board_ids $keys 2>/dev/null |
+  local joined keys=()
+  mapfile -t keys < <(jq -r '.[].row // empty' <<<"$1" 2>/dev/null)
+  [ "${#keys[@]}" -gt 0 ] && command -v notes >/dev/null && joined="$(jq -c --slurpfile b <(board_ids "${keys[@]}" 2>/dev/null |
     jq -c '[.rows[]? | select(.project != null and .id != null) | {key: (.project + ":" + .id), value: {points, size}, open: (.state == "open" or .state == "doing")}]
       | sort_by(.open) | map(del(.open)) | from_entries' 2>/dev/null) '
     ($b[0] // {}) as $m
