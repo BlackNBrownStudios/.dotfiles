@@ -441,6 +441,19 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(field state)" 'idle'
 }
 
+# A skipped start mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541). A run's stop still publishes the whole diff.
+@test "a skipped start publishes only that runner's entity; a run's stop publishes the whole diff (ar-7541)" {
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/publish.args"\n' "$SANDBOX" \
+    > "$SANDBOX/bin/agent-mqtt-publish"
+  chmod +x "$SANDBOX/bin/agent-mqtt-publish"
+  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  SERVICE_RESULT=success run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet'
+}
+
 # The start report publishes in the background: ExecStartPost's 15s timeout is shared with the
 # rest of the start phase, and a 5s publish budget on every start timed orphan-gc out at load 90
 # (2026-11-21). The stub hangs for 30s and the publish budget is 10s, so a report that waited

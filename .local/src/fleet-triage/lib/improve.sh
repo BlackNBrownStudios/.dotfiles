@@ -99,7 +99,8 @@ improve_show() {
 }
 
 # improve file <kpi> <text>: add the row tagged #kpi/<kpi> with its check as a detail line, and
-# claim it with the KPI's 7d value now as the baseline
+# claim it with the KPI's 7d value now as the baseline. A KPI past its bar is a measured fault, so the row
+# carries --why runtime-fault, one of the reasons the agent-runtime admission gate takes from a session (private .config/agentctl/QUEUE.md, "Admission"; fault and feature are not among them)
 improve_file() {
   local json t text id rc=0
   json=$(improve_kpis) || return 2
@@ -107,7 +108,7 @@ improve_file() {
   text="$2 #kpi/$1"
   row_size_default text
   id=$(improve_add "$text" "$(jq -r --argjson d "$BENCH_EFFECT_DAYS" \
-    '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")") || rc=$?
+    '"check: kpi \(.kpi) from \(.value) (\(.bound) \(.threshold)), read \($d)d after the PR lands; kpi-thresholds is not edited"' <<<"$t")" runtime-fault) || rc=$?
   case $rc in
     0) ;;
     3) say "improve: a row with that text is already open; claim it: fleet-triage improve claim $1 <its id>"; return 3 ;;

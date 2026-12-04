@@ -745,31 +745,6 @@ so_forgejo_auth() {
   fi
 }
 
-# so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
-# with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config
-# never reaches: a submodule clone reads only the global config, so the repo-local helper home-config
-# role fleet-worker sets on its clones does not answer there. On razer-laptop every
-# unity-core-playground recycle failed on External/asset-library, "could not read Username"
-# (2026-11-29, ar-3218). The empty value first drops the global `store` helper, so the token is never
-# saved to ~/.git-credentials, the role's own reason. Nothing without the worker's token file: the
-# workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
-# the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
-# token whatever the username.
-so_forgejo_git_env() {
-  [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
-  local n=${GIT_CONFIG_COUNT:-0} host helper bin="$SO_LIB/../bin/forgejo-token"
-  bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
-  helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
-  helper+=" printf 'username=token\\npassword=%s\\n' \"\$t\"; }; f"
-  for host in $(so_forgejo_hosts); do
-    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n="
-    n=$((n + 1))
-    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n=$helper"
-    n=$((n + 1))
-  done
-  export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
-}
-
 # so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call, after so_forgejo_auth; on
 # an HTTP error it fails and still prints the body, which carries Forgejo's reason (.message).
 # A plain-text "Forbidden" is not Forgejo's (its API errors are JSON): the proxy in front refused the

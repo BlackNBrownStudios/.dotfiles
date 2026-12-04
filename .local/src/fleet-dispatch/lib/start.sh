@@ -23,7 +23,7 @@ validate_self_why() {
 
 worker_store_pull() {
   local st
-  timeout "$WORKER_PULL_SECS" store-sync --now >/dev/null 2>&1
+  timeout "$WORKER_PULL_SECS" store-sync </dev/null >/dev/null 2>&1
   fleet_host_run "$1" timeout "$WORKER_PULL_SECS" systemd-run --user --wait --quiet --collect store-sync >/dev/null 2>&1 ||
     { say "start: $1 could not run its store sync, so its store may not hold $2 as running; a close there before its next sync conflicts"; return 0; }
   st=$(fleet_host_run "$1" agent-queue show "$2" 2>/dev/null | sed -n '1s/^state: //p')
@@ -349,7 +349,9 @@ start_log_lane() {
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
 start_fresh() {
   [ -n "$cwd" ] || cwd=$(repo_dir "$project")
-  [ -n "$cwd" ] && [ -d "$cwd" ] || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
+  # A placed start's checkout is the worker's (start_host_checks), so the lease holder needs none: razer-laptop
+  # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
+  [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
   origin=${START_ORIGIN:-hand}
   [ -n "$harness" ] || harness=$(start_harness "$it")
   # A worker runs the harness its kit has, and past claude only one its fleet_harnesses
@@ -362,7 +364,7 @@ start_fresh() {
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
   [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
-  session=$(cd "$cwd" && WT_NEW_CMD="$cmd" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
+  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`

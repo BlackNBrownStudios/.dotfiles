@@ -65,7 +65,7 @@ test("the table draws the server's rows, sort, chips and dropdowns", () => {
   assert.match(h, /<th class="n" aria-sort="ascending"[^>]*><button class="thsort" data-tsort="" data-tdir="desc" title="sort by started">started \^<\/button><\/th>/, "the sorted header says its direction and that a click goes back to the default");
   assert.match(h, /<th[^>]*><button class="thsort" data-tsort="name" data-tdir="desc"[^>]*>name<\/button><\/th>/, "every other header sorts");
   assert.doesNotMatch(h, /data-ts="all"|>ALL</, "no tile is every row");
-  assert.match(h, /<button class="tile" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(h, /<tr class="tfilters" data-phone="filters"><td><\/td><th><details class="tfacet on" data-fkey="source" data-fq="source:ci">/, "the filter row sits under the headers, a cell per column");
   assert.match(h, /<details class="tfacet on" data-fkey="source"[^>]*><summary[^>]*>source: ci<\/summary>/, "a filtering column's pill is tinted and names its pick");
   assert.match(h, /<button type="button" class="tfclear" data-tqc="">clear source<\/button>/, "a filtering column can be cleared");
@@ -151,7 +151,7 @@ test("a refresh while the search box has focus leaves the box alone", () => {
 test("a failed collection says why instead of drawing an empty table", () => {
   Object.assign(jst, { data: { jobs: [], errors: ["gh: rate limited"] }, err: null });
   run("jst.render()");
-  assert.match(box.innerHTML, /<div class="card err">gh: rate limited<\/div>/);
+  assert.match(box.innerHTML, /<div class="kb-card err">gh: rate limited<\/div>/);
 });
 
 test("a job's page is its URL: every run of it is read by name, and its host cell opens the machine", async () => {

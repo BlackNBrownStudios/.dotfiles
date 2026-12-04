@@ -252,7 +252,7 @@ const labelCell = (label, v, cls = "") => `<td data-label="${label}"${cls ? ` cl
 // A headline number with its label, coloured by --c.
 // A tile with an href is a link to that page.
 const tile = (l, v, c, sub, href) => {
-  const [open, close] = href ? [`<a class="tile" href="${href}"`, "</a>"] : ['<div class="tile"', "</div>"];
+  const [open, close] = href ? [`<a class="kb-tile" href="${href}"`, "</a>"] : ['<div class="kb-tile"', "</div>"];
   return `${open} style="--c:${c}"><span class="tl">${l}</span><span class="tv">${v}</span>${sub ? `<span class="ts1">${sub}</span>` : ""}${close}`;
 };
 

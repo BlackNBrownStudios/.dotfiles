@@ -33,6 +33,9 @@ brew "tree-sitter"  # required by nvim-treesitter (main branch) to compile parse
 brew "stow"
 brew "tmux"
 brew "flock"  # macOS has none; tmx mark (Prefix+L history) serializes on it
+# The pre-push hooks refuse a push without these (packages.conf, BASIC REQUIREMENTS, says which hook needs which).
+brew "shellcheck"
+brew "kustomize"
 brew "uv"
 brew "btop"
 brew "bun"

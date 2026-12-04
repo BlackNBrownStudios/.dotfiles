@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-land lib/checks.sh: The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, fj_wait_checks, reruns, newer runs, no-checks refusals), the check policy, and catch_up of a branch behind its base.
+# agent-land lib/checks.sh: The head and checks steps: own_head, waiting for required checks on GitHub or Forgejo (wait_checks, fj_wait_checks, reruns, newer runs, no-checks refusals, a GitHub outage's wait and re-trigger), the check policy, and catch_up of a branch behind its base.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # newer_runs <checks json>: how many runs on HEAD of a check's workflow have not completed, the newer
@@ -32,11 +32,8 @@ newer_runs() {
 # CHECKS_WAIT_TIMEOUT cap bounds the waits.
 rerun_pending() {
   local runs open
-  pr_runs_read runs --commit "$(git rev-parse HEAD)" --limit 100 --json status,conclusion,workflowName,attempt || {
-    net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
-    net_retry "$gh_err"
-    return 0
-  }
+  head_runs_read runs || return 0
+  ! rerun_stuck "$runs" || return 0
   open=$(jq -r --argjson c "$1" '[.[] | select(.status != "completed" and .status != "waiting" and (.conclusion // "") == "")
     | select((.attempt // 1) > 1 or (.workflowName as $w | $c | any(.workflow == $w) | not))] | length' <<<"$runs" 2>/dev/null) &&
     [[ $open =~ ^[0-9]+$ ]] || fail checks "reading the runs on the head: not a run list: $(lastline "$runs")"
@@ -44,6 +41,49 @@ rerun_pending() {
   echo "checks: green so far, but a run on the head has no check for its jobs yet (a re-run, or a workflow with none listed); waiting on it"
   sleep "$CHECKS_QUEUED_POLL"
 }
+
+# head_runs_read <var>: the runs on HEAD into <var>, with the fields rerun_pending and rerun_stuck read.
+# Status 1 after a read that lost its connection and its retry wait; any other failed read stops at checks.
+head_runs_read() {
+  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt && return 0
+  net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
+  net_retry "$gh_err"
+  return 1
+}
+
+# rerun_stuck <runs json>: whether an open run on HEAD is a re-run GitHub took but never started: the run
+# reads queued again with its startedAt moved to the request, yet no new attempt exists, so every job it
+# lists is the old attempt's, done before the request. Meanwhile `gh pr checks` drops the failed jobs'
+# checks and the run's job list reads all green: #4530's run 46930091495 sat that way at attempt 1 from
+# 17:15 UTC for hours, and agent-land blamed a required check that "never registered" (2026-12-02,
+# ar-7472). Status 0 after one poll's wait while the oldest such request is younger than
+# RERUN_START_BUDGET; past it, it stops at checks naming the run, the wait and its failed jobs. Status 1
+# when there is none; a job read that fails counts as none, so the caller's own wait goes on.
+rerun_stuck() {
+  local run jobs age id wf att failed what
+  IFS=$'\t' read -r age id wf att failed < <(while IFS= read -r run; do
+    gh_read jobs run view "$(jq -r .databaseId <<<"$run")" "${R[@]}" --json jobs </dev/null || continue
+    jq -r --argjson r "$run" '(.jobs // []) as $j
+      | select(($j | length) > 0 and all($j[]; .status == "completed") and ($r.startedAt // "") > ([$j[].completedAt // ""] | max))
+      | [((now - ($r.startedAt | fromdateiso8601)) | floor), $r.databaseId, $r.workflowName, ($r.attempt // 1),
+         ([$j[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .name] | join(", "))] | @tsv' <<<"$jobs" 2>/dev/null || true
+  done < <(jq -c '.[] | select((.status | IN("queued", "requested", "pending")) and (.databaseId // 0) > 0)' <<<"$1" 2>/dev/null) | sort -rn | awk 'NR == 1') || return 1
+  what="the re-run of $wf run $id, asked for $(since "$age") ago"
+  [ "$age" -lt "$RERUN_START_BUDGET" ] || fail checks "$what, never started: it is still attempt $att with no new job, past the $(since "$RERUN_START_BUDGET") CI budget, so its failed jobs stand: ${failed:-none named}. gh run cancel $id${R[*]:+ ${R[*]}}, then gh run rerun $id${R[*]:+ ${R[*]}} --failed (or push), and re-run"
+  echo "checks: not green: $what, has not started (still attempt $att, no new job); waiting up to $(since "$RERUN_START_BUDGET")"
+  sleep "$CHECKS_QUEUED_POLL"
+}
+
+# since <seconds>: a wait as a person reads it, "45s" under two minutes, else whole minutes.
+since() { if [ "$1" -lt 120 ]; then echo "${1}s"; else echo "$(($1 / 60))m"; fi; }
+
+# green_held <checks json>: whether a green read waits instead (status 0, after its wait): on an open run
+# on HEAD with no check for its jobs yet or a re-run that never started (rerun_pending, which resets the
+# required-check count), or on a check the base requires that the head does not list (required_unlisted).
+# The watch's "checks: green" passes it. The rollup's after a timed-out watch passes rerun_stuck and
+# required_unlisted alone, since a check left IN_PROGRESS keeps its run open: it skipped both, so a
+# re-run that dropped a failed required check read green there (ar-7472).
+green_held() { { rerun_pending "$1" && unlisted=0; } || required_unlisted "$1"; }
 
 # dead_required <names json>: whether none of the last CHECKS_DEAD_PRS PRs merged into <base> reported
 # any of these checks, so its app is gone and the ruleset only names it: fleet-platform's main kept
@@ -78,19 +118,34 @@ required_unlisted() {
   sleep "$CHECKS_QUEUED_POLL"
 }
 
+# lost_runner_note [<rollup json>]: "; " and ci-lost-runner's line for each red job of the PR that lost its
+# runner: its machine and that machine's boot. Nothing on Forgejo, for a red that lost none, or when a read
+# fails, so a red reads as before. Why: a red a reboot cut read like a code red (ar-7471).
+lost_runner_note() {
+  local rollup=${1-} ids repo="${pr_ref%#*}"
+  [ -z "$fj" ] || return 0
+  [ -n "$rollup" ] || pr_rollup_read rollup || return 0
+  ids=$(jq -r "$CI_JQ"' red' <<<"$rollup" 2>/dev/null) || return 0
+  [ -n "$ids" ] && [ "$ids" != - ] || return 0
+  [ "$repo" != "$pr_ref" ] || repo='{owner}/{repo}'
+  "${LOST_RUNNER_BIN:-$LAND_BIN/ci-lost-runner}" "$repo" "$ids" 2>/dev/null | sed 's/^/; /' | tr -d '\n'
+}
+
 # checks_by_conclusion: after `gh pr checks --watch` times out (rc 124), e.g. on a check run left
 # IN_PROGRESS with a conclusion set (unity-core-playground#3115), judge the PR's statusCheckRollup by
 # each check's conclusion through pr-ci.sh's ci. Returns 0 when green (sets had_checks=yes), 1 to
-# watch again (still pending, or a red that a newer run on HEAD supersedes, as newer_runs reads it),
+# watch again (still pending, a pass held by a re-run not started yet or an unlisted required check,
+# after their wait, or a red that a newer run on HEAD supersedes, as newer_runs reads it),
 # 2 when none is reported (sets out). Any other red, or a verdict it cannot read, stops at checks.
 checks_by_conclusion() {
-  local rollup red queued
+  local rollup red queued runs
   until pr_rollup_read rollup; do
     net_error "$gh_err" || fail checks "reading the checks after the watch timed out: $(lastline "$gh_err")"
     net_retry "$gh_err"
   done
   case "$(jq -r "$CI_JQ"' ci' <<<"$rollup")" in
   PASS)
+    head_runs_read runs && ! rerun_stuck "$runs" && ! required_unlisted "$(jq -c '[.statusCheckRollup[]? | {name: (.name // .context)}]' <<<"$rollup")" || return 1
     echo "checks: green"
     had_checks=yes
     return 0
@@ -117,7 +172,7 @@ checks_by_conclusion() {
       sleep "$CHECKS_QUEUED_POLL"
       return 1
     fi
-    fail checks "$(jq -r 'map(.name) | join(", ")' <<<"$red")"
+    fail checks "$(jq -r 'map(.name) | join(", ")' <<<"$red")$(lost_runner_note "$rollup")"
     ;;
   *) fail checks "reading the checks after the watch timed out: the rollup gave no verdict" ;;
   esac
@@ -129,9 +184,11 @@ checks_by_conclusion() {
 # holding this command, and agent-land exits 6; dispatch's own_parked_pr starts a lander or a fix-ci
 # session once the checks finish. A hand session, a dry run, an item that is not this session's launch
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
-# a refusal sets handoff_off, so it is asked once.
+# a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
+# lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
 wait_handoff() {
   [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
+  [ -z "$outage_open" ] || return 0
   [ $((SECONDS - LAND_T0)) -ge "$HANDOFF_AFTER" ] || return 0
   local note out
   note="$HOME/.agent/handoffs/$item-land-${pr_ref//[\/#]/-}.md"
@@ -188,13 +245,7 @@ wait_checks() {
         continue
       fi
       if [ "$cancelled" = '[]' ]; then
-        # an open run is the pending check: waited on first, and it resets the required-check count
-        if rerun_pending "$listed"; then
-          unlisted=0
-          try=0
-          continue
-        fi
-        if required_unlisted "$listed"; then
+        if green_held "$listed"; then
           try=0
           continue
         fi
@@ -221,6 +272,7 @@ wait_checks() {
       if pr_rollup_read rollup; then
         if [ "$(jq -r --argjson c "$cancelled" "$CI_JQ"' if ([.statusCheckRollup[]?.name] as $n | $c | all(.name as $k | $n | index([$k])))
             then ci else "MISSING" end' <<<"$rollup" 2>/dev/null)" = PASS ]; then
+          ! green_held "$listed" || { try=0; continue; }
           echo "checks: green (cancelled: $names, a matrix job of an older run of its workflow on the head)"
           had_checks=yes
           return 0
@@ -288,13 +340,13 @@ wait_checks() {
             continue
           fi
         fi
-        fail checks "$failed"
+        fail checks "$failed$(lost_runner_note)"
       fi
       ;;
     esac
     # A failed read is not "0 queued": it would reach no_checks and land on the local gate with a run
     # still queued. A count that is not a number is a failed read too.
-    pr_runs_read queued --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length' && [[ $queued =~ ^[0-9]+$ ]] || {
+    head_open_runs queued && [[ $queued =~ ^[0-9]+$ ]] || {
       [ -n "$gh_err" ] || gh_err="not a count: $queued"
       net_error "$gh_err" || fail checks "reading the runs on the head: $(lastline "$gh_err")"
       net_retry "$gh_err"
@@ -306,9 +358,69 @@ wait_checks() {
       sleep "$CHECKS_QUEUED_POLL"
       continue
     fi
-    [ "$try" -lt "$CHECKS_TRIES" ] || { first_run_wait "$try" || { no_checks; return 0; }; continue; }
+    [ "$try" -lt "$CHECKS_TRIES" ] || { checks_spent || return 0; continue; }
     sleep "$CHECKS_POLL"
   done
+}
+
+# checks_spent: wait_checks past CHECKS_TRIES with no check and no open run. Status 0 to read again, after
+# a first-run wait or, on a land that would refuse none, an outage wait (which holds wait_checks' deadline
+# off, by dynamic scope); 1 once no_checks has decided.
+checks_spent() {
+  ! first_run_wait "$try" || return 0
+  no_checks_refusal && outage_wait && { deadline=$((SECONDS + CHECKS_WAIT_TIMEOUT)); return 0; }
+  no_checks
+  return 1
+}
+
+# outage_wait: whether GitHub's incident is why a GitHub head with workflow files has no checks (#4530:
+# GitHub drops an outage's pull_request events and never replays them). Status 0 after one
+# CHECKS_QUEUED_POLL sleep while provider-status names an open incident on an OUTAGE_COMPONENTS component
+# (an "outage:" line when the incident is new), and once it clears after such a wait, with CI re-triggered
+# (outage_retrigger) and wait_checks' try reset, by dynamic scope, so its run is waited on as a first one.
+# 1 when none is open, the page cannot be read before one is, or the land is on Forgejo, so no_checks
+# decides as before; a page that cannot be read during one keeps the wait. The land stops at checks
+# OUTAGE_WAIT s after the first read that named an outage, however many it waits out.
+outage_wait() {
+  [ -z "$fj" ] && head_has_workflows .github/workflows || return 1
+  local inc
+  # "?": no ok or incident row was read (lib/outage.sh)
+  inc=$(outage_incident) || inc='?'
+  if [ "$inc" = '?' ]; then
+    [ -n "$outage_open" ] || return 1
+    inc=$outage_open
+  elif [ -z "$inc" ]; then
+    [ -n "$outage_open" ] || return 1
+    echo "outage: over ($outage_open), after $(((SECONDS - outage_t0) / 60))m; the head still has no checks, so CI is re-triggered"
+    outage_open='' try=0
+    outage_retrigger
+    return 0
+  fi
+  [ -n "$outage_t0" ] || outage_t0=$SECONDS
+  if [ $((SECONDS - outage_t0)) -ge "$OUTAGE_WAIT" ]; then
+    fail checks "outage: GitHub: $inc, still open after ${OUTAGE_WAIT}s with no checks on the head $(git rev-parse --short HEAD): re-run once githubstatus.com reads it resolved; or the human, from their own session, runs agent-land $pr --outage, which tests the pick on a fleet worker and merges past the gate"
+  fi
+  [ "$inc" = "$outage_open" ] || echo "outage: GitHub: $inc; no checks on the head, so the land waits for GitHub to recover (up to ${OUTAGE_WAIT}s, a read per ${CHECKS_QUEUED_POLL}s)"
+  outage_open=$inc
+  sleep "$CHECKS_QUEUED_POLL"
+}
+
+# outage_retrigger: GitHub never replays a pull_request event it dropped in an outage, so the head gets a
+# new one: the merge-up push catch_up makes when the base moved on in a way its rules merge up for (a
+# synchronize event), else a close and reopen of the PR (a reopened event; tests.yml runs on it).
+outage_retrigger() {
+  if ! catch_up before; then
+    echo "outage: the merge-up push starts the head's run"
+    return 0
+  fi
+  pr_reopen
+  echo "outage: closed and reopened #$pr, which starts the head's run"
+}
+
+# head_open_runs VAR: how many runs on HEAD have not completed, into VAR (pr_runs_read's status): what
+# wait_checks waits on while no check is listed, and what head_run_replaces keeps before the gate.
+head_open_runs() {
+  pr_runs_read "$1" --commit "$(git rev-parse HEAD)" --json status,conclusion -q '[.[] | select(.status != "completed" and (.conclusion // "") == "")] | length'
 }
 
 # no_checks: none reported after CHECKS_TRIES polls and any first-run wait, on either forge. Lands
@@ -346,10 +458,15 @@ no_checks_refusal() {
 # no_checks.
 first_run_wait() {
   local extra=$(($1 - CHECKS_TRIES))
-  [ "$extra" -lt "$CHECKS_FIRST_RUN_TRIES" ] && no_checks_refusal || return 1
-  git ls-tree -d --name-only HEAD .github/workflows .forgejo/workflows .gitea/workflows 2>/dev/null | grep -q . || return 1
+  [ "$extra" -lt "$CHECKS_FIRST_RUN_TRIES" ] && no_checks_refusal && head_has_workflows || return 1
   [ "$extra" -ne 0 ] || echo "checks: none reported yet, which this land would refuse; waiting up to $CHECKS_FIRST_RUN_TRIES x ${CHECKS_QUEUED_POLL}s for the head's first run"
   sleep "$CHECKS_QUEUED_POLL"
+}
+
+# head_has_workflows [<dir>...]: whether HEAD has any of these workflow dirs (default: every forge's).
+head_has_workflows() {
+  [ $# -gt 0 ] || set -- .github/workflows .forgejo/workflows .gitea/workflows
+  git ls-tree -d --name-only HEAD "$@" 2>/dev/null | grep -q .
 }
 
 # fj_wait_checks: Forgejo has no watch, and no event a script can await, so the head's statuses are
@@ -491,6 +608,86 @@ base_touches_head() {
   echo "it changes files the head changes ($(paste -sd, - <<<"${near%$'\n'}" | sed 's/,/, /g'))"
 }
 
+# own_files <rev>: the files <rev> changes since it last had <base>.
+own_files() {
+  local mb
+  mb=$(git merge-base "$1" "$remote/$base" 2>/dev/null) || return 1
+  git diff --name-only --no-renames "$mb" "$1" 2>/dev/null
+}
+
+# landing_marked <rev>: <rev> is a merge-up catch_up pushed for a base that changed lines near the head's own (LANDING_TRAILER).
+landing_marked() { git log -1 --format=%B "$1" 2>/dev/null | grep -qxF "$LANDING_TRAILER"; }
+
+# landing_blocker <merge-up|land> <strict yes|no>: prints the landing in flight on <base> that this
+# step would make stale ("#<n>, <why>"), or fails when there is none. Strict: an open PR up to date
+# with <base> whose checks are pending lands first, and a merge-up beside it would be outrun. Not
+# strict: a marked head (landing_marked) in its checks that shares a file with this head's own
+# changes; a marked head of this PR lands without waiting, since it already lost one race and is green.
+landing_blocker() {
+  local n oid own='' shared list
+  if [ "$2" = no ]; then
+    [ "$1" = merge-up ] || ! landing_marked HEAD || return 1
+    own=$(own_files HEAD) && [ -n "$own" ] || return 1
+  fi
+  list=$(pr_open_pending) && [ -n "$list" ] || return 1
+  while read -r n oid; do
+    git cat-file -e "$oid^{commit}" 2>/dev/null || git fetch -q "$remote" "$oid" 2>/dev/null || continue
+    if [ "$2" = yes ]; then
+      git merge-base --is-ancestor "$remote/$base" "$oid" 2>/dev/null || continue
+      echo "#$n, up to date with $remote/$base with its checks pending,"
+      return 0
+    fi
+    landing_marked "$oid" || continue
+    shared=$(grep -xFf <(own_files "$oid") <<<"$own" | awk 'NR <= 3' | paste -sd, - | sed 's/,/, /g') || true
+    [ -n "$shared" ] || continue
+    echo "#$n, a merged-up head in its checks that changes files this head changes ($shared),"
+    return 0
+  done <<<"$list"
+  return 1
+}
+
+# landing_turn <merge-up|land>: landers on one GitHub base take turns (ar-7346). While landing_blocker
+# names a landing in flight, this one waits for it: a merge-up or a landing now would make that
+# head's run stale, and on a busy base each lander then outran the other's run in turn (#3511 merged
+# main up 13 times). GitHub sends no event when another PR's checks finish, so it polls every
+# CHECKS_POLL, up to CHECKS_WAIT_TIMEOUT over all of this run's turn waits (turn_t0, from the first),
+# then goes on as if nothing was in flight and waits no more (turn_spent); a dispatched session hands
+# off at HANDOFF_AFTER (wait_handoff). Status 0 when it waited, since the base may have moved.
+landing_turn() {
+  [ -z "$fj" ] && [ -z "${turn_spent:-}" ] || return 1
+  local s=no who seen=''
+  ! strict_checks || s=yes
+  [ "$s" = no ] || [ "$1" = merge-up ] || return 1
+  while who=$(landing_blocker "$1" "$s"); do
+    [ "$who" = "$seen" ] || echo "fetch: $who lands first; waiting for it before this $1"
+    seen=$who
+    : "${turn_t0:=$SECONDS}"
+    if [ $((SECONDS - turn_t0)) -ge "$CHECKS_WAIT_TIMEOUT" ]; then
+      echo "fetch: still in flight after ${CHECKS_WAIT_TIMEOUT}s of waits for a turn; going on without it"
+      turn_spent=1
+      break
+    fi
+    wait_handoff
+    sleep "$CHECKS_POLL"
+  done
+  [ -n "$seen" ]
+}
+
+# pr_await_mergeable: GitHub works out whether a pushed head merges after the push and refuses the
+# merge until then ("not mergeable"). No event says when, so the PR is polled at the checks cadence
+# until it reads this head with a known answer; the merge step reports what it ends up refusing.
+pr_await_mergeable() {
+  local head try
+  head=$(git rev-parse HEAD)
+  for ((try = 1; try <= CHECKS_TRIES; try++)); do
+    case "$(pr_view headRefOid,mergeable '.headRefOid + " " + .mergeable' 2>/dev/null)" in
+    "$head UNKNOWN" | "") ;;
+    "$head "*) break ;;
+    esac
+    sleep "$CHECKS_POLL"
+  done
+}
+
 # head_checks_red: the head has a failed or cancelled check (a gh read a network error lost counts as red,
 # the side that merges up as before).
 head_checks_red() {
@@ -501,35 +698,70 @@ head_checks_red() {
 }
 
 # head_checks_live: the head is behind <base>, merges with it cleanly, and already has checks, each
-# pending, passed or skipped (a gh read that a network error lost counts as pending); before_waits
-# is the catch_up after count its run starts at. A re-run after a
-# checks timeout merged a moved base before the gate every time, so a run slower than the wait never
-# finished (ar-5865: #3800 merged main up three times in three hours on a saturated runner pool).
+# pending, passed or skipped (a gh read that a network error lost counts as pending), or its run is
+# still to come: none listed but a run open on the head, or each failed or cancelled check replaced
+# by a newer open run of its workflow (head_run_replaces); before_waits is the catch_up after
+# count its run starts at. A re-run after a checks timeout merged a moved base before the gate every
+# time, so a run slower than the wait never finished (ar-5865: #3800 merged main up three times in
+# three hours on a saturated runner pool; dotfiles#3778 three times on 2026-11-27, ar-7348).
 head_checks_live() {
   [ -z "$fj" ] || return 1
-  local live
+  local live why=''
   git fetch -q "$remote" 2>/dev/null || return 1
   ! git merge-base --is-ancestor "$remote/$base" HEAD 2>/dev/null || return 1
   git merge-tree --write-tree --quiet HEAD "$remote/$base" >/dev/null 2>&1 || return 1
   pr_checks_read live --json bucket -q 'if length == 0 then "none" elif all(.[]; .bucket == "pass" or .bucket == "pending" or .bucket == "skipping") then "live" else "stale" end' || true  # gh exits 8 while a check is pending
-  [ "$live" = live ] || { [ -z "$live" ] && net_error "$gh_err"; } || return 1
+  if [ "$live" != live ] && ! { [ -z "$live" ] && net_error "$gh_err"; }; then
+    why=$(head_run_replaces "$live") || return 1
+  fi
   # A head that is itself a merge-up of <base> (an earlier run's catch_up) is waiting on the merged-up
   # head's re-check, so catch_up after counts it as one: else every re-run merged the base up once more.
   if git rev-parse -q --verify 'HEAD^2' >/dev/null 2>&1 && git merge-base --is-ancestor 'HEAD^2' "$remote/$base" 2>/dev/null; then
     before_waits=$CATCHUP_WAITS
   fi
-  echo "fetch: the head's own checks are pending or green; waiting on them before any merge of $remote/$base"
+  if [ -n "$why" ]; then
+    echo "fetch: the head's own run is still to come ($why); waiting on it before any merge of $remote/$base"
+  else
+    echo "fetch: the head's own checks are pending or green; waiting on them before any merge of $remote/$base"
+  fi
+}
+
+# head_run_replaces <none|stale>: prints why a head whose checks read none, or failed or cancelled,
+# still has its run coming: an open run on the head when none is listed, or for each failed or
+# cancelled check a newer run of its workflow open on the head (newer_runs, as wait_checks waits on
+# it). Under a full runner pool that state lasts as long as the queue: a ci-front label cancels the
+# pool run for a hosted one, a re-run drops a failed job's check, and a merge-up here would cancel the
+# queued run for one at the back of the pool. Status 1, the merge-up side as before, when nothing
+# replaces them or a read fails.
+head_run_replaces() {
+  local n bad c
+  case $1 in
+  none)
+    head_open_runs n || return 1
+    [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
+    echo "no check listed yet, but a run is open on the head" ;;
+  stale)
+    pr_checks_read bad --json name,bucket,workflow,event,completedAt,link -q 'map(select(.bucket == "cancel")) + map(select(.bucket == "fail"))' || true  # gh exits 1 while a check fails
+    jq -e 'type == "array" and length > 0' <<<"$bad" >/dev/null 2>&1 || return 1
+    while IFS= read -r c; do
+      n=$(newer_runs "[$c]") && [[ $n =~ ^[1-9][0-9]*$ ]] || return 1
+    done < <(jq -c '.[]' <<<"$bad")
+    echo "$(jq -r 'map(.name) | join(", ")' <<<"$bad") failed or cancelled, and a newer run of its workflow is open on the head" ;;
+  *) return 1 ;;
+  esac
 }
 
 catch_up() {
   local out behind
   out=$(git fetch -q "$remote" 2>&1) || fail fetch "$(lastline "$out")"
   behind=$(git rev-list --count "HEAD..$remote/$base" 2>&1) || fail fetch "$(lastline "$behind")"
+  # A landing or merge-up that would outrun another PR's in-flight run waits its turn, then reads the base again.
+  [ "${1:-}" != after ] || ! landing_turn land || { catch_up "$@"; return; }
   if [ "$behind" -eq 0 ]; then
     [ "${1:-}" = before ] || echo "fetch: current with $remote/$base"
     return 0
   fi
-  local why=''
+  local why='' mark=()
   if [ "${1:-}" = after ]; then
     if [ -z "$fj" ] && [ "${2:-0}" -ge "$CATCHUP_WAITS" ]; then
       why='during the checks on the merged-up head'
@@ -567,12 +799,14 @@ catch_up() {
       exit 3
     fi
     echo "fetch: $remote/$base moved on by $behind $why, but $shared; merging it up and re-checking"
+    mark=(-m "Merge $remote/$base into $head_ref" -m "$LANDING_TRAILER")
   fi
+  ! landing_turn merge-up || { catch_up "$@"; return; }
   # Before the merge, so a refusal leaves the checkout as it was. A fork head is not origin's branch.
   [ "$cross" != true ] || fail push "the PR head is on a fork: git push HEAD to that fork's $head_ref, then re-run"
   local pre
   pre=$(git rev-parse HEAD)
-  if ! out=$(git merge -q --no-edit "$remote/$base" 2>&1); then
+  if ! out=$(git merge -q --no-edit ${mark[@]+"${mark[@]}"} "$remote/$base" 2>&1); then
     git merge --abort >/dev/null 2>&1 || true
     printf 'agent-land: behind %s/%s by %s and merging it conflicts: resolve the merge and re-run\n' "$remote" "$base" "$behind" >&2
     land_failed conflict "behind $remote/$base by $behind and merging it conflicts"
@@ -589,18 +823,7 @@ catch_up() {
   out=$(git push -q "$remote" "HEAD:refs/heads/$head_ref" 2>&1) || fail push "$(lastline "$out")"
   echo "fetch: merged $remote/$base ($behind behind) into the head and pushed it"
   [ -z "$subs" ] || printf '%s\n' "$subs"
-  # GitHub works out whether a pushed head merges after the push and refuses the merge until then
-  # ("not mergeable"). No event says when, so the PR is polled at the checks cadence until it
-  # reads this head with a known answer; the merge step reports what it ends up refusing.
-  local head try
-  head=$(git rev-parse HEAD)
-  for ((try = 1; try <= CHECKS_TRIES; try++)); do
-    case "$(pr_view headRefOid,mergeable '.headRefOid + " " + .mergeable' 2>/dev/null)" in
-    "$head UNKNOWN" | "") ;;
-    "$head "*) break ;;
-    esac
-    sleep "$CHECKS_POLL"
-  done
+  pr_await_mergeable
   [ "${1:-}" = before ] || echo "checks: waiting on them for the pushed head"
   return 1
 }

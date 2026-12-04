@@ -261,6 +261,12 @@ infra.tables = {
   runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
   queued: { rows: [], table: table(0, ["job", "pool", "ref", "n", "wait", "needs", "can"]) },
 };
+// Providers: hub_core::providers::Providers::doc as agent-web's providers_doc serves it, one minor incident.
+infra.providers = {
+  at: NOW, level: "warn", open: 1, says: ["DigitalOcean: Managed Kubernetes Worker Node Connectivity (minor)"],
+  rows: ["DigitalOcean", "GitHub", "Claude", "Cloudflare", "AWS"].map((name, i) => ({ name, kind: "statuspage", page: `https://status.${name.toLowerCase()}.com`, state: i ? "ok" : "incident", level: i ? "ok" : "warn", incidents: i ? [] : [{ name: "Managed Kubernetes Worker Node Connectivity", impact: "minor", url: "https://stspg.io/x" }] })),
+  table: { ...table(5, ["provider", "state", "incident"], ["all", "incident", "unreachable"]), links: [{ provider: "https://status.digitalocean.com", incident: "https://stspg.io/x" }, {}, {}, {}, {}] },
+};
 
 // Log: the day, and the actions table from hub_core::actions.
 const log = {

@@ -86,8 +86,8 @@ case "$1 $2" in
   [ ! -f "$NOTES_FIXTURE/files.toobig" ] || { echo '{"message":"Server Error: Sorry, this diff is taking too long to generate.","errors":[{"resource":"PullRequest","field":"diff","code":"not_available"}],"status":"422"}'; echo 'gh: Server Error (HTTP 422)' >&2; exit 1; }
   case "$*" in *users/*) [ ! -f "$NOTES_FIXTURE/users.absent" ] || exit 1; echo '{}'; exit 0 ;; *.patch*) cat "$NOTES_FIXTURE/workflow.lines" 2>/dev/null || true; exit 0 ;; esac
   cat "$NOTES_FIXTURE/files" 2>/dev/null || true ;;
-# recent.json: the base's last merged PRs with their statusCheckRollup ([] when absent)
-'pr list') cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;;
+# recent.json: the base's last merged PRs ([] when absent); open.seq: the open PRs landing_turn reads, one answer popped a read, then [] (a line ERR fails that read)
+'pr list') q="$NOTES_FIXTURE/open.seq" r='[]'; case "$*" in *isDraft*) [ ! -s "$q" ] || { r=$(head -1 "$q"); sed -i 1d "$q"; }; [ "$r" != ERR ] || exit 1; echo "$r" ;; *) cat "$NOTES_FIXTURE/recent.json" 2>/dev/null || echo '[]' ;; esac ;;
 # merge.fail: gh pr merge errors and merges nothing
 'pr merge') [ ! -f "$NOTES_FIXTURE/merge.fail" ] || { echo 'GraphQL: Pull request is not mergeable' >&2; exit 1; }
   cp "$NOTES_FIXTURE/merged.state" "$NOTES_FIXTURE/state" ;;
@@ -118,7 +118,7 @@ case "$1 $2" in
   *'"cancel" or .bucket == "fail")'*) cat "$NOTES_FIXTURE/checks.red" 2>/dev/null || echo false ;;
   # checks.failed: the failed or cancelled names after a failed watch
   *'"fail" or'*) cat "$NOTES_FIXTURE/checks.failed" ;;
-  # checks.stale: the failed checks as JSON after a failed watch ([] when absent)
+  # checks.stale: the failed checks as JSON after a failed watch, and head_run_replaces' cancelled and failed ones ([] when absent)
   *'"fail"))'*) cat "$NOTES_FIXTURE/checks.stale" 2>/dev/null || echo '[]' ;;
   # checks.skipping: whether all checks on the PR are in the skipping bucket (false when absent)
   *'"skipping"'*) cat "$NOTES_FIXTURE/checks.skipping" 2>/dev/null || echo false ;;
@@ -164,6 +164,8 @@ dir=''
 [ "$1" != -C ] || { dir=$2; shift 2; }
 case "$1" in
 rev-list)
+  # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
+  case "$*" in *' --merges '*) cat "$NOTES_FIXTURE/merges" 2>/dev/null; exit 0 ;; esac
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
@@ -189,7 +191,11 @@ worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
 # not.ancestor: the merge commit is not on the base branch (merge_proof refuses)
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
-merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+# behind.<oid>: an open PR's head <oid> lacks the base's tip (merge-base --is-ancestor origin/main <oid> fails)
+# off.base.<rev>: <rev> (a merge's parent, <oid>^1 or <oid>^2) is not on the base
+merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; elif [ -f "$NOTES_FIXTURE/off.base.$3" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+# msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
+log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
 # tree.conflicts: a trial merge of the base (merge-tree) conflicts, and the real merge does too from then on
 merge-tree) [ ! -f "$NOTES_FIXTURE/tree.conflicts" ] || { : >"$NOTES_FIXTURE/merge.conflicts"; exit 1; } ;;
@@ -201,7 +207,7 @@ show) case "$2" in *:.agent-land/after-merge) cat "$NOTES_FIXTURE/after-merge" 2
 archive) mkdir -p "$NOTES_FIXTURE/tree"; tar -C "$NOTES_FIXTURE/tree" -cf - . ;;
 # diff.status: what `git diff --name-status` prints (nothing when absent)
 # base.files: the files the base moved by (diff HEAD...<base>; diff.status when absent);
-# head.files: the head's own changes (diff <mb> HEAD; nothing when absent)
+# head.files: the head's own changes (diff <mb> HEAD; nothing when absent); own.<oid>: an open PR's head's own changes (diff <mb> <oid>)
 # hunks.base, hunks.head: the `@@` lines of diff -U0 <mb> <base|HEAD> -- <file>, for every file; with
 # hunks.<base|head>.<file's basename> beside them, that file's own (nothing when absent: no readable
 # hunk, which counts as near). The call must carry the merge base, or the diff fails.
@@ -213,7 +219,7 @@ diff) case "$*" in *' -U0 '*)
   case "${*: -1}" in
   HEAD...*) cat "$NOTES_FIXTURE/base.files" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   HEAD) cat "$NOTES_FIXTURE/head.files" 2>/dev/null || true ;;
-  *) cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
+  *) cat "$NOTES_FIXTURE/own.${*: -1}" 2>/dev/null || cat "$NOTES_FIXTURE/diff.status" 2>/dev/null || true ;;
   esac ;;
 # no.workflows: the head has no Actions workflow dir (it has .github/workflows by default)
 ls-tree) [ -f "$NOTES_FIXTURE/no.workflows" ] || echo .github/workflows ;;
@@ -248,6 +254,19 @@ EOF
   # schedules-sync: the shared stub; it logs its call, exits ss.rc (0 by default) with ss.err on stderr
   ss_stub
 
+  # provider-status: outage_wait's read. Each call is logged to provider.calls (not calls.log, which the
+  # call-order cases read) and answers the next line of provider.seq, popped as read, then provider.json,
+  # then GitHub all clear; it exits 1 on an incident as the real one does
+  cat >"$SANDBOX/bin/provider-status" <<'EOF'
+#!/usr/bin/env bash
+printf 'provider-status %s\n' "$*" >>"$NOTES_FIXTURE/provider.calls"
+q="$NOTES_FIXTURE/provider.seq"
+if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; else r=$(cat "$NOTES_FIXTURE/provider.json" 2>/dev/null || echo '[{"name":"GitHub","state":"ok","incidents":[]}]'); fi
+echo "$r"
+case "$r" in *'"incident"'*) exit 1 ;; esac
+EOF
+  chmod +x "$SANDBOX/bin/provider-status"
+
   # shape-grow: logs its call, keeps its stdin (the body) in shape.body, prints shape.out and exits
   # shape.rc (0, nothing grew, by default)
   cat >"$SANDBOX/bin/shape-grow" <<'EOF'
@@ -261,8 +280,8 @@ EOF
   export SHAPE_GROW="$SANDBOX/bin/shape-grow"
 }
 
-# board_calls -> the notes calls that write a board, leaving out the chain's ingest record lines
-board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json$' || true; }
+# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id) and the chain's ingest record lines
+board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' || true; }
 # ran -> the call log without the read that picks the forge (fj_detect), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
 # not_recorded -> the call log without the chain's record lines, which a stopped landing writes too
@@ -314,6 +333,23 @@ moved_again() {
 # gh's watch exits 0 when the only Checks is a cancelled run, while the newer run on the same head
 # has no check yet; GitHub then refused the merge BLOCKED (unity-core-playground#2166).
 CANCELLED='[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]'
+
+# handoff_stub <rc>: for the wait handoff (ar-6496), the sandbox agent-queue answers handoff with <rc> and logs its argv, then runs for real.
+handoff_stub() {
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = handoff ]; then
+  echo "\$*" >>"$SANDBOX/handoff.log"
+  [ $1 -eq 0 ] || { echo "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session" >&2; exit $1; }
+  echo "ship: handed off (1 of 2) to wait on \$6 in review"
+  exit 0
+fi
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"
@@ -404,6 +440,16 @@ forgejo() {
   cat >"$SANDBOX/bin/curl" <<'EOF'
 #!/usr/bin/env bash
 F=$NOTES_FIXTURE
+# fj.user.none: Forgejo has no user named as the owner (404 with its message); fj.user.proxy404: a bare 404; fj.user.403; fj.user.down: the lookup gets no answer.
+# The lookup is public: it sends no token, so it is answered before the token check.
+case "${*: -1}" in https://forgejo.example/api/v1/users/*)
+  printf 'curl GET users/%s\n' "${*: -1}" | sed 's#https://forgejo.example/api/v1/users/##' >>"$F/calls.log"
+  [ ! -f "$F/fj.user.down" ] || exit 7
+  if [ -f "$F/fj.user.none" ]; then printf '{"message":"user does not exist [uid: 0, name: o]"}\n404\n'
+  elif [ -f "$F/fj.user.proxy404" ]; then printf 'not found\n404\n'
+  elif [ -f "$F/fj.user.403" ]; then printf '{"message":"token scope"}\n403\n'
+  else printf '{"login":"o"}\n200\n'; fi
+  exit 0 ;; esac
 grep -q 'Authorization: token tok' || { echo 'curl: no token on stdin' >&2; exit 2; }
 url=${*: -1} method=GET data=''
 while [ $# -gt 1 ]; do
@@ -442,9 +488,8 @@ case "$method $path" in
 # fj.prior.json: an earlier Forgejo PR, #1641 (in o/r or o/hc), that the item records
 'GET pulls/1641') cat "$F/fj.prior.json" ;;
 # fj.search.json: the owner's open PRs (page 1; later pages none); fj.search.fail: the search fails;
-# fj.search.noowner: Forgejo has no user named as the owner; fj.search.bad400: another 400
+# fj.search.bad400: a 400
 'GET issues/search'*) [ ! -f "$F/fj.search.fail" ] || { echo '{"message":"search unavailable"}'; echo 'curl: (22) The requested URL returned error: 500' >&2; exit 22; }
-  [ ! -f "$F/fj.search.noowner" ] || { echo '{"message":"user does not exist [uid: 0, name: o]","url":"https://forgejo.example/api/swagger"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
   [ ! -f "$F/fj.search.bad400" ] || { echo '{"message":"invalid limit"}'; echo 'curl: (22) The requested URL returned error: 400' >&2; exit 22; }
   [ "${path##*page=}" = 1 ] || { echo '[]'; exit 0; }
   cat "$F/fj.search.json" 2>/dev/null || echo '[]' ;;

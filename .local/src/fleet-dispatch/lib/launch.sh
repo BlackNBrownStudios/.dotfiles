@@ -38,12 +38,12 @@ token_env() {
 
 # telemetry_env <cwd> [item]: the launch-line prefix claude-telemetry.sh's claude_launch_env gives:
 # a parent Claude session's identity dropped, the shared launch env and (on the LAN) the OTel export,
-# with spans labelled by project and queue item. A pane gets the tmux server's environment and runs no
-# rc file, so only its launch line can carry these.
+# with spans labelled by project (of <cwd>, which on a placed start exists only on the worker) and queue
+# item. A pane gets the tmux server's environment and runs no rc file, so only its launch line can carry these.
 telemetry_env() {
   local f="$HOME/.config/shared-hooks/claude-telemetry.sh" env
   # shellcheck disable=SC2016
-  env=$(cd "$1" 2>/dev/null && AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env' _ "$f") ||
+  [ -f "$f" ] && env=$(AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env "$2"' _ "$f" "$1") ||
     { say "no launch env from $f, so this start exports no telemetry and keeps the tmux server's Claude session vars"; return 0; }
   printf '%s' "$env"
 }
@@ -251,7 +251,9 @@ replay_record() {
 # sandbox, before and after it; the run can neither reach its oracle nor write its score. The oracle
 # runs the code the model wrote, so the score runs that command back inside the jail. A start that
 # fails skips the run and the score: the tree was never put at base, so a score there would grade the
-# merged code. A trainee's run is followed by its review hand-off (cmd_trainee_review), which reads the
+# merged code. It closes the item cancelled with what the start printed (canary-close --no-start), so the
+# run is filed unrated with its reason; before, the pane closed, reap read "session gone, no PR", and 40
+# runs of 2026-11-30 left no reason at all (ar-7427). A trainee's run is followed by its review hand-off (cmd_trainee_review), which reads the
 # diff the run left whatever way the run ended; a direct run's by its landing (cmd_direct_land), given
 # the run's exit status, so a run that did not end clean lands nothing. The score is given why the
 # session ended: the tail writes it to the item (cmd_record_end, read here where the run ran), which the score
@@ -262,7 +264,7 @@ sandbox_wrap() {
   slug=$(jq -r .slug <<<"$2")
   tmo="timeout $(jq -r --arg h "$1" '.harnesses[$h].timeout_min' "$HARNESSES")m"
   if is_canary "$2"; then
-    cmd="fleet-bench canary start $(printf '%q' "$(jq -r .canary <<<"$2")") && { $tmo $cmd"
+    cmd="{ canary_err=\$(fleet-bench canary start $(printf '%q' "$(jq -r .canary <<<"$2")") 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close $(printf '%q' "$slug") --no-start \"\$canary_err\"; false; }; } && { $tmo $cmd"
     tail="fleet-dispatch record-end $(printf '%q' "$slug") $(printf '%q' "$1") $3; BENCH_CANARY_WRAP=$(printf '%q' "$4") BENCH_CANARY_HARNESS=$(printf '%q' "$1") BENCH_CANARY_MODEL=$(printf '%q' "$6") AGENT_QUEUE_ITEM=$(printf '%q' "$slug") BENCH_CANARY_RUN_LOG=$(printf '%q' "fleet-dispatch run-log $(printf '%q' "$1") $3") fleet-bench canary score $(printf '%q' "$(jq -r .canary <<<"$2")") && fleet-dispatch canary-close $(printf '%q' "$slug")"
   else
     cmd="{ $tmo $cmd"

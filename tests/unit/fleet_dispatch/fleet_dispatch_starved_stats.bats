@@ -121,36 +121,21 @@ load 'main'
   assert_success
 }
 
-# 2026-11-22: an urgent item sat 100 min behind "starved pool:unity" while the probe's last pass named
-# another item's run-floor start, so the gate holding it showed nowhere the watch reads (ar-3172).
-@test "starved names the firing finding that holds each waiting item, an urgent one too, never a starved pool, and unreadable findings" {
+# 2026-12-03: no finding holds a start (ar-7493), so the probe names none, firing or unreadable.
+@test "starved names no finding: a firing finding or unreadable findings hold no item" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
-  queued_item rush urgent "$old"
   acct main:pace
-  # Negative control: no finding fires, so no item carries a gate.
-  findings
-  run cmd_starved
-  assert_failure
-  assert_output --partial "stuck (high, queued $old)"
-  refute_output --partial 'held by finding'
   findings "$(finding starved host)"
   run cmd_starved
   assert_failure
-  assert_output --partial "stuck (high, queued $old, held by finding starved host)"
-  # 2026-12-01: no urgent pass any more (the human: block none): a finding that holds, holds an urgent item too.
-  assert_output --partial "rush (urgent, queued $old, held by finding starved host)"
-  # A starved CI pool holds nothing, scoped to this repo or naming none.
-  findings "$(finding starved pool:unity)" "$(finding starved pool:unity '["game"]' capacity)"
-  run cmd_starved
-  assert_failure
   assert_output --partial "stuck (high, queued $old)"
   refute_output --partial 'held by finding'
-  # Unreadable findings hold every item in a pass, and the probe says so.
   stub fleet-bench 'exit 1'
   run cmd_starved
   assert_failure
-  assert_output --partial "stuck (high, queued $old, findings unreadable, which hold it)"
+  assert_output --partial "stuck (high, queued $old)"
+  refute_output --partial 'findings unreadable'
 }
 
 # 2026-11-10: the same four sat 4h, 2h of it under a dispatch hold that read as "nothing is starved" (ar-1432).
@@ -270,23 +255,22 @@ load 'main'
 @test "held_short and pass_gate: a lead naming projects keeps them in the Stopped line, the gate tally drops them" {
   local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace'
   assert_equal "$(held_short "$why")" 'cluster for home-config: hc-1'
-  assert_equal "$(held_short 'finding firing for game: fix-game (starved pool:unity), 3 other items wait on run units or machine pace')" 'finding firing for game: fix-game'
-  assert_equal "$(held_short 'finding firing for game: fix-game (x), no item waits on run units or machine pace')" 'finding firing for game: fix-game'
-  assert_equal "$(held_short 'finding firing for game: fix-game (x), 1 other item waits on run units or machine pace')" 'finding firing for game: fix-game'
+  assert_equal "$(held_short 'cluster for game: fix-game (infra: k3s nodes red), 3 other items wait on run units or machine pace')" 'cluster for game: fix-game'
+  assert_equal "$(held_short 'cluster for game: fix-game (x), 1 other item waits on run units or machine pace')" 'cluster for game: fix-game'
   assert_equal "$(pass_gate "$why")" 'cluster'
   # More than three projects are cut to three and a count.
-  local c; c=$(printf 'finding\tstarved pool:x\ta\nfinding\tstarved pool:x\tb\nfinding\tstarved pool:x\tc\nfinding\tstarved pool:x\td\nfinding\tstarved pool:x\te\n')
-  [[ "$(held_pass_why 0 5 0 0 0 0 "$c" 'x')" == "finding firing for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 0 "$c" x)"
+  local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
+  [[ "$(held_pass_why 0 5 0 0 0 "$c" 'x')" == "cluster for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 "$c" x)"
   assert_equal "$(held_waits 'every queue item waits' "$c")" 'no item waits on run units or machine pace'
   assert_equal "$(held_waits 'every queue item waits' "$(printf 'units\trun units\tx\n')")" 'every queue item waits'
-  assert_equal "$(pass_gate 'finding firing for game, app: fix-game (x), every queue item waits')" 'finding firing'
+  assert_equal "$(pass_gate 'cluster for game, app: fix-game (x), every queue item waits')" 'cluster'
 }
 
-@test "stopped: a finding names its items without their pools, a long reason is cut at a clause, --json carries the line and the whole reason" {
-  hold_for 90 'finding firing: dbs-7-boss (starved pool:other), house-sleep-dinner (starved pool:other), 5 more, every queue item waits'
+@test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {
+  hold_for 90 'cluster: hc-7 (infra: k3s nodes red), hc-8 (infra: k3s nodes red), 5 more, every queue item waits'
   run cmd_stopped
   assert_failure
-  assert_output 'Dispatch stopped 1h30m: finding firing: dbs-7-boss, house-sleep-dinner, 5 more. Clears when its finding stops firing.'
+  assert_output 'Dispatch stopped 1h30m: cluster: hc-7, hc-8, 5 more. Clears when fleet-shepherd infra reads the k3s cluster green.'
   hold_for 3000 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit, runs out Fri 10:35 at this rate, queue item x waits'
   run cmd_stopped
   assert_failure

@@ -57,7 +57,7 @@
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason the one its harness's record says
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
-#   fleet-dispatch canary-close SLUG     the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), or queued again once when its run ended outside the model (timeout, provider)
+#   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
 #   (run, kick, reap, start, fill, promote, pull-after, exits and drain do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their queue-item events into this chain record (worker_records); page when a world's server died
@@ -143,12 +143,12 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_SPRINT_FLOOR DISPATCH_RUN_FLOOR DISPATCH_STARVED_MIN
-  DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_FINDING_FRESH_MIN DISPATCH_JUDGE_MAX
+  DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX
   DISPATCH_DETAIL_CHARS DISPATCH_PLAN_BACKLOG DISPATCH_EXIT_MAX DISPATCH_STALE_DAYS DISPATCH_STALE_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE DISPATCH_PLAN_RECONCILE_DAY
-  DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP DISPATCH_LANDING_QUEUE_MAX
+  DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
   DISPATCH_REGATE_HOURS
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
@@ -201,6 +201,8 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
+# shellcheck source=../lib/triage-routes.sh
+. "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
 # shellcheck source=../src/agent-run/lib/sandbox.sh
@@ -428,12 +430,17 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
-# triage_queued: a triage red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh), whose one
-# promoter is triage_promote: it tags the item `red watch cause:<id>`, counts its tries, and on an owned: or
-# alert route queues nothing once one closed ok this trip. No fill takes one, since an untagged item is
-# invisible to all of that, and every close reopened the row for the fill to queue again (playground-gate-budget,
-# owned:hc-182, filled twice on 2026-11-30 after triage read its cause owned, ar-6096).
-def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
+# triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
+# triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
+# triage_queued, from triage_queued_json; a call without it reads none). triage_promote tags the item
+# `red cause:<id>`, counts its tries, queues nothing while another item holds the cause, and on an owned: or alert
+# route nothing once one closed ok this trip. No fill takes one, since an untagged item is invisible to all of
+# that, and every close reopened the row for the fill to queue again (playground-gate-budget, owned:hc-182, filled
+# twice on 2026-11-30 after triage read its cause owned, ar-6096; the agentctl@release-window.service unit row,
+# refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
+# unrouted runner red, a lesson guard) the fill may take.
+def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
@@ -453,6 +460,14 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'
+
+# triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
+# rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
+# route (lib/triage-routes.sh). An unreadable route table routes none, so the fill takes them as before ar-7445.
+triage_queued_json() {
+  jq -r "$ROW_JQ"'select(.project == $ENV.KPI_BOARD and bench_keyed and (triage_red | not))
+    | (.raw // .text // "") | sub("^- \\[.\\] "; "")' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
 
 # SPRINT_ROW["<project>\t<id>"]: the open rows of each open sprint, from the board feed's `sprints` (a queued
 # sprint has not started), read by load_sprints from the one board read load_extras makes, or on first use:
@@ -536,8 +551,7 @@ declare -gA REAP_HOST=()
 # harnesses.json `source`) is `canary` and passes, as a trainee start does: it spends no Claude session,
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
 # counts in n and total. A `sprint` item of a project whose open sprint has slots ($s.slotted, SPRINT_SLOTS)
-# is `sprint slots` and passes: its slots hold it instead (sprint_slots_why). `share_passes` (share_exempt names a door) is the test held_return also applies
-# to an item a finding holds.
+# is `sprint slots` and passes: its slots hold it instead (sprint_slots_why). `share_passes` is true when share_exempt names a door.
 # The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
@@ -649,9 +663,13 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # user unit: it gets the service manager's ssh agent, which an ssh exec lacks, and it waits on the
 # sync lock behind a run already under way, where `systemctl start` would join that run and its
 # older fetch. The check, not either exit code, is the verdict: store-sync exits 0 on a SKIP or a
-# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS
-# (the pull on the worker, ssh's own ConnectTimeout the link), so a slow remote holds a pass about
-# two minutes at most.
+# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS,
+# its wait on the sync lock included (the pull on the worker, ssh's own ConnectTimeout the link), so
+# a slow remote holds a pass about two minutes at most; a full sync took 8 to 16s on the busy fleet
+# home (2026-12-02).
+# The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
+# its write to that one and exits at once, so the worker pulled before the running move reached
+# origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------

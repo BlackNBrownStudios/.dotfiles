@@ -135,7 +135,7 @@ test("the head counts the apps, names what it could not read under it, and folds
   assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
   // When the snapshot was taken is a tile after the state tiles (the Releases tblTab's tiles).
   const t = run("releasesTiles")(data());
-  assert.match(t, /^<div class="tile" style="--c:var\(--c-other\)"><span class="tl">REFRESHED<\/span><span class="tv">\d\d:\d\d<\/span><span class="ts1">2m ago<\/span>/);
+  assert.match(t, /^<div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">REFRESHED<\/span><span class="tv">\d\d:\d\d<\/span><span class="ts1">2m ago<\/span>/);
 });
 
 test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {

@@ -76,6 +76,20 @@ pr_merge() {
   fj_send POST "pulls/$pr/merge" "$(jq -nc --arg do "${method#--}" --arg h "$1" '{Do: $do, head_commit_id: $h}')"
 }
 
+# pr_open_pending: the open, non-draft PRs on <base> other than this one whose run is in flight: a
+# check run not completed, a status posted pending, or no check on the head yet (a push seconds old
+# registers its runs after it). EXPECTED, a required status nobody has posted, may wait on a person,
+# so it is not in flight. One "<number> <head oid>" a line (landing_turn). GitHub only.
+pr_open_pending() {
+  [ -z "$fj" ] || return 0
+  local out
+  out=$(gh pr list "${R[@]}" --base "$base" --state open --limit 100 --json number,isDraft,headRefOid,statusCheckRollup 2>/dev/null) || return 1
+  jq -r --argjson n "$pr" '.[] | select(.number != $n and (.isDraft | not))
+    | select((.statusCheckRollup | length) == 0 or any(.statusCheckRollup[]?;
+        (.__typename == "CheckRun" and .status != "COMPLETED") or (.__typename == "StatusContext" and .state == "PENDING")))
+    | "\(.number) \(.headRefOid)"' <<<"$out"
+}
+
 # pr_files: the PR's changed paths, one a line, a rename's old path too (moving a file out of a
 # Judge authority name is critical, validate_gate).
 pr_files() {
@@ -141,42 +155,66 @@ pr_post_status() {
 # Forgejo (fj_open_prs) whenever SO_FORGEJO_HOSTS lists a host, on a landing from either forge. Why: the
 # private repo moved to Forgejo, and public #4351 closed ar-7141 while private #103 naming it was open
 # (2026-12-01, ar-646); the mirror case, a Forgejo landing that never searched GitHub, closed ar-7188 on
-# private #106 while public #4357 stayed open (2026-12-01, ar-7279). On a Forgejo landing, an owner that
-# GitHub has no user for has no GitHub PRs there, so it lists none; an owner that exists but cannot be
-# searched (a token without its org), and any other failure, refuse.
+# private #106 while public #4357 stayed open (2026-12-01, ar-7279).
 pr_open_naming() {
   local gh_hits fj_hits owner=${pr_ref%%/*}
-  gh_hits=$(gh search prs --owner "$owner" --state open --match body --limit 100 --json number,repository,body -- "Item: $1" 2>&1) || {
-    if [ -n "$fj" ] && [[ "$gh_hits" == *"cannot be searched either because the resources do not exist"* ]] &&
-      ! gh api "users/$owner" >/dev/null 2>&1; then
-      gh_hits='[]'
-    else
-      printf '%s' "$gh_hits"; return 1
-    fi
-  }
+  gh_hits=$(gh_open_prs "$owner" --match body --limit 100 --json number,repository,body -- "Item: $1") ||
+    { printf '%s' "$gh_hits"; return 1; }
   fj_hits=$(fj_open_prs "$owner") || { printf '%s' "$fj_hits"; return 1; }
   jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(. + {forge: "fj"}))' <<<"$gh_hits$fj_hits" 2>&1
 }
 
+# gh_open_prs OWNER SEARCH-ARGS...: GitHub's search of OWNER's open PRs. On a Forgejo landing, an owner that
+# GitHub has no user for has no GitHub PRs there, so it lists none; an owner that exists but cannot be
+# searched (a token without its org), and any other failure, refuse.
+gh_open_prs() {
+  local out owner=$1
+  out=$(gh search prs --owner "$owner" --state open "${@:2}" 2>&1) || {
+    if [ -n "$fj" ] && [[ "$out" == *"cannot be searched either because the resources do not exist"* ]] &&
+      ! gh api "users/$owner" >/dev/null 2>&1; then
+      out='[]'
+    else
+      printf '%s' "$out"; return 1
+    fi
+  }
+  printf '%s' "$out"
+}
+
+# pr_open_listed HITS: every open PR of the owner, in pr_open_naming's shape: GitHub's in one search with no
+# body query, beside the Forgejo ones HITS (pr_open_naming's list) already holds whole. plan_pr_gate asks for
+# it only when the item's plan names a PR. A list OPEN_PRS_MAX long may be cut short, so it refuses.
+OPEN_PRS_MAX=1000 # the most results one GitHub search returns
+pr_open_listed() {
+  local gh_all owner=${pr_ref%%/*}
+  gh_all=$(gh_open_prs "$owner" --limit "$OPEN_PRS_MAX" --json number,repository,body) || { printf '%s' "$gh_all"; return 1; }
+  [ "$(jq length <<<"$gh_all" 2>/dev/null)" != "$OPEN_PRS_MAX" ] ||
+    { echo "GitHub lists $OPEN_PRS_MAX or more open PRs for $owner, more than one search returns"; return 1; }
+  jq -s '(.[0] | map(. + {forge: "gh"})) + (.[1] | map(select(.forge == "fj")))' <<<"$gh_all$1" 2>&1
+}
+
 # fj_open_prs OWNER: OWNER's open PRs in every repo on Forgejo, in gh's search shape. Forgejo has no
 # body search a script can trust (its keyword index may be off), so this lists them all, a page of
-# SO_FORGEJO_PAGE at a time, and split_gate reads each body.
-# On a GitHub landing, an owner Forgejo has no user for (its message "... does not exist") has no PRs there, so it lists none; without this a GitHub org with no Forgejo namesake could never land.
-# Any other failure, and that one on a Forgejo landing (whose owner must exist), refuses loudly, never passes on an empty list.
+# SO_FORGEJO_PAGE at a time, and split_gate and plan_pr_gate read them.
+# On a GitHub landing, an owner Forgejo has no user for has no PRs there, so it lists none. That is asked first, of the public
+# user lookup without the token (a 404 with Forgejo's own "does not exist" message, so a proxy's 404 is no answer), not read from the search's 400: a token without read:issue gets a 403 for every owner
+# and a worker with no token gets none, so a GitHub org with no Forgejo namesake could never land (ar-7359, since #4360).
+# A private Forgejo org reads 404 there too (assumed: none shares a GitHub owner's name).
+# Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
   local host out all='[]' page=1
   host=${fj%%/*}
   [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
   [ -n "$host" ] || { echo '[]'; return 0; }
+  if [ -z "$fj" ] && out=$("${SO_CURL:-curl}" -s -w '\n%{http_code}' --max-time 30 "https://$host/api/v1/users/$1" 2>/dev/null) &&
+    [ "${out##*$'\n'}" = 404 ] && [[ "$(jq -rR 'fromjson? | .message? // empty' <<<"${out%$'\n'*}" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]]; then
+    echo '[]'; return 0
+  fi
   [ -n "${SO_FORGEJO_TOKEN:-}" ] || so_forgejo_auth "$host/$1" || { echo "Forgejo: $SO_FORGEJO_ERR"; return 1; }
   while :; do
     # out holds curl's stderr, then the body: the message is read from the JSON line.
-    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) || {
-      [[ -z "$fj" && "$page" = 1 && "$(jq -rR 'fromjson? | .message? // empty' <<<"$out" 2>/dev/null)" == *[Dd]oes\ not\ exist* ]] &&
-        { echo '[]'; return 0; }
-      echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1
-    }
+    out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) ||
+      { echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1; }
     all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
       { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
     [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break
@@ -216,6 +254,15 @@ pr_checks_watch() {
 # pr_head_checks SHA: Forgejo's statuses on SHA in gh's check shape, for pr-ci.sh's ci.
 pr_head_checks() {
   so_forgejo_checks "$fj" "$1" 2>&1
+}
+
+# pr_reopen: close and reopen the PR, so GitHub sends a reopened event and starts its pull_request runs
+# (outage_retrigger). GitHub only. A reopen that fails leaves the PR closed, so it stops at checks naming
+# the command that reopens it.
+pr_reopen() {
+  local out
+  out=$(gh pr close "$pr" "${R[@]}" 2>&1) || fail checks "closing #$pr to re-trigger its CI: $(lastline "$out")"
+  out=$(gh pr reopen "$pr" "${R[@]}" 2>&1) || fail checks "#$pr is closed and its reopen failed ($(lastline "$out")): gh pr reopen $pr${R[*]:+ ${R[*]}}, then re-run"
 }
 
 # pr_wait_checks: wait for the PR's checks on its forge: gh's watch, or Forgejo's status polling.

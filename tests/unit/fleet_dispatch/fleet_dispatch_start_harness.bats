@@ -168,7 +168,7 @@ trainee_start_ready() {
   line=$(grep -m1 'opencode run' "$NOTES_FIXTURE/calls.log")
   # The canary oracle runs before and the score after, outside the sandbox; the run's line starts from env -i.
   # A start that fails skips the run and the score (the tree is not at base); the settings go either way.
-  [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'exit 129' HUP TERM; fleet-bench canary start c-7 && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
+  [[ "$line" == *":: trap rm\\ -f\\ "*"/srt-ses_eval"*".json EXIT; trap 'exit 129' HUP TERM; { canary_err=\$(fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m env -i "* ]] || fail "no canary start then env -i: $line"
   # The score is told the harness and model the start launched (a run ending in seconds scores before the item records them).
   # Why the session ended is written once to the item, read once the run is over where it ran; the score reads it from the item,
   # and keeps the run's own lines of the harness's log beside its canary log (run-log, ar-4133).
@@ -186,10 +186,11 @@ trainee_start_ready() {
   jq -e --arg c "$SANDBOX/eval-paid.json" --arg k "$SANDBOX/paid.key" --arg g "$SANDBOX/repos/game/.git" '.filesystem.allowRead | index($c) and index($k) and index($g)' <<<"$s" >/dev/null || fail "config, key or git dir not readable: $s"
   # The checkout's .git sits in the writable cwd (here a plain clone's git dir), so it is denied.
   assert_equal "$(jq -c .filesystem.denyWrite <<<"$s")" "[\"$SANDBOX/repos/game/.git\"]"
-  # The pane line as a shell runs it: a start that fails runs neither the session nor the score, and
-  # the score runs its oracle (the code the model wrote) back inside srt, under the cleared env.
+  # The pane line as a shell runs it: a start that fails runs neither the session nor the score, and closes
+  # the item with what it printed (ar-7427); the score runs its oracle (the code the model wrote) back
+  # inside srt, under the cleared env.
   pane="$SANDBOX/pane" && mkdir -p "$pane"
-  printf '#!/usr/bin/env bash\necho "fleet-bench $*" >> %q; [ "$2" != start ] || [ -z "${START_FAILS:-}" ] || exit 1\n' "$pane/log" > "$pane/fleet-bench"
+  printf '#!/usr/bin/env bash\necho "fleet-bench $*" >> %q; [ "$2" != start ] || [ -z "${START_FAILS:-}" ] || { echo "canary: the tree has uncommitted changes" >&2; exit 1; }\n' "$pane/log" > "$pane/fleet-bench"
   printf '%s\n' '[ "$2" != score ] || bash -c "$BENCH_CANARY_WRAP \"\$@\"" oracle oracle-cmd' >> "$pane/fleet-bench"
   printf '#!/usr/bin/env bash\necho "srt ${*: -1} key=${LITELLM_MASTER_KEY:-none} tmp=$TMPDIR" >> %q\n' "$pane/log" > "$pane/srt"
   printf '#!/usr/bin/env bash\necho "%s $*" >> %q\n' timeout "$pane/log" > "$pane/timeout"
@@ -198,7 +199,7 @@ trainee_start_ready() {
   chmod +x "$pane"/*
   run env START_FAILS=1 PATH="$pane:$PATH" bash -c "${line#* :: }"
   assert_failure 1
-  assert_equal "$(cat "$pane/log")" 'fleet-bench canary start c-7'
+  assert_equal "$(cat "$pane/log")" "$(printf '%s\n' 'fleet-bench canary start c-7' 'fleet-dispatch canary-close fix-menu --no-start canary: the tree has uncommitted changes')"
   run ls "$run"; refute_output --partial srt-ses_eval
   : > "$pane/log"; PATH="$pane:$PATH" bash -c "${line#* :: }"
   # Then the replay: srt again, on the run's session id (the last argument).
@@ -218,7 +219,7 @@ trainee_start_ready() {
   assert_success
   runs="$HOME/.agent/agy/runs" qr=$(printf %q "$HOME/.agent/agy/runs")
   line=$(grep -m1 'agy --output-format' "$NOTES_FIXTURE/calls.log")
-  [[ "$line" == *"fleet-bench canary start c-7 && { timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
+  [[ "$line" == *"fleet-bench canary start c-7 2>&1) && printf '%s\\n' \"\$canary_err\" || { fleet-dispatch canary-close fix-menu --no-start \"\$canary_err\"; false; }; } && { timeout 180m agent-agy run --log $qr/agy_"*".jsonl -- env -i "* ]] || fail "no canary start, then agent-agy outside the jail: $line"
   [[ "$line" == *"TMPDIR=$qr/tmp CLAUDE_CODE_TMPDIR=$qr/tmp AGENT_QUEUE_ITEM=fix-menu AGENT_RUN_PAIR=agy:flash srt --settings $qr/srt-agy_"*".json -- agy --output-format stream-json --dangerously-skip-permissions --model gemini-3.8-flash-medium -p "* ]] ||
     fail "agy is not inside srt, flags ahead of -p: $line"
   [[ "$line" != *LITELLM_MASTER_KEY* ]] || fail "the master key reached the line"
@@ -590,6 +591,33 @@ case "$3" in c-bad) echo fail ;; c-nr) echo not-run ;; c-none) echo "no score" >
   assert_failure 2
   run "$FD" canary-close no-such-item
   assert_failure 1
+}
+
+# 2026-11-30: 40 canary runs whose start failed closed their pane with no reason; reap read "session gone, no PR" (ar-7427).
+@test "canary-close --no-start: a canary whose start failed closes cancelled with what the start printed, its run filed unrated" {
+  trainee_start_ready
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"'
+  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; echo pass'
+  FD="$REPO_ROOT/.local/bin/fleet-dispatch"
+  for slug in c-dirty c-quiet; do
+    agent-queue add --project game --slug "$slug" --from canary --priority high --tags tier1 "Canary $slug #pts/1" >/dev/null
+    agent-queue set "$slug" "lane_run=run-$slug" >/dev/null; agent-queue move "$slug" running >/dev/null
+  done
+  run "$FD" canary-close c-dirty --no-start $'canary: c-7: the tree has uncommitted changes\n M scripts/x.sh'
+  assert_success
+  assert_equal "$(agent-queue show c-dirty --json | jq -r '[.state, .status, .cancel_why] | join("|")')" 'done|cancelled|canary start failed: canary: c-7: the tree has uncommitted changes M scripts/x.sh'
+  grep -qx 'model-lane outcome run-c-dirty unrated --cause cancel' "$NOTES_FIXTURE/calls.log" || fail "a failed start filed no unrated run: $(cat "$NOTES_FIXTURE/calls.log")"
+  # No verdict is read: there was no run to score.
+  ! grep -q 'fleet-bench canary verdict' "$NOTES_FIXTURE/calls.log" || fail "a failed start read a verdict"
+  run "$FD" canary-close c-quiet --no-start ''
+  assert_success
+  assert_equal "$(agent-queue show c-quiet --json | jq -r .cancel_why)" 'canary start failed: it printed nothing'
+  # Negative control: with no --no-start the same item reads its verdict and closes ok.
+  agent-queue add --project game --slug c-ran --from canary --priority high --tags tier1 "Canary c-ran #pts/1" >/dev/null
+  agent-queue set c-ran lane_run=run-c-ran >/dev/null; agent-queue move c-ran running >/dev/null
+  run "$FD" canary-close c-ran
+  assert_success
+  assert_equal "$(agent-queue show c-ran --json | jq -r '[.state, .status] | join(" ")')" 'done ok'
 }
 
 @test "canary-close: the ends that queue a run again are the canary profile's outside_ends, so an edit to the profile file alone changes them" {

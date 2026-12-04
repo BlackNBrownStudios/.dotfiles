@@ -400,8 +400,8 @@ impl App {
     }
 
     /// Infra's sections needing a look, for the strip's counts: the CI lines `hub_core::ci`
-    /// judged red (a queued job no online runner can take) and a red run of the last day. The
-    /// TUI reads no tests run, so Tests carries no count here.
+    /// judged red (a queued job no online runner can take), a red run of the last day, and a
+    /// provider not known to be up. The TUI reads no tests run, so Tests carries no count here.
     pub(super) fn infra_flagged(&self, i: Option<&hub_core::infra::Infra>) -> Vec<&'static str> {
         let mut out = vec![];
         if i.is_some_and(|i| !i.ci.red.is_empty()) {
@@ -409,6 +409,15 @@ impl App {
         }
         if self.pipes.as_ref().is_some_and(|p| p.red > 0) {
             out.push("pipelines");
+        }
+        if self
+            .polls
+            .providers
+            .data
+            .as_ref()
+            .is_some_and(|p| !p.level().calm())
+        {
+            out.push("providers");
         }
         if self
             .builds
@@ -803,6 +812,12 @@ impl App {
                 }
             }
             secs.push(("pipelines", l));
+        }
+        if shown.contains(&"providers") {
+            secs.push((
+                "providers",
+                board::providers(self.polls.providers.data.as_ref(), self.p, w),
+            ));
         }
         if shown.contains(&"tests") {
             let mut tests = bv::tests_note(self.p, w);

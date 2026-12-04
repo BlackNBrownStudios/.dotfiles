@@ -45,7 +45,7 @@
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-#       list joins each item's board row (`notes board --json`, one read of the whole board): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
+#       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
 #   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id>] | bump <slug> <priority>
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
@@ -121,6 +121,8 @@
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
 #   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
+#   trim                  over the cap, returns the last-ranked runnable items that may go back to their board rows until
+#                         the queue is at it (fleet-dispatch, once a pass); silent at or under the cap. See cmd_trim.
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -407,7 +409,7 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 # queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
 # A queued item whose `outside_hold` names another open red that holds it (fleet-dispatch outside_mark: a
-# red cluster, a firing finding) has no ready either, but no hold: dispatch still weighs it each pass and
+# red cluster) has no ready either, but no hold: dispatch still weighs it each pass and
 # starts it once that red clears. Its `outside_cleared` (when dispatch last saw that red clear) counts as
 # a return to the queue, as `requeued` does; one that started before a pass cleared its mark is ready at its
 # start, since the red let it go at most one pass before. Why: the queued age p90 counted each outage's held items
@@ -565,13 +567,6 @@ PHASE_KEY_JQ='def phase_key: sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | 
 # resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand).
 PLAN_LOCK_TRIES=6
 
-# sizing_join <items json array> -> the array with each item's `points` and `size` band read from the
-# board row it works (item_row's "<board>:<key>"), the one size store: `notes board --json` names
-# both on every row, open or closed in the last SIZING_DONE_DAYS. An item with no row, or whose row
-# is gone, keeps the `size:` it was started with and has no points. A board that cannot be read joins
-# nothing: the list is still the queue.
-SIZING_DONE_DAYS=60
-
 # The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
@@ -682,11 +677,21 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
   trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
 trap 'exit 1' "$AQ_TWIN_SIG"
+# A transition reads origin's copy of its item first (store-sync fresh), outside the queue lock; fresh
+# bounds its own wait on the sync lock, so it is never killed mid-merge. Decided on a clone a sync
+# interval behind, a start, claim or close of an item another host had already moved went to lost/ and
+# tripped store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
+# dispatcher's start, 2026-12-03). Same guards as the hook.
+case "${1:-}" in
+  claim | cancel | return | move | requeue | handoff | start | reopen)
+    [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${2:-}" != [A-Za-z0-9]* ]] ||
+      AGENT_STORE_HOOK=1 store-sync fresh "$2" 8>&- </dev/null >/dev/null 2>&1 || true ;;
+esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | trim | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;

@@ -96,8 +96,8 @@ pub trait Row {
     /// What a state word the rows show means, one `(word, meaning)` per state (`hub_core::vocab`):
     /// a line under the TUI chips, a tile's hover on the web (`Chip::means`). Empty draws none.
     const LEGEND: &'static [(&'static str, &'static str)] = &[];
-    /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each:
-    /// A held runner on Runners is stopped (red), where the word elsewhere only waits (amber).
+    /// A state word whose hue on this table differs from `vocab::tone`'s, one `(word, level)` each,
+    /// for a table whose rows carry no `tone` of their own.
     const TONES: &'static [(&'static str, crate::vocab::Level)] = &[];
 
     fn val(&self, col: &str) -> Val;
@@ -107,6 +107,12 @@ pub trait Row {
     /// table opens on less (Queue's `active` leaves done out, one chip away).
     fn in_default(&self) -> bool {
         true
+    }
+    /// The row's state hue and the chip that names its state (`held`, `needs you`): that chip
+    /// reads its rows' hue (`View::states`), and a chip that groups rows (all, a lane) its word's.
+    /// None leaves every chip to `TONES` and `vocab::tone`.
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+        None
     }
     /// What a bare word searches: every text column unless the table says otherwise.
     fn text(&self) -> String {
@@ -160,6 +166,9 @@ impl<T: Row> Row for &T {
     }
     fn in_default(&self) -> bool {
         (*self).in_default()
+    }
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+        (*self).tone()
     }
     fn text(&self) -> String {
         (*self).text()
@@ -330,8 +339,9 @@ fn on_chip<R: Row>(ts: &[Term], r: &R, state: &str) -> bool {
 }
 
 /// A state chip and how many rows the query leaves under it, with its hue while it holds any
-/// row (`vocab::tone`; a chip at zero is plain) and what its word means when the table's
-/// legend defines it (`Row::LEGEND`).
+/// row (the worst `Row::tone` of the rows whose state it names, else `vocab::tone` of its word;
+/// a chip at zero is plain) and what its word means when the table's legend defines it
+/// (`Row::LEGEND`).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Chip {
     pub name: &'static str,
@@ -340,6 +350,15 @@ pub struct Chip {
     pub tone: Option<crate::vocab::Level>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub means: Option<&'static str>,
+}
+
+/// The worst hue of the rows whose state `chip` names; None when no row names it.
+fn rows_tone<R: Row>(rows: &[&&R], chip: &str) -> Option<crate::vocab::Level> {
+    rows.iter()
+        .filter_map(|r| r.tone())
+        .filter(|(s, _)| s.eq_ignore_ascii_case(chip))
+        .map(|(_, l)| l)
+        .min()
 }
 
 /// A column header: whether it is the sort, and the sort a click on it gives.
@@ -431,6 +450,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::machines::Pool>(),
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
+        phone_table::<crate::providers::Provider>(),
     ];
     rows.into_iter().chain(cuts).collect()
 }
@@ -639,12 +659,13 @@ impl View {
             .enumerate()
             .map(|(i, s)| {
                 let chip = if i == 0 { "" } else { s };
-                let n = kept.iter().filter(|r| on_chip(&ts, *r, chip)).count();
+                let under: Vec<&&R> = kept.iter().filter(|r| on_chip(&ts, *r, chip)).collect();
+                let n = under.len();
                 Chip {
                     name: s,
                     n,
                     tone: if n > 0 {
-                        crate::vocab::tone(R::TONES, s)
+                        rows_tone(&under, s).or_else(|| crate::vocab::tone(R::TONES, s))
                     } else {
                         None
                     },

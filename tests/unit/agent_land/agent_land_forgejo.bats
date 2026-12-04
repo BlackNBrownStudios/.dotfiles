@@ -73,6 +73,33 @@ load 'common'
   assert_output 1
 }
 
+@test "Forgejo: a head that merges another history onto the base (a mirror catch-up) lands as a merge commit, keeping that parent (ar-7535)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf 'aaaa1111\ncafe2222cafe2222\n' >"$NOTES_FIXTURE/merges"
+  : >"$NOTES_FIXTURE/off.base.aaaa1111^1"
+  : >"$NOTES_FIXTURE/off.base.cafe2222cafe2222^2"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'merge: cafe2222 merges a history from outside origin/main onto it, so #42 lands as a merge commit, which keeps that parent, not a squash'
+  run grep -c '^curl POST pulls/42/merge {"Do":"merge","head_commit_id":"0123456789abcdef"}$' "$LOG"
+  assert_output 1
+}
+
+@test "Forgejo: a merge-up of the base (its second parent on the base) or a pull of the PR's own branch (first parent off it) still squashes (ar-7535)" {
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  printf 'aaaa1111\nbbbb2222\n' >"$NOTES_FIXTURE/merges"
+  : >"$NOTES_FIXTURE/off.base.aaaa1111^1"
+  : >"$NOTES_FIXTURE/off.base.bbbb2222^1"
+  : >"$NOTES_FIXTURE/off.base.bbbb2222^2"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial 'lands as a merge commit'
+  run grep -c '"Do":"squash"' "$LOG"
+  assert_output 1
+}
+
 @test "Forgejo: the base moves on again during the merged-up head's checks: merged up and re-checked again, not landed behind it (ar-6115)" {
   forgejo
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"

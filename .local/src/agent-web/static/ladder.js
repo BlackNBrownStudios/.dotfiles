@@ -41,7 +41,7 @@ function lRow(r) {
 function lBody(d) {
   const t = d.table;
   if (d.rows.length) return `<div class="panel scroll"><table class="tbl">${tblHead(t, L_COLS)}${d.rows.map(lRow).join("")}</table></div>`;
-  return `<div class="card muted">${esc(d.says || (t.total ? "No project matches." : "No project is at dev or later."))}</div>`;
+  return `<div class="kb-card muted">${esc(d.says || (t.total ? "No project matches." : "No project is at dev or later."))}</div>`;
 }
 
 const reqst = tblTab({
@@ -60,7 +60,7 @@ const rLine = (r) =>
 function rBody(d) {
   const t = d.table;
   if (d.rows.length) return `<div class="panel scroll"><table class="tbl">${tblHead(t, R_COLS)}${d.rows.map(rLine).join("")}</table></div>`;
-  return `<div class="card muted">${esc(d.says || (t.total ? "No requirement matches." : "stages.md has no Requirements rows."))}</div>`;
+  return `<div class="kb-card muted">${esc(d.says || (t.total ? "No requirement matches." : "stages.md has no Requirements rows."))}</div>`;
 }
 
 // Both tables read while the tab shows, and again on a new stages.json (the `stages` event).

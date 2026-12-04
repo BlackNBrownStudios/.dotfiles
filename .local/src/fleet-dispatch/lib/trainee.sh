@@ -17,22 +17,30 @@ trainee_load() {
 # a row sized after it was queued kept its item off every trainee (2 of 606 queued tasks carry #pts).
 item_points() { jq -r 'first((.points | tostring | select(test("^[0-9]+$"))), ((.task // "") | match("#pts/([0-9]+)\\b"; "i").captures[0].string))' <<<"$1"; }
 
+# item_band <item json> -> the item's size band (s, m, l, xl) in lower case: its board row's now (`size`,
+# which runnable joins), else its task's #size/ tag (item_size), or nothing. A trainee reads it only when
+# the row has no points: the scoring runner (inbox-size) is off since 2026-11-29, so 218 of 231 rows filed
+# since carry a #size/ tag alone, and the floor took none of them (ar-7427).
+item_band() { local b; b=$(jq -r '.size // empty | ascii_downcase' <<<"$1"); [ -n "$b" ] && echo "$b" || item_size "$1"; }
+
 # trainee_why <item json> [harness] -> why no trainee takes the item, rc 1, or nothing. A trainee (the
 # training ladder's second rung, lanes.yaml `trainee:`) takes a row ladder_row_why lets through at the
-# block's `tiers` and `tier3_share`, of at most `points`; with a harness, one of its `candidates`
-# with a ladder slot open (ladder_open_why). Its project is the
+# block's `tiers` and `tier3_share`, of at most `points`, or with no points, of a size band in its
+# `sizes` (model-lane: the trial_admit.size_pts bands whose every count is within points); with a
+# harness, one of its `candidates` with a ladder slot open (ladder_open_why). Its project is the
 # harness's `projects` allowlist (harness_project_why), checked beside this. These tiers stand in for
 # the harness's max_tier, which caps the runs no review gates (harness_tier_why).
 trainee_why() {
   local it="$1" h="${2:-}" pts max open
-  pts=$(item_points "$it")
-  [ -n "$pts" ] || { echo "it carries no #pts/N"; return 1; }
   trainee_load
+  pts=$(item_points "$it")
+  [ -n "$pts" ] || jq -e --arg b "$(item_band "$it")" '$b != "" and any(.sizes[]?; . == $b)' <<<"$TRAINEE_CONF" >/dev/null ||
+    { jq -r '"it carries no #pts/N" + ((.sizes // []) | if length > 0 then ", and no #size/ a trainee takes (\(join(" ")))" else "" end)' <<<"$TRAINEE_CONF"; return 1; }
   max=$(jq -r '.points // empty' <<<"$TRAINEE_CONF")
   [ -n "$max" ] || { echo "lanes.yaml has no trainee: lane (model-lane trainee)"; return 1; }
   ladder_row_why "$it" "a trainee" "$(jq -r '(.tiers // [1]) | map(tostring) | join(" ")' <<<"$TRAINEE_CONF")" \
     "$(jq -r '.tier3_share // 0' <<<"$TRAINEE_CONF")" || return 1
-  [ "$pts" -le "$max" ] || { echo "it is $pts points, and a trainee takes $max at most"; return 1; }
+  [ -z "$pts" ] || [ "$pts" -le "$max" ] || { echo "it is $pts points, and a trainee takes $max at most"; return 1; }
   trainee_public_why "$it" || return 1
   [ -n "$h" ] || return 0
   jq -e --arg h "$h" 'any(.candidates[]?; .harness == $h)' <<<"$TRAINEE_CONF" >/dev/null ||
@@ -470,14 +478,15 @@ trainee_ok() {
 }
 
 # trainee_queued_pick <harness> <item json lines> -> the first queued item, in queue order, the
-# harness's trainees may run: unpinned, with points (row or #pts/N), and trainee_ok.
+# harness's trainees may run: unpinned, with points or a size (row, #pts/N or any #size/ tag; trainee_why
+# judges the band), and trainee_ok.
 trainee_queued_pick() {
   local it
   while IFS= read -r it; do
     [ -n "$it" ] || continue
     ! item_pinned "$it" || continue
     trainee_ok "$it" "$1" && { echo "$it"; return 0; }
-  done < <(jq -c 'select(((.points // "") | tostring | test("^[0-9]+$")) or ((.task // "") | test("#pts/[0-9]+"; "i")))' <<<"$2" 2>/dev/null)
+  done < <(jq -c 'select(((.points // "") | tostring | test("^[0-9]+$")) or ((.size // "") != "") or ((.task // "") | test("#(pts/[0-9]+|size/)"; "i")))' <<<"$2" 2>/dev/null)
   return 0
 }
 
@@ -493,7 +502,7 @@ trainee_board_pick() {
     rc=0; trainee_row_why "$c" "$1" >/dev/null || rc=$?
     [ "$rc" != 0 ] || { echo "$c"; return 0; }
     [ "$rc" != 1 ] || [ -z "${3:-}" ] || jq -r '(.project // "") + "\t" + (.key // "")' <<<"$c" >>"$3"
-  done < <(jq -c 'select((.text // "") | test("#pts/[0-9]+"; "i"))' <<<"$2" 2>/dev/null)
+  done < <(jq -c 'select((.text // "") | test("#(pts/[0-9]+|size/)"; "i"))' <<<"$2" 2>/dev/null)
   return 0
 }
 
@@ -572,7 +581,7 @@ trainee_rows() {
   for i in "${!projects[@]}"; do cat "$d/t3.$i" 2>/dev/null; done >"$d/t3"
   for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
   # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
-  jq -sc --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
+  jq -sc --argjson triage_queued "$(triage_queued_json "$(cat "$d/t3" "$d/open")")" --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
     --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -757,8 +766,8 @@ trainee_land_items() {
   agent-queue list --json --points --state queued 2>/dev/null | jq -c 'select((.trainee // "") != "" and (.pr_owner // "") != "" and (.pr // "") != "")'
 }
 
-# trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first no
-# finding holds (own_parked_pr requeued it, past the queue cap), on the trainee floor, past the pace target as the batch review is,
+# trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing
+# holds (own_parked_pr requeued it, past the queue cap), on the trainee floor, past the pace target as the batch review is,
 # while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the
 # cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
 trainee_land_start() {
