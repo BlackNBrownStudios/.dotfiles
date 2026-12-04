@@ -229,13 +229,13 @@ worked_item() {
 
 # review_verdict: --verdict pass|fail --note <text>, the second agent's verdict, run by the validate
 # item's session from its worktree at the head it reviewed. Refused from any other item or from a
-# session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
+# session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD, or on the reviewed head when HEAD only merged <base> into it ("<vslug>: <note>",
 # GitHub's 140 characters) and keeps the whole note on the validate item. A fail also sends the author
 # item back to the queue with the findings and stops, the PR left open; a pass goes on to land, where
 # validate_gate reads the status back. skip-guard denies posting that status any other way.
 review_verdict() {
   [ -n "$verdict" ] || return 0
-  local vslug sha state desc out
+  local vslug vhead sha head state desc out
   vslug=$(jq -r '.validate // ""' <<<"$it")
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
@@ -243,8 +243,15 @@ review_verdict() {
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || die "--verdict needs CLAUDE_CODE_SESSION_ID: the verdict must come from a session other than $item's"
   ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null ||
     die "session $CLAUDE_CODE_SESSION_ID also worked $item: the verdict must come from another agent"
-  sha=$(git rev-parse HEAD)
-  [[ "$sha" == "${vslug##*-}"* ]] || die "$vslug reviews ${vslug##*-}, but HEAD is ${sha:0:8}: review the head it names"
+  # A HEAD that only merged <base> into the reviewed head (this session's own catch-up push, before a
+  # timed-out re-run) keeps the verdict on the reviewed head, which validate_gate's covers carries to it (ucp-4257).
+  vhead=${vslug##*-} head=$(git rev-parse HEAD) sha=$head
+  if [[ "$head" != "$vhead"* ]]; then
+    if ! covers "$vhead" || ! sha=$(git rev-parse --verify -q "$vhead^{commit}"); then
+      die "$vslug reviews $vhead, but HEAD is ${head:0:8}, which is more than a merge of $base into it: review the head it names"
+    fi
+    echo "validate: HEAD ${head:0:8} only merged $base into $vhead, so the verdict goes on $vhead"
+  fi
   state=success; [ "$verdict" = pass ] || state=failure
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"

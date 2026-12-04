@@ -397,12 +397,38 @@ EOF
   fm crit 'validate: validate-crit-aaaaaaaa'
   sed -i '0,/^validate: validate-crit-01234567$/{//d}' "$AGENT_QUEUE_DIR"/*/*-crit.md
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  # HEAD does not contain the reviewed head, so it is more than a merge of main into it
+  touch "$NOTES_FIXTURE/head.foreign"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
-  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567'
+  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567, which is more than a merge of main into it'
   run grep -c 'statuses/.* -X POST' "$LOG"
   assert_output 0
   assert_equal "$(merges)" 0
+}
+
+@test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 holds aaaaaaaa plus only main's commits (rev-list counts 0 of its own)
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_success
+  assert_line 'validate: HEAD 01234567 only merged main into aaaaaaaa, so the verdict goes on aaaaaaaa'
+  assert_line --partial 'validate: pass from validate-crit-aaaaaaaa'
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
+  # a commit of its own on top is a new head, which the verdict does not cover
+  item crit2
+  fm crit2 'sessions: s-author' 'validate: validate-crit2-aaaaaaaa'
+  vitem validate-crit2-aaaaaaaa crit2 'sessions: s-validator'
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  printf '1\n' >"$NOTES_FIXTURE/behind"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit2-aaaaaaaa run "$LAND" 42 --item crit2 --verdict pass --note 'read the diff'
+  assert_failure 2
+  assert_output --partial 'validate-crit2-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567, which is more than a merge of main into it'
+  assert_equal "$(merges)" 1
 }
 
 @test "validate: a missing status, one naming another item, one from the author's session or one no session gave fails closed" {
