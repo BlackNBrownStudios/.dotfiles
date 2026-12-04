@@ -82,11 +82,14 @@ setup() {
 }
 
 # fleet-node install skips dev, and on a Mac the Brewfile is the base, so a hook tool listed only
-# under dev left the mac-mini's pre-push refusing every push (ar-7543).
+# under dev left the mac-mini's pre-push refusing every push (ar-7543). Debian has no kustomize package.
 @test "what the pre-push hooks need is in the base set of every OS that installs it, and the Brewfile" {
   load_config
-  [[ " $PACKAGES_BASIC_DEBIAN " == *" shellcheck "* ]]
   local os list
+  for os in DEBIAN ANDROID; do
+    list="PACKAGES_BASIC_$os"
+    [[ " ${!list} " == *" shellcheck "* ]] || { echo "$list: ${!list}"; return 1; }
+  done
   for os in ARCH MAC; do
     list="PACKAGES_BASIC_$os"
     [[ " ${!list} " == *" shellcheck "* && " ${!list} " == *" kustomize "* ]] || { echo "$list: ${!list}"; return 1; }
