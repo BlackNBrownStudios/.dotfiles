@@ -134,7 +134,7 @@ What the setup installs: `git openssh neovim tmux cronie termux-services`; wrapp
 | `pkg install failed` | No working Termux mirror | Run `termux-change-repo`, pick a mirror, re-run |
 | Setup stops with `has changes not pushed yet` while moving to `NOTES_VAULT` | The old clone in Termux private storage has edits or commits the remote lacks, and setup will not move them | Run `notes-sync`, then re-run the setup |
 | git in `~/.notes` says `detected dubious ownership` | The clone is in shared storage, which another user owns, and `safe.directory` does not list it | Re-run the setup with the same `NOTES_VAULT`; it adds the clone's real path to `safe.directory` |
-| Obsidian edits never reach the PC | Sync runs hourly while Termux runs, and on a `notes` tap | Tap `notes` or run `notes-sync` in Termux; check `sv status crond` is up |
+| Obsidian edits never reach the PC | Sync runs hourly while Termux runs; a `notes` tap syncs the phone copy only when no hub PC is set | Run `notes-sync` in Termux; check `sv status crond` is up |
 
 **Full path (builds the Rust CLI + all services).** Uses the private-overlay `notes-bootstrap`:
 
