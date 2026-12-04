@@ -38,12 +38,12 @@ token_env() {
 
 # telemetry_env <cwd> [item]: the launch-line prefix claude-telemetry.sh's claude_launch_env gives:
 # a parent Claude session's identity dropped, the shared launch env and (on the LAN) the OTel export,
-# with spans labelled by project and queue item. A pane gets the tmux server's environment and runs no
-# rc file, so only its launch line can carry these.
+# with spans labelled by project (of <cwd>, which on a placed start exists only on the worker) and queue
+# item. A pane gets the tmux server's environment and runs no rc file, so only its launch line can carry these.
 telemetry_env() {
   local f="$HOME/.config/shared-hooks/claude-telemetry.sh" env
   # shellcheck disable=SC2016
-  env=$(cd "$1" 2>/dev/null && AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env' _ "$f") ||
+  env=$(AGENT_QUEUE_ITEM=${2:-} bash -c '. "$1" >/dev/null && claude_launch_env "$2"' _ "$f" "$1") ||
     { say "no launch env from $f, so this start exports no telemetry and keeps the tmux server's Claude session vars"; return 0; }
   printf '%s' "$env"
 }

@@ -141,6 +141,13 @@ attrs_in() {
   assert_line --index 1 "service.name=claude-code,host.name=$(uname -n),project=my-app"
 }
 
+# ar-4554: a placed start's directory exists only on the worker, so the dispatcher names it instead of
+# launching from it.
+@test "a named launch directory labels the project even where it does not exist" {
+  run attrs_in / '' "claude_telemetry_launch '$BATS_TEST_TMPDIR/gone/.my-app'"
+  assert_output "service.name=claude-code,host.name=$(uname -n),project=my-app"
+}
+
 @test "queue.item is the launch's AGENT_QUEUE_ITEM, and an inherited one is dropped" {
   run attrs_in / 'queue.item=stale' 'echo "$OTEL_RESOURCE_ATTRIBUTES"; AGENT_QUEUE_ITEM=fix-menu claude_telemetry_launch; claude_telemetry_launch'
   assert_line --index 0 "service.name=claude-code,host.name=$(uname -n)"
