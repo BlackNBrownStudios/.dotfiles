@@ -108,9 +108,10 @@ pub trait Row {
     fn in_default(&self) -> bool {
         true
     }
-    /// The row's own hue, the one its state cell is drawn in. A chip every row under which
-    /// shares one tone takes it (`View::states`); None leaves the chip to its word's.
-    fn tone(&self) -> Option<crate::vocab::Level> {
+    /// The row's state hue and the chip that names its state (`held`, `needs you`): that chip
+    /// reads its rows' hue (`View::states`), and a chip that groups rows (all, a lane) its word's.
+    /// None leaves every chip to `TONES` and `vocab::tone`.
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
         None
     }
     /// What a bare word searches: every text column unless the table says otherwise.
@@ -166,7 +167,7 @@ impl<T: Row> Row for &T {
     fn in_default(&self) -> bool {
         (*self).in_default()
     }
-    fn tone(&self) -> Option<crate::vocab::Level> {
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
         (*self).tone()
     }
     fn text(&self) -> String {
@@ -338,8 +339,9 @@ fn on_chip<R: Row>(ts: &[Term], r: &R, state: &str) -> bool {
 }
 
 /// A state chip and how many rows the query leaves under it, with its hue while it holds any
-/// row (the `Row::tone` its rows share, else `vocab::tone` of its word; a chip at zero is plain)
-/// and what its word means when the table's legend defines it (`Row::LEGEND`).
+/// row (the worst `Row::tone` of the rows whose state it names, else `vocab::tone` of its word;
+/// a chip at zero is plain) and what its word means when the table's legend defines it
+/// (`Row::LEGEND`).
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Chip {
     pub name: &'static str,
@@ -350,13 +352,13 @@ pub struct Chip {
     pub means: Option<&'static str>,
 }
 
-/// The tone every row shares, when they all carry the same one: a chip of one state word (held,
-/// needs you) reads its rows' hue, a chip over mixed rows (all, a lane) its word's.
-fn shared_tone<R: Row>(rows: &[&&R]) -> Option<crate::vocab::Level> {
-    let first = rows.first()?.tone()?;
+/// The worst hue of the rows whose state `chip` names; None when no row names it.
+fn rows_tone<R: Row>(rows: &[&&R], chip: &str) -> Option<crate::vocab::Level> {
     rows.iter()
-        .all(|r| r.tone() == Some(first))
-        .then_some(first)
+        .filter_map(|r| r.tone())
+        .filter(|(s, _)| s.eq_ignore_ascii_case(chip))
+        .map(|(_, l)| l)
+        .min()
 }
 
 /// A column header: whether it is the sort, and the sort a click on it gives.
@@ -663,7 +665,7 @@ impl View {
                     name: s,
                     n,
                     tone: if n > 0 {
-                        shared_tone(&under).or_else(|| crate::vocab::tone(R::TONES, s))
+                        rows_tone(&under, s).or_else(|| crate::vocab::tone(R::TONES, s))
                     } else {
                         None
                     },

@@ -234,14 +234,15 @@ impl Row for SessionRow {
         }
     }
 
-    /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its row does
-    /// too; a stalled row is amber, a done one green, the rest plain.
-    fn tone(&self) -> Option<crate::vocab::Level> {
+    /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does
+    /// too; a stalled row is amber and an ended one green, each on the chip `in_state` puts it
+    /// under. A running row has no hue.
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
         use crate::vocab::Level;
         match self.bucket.as_str() {
-            "NEEDS" => Some(Level::Bad),
-            "STALLED" => Some(Level::Warn),
-            _ if self.done => Some(Level::Ok),
+            "NEEDS" => Some(("needs you", Level::Bad)),
+            "STALLED" => Some(("stalled", Level::Warn)),
+            _ if self.done => Some(("ended today", Level::Ok)),
             _ => None,
         }
     }
@@ -1033,7 +1034,7 @@ mod tests {
             "red like its NEEDS badge"
         );
         assert_eq!(tone("ended today"), Some(Some(crate::vocab::Level::Ok)));
-        // live holds a needs-you row beside running ones: no one tone, so plain.
+        // live and all group rows and name no row's state, so they stay plain over a red one.
         assert_eq!((tone("live"), tone("all")), (Some(None), Some(None)));
         let v = View::new::<SessionRow>("", "Needs You", "", "");
         assert_eq!(v.apply(&r).len(), 1);
