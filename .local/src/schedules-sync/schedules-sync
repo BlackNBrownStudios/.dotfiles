@@ -162,11 +162,11 @@ the feed's: while it fails, each such repo keeps what the feed served before fai
 `error` set. Job detail for a run older than the feed's window is read per attempt from actions/runs/<id>/attempts/<n>/jobs, every page, newest run
 first, at most SCHEDULES_BACKFILL_CALLS (20) gh calls a pass. A run's failed jobs come from here.
 
-Each GitHub repo whose base carries scripts/test/quarantine.py and quarantine.txt gets a lane in
+Each GitHub repo whose base carries scripts/test/quarantine.py and config/ci/quarantine.txt gets a lane in
 SCHEDULES_QUARANTINE (quarantine.json beside the ledger), which the hub's Tests Quarantine draws:
 the base's own `quarantine.py report --json` (entries per owner row, end date, days left, as of
 the local date), run from the two files and the siblings it imports or reads (QUARANTINE_WITH,
-when the base has them), read through the contents API (a conditional listing, a 304 when
+when the base has them), read through the contents API (a conditional listing per directory, a 304 when
 unchanged; blobs re-read only when a sha moves) into a cache laid out as the repo is, and the newest finished `Tests (all)`
 run on the base that uploaded playmode-summary: its KNOWN count (summary.txt's "N known red",
 summed), the tests results.py says "known red now passes" (now_passing_tests) and the ones it

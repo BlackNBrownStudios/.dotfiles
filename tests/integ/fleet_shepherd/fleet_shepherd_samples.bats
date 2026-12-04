@@ -46,7 +46,7 @@ esac'
   run grep '^add ' "$HOME/aq.calls"
   assert_output --partial '--project unity-core-playground'
   assert_output --partial '--slug shared-red-FooTests.Bar'
-  assert_output --partial 'scripts/test/quarantine.txt'
+  assert_output --partial 'config/ci/quarantine.txt'
   grep -q 'owned by queue item shared-red-footests' "$FLEET_SHEPHERD_DIR/log.md"
   # the same episode on the next check files nothing more
   "$SH" check >/dev/null

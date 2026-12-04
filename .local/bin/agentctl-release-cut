@@ -25,7 +25,7 @@ CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 HOOKS="${RELEASE_CUT_HOOKS:-$HOME/.config/shared-hooks/project-name.sh}"
 STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
 # Each cut workflow's budget: the repo's ci-budgets.json on main, `workflows.<stem>.jobs.*.p90` (minutes).
-BUDGETS=.github/ci-budgets.json
+BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
 CUT_WAIT_FACTOR=3
 # Seconds of STEP_TIMEOUT kept free after that wait: timeout's 30 s kill grace, then promote and any
