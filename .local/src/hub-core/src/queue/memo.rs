@@ -1,4 +1,4 @@
-//! The read memo: one agent-queue read shared by every caller inside its TTL, keyed on the store's mtimes.
+//! The read memo: one agent-queue read shared by every caller inside its TTL, the lists keyed on the store's mtimes too.
 
 use super::*;
 
@@ -6,8 +6,8 @@ use super::*;
 /// `list_since` or `list(.., "all")` is picked from, and the one `agent-queue stats` covers.
 pub const DONE_DAYS: i64 = 7;
 
-/// How long a kept read stands while the store and the boards are unchanged. `stats` carries
-/// ages and rates that move with the clock, a hold that lifts (a PR merged, a time reached)
+/// How long a kept read stands while the store and the boards are unchanged, and how long the
+/// stats stand at all (`Memo::stats`). `stats` carries ages and rates that move with the clock, a hold that lifts (a PR merged, a time reached)
 /// changes no item file, and the board sheets a size is joined from are watched only in the two
 /// roots below, so this bounds how stale any of those reads.
 pub const MEMO_SECS: u64 = 60;
@@ -111,9 +111,9 @@ impl<T> Slot<T> {
     }
 }
 
-/// The `all` list and the stats `agent-queue` printed, kept until the store or a board sheet
-/// moves (`Key`) or `MEMO_SECS` pass. Every view in the process reads these, so a change to the
-/// store costs one list and one stats run, not one per view per refresh. The list is two reads:
+/// The `all` list and the stats `agent-queue` printed: the list kept until the store or a board
+/// sheet moves (`Key`) or `MEMO_SECS` pass, the stats until `MEMO_SECS` pass. Every view in the
+/// process reads these, so a change to the store costs one list run, not one per view per refresh. The list is two reads:
 /// `today` (every active item and today's finished ones), which a queue change runs again, and
 /// `past` (the window's earlier finished days), which only a change in one of those days does.
 pub struct Memo {
@@ -193,16 +193,6 @@ impl Memo {
             boards.walk(root, 3).ok()?;
         }
         Some(boards)
-    }
-
-    /// The whole window's key, the one `stats` covers: every state, `DONE_DAYS` done days, boards.
-    fn key(&self) -> Option<Key> {
-        let since = days_ago(DONE_DAYS - 1);
-        Some(Key {
-            store: self.store(true, &since, None)?,
-            boards: self.boards()?,
-            since,
-        })
     }
 
     /// `today`'s key: the active states, today's done directory and the boards.
@@ -287,8 +277,17 @@ impl Memo {
         )
     }
 
+    /// `agent-queue stats --json`, kept for the TTL and the day: a store or board change does not
+    /// read it again. It covers the week, so one moved item shifts it by one, and re-run on every
+    /// queue change it cost 9.8 s each time (#4600, ar-7521).
     pub(super) fn stats(&self, runner: &dyn Runner) -> Result<Arc<Stats>, String> {
-        self.stats
-            .get(self.ttl, || self.key(), |_| run_stats(runner))
+        let key = || {
+            Some(Key {
+                store: Stamp::default(),
+                boards: Stamp::default(),
+                since: days_ago(0),
+            })
+        };
+        self.stats.get(self.ttl, key, |_| run_stats(runner))
     }
 }
