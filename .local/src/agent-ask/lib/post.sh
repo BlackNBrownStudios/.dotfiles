@@ -85,7 +85,7 @@ post_args_parse() {
       --resume)  resume="$2"; shift 2 ;;
       --context) context="$2"; shift 2 ;;
       --audit-of) audit_of="$2"; shift 2 ;;
-      --check)   check="$(oneline "${2:-}")"; shift 2 ;;
+      --check)   check="${2:-}"; shift 2 ;;
       --blocker) blocker="$(blocker_key "${2:-}")"; shift 2
                  [[ "$blocker" == ?*/?*:?* ]] || { echo "agent-ask post: --blocker is <owner/repo>:<cause>, e.g. kblack0610/.dotfiles-private:billing" >&2; return 2; } ;;
       --preview) [ $# -ge 2 ] && [ -f "$2" ] && [[ "$2" != *[$'|\t\n']* ]] || { echo "agent-ask post: no preview file ${2:-} (or its path has a |, tab or newline)" >&2; return 2; }
@@ -209,12 +209,9 @@ post_check_recommend() {
 post_check() {
   [ -z "$check" ] && [ "$1" != approval ] && [ -z "$2" ] && gh_login_ask "$3" "$4" && check="$GH_CHECK"
   [ -n "$check" ] || return 0
+  case "$check" in *$'\n'*) echo "agent-ask post: --check is one line, run with bash -c" >&2; return 2 ;; esac
   if [ "$1" = approval ] || [ -n "$2" ]; then
     echo "agent-ask post: --check settles a question or gate; an approval and an audit are the human's own review" >&2
-    return 2
-  fi
-  if [ -n "$5" ] && [ -z "$6" ]; then
-    echo "agent-ask post: --check answers with the --recommend option once it passes; give --recommend too" >&2
     return 2
   fi
   if check_passes "$FLEET_HOST" "$check"; then
@@ -530,9 +527,8 @@ check_passes() {
 # the ask (its `ask:<id>=<options>` tag names others), or the ask has options and no recommendation.
 check_answer() {
   local f="$1" ans want
-  if [ -n "$(field "$f" options)" ]; then
+  if [ -n "$(field "$f" options)" ] && [ -n "$(field "$f" recommend)" ]; then
     ans="$(field "$f" recommend)"
-    [ -n "$ans" ] || return 1
   else
     ans="done: its check passed on $(field "$f" host) at $(date +%H:%M) ($(field "$f" check)). Rerun the step that needed it."
   fi
@@ -555,30 +551,31 @@ check_settle() {
   [ -n "$cmd" ] && [ -n "$host" ] || return 1
   [ "$(field "$f" kind)" != approval ] && [ -z "$(field "$f" audit_of)" ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   ans="$(check_answer "$f")" && check_passes "$host" "$cmd" || return 1
-  ! human_cancel "$f" >/dev/null || return 1
+  ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" >/dev/null || return 1
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
   judge_record "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
   cmd_answer --by judge "$(field "$f" id)" "$ans"
 }
 
-# cmd_check <id> <command...>: give a pending ask the command that proves what it asks for is done,
+# cmd_check <id> '<command>': give a pending ask the command that proves what it asks for is done,
 # run on this machine, and settle it at once when it passes; assume-due runs it each pass after.
 # The asker that finds the act done gives the proof, not a claim (`recommend` records a claim, which
 # leaves an ask the judge sent to the human waiting on them). Ask Rc359I, 2026-12-03: its why said
 # razer ssh worked since 12-02 14:20, and its high H2 item waited for the human until 12-03 10:36.
 cmd_check() {
-  local id="${1:-}"; shift 2>/dev/null || true
-  local cmd; cmd="$(oneline "$*")"
-  [ -n "$id" ] && [ -n "$cmd" ] || { echo "usage: agent-ask check <id> <command...>" >&2; return 2; }
+  [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] && [[ "$2" != *$'\n'* ]] ||
+    { echo "usage: agent-ask check <id> '<command>' (one quoted line, run with bash -c)" >&2; return 2; }
+  local id="$1" cmd="$2"
   local f; f="$(find_ask "$id")"
   [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
   [ "$(field "$f" status)" = pending ] || { echo "agent-ask check: $id is $(field "$f" status); only a pending ask takes a check" >&2; return 1; }
   if [ "$(field "$f" kind)" = approval ] || [ -n "$(field "$f" audit_of)" ]; then
     echo "agent-ask check: $id is an approval or an audit, the human's own review; a check settles a question or gate" >&2; return 2
   fi
-  if [ -n "$(field "$f" options)" ] && [ -z "$(field "$f" recommend)" ]; then
-    echo "agent-ask check: a passing check answers with the recommendation, and $id has none: agent-ask recommend $id <option> first" >&2; return 2
+  local floor
+  if floor="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then
+    echo "agent-ask check: $id ${floor%$'\n'}, so only the human answers it" >&2; return 2
   fi
   fm_set "$f" check "$cmd" host "$FLEET_HOST"
   queue_changed

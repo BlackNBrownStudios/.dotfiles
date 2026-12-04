@@ -100,7 +100,7 @@
 #                                       one line per ask. Run it after the policy or DELAY_RULES
 #                                       changes. A verdict whose `settled_by` names an older ask
 #                                       on the same question joins it (see "SETTLED ALREADY")
-#   agent-ask check <id> <command...>   give a pending ask its check, the proof that what it asks
+#   agent-ask check <id> '<command>'   give a pending ask its check, the proof that what it asks
 #                                       for is done, and answer it at once when it passes here
 #   agent-ask assume-due                answer every armed ask whose wait has passed, once it
 #                                       re-checks, and every ask whose check passes on its
@@ -350,7 +350,7 @@ FM_FLAT=1   # an ask is flat: no line of it is a body
 GH_CHECK='gh auth status --hostname github.com --active'
 # The guard on one check (seconds): a check reaches a network or a host. Any failure (a host out of
 # reach, no network, the timeout) reads as not passed, so nothing is refused or answered on a guess.
-: "${AGENT_ASK_CHECK_TIMEOUT:=10}"
+: "${AGENT_ASK_CHECK_TIMEOUT:=10}" # mechanism: a guard on each check that reaches a host, no operator choice
 # check_passes <host> <command>: whether the command exits 0 on <host>, here or on a roster worker
 # through fleet_host_run. Each host and command runs once a run (CHECK_RAN), so one assume-due pass
 # costs one call per distinct check, inside fleet-state's start timeout.

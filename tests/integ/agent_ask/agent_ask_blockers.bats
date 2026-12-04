@@ -343,7 +343,7 @@ FAKE
   assert_line 'delivery: queued'
 }
 
-@test "check: refused on an approval, an ask with options and no recommendation, and post while it passes; a held item it would not release keeps the ask" {
+@test "check: refused on an approval, a judge-authority ask, more than one command word, and post while it passes; with no recommendation it answers done; a held item it would not release keeps the ask" {
   cat > "$BATS_TEST_TMPDIR/aq" <<FAKE
 #!/usr/bin/env bash
 case "\$1" in ask-holds) cat "$SANDBOX/holds" 2>/dev/null ;; esac
@@ -357,13 +357,27 @@ FAKE
   assert_failure 2
   run "$AGENT_ASK" post --project demo --kind approval --check true 'approve the deploy?'
   assert_failure 2
+  # An ask naming the judge's own authority is the human's, whatever a check says: one posted before
+  # that rule (its question edited in here, since post now makes it an approval) is refused too.
+  id="$("$AGENT_ASK" post --project demo 'may I widen the gate?' 2>/dev/null)"
+  sed -i 's/^question: .*/question: may I widen judge.sh so it answers approvals?/' "$(ask_file "$id")"
+  AGENT_ASK_PROMPT="$REPO_ROOT/.config/agent-ask/policy.md" run "$AGENT_ASK" check "$id" true
+  assert_failure 2
+  assert_output --partial "names judge.sh"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  # The command is one quoted argument, kept as typed: unquoted words are refused, not joined.
   id="$("$AGENT_ASK" post --project demo --options 'a=do a|b=do b' 'a or b?' 2>/dev/null)"
-  run "$AGENT_ASK" check "$id" true
+  run "$AGENT_ASK" check "$id" test -f '/tmp/a b'
   assert_failure 2
-  assert_output --partial "agent-ask recommend $id"
-  run "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --check false 'a or b?'
-  assert_failure 2
-  assert_output --partial '--recommend'
+  assert_output --partial "one quoted line"
+  # With options and no recommendation, a passing check answers done, as the gh check always has.
+  run "$AGENT_ASK" check "$id" 'test  -n x'
+  assert_success
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: answered'
+  assert_line 'check: test  -n x'
+  assert_line --regexp '^answer: done: its check passed on ws at [0-9:]+ \(test -n x\)\. Rerun the step that needed it\.$'
   # post refuses an ask whose check passes already: it would wait on nothing.
   run --separate-stderr "$AGENT_ASK" post --project demo --options 'a=do a|b=do b' --recommend a --check true 'a or b?'
   [ "$status" -eq 2 ]
