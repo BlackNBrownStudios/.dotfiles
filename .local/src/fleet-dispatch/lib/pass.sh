@@ -26,7 +26,7 @@ pass_gate() {
     *"human is not away"*) echo "the human is here"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/^(finding firing|cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
@@ -349,7 +349,7 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { pull_closed_after; pass_mark pulled; trim_to_cap; pass_mark trimmed; }   # the trim after the reap's requeues and the after: pulls, before triage's reds
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
@@ -371,7 +371,7 @@ cmd_run() {
   local urgent=''; [ "$room" -gt 0 ] || urgent=$(preempt_items)
   # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on to
   # the red floor: returning there held every red for a day behind three heavy urgent items (11-13).
-  # A start, a park, a finding's hold or an error ends the pass here as before.
+  # A start, a park, a hold or an error ends the pass here as before.
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
@@ -382,7 +382,7 @@ cmd_run() {
   # The side floors start past the target, in this order, before the queue order buries what they hold: each
   # trainee's row and a due batch review (trainee_floor_start, queued or promoted from the board in the same
   # step) and the urgent rows of an open sprint (sprint_floor_start). With room, each start takes one of it,
-  # so the pass starts no more than before; a park, a finding's hold or an error ends the pass here.
+  # so the pass starts no more than before; a park, a hold or an error ends the pass here.
   local floor_fn frc fbefore
   for floor_fn in trainee_floor_start sprint_floor_start; do
     fbefore=${STARTED:-0}; "$floor_fn"; frc=$?
@@ -428,9 +428,9 @@ cmd_run() {
     PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
   # The queue comes first; the board tops it up while fewer than low_water items are
-  # runnable, so the next pass has work before this one runs dry. An item a firing finding holds is
-  # not runnable, so the pass goes on to the board and promotes rows, the ones the same finding would hold
-  # included: a finding holds starts, never the queue. On 2026-11-05 held
+  # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
+  # not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would keep
+  # included: a hold stops starts, never the queue. On 2026-11-05 held
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).

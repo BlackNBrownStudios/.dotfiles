@@ -199,6 +199,17 @@ board() {
   [ ! -e "$F/dispatched" ]
 }
 
+@test "stats past the 128 KiB one-argument limit still hold an unverified epic's early cut (ar-7445)" {
+  jq -c '. + [range(3000) | {profile: "p", name: "pad\(.)", epics: [{id: "pad-\(.)", verified: true}]}]' "$F/stats.json" > "$F/stats.big"
+  mv "$F/stats.big" "$F/stats.json"
+  [ "$(wc -c < "$F/stats.json")" -gt 131072 ]
+  board - g-1:done g-9:done
+  RELEASE_CUT_NOW=2026-11-19T08:00 run "$BIN"
+  refute_output --partial 'Argument list too long'
+  assert_output --partial 'epic(s) g-9 closed without proof of the outcome; cuts at 2026-11-20T22:00'
+  [ ! -e "$F/dispatched" ]
+}
+
 @test "before its time with open rows it is not ready and names them (negative control: nothing dispatched)" {
   board - g-1:open g-2:done
   RELEASE_CUT_NOW=2026-11-20T21:59 run "$BIN"
@@ -383,6 +394,15 @@ board() {
   run "$BIN"
   assert_failure
   assert_output --partial 'FAILED notes projects --stats --json gave no stats'
+  [ ! -e "$F/dispatched" ]
+}
+
+@test "stats jq cannot read (an entry that is not an object) fail that project's cut instead of reading as no unverified epic (ar-7445)" {
+  echo '[5]' > "$F/stats.json"
+  board - g-1:done g-9:done
+  RELEASE_CUT_NOW=2026-11-19T08:00 run "$BIN"
+  assert_failure
+  assert_output --partial "FAILED game v1.2.0: cannot read its epics' proof from the stats, so no early cut"
   [ ! -e "$F/dispatched" ]
 }
 

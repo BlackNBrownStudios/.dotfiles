@@ -312,7 +312,7 @@ esac'
     '["opus",3,2,1.5,1,14,4.67]'
   run "$SUBJECT" models
   # these sessions have no cost_usd: an unpriced PR reads -, never $0 at a list price
-  assert_line '| opus | claude | 3 | 0 | 0 | 3 | 0 | 0 | 1 (0.44-1, n 3) | 0 | 0 | - | 0 | $0 | - | - | 1.5 (n 2) | 1 (0.21-1, n 1) | 14 | 4.67 |'
+  assert_line '| opus | claude | 3 | 0 | 0 | 3 | 0 | 0 | 1 (0.44-1, n 3) | 0 | 0 | - | - | $0 | - | - | 1.5 (n 2) | 1 (0.21-1, n 1) | 14 | 4.67 |'
 }
 
 @test "models: each item counts by its stamped outcome: no-pr and failed are in Rate, unrated and returned are not" {
@@ -342,8 +342,8 @@ esac'
     '["kimi",0,1,0,0,0,0,null,0]
 ["sol",8,1,2,1,3,5,0.4,2]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
-  assert_line '| sol | codex | 8 | 0 | 1 | 2 | 1 | 3 | 0.4 (0.12-0.77, n 5) | 2 | 0 | - | 0 | - | - | - | - | - | - | - |'
-  assert_line '| kimi | opencode | 0 | 0 | 1 | 0 | 0 | 0 | - | 0 | 0 | - | 0 | - | - | - | - | - | - | - |'
+  assert_line '| sol | codex | 8 | 0 | 1 | 2 | 1 | 3 | 0.4 (0.12-0.77, n 5) | 2 | 0 | - | - | - | - | - | - | - | - | - |'
+  assert_line '| kimi | opencode | 0 | 0 | 1 | 0 | 0 | 0 | - | 0 | 0 | - | - | - | - | - | - | - | - | - |'
   # the type, the kind and the PR are not read: the stamp alone decides
   echo '{"slug":"x","model":"sol","agent":"codex","type":"fix","status":"ok","pr":"o/r#3","outcome":"unrated"}' >> "$ITEMS"
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
@@ -357,10 +357,10 @@ esac'
   chmod +x "$SANDBOX/bin/done-stub"
   mkdir -p "$BENCH_OUTCOMES_DIR/game"
   {
-    echo '{"session_id":"s1","cost_usd":9,"reverted_7d":0}'
-    echo '{"session_id":"s2","cost_usd":40,"reverted_7d":1}'
-    echo '{"session_id":"s3","cost_usd":2,"reverted_7d":0}'
-    echo '{"session_id":"s4","cost_usd":7,"reverted_7d":0}'
+    echo '{"session_id":"s1","cost_usd":9}'
+    echo '{"session_id":"s2","cost_usd":40}'
+    echo '{"session_id":"s3","cost_usd":2}'
+    echo '{"session_id":"s4","cost_usd":7}'
   } > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
   {
     echo '{"slug":"a","model":"sonnet","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}'
@@ -378,12 +378,12 @@ esac'
   } > "$BENCH_LANE_LOG"
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
-  assert_equal "$(jq -c '[.models[] | [.run_type, .done, .cost_usd, .cost_per_pr, .redo, .rated, .reverts, .source]]' <<<"$output")" \
-    '[["claude",3,9,4.5,1,1,0,"list"],["codex",1,4.5,4.5,0,0,1,"gateway"],["opencode",2,8.25,8.25,1,2,0,"mixed"]]'
+  assert_equal "$(jq -c '[.models[] | [.run_type, .done, .cost_usd, .cost_per_pr, .redo, .rated, .source]]' <<<"$output")" \
+    '[["claude",3,9,4.5,1,1,"list"],["codex",1,4.5,4.5,0,0,"gateway"],["opencode",2,8.25,8.25,1,2,"mixed"]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
   assert_success
-  assert_line '| sonnet | opencode | 2 | 0 | 0 | 1 | 0 | 0 | 0.5 (0.09-0.91, n 2) | 1 | 1 | - | 0 | $8.25 | $8.25 | mixed | - | - | - | - |'
-  assert_line '| sonnet | codex | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | 1 | $4.5 | $4.5 | gateway | - | - | - | - |'
+  assert_line '| sonnet | opencode | 2 | 0 | 0 | 1 | 0 | 0 | 0.5 (0.09-0.91, n 2) | 1 | 1 | - | - | $8.25 | $8.25 | mixed | - | - | - | - |'
+  assert_line '| sonnet | codex | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | - | $4.5 | $4.5 | gateway | - | - | - | - |'
 }
 
 @test "models: an item that ended for a cause outside the model (limit, provider, cut, refused) is left out of Rate and Failed; stopped and timeout stay in" {
@@ -434,7 +434,7 @@ esac'
   assert_equal "$(jq -c '[.models[] | [.runs, .rated, .redo_rate]] | unique' <<<"$output")" '[[null,null,null]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by class
   assert_success
-  assert_line '| fix/s | sonnet | claude | 2 | 0 | 0 | 1 | 0 | 0 | 0.5 (0.09-0.91, n 2) | 1 | - | 0 | $10 | $10 | list | - | - | - | - |'
+  assert_line '| fix/s | sonnet | claude | 2 | 0 | 0 | 1 | 0 | 0 | 0.5 (0.09-0.91, n 2) | 1 | - | - | $10 | $10 | list | - | - | - | - |'
   # the default view has no class split and keeps model-lane's redo
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
@@ -537,15 +537,15 @@ esac'
   assert_equal "$output" "$by_cl"
   run env BENCH_NOW=$T0 "$SUBJECT" models --by class,lane
   assert_success
-  assert_line '| Class | Lane | Model | Run type | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | First attempt | Reverts | Cost | Per PR | Source | CI red | First pass | Points | Points per PR |'
-  assert_line '| fix/s | sonnet | glm | opencode | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | - | 0 | $4 | $4 | list | - | - | - | - |'
+  assert_line '| Class | Lane | Model | Run type | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR |'
+  assert_line '| fix/s | sonnet | glm | opencode | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | - | - | $4 | $4 | list | - | - | - | - |'
   # lane alone keeps redo, counted on the runs of that lane in the window
   run env BENCH_NOW=$T0 "$SUBJECT" models --by lane --json
   assert_success
   assert_equal "$(jq -c '[.models[] | [.lane, .run_type, .done, .rated, .redo, has("class")]]' <<<"$output")" \
     '[["opus","opencode",2,1,0,false],["sonnet","opencode",1,1,1,false],["unrouted","claude",1,1,1,false]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by lane
-  assert_line '| Lane | Model | Run type | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | Redo | First attempt | Reverts | Cost | Per PR | Source | CI red | First pass | Points | Points per PR |'
+  assert_line '| Lane | Model | Run type | Done | Canary | Returned | Landed | No PR | Unrated | Rate | Failed | Redo | First attempt | Escaped per landed | Cost | Per PR | Source | CI red | First pass | Points | Points per PR |'
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_equal "$(jq -c '[.models[] | has("lane")] | unique' <<<"$output")" '[false]'
   run "$SUBJECT" models --by class,size
@@ -606,17 +606,17 @@ esac'
   assert_equal "$(jq -c '[.models[] | [.lane, .done, .runs]]' <<<"$output")" '[["opus",1,1]]'
 }
 
-@test "models: landed rate, redo rate, reverts and cost per PR by the model an item started on" {
+@test "models: landed rate, redo rate and cost per PR by the model an item started on" {
   export BENCH_OUTCOMES_DIR="$HOME/.agent/outcomes" BENCH_LANE_LOG="$SANDBOX/runs.jsonl" ITEMS="$SANDBOX/done.jsonl"
   export BENCH_DONE_ITEMS_CMD=done-stub
-  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" > "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
+  printf '#!/usr/bin/env bash\n[ "$1" = --since ] && echo "$2" >> "%s.since" && cat "%s"\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/done-stub"
   chmod +x "$SANDBOX/bin/done-stub"
   mkdir -p "$BENCH_OUTCOMES_DIR/game"
   {
-    echo '{"session_id":"s1","cost_usd":3,"reverted_7d":0}'
-    echo '{"session_id":"s2","cost_usd":1,"reverted_7d":1}'
-    echo '{"session_id":"s3","cost_usd":2,"reverted_7d":0}'
-    echo '{"session_id":"s4","cost_usd":5,"reverted_7d":0}'
+    echo '{"session_id":"s1","cost_usd":3}'
+    echo '{"session_id":"s2","cost_usd":1}'
+    echo '{"session_id":"s3","cost_usd":2}'
+    echo '{"session_id":"s4","cost_usd":5}'
   } > "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
   {
     echo '{"slug":"a","model":"opus","status":"ok","pr":"o/r#1","sessions":"s1","outcome":"landed"}'
@@ -634,15 +634,16 @@ esac'
   } > "$BENCH_LANE_LOG"
   run env BENCH_NOW=$T0 "$SUBJECT" models --json
   assert_success
-  [ "$(cat "$ITEMS.since")" = "$(date -d "@$((T0 - 7 * 86400))" +%F)" ]
+  # one models read covers both windows, the 30 days escaped looks back over and the 7 the rest counts (other readers, run beside it, log their own)
+  grep -qx "$(date -d "@$((T0 - 30 * 86400))" +%F)" "$ITEMS.since"
   row() { jq -c ".models[] | select(.model == \"$1\" and .run_type == \"${2:-claude}\") | $3" <<<"$output"; }
-  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"reverts":1,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null}'
+  assert_equal "$(row sonnet claude .)" '{"model":"sonnet","run_type":"claude","harnesses":["claude","claude-lazer","lazer-reserve"],"done":2,"canary":0,"returned":0,"landed":1,"no_pr":0,"landed_rate":0.5,"landed_n":2,"landed_ci":{"lo":0.09,"hi":0.91},"failed":1,"unrated":0,"fix_none":0,"fix_small":0,"runs":3,"approved":1,"rated":2,"redo":1,"redo_rate":0.5,"first_attempt_ok":1,"first_attempt_n":2,"first_attempt_rate":0.5,"first_attempt_ci":{"lo":0.09,"hi":0.91},"cost_usd":8,"priced":1,"cost_per_pr":8,"source":"list","ci_prs":0,"ci_red_per_pr":null,"first_pass_share":null,"first_pass_n":0,"first_pass_ci":null,"points":null,"points_per_pr":null,"escaped":0,"escaped_n":0,"escaped_rate":null,"escaped_ci":null,"reverts":0,"fixed":0}'
   assert_equal "$(row opus claude '[.landed_rate, .cost_per_pr, .redo_rate]')" '[1,3,null]'
   assert_equal "$(row unrecorded claude '[.done, .landed, .priced, .cost_per_pr, .source]')" '[1,1,0,null,"-"]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
   assert_success
-  assert_line '| sonnet | claude | 2 | 0 | 0 | 1 | 0 | 0 | 0.5 (0.09-0.91, n 2) | 1 | 1 | 0.5 (0.09-0.91, n 2) | 1 | $8 | $8 | list | - | - | - | - |'
-  assert_line '| opus | claude | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | 0 | $3 | $3 | list | - | - | - | - |'
+  assert_line '| sonnet | claude | 2 | 0 | 0 | 1 | 0 | 0 | 0.5 (0.09-0.91, n 2) | 1 | 1 | 0.5 (0.09-0.91, n 2) | - | $8 | $8 | list | - | - | - | - |'
+  assert_line '| opus | claude | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | - | $3 | $3 | list | - | - | - | - |'
   run "$SUBJECT" models --bogus
   assert_failure 2
 }
@@ -719,7 +720,7 @@ models_fixture() {
   assert_equal "$(jq -c '.models[] | select(.model == "sonnet") | [.done, .canary, .landed, .landed_rate, .failed, .cost_usd, .cost_per_pr]' <<<"$output")" '[1,2,1,1,0,6,3]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
   assert_success
-  assert_line '| sonnet | claude | 1 | 2 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | 0 | $6 | $3 | mixed | - | - | - | - |'
+  assert_line '| sonnet | claude | 1 | 2 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | - | $6 | $3 | mixed | - | - | - | - |'
 }
 
 @test "models: each run keys to exactly one run-type profile by its harness, the default with none, unprofiled for a harness no profile takes; a bad profile file fails loudly (ar-3982)" {
@@ -776,5 +777,47 @@ models_fixture() {
   assert_equal "$(jq -c '[.models[] | [.model, .cost_usd, .cost_per_pr]]' <<<"$output")" '[["flash",null,null],["glm",2,2]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models
   assert_success
-  assert_line --partial '| flash | agy | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | 0 | - | - |'
+  assert_line --partial '| flash | agy | 1 | 0 | 0 | 1 | 0 | 0 | 1 (0.21-1, n 1) | 0 | 0 | - | - | - | - |'
+}
+
+@test "models: escaped per landed charges a reverted or named-fix PR to the pairing that wrote it, over 30 days, judged only on a final row" {
+  ago() { date -u -d "@$((T0 - $1 * 86400))" +%FT%TZ; }
+  # opus: a reverted, b fixed (rework verified), c held (its second PR reads reverted on a row not final yet,
+  # a verdict still open); d is too new for a final row, e is past the
+  # 30 days, h names a PR no row read. sol on codex wrote f, which its Claude reviewer's row reads reverted,
+  # and f2, which gives sol its row: rows are the pairings of the 7-day window.
+  # g carries an empty model stamp, so it goes by the model its session spent on (sonnet), never a blank row.
+  models_fixture "{\"slug\":\"a\",\"model\":\"opus\",\"pr\":\"o/r#1\",\"sessions\":\"s1\",\"outcome\":\"landed\",\"finished\":\"$(ago 10)\"}
+{\"slug\":\"b\",\"model\":\"opus\",\"pr\":\"https://github.com/o/r/pull/2\",\"sessions\":\"s2\",\"outcome\":\"landed\",\"finished\":\"$(ago 12)\"}
+{\"slug\":\"c\",\"model\":\"opus\",\"pr\":\"o/r#3 o/r#10\",\"sessions\":\"s3 s11\",\"outcome\":\"landed\",\"finished\":\"$(ago 9)\"}
+{\"slug\":\"d\",\"model\":\"opus\",\"pr\":\"o/r#4\",\"sessions\":\"s4\",\"outcome\":\"landed\",\"finished\":\"$(ago 1)\"}
+{\"slug\":\"e\",\"model\":\"opus\",\"pr\":\"o/r#5\",\"sessions\":\"s5\",\"outcome\":\"landed\",\"finished\":\"$(ago 40)\"}
+{\"slug\":\"h\",\"model\":\"opus\",\"pr\":\"o/r#7\",\"sessions\":\"s9\",\"outcome\":\"landed\",\"finished\":\"$(ago 2)\"}
+{\"slug\":\"g\",\"model\":\"\",\"pr\":\"o/r#8\",\"sessions\":\"s8\",\"outcome\":\"landed\",\"finished\":\"$(ago 3)\"}
+{\"slug\":\"f\",\"model\":\"sol\",\"agent\":\"codex\",\"pr\":\"o/r#6\",\"sessions\":\"s6 s7\",\"outcome\":\"landed\",\"finished\":\"$(ago 15)\"}
+{\"slug\":\"f2\",\"model\":\"sol\",\"agent\":\"codex\",\"pr\":\"o/r#9\",\"sessions\":\"s10\",\"outcome\":\"landed\",\"finished\":\"$(ago 2)\"}" \
+    '{"session_id":"s1","final":true,"prs":[{"repo":"o/r","number":1,"state":"MERGED","reverted":true}]}
+{"session_id":"s2","final":true,"prs":[{"repo":"o/r","number":2,"state":"MERGED","reverted":false,"rework":{"candidate":true,"verified":true}}]}
+{"session_id":"s3","final":true,"prs":[{"repo":"o/r","number":3,"state":"MERGED","reverted":false,"rework":{"candidate":true,"verified":false}}]}
+{"session_id":"s4","final":false,"prs":[{"repo":"o/r","number":4,"state":"MERGED","reverted":true}]}
+{"session_id":"s5","final":true,"prs":[{"repo":"o/r","number":5,"state":"MERGED","reverted":true}]}
+{"session_id":"s6","harness":"codex","final":true,"prs":[{"repo":"o/r","number":6,"state":"MERGED","reverted":false}]}
+{"session_id":"s7","harness":"claude","final":true,"prs":[{"repo":"o/r","number":6,"state":"MERGED","reverted":true}]}
+{"session_id":"s8","final":true,"models":["sonnet"],"prs":[{"repo":"o/r","number":8,"state":"MERGED","reverted":false}]}
+{"session_id":"s11","final":false,"prs":[{"repo":"o/r","number":10,"state":"MERGED","reverted":true}]}' ''
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '.escape_days' <<<"$output")" 30
+  # Done stays the 7-day window (d and h); escaped reads a, b, c: a candidate rework alone (c) is no escape
+  assert_equal "$(jq -c '.models[] | select(.model == "opus") | [.done, .landed, .escaped, .escaped_n, .escaped_rate, .reverts, .fixed]' <<<"$output")" '[2,2,2,3,0.67,1,1]'
+  assert_equal "$(jq -c '.models[] | select(.model == "sol") | [.run_type, .done, .escaped, .escaped_n, .reverts]' <<<"$output")" '["codex",1,1,1,1]'
+  assert_equal "$(jq -c '[.models[] | select(.model == "sonnet" or .model == "") | [.model, .escaped, .escaped_n]]' <<<"$output")" '[["sonnet",0,1]]'
+  run env BENCH_NOW=$T0 "$SUBJECT" models
+  assert_success
+  assert_line --partial '| opus | claude | 2 | 0 | 0 | 2 | 0 | 0 | 1 (0.34-1, n 2) | 0 | 0 | - | 0.67 (0.21-0.94, n 3) |'
+  # negative control: with no final row, no item is judged, so the cell is -, never 0
+  sed -i 's/"final":true/"final":false/' "$BENCH_OUTCOMES_DIR/game/2026-10.jsonl"
+  run env BENCH_NOW=$T0 "$SUBJECT" models --json
+  assert_success
+  assert_equal "$(jq -c '[.models[] | [.escaped, .escaped_n, .escaped_rate]] | unique' <<<"$output")" '[[0,0,null]]'
 }

@@ -270,6 +270,8 @@ agent-land	pr_statuses	.local/src/agent-land/lib/forge.sh
 agent-land	pr_post_status	.local/src/agent-land/lib/forge.sh
 agent-land	pr_open_naming	.local/src/agent-land/lib/forge.sh
 agent-land	fj_open_prs	.local/src/agent-land/lib/forge.sh
+agent-land	gh_open_prs	.local/src/agent-land/lib/forge.sh
+agent-land	pr_open_listed	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs	.local/src/agent-land/lib/forge.sh
 agent-land	pr_checks_read	.local/src/agent-land/lib/forge.sh
 agent-land	pr_runs_read	.local/src/agent-land/lib/forge.sh
@@ -297,6 +299,7 @@ agent-land	hunks_near	.local/src/agent-land/lib/checks.sh
 agent-land	base_touches_head	.local/src/agent-land/lib/checks.sh
 agent-land	head_checks_red	.local/src/agent-land/lib/checks.sh
 agent-land	head_checks_live	.local/src/agent-land/lib/checks.sh
+agent-land	head_run_replaces	.local/src/agent-land/lib/checks.sh
 agent-land	catch_up	.local/src/agent-land/lib/checks.sh
 agent-land	admin_origin_ok	.local/src/agent-land/lib/gates.sh
 agent-land	workflow_gate	.local/src/agent-land/lib/gates.sh
@@ -315,6 +318,10 @@ agent-land	json_watch	.local/src/agent-land/lib/gates.sh
 agent-land	watch_gate	.local/src/agent-land/lib/gates.sh
 agent-land	unlisted_repo	.local/src/agent-land/lib/gates.sh
 agent-land	split_gate	.local/src/agent-land/lib/gates.sh
+agent-land	split_refuse	.local/src/agent-land/lib/gates.sh
+agent-land	pr_forge	.local/src/agent-land/lib/gates.sh
+agent-land	plan_pr_gate	.local/src/agent-land/lib/gates.sh
+agent-land	plan_pr_refs	.local/src/agent-land/lib/gates.sh
 agent-land	once_done	.local/src/agent-land/lib/item.sh
 agent-land	item_pr_gate	.local/src/agent-land/lib/item.sh
 agent-land	set_row	.local/src/agent-land/lib/item.sh
@@ -387,7 +394,7 @@ agent-ask	post_session_name	.local/src/agent-ask/lib/post.sh
 agent-ask	post_one_per_session	.local/src/agent-ask/lib/post.sh
 agent-ask	post_kind_floor	.local/src/agent-ask/lib/post.sh
 agent-ask	post_check_recommend	.local/src/agent-ask/lib/post.sh
-agent-ask	post_gh_login	.local/src/agent-ask/lib/post.sh
+agent-ask	post_check	.local/src/agent-ask/lib/post.sh
 agent-ask	post_blocker_lock	.local/src/agent-ask/lib/post.sh
 agent-ask	post_new_file	.local/src/agent-ask/lib/post.sh
 agent-ask	post_write_ask	.local/src/agent-ask/lib/post.sh
@@ -404,8 +411,10 @@ agent-ask	add_context	.local/src/agent-ask/lib/post.sh
 agent-ask	join_blocker	.local/src/agent-ask/lib/post.sh
 agent-ask	detach_session	.local/src/agent-ask/lib/post.sh
 agent-ask	gh_login_ask	.local/src/agent-ask/lib/post.sh
-agent-ask	gh_clean_on	.local/src/agent-ask/lib/post.sh
-agent-ask	gh_login_settle	.local/src/agent-ask/lib/post.sh
+agent-ask	check_passes	.local/src/agent-ask/lib/post.sh
+agent-ask	check_answer	.local/src/agent-ask/lib/post.sh
+agent-ask	check_settle	.local/src/agent-ask/lib/post.sh
+agent-ask	cmd_check	.local/src/agent-ask/lib/post.sh
 agent-ask	judge_line	.local/src/agent-ask/lib/view.sh
 agent-ask	render_ask	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_list	.local/src/agent-ask/lib/view.sh
@@ -1066,11 +1075,6 @@ fleet-dispatch	chain_floor_slots	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	chain_floor_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	other_source_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	short_floor_start	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	load_findings	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	landing_deep	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	finding_hold	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	held_by	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	firing_findings	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	pending_load	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	over_pace	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	cpu_jiffies	.local/src/fleet-dispatch/lib/pace.sh
@@ -1427,6 +1431,8 @@ fleet-bench	prio_origins	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_defaults	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	row_last	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_grace	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	stores_behind	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphans_unless_behind	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_links	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_release	.local/src/fleet-bench/lib/chain.sh
@@ -1511,7 +1517,6 @@ fleet-bench	log_sig	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_log_rows	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	bench_red_items	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	triage_red_rows	.local/src/fleet-bench/lib/reds.sh
-fleet-bench	triage_line	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	reds_spent	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	hold_ledger	.local/src/fleet-bench/lib/reds.sh
 fleet-bench	hold_runs	.local/src/fleet-bench/lib/reds.sh
@@ -1616,7 +1621,6 @@ fleet-bench	triage_reset_gone	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	log_recent	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_shape	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_route	.local/src/fleet-bench/lib/routes.sh
-fleet-bench	triage_queues	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_filed	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_open	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_twins	.local/src/fleet-triage/lib/triage.sh
@@ -1775,6 +1779,7 @@ fleet-sessions	session_prs	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	prs_cell	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	open_pr_ci	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	refused_wait	.local/src/fleet-sessions/lib/prs.sh
+fleet-sessions	open_pr_owner	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	base_red_owner	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	pr_not_here	.local/src/fleet-sessions/lib/prs.sh
 fleet-sessions	validate_failed_here	.local/src/fleet-sessions/lib/prs.sh

@@ -474,7 +474,7 @@ shared_quarantine() {
 
 # shared_owners <test>: what owns it, from the items in $active and the entries in $quarantine.
 shared_owners() {
-  jq -rn --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_class <test>: the class a test method is in, parameters off; empty unless the name is
@@ -487,7 +487,7 @@ shared_class() {
 
 # shared_class_owners <class>: the live items that own a red in that class (SHARED_CLASS_JQ).
 shared_class_owners() {
-  jq -rn --arg c "$1" "$SHARED_CLASS_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg c "$1" "$SHARED_CLASS_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_sibling_owners <class> [<fact>]: the owners on record for the other live episodes of that

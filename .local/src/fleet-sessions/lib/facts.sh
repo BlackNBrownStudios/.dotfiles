@@ -540,7 +540,8 @@ parked_lines() {
 # item_of <qitems> <session id> <server:tmux session> <claudes in that tmux session> <claude start epoch|->
 # -> the queue item this session worked: own:<slug>[,<slug>...] while any runs here (every one,
 # so a merged side item never hides the one still open), moved:<slug> moved on
-# (<where>) once it is done, requeued or running elsewhere, or -. sessions: (Claude session ids)
+# (<where>) once it is done, requeued or running elsewhere, or -; a done item cancelled or failed reads (cancelled[ pr <n>])
+# or (failed[ pr <n>]), and any other match outranks it. sessions: (Claude session ids)
 # is the match for an item that records them. session: (the tmux session) counts only for one that
 # records none, when one claude lives there, and a done item by it only when it finished after this
 # claude started: worktree names are recycled (fleet-dispatch claude_gone reads the same rule).
@@ -568,8 +569,11 @@ item_of() {
         here = 1; next
       }
       if ($1 == "done" && !bysid && !(start ~ /^[0-9]+$/ && $5 + 0 >= start + 0)) next
-      if (moved != "") next
-      where = ($1 == "done" || $1 == "queued") ? $1 : $1 " in " $2
+      # A done item that gave its work up (cancelled or failed) says so, with the PR it recorded: its open PR then stays
+      # with the item (pr_left). Any other match outranks it, so a retry queued or running elsewhere is never hidden.
+      if (moved != "" && !gaveup) next
+      gaveup = ($1 == "done" && ($7 == "cancelled" || $7 == "failed"))
+      where = gaveup ? $7 ($6 != "-" && $6 != "" ? " pr " $6 : "") : ($1 == "done" || $1 == "queued") ? $1 : $1 " in " $2
       moved = $4 " moved on (" where ")"
     }
     END {

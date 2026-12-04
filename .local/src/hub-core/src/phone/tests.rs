@@ -377,7 +377,8 @@ fn read_costs() -> crate::costs::Costs {
     costs
 }
 
-/// The queue head must be the chain line, whose Done count is the Done card's shipped.
+/// The queue head must be the chain line, whose last node is Done (by its `plain()` word: the
+/// fixture's icon chip reads as its label) and whose count is the Done card's shipped.
 fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
     let done = format!("Done today {shipped}");
     (!chain.starts_with("Chain: ") || !chain.ends_with(&done))
@@ -461,13 +462,13 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         queue: Some(Ok(&q)),
         merged: Some(&prs),
         now: NOW,
-        pipeline: None,
         alerts: Some(Ok(&alerts)),
         infra: Some(Ok(&inf)),
         costs: Some(Ok(&costs)),
         releases: Some(Ok(&releases)),
         schedules: Some(Ok(&schedules)),
         projects: Some(Ok(&projects)),
+        ..Default::default()
     }));
     assert_eq!(
         cards.iter().map(|c| c.tab).collect::<Vec<_>>(),

@@ -74,6 +74,29 @@ ask_stub() {
   assert_output --partial 'why: no open row zz-9'
 }
 
+@test "outbox: a line naming asks of one project moves there with no model; asks on two projects, a session's line or no ask go to the model (ar-7529)" {
+  sheet '' ''
+  mkdir -p "$HOME/.agent/asks/other" "$HOME/.agent/asks/scratch" "$HOME/.agent/asks/nowhere"
+  for a in other/gbLMPs other/AF8i7p scratch/suqc44 nowhere/Zq81xw; do printf 'id: %s\nproject: %s\n' "${a#*/}" "${a%/*}" >"$HOME/.agent/asks/$a.md"; done
+  outbox '- [ ] Wear the EPOC X headset: gbLMPs and AF8i7p. One wear covers both.\n- [ ] both gbLMPs and suqc44 wait on it\n- [ ] fix(asks): the card for gbLMPs reads wrong #from/agent-7\n- [ ] only Zq81xw, whose project is no board\n- [ ] a plain line, no ask here\n'
+  answer '{"n": 1, "action": "skip", "why": "not now"}'
+  run "$TRIAGE"
+  assert_success
+  # The line on one project's asks is that project's inbox line now; the rest reach the model from the outbox.
+  # (prompt.1.txt: the first call; a second asks again the lines the reply did not answer.)
+  p1="$NOTES_FIXTURE/prompt.1.txt"
+  grep -q '^[0-9]*\. \[other\] Wear the EPOC X headset: gbLMPs and AF8i7p' "$p1" || fail "$(cat "$p1")"
+  ! grep -qF '[outbox] Wear the EPOC' "$p1" || fail "the moved line reached the model from the outbox"
+  for t in 'both gbLMPs and suqc44' 'fix(asks): the card for gbLMPs' 'only Zq81xw' 'a plain line'; do
+    grep -qF "[outbox] $t" "$p1" || fail "not routed by the model: $t: $(cat "$p1")"
+  done
+  run cat "$HOME/.notes/outbox.md"
+  refute_output --partial 'EPOC X'
+  assert_output --partial 'both gbLMPs and suqc44'
+  run jq -r 'select(.action == "moved") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output --partial 'names an ask on other'
+}
+
 @test "outbox: the model routes a line to its project, flags it for a plan, and a dup joins the open row's project" {
   sheet '' '- [ ] fix(ui): the menu flickers <!-- id:sc-4 -->\n'
   outbox '- [ ] other needs a whole brand kit\n  logo, colours, a font\n- [ ] the menu flickers again\n- [ ] a line for nowhere\n'

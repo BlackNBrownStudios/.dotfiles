@@ -513,7 +513,8 @@ after_cleared_since() {
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
 # (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
 # its PRs merged (partial_rest_merged: ar-4985's .dotfiles#3343 merged 11-24 03:02, 76 minutes after it parked,
-# and it sat a week, ar-7078). A run that ends without the landing again parks for good. Like the two below,
+# and it sat a week, ar-7078). A run that ends without the landing again parks for good. The first requeue moves
+# with cause partial, so its run is filed unrated; the unpark's requeue rates the parked run. Like the two below,
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
 settle_partial() {
@@ -554,7 +555,11 @@ settle_partial() {
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
     ! partial_owned "$it"; }; then
-    [ -z "$cleared$merged" ] || partial_unpark "$1" "$it"; set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    set_end
+    # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
+    # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
+    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; elif [ -z "$why" ]; then end+=(--cause partial); fi
+    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi

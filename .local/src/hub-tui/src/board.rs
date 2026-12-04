@@ -234,6 +234,69 @@ pub fn infra(
         .collect()
 }
 
+/// Infra's Providers (`hub_core::providers`): the head with every open incident under it, then
+/// one aligned row a provider, problems first. Not read yet, or provider-status not answering,
+/// says so and draws no rows, so a missing answer never reads as all clear.
+pub fn providers(
+    pr: Option<&hub_core::providers::Providers>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let Some(pr) = pr else {
+        return vec![Line::styled(
+            "PROVIDERS  reading provider-status...",
+            p.dim(),
+        )];
+    };
+    // The count is hub-core's `open`, the one agent-web's head and the waybar chip read.
+    let head = match pr.open().len() {
+        0 => "PROVIDERS".to_string(),
+        n => format!("PROVIDERS  {n}"),
+    };
+    let mut out = vec![Line::styled(head, p.hue(pr.level()).patch(p.head()))];
+    for l in wrap(&pr.says(), "; ", w.saturating_sub(2)) {
+        out.push(Line::styled(format!("! {l}"), p.hue(pr.level())));
+    }
+    // No rows: its `says` line is the whole answer, never an empty table.
+    if !pr.rows.is_empty() {
+        out.extend(provider_rows(&pr.rows, p, w));
+    }
+    out.into_iter().map(|l| clip_line(l, w)).collect()
+}
+
+/// The providers on the shared table (`fit::Table`): each row in its level's hue, `-` for no
+/// incident; the incident column takes the room left and the state drops last.
+fn provider_rows(
+    rows: &[hub_core::providers::Provider],
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    use crate::fit::{cell, Table};
+    let cells = rows
+        .iter()
+        .map(|r| {
+            let incident = match hub_core::table::Row::val(r, "incident") {
+                hub_core::table::Val::Text(t) if !t.is_empty() => t,
+                _ => "-".into(),
+            };
+            let st = p.hue(r.level());
+            vec![
+                cell(r.name.clone(), st),
+                cell(r.state.clone(), st),
+                cell(incident, st),
+            ]
+        })
+        .collect();
+    Table {
+        header: vec!["provider", "state", "incident"],
+        rows: cells,
+        keep: vec![0, 1, 2],
+        flex: Some(2),
+        ..Default::default()
+    }
+    .fit(w, p.dim())
+}
+
 /// Runners' Local Unity: one count line served by `hub_core::jobs::unity_failed_line`, whose
 /// table is Jobs' `hub_core::jobs::UNITY_FAILED` view (`hub --tab infra --q 'jobs <that>'`). A read that has not landed says so, never zero.
 fn local_line(infra: &Infra, p: Palette) -> Vec<Line<'static>> {
@@ -772,13 +835,23 @@ pub(crate) mod tests {
         .into_iter()
         .map(|s| s.0)
         .collect();
-        // Jobs, Runs and Tests are the app's, drawn from their own reads.
+        // Jobs, Runs, Tests and Providers are the app's, drawn from their own reads.
         let want: Vec<_> = hub_core::layout::resolve("infra")
             .unwrap()
             .sections
             .iter()
             .copied()
-            .filter(|s| !["jobs", "runs", "pipelines", "tests", "quarantine"].contains(s))
+            .filter(|s| {
+                ![
+                    "jobs",
+                    "runs",
+                    "pipelines",
+                    "tests",
+                    "quarantine",
+                    "providers",
+                ]
+                .contains(s)
+            })
             .collect();
         assert_eq!(names, want);
         let ci = tab(&i, "ci", 160);
@@ -790,6 +863,38 @@ pub(crate) mod tests {
         // The queue is its own section after the slots; Local Unity is a count line, never a table.
         assert!(tab(&i, "waiting", 160).starts_with("WAITING  all "));
         assert!(tab(&i, "local", 160).starts_with("Local Unity: not read"));
+    }
+
+    #[test]
+    fn providers_name_the_incident_and_an_unread_answer_is_never_all_clear() {
+        let pr = hub_core::providers::parse(
+            1,
+            r#"[{"name":"Claude","state":"ok"},
+                {"name":"GitHub","state":"incident","incidents":[{"name":"Actions down","impact":"critical"}]}]"#,
+            0,
+        );
+        let l: Vec<String> = providers(Some(&pr), Palette::default(), 120)
+            .iter()
+            .map(plain)
+            .collect();
+        assert_eq!(l[0], "PROVIDERS  1");
+        assert_eq!(l[1], "! GitHub: Actions down (critical)");
+        assert_eq!(l[2], "provider  state     incident");
+        assert_eq!(l[3], "GitHub    incident  Actions down (critical)");
+        assert_eq!(l[4], "Claude    ok        -");
+        let unread = hub_core::providers::parse(127, "", 0);
+        let l: Vec<String> = providers(Some(&unread), Palette::default(), 120)
+            .iter()
+            .map(plain)
+            .collect();
+        assert_eq!(
+            l,
+            [
+                "PROVIDERS",
+                "! provider-status not read: provider-status exited 127"
+            ]
+        );
+        assert!(plain(&providers(None, Palette::default(), 80)[0]).contains("reading"));
     }
 
     #[test]

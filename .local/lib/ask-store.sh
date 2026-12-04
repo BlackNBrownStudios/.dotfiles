@@ -4,6 +4,7 @@
 # ask-store.sh - where agent-ask keeps its asks, and whether one is still open.
 #
 #   ask_root            the store: $AGENT_ASK_ROOT, else ~/.agent/asks (one <project>/<id>.md per ask)
+#   ask_file <id>       the ask's file, whichever project holds it; 1 when no ask has that id
 #   ask_open <file>     0 when the ask is still open (`status: pending`), parked or not
 #   ask_open_files      the open ones of the ask files named on stdin, one a line, in one grep;
 #                       always 0, since an empty list and a missing file just mean none open
@@ -14,6 +15,13 @@
 # agent-core asks.rs `root` is the Rust twin of ask_root.
 
 ask_root() { printf '%s\n' "${AGENT_ASK_ROOT:-$HOME/.agent/asks}"; }
+
+ask_file() {
+  local f
+  case "$1" in ''|*/*) return 1 ;; esac
+  for f in "$(ask_root)"/*/"$1".md; do [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }; done
+  return 1
+}
 
 ASK_OPEN_LINE='status: pending'
 

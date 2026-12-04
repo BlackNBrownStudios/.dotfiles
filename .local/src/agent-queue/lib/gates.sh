@@ -318,10 +318,8 @@ rows_state() {
 
 # A marker reads dropped by the token notes writes (md::is_dropped): `dropped:`.
 rows_state_read() {
-  local -a args=()
   local i st feed lines
-  for i in "$@"; do args+=(--id "$i"); done
-  feed="$(notes board --json "${args[@]}" 2>/dev/null)" && [ -n "$feed" ] || return 1
+  feed="$(board_ids "$@" 2>/dev/null)" && [ -n "$feed" ] || return 1
   lines="$(jq -r '[.rows[]? | select(.id != null)] | group_by(.id)[]
     | map(if .state == "open" or .state == "doing" then "open"
           elif ((.marker // "") | test("(^| )dropped:")) then "dropped"

@@ -194,7 +194,7 @@ function bRow(r, i) {
       (can("tag") ? `<button class="btn sm" data-tag="${i}">Tags...</button>` : "") +
       (can("drop") ? `<button class="btn sm" data-drop="${i}">Drop...</button>` : "") + `</div>`;
   }
-  return `<div class="card qitem brow"><div class="meta">${meta} ${tags}</div>` +
+  return `<div class="kb-card qitem brow"><div class="meta">${meta} ${tags}</div>` +
     `<div class="q">${esc(r.text)}</div>${acts}</div>`;
 }
 

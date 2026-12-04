@@ -76,7 +76,7 @@ test("errPanel escapes its text and carries its card, tag, id and class", () => 
   const run = ui();
   assert.equal(run('errPanel("a <b>")'), '<div class="err">a &lt;b&gt;</div>');
   assert.equal(run('errPanel("", { id: "q-msg" })'), '<div class="err" id="q-msg"></div>');
-  assert.equal(run('errPanel("x", { card: true })'), '<div class="card err">x</div>');
+  assert.equal(run('errPanel("x", { card: true })'), '<div class="kb-card err">x</div>');
   assert.equal(run('errPanel("x", { tag: "span", cls: "msg" })'), '<span class="msg err">x</span>');
 });
 

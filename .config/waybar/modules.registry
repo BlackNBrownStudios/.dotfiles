@@ -17,6 +17,7 @@ session|Chain sessions: working and stuck|custom/chain-running
 ci|Chain CI: agent PRs by check state|custom/chain-review
 done|Chain Done: shipped today|custom/chain-done
 health|System health|custom/health
+providers|Providers: third-party incidents|custom/providers
 fleet|Fleet health|custom/fleet
 load|CPU and load (fleet on hover)|custom/load
 printer|3D printers|custom/printer

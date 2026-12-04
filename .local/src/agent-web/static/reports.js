@@ -55,7 +55,7 @@ function reportSection(s) {
 // Today: the tiles and the moved line over Needs you, then each section in Today's group.
 function reportsToday(d) {
   const hue = (t) => (t.level === "warn" && t.n ? "var(--b-needs)" : "var(--c-other)");
-  const tiles = `<div class="tiles">${d.tiles.map((t) => tile(esc(t.label.toUpperCase()), t.n, hue(t))).join("")}</div>`;
+  const tiles = `<div class="kb-tiles">${d.tiles.map((t) => tile(esc(t.label.toUpperCase()), t.n, hue(t))).join("")}</div>`;
   const moved = d.moved ? `<div class="muted">${esc(d.moved)}</div>` : "";
   const sec = (id) => { const s = d.sections.find((x) => x.id === id); return s ? reportSection(s) : ""; };
   return innerWrap("reports", "needs", tiles + moved + sec("needs")) + innerWrap("reports", "stream", sec("stream")) +
@@ -84,7 +84,7 @@ function renderReports() {
 
 function reportsBadge() {
   const n = rps.data ? rps.data.unread : 0;
-  $("reports-badge").innerHTML = n ? `<span class="badge">${n}</span>` : "";
+  $("reports-badge").innerHTML = n ? `<span class="kb-badge">${n}</span>` : "";
 }
 
 // The URL is acted on when the tab is shown and when the first view arrives, never on a re-read,

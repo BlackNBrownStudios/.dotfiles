@@ -155,6 +155,8 @@ struct Rig {
     runs: std::sync::atomic::AtomicUsize,
     fail: std::sync::atomic::AtomicBool,
     with_memo: bool,
+    /// Offer itself as `Runner::shared`, so the memo reads its two lists on two threads.
+    shared: bool,
 }
 
 impl Rig {
@@ -182,6 +184,7 @@ impl Rig {
             runs: Default::default(),
             fail: Default::default(),
             with_memo,
+            shared: false,
         }
     }
 
@@ -220,6 +223,16 @@ impl Runner for Rig {
             return Err("agent-queue: store unreadable".into());
         }
         match argv.get(1).map(String::as_str) {
+            // A done list: one item finished two days ago and one today, each under its day.
+            Some("list") if argv.iter().any(|a| a == "done") => Ok([(2, "old"), (0, "new")]
+                .map(|(n, slug)| {
+                    let file = self
+                        .root
+                        .join(format!("queue/done/{}/{slug}.md", days_ago(n)));
+                    serde_json::json!({"slug": slug, "state": "done", "task": "t", "file": file})
+                        .to_string()
+                })
+                .join("\n")),
             Some("list") => Ok(format!("{ONE}\n")),
             Some("stats") => Ok(STATS.into()),
             _ => Ok(String::new()),
@@ -228,6 +241,10 @@ impl Runner for Rig {
 
     fn memo(&self) -> Option<&Memo> {
         self.with_memo.then_some(&self.memo)
+    }
+
+    fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+        self.shared.then_some(self as &(dyn Runner + Sync))
     }
 }
 

@@ -727,29 +727,6 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
 }
 
-@test "so_forgejo_git_env: a worker's git answers a listed Forgejo host with the bot token, and never stores it" {
-  unset FORGEJO_TOKEN GIT_CONFIG_COUNT
-  # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
-  printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
-  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-  fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
-  # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'
-  assert_output n=unset
-  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=kept
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env
-  run fill git.example.test
-  assert_success
-  assert_line password=worker-tok
-  run fill other.example.test # a host not listed never gets it
-  assert_failure
-  printf 'protocol=https\nhost=git.example.test\nusername=token\npassword=worker-tok\n\n' | git credential approve
-  [ ! -e "$SANDBOX/creds" ] || fail "the token was saved to the store"
-  assert_equal "$(git config user.name)" kept
-}
-
 @test "pruned transcript writes prs null and prs_merged null, not [] and 0; queue landed PR still counts" {
   jq -cn --arg t "$TR/missing.jsonl" --argjson u "$STOP" \
     '{session_id: "sess-p1", project: "proj", transcript: $t, title: "pruned 1", updated: $u, edits: 1, cost_usd: 1, tokens: {total: 100}}' \

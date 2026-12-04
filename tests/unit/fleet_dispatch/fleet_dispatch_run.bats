@@ -288,24 +288,12 @@ load 'run'
   [ -n "$(qitem queued gm-1)" ] || fail "under the floor the cleanup row was not promoted"
 }
 
-# 2026-12-01: a finding kept rows on the board while the fleet ran under its pace target (the human: block none).
-@test "a held queue item whose board row a finding holds too: the row is queued, nothing starts, and the pass is BLOCKED" {
-  held_game_app_row
-  findings "$(finding starved host)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  refute_output --partial 'every board row it holds waits'
-  assert_output --partial 'queued app: '
-  assert_not_called 'wt new'
-  assert_equal "$(outcome)" BLOCKED
-}
-
 @test "run starts up to DISPATCH_PER_PASS queue items a pass, past the held ones" {
   two_items
   agent-queue add --project app --slug fix-app-2 "fix the app again"
   agent-queue add --project app --slug fix-app-3 "fix the app once more"
-  export DISPATCH_PER_PASS=2 DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  export DISPATCH_PER_PASS=2
+  cluster_red game
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'started queue item fix-app' <<<"$output")" 2
@@ -377,7 +365,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'could not start queue item bad-launch (exit 1): command too long'
-  assert_output --partial 'finding firing for game: fix-game (landing queue game 16 PRs over 15), no item waits on run units or machine pace'
+  assert_output --partial 'cluster for game: fix-game (infra: k3s nodes red'
   assert_output --partial 'queued app: '
   assert_output --partial 'started app-agent-1: app: '
   assert_equal "$(outcome)" WORKED

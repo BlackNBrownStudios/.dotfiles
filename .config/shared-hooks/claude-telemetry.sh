@@ -132,7 +132,7 @@ if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
     OTEL_RESOURCE_ATTRIBUTES="$(claude_otel_attr queue.item)"
     export OTEL_RESOURCE_ATTRIBUTES
 
-    # claude_telemetry_launch -> OTEL_RESOURCE_ATTRIBUTES with project= for $PWD and queue.item=
+    # claude_telemetry_launch [dir] -> OTEL_RESOURCE_ATTRIBUTES with project= for dir (default $PWD) and queue.item=
     # for $AGENT_QUEUE_ITEM, each dropped when it has no value. A launch with an item is fleet-dispatch's
     # (service.name=claude-agentctl, agentctl.runner=fleet-dispatch) whoever ran the start: the caller's
     # runner leaked in before, so on 2026-11-11 16 of 24 queue sessions past 1h exported as shepherd,
@@ -144,12 +144,12 @@ if timeout 0.3 getent hosts hp-victus >/dev/null 2>&1; then
             a="$(OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr agentctl.runner fleet-dispatch)"
         fi
         a="$(OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr project "$(bash -c '. "$1" && resolve_project_name "$2"' _ \
-            "$HOME/.config/shared-hooks/project-name.sh" "$PWD" 2>/dev/null)")"
+            "$HOME/.config/shared-hooks/project-name.sh" "${1:-$PWD}" 2>/dev/null)")"
         OTEL_RESOURCE_ATTRIBUTES="$a" claude_otel_attr queue.item "${AGENT_QUEUE_ITEM:-}"
     }
 fi
 
-# claude_launch_env -> the launch-line prefix for a claude started as a tmux pane command
+# claude_launch_env [dir] -> the launch-line prefix for a claude started as a tmux pane command in dir (default $PWD)
 # (fleet-dispatch): `claude-acct scope`, which runs it in its own systemd user scope named for its
 # project and queue item, `env` dropping a parent Claude session's identity, then every variable this file
 # exports, shell-quoted, with OTEL_RESOURCE_ATTRIBUTES from claude_telemetry_launch. No rc file runs in
@@ -172,5 +172,5 @@ claude_launch_env() {
         OTEL_LOG_ASSISTANT_RESPONSES OTEL_LOG_TOOL_DETAILS OTEL_LOG_TOOL_CONTENT; do
         val=$(printenv "$v") && printf '%s=%q ' "$v" "$val"
     done
-    printf 'OTEL_RESOURCE_ATTRIBUTES=%q ' "$(claude_telemetry_launch)"
+    printf 'OTEL_RESOURCE_ATTRIBUTES=%q ' "$(claude_telemetry_launch "${1:-}")"
 }

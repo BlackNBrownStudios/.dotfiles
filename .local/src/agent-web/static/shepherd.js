@@ -27,7 +27,7 @@ function shepWhen(stamp) {
 }
 
 function rundownCard(r) {
-  return fold("card rd", `<b>${esc(shownFull(r.title))}</b> <span class="muted">${shepWhen(r.stamp)}</span>`, `<div class="rd-body md">${md(r.body)}</div>`,
+  return fold("kb-card rd", `<b>${esc(shownFull(r.title))}</b> <span class="muted">${shepWhen(r.stamp)}</span>`, `<div class="rd-body md">${md(r.body)}</div>`,
     { attrs: ` data-file="${esc(r.file)}"`, open: shst.open.has(r.file) });
 }
 
@@ -37,7 +37,7 @@ const shepAge = (t) => (t ? dur((Date.now() / 1e3 - t) / 60) : "-");
 // Skip asks why; the shepherd keeps the line out of its passes while it stays due.
 function dueRow(d) {
   const flag = d.unhandled ? `<span class="pill ask">unhandled</span>` : "";
-  return `<div class="card"><div class="pills">${flag}<span class="pill">${esc(d.role || "?")}</span>` +
+  return `<div class="kb-card"><div class="pills">${flag}<span class="pill">${esc(d.role || "?")}</span>` +
     `<span class="pill">due ${shepAge(d.first_seen)}</span></div><div class="rd-body">${esc(d.line)}</div>` +
     `<div class="rd-body">${actBar(`due:${d.line}`, ["shepherd-skip"], { line: d.line }, refreshShepherd)}</div></div>`;
 }
@@ -47,7 +47,7 @@ function passHtml(c, err) {
   if (!c) return `<div class="empty">fleet-shepherd stats gave nothing${err ? `: ${esc(err)}` : ""}.</div>`;
   const pills = c.flags.map((f) => `<span class="pill ask">${esc(f)}</span>`).join("");
   const attach = c.attach ? ` <code>${esc(c.attach)}</code>` : "";
-  return `<div class="card">` +
+  return `<div class="kb-card">` +
     (pills ? `<div class="pills">${pills}</div>` : "") + (c.why ? `<div class="rd-body">${esc(c.why)}</div>` : "") +
     `<div class="rd-body">${esc(c.now)}${attach}</div><div class="rd-body">${esc(c.last)}</div>` +
     `<div class="rd-body muted">${esc(c.totals)}</div></div>`;

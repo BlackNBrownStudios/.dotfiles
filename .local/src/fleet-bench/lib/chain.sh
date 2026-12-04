@@ -99,11 +99,11 @@ chain_notes() {
   local t=$1 stats lead held
   bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -rs "$JQ_LIB"'
     map(ownerless | .slug) | select(. != []) | "ownerless_running: \(join(", "))"' 2>/dev/null
-  local orphans
-  if orphans=$(orphan_started_rows "$t"); then
-    [ -z "$orphans" ] || echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
-  else
-    echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+  local orphans behind
+  if ! orphans=$(orphan_started_rows "$t"); then echo "board_orphan_started: the board or the queue unreadable, so its rows are not named"
+  elif [ -z "$orphans" ]; then :
+  elif behind=$(stores_behind 2>/dev/null) && [ -n "$behind" ]; then echo "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $behind"
+  else echo "board_orphan_started: $(paste -sd, - <<<"$orphans" | sed 's/,/, /g')"
   fi
   oldest_requested "$t" | jq -r '"requested_unstarted_h: oldest is \(.project):\(.id), open since \(.since) (\(.h)h)"' 2>/dev/null
   board_links "$t" | jq -r 'def few: (.[0:8] | join(", ")) + (if length > 8 then ", \(length - 8) more" else "" end);
@@ -233,6 +233,34 @@ ORPHAN_STARTED_JQ='
     | map(select(.lane == "agent" and .state == "doing" and (row_owned($own) | not)
         and ($started["\(.project):\(.id)"] // 0) <= $t - $grace));'
 
+# stores_behind -> nothing while every store sync is current, else the probe's first red line (BENCH_SYNC_CMD, store-sync-fresh's
+# own probe), said on stderr too; one verdict per read cache, so chain_links and chain_notes agree. board_orphan_started joins
+# the queue (~/.agent) and the board (~/.notes), each synced across hosts on its own, so while one is behind, a row closed on
+# another host reads as a started row no item owns: store-sync-fresh's red, not an orphan, so the KPI reads ? (ar-6517:
+# razer-laptop's notes sync stopped 2026-12-02 11:08 to 16:54, and rows closed on cachyos, ucp-4174 among them, tripped it
+# twice). Only exit 1 with a stuck, stale or lost line is behind; a probe that cannot say (a timeout, unreadable) keeps the count.
+stores_behind() {
+  local f=${BENCH_READ_CACHE:+$BENCH_READ_CACHE/stores-behind} out rc=0
+  [ -n "$f" ] && [ -e "$f" ] && { cat "$f"; return; }
+  out=$($BENCH_SYNC_CMD 2>&1) || rc=$?
+  if [ "$rc" -eq 1 ] && out=$(grep -m1 -E 'store sync (stuck|stale|lost)' <<<"$out"); then
+    say "board_orphan_started: not counted while a store sync is behind (store-sync-fresh): $out"
+  else
+    [ "$rc" -eq 0 ] || say "board_orphan_started: counted, the store sync probe could not say ($BENCH_SYNC_CMD exit $rc)"; out=
+  fi
+  [ -z "$f" ] || printf '%s' "$out" >"$f"
+  printf '%s' "$out"
+}
+
+# orphans_unless_behind: chain_links' lines through, but board_orphan_started as ? when it counts rows while a store sync is
+# behind (stores_behind); the probe runs only then, so a count of 0 costs no ssh to the workers
+orphans_unless_behind() {
+  local links behind; links=$(cat)
+  grep -qE '^board_orphan_started=[1-9]' <<<"$links" && behind=$(stores_behind) && [ -n "$behind" ] \
+    && links=$(sed 's/^board_orphan_started=.*/board_orphan_started=?/' <<<"$links")
+  printf '%s\n' "$links"
+}
+
 # orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line, read now; rc 1
 # when the board or the queue cannot be read
 orphan_started_rows() {
@@ -304,7 +332,7 @@ chain_links() {
       "cost_per_merged_item=\(n(if $d == null then null else [$d[] | select(landed and (.finished // "" | fromdateiso8601? // 0) > $t - $days * 86400)
         | [.cost_usd, .gateway_cost_usd] | map(tonumber? // empty) | select(length > 0) | add]
         | if length == 0 then null else add / length * 100 | round / 100 end end))"')
-  [ -n "$links" ] && printf '%s\n' "$links"
+  [ -n "$links" ] && orphans_unless_behind <<<"$links"
 }
 
 # chain_release <now> -> release_overdue and version_tag_drift
@@ -685,25 +713,35 @@ chain_json() {
   kpi_json "$1" "$2" '{}' | jq -c --arg k "${3:-$KPI_CHAIN}" '($k | split(" ")) as $ks | with_entries(select(.key | IN($ks[])))'
 }
 
-# chain_snapshot <now> <key> -> chain_counts, reused from $DIR/chain.<FIX_SINCE>.counts when that was counted under
+# chain_snapshot <now> [<key>...] -> chain_counts, reused from $DIR/chain.<since>.counts when that was counted under
 # CHAIN_SNAPSHOT_MAX_S before <now>, at or after a Sentinel recheck's start (RECHECK_AT, SENTINEL_RECHECK_AT, 0 on a
-# daemon pass), and read a number for <key>, else counted now and written there. Each chain KPI has its own watch probing
-# one key, and one count takes about 3 min, so under the lock the first probe of a pass or recheck counts and the rest read
+# daemon pass), and read a number for each <key>, else counted now and written there. Each chain KPI has its own watch probing
+# one key, and one count takes minutes, so under the lock the first probe of a pass or recheck counts and the rest read
 # it (ar-3966); a recheck reads none from before it, since one counted before a fix went live held its red 55 min (ar-6517).
-# The caller grades the counts (kpi_json), so a thresholds edit holds at once. The file is per fix watermark (FIX_SINCE, from
-# SENTINEL_SINCE), since the counts honor it, and a key it could not read (`<key>=?`) is counted again, never read as clear.
+# The caller grades the counts (kpi_json), so a thresholds edit holds at once. When a <key> is in CHAIN_FIX_KEYS it reads a
+# file per fix watermark (FIX_SINCE, from SENTINEL_SINCE), since its count honors it; any other keys read the one counted
+# without, since a watermark does not change it (a count per resolved watch held the Sentinel pass lock an hour, ar-7458).
+# `kpi --check` passes every chain key its ERE names (ar-7464). A key it could not read (`<key>=?`) is counted again, never
+# read as clear.
 chain_snapshot() {
-  local f="$DIR/chain.$FIX_SINCE.counts" at counts
-  command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$1"; return; }
+  local t=$1 since=$FIX_SINCE k at counts f fresh
+  shift
+  # a local, so chain_counts below (dynamic scope) counts with the watermark its keys read, and the caller keeps its own
+  local FIX_SINCE=0
+  for k in "$@"; do [[ " $CHAIN_FIX_KEYS " != *" $k "* ]] || FIX_SINCE=$since; done
+  f="$DIR/chain.$FIX_SINCE.counts"
+  command -v flock >/dev/null && mkdir -p "$DIR" || { chain_counts "$t"; return; }
   {
     flock -w "$CHAIN_LOCK_WAIT_S" 8 || return 1
-    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$1" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( $1 - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ] \
-       && grep -qE "^$2=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f"; then
-      tail -n +2 "$f"; return 0
+    fresh=0
+    if read -r at 2>/dev/null < "$f" && [[ "$at" =~ ^[0-9]+$ ]] && [ "$at" -le "$t" ] && [ "$at" -ge "$RECHECK_AT" ] && [ $(( t - at )) -lt "$CHAIN_SNAPSHOT_MAX_S" ]; then
+      fresh=1
+      for k in "$@"; do grep -qE "^$k=(-?[0-9.]+(e[-+]?[0-9]+)?|-)\$" "$f" || { fresh=0; break; }; done
     fi
+    if [ "$fresh" = 1 ]; then tail -n +2 "$f"; return 0; fi
     # the count's own sections must not hold the lock: a killed probe would leave them holding it
-    counts=$(chain_counts "$1" 8>&-) || return 1
-    printf '%s\n%s\n' "$1" "$counts" > "$f.tmp" && mv -f "$f.tmp" "$f"
+    counts=$(chain_counts "$t" 8>&-) || return 1
+    printf '%s\n%s\n' "$t" "$counts" > "$f.tmp" && mv -f "$f.tmp" "$f"
     find "$DIR" -maxdepth 1 -name 'chain.*.counts' -mmin +120 -delete 2>/dev/null
     printf '%s\n' "$counts"
   } 8>"$DIR/chain.lock"

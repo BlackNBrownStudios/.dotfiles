@@ -652,6 +652,60 @@ routes() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/routes"; export TRIAGE_ROUTES
   assert_output --partial 'the file must be <name>.yaml'
 }
 
+# -- --strict: an admin kube context needs lease: tools (ar-7447) ----------------
+# Sentinel's units read only the scoped home-k3s kubeconfig, so a probe of a prod context ran blind on
+# the fleet lease holder: pmp-user-type-invariant read TRIP for 13 days with prod clean.
+
+kube_watch() {
+  legible; without probe; without target; without expect_status
+  printf 'probe: command\nexpect_cmd: test "$(kubectl --context %s get ns -o name)" != ""\n' "$1" >> "$M"
+  printf '# admin contexts\nhome-k3s\nprod-ctx\n' > "$BATS_TEST_TMPDIR/tools-contexts"
+  export FLEET_TOOLS_CONTEXTS_FILE="$BATS_TEST_TMPDIR/tools-contexts"
+}
+
+@test "--strict refuses a command watch of an admin-only context with no lease: tools, and plain validate does not" {
+  kube_watch prod-ctx
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "names the kubectl context 'prod-ctx', which only the tools lease holder has"
+  run "$SM" validate "$M"
+  assert_success
+  echo 'lease: tools' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict reads the =, quoted, helm and use-context forms, and a lease other than tools does not count" {
+  local form
+  for form in "--context=prod-ctx" "--context 'prod-ctx'" "--kube-context prod-ctx" "config use-context prod-ctx"; do
+    kube_watch home-k3s
+    sed -i "s|--context home-k3s|$form|" "$M"
+    run "$SM" validate --strict "$M"
+    assert_failure
+    assert_output --partial "names the kubectl context 'prod-ctx'"
+  done
+  echo 'lease: fleet' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+}
+
+@test "--strict lets the fleet's own context run anywhere, and skips the check on a host with no tools-contexts" {
+  kube_watch home-k3s
+  run "$SM" validate --strict "$M"
+  assert_success
+  kube_watch prod-ctx
+  FLEET_TOOLS_CONTEXTS_FILE="$BATS_TEST_TMPDIR/none" run "$SM" validate --strict "$M"
+  assert_success
+}
+
+@test "--strict refuses a kubectl probe of an admin-only context, which cannot take a lease" {
+  kube_watch prod-ctx; without expect_cmd; without probe
+  printf 'probe: kubectl\ntarget: prod-ctx/ns/app=api\nexpect_rollout: ready\n' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "write it as a command probe with \`lease: tools\`"
+}
+
 # -- labels: what the Command Center groups a watch by (ar-6154) ----------------
 
 @test "labels prints each manifest's sorted system ids and its bookkeeping flag, paused ones too" {
@@ -722,4 +776,59 @@ routes() { printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/routes"; export TRIAGE_ROUTES
   assert_failure 2
   run "$SM" standing --strict demo
   assert_failure 2
+}
+
+# A command watch whose probe runs rbw, codex or sops reads what only the tools lease holder has.
+# Without lease: tools it ran on razer-laptop, the fleet holder, and codex-auth paged "login refused"
+# for a login that machine never had (ar-7446).
+command_watch() {
+  cat > "$M" <<EOF2
+name: w
+description: probe
+probe: command
+expect_cmd: $1
+interval: 6h
+expiry: null
+severity: high
+created: 2026-12-03T00:00:00-08:00
+source: agent
+EOF2
+}
+
+@test "a probe that runs codex, rbw or sops needs lease: tools in plain validate" {
+  local cmd tool
+  for cmd in "timeout 60 /usr/bin/codex exec 'OK'" 'K=$(rbw get mem0-key) && test -n "$K"' 'sops -d x.secret.yaml | grep -q KEY' \
+    "bash -c 'rbw unlocked'" 'ssh peer "sops -d s.yaml"' 'test -n "$(rbw)"' 'command -v codex'; do
+    command_watch "$cmd"
+    tool=$(grep -oE 'rbw|codex|sops' <<<"$cmd" | head -n 1)
+    run "$SM" validate "$M"
+    assert_failure
+    assert_output --partial "expect_cmd runs $tool, which only the tools lease holder has"
+    refute_output --partial 'not valid bash'
+  done
+}
+
+@test "lease: fleet is no tools lease, and a probe that is not a command is left alone" {
+  command_watch 'sops -d x.secret.yaml'
+  echo 'lease: fleet' >> "$M"
+  run "$SM" validate "$M"
+  assert_failure
+  assert_output --partial "add 'lease: tools'"
+  base
+  echo 'expect_cmd: rbw get k' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+}
+
+@test "the same probes validate with lease: tools" {
+  command_watch "timeout 60 /usr/bin/codex exec 'OK'"
+  echo 'lease: tools' >> "$M"
+  run "$SM" validate "$M"
+  assert_success
+}
+
+@test "a tool name inside another word is not a tools call" {
+  command_watch 'test -x ./rbw-sync && codex-lint --help && my-sops-check run'
+  run "$SM" validate "$M"
+  assert_success
 }

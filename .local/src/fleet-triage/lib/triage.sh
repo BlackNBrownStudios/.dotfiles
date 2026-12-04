@@ -221,11 +221,6 @@ log_recent() {
   done | tr '[:upper:]' '[:lower:]'
 }
 
-# triage_queues <key> <route>: the row is queued as a red item. An agent route is; so is a tripped
-# watch on any route but a human's, so every tripped watch has an owner (TRIAGE_WATCH_AFTER): an
-# alert or owned watch's session files the decision or chases the owner.
-triage_queues() { [ "$2" = agent ] || { key_watch "$1" >/dev/null && [[ "$2" != human:* ]]; }; }
-
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
 # script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
 # An alert route's cause whose recorded ask stands (triage_ask_stands) takes none either, so its closed row is

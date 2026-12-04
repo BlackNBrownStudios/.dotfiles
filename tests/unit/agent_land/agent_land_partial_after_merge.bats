@@ -438,22 +438,87 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line 'item: ship done with pr:o/r#42'
 }
 
-@test "a GitHub owner with no Forgejo user has no Forgejo PRs, so the split search passes it" {
-  # NEGATIVE CONTROL: before this, Forgejo's 400 "user does not exist" for a GitHub org with no Forgejo
-  # namesake refused every landing of that org. Another 400 still refuses.
+@test "an open Forgejo PR the item's plan names, with no Item: line, refuses a full landing; --partial lands" {
+  # NEGATIVE CONTROL: before ar-7466 the split search read only Item: lines, so public #3979 closed hc-730
+  # while Forgejo .dotfiles-private#1, named in its plan with no Item: line, was still open (2026-11-30).
   forgejo
-  touch "$NOTES_FIXTURE/fj.search.bad400"
+  printf '%s' '[{"number":1,"repository":{"full_name":"o/.p"},"body":"The flip."}]' >"$NOTES_FIXTURE/fj.search.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf '%s\n' '# ship' '' '- Blocked on the label for Forgejo `.P#1` (ask x).' '' '## Phases' '' '- [ ] land it' >"$HOME/.agent/plans/_live/ship.md"
   run "$LAND" 42 --item ship
   assert_failure 2
-  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
-  rm "$NOTES_FIXTURE/fj.search.bad400"
-  touch "$NOTES_FIXTURE/fj.search.noowner"
-  : >"$LOG"
+  assert_output --partial "o/.p#1 is open and named by the plan $HOME/.agent/plans/_live/ship.md, so ship's work is not all landed, which a full landing would close: land #42 --partial (agent-land 42 --item ship --partial), then o/.p#1 with the full flags (agent-land 1 --repo o/.p --item ship)"
+  run grep -e '^gh pr merge' -e '^gh pr edit' "$LOG"
+  assert_failure
+  run "$LAND" 42 --item ship --partial
+  assert_success
+  assert_line 'item: ship partial with pr:o/r#42, left open for the final landing'
+  # Once that PR is no longer open, the final landing closes the item.
+  echo '[]' >"$NOTES_FIXTURE/fj.search.json"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line --partial 'item: ship done with pr:o/r#42'
+}
+
+@test "the plan gate passes an open PR it names whose Item: line names another item: that is the other item's work" {
+  mkdir -p "$HOME/.agent/plans/_live"
+  printf 'Waits on o/p#43.\n' >"$HOME/.agent/plans/_live/ship.md"
+  printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"Item: other"}]' >"$NOTES_FIXTURE/search.json"
   run "$LAND" 42 --item ship
   assert_success
   assert_line 'item: ship done with pr:o/r#42'
-  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=1$' "$LOG"
+}
+
+@test "the plan gate reads repo-named refs and URLs, never a bare #N, another owner or this PR itself" {
+  printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"No item line."},{"number":42,"repository":{"nameWithOwner":"o/r"},"body":"Item: ship"}]' >"$NOTES_FIXTURE/search.json"
+  mkdir -p "$HOME/.agent/plans/_live"
+  for ref in 'p #43' 'o/p#43' 'https://github.com/o/p/pull/43'; do
+    printf 'Waits on %s.\n' "$ref" >"$HOME/.agent/plans/_live/ship.md"
+    run "$LAND" 42 --item ship
+    assert_failure 2
+    assert_output --partial 'o/p#43 is open and named by the plan'
+  done
+  printf '%s\n' 'Landed as #43, and o/r#42 is this one; x/p#43 is elsewhere.' '- [x] earlier (#43)' >"$HOME/.agent/plans/_live/ship.md"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
+}
+
+@test "a GitHub owner with no Forgejo user has no Forgejo PRs, so the split search passes it" {
+  # NEGATIVE CONTROL: before ar-7359 the owner was read from the search's 400, which a token without
+  # read:issue never reached (a 403 for every owner), so every landing of that org was refused.
+  forgejo
+  touch "$NOTES_FIXTURE/fj.user.none" "$NOTES_FIXTURE/fj.search.bad400"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line 'item: ship done with pr:o/r#42'
+  run grep -c '^curl GET users/o$' "$LOG"
   assert_output 1
+  run grep -c 'issues/search' "$LOG"
+  assert_output 0
+}
+
+@test "an owner lookup that gets no answer goes on to the search, which still refuses a failure" {
+  forgejo
+  touch "$NOTES_FIXTURE/fj.user.down" "$NOTES_FIXTURE/fj.search.bad400"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  assert_output --partial 'split: the search for open PRs naming ship failed, nothing touched: Forgejo issues/search on forgejo.example: '
+}
+
+@test "an owner lookup that is not Forgejo's own 'does not exist' goes on to the search, which still refuses a failure" {
+  forgejo
+  touch "$NOTES_FIXTURE/fj.search.bad400"
+  for f in fj.user.proxy404 fj.user.403 ''; do
+    [ -z "$f" ] || touch "$NOTES_FIXTURE/$f"
+    : >"$LOG"
+    run "$LAND" 42 --item ship
+    assert_failure 2
+    assert_output --partial 'split: the search for open PRs naming ship failed'
+    run grep -c 'issues/search' "$LOG"
+    assert_output 1
+    [ -z "$f" ] || rm "$NOTES_FIXTURE/$f"
+  done
 }
 
 @test "a failed split search refuses the full landing with nothing touched" {

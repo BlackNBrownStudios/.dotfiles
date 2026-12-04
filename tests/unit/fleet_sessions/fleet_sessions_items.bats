@@ -276,6 +276,19 @@ load 'common'
   assert_output ''
   run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
   assert_output 'w1'
+  # base_red_owner: any item but a done one or the row's own whose pr: or open_pr: lists it; a state that is no
+  # string or no state at all is not done (ar-7349)
+  local red
+  red="$(jq -nc '{slug: "d1", state: "done", pr: "o/c#9"}, {slug: "own1", state: "running", pr: "o/c#9"},
+    {slug: "num", state: 5, open_pr: "o/c#9"}, {slug: "bare", open_pr: "O/C#9"}')"
+  run base_red_owner "$SANDBOX/c" 9 "$red" -
+  assert_output 'own1'
+  run base_red_owner "$SANDBOX/c" 9 "$red" own1
+  assert_output 'num'
+  run base_red_owner "$SANDBOX/c" 9 "$red" own1,num
+  assert_output 'bare'
+  run base_red_owner "$SANDBOX/c" 9 "$(grep -v bare <<<"$red")" own1,num
+  assert_output ''
   # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
   # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
   local m='moved:a moved on (queued)'
@@ -304,6 +317,18 @@ load 'common'
   run item_of "$(qi "queued${t}lab:s1${t}-${t}a${t}0")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (queued)'
   run item_of "$(qi "done${t}lab:s2${t}sid-1 sid-9${t}a${t}500")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (done)'
+  # a done item that gave its work up says how (pr_left reads it), a landed one stays done
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}-${t}cancelled")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (cancelled)'
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (failed pr 9)'
+  # any other match outranks a gave-up one, whatever the order: a retry running elsewhere is never hidden
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed" "running${t}lab:s3${t}sid-9${t}b${t}0")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:b moved on (running in lab:s3)'
+  run item_of "$(qi "running${t}lab:s3${t}sid-9${t}b${t}0" "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:b moved on (running in lab:s3)'
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}landed")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (done)'
   run item_of "$(qi "running${t}lab:s2${t}sid-9${t}a${t}0")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (running in lab:s2)'

@@ -6,9 +6,10 @@
 # a fleet worker as `bash -c`, so the worker needs agent-panel, git and jq, never this file deployed: the
 # script a pass runs there is always the workstation's.
 #
-# wp_main prints the worker's `agent-panel list --json` rows, each with `git`, its checkout's facts, in
-# the same ssh call. fleet-sessions turns them into the row's git facts (worker_git_facts) and looks its
-# PR up in this machine's PR store. Its exit is agent-panel's: 3 is a read with a gap, whose rows still
+# wp_main prints the worker's `agent-panel list --json` rows, each with `git`, its checkout's facts, and
+# `wait`, its live processes (wp_wait), in the same ssh call. fleet-sessions turns them into the row's git
+# facts (worker_git_facts) and live waits (live_wait, detached_gate, gate_log_idle) and looks its PR up in
+# this machine's PR store. Its exit is agent-panel's: 3 is a read with a gap, whose rows still
 # print; any other failure prints nothing. A row jq cannot read goes through as it came.
 #
 # git is {in: "gone"} when the cwd is missing, {in: 0} outside git, else {in: 1, main, origin, branch,
@@ -266,18 +267,112 @@ wp_git() {
       ahead_paths: ($apaths | split("\n") | map(select(. != ""))), dirty: (split("\n") | map(select(. != "")))}'
 }
 
-# wp_main -> this machine's agent-panel rows, each with its `git` (wp_git); agent-panel's exit.
+# Files under a session's worktree a running gate writes to: a write within the transcript's idle minutes is
+# activity (gate_log_idle, ar-42). Here so a worker reads the same list (wp_wait).
+: "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}"
+
+# proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd.
+proc_snapshot() {
+  ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$1.ppid"
+  ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -nE 's|^.* /proc/([0-9]+)/cwd -> (.*)$|\1\t\2|p' > "$1.cwd" || :   # ls fails on a process that exits mid-read, whatever it listed
+}
+
+# wp_procs <snapshot prefix|""> <cwd> [<claude pid>] -> "pid<TAB>command line" of each process running in <cwd> or
+# below it, or below the claude whatever its cwd, less this shell's ancestors and a process with no argv. The
+# snapshot is proc_snapshot's, taken on first use; with no prefix the call takes and drops its own. fleet-sessions'
+# wait_procs filters these lines; a worker sends them in its row's `wait` (wp_wait).
+wp_procs() {
+  local snap="$1" cwd root="${3:-0}" own="" kind pid cmd pick
+  cwd="$(realpath "$2" 2>/dev/null)" || return 0
+  [[ "$root" =~ ^[0-9]+$ ]] && [ "$root" -gt 1 ] || root=0
+  [ -n "$snap" ] || { own="$(mktemp)" || return 0; snap="$own"; }
+  [ -f "$snap.cwd" ] || proc_snapshot "$snap"
+  local -A skip=()
+  # The ancestors (skip), then each process running in <cwd> or below it, or below the claude.
+  # The cwd goes in by ENVIRON, not -v, which would read a backslash in it as an escape. FILENAME, not NR == FNR,
+  # splits the two files: an empty ppid file (ps failed) must not swallow the cwd lines.
+  pick="$({ awk -F'\t' -v me="$$" '{ up[$1] = $2 } END { for (p = me; p > 1; p = up[p]) { print "S\t" p; if (!(p in up)) break } }' "$snap.ppid"
+    LW_CWD="$cwd" awk -F'\t' -v r="$root" '
+      BEGIN { c = ENVIRON["LW_CWD"] }
+      FILENAME == ARGV[1] { up[$1] = $2; next }
+      { p = $1
+        if (r > 1) { x = up[p]; n = 0; while (x > 1 && x != r && (x in up) && n++ < 64) x = up[x]; if (x == r) { print "P\t" p; next } }
+        if ($2 == c || index($2, c "/") == 1) print "P\t" p }' "$snap.ppid" "$snap.cwd"
+  } )"
+  [ -z "$own" ] || rm -f "$own" "$own".*
+  while IFS=$'\t' read -r kind pid; do [ "$kind" != S ] || skip[$pid]=1; done <<<"$pick"
+  while IFS=$'\t' read -r kind pid; do
+    [ "$kind" = P ] && [ -z "${skip[$pid]:-}" ] || continue
+    cmd="$(tr '\0\n\t' '   ' 2>/dev/null < "/proc/$pid/cmdline")"   # one record a process, whatever its argv holds
+    [ -z "$cmd" ] || printf '%s\t%s\n' "$pid" "$cmd"
+  done <<<"$pick"
+}
+
+# checkout_alone <cwd> <target> <rows: agent-panel lines> -> exit 0 when <cwd> is in a git checkout other than $HOME that no
+# other row (by its target) has its cwd in, above or below. A gate detached from its claude is tied to a session only by
+# its cwd, so a checkout another live row shares, or $HOME, which holds every worktree, names nobody's gate (detached_gate).
+checkout_alone() {
+  local top
+  [ -n "$1" ] || return 1   # git -C "" reads the current directory
+  top="$(git -C "$1" rev-parse --show-toplevel 2>/dev/null)" && [ "$top" != "$HOME" ] || return 1
+  # -R and fromjson?: a line that is not a row is skipped, so it cannot fail the read and make every row alone.
+  ! jq -eR --arg t "$2" --arg top "$top" 'fromjson? | objects | select(.target != $t and ((.cwd // "") as $c
+    | $c == $top or ($c | startswith($top + "/")) or ($top | startswith($c + "/"))))' <<<"$3" >/dev/null 2>&1
+}
+
+# gate_log_min <root> [<file>...] -> the minutes since the newest write to a FLEET_GATE_LOGS file under <root> or to
+# a <file>, or nothing when none exists (a write stamped in the future counts as none).
+gate_log_min() {
+  local root="$1" f m age now min=""; shift
+  local -a logs=()
+  read -ra logs <<<"$FLEET_GATE_LOGS"
+  logs=("${logs[@]/#/$root/}" "$@")
+  now="$(date +%s)"
+  for f in "${logs[@]}"; do
+    m="$(stat -c %Y "$f" 2>/dev/null)" || continue
+    age=$(( (now - m) / 60 ))
+    [ "$age" -ge 0 ] && { [ -z "$min" ] || [ "$age" -lt "$min" ]; } && min="$age"
+  done
+  [ -z "$min" ] || echo "$min"
+}
+
+# wp_wait <cwd> <claude pid> <target> <rows: agent-panel lines> <snapshot prefix> -> the row's `wait`, the process facts
+# fleet-sessions reads on this machine from /proc, read where the session runs: {procs: [[pid, seconds running,
+# command line], ...] (wp_procs, each line cut at 500 characters), alone (checkout_alone), log_min (gate_log_min, or
+# null)}. A worker row's gate was never seen without them: 2026-11-29 razer unity-core-playground-agent-10 read STALLED
+# 1.7h while its gate-and-land.sh ran (ar-7461).
+wp_wait() {
+  local cwd="$1" root="" alone=false lines="" pids
+  if [ -n "$cwd" ] && [ -d "$cwd" ]; then
+    if checkout_alone "$cwd" "$3" "$4"; then alone=true; fi
+    root="$(git -C "$cwd" rev-parse --show-toplevel 2>/dev/null)" || root="$cwd"
+    lines="$(wp_procs "$5" "$cwd" "$2")"
+  fi
+  pids="$(cut -f1 <<<"$lines" | paste -sd, -)"
+  # "pid<TAB>age<TAB>cmd": one ps for the ages; a process gone since the snapshot drops out.
+  [ -z "$pids" ] || lines="$(awk -F'\t' 'FILENAME == ARGV[1] { split($0, a, " "); age[a[1]] = a[2]; next }
+      ($1 in age) { print $1 "\t" age[$1] "\t" substr($2, 1, 500) }' <(ps -o pid=,etimes= -p "$pids" 2>/dev/null) - <<<"$lines")"
+  jq -Rsc --argjson alone "$alone" --arg log "$([ -z "$root" ] || gate_log_min "$root")" '
+    {procs: (split("\n") | map(select(. != "") | split("\t") | [(.[0] | tonumber), (.[1] | tonumber), (.[2:] | join("\t"))])),
+     alone: $alone, log_min: ($log | tonumber? // null)}' <<<"$lines"
+}
+
+# wp_main -> this machine's agent-panel rows, each with its `git` (wp_git) and `wait` (wp_wait); agent-panel's exit.
 wp_main() {
-  local out rc=0 row f g
+  local out rc=0 row f g w snap
   out="$(agent-panel list --json)" || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
+  # One /proc read for every row's wait.
+  snap="$(mktemp)" && proc_snapshot "$snap" || snap=""
   while IFS= read -r row; do
     [ -n "$row" ] || continue
-    # One jq: the cwd, then each edited file on its own line. A row it cannot read reads as gone, and
-    # the merge below passes it through as it came.
-    mapfile -t f < <(jq -r '.cwd // "", (.edited_files // [])[]' <<<"$row" 2>/dev/null)
-    g="$(wp_git "${f[0]:-}" "$(printf '%s\n' "${f[@]:1}")")"
-    jq -c --argjson g "$g" '. + {git: $g}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+    # One jq: the cwd, the claude pid, the target, then each edited file on its own line. A row it cannot read reads as
+    # gone, and the merge below passes it through as it came.
+    mapfile -t f < <(jq -r '.cwd // "", (.pid // 0 | tostring), .target // "", (.edited_files // [])[]' <<<"$row" 2>/dev/null)
+    g="$(wp_git "${f[0]:-}" "$(printf '%s\n' "${f[@]:3}")")"
+    w="$(wp_wait "${f[0]:-}" "${f[1]:-0}" "${f[2]:-}" "$out" "$snap")" || w=null
+    jq -c --argjson g "$g" --argjson w "${w:-null}" '. + {git: $g, wait: $w}' <<<"$row" 2>/dev/null || printf '%s\n' "$row"
   done <<<"$out"
+  [ -z "$snap" ] || rm -f "$snap" "$snap".*
   return "$rc"
 }

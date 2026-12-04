@@ -10,7 +10,8 @@
 # an approach, checks, a size and a split. Every write is the CLI's: `ptask edit --exact` takes
 # #plan off and adds the plan as detail lines, `ptask tag` puts the row under the epic the plan
 # names (reparent_args), `ptask add` adds each split row. A refusal is in
-# the ingest record, so later passes skip the row until its words change. `--kick` starts this
+# the ingest record, so later passes skip the row until its words change; the model's own "needs
+# info" refusal leaves the pass BLOCKED, not FAILED (ar-7443), a malformed plan fails it. `--kick` starts this
 # runner's unit, without waiting, when a row waits and its budget has room for the call; the inbox
 # sweep and fleet-dispatch's skip_exits call it after they tag rows. How it all fits: notes-cli
 # README, "Intake".
@@ -100,7 +101,9 @@ REVIEWS_JQ='[.[] | select(.mode == "plan" and ((.tags // "") | test("(^| )#?requ
 # seen: the record's refused rows, by project and words. A refusal for an #of/ in --text was this
 # script's fault, not the row's (it typed the plan's epic there before reparent_args), so it holds
 # no row, and the rows it refused are planned again. A backfill reads only its own refusals, keyed
-# on the details signature as well, so a row given more detail lines is briefed again.
+# on the details signature as well, so a row given more detail lines is briefed again. main hands it
+# to jq on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq never ran, so no row was
+# picked (ar-7449, as release-cut's stats in ar-7445).
 seen() {
   [ -s "$RECORD" ] || { echo '{}'; return; }
   jq -cn --argjson bf "$BACKFILL" '[inputs | select(.action == "refused") | (.why // "") as $w
@@ -111,6 +114,7 @@ seen() {
 }
 
 # refused <project> <why> <text> [<details sig>]: a backfill's refusal names the row's details.
+# FAILED is the summary's "refused" count, never the verdict: rc and DECLINED decide that.
 refused() {
   local why="$2"
   [ -z "${4:-}" ] || why="backfill: $2 (details $4)"
@@ -119,6 +123,17 @@ refused() {
   FAILED=$((FAILED + 1))
   [ "$DRY" = 1 ] || notes ingest record --action refused --from "$1" --why "$why" -- "$3" >/dev/null \
     || say "$1: not recorded as refused: $3"
+}
+
+# brief_refused <project> <text> <details sig>: record plan_brief's BRIEF_FAULT as a refusal. 3 for
+# one that is not a failed pass: any backfill refusal (a row to drop or ask about), or the model's own
+# "needs info" in a plan pass, which goes to the drop review and leaves the pass BLOCKED (ar-7443).
+# 1 for a malformed plan (no goal, no check): that pass failed.
+brief_refused() {
+  refused "$1" "$BRIEF_FAULT" "$2" "$3"
+  [ "$BACKFILL" = 1 ] && return 3
+  [ -n "$BRIEF_DECLINED" ] || return 1
+  DECLINED=$((DECLINED + 1)); return 3
 }
 
 # add_splits <project> <id> <lane> <split row>...: add each split row under <id>, then write the
@@ -179,9 +194,9 @@ split_fault() {
 # the row lacks (edit --detail appends, so a key it has would be written twice).
 plan_brief() {
   local row="$1" ans="$2" no has="" goal
-  BRIEF_FAULT=""
+  BRIEF_FAULT="" BRIEF_DECLINED=""
   no="$(jq -r '.refuse // "" | tostring' <<<"$ans" | clean 160)"
-  [ -z "$no" ] || { BRIEF_FAULT="needs info: $no"; return 1; }
+  [ -z "$no" ] || { BRIEF_FAULT="needs info: $no"; BRIEF_DECLINED=1; return 1; }
   [ "$BACKFILL" = 1 ] && has=" $(jq -r '[.details[]? | capture("^(?<k>goal|check|ctx|out|approach|src): ").k] | unique | join(" ")' <<<"$row") "
   if [[ "$has" != *" goal "* ]]; then
     goal="$(jq -r '.goal // "" | tostring' <<<"$ans" | clean 200)"
@@ -269,8 +284,7 @@ plan_row() {
 
   local size new d r why
   local -a dets=() rows=()
-  # A backfill's refusal is a row to drop or ask about, not a failed pass: 3.
-  plan_brief "$row" "$ans" || { refused "$p" "$BRIEF_FAULT" "$text" "$sig"; [ "$BACKFILL" = 1 ] && return 3; return 1; }
+  plan_brief "$row" "$ans" || { brief_refused "$p" "$text" "$sig"; return; }
   [ "$BACKFILL" = 1 ] && { brief_row "$p" "$id" "$lane" "$raw" "$text"; return; }
   mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
@@ -390,7 +404,7 @@ main() {
   board="$BOARD"
   local pick="$WAITING_JQ"
   [ "$BACKFILL" = 1 ] && pick="$BACKFILL_JQ"
-  rows="$(jq -c --arg only "$ONLY" --argjson seen "$(seen)" "$pick" <<<"$board")"
+  rows="$( { seen; printf '%s\n' "$board"; } | jq -cn --arg only "$ONLY" 'input as $seen | input | '"$pick")"
   if grep -q '"hold":true' <<<"$rows"; then
     if open="$(agent-queue list --json --state active 2>/dev/null | jq -s "$REVIEWS_JQ" 2>/dev/null)" && [ -n "$open" ]; then
       slots=$((INBOX_PLAN_REVIEW_MAX - open))

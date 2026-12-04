@@ -142,8 +142,7 @@ done
 : "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (gate_text, live_wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
-: "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}" # files under a session's worktree a running local gate writes to: a write
-                                  # within the transcript's idle minutes is activity (gate_log_idle, ar-42)
+# FLEET_GATE_LOGS, the files a running gate writes to under its worktree, is set in fleet-worker-panel.sh, which a worker reads too.
 : "${FLEET_QUEUE_GATES:=gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land}" # processes that are a gate waiting for its landing turn
                                   # behind another PR or on its checks (a gate polls every 120s, gives up after 280m; agent-land
                                   # waits on a queued run with no limit, and ends itself): live, never idle, whatever the output age
@@ -158,6 +157,12 @@ done
 # the week to 2026-11-06.
 : "${FLEET_SHARED_RED_BRANCHES:=3}"
 : "${FLEET_SHARED_RED_MIN:=120}"
+# Tests (ERE over the test name) whose red is by design the branch's own change, so the same test red
+# on several branches is each branch's own work and makes no SHARED row. NetProtocolTests fails on any
+# branch that changes the wire shape (a unity-core pin bump does) until that branch appends the hash the
+# failure prints (playground docs/operations/dedicated-server.md): on 2026-12-03 agents 53, 55 and 58
+# each bumped the pin, and the SHARED row sent all three to a tooling item (ar-7454). Empty: off.
+: "${FLEET_SHARED_RED_OWN=(^|\.)NetProtocolTests\.TheWireShapeMatchesTheProtocol(\(|$)}"
 # Run names (ERE) of the dispatched workflows that gate a PR (gate_ci). Tests is unity-core-playground's
 # pool gate, `Tests (affected)` from ci-gate.sh; a dispatched Multi, Shots or tour is not a merge gate,
 # and counting one held ready PRs at CI red.

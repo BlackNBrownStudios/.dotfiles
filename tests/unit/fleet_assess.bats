@@ -1058,6 +1058,19 @@ gate_ledger() {
   assert_output 'cap: razer 1-7,9-15 set, no agent unit running'
 }
 
+@test "cap_units: a host's local flag does not probe it here; only FLEET_HOST is (ar-7455)" {
+  _fh_ssh() { echo "ssh $1"; }
+  bash() { [ "$1" = -c ] && [ "$2" = "$CAP_PROBE" ] && echo here; }
+  FLEET_HOST=razer-laptop
+  run cap_units '{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}'
+  assert_output 'ssh u@ws'
+  run cap_units '{"name":"razer-laptop","dest":"u@lap","port":22,"agent_cpus":"1-7,9-15","local":false}'
+  assert_output 'here'
+  FLEET_HOST=cachyos-x8664-main
+  run cap_units '{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}'
+  assert_output 'here'
+}
+
 @test "fleet_lines: one cap line per agent host; a host that does not answer is unconfirmed, not a failure" {
   busy_rows() { echo 'ws 0.4'; }
   fleet_cap_hosts() { echo '{"name":"ws","dest":"ws","port":22,"agent_cpus":"2-15"}'; echo '{"name":"lap","dest":"lap","port":22,"agent_cpus":"1-7"}'; }
