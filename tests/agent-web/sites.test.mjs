@@ -12,9 +12,9 @@ const index = readFileSync(new URL("../src/index.html", dir), "utf8");
 const scripts = [...index.matchAll(/<script src="\/static\/([^"?]+)/g)].map((m) => (m[1] === "kb-ui.js" ? "../../web-kit/kb-ui.js" : m[1]));
 const sources = scripts.map((f) => [f, readFileSync(new URL(f, dir), "utf8")]);
 
-// The meta's site key, as assets.rs `index_for` writes it (`json!({ "<key>": site.id, ... })`).
-const assets = readFileSync(new URL("../src/assets.rs", dir), "utf8");
-const SITE_KEY = assets.match(/json!\(\{ "(\w+)": site\.id, "origins"/)?.[1];
+// The meta as assets.rs `index_for` writes it: its site id under "site", which src/tests.rs
+// `each_host_serves_its_own_tabs_and_the_brand_goes_to_the_front` pins on the server side.
+const SITE_KEY = "site";
 
 const ORIGINS = { kblab: "https://kblab.test", work: "https://work.kblab.test", agents: "https://agents.kblab.test", ops: "https://ops.kblab.test" };
 const siteOf = (origin) => Object.keys(ORIGINS).find((k) => ORIGINS[k] === origin);
@@ -54,10 +54,13 @@ async function load(url) {
     HTMLElement: class {}, matchMedia: () => ({ matches: false, addEventListener() {} }),
   });
   for (const [f, src] of sources) {
-    try { vm.runInContext(src, ctx, { filename: f }); } catch (e) { /* a stub the script needs is missing: the routing still runs */ }
+    // A board script that needs a browser API the stub lacks may throw; app.js, which routes, may not,
+    // else no hop would run and every case would pass on nothing.
+    try { vm.runInContext(src, ctx, { filename: f }); } catch (e) { if (f === "app.js") throw e; }
     if (went) return went;
   }
-  for (const f of heard.DOMContentLoaded || []) { try { f(); } catch (e) { /* as above */ } if (went) return went; }
+  assert.equal(vm.runInContext("typeof leaveFor", ctx), "function", "app.js did not load: no hop ran");
+  for (const f of heard.DOMContentLoaded || []) { try { f(); } catch (e) { /* a board's first draw on stub data */ } if (went) return went; }
   await new Promise((r) => setImmediate(r));
   return went;
 }
@@ -75,9 +78,7 @@ async function browse(url, max = 6) {
 
 const hosts = (seen) => seen.map((s) => new URL(s).host);
 
-test("the server's kb-site meta still names the site under the key this test writes", () => {
-  assert.ok(SITE_KEY, "assets.rs index_for no longer builds the kb-site meta as json!({ \"<key>\": site.id, \"origins\" ...")
-});
+
 
 for (const site of Object.keys(ORIGINS)) {
   test(`a bare ${site} address stays on its own host`, async () => {
