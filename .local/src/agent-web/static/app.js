@@ -422,20 +422,21 @@ function innerRoute(r) {
   if (bare) return { ...r, arg: pages[bare], page: bare + "/" + r.arg };
   return { ...r, arg: RECORD_ARGS.includes(r.tab) ? r.arg : "" };
 }
-// The host's site (the page's `kb-site` meta, written by the server from the site list): its id and
+// The host's site (the page's `kb-site` meta, assets.rs `index_for`): `site` is its id, `origins`
 // every site's origin. None when there is no site list, and every tab then shows on this host.
 const SITE = (() => {
   try { return JSON.parse(document.querySelector('meta[name="kb-site"]')?.content || "null"); } catch (e) { return null; }
 })();
 // The tab a bare address opens: the first of this site's tabs.
-const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.id)) || TAB_NAMES[0];
+const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.site)) || TAB_NAMES[0];
 const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
 // Another site's tab goes to the host that has it, the address as typed (that host's own router
 // resolves a retired name or a moved section). Returns false when this host serves the tab, or the
-// other site's origin is unknown, so a tab never has nowhere to open and two hosts never bounce.
+// other site's origin is unknown, so a tab never has nowhere to open. A tab whose origin is this
+// page's own is served here too: leaving for it would reload this page forever (ar-7550).
 function leaveFor(tab, replace, hash = location.hash) {
   const to = SITE && SITE.origins && SITE.origins[TAB_SITE[tab]];
-  if (!to || TAB_SITE[tab] === SITE.id) return false;
+  if (!to || TAB_SITE[tab] === SITE.site || to === location.origin) return false;
   const url = to + "/" + hash;
   if (replace) location.replace(url); else location.assign(url);
   return true;
