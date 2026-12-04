@@ -31,7 +31,12 @@ EOF
   cat > "$SANDBOX/bin/kubectl" <<'EOF'
 #!/usr/bin/env bash
 [ "${KUBE_FAIL:-0}" = 1 ] && exit 1
-printf '%s' "${KUBE_IMAGE:-reg/web:v1.0.0}"
+# The ready count rides behind a tab only when the probe asks for it, so a jsonpath that lost
+# the suffix reads as an image with no ready count.
+case "$*" in
+  *'{"\t"}{.status.readyReplicas}'*) printf '%s\t%s' "${KUBE_IMAGE:-reg/web:v1.0.0}" "${KUBE_READY-1}" ;;
+  *) printf '%s' "${KUBE_IMAGE:-reg/web:v1.0.0}" ;;
+esac
 EOF
   chmod +x "$SANDBOX/bin/kubectl"
 

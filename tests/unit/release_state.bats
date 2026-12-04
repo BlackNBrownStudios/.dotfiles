@@ -1,8 +1,8 @@
 #!/usr/bin/env bats
 # release-state: pinned is read from the fetched remote branch, live from the cluster, and a
-# failed probe says unknown. kubectl is a stub that prints $KUBE_IMAGE (or fails on
-# KUBE_FAIL=1); gh is a stub that prints $GH_REPLY (or fails on GH_FAIL=1); the "remote" is a bare
-# repo in the sandbox, so fetch is real git. The store probes sign and fetch through
+# failed probe says unknown. kubectl is a stub that prints $KUBE_IMAGE, a tab and $KUBE_READY
+# ready replicas (empty for 0, as the API omits it), or fails on KUBE_FAIL=1; gh is a stub that
+# prints $GH_REPLY (or fails on GH_FAIL=1); the "remote" is a bare repo in the sandbox, so fetch is real git. The store probes sign and fetch through
 # .local/lib/store-auth.sh, which store_sales.bats shares, so a change to it picks both files.
 
 bats_require_minimum_version 1.5.0
@@ -1363,6 +1363,26 @@ EOF
   assert_output '[[],["alpha"]]'
   jq '.trackers.web.type = "infra"' "$PROJECT_MAP_FILE" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP_FILE"
   KUBE_FAIL=1 "$RS" refresh >/dev/null
+  run jq -c '.stages.web.needs' "$RELEASE_STATE_DIR/state.json"
+  assert_output '[]'
+}
+
+@test "stages: a k8s target scaled to 0 ready replicas serves no rung (bk-304)" {
+  notes_stub '[{"name": "web", "stage": "alpha"}]'
+  KUBE_READY= "$RS" refresh >/dev/null
+  [ "$(field web-prod .live.ready)" = 0 ]
+  # Only the stage rungs read ready: the row still shows the image it runs.
+  [ "$(field web-prod .live.value)" = v1.0.0 ]
+  run jq -c '.stages.web | [.rungs, .needs]' "$RELEASE_STATE_DIR/state.json"
+  assert_output '[[],["alpha"]]'
+  # A ready count it cannot parse is unknown, not dead: the rung stays.
+  KUBE_READY=x "$RS" refresh >/dev/null
+  [ "$(field web-prod .live.ready)" = null ]
+  run jq -c '.stages.web.needs' "$RELEASE_STATE_DIR/state.json"
+  assert_output '[]'
+  # Negative control: one ready replica serves the rung again.
+  KUBE_READY=1 "$RS" refresh >/dev/null
+  [ "$(field web-prod .live.ready)" = 1 ]
   run jq -c '.stages.web.needs' "$RELEASE_STATE_DIR/state.json"
   assert_output '[]'
 }
