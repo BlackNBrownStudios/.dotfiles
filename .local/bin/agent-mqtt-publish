@@ -529,9 +529,9 @@ publish() {
     return 1
 }
 
-# lines -> the run's `topic<TAB>payload` lines: one runner's under --runner (a runner with no conf has
+# snapshot_lines -> the run's `topic<TAB>payload` lines: one runner's under --runner (a runner with no conf has
 # none), else the whole snapshot.
-lines() {
+snapshot_lines() {
     if [ -n "$runner" ]; then
         [ -f "$CONFIG_DIR/$runner.conf" ] && runner_lines "$CONFIG_DIR/$runner.conf"
         return 0
@@ -545,7 +545,7 @@ main() {
     WATCH_RC=0; [ -n "$runner" ] || watches_here || WATCH_RC=$?
 
     if [ "$mode" = dry ]; then
-        lines
+        snapshot_lines
         return 0
     fi
 
@@ -559,7 +559,7 @@ main() {
     exec 9>"$CACHE/lock"
     flock -w 20 9 || { say "lock busy"; return 0; }
     MQTT_ADDR="$(broker_addr "$MQTT_HOST")" || { say "cannot resolve broker $MQTT_HOST"; return 1; }
-    snap="$(lines)"
+    snap="$(snapshot_lines)"
 
     local -A want=()
     local sent=0 reloaded=0

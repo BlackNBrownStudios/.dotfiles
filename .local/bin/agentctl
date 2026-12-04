@@ -415,7 +415,9 @@ status_write() {
     # cover a timeout). The stop publish and the 5-min timer catch up on a run cut short. Every
     # other call stays synchronous, since from ExecStopPost a backgrounded child is killed with
     # the unit's cgroup. So the WHOLE run is bounded, not just its broker calls. A cut run loses
-    # nothing: the publisher caches each topic as it sends.
+    # nothing: the publisher caches each topic as it sends. A skipped start (STATUS_PUBLISH_ARGS) changes
+    # its runner's status alone, so it publishes only that entity: the whole snapshot cost about 9s of
+    # CPU on each lease-skipped tick of every singleton (ar-7541).
     if command -v agent-mqtt-publish >/dev/null 2>&1; then
         publish() {
             AGENT_MQTT_TIMEOUT=2 AGENT_MQTT_RETRIES=0 timeout -k 1 "${AGENTCTL_MQTT_BUDGET:-5}" \
@@ -531,10 +533,7 @@ cmd_report() {
             # exec-condition is a skip: the pause switch, or a singleton on a machine that does
             # not hold the fleet lease (fleet-lease), which is no fault while another holds it.
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name")
-                # A skip changes this runner's status alone, so it mirrors only that entity: the whole
-                # snapshot cost about 9s of CPU on each lease-skipped tick of every singleton (ar-7541).
-                STATUS_PUBLISH_ARGS=(--runner "$name")
+                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name"); STATUS_PUBLISH_ARGS=(--runner "$name")
             elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
                 kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
             else
