@@ -152,16 +152,45 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_output --partial PARTIAL
 }
 
-# online <gh stderr> [down]: a run that reaches gh, whose `run view` (a job's log) fails with that message;
-# with "down", the repo read (`gh api repos/o/r`) fails too, as when GitHub itself is down
-online() {
-  printf '%s\n' "$1" > "$GH_FIXTURE/err"
-  printf '%s\n' "${2:-}" > "$GH_FIXTURE/down"
+# unserved_105 <attempt conclusion or "down">: green run 105 leaves the archive and its jobs list answers 502;
+# GitHub answers its attempt read with that conclusion, or a 502 too when "down"
+unserved_105() {
+  jq -c 'select(.run_id != 105)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  printf '%s\n' "$1" > "$GH_FIXTURE/attempt"
   gh_script <<'SH'
-[ "$1 $2" = "run view" ] && { cat "$GH_FIXTURE/err" >&2; exit 1; }
-[ "$1 $2" = "api repos/o/r" ] && grep -q down "$GH_FIXTURE/down" && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }
+case "$1 $2" in
+  "api repos/o/r/actions/runs/105/attempts/1/jobs"*) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
+  "api repos/o/r/actions/runs/105/attempts/1") grep -qx down "$GH_FIXTURE/attempt" && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; cat "$GH_FIXTURE/attempt"; exit 0 ;;
+esac
 echo "[]"
 SH
+  python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+}
+
+@test "a green attempt's jobs list GitHub will not serve is unserved, not PARTIAL: red counts exact, its green@sha lead missing, not cached (104, 105, ar-4272)" {
+  run --separate-stderr unserved_105 success
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], sorted(d['buckets'].items()), d['unserved'])" "$output")" "False 5 [('check', 1), ('infra', 2), ('test', 2)] ['gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)']"
+  assert_equal "$(python3 -c "import json,sys; print([s['green_sha'] for s in json.loads(sys.argv[1])['signatures'] if 'words N > N' in s['signature']])" "$output")" "[False]"
+  [ ! -e "$CACHE/jobs-105-1.json" ]
+}
+
+@test "negative control: a 5xx on the jobs list of an attempt GitHub says failed is PARTIAL, exit 3 (105)" {
+  run --separate-stderr unserved_105 failure
+  assert_failure 3
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['unserved'])" "$output")" "True []"
+}
+
+@test "negative control: a 5xx on a jobs list with the attempt read failing too (Actions down) is PARTIAL, exit 3 (105)" {
+  run --separate-stderr unserved_105 down
+  assert_failure 3
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)"
+}
+
+# online <gh stderr>: a run that reaches gh, whose `run view` (a job's log) fails with that message
+online() {
+  printf '%s\n' "$1" > "$GH_FIXTURE/err"
+  gh_script '[ "$1 $2" = "run view" ] && { cat "$GH_FIXTURE/err" >&2; exit 1; }; echo "[]"'
   rm -f "$CACHE/log-1061.txt"
   python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
 }
@@ -173,37 +202,10 @@ SH
   assert_equal "$(python3 -c "import json,sys; print([r['line'] for r in json.loads(sys.argv[1])['records'] if r['run'] == 106][0])" "$output")" "(no log on GitHub)"
 }
 
-@test "negative control: a 5xx on a log while the repo read fails too (GitHub down) is PARTIAL, exit 3, and partial_why names the call" {
-  run --separate-stderr online "HTTP 502: Bad Gateway" down
-  assert_failure 3
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'], d['unserved'])" "$output")" "True gh run view -R o/r --job 1061 --log-failed: HTTP 502: Bad Gateway []"
-}
-
-@test "negative control: any gh error but a 5xx on a log is PARTIAL, though the repo answers" {
-  run --separate-stderr online "HTTP 401: Bad credentials"
-  assert_failure 3
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['unserved'])" "$output")" "True []"
-}
-
-@test "a 5xx on a log while the repo answers is unserved, not PARTIAL, and is not cached (106, ar-4272)" {
+@test "negative control: any other gh error on a log is PARTIAL, exit 3, and partial_why names the call" {
   run --separate-stderr online "HTTP 502: Bad Gateway"
-  assert_success
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['unserved'], d['red_runs'])" "$output")" "False ['gh run view -R o/r --job 1061 --log-failed: HTTP 502: Bad Gateway'] 5"
-  [ ! -e "$CACHE/log-1061.txt" ]
-}
-
-@test "an attempt's jobs list GitHub will not serve is unserved; the rest of the window is read in full (104, ar-4272)" {
-  jq -c 'select(.run_id != 104)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
-  gh_script <<'SH'
-case "$2" in */attempts/*/jobs*) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;; esac
-echo "[]"
-SH
-  run --separate-stderr python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
-  assert_success
-  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], d['unserved'])" "$output")" "False 4 ['gh api repos/o/r/actions/runs/104/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)']"
-  [ ! -e "$CACHE/jobs-104-1.json" ]
-  run python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3
-  assert_output --partial "not served by GitHub"
+  assert_failure 3
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh run view -R o/r --job 1061 --log-failed: HTTP 502: Bad Gateway"
 }
 
 # gh's own run-log cache is kept private by the wrapper (gh_wrapper.bats, ar-3387); this cache is the script's.

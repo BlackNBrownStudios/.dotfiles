@@ -31,9 +31,10 @@ conclusion is cancelled is not a red. These are red counts by cause; the pass ra
 hub_core's (`hub ci pass`), which day-log reads. A finished attempt's jobs, annotations and logs never
 change, so they are cached under DIR (default ~/.cache/ci-failures/<owner>-<name>). --offline
 reads only that cache, the ledger and the archive. A job GitHub stored no log for is read from its annotations and step and listed in
-logs_missing. A read GitHub answers with a 5xx after the gh wrapper's retries, while it still answers
-for the repo, is a fault in that one resource: it is listed in unserved, never cached, and read again
-by the next pass. On any other gh error (a 5xx with the repo unreadable too), an archive that cannot be read,
+logs_missing. An attempt's jobs list GitHub answers with a 5xx, while it answers that the attempt
+itself concluded success, is listed in unserved and read again by the next pass: a green attempt
+holds no red job, so every red count stays exact and only a green@sha lead from it can be missing.
+On any other gh error, an archive that cannot be read,
 or a ledger that is stale or does not sync the repo, the script stops fetching, reports what it has, says PARTIAL with the first read that failed (`partial_why` in --json) and exits 3.
 """
 import argparse
@@ -81,9 +82,8 @@ class Partial(Exception):
 
 
 class Unserved(Exception):
-    """GitHub answered a 5xx for one read, after the wrapper's retries, while it still answers for
-    the repo: a fault in that one resource, never PARTIAL. unity-core-playground run 47000022609
-    attempt 27's jobs list answered 502 for hours while its other attempts read (ar-4272)."""
+    """GitHub answers a 5xx for a green attempt's jobs list (unity-core-playground run 47000022609
+    attempt 27 did for hours while its other attempts read, ar-4272): listed in unserved, never PARTIAL."""
 
 
 # gh's stderr on a server error (the gh wrapper retries a read on these before it gives up).
@@ -121,7 +121,7 @@ class Source:
         self.repo, self.cache, self.offline = repo, cache, offline
         # partial: the first reason a read failed (the counts are low from there on), else None
         self.partial, self.since, self.archived, self.from_gh, self.logs_missing = None, None, None, 0, []
-        self.unserved = []  # the reads GitHub would not serve, each "gh <args>: <error>"
+        self.unserved = []  # each "gh <args>: <error>" of a green attempt's jobs list GitHub would not serve
         os.makedirs(cache, exist_ok=True)
 
     def fail(self, why):
@@ -130,7 +130,8 @@ class Source:
         print(why, file=sys.stderr)
         self.partial = self.partial or why
 
-    def gh(self, *args):
+    def gh(self, *args, skippable=None):
+        """gh's stdout. A 5xx on a read whose skippable() says it may go unread raises Unserved."""
         if self.partial:
             raise Partial()
         # gh is the fleet wrapper (.local/bin/gh), which gives a run log read a private gh cache, so
@@ -143,21 +144,22 @@ class Source:
                 print(f"gh {' '.join(args)}: {err[:200]}", file=sys.stderr)
                 raise Missing()
             call = " ".join(f"gh {' '.join(args)}: {err[:200]}".split())
-            if SERVER_ERROR.search(err) and self.answers():
+            if skippable and SERVER_ERROR.search(err) and skippable():
                 print(call, file=sys.stderr)
                 self.unserved.append(call)
                 raise Unserved()
             self.fail(call)
             raise Partial()
 
-    def answers(self):
-        """Whether GitHub still answers for the repo: a 5xx on one read is that resource's fault
-        only then; with the repo unreadable too, GitHub is down and the read is PARTIAL."""
+    def green_attempt(self, rid, attempt):
+        """Whether GitHub answers for the attempt itself and says it concluded success. Asking the
+        same Actions API that failed, not the repo, so an Actions outage still reads as PARTIAL."""
         try:
-            subprocess.run(["gh", "api", f"repos/{self.repo}", "--jq", ".id"], check=True, capture_output=True, text=True)
-            return True
+            got = subprocess.run(["gh", "api", f"repos/{self.repo}/actions/runs/{rid}/attempts/{attempt}", "--jq", ".conclusion"],
+                                 check=True, capture_output=True, text=True)
         except (subprocess.CalledProcessError, OSError):
             return False
+        return got.stdout.strip() == "success"
 
     def cached(self, name, fetch, as_json=True):
         path = os.path.join(self.cache, name)
@@ -223,7 +225,8 @@ class Source:
             return self.archived[(rid, attempt)]
         self.from_gh += 1
         data = self.cached(f"jobs-{rid}-{attempt}.json",
-                           lambda: self.gh("api", f"repos/{self.repo}/actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100"))
+                           lambda: self.gh("api", f"repos/{self.repo}/actions/runs/{rid}/attempts/{attempt}/jobs?per_page=100",
+                                           skippable=lambda: self.green_attempt(rid, attempt)))
         return (data or {}).get("jobs", [])
 
     def annotations(self, job):
@@ -399,7 +402,7 @@ def report(a, args, since, until, partial, logs_missing, unserved):
     if logs_missing:
         print(f"no log on GitHub for {len(logs_missing)} failed job(s), read from annotations and step: {', '.join(map(str, logs_missing))}")
     for call in unserved:
-        print(f"not served by GitHub (a 5xx while the repo answers; counts leave it out, the next pass reads it): {call}")
+        print(f"a green attempt's jobs GitHub did not serve (red counts exact, a green@sha lead may be missing; read again next pass): {call}")
     pct = lambda n, d: f"{100 * n / d:.0f}%" if d else "-"
     print(f"runs: {a['runs']} finished, {a['red_runs']} red ({pct(a['red_runs'], a['runs'])}), "
           f"{a['pending_runs']} pending (red only on a check that waits for another run, not red), {a['cancelled']} cancelled (not red)")
