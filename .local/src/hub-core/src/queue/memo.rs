@@ -16,6 +16,7 @@ pub const MEMO_SECS: u64 = 60;
 /// carry no hold or age, so this bounds only the size and points joined from a board row, which
 /// their key leaves out: a board sheet moves every few seconds, and with the past days a list
 /// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's (ar-7288).
+// mechanism: a cache bound on how stale a finished item's joined size reads, no operator choice
 pub const PAST_SECS: u64 = 600;
 
 /// The files under a path: how many, their total size, and the newest mtime of any file or
