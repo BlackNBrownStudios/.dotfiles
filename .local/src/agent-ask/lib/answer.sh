@@ -179,7 +179,7 @@ cmd_answer() {
   if [ "$by" = agent ]; then
     local mine
     if mine="$(agent_refused "$f")"; then
-      echo "agent-ask: $id needs the human ($mine); it stays pending for them (agent-ask recommend $id <option> sets your pick)" >&2
+      echo "agent-ask: $id needs the human ($mine); it stays pending for them (agent-ask recommend $id <option> sets your pick; if what it asks for is done already, agent-ask check $id '<command that exits 0 once it is>' answers it on that proof)" >&2
       return 1
     fi
   fi

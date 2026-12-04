@@ -190,8 +190,8 @@ cmd_sweep() {
   while IFS= read -r f; do
     [ "$(field "$f" status)" = pending ] || continue
     id="$(field "$f" id)"
-    if gh_login_settle "$f" 2>/dev/null; then
-      printf '%s\t%s\t%s\t%s\t%s\n' "$(field "$f" project)" "$id" "answered gh-login" gh-login "$(field "$f" judge_reason)"
+    if check_settle "$f" 2>/dev/null; then
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(field "$f" project)" "$id" "answered check" check "$(field "$f" judge_reason)"
       continue
     fi
     is_parked "$f" && continue
@@ -207,8 +207,8 @@ cmd_sweep() {
 cmd_assume_due() {
   local f ans due now floor; now="$(date +%s)"
   load_queue_asks
-  while IFS= read -r f; do gh_login_settle "$f" || true
-  done < <(ask_files --all | xargs -r -d '\n' grep -lx 'login: gh' 2>/dev/null |
+  while IFS= read -r f; do check_settle "$f" || true
+  done < <(ask_files --all | xargs -r -d '\n' grep -l '^check: .' 2>/dev/null |
     ask_open_files)
   while IFS= read -r f; do
     load_ask "$f"
@@ -358,7 +358,7 @@ cmd_unpark() {
 #     PARK_DAYS, marked `parked_by: idle`. Back from that park and still idle, it is cancelled. The
 #     file stays (cancelled, with its reason), so nothing is copied to a board row; a hand park or
 #     unpark drops the mark, so the human's own park always gets one more full round.
-# A parked ask, audit or not, is left until it is back. A gh-login ask is left to gh_login_settle,
+# A parked ask, audit or not, is left until it is back. An ask with a check is left to check_settle,
 # and one with a resume command of its own is never idle: the answer starts work.
 cmd_expire() {
   local dry=0; [ "${1:-}" = --dry-run ] && dry=1
@@ -376,8 +376,8 @@ cmd_expire() {
     born="$(date -d "${ASK[created]:-}" +%s 2>/dev/null)" || continue
     age=$((now - born)); id="${ASK[id]:-}"
     ! is_parked "$f" || continue
-    # free: no queue item waits on it, read from a queue that answered; a gh-login ask is gh_login_settle's.
-    free=""; [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$id" && [ "${ASK[login]:-}" != gh ] && free=1
+    # free: no queue item waits on it, read from a queue that answered; an ask with a check is check_settle's.
+    free=""; [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$id" && [ -z "${ASK[check]:-}" ] && free=1
     # row: the board row a human answer has settled since this ask was posted. dated: its today or
     # tonight is over. Either closes it only when no live session waits on it; a dated ask with a
     # resume command of its own is work the answer starts, so it stays for the idle park.
