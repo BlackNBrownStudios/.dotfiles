@@ -1,12 +1,13 @@
 # shellcheck shell=bash
-# release-state test fixtures: the sandbox repos, stubs and project map release_state.bats
-# runs against (its header says what each stub does). Loaded from its setup, after sandbox.bash.
+# release-state test fixtures: the sandbox repos, the kubectl, gh and notes stubs and the project
+# map that release_state.bats runs against. Its setup calls release_state_setup after
+# sandbox_init; manifest, push_pin, write_map and notes_stub need that call to have run.
 
 release_state_setup() {
+  [ -n "${SANDBOX-}" ] || { echo "release_state_setup: run sandbox_init first" >&2; return 1; }
   # shellcheck disable=SC2034 # read by the tests that load this
   RS="$REPO_ROOT/.local/bin/release-state"
   export PROJECT_NAME_LIB="$REPO_ROOT/.config/shared-hooks/project-name.sh"
-  export GIT_RELEASE_LIB
   export RELEASE_STATE_DIR="$HOME/agent/releases"
   export WATCH_DIR="$HOME/agent/watches" WATCH_STATE_DIR="$HOME/state/watch-companion"
   mkdir -p "$WATCH_DIR" "$WATCH_STATE_DIR"
