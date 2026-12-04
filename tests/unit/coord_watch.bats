@@ -277,3 +277,25 @@ STUB
   assert_output --partial 'the record stream ended with no event'
   [ ! -e "$SANDBOX/cw/session-abcdef12-0000-0000-0000-000000000000.pid" ]
 }
+
+# ar-7518: hc-1467 closed on razer-laptop at 11:06; the workstation's record never got the close, and its
+# coordinator slept until 16:45. store-sync's pull feed carries a peer's item moves to every machine.
+@test "a peer's item move from store-sync's pull feed prints like a local one; an untracked one does not" {
+  run ev '{"ts":"2026-12-03T11:20:00.000000000-08:00","action":"item-moved","from":"p","to":"done","text":"the phase","id":"ar-10","why":"running -> done (ok), pulled by store-sync from razer-laptop","by":"store-sync","stage":"queue","item":"x-p2","pr":"o/r#5"}' \
+         '{"ts":"2026-12-03T11:20:00.000000000-08:00","action":"item-moved","to":"done","id":"ar-99","item":"other","by":"store-sync","stage":"queue"}'
+  assert_success
+  assert_output 'item-moved ar-10 item=x-p2 pr=o/r#5 to=done why=running -> done (ok), pulled by store-sync from razer-laptop | the phase'
+}
+
+@test "--until follows the chain record and the pull feed together, and wakes on a move only the feed carries" {
+  export COORD_WATCH_STATE="$SANDBOX/cw" COORD_WATCH_PULLED="$SANDBOX/pulled.jsonl"
+  mkdir -p "$SANDBOX/cw"; echo '2026-12-03T11:00:00.0-08:00' > "$SANDBOX/cw/plan.ts"
+  # The local record has no tracked event after the cursor; the close is in the feed alone.
+  printf '%s\n' '{"ts":"2026-12-03T11:06:00.0-08:00","action":"merged","id":"ar-99"}' >> "$COORD_WATCH_LOG"
+  printf '%s\n' '{"ts":"2026-12-03T11:20:00.000000000-08:00","action":"item-moved","to":"done","id":"ar-13","item":"fix-gov-p1","by":"store-sync","stage":"queue"}' > "$COORD_WATCH_PULLED"
+  # timeout: a regression fails this test, not the whole shard at the job limit.
+  run env COORD_WATCH_BATCH_S=1 timeout 20 "$CW" --until "$PLAN"
+  assert_success
+  assert_output 'item-moved ar-13 item=fix-gov-p1 to=done | '
+  assert_equal "$(cat "$SANDBOX/cw/plan.ts")" '2026-12-03T11:20:00.000000000-08:00'
+}
