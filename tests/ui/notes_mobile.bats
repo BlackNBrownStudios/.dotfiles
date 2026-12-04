@@ -64,6 +64,16 @@ notes_shows() { _tm capture-pane -p -t '=notes:' 2>/dev/null | grep -q "$1"; }
   wait_until 'notes_shows DAY-TWO'
 }
 
+@test "with no UTF-8 locale, a tap still draws the note's non-ASCII characters, not underscores" {
+  local check; check="$(printf '\342\234\223')" # U+2713, which a non-UTF-8 client draws as _
+  echo "DAY-ONE $check" >"$SANDBOX/day1.md"
+  printf '%s' "$SANDBOX/day1.md" >"$SANDBOX/today"
+  tmux_start "env -u LANG -u LC_ALL -u LC_CTYPE $TAP"
+  wait_until 'notes_shows DAY-ONE'
+  # The pane the tap runs in stands in for the Termux screen: what the notes client drew there.
+  wait_until 'screen_has "DAY-ONE $check"'
+}
+
 # A stub ssh in the sandbox PATH. The reachability probe (last word `true`) exits with
 # <probe rc>; the hub call logs its words, prints HUB-SESSION, then stands in for a live
 # session (cat waits on the pane) or exits with <session rc>.

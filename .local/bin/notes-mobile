@@ -8,6 +8,9 @@
 # Designed for the Termux:Widget home-screen shortcut (~/.shortcuts/notes) but works on
 # any machine for testing.
 #
+# Both tmux clients that draw run with -u: a Termux:Widget tap can start with no UTF-8 locale,
+# and tmux then draws every non-ASCII character as `_` (ar-7513).
+#
 # The persistent `notes` tmux session is what makes it "stay there": reopening
 # the phone reattaches to the same nvim, switched to today's note once the day
 # has turned. It is also the seam the future mobile roadmap (swipeable panels/views) hangs off.
@@ -78,7 +81,7 @@ printf "\nhub failed on %s (exit %s); Enter closes\n" "${@: -1}" "$?"; read -r _
     tmux new-session -d -s "$HUB_SESSION" bash -c "$run" _ "${SSH_OPTS[@]}" "$HUB_HOST"
     tmux set -t "=$HUB_SESSION:" prefix None \; set -t "=$HUB_SESSION:" prefix2 None \; \
         set -t "=$HUB_SESSION:" status off
-    tmux attach -t "=$HUB_SESSION"
+    tmux -u attach -t "=$HUB_SESSION"
 }
 
 # The phone copy: the notes repo on this phone, in its own editor, synced around the edit.
@@ -110,7 +113,7 @@ open_phone_copy() {
             fi
         fi
         tmux has-session -t "=$SESSION" 2>/dev/null || rm -f "$SOCK"
-        tmux new-session -A -D -s "$SESSION" nvim --listen "$SOCK" "$DAILY"
+        tmux -u new-session -A -D -s "$SESSION" nvim --listen "$SOCK" "$DAILY"
     else
         nvim "$DAILY"
     fi
