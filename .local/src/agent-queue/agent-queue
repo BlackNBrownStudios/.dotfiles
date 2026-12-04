@@ -567,12 +567,6 @@ PHASE_KEY_JQ='def phase_key: sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | 
 # resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand).
 PLAN_LOCK_TRIES=6
 
-# sizing_join <items json array> -> the array with each item's `points` and `size` band read from the
-# board row it works (item_row's "<board>:<key>"), the one size store: `notes board --json --id` names
-# both on every row, open or closed (board_ids). An item with no row, or whose row is gone, keeps the
-# `size:` it was started with and has no points. A board that cannot be read joins nothing: the list is
-# still the queue.
-
 # The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title

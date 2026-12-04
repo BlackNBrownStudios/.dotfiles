@@ -1,4 +1,4 @@
-//! The read memo: one agent-queue read shared by every caller inside its TTL, keyed on the store's mtimes.
+//! The read memo: one agent-queue read shared by every caller inside its TTL, the lists keyed on the store's mtimes too.
 
 use super::*;
 
@@ -6,8 +6,8 @@ use super::*;
 /// `list_since` or `list(.., "all")` is picked from, and the one `agent-queue stats` covers.
 pub const DONE_DAYS: i64 = 7;
 
-/// How long a kept read stands while the store and the boards are unchanged. `stats` carries
-/// ages and rates that move with the clock, a hold that lifts (a PR merged, a time reached)
+/// How long a kept read stands while the store and the boards are unchanged, and how long the
+/// stats stand at all (`Memo::stats`). `stats` carries ages and rates that move with the clock, a hold that lifts (a PR merged, a time reached)
 /// changes no item file, and the board sheets a size is joined from are watched only in the two
 /// roots below, so this bounds how stale any of those reads.
 pub const MEMO_SECS: u64 = 60;
@@ -277,10 +277,9 @@ impl Memo {
         )
     }
 
-    /// `agent-queue stats --json`, kept for the TTL alone: no store or board change reads it again.
-    /// Its counts and medians cover the week, so an item that moved shifts them by one, and the
-    /// run read the whole week's items, 9.8 s on every queue change (#4600, ar-7521). The day
-    /// is in the key, so a new day reads again.
+    /// `agent-queue stats --json`, kept for the TTL and the day: a store or board change does not
+    /// read it again. It covers the week, so one moved item shifts it by one, and re-run on every
+    /// queue change it cost 9.8 s each time (#4600, ar-7521).
     pub(super) fn stats(&self, runner: &dyn Runner) -> Result<Arc<Stats>, String> {
         let key = || {
             Some(Key {

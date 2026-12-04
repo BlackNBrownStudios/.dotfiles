@@ -254,9 +254,9 @@ index_load() { # <listed file>...
 # then mtime, then path), for what index_load recorded and the slugs the listed done files wait on. One
 # index_rows over both, so a slug's latest is picked across all its files (a listed file's own line
 # carries mtime 0, printf being the one way to pass any number of names; its line from the slug read
-# carries the real one). Only those slugs: the index
-# read every done header when a listing held one done item, about 2.5 s at load 13 (ar-7521). A done
-# file that moves on meanwhile (reopen) is read as an older one or as none, as a listing's own read of it is.
+# carries the real one). Only those slugs: the index read every done header when a listing held one
+# done item, about 2.5 s at load 13 (ar-7521). A done file that moves on meanwhile (reopen) is read as an
+# older one or as none, as a listing's own read of it is.
 index_load_done() {
   local listed=""
   [ "${#QI_DONE_LISTED[@]}" -eq 0 ] ||
@@ -324,7 +324,7 @@ item_side() {
 # --rows derives no hold or weight (no index_load, no item_side), so its ready is not a wait: an item
 # carries its header keys, state, file and task alone, for a writer that reads only those (collect_rows).
 # --heads is --rows with no task either (item_recs stops at the header's end), for a count over header
-# keys alone: the class mix read 7 days of bodies on every ordered list, 2.4 s at load 13 (ar-7521).
+# keys alone (class_started, ar-7521).
 # A listing reads every active header once (index_load) and the listed files once (item_recs), and asks each
 # hold once (memo), never a fork per file or per `after:` slug. The shared lock covers the active states
 # alone: the done index and the listed done files are read after it is let go (ar-5532).
@@ -348,7 +348,7 @@ items_json() {
   {
     [ -n "$rows" ] || for f in "$@"; do
       a="${QI_AFTER[$f]-}" w=1 p="" mo="" ph="" afin=""
-      # A done item that waits on none and has its weight line has no side entry: no call per file.
+      # A done item with no after: and a weight line has no side entry (item_side): skip the call.
       [[ "$f" != "$AQ_DIR"/done/* || -n "$a" || -n "${QI_WMETA[$f]+x}" ]] || continue
       for s in $a; do [[ "${QI_FIN[$s]-}" < "$afin" ]] || afin="${QI_FIN[$s]-}"; done
       [ -z "${QI_WMETA[$f]+x}" ] || { w=""; IFS=$'\x1f' read -r p mo ph <<<"${QI_WMETA[$f]}"; }
@@ -494,6 +494,11 @@ board_ids() {
   [ "${#ids[@]}" -eq 0 ] || notes board --json "${ids[@]}"
 }
 
+# sizing_join <items json array> -> the array with each item's `points` and `size` band read from the
+# board row it works (item_row's "<board>:<key>"), the one size store: board_ids names both on every
+# row, open or closed; an open copy of a row wins over a closed one. An item with no row, or whose row
+# is gone, keeps the `size:` it was started with and has no points. A board that cannot be read joins
+# nothing: the list is still the queue.
 sizing_join() {
   local joined keys
   keys="$(jq -r '.[].row // empty' <<<"$1" 2>/dev/null)"
