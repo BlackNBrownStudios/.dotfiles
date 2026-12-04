@@ -100,7 +100,7 @@ improve_show() {
 
 # improve file <kpi> <text>: add the row tagged #kpi/<kpi> with its check as a detail line, and
 # claim it with the KPI's 7d value now as the baseline. A KPI past its bar is a measured fault, so the row
-# carries --why runtime-fault, the reason the board's admission gate takes from a session (QUEUE.md "Admission")
+# carries --why runtime-fault, one of the reasons the agent-runtime admission gate takes from a session (private .config/agentctl/QUEUE.md, "Admission"; fault and feature are not among them)
 improve_file() {
   local json t text id rc=0
   json=$(improve_kpis) || return 2
