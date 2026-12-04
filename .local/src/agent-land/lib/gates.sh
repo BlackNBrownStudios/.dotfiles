@@ -442,3 +442,23 @@ plan_pr_refs() {
     grep -oE '(^|[^A-Za-z0-9_./-])([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+ ?#[0-9]+' |
     sed -E 's/^[^A-Za-z0-9_.-]//; s/ #/#/' | tr '[:upper:]' '[:lower:]' | sort -u || true
 }
+
+# foreign_merge: a squash lands only the head's tree, so it drops every parent the head merged in. A
+# merge on the head's first-parent line whose first parent is on <base> and whose second is not is
+# another history merged onto the base (a Forgejo catch-up of the GitHub mirror's main), so it lands as
+# a merge commit, which keeps that parent: .dotfiles-private#3 was squashed and the mirror's push stayed
+# non-fast-forward (ar-7535). A merge-up of <base> (second parent on it) or a `git pull` of the PR's own
+# branch (first parent off it) still squashes.
+foreign_merge() {
+  local m merges
+  [ "$method" = --squash ] || return 0
+  merges=$(git rev-list --first-parent --merges "$remote/$base..HEAD" 2>&1) ||
+    fail merge "listing the head's merges on $remote/$base: $(lastline "$merges")"
+  for m in $merges; do
+    git merge-base --is-ancestor "$m^1" "$remote/$base" 2>/dev/null || continue
+    ! git merge-base --is-ancestor "$m^2" "$remote/$base" 2>/dev/null || continue
+    method=--merge
+    echo "merge: ${m:0:8} merges a history from outside $remote/$base onto it, so #$pr lands as a merge commit, which keeps that parent, not a squash"
+    return 0
+  done
+}

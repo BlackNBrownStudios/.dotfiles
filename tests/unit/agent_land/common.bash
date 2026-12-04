@@ -164,6 +164,8 @@ dir=''
 [ "$1" != -C ] || { dir=$2; shift 2; }
 case "$1" in
 rev-list)
+  # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
+  case "$*" in *' --merges '*) cat "$NOTES_FIXTURE/merges" 2>/dev/null; exit 0 ;; esac
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
@@ -190,7 +192,8 @@ worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
 # behind.<oid>: an open PR's head <oid> lacks the base's tip (merge-base --is-ancestor origin/main <oid> fails)
-merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+# off.base.<rev>: <rev> (a merge's parent, <oid>^1 or <oid>^2) is not on the base
+merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; elif [ -f "$NOTES_FIXTURE/off.base.$3" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
 # msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
 log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;

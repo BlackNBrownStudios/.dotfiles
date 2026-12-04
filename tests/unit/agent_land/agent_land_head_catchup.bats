@@ -788,6 +788,16 @@ EOS
   assert_output 0
 }
 
+@test "a GitHub head that merges another history onto the base lands with --merge, not a squash (ar-7535)" {
+  printf 'cafe2222cafe2222\n' >"$NOTES_FIXTURE/merges"
+  : >"$NOTES_FIXTURE/off.base.cafe2222cafe2222^2"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line --partial 'merge: cafe2222 merges a history from outside origin/main'
+  run grep -c 'pr merge 42 --merge --match-head-commit 0123456789abcdef' "$LOG"
+  assert_output 1
+}
+
 @test "--merge-commit --dry-run names the merge-commit method" {
   run "$LAND" 42 --item ship --merge-commit --dry-run
   assert_success
