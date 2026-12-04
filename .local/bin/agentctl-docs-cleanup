@@ -79,9 +79,11 @@ stock_scan() {
     while read -r name url; do
         [ -n "$name" ] || continue
         [ -n "$url" ] || { echo "copy-stock-repos: $name has no url"; return 2; }
+        # The mirror's dir name is the repo's key prefix in the baseline (shape-grow repo_name: `-` reads `_`).
         m="$STOCK_MIRRORS/$name.git"
         [ -d "$m" ] || git init -q --bare "$m" || return 2
-        GIT_TERMINAL_PROMPT=0 timeout "${COPY_STOCK_FETCH_TIMEOUT:-600}" \
+        # mechanism: a hang guard on one fetch (each takes seconds), no operator choice.
+        GIT_TERMINAL_PROMPT=0 timeout 600 \
             git -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
             || { echo "copy-stock: fetch of $name ($url) failed"; return 2; }
         mirrors+=("$m")
