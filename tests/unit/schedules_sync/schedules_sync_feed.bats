@@ -409,6 +409,16 @@ repos/o/game/contents/config/ci?ref=main (conditional)'
   assert_output 0
 }
 
+@test "quarantine: a lane from before the repo paths drops its bare file names" {
+  game_files; quarantine_files; nightly_artifacts; nightly_runs
+  mkdir -p "$(dirname "$QUAR")"
+  printf '%s' '{"repos":[{"repo":"o/game","base":"main","etag":"old","files":{"quarantine.py":"q1","quarantine.txt":"q2"},"report":{"today":"2025-11-05"}}]}' > "$QUAR"
+  TZ=UTC run "$SUBJECT"
+  assert_success
+  run jq -c '.repos[0].files' "$QUAR"
+  assert_output '{"scripts/test/quarantine.py":"q1","config/ci/quarantine.txt":"q2"}'
+}
+
 @test "quarantine: the nightly's test-runs come from the store, never GitHub's artifacts API" {
   game_files; quarantine_files; nightly_artifacts; nightly_runs
   TZ=UTC run "$SUBJECT"

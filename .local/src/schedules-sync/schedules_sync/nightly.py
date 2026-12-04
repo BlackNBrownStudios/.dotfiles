@@ -272,7 +272,9 @@ def quarantine_report(repo, base, old, t):
     kept beside QUARANTINE at their repo paths, one conditional listing per QUARANTINE_DIRS entry,
     so a pass where every listing is unchanged (a 304, free) asks for nothing more. None for no quarantine."""
     root = os.path.join(os.path.dirname(QUARANTINE), "quarantine", *repo.split("/"))
-    etags, files = dict(old.get("etags") or {}), dict(old.get("files") or {})
+    known = QUARANTINE_FILES + QUARANTINE_WITH  # a lane from before the repo paths kept bare names: drop them
+    etags = dict(old.get("etags") or {})
+    files = {p: s for p, s in (old.get("files") or {}).items() if p in known}
     today = t.astimezone().date().isoformat()
     changed = False
     for d in QUARANTINE_DIRS:
