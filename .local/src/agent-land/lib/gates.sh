@@ -442,3 +442,39 @@ plan_pr_refs() {
     grep -oE '(^|[^A-Za-z0-9_./-])([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+ ?#[0-9]+' |
     sed -E 's/^[^A-Za-z0-9_.-]//; s/ #/#/' | tr '[:upper:]' '[:lower:]' | sort -u || true
 }
+
+# foreign_merge: a squash lands only the head's tree, so it drops every parent the head merged in. A
+# merge on the head's first-parent line whose first parent is on <base> and whose second is not is
+# another history merged onto the base (a Forgejo catch-up of the GitHub mirror's main), so it lands as
+# a merge commit, which keeps that parent: .dotfiles-private#3 was squashed and the mirror's push stayed
+# non-fast-forward (ar-7535). A merge-up of <base> (second parent on it) or a `git pull` of the PR's own
+# branch (first parent off it) still squashes. Only the first-parent line: a merge inside a side branch
+# is that branch's own history, which a squash is meant to fold. A second parent off <base> is checked
+# again after a fetch, so a base that moved on since catch_up's fetch never reads a merge-up as foreign.
+foreign_merge() {
+  local m merges fetched='' out
+  [ "$method" = --squash ] || return 0
+  merges=$(git rev-list --first-parent --merges "$remote/$base..HEAD" 2>&1) ||
+    fail merge "listing the head's merges on $remote/$base: $(lastline "$merges")"
+  for m in $merges; do
+    on_base "$m^1" || continue
+    on_base "$m^2" && continue
+    if [ -z "$fetched" ]; then
+      out=$(git fetch -q "$remote" 2>&1) || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
+      fetched=1
+      on_base "$m^2" && continue
+    fi
+    method=--merge
+    echo "merge: ${m:0:8} merges a history from outside $remote/$base onto it, so #$pr lands as a merge commit, which keeps that parent, not a squash"
+    return 0
+  done
+}
+
+# on_base REV: 0 when REV is on <remote>/<base>, 1 when not. A git error (a missing ref or object) fails
+# the merge step: read as either answer, it would pick the merge method from a fault.
+on_base() {
+  local rc=0 err
+  err=$(git merge-base --is-ancestor "$1" "$remote/$base" 2>&1) || rc=$?
+  [ "$rc" -le 1 ] || fail merge "reading whether $1 is on $remote/$base: $(lastline "$err")"
+  return "$rc"
+}

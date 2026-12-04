@@ -73,6 +73,7 @@ git diff --name-only --no-renames 5eedbase5eedbase HEAD
 git rev-parse HEAD
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
+git rev-list --first-parent --merges origin/main..HEAD
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef
 gh pr view 42 --json state -q .state
 gh pr view 42 --json body -q .body
