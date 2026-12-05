@@ -449,6 +449,29 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   assert_equal "$(field a '.class|tojson')" '{"size":"m","kind":"fix"}'
 }
 
+@test "system: the area of the item's roadmap row goes on its session's row; a row with no area, a row off the roadmap and no item leave it null, and a re-observation keeps it" {
+  # NEGATIVE CONTROL: only a row with a well-formed `type(area):` prefix scopes a session; the rest
+  # read null (fleet-bench's _unscoped), never a role guessed from the item's type.
+  queue_stub
+  export SO_ROADMAP=roadmap-stub
+  printf '#!/usr/bin/env bash\n[ "$*" = "proj --json" ] || exit 9\necho %s\n' \
+    "'[{\"rows\":[{\"id\":\"r1\",\"size\":\"m\",\"kind\":\"fix\",\"area\":\"ci\"},{\"id\":\"r2\",\"size\":\"s\",\"kind\":\"untyped\",\"area\":\"\"}]}]'" > "$SANDBOX/bin/roadmap-stub"
+  chmod +x "$SANDBOX/bin/roadmap-stub"
+  {
+    jq -cn '{slug: "scoped", row: "proj:r1", type: "feat", sessions: "sess-a"}'
+    jq -cn '{slug: "bare", row: "proj:r2", type: "fix", sessions: "sess-b"}'
+  } > "$SANDBOX/items.jsonl"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(field a '.system|tojson')" '"ci"'
+  assert_equal "$(field b '.system|tojson')" 'null'
+  assert_equal "$(field c '.system|tojson')" 'null'
+  : > "$SANDBOX/items.jsonl"
+  run "$SUBJECT" run --all
+  assert_success
+  assert_equal "$(field a '.system|tojson')" '"ci"'
+}
+
 @test "projects: a session's queue items' projects count, so worst --project reaches a project that shares the checkout" {
   queue_stub
   # two items on one session (one in its own project, one empty, one absent) and a second sibling

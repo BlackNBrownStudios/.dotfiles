@@ -187,11 +187,12 @@
 #                                a frozen forecast against what the fleet did since, per session
 #   fleet-bench queue [--json]   the agent queue over BENCH_QUEUE_DAYS: done by outcome, PRs, per
 #                                day, wait and time to PR, from `agent-queue stats`
-#   fleet-bench models [--by class,lane] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (BENCH_ESCAPE_DAYS), cost, CI reds, first-pass
+#   fleet-bench models [--by class,role,lane] [--json] landed rate (real work only; canaries in their own column), redo rate, first-attempt approval, escaped per landed (BENCH_ESCAPE_DAYS), cost, CI reds, first-pass
 #                                share and window points per PR by model over BENCH_QUEUE_DAYS: queue
 #                                model= joined to outcomes, model-lane runs, pr-ci.jsonl and sources;
 #                                --by class splits each pairing by the task class on its outcome rows,
-#                                --by lane by the model-lane lane its run logged under, or both
+#                                --by role by the system of the item's board row (fix(ci) is ci; _unscoped when none),
+#                                --by lane by the model-lane lane its run logged under, or any of them together
 #   fleet-bench skills [--days N] [--json]
 #                                per skill, the queue items finished in the last N days (BENCH_QUEUE_DAYS)
 #                                whose sessions ran it, and how they turned out: landed rate, held
@@ -575,6 +576,8 @@ def ratio($a; $b): if $b == 0 then null else ($a / $b * 1000 | round) / 1000 end
 def landed: .outcome == "landed";
 # sids: the session ids of an item; the models, skills, sources and matrix tables share it
 def sids: (.sessions // "") | split(" ") | map(select(. != ""));
+# An item'"'"'s role (models --by role): the system on its sessions'"'"' outcome rows ($o), else the role its lane run logged ($rix), else _unscoped.
+def item_role($o; $rix): ([sids[] | $o[.].system // empty | select(. != "")] | first) // ($rix[.lane_run // ""].role // "" | select(. != "")) // "_unscoped";
 def rated: .outcome | IN("landed", "no-pr", "failed");
 # move($before; $after; $dir; $flat): improved or regressed when the value moved more than $flat
 # (relative) the way $dir says (-1 lower is better, 1 higher), flat inside that, - with no value
