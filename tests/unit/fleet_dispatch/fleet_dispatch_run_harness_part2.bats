@@ -503,3 +503,26 @@ done_on() {
   assert_failure
   assert_output --partial 'start: no repo to cut a worktree from for game (--cwd)'
 }
+
+# ar-7614: on 2026-12-03 and 12-04 no worker took a unity-core item, so each pass started it on the lease holder
+# (razer-laptop, no unity-core clone), and 60 starts FAILED there.
+@test "an item no worker takes waits when this machine has no checkout of its repo" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  echo "$SANDBOX/repos/game" > "$NOTES_FIXTURE/ssh.missing"
+  rm -rf "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'no repo to cut a worktree from'
+  assert_output --partial "this machine has no checkout of $SANDBOX/repos/game, and no fleet worker with one takes it now"
+  # A hold by design, like a full share: NOOP, never the BLOCKED fleet-liveness reads as a stall.
+  assert_output --partial 'no checkout here for game: '
+  assert_equal "$(outcome)" NOOP
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the item left the queue: $output"
+  # Negative control: with the checkout here, the same pass starts it here.
+  mkdir -p "$SANDBOX/repos/game"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item fix-menu'
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: "
+}

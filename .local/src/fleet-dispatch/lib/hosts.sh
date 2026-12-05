@@ -276,6 +276,16 @@ here_runs() {
   [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ]
 }
 
+# here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
+# project maps), or nothing; a project that maps none is start_fresh's to refuse. pick_holds reads it before a start here: razer-laptop
+# held the lease with no unity-core clone, and each pass no worker took a unity-core item it started one
+# there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
+here_clone_why() {
+  local p dir
+  p=$(jq -r .project <<<"$1"); dir=$(repo_dir "$p")
+  [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
+}
+
 # host_takers <item json> -> the roster's workers provisioned for this item, one name a line: an
 # item with no cloud route, heavy or light, plan or none (host_agent), in a repo the worker has cloned (fleet_repos,
 # fleet_repos_extra), on a harness the worker runs (host_runs: its kit, and past claude fleet_harnesses, probed ready),
