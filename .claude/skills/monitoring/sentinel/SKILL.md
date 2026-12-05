@@ -177,7 +177,7 @@ jq -r --arg w <name> '.. | objects | select(has("channel")) | select(.telemetry 
 
 Why: a target naming a gone watch trips `release-links` (`hub releases check`); ar-6865 removed `prod-mercury-payouts` without it (ar-5591).
 
-Then `rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
+Then `rm ~/.agent/watches/<name>.yaml`, its `~/.local/state/watch-companion/<name>.*` state and its `~/.agent/quarantine/<name>.*` quarantine. The
 watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`

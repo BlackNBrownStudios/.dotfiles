@@ -58,8 +58,9 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger), never the bulk logs.
-    NOW_PATHS=(queue asks presence lease-ready intake)
+    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger; quarantine:
+    # each Sentinel watch's quarantine, which watch-companion-loop writes on any machine), never the bulk logs.
+    NOW_PATHS=(queue asks presence lease-ready intake quarantine)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
@@ -214,6 +215,11 @@ apply_merge_drivers() {
   # bring back a bullet `lessons supersede`, `archive` or `compact` removed on the other host. Set
   # here, as the lines above are, so no peer waits on another's tracked .gitattributes.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=lesson')
+  # A watch's quarantine merge=lease (ar-7628): a session on any machine takes or renews one, and the Sentinel
+  # pass on the lease holder ends it (it reads OK, or UNTIL passed), so when both changed it in one sync window
+  # the holder's copy wins whole, as for its singleton state. An end empties the file rather than deleting it,
+  # since a delete against an edit still conflicts and no driver sees it.
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('quarantine/* merge=lease')
   # A plan merge=plan (ar-7188): two hosts tick one phase, or append Results, in one sync window.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('plans/**/*.md merge=plan')
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending

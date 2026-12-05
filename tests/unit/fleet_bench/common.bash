@@ -199,7 +199,8 @@ kpi_fixture() {
 triage_setup() {
   kpi_setup
   export TRIAGE_SYSTEMCTL=systemctl-stub TRIAGE_WATCH_STATE="$SANDBOX/wc" TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_RED_CMD=true
-  mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES"; : > "$SANDBOX/failed"
+  export SENTINEL_QUARANTINE="$SANDBOX/quarantine"   # the store's quarantine dir (sentinel-watch.sh watch_quarantine_dir)
+  mkdir -p "$TRIAGE_WATCH_STATE" "$TRIAGE_WATCHES" "$SENTINEL_QUARANTINE"; : > "$SANDBOX/failed"
   printf '#!/usr/bin/env bash\nF=%q\n' "$SANDBOX/failed" > "$SANDBOX/bin/systemctl-stub"
   cat >> "$SANDBOX/bin/systemctl-stub" <<'SC'
 case "$2" in
