@@ -2,16 +2,17 @@
 # fleet-bench lib/board.sh: the board-cleanup report: the board subcommand, open agent rows by category per board, and its --vs table.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# board [--json] [--vs FILE] [--oldest N] -- the board-cleanup report (that skill's steps 2 and 9): per board,
+# board [--json] [--vs FILE] [--oldest N] | --tree -- the board-cleanup report (that skill's steps 2 and 9): per board,
 # its open agent-lane rows by category (priority, doing with no live queue item, untriaged, no detail line, no
 # brief, no points, no epic, older than 14 and 30 days, notes doctor findings), the fleet lines room and chain
 # own (read from them, never counted here), and the oldest rows left; --vs reads an earlier --json and prints
-# before against after.
+# before against after. --tree lists every open row of both lanes instead, as epic trees (board_tree).
 cmd_board() {
-  local json=0 vs='' oldest=$BOARD_OLDEST args=("$@") usage="usage: fleet-bench board [--json] [--vs FILE] [--oldest N]" now_json
+  local json=0 vs='' tree=0 oldest=$BOARD_OLDEST args=("$@") usage="usage: fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree" now_json
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1 ;;
+      --tree) tree=1 ;;
       --vs) [ -n "${2:-}" ] || { say "$usage"; return 2; }; vs=$2; shift ;;
       --oldest) oldest=${2:-}; shift ;;
       *) say "$usage"; return 2 ;;
@@ -21,7 +22,9 @@ cmd_board() {
   case "$oldest" in ""|*[!0-9]*) say "board: --oldest is a whole number of rows"; return 2 ;; esac
   [ -z "$vs" ] || [ "$json" = 0 ] || { say "board: --vs prints the table; save a --json read without it"; return 2; }
   [ -z "$vs" ] || jq -e '.boards | arrays' "$vs" >/dev/null 2>&1 || { say "board: $vs is not a fleet-bench board --json"; return 2; }
+  [ "$tree" = 0 ] || [ "$json$vs" = 0 ] || { say "board: --tree prints its own table, without --json or --vs"; return 2; }
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_board "${args[@]}"; return; }
+  if [ "$tree" = 1 ]; then board_tree; return; fi
   board_reads || return 1
   now_json=$(board_json "$oldest") || { say "board: the count failed"; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$now_json"
@@ -91,6 +94,41 @@ board_json() {
        queue_active: (if $items == null then null else $items | length end),
        doctor: (if $doc == null then null else [$doc[]] | add // 0 end),
        total: ($rows | counts), boards: $boards}'
+}
+
+# board_tree -> every open or started row of both lanes (the focus lane, the daily note, is not a board) as
+# markdown: per board, biggest first, each epic followed by its open rows, depth marked by "+ " in the title, and
+# last the rows with no open epic. who says who acts: a human-lane row is "you", with its capability key when it
+# has one; an agent row is "agent", with the live queue item that works it; an epic is whoever holds its open
+# rows ("agent", "you" or "agent, you"), "-" when it holds none. why is the row's #why/ reason, then #requested.
+# A child sits under its epic even when the epic is on another board; a parent chain is followed 8 deep at most.
+board_tree() {
+  local c=$BENCH_READ_CACHE
+  bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$c/tree.feed" && [ -s "$c/tree.feed" ] \
+    || { say "board: the board feed cannot be read"; return 1; }
+  bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs . > "$c/tree.items" 2>/dev/null || { echo '[]' > "$c/tree.items"; warn "board: the queue cannot be read, so no row names its item"; }
+  jq -rn --argjson t "$(now)" --slurpfile f "$c/tree.feed" --slurpfile i "$c/tree.items" "$JQ_LIB"'
+    def prank: {urgent: 0, high: 1, normal: 2, low: 3}[.priority // ""] // 4;
+    def cell: tostring | gsub("\\|"; "/") | gsub("[\r\n]"; " ");
+    def capability: [(.details // [])[] | capture("^capability: *(?<k>[^;]+)") | .k] | first // null;
+    [$f[0].rows[] | select((.lane == "agent" or .lane == "human") and (.state == "open" or .state == "doing"))] as $rows
+    | ($rows | map({key: .id, value: .}) | from_entries) as $byid
+    | ($rows | map(select(.parent != null and $byid[.parent] != null)) | group_by(.parent) | map({key: .[0].parent, value: sort_by(prank, .id)}) | from_entries) as $kids
+    | ([$i[0][]? | {key: (rowkey // empty), value: .slug}] | from_entries) as $item
+    | def holders($d): if $d > 8 then [] else ($kids[.id] // []) | map(if .type == "epic" then holders($d + 1) else [.lane] end) | add // [] end;
+      def who: if .type == "epic" then (holders(0) | unique | map(if . == "human" then "you" else . end) | if length == 0 then "-" else join(", ") end)
+        elif .lane == "human" then ("you" + (capability | if . then ": \(.)" else "" end))
+        else ("agent" + ($item[.project + ":" + .id] | if . then ": \(.)" else "" end)) end;
+      def why: [(.prio_why // empty), (if .requested == true and .prio_why != "requested" then "requested" else empty end)] | if length == 0 then "-" else join(", ") end;
+      def line($d): "| \(.id) | \(("+ " * $d) + (.text // "" | gsub(" #[^ ]+"; "") | gsub(" *<!--.*$"; "") | .[:100]) | cell) | \(.state) | \(.priority // "-") | \(who | cell) | \(why | cell) |";
+      def walk_tree($d): line($d), (if $d < 8 then ($kids[.id] // [])[] | walk_tree($d + 1) else empty end);
+      ($rows | map(select(.parent == null or $byid[.parent] == null))) as $roots
+    | "board tree \($t | strflocaltime("%Y-%m-%d")): \($rows | length) open rows, \($rows | map(select(.lane == "agent")) | length) agent and \($rows | map(select(.lane == "human")) | length) yours, \($rows | map(select(.type == "epic")) | length) of them epics",
+      ($roots | group_by([.profile, .project]) | sort_by(-length, .[0].profile + "/" + .[0].project)[]
+        | (.[0].profile + "/" + .[0].project) as $b
+        | "", "### \($b)", "", "| id | title | state | priority | who | why |", "|---|---|---|---|---|---|",
+          (map(select(.type == "epic")) | sort_by(prank, .id)[] | walk_tree(0)),
+          (map(select(.type != "epic")) | sort_by(prank, .id) | if length > 0 then "| - | (no open epic) | | | | |", (.[] | walk_tree(1)) else empty end))'
 }
 
 # board_vs <before file> <now json> -> `| metric | before | after |` over the fleet lines and the totals, then
