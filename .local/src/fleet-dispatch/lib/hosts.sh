@@ -266,6 +266,16 @@ host_lacks_clone() {
   case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
+# here_runs <item json> -- this machine can start the item: it has the project's checkout, and for a
+# needs:cluster item it holds the tools lease (cluster_login_why). An item it cannot run goes to the
+# workstation before it is tried here (pick_item): with razer-laptop holding the lease, unity-core,
+# tilecast and audio are cloned only on the workstation, and the cluster login is only there.
+here_runs() {
+  local dir
+  dir=$(repo_dir "$(jq -r .project <<<"$1")")
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ]
+}
+
 # host_takers <item json> -> the roster's workers provisioned for this item, one name a line: an
 # item with no cloud route, heavy or light, plan or none (host_agent), in a repo the worker has cloned (fleet_repos,
 # fleet_repos_extra), on a harness the worker runs (host_runs: its kit, and past claude fleet_harnesses, probed ready),
@@ -317,20 +327,32 @@ host_share() {
   room_share "${HOST_FREE[$1]:-0}" "${HOST_MAX[$1]:-0}" "${load:-0}" "${cores:-1}" "${mem:--1}"
 }
 
-# place_host <item json> [first] -> the worker host_takers names that takes a session of the
+# place_host <item json> [first|last] -> the worker host_takers names that takes a session of the
 # item's run units (weight_units) now and has the most free room (host_share); the first in roster order
-# on a tie.
+# on a tie. The workstation (the roster row with `local`, its ansible_connection) is a worker only while
+# another peer holds the lease, and it goes last whatever host that is: only "last" names it, and
+# pick_item asks for it after this machine's own room. With razer-laptop holding the lease the
+# workstation was its roomiest worker and took 211 of 580 starts 12-03 to 12-05 (ar-7609).
 place_host() {
-  local name need share best='' top=-1
+  local name need share best='' top=-1 ws
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  ws=$'\n'$(fleet_peer_rows | jq -r 'select(.local == true) | .name')$'\n'
   while IFS= read -r name; do
+    case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" = last ] || continue ;; *) [ "${2:-}" != last ] || continue ;; esac
     [ -n "${HOST_PROBE[$name]:-}" ] && [ -z "$(host_why "$name" "$need")" ] || continue
     share=$(host_share "$name")
     [ "$share" -gt "$top" ] && { best=$name top=$share; }
   done < <(host_takers "$1" "${2:-}")
   [ -n "$best" ] || return 1
   echo "$best"
+}
+
+# place_ahead <item json> -> the worker the item goes to ahead of this machine: one whose fleet_first names
+# its class, else the roomiest other worker (place_host), else the workstation when this machine cannot
+# run the item (here_runs). pick_item tries this machine's own room next, and the workstation last.
+place_ahead() {
+  place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
 # stuck_on <worker> -> how many of its Claude items, started over DISPATCH_REAP_GRACE ago, have no
