@@ -366,7 +366,7 @@ start_fresh() {
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
   [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
-  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
+  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`
