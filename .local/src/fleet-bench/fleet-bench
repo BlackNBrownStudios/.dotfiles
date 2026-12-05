@@ -246,6 +246,8 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/kpi.sh"
 # shellcheck source=/dev/null
+. "$SPLIT_DIR/lib/board.sh"
+# shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/reds.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/routes.sh"
