@@ -83,7 +83,7 @@ pace_target() {
   if human_here; then TARGET=$DISPATCH_TARGET_PRESENT TARGET_WHEN=present
   else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
-  spare=$(jq -r '.fleet.spare // empty' <<<"${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}" 2>/dev/null)
+  spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
   live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
     "$FLEET_STATE_FILE" 2>/dev/null)
@@ -518,6 +518,9 @@ human_floor_start() {
 # plan_load_past -> the machine holds a start on the plan load floor goes past (PLAN_PASS), or nothing.
 plan_load_past() { [ "${PLAN_PASS:-0}" = 1 ] || return 0; PLAN_PASS=0 machine_here_why; }
 
+# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
+
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
 # start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
@@ -529,7 +532,7 @@ plan_load_past() { [ "${PLAN_PASS:-0}" = 1 ] || return 0; PLAN_PASS=0 machine_he
 acct_room() {
   local lift=false pick unread
   ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
-  [ -n "${ACCT_ROWS:-}" ] || ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  ACCT_ROWS=$(acct_rows)
   if ! jq -e '.accounts | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
     ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
@@ -643,7 +646,7 @@ chain_floor_start() {
 # Rc FLOOR_SHUT when nothing is due.
 other_source_start() {
   local items rows slots open s v fresh
-  rows=${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}
+  rows=$(acct_rows)
   open=$(jq -c --slurpfile map "$HARNESSES" '[.sources[]? | select(.room.ok == true) | .name] as $ok
     | [$map[0].harnesses | to_entries[]? | select(.value.source as $s | $s != null and any($ok[]; . == $s)) | .key]' <<<"$rows" 2>/dev/null)
   slots=$(jq -r --slurpfile map "$HARNESSES" '[$map[0].harnesses[]? | .source // empty] as $s
