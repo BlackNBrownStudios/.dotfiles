@@ -19,7 +19,7 @@
 //! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them on whichever host,
-//! and 0 takes none. The count reads every host's intake ledger (`~/.agent/intake/<host>.jsonl`,
+//! and 0 takes none. The count reads every host's intake ledger (`~/.agent/intake/<host>/<day>.jsonl`,
 //! [`ledger_note`]), which the agent store syncs: the ingest record is this machine's own, and a
 //! count of it let each host admit a full cap a board a day (ar-7571).
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
@@ -253,83 +253,67 @@ fn counts_in(t: &Table, e: &Event, project: &str) -> bool {
 }
 
 /// New agent rows `events` count against `project`.
-fn admitted(events: &[Event], project: &str) -> usize {
+fn admitted<'a>(events: impl IntoIterator<Item = &'a Event>, project: &str) -> usize {
     events
-        .iter()
+        .into_iter()
         .filter(|e| counts_toward_cap(e, project))
         .count()
 }
 
-/// The local days a host's ledger keeps: `notes ingest cap` reads up to a week, and a day over
-/// covers a host stamping in another zone.
-const LEDGER_KEEP_DAYS: i64 = 8;
-/// Past this size a host's ledger drops its lines older than [`LEDGER_KEEP_DAYS`]. A day of the
-/// fleet's counted rows is under 100 KB, so a prune runs about once a week, never on each append.
-const LEDGER_MAX_BYTES: u64 = 1024 * 1024;
+/// The local days of ledger files a host keeps: `notes ingest cap` reads up to a week.
+const LEDGER_KEEP_DAYS: i64 = 8; // mechanism: covers notes ingest cap's week plus a day of zone skew
 
-/// This host's ledger file under `p.intake_ledger`: `<short hostname>.jsonl`. Only this host writes
-/// it, so the agent store's sync merges each host's file with no conflict.
-fn ledger_file(p: &Profile) -> std::path::PathBuf {
-    let host = crate::config::detect_hostname();
-    let host = host.split('.').next().unwrap_or_default();
-    let host = if host.is_empty() { "unknown" } else { host };
-    p.intake_ledger.join(format!("{host}.jsonl"))
+/// This host's ledger dir under `p.intake_ledger`: its short hostname. Only this host writes in it,
+/// so the agent store's sync merges each host's files with no conflict.
+fn ledger_dir(p: &Profile) -> std::path::PathBuf {
+    static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    let host = HOST.get_or_init(|| {
+        let h = crate::config::detect_hostname();
+        let h = h.split('.').next().filter(|h| !h.is_empty());
+        h.unwrap_or("unknown").to_string()
+    });
+    p.intake_ledger.join(host)
 }
 
-/// Append `e` to this host's intake ledger when it is a new agent row the cap counts
-/// ([`counts_toward_cap`]). The cap reads every host's ledger ([`ledger_events`]), so a board's
-/// count is the fleet's, not this machine's: the ingest record is per machine, and with each host
-/// counting only its own rows every host admitted a full cap a board a day (ar-7571). Best effort,
-/// like [`ingest::record`], which calls it.
+/// Append `e` to this host's intake ledger, `<host>/<local day>.jsonl`, when it is an agent row
+/// added or filed on a board: the cap reads every host's ledger ([`ledger_events`]) and applies its
+/// rules there ([`counts_toward_cap`]), so a board's count is the fleet's, not this machine's. The
+/// ingest record is per machine, and with each host counting only its own rows every host admitted
+/// a full cap a board a day (ar-7571). The first write of a day deletes this host's files past
+/// [`LEDGER_KEEP_DAYS`]. Best effort, like [`ingest::record`], which calls it.
 pub(crate) fn ledger_note(p: &Profile, e: &Event) {
-    if e.lane != "agent" || e.action == CAPPED {
+    if e.lane != "agent" || e.action == CAPPED || board_of(e).is_empty() {
         return;
     }
-    let board = board_of(e);
-    if board.is_empty() || !counts_toward_cap(e, board) {
-        return;
-    }
-    let path = ledger_file(p);
-    let res = (|| -> std::io::Result<()> {
-        use std::io::Write;
-        if let Some(dir) = path.parent() {
-            std::fs::create_dir_all(dir)?;
-        }
-        let line = serde_json::to_string(e).map_err(std::io::Error::other)?;
-        let mut f = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        // One write, so two sessions on this host appending at once cannot interleave within a line.
-        f.write_all(format!("{line}\n").as_bytes())?;
-        if f.metadata()?.len() > LEDGER_MAX_BYTES {
-            ledger_prune(&path)?;
-        }
-        Ok(())
-    })();
-    if let Err(err) = res {
+    let dir = ledger_dir(p);
+    let today = chrono::Local::now().date_naive();
+    let path = dir.join(format!("{today}.jsonl"));
+    let new_day = !path.exists();
+    if let Err(err) = ingest::append(&path, e) {
         eprintln!("intake ledger not written ({}): {err}", path.display());
     }
+    if new_day {
+        for (old, day) in ledger_files(&dir) {
+            if day < today - chrono::Duration::days(LEDGER_KEEP_DAYS) {
+                let _ = std::fs::remove_file(old);
+            }
+        }
+    }
 }
 
-/// Keep the lines of `path` from the last [`LEDGER_KEEP_DAYS`] local days, through a temp file
-/// renamed over it, so a sync never commits half a file (store-sync keeps `intake/*.tmp` local).
-fn ledger_prune(path: &std::path::Path) -> std::io::Result<()> {
-    let cut = chrono::Local::now().date_naive() - chrono::Duration::days(LEDGER_KEEP_DAYS);
-    let text = std::fs::read_to_string(path)?;
-    let kept: String = text
-        .lines()
-        .filter(|l| {
-            serde_json::from_str::<Event>(l)
-                .ok()
-                .and_then(|e| local_day(&e))
-                .is_some_and(|d| d > cut)
+/// The `<day>.jsonl` files of one host's ledger dir, with their day.
+fn ledger_files(dir: &std::path::Path) -> Vec<(std::path::PathBuf, chrono::NaiveDate)> {
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return vec![];
+    };
+    rd.flatten()
+        .map(|f| f.path())
+        .filter_map(|path| {
+            let stem = path.file_name()?.to_str()?.strip_suffix(".jsonl")?;
+            let day = chrono::NaiveDate::parse_from_str(stem, "%Y-%m-%d").ok()?;
+            Some((path, day))
         })
-        .map(|l| format!("{l}\n"))
-        .collect();
-    let tmp = path.with_extension("jsonl.tmp");
-    std::fs::write(&tmp, kept)?;
-    std::fs::rename(&tmp, path)
+        .collect()
 }
 
 /// The local day `e` happened on, whatever zone its host stamped it in.
@@ -339,33 +323,28 @@ fn local_day(e: &Event) -> Option<chrono::NaiveDate> {
         .map(|t| t.with_timezone(&chrono::Local).date_naive())
 }
 
-/// Every host's ledger lines (`<p.intake_ledger>/*.jsonl`): the rows the fleet's boards admitted.
-/// A line that does not read as an event is skipped.
-fn ledger_events(p: &Profile) -> Vec<Event> {
-    let Ok(dir) = std::fs::read_dir(&p.intake_ledger) else {
+/// Every host's ledger events whose local day is in `from..=to`. A file is named by its writer's
+/// local day, so a day either side is read too and each event is kept by its own stamp.
+fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) -> Vec<Event> {
+    let Ok(hosts) = std::fs::read_dir(&p.intake_ledger) else {
         return vec![];
     };
+    let one = chrono::Duration::days(1);
     let mut out = vec![];
-    for f in dir.flatten() {
-        let path = f.path();
-        if path.extension().and_then(|x| x.to_str()) != Some("jsonl") {
-            continue;
+    for host in hosts.flatten() {
+        for (path, day) in ledger_files(&host.path()) {
+            if day < from - one || day > to + one {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).unwrap_or_default();
+            out.extend(
+                text.lines()
+                    .filter_map(|l| serde_json::from_str::<Event>(l).ok())
+                    .filter(|e| local_day(e).is_some_and(|d| d >= from && d <= to)),
+            );
         }
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        out.extend(
-            text.lines()
-                .filter_map(|l| serde_json::from_str::<Event>(l).ok()),
-        );
     }
     out
-}
-
-/// The fleet's ledger events on the local day `day`.
-fn ledger_day(p: &Profile, day: chrono::NaiveDate) -> Vec<Event> {
-    ledger_events(p)
-        .into_iter()
-        .filter(|e| local_day(e) == Some(day))
-        .collect()
 }
 
 /// Why `project`'s board takes no more new rows today, or None when `taken` is under `cap`.
@@ -407,19 +386,19 @@ pub(crate) fn cap_refusal(
     if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
-    let now = chrono::Local::now();
-    let today = now.format("%Y-%m-%d").to_string();
-    let events = ingest::on_day(p, &today);
     let why = if let Some(hold) = crate::stages::intake_held()? {
         Some(closed_why(project, &hold))
     } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
         let cap = crate::config::intake_daily_cap()? as usize;
-        let fleet = ledger_day(p, now.date_naive());
+        let today = chrono::Local::now().date_naive();
+        let fleet = ledger_events(p, today, today);
         cap_why(project, admitted(&fleet, project) + pending, cap)
     };
     if let Some(w) = &why {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        let events = ingest::on_day(p, &today);
         // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
         let text = crate::md::task_text(row);
         let held = |e: &Event| e.action == CAPPED && e.from == project && e.text == text;
@@ -445,7 +424,7 @@ pub struct DayCap {
 
 /// The projects `notes ingest cap` lists: every gated one (agent-runtime always shows, even on a
 /// quiet day), and any other whose board took or was refused a row in `events`.
-fn capped_projects(events: &[Event]) -> Vec<String> {
+fn capped_projects<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<String> {
     let mut out = crate::config::intake_gated();
     for e in events {
         let board = board_of(e);
@@ -464,32 +443,27 @@ fn capped_projects(events: &[Event]) -> Vec<String> {
 /// every host's ledger, as the cap counts them) and rows the cap refused on this host ([`CAPPED`],
 /// from its ingest record). A day an ungated board did neither has no line.
 pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
-    let refusals: Vec<Event> = ingest::recent(p, days.max(1))
+    let days = days.max(1);
+    let refusals: Vec<Event> = ingest::recent(p, days)
         .into_iter()
         .filter(|e| e.action == CAPPED)
         .collect();
-    let fleet = ledger_events(p);
-    let projects = capped_projects(&[&refusals[..], &fleet[..]].concat());
-    let gated = crate::config::intake_gated();
     let today = chrono::Local::now().date_naive();
+    let fleet = ledger_events(p, today - chrono::Duration::days(days - 1), today);
+    let projects = capped_projects(refusals.iter().chain(&fleet));
+    let gated = crate::config::intake_gated();
     let cap = crate::config::intake_daily_cap()?;
     let mut out = Vec::new();
-    for back in (0..days.max(1)).rev() {
-        let date = (today - chrono::Duration::days(back))
-            .format("%Y-%m-%d")
-            .to_string();
-        let day_date = today - chrono::Duration::days(back);
-        let admitted_day: Vec<Event> = fleet
-            .iter()
-            .filter(|e| local_day(e) == Some(day_date))
-            .cloned()
-            .collect();
+    for back in (0..days).rev() {
+        let day = today - chrono::Duration::days(back);
+        let date = day.format("%Y-%m-%d").to_string();
         for project in projects.iter().cloned() {
             let refused = refusals
                 .iter()
                 .filter(|e| e.ts.starts_with(&date) && e.from == project)
                 .count();
-            let admitted = admitted(&admitted_day, &project);
+            let on_day = fleet.iter().filter(|e| local_day(e) == Some(day));
+            let admitted = admitted(on_day, &project);
             // A quiet day of an ungated board is no line; a gated one always is (agent-runtime's KPIs).
             if refused + admitted == 0 && !gated.contains(&project) {
                 continue;
@@ -873,6 +847,14 @@ mod tests {
         e
     }
 
+    /// `events` as ledger JSONL.
+    fn ledger_lines(events: &[Event]) -> String {
+        events
+            .iter()
+            .map(|e| serde_json::to_string(e).unwrap() + "\n")
+            .collect()
+    }
+
     #[test]
     fn a_board_counts_the_new_rows_every_host_admitted_not_only_this_machines() {
         let dir = std::env::temp_dir().join(format!("gate-ledger-{}", std::process::id()));
@@ -880,7 +862,7 @@ mod tests {
         let p = crate::config::test_profile(dir.to_str().unwrap());
         let now = chrono::Local::now();
         let cap = crate::config::intake_daily_cap().unwrap() as usize;
-        // This host files one gungan row; what the cap counts goes in its ledger, the rest does not.
+        // This host files one counted gungan row, a plan phase and a person's row.
         ingest::record(&p, &added("gungan", "chore(ci): one", &now.to_rfc3339()));
         let mut phase = added("gungan", "feat(x): a phase", &now.to_rfc3339());
         phase.origin = Some(crate::project_tasks::ORIGIN_PLAN.into());
@@ -888,39 +870,27 @@ mod tests {
         let mut human = added("gungan", "fix(x): a person's row", &now.to_rfc3339());
         human.lane = "human".into();
         ingest::record(&p, &human);
-        let mine = std::fs::read_to_string(ledger_file(&p)).unwrap();
-        assert_eq!(mine.lines().count(), 1, "{mine}");
-        // Another host (razer-laptop on 11-30, ar-7571) filed the rest of the cap, stamped in UTC,
-        // plus one row yesterday and one on another board, which do not count today.
+        let today = now.date_naive();
+        assert_eq!(admitted(&ledger_events(&p, today, today), "gungan"), 1);
+        // Another host (razer-laptop on 11-30, ar-7571) filed the rest of the cap, stamped in UTC
+        // in a file named by its UTC day, plus one row yesterday and one on another board.
         let utc = now.with_timezone(&chrono::Utc);
-        let mut other: String = (1..cap)
-            .map(|i| {
-                serde_json::to_string(&added(
-                    "gungan",
-                    &format!("chore(ci): {i}"),
-                    &utc.to_rfc3339(),
-                ))
-                .unwrap()
-                    + "\n"
-            })
+        let mut rows: Vec<Event> = (1..cap)
+            .map(|i| added("gungan", &format!("chore(ci): {i}"), &utc.to_rfc3339()))
             .collect();
-        let yesterday = (now - chrono::Duration::days(1)).to_rfc3339();
-        for e in [
-            added("gungan", "old", &yesterday),
-            added("other", "x", &now.to_rfc3339()),
-        ] {
-            other += &(serde_json::to_string(&e).unwrap() + "\n");
-        }
-        std::fs::write(p.intake_ledger.join("ar7571-other-host.jsonl"), other).unwrap();
+        rows.push(added("other", "x", &utc.to_rfc3339()));
+        let other = p.intake_ledger.join("ar7571-other-host");
+        std::fs::create_dir_all(&other).unwrap();
+        let named = other.join(format!("{}.jsonl", utc.date_naive()));
+        std::fs::write(named, ledger_lines(&rows)).unwrap();
+        let yesterday = now - chrono::Duration::days(1);
+        let old = [added("gungan", "old", &yesterday.to_rfc3339())];
+        let named = other.join(format!("{}.jsonl", yesterday.date_naive()));
+        std::fs::write(named, ledger_lines(&old)).unwrap();
         // NEGATIVE CONTROL: this machine's record alone holds one row, under the cap (the bug).
-        assert_eq!(
-            admitted(
-                &ingest::on_day(&p, &now.format("%Y-%m-%d").to_string()),
-                "gungan"
-            ),
-            1
-        );
-        assert_eq!(admitted(&ledger_day(&p, now.date_naive()), "gungan"), cap);
+        let local = ingest::on_day(&p, &now.format("%Y-%m-%d").to_string());
+        assert_eq!(admitted(&local, "gungan"), 1);
+        assert_eq!(admitted(&ledger_events(&p, today, today), "gungan"), cap);
         let why = cap_refusal(&p, "gungan", "- [ ] chore(ci): one more", None, 0).unwrap();
         assert!(why.is_some_and(|w| w.contains("has taken its")));
         assert_eq!(
@@ -931,32 +901,33 @@ mod tests {
     }
 
     #[test]
-    fn a_prune_keeps_the_ledger_days_the_cap_reads() {
-        let dir = std::env::temp_dir().join(format!("gate-ledger-prune-{}", std::process::id()));
+    fn a_new_ledger_day_deletes_only_this_hosts_files_past_the_days_kept() {
+        let dir = std::env::temp_dir().join(format!("gate-ledger-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        let path = dir.join("host.jsonl");
-        let now = chrono::Local::now();
-        let at = |days: i64| (now - chrono::Duration::days(days)).to_rfc3339();
-        let lines: String = [0, LEDGER_KEEP_DAYS - 1, LEDGER_KEEP_DAYS + 1]
-            .iter()
-            .map(|d| {
-                serde_json::to_string(&added("gungan", &format!("d{d}"), &at(*d))).unwrap() + "\n"
-            })
-            .collect();
-        std::fs::write(&path, format!("{lines}not an event\n")).unwrap();
-        ledger_prune(&path).unwrap();
-        let kept = std::fs::read_to_string(&path).unwrap();
-        assert!(
-            kept.contains("\"d0\"") && kept.contains(&format!("\"d{}\"", LEDGER_KEEP_DAYS - 1)),
-            "{kept}"
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let mine = ledger_dir(&p);
+        std::fs::create_dir_all(&mine).unwrap();
+        let today = chrono::Local::now().date_naive();
+        let day = |back: i64| format!("{}.jsonl", today - chrono::Duration::days(back));
+        for name in [
+            day(LEDGER_KEEP_DAYS),
+            day(LEDGER_KEEP_DAYS + 1),
+            "notes.txt".into(),
+        ] {
+            std::fs::write(mine.join(name), "").unwrap();
+        }
+        ledger_note(
+            &p,
+            &added(
+                "gungan",
+                "chore(ci): one",
+                &chrono::Local::now().to_rfc3339(),
+            ),
         );
-        assert!(
-            !kept.contains(&format!("\"d{}\"", LEDGER_KEEP_DAYS + 1))
-                && !kept.contains("not an event"),
-            "{kept}"
-        );
-        assert!(!path.with_extension("jsonl.tmp").exists());
+        assert!(mine.join(day(0)).exists());
+        assert!(mine.join(day(LEDGER_KEEP_DAYS)).exists());
+        assert!(!mine.join(day(LEDGER_KEEP_DAYS + 1)).exists());
+        assert!(mine.join("notes.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
