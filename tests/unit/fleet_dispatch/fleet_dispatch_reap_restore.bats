@@ -192,7 +192,8 @@ load 'common'
   assert_equal "$(agent-queue show prd --json | jq -r '[.state, .pr] | join(" ")')" "waiting o/game#14"
   # Negative control: an answered ask holds nothing, so dispatch starts that item as it is.
   [ -n "$(qitem queued answered)" ] || fail "an item its answered ask released left the queue"
-  assert_not_called "gm-7"
+  # agent-queue list joins each item's row (`notes board --json --id`, board_ids), a read; nothing else touches gm-7.
+  if grep -v '^notes board --json' "$NOTES_FIXTURE/calls.log" | grep -qF gm-7; then fail "the answered item's row was touched"; fi
   grep -q "reap: queue item rowed returned to its board row behind ask $id" "$FLEET_DISPATCH_DIR"/log.md || fail "the sweep was not logged"
 }
 
