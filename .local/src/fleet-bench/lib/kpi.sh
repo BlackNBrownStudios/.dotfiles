@@ -296,7 +296,8 @@ queue_section() {
 # the `(area)` of the item's board row, fix(ci) -> ci, stamped by agentctl-session-outcomes), else the role
 # model-lane logged on the item's run (`model-lane log --role`: a subagent's agent type, a runner's conf);
 # _unscoped is an item with neither, never a role guessed from its title. With role, redo counts the
-# runs that carry that role, so a run logged before the field reads _unscoped.
+# runs of that role: a run of an item in the window takes the item's own role, so an item and its redo
+# never split across two rows; a run of no item in the window takes the role it logged, else _unscoped.
 # lane is the model-lane lane the item's run logged under (the
 # run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
 # own lane's landings; with lane alone, redo counts the runs of that lane. This is the evidence a
@@ -343,9 +344,9 @@ models_json() {
                c: (if $cl then cls else null end), ro: (if $rl then item_role($o; $rix) else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $every
     | ($every | map(select(finished_since($qday)))) as $all | ($every | map(select(finished_since($eday) and landed and (canary | not)))) as $elanded
     | ($all | map(select(.outcome != "cancelled"))) as $done
-    | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret
+    | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret | ($every | map(select(.slug and .ro) | {key: .slug, value: .ro}) | from_entries) as $irole
     | ($runs | map(select(($vix[.id] | not) and (.ts | epoch) >= $since)
-        | . + {h: run_type, ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted"), r: (.role // "_unscoped")})) as $rs
+        | . + {h: run_type, ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted"), r: ($irole[.item // ""] // .role // "_unscoped")})) as $rs
     # $firsts: the first rated run of each item on any pair (eval lane left out), so an item a trainee had
     # rejected is a miss for the trainee pair and no first success for the claude run that landed it.
     | ($rs | map(select(.outcome and .lane != "eval")) | group_by(.item // .id) | map(min_by(.ts))) as $firsts
@@ -406,7 +407,7 @@ models_section() {
     cols="Class | "; lead='\(.class) | ' ;;
   esac
   case ",$by," in *,role,*)
-    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs logged with that role, so a run logged before the field reads _unscoped."
+    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs of that role: a run of an item in the window takes the item's role, any other the role it logged."
     echo
     cols="${cols}Role | "; lead="${lead}"'\(.role) | ' ;;
   esac
@@ -460,10 +461,11 @@ trainee_section() {
 # by_dims LIST: a --by comma list of class, role and lane in any order, each at most once, as the one
 # order the table's columns take (class,role,lane); rc 1 on an empty list, an unknown word or a repeat.
 by_dims() {
-  local d out="" w
-  [ -n "$1" ] || return 1
-  for w in ${1//,/ }; do case "$w" in class | role | lane) ;; *) return 1 ;; esac; done
-  [ "$(tr ',' '\n' <<<"$1" | sort | uniq -d | wc -l)" = 0 ] || return 1
+  local d out="" w ws
+  IFS=, read -ra ws <<<"$1"
+  [ "${#ws[@]}" -gt 0 ] || return 1
+  for w in "${ws[@]}"; do case "$w" in class | role | lane) ;; *) return 1 ;; esac; done
+  [ "$(printf '%s\n' "${ws[@]}" | sort | uniq -d | wc -l)" = 0 ] || return 1
   for d in class role lane; do case ",$1," in *,"$d",*) out="${out:+$out,}$d" ;; esac; done
   printf '%s\n' "$out"
 }

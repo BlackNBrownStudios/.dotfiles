@@ -577,11 +577,13 @@ esac'
     echo "{\"id\":\"r1\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"role\":\"deploy\",\"outcome\":\"ok\"}"
     echo "{\"id\":\"r2\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"role\":\"ci\",\"outcome\":\"redo\"}"
     echo "{\"id\":\"r3\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"outcome\":\"redo\"}"
+    echo "{\"id\":\"r4\",\"ts\":\"$now_iso\",\"lane\":\"sonnet\",\"ran\":\"sonnet\",\"item\":\"a\",\"role\":\"deploy\",\"outcome\":\"redo\"}"
   } > "$BENCH_LANE_LOG"
+  # r4 logs role deploy for item a, whose board row says ci: the item's role wins, so the redo is not split off
   run env BENCH_NOW=$T0 "$SUBJECT" models --by role --json
   assert_success
   assert_equal "$(jq -c '[.models[] | [.role, .done, .landed, .cost_usd, .rated, .redo]] | sort' <<<"$output")" \
-    '[["_unscoped",2,2,2,1,1],["ci",2,1,10,1,1],["deploy",1,1,8,1,0]]'
+    '[["_unscoped",2,2,2,1,1],["ci",2,1,10,2,2],["deploy",1,1,8,1,0]]'
   run env BENCH_NOW=$T0 "$SUBJECT" models --by role
   assert_success
   assert_line --partial '| Role | Model | Run type | Done |'
@@ -596,6 +598,8 @@ esac'
   run "$SUBJECT" models --by role,role
   assert_failure 2
   run "$SUBJECT" models --by role,size
+  assert_failure 2
+  run "$SUBJECT" models --by class,,role
   assert_failure 2
 }
 

@@ -167,6 +167,7 @@ roadmap_index() {
     $ROADMAP "$p" --json 2>/dev/null | jq -c --arg p "$p" 'arrays | .[].rows[]? | {key: "\($p):\(.id)", value: {size, kind, area}}' 2>/dev/null
   done | jq -cs 'from_entries' > "$3" 2>/dev/null || printf '{}' > "$3"
   [ -s "$3" ] || printf '{}' > "$3"
+  jq -e 'length == 0 or any(.[]; .area != null)' "$3" >/dev/null 2>&1 || echo "$NAME: the roadmap rows carry no area (notes is older than the system stamp), so no session gets a system until it is rebuilt" >&2
 }
 
 # The one harness rule, for `run` and `backfill-harness`: what the row says. The launcher records it:
