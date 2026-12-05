@@ -24,6 +24,7 @@
 #
 # Public API:
 #   md_splice <file> <start-pat> <end-pat> <emit-cmd> [emit-args...]
+#   md_replace <new> <file>   durable whole-file replace, used by md_splice (see below)
 #
 # <emit-cmd> is any command (usually a shell function) that PRINTS the replacement
 # block, markers included. It is invoked with its args exactly as given.
@@ -34,7 +35,8 @@
 #   2  <file> has no <start-pat>. Nothing is written. The caller decides what that
 #      means — regen-anchor.sh treats it as an error, the other two append a fresh
 #      block — so this lib deliberately does not choose.
-#   1  <file> is missing or unreadable.
+#   1  <file> is missing or unreadable, <emit-cmd> failed, or the write failed;
+#      the file is left as it was.
 #
 # Both SUCCESS paths return 0 so that a caller running under `set -euo pipefail`
 # can call this bare. Only the 2 path is nonzero, and every caller already probes
@@ -50,20 +52,14 @@ MD_SPLICE_SENTINEL='@@MDSPLICE@@'
 md_splice() {
   local file="$1" startpat="$2" endpat="$3"
   shift 3
-  local tmp body rc=0
+  local tmp body rc=0 emit_rc=0
 
   MD_SPLICE_CHANGED=0
   [ -f "$file" ] && [ -r "$file" ] || return 1
   grep -qF -- "$startpat" "$file" || return 2
 
-  # The new file is built beside the target and renamed over it, never in $TMPDIR: /tmp is a
-  # tmpfs, so mv from there copied into the open target, and razer's unclean shutdown on
-  # 2026-11-30 left ~/.agent/anchors/dotfiles.md at 0 bytes. regen-anchor then refused the
-  # empty anchor every night (project-index STALLED, ar-2940).
-  local stem
-  stem="$(dirname -- "$file")/.$(basename -- "$file")"
-  tmp="$(mktemp "$stem.XXXXXX")" || return 1
-  body="$(mktemp "$stem.body.XXXXXX")" || { rm -f "$tmp"; return 1; }
+  tmp="$(mktemp)" || return 1
+  body="$(mktemp)" || { rm -f "$tmp"; return 1; }
 
   # Collapse the old block to a single sentinel line; keep everything else verbatim.
   awk -v startpat="$startpat" -v endpat="$endpat" -v sent="$MD_SPLICE_SENTINEL" '
@@ -86,25 +82,51 @@ md_splice() {
   {
     while IFS= read -r line; do
       if [ "$line" = "$MD_SPLICE_SENTINEL" ]; then
-        "$@"
+        "$@" || emit_rc=1
       else
         printf '%s\n' "$line"
       fi
     done < "$body"
   } > "$tmp"
   rm -f "$body"
+  # A failed generator leaves a partial block: keep the old file.
+  if [ "$emit_rc" != 0 ]; then
+    rm -f "$tmp"
+    return 1
+  fi
 
   # The guard the other two copies lacked. Identical content is a no-op, not a write.
   if cmp -s "$tmp" "$file"; then
     rm -f "$tmp"
     MD_SPLICE_CHANGED=0
   else
-    # mktemp made it 0600: keep the target's mode. sync FILE fsyncs it before the rename;
-    # BSD sync takes no operand, hence the guard.
-    chmod --reference="$file" "$tmp" 2>/dev/null || :
-    sync -- "$tmp" 2>/dev/null || :
-    mv "$tmp" "$file" || { rm -f "$tmp"; rc=1; }
-    MD_SPLICE_CHANGED=1
+    if md_replace "$tmp" "$file"; then MD_SPLICE_CHANGED=1; else rc=1; fi
+    rm -f "$tmp"
   fi
   return "$rc"
+}
+
+# md_replace <new> <file>: put <new>'s bytes at <file> so a crash leaves the old file or the new
+# one, never a short one; <new> is left for the caller to remove. Callers build in $TMPDIR, a tmpfs
+# here, and a plain mv from there is a copy into the target: razer's unclean shutdown on 2026-11-30
+# left ~/.agent/anchors/dotfiles.md at 0 bytes, and regen-anchor refused the empty anchor every
+# night (project-index STALLED, ar-2940). So the bytes go to a sibling of the real file (a link is
+# followed, so it stays a link), take its mode (mktemp makes 0600; a new file gets the umask's),
+# are fsynced, and are renamed over it on one filesystem. Needs write access to the directory.
+md_replace() {
+  local new="$1" target mode sib
+  target="$(readlink -f -- "$2")" || return 1
+  if [ -e "$target" ]; then
+    mode="$(stat -c %a -- "$target" 2>/dev/null || stat -f %Lp "$target")" || return 1
+  else
+    mode="$(printf '%o' $((0666 & ~$(umask))))"
+  fi
+  sib="$(mktemp "$(dirname -- "$target")/.$(basename -- "$target").XXXXXX")" || return 1
+  # sync FILE fsyncs the data (GNU coreutils); the rename itself is not fsynced, and a lost
+  # rename leaves the old content, which is safe.
+  if cp -- "$new" "$sib" && chmod "$mode" "$sib" && sync -- "$sib" && mv -- "$sib" "$target"; then
+    return 0
+  fi
+  rm -f "$sib"
+  return 1
 }
