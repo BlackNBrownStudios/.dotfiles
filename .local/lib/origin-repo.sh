@@ -7,7 +7,8 @@
 # tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
 # and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
-# one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), and the remote a
+# one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
+# (host_creds: wt, dotfiles-autopull), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
@@ -192,6 +193,22 @@ github_over_https() {
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
 }
+
+# gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
+gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
+
+# host_creds <command> [args...] -- run one git command over the credentials this host holds, in a
+# subshell so nothing after it inherits them. A headless caller has no ssh-agent key loaded: dispatch
+# starts wt over ssh on a worker (and on the workstation from the lease holder), and a fetch or
+# submodule clone over git@github.com failed with "Permission denied (publickey)" and the session was
+# cut off a stale local trunk (ar-3218). dotfiles-autopull's fetch failed the same way outside
+# agent-land, so a merge was not made live (ar-7632). GitHub goes over HTTPS with gh's token
+# (github_over_https) where gh holds one (hp-victus has none, and its ssh stays as it was); a listed
+# Forgejo host gets the worker's bot token (so_forgejo_git_env). Every network git call in wt goes
+# through this, and so does every checkout (switch, worktree add, restore): in a partial clone
+# (unity-core-playground on the workstation is blob:none) a checkout fetches the blobs it lacks from
+# the promisor remote, and over ssh with no agent the recycle failed (ar-3218, 2026-12-02).
+host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env; "$@"); }
 
 # so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
 # with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config

@@ -185,7 +185,7 @@ wt_recycle() {
   old="$(wt_branch_of "$path")"
   main=$(wt_main_repo "$path") || return 1
   branch=$(wt_branch_name "$main" "$2")
-  wt_host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
+  host_creds git -C "$path" switch --quiet -c "$branch" "$base" >&2 || return 1
   # Bring the already-initialised submodules to what <base> records; wt_dirty_count waved
   # through a stale one as idle, so this is where it stops being stale. A failure that leaves a
   # checkout behind (offline, commit not fetchable) leaves the tree usable, so it warns. One
@@ -222,9 +222,9 @@ wt_recycle() {
       [ -z "$(git rev-list -n 1 "$sha1" --not --all 2>/dev/null)" ] && exit 0
     [ -e "$WT_MAIN/$displaypath/.git" ] || exit 0
     git fetch --quiet --no-tags "$WT_MAIN/$displaypath" "+$sha1:refs/wt/main" >/dev/null 2>&1 || true' >&2
-  # Over the host's own credentials (wt_host_creds): a submodule's clone reads none of its
+  # Over the host's own credentials (host_creds): a submodule's clone reads none of its
   # superproject's config, so on razer-laptop every recycle of a tree with an empty submodule failed.
-  if ! wt_host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
+  if ! host_creds env GIT_LFS_SKIP_SMUDGE=1 git -C "$path" submodule update --recursive --quiet >&2; then
     empty=$(wt_empty_submodules "$path")
     [ -n "$empty" ] || panel_warn "submodules in $path are not at $base; run git submodule update there"
   fi

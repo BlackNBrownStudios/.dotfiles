@@ -379,6 +379,40 @@ json_upstream() {
   assert_output --regexp '^~/\.dotfiles: main already current at [0-9a-f]{8}$'
 }
 
+# git_spy -> `git` on PATH logs the env config each fetch runs under to $SANDBOX/fetch.env, then runs the real git
+git_spy() {
+  local real
+  unset GIT_CONFIG_COUNT # an outer env config would shift the index the assertions read
+  real=$(command -v git)
+  printf '#!/bin/sh\n[ "$3" = fetch ] && env | grep "^GIT_CONFIG_" | sort >>"%s/fetch.env"\nexec "%s" "$@"\n' "$SANDBOX" "$real" >"$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"
+}
+
+@test "the fetch goes to GitHub over HTTPS with gh's token, so a pass with no ssh-agent key pulls (ar-7632)" {
+  # 2026-12-05: #4641 merged, and a --now pass outside agent-land on the workstation said "fetch
+  # failed": its git@github.com origin needs an ssh-agent key no headless caller holds.
+  git_spy
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --regexp '^~/\.dotfiles: fast-forwarded main '
+  run cat "$SANDBOX/fetch.env"
+  assert_line 'GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf'
+  assert_line 'GIT_CONFIG_VALUE_0=git@github.com:'
+}
+
+@test "negative control: with no gh token the fetch keeps the checkout's own remote" {
+  git_spy
+  : >"$GH_FIXTURE/auth.fail"
+  merge pub v2
+  run "$PULL" --now "$PUB"
+  assert_success
+  assert_output --regexp '^~/\.dotfiles: fast-forwarded main '
+  [ -f "$SANDBOX/fetch.env" ] || fail 'the spy saw no fetch'
+  run grep -c insteadOf "$SANDBOX/fetch.env"
+  assert_output 0
+}
+
 @test "--now for a repo that is not a stowed checkout prints nothing and moves nothing" {
   merge pub v2
   git init -q "$SANDBOX/other"
