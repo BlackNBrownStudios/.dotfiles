@@ -75,6 +75,18 @@ load 'run'
   assert_output 'game/fix crash on load light'
 }
 
+# 2026-12-05: a tmux server born of a start keeps every descriptor it inherited; a pass holds .lock and the start lock.
+@test "run's wt new, which may start the tmux server, inherits neither the pass lock nor the start lock" {
+  game_ready
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
+  [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  assert_failure
+}
+
 @test "run starts nothing while dispatch is held" {
   game_ready
   stub agent-hold 'exit 1'
