@@ -155,10 +155,11 @@ tip="<b>$(pango_esc "${label^}")</b>  $(pango_esc "$count")${sub:+, $(pango_esc 
 # gets here (not_read above), so no as-of line.
 nl="${tip//[!$'\n']/}"
 room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]}))
-nsum=0
-if ((${#sums[@]} > 0 && room > 1)); then
+shown_sums=()
+((room > 1)) && shown_sums=("${sums[@]:0:room-1}")
+if ((${#shown_sums[@]} > 0)); then
   tip+=$'\n'
-  for l in "${sums[@]:0:room-1}"; do tip+=$'\n'"$l" nsum=$((nsum + 1)); done
+  for l in "${shown_sums[@]}"; do tip+=$'\n'"$l"; done
   nl="${tip//[!$'\n']/}"
   room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]}))
 fi
@@ -179,7 +180,7 @@ for r in "${rows[@]:0:room}"; do
 done
 ((intt)) && tip+="</tt>"
 # A summary line the cap cut is counted with the rows it cut, so a short hover never looks whole.
-more=$((${more:-0} + (nrows > room ? nrows - room : 0) + ${#sums[@]} - nsum))
+more=$((${more:-0} + (nrows > room ? nrows - room : 0) + ${#sums[@]} - ${#shown_sums[@]}))
 ((more > 0)) && tip+=$'\n'"+$more more"
 # hub's read errors already say `not read: ...` (reading.rs); one that does not gets the prefix.
 for e in "${errs[@]}"; do
