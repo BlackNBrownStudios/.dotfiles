@@ -200,7 +200,7 @@ Each stage of the work flow's registry (`~/.config/agentctl/flow.json`, its fixt
 
 | Stage | Hold | What stops while it is held | What still passes |
 | --- | --- | --- | --- |
-| intake | `intake` | every new agent row on every board (`notes` gate, "intake is closed for every board") | the person's own words (`--want`), a story row of an item already started, a plan phase |
+| intake | `intake` | every new agent row on every board (`notes` gate, "intake is closed for every board") | the person's own words (`--want` with a human channel: a session files an ask the human made in it with `--want human`), a story row of an item already started, a plan phase; a session's own follow-up is refused (`notes improve` keeps it) |
 | promote | `promote` | every automatic board -> queue move: the run's fill, adopt and judge, a hand `fleet-dispatch fill`, pull-after, the trainee floor, skip_exits; each skipped row is one `promote held` ledger event | the human's own Start or promote (`fleet-dispatch start`/`promote` under the human's caller, `caller_start`), logged as passing |
 | dispatch | `dispatch` | starts only: run, kick, unpark and `start_jobs` start nothing; the pass still tops the queue up to the low water (`top_up_fill`) unless promote is held too | a hand `fleet-dispatch start`, which reads no dispatch hold |
 | land | `land` | `agent-land` merges nothing (a granted item still lands), and settle closes no row and hands none back (the registry folds settle into land); a later pass picks them up | nothing |

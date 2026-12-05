@@ -182,7 +182,8 @@ fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
     assert!(
         err.contains("intake is closed for every board")
             && err.contains("agent-hold release intake")
-            && err.contains("board audit"),
+            && err.contains("board audit")
+            && err.contains("--want human"),
         "{err}"
     );
     assert!(!h.board().contains("export stalls"), "{}", h.board());
