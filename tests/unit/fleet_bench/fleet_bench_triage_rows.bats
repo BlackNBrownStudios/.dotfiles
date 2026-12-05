@@ -212,15 +212,17 @@ load 'common'
   assert_output NOOP
 }
 
-# lease_stub: a fleet-lease whose `held --lane <lane>` answers from the lane's conf, as the real one
-# does: an every-node lane is held, a singleton exits $LEASE_RC_<its LEASE=, fleet when unset> (0).
+# lease_stub: a fleet-lease whose `tenure --lane <lane>` answers from the lane's conf, as the real one
+# does: an every-node lane is held, a singleton exits $LEASE_RC_<its LEASE=, fleet when unset> (0) and,
+# held, prints $LEASE_TENURE, the epoch this machine's tenure began.
 lease_stub() {
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
-[ "$1 $2" = "held --lane" ] || exit 3
+[ "$1 $2" = "tenure --lane" ] || exit 3
 c="$AGENTCTL_CONF_DIR/$3.conf"
 grep -q '^SCOPE=every-node' "$c" && exit 0
 l=$(sed -n 's/^LEASE=//p' "$c"); v="LEASE_RC_${l:-fleet}"
+[ "${!v:-0}" != 0 ] || [ -z "${LEASE_TENURE:-}" ] || echo "$LEASE_TENURE"
 exit "${!v:-0}"
 EOF
   chmod +x "$SANDBOX/bin/fleet-lease"
@@ -261,6 +263,29 @@ EOF
   assert_success
   assert_line 'fix(runner): comms is STALLED: no detail #low'
   refute_line --partial 'fix(runner): alpha'
+}
+
+@test "triage: on the holder a singleton verdict from before this machine's lease tenure files no row (ar-4272)" {
+  triage_setup
+  lease_stub
+  printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/alpha"
+  printf FAILED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  touch -d '3 days ago' "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  # the 2026-12-05 shape: this machine took the lease back an hour ago, its verdict is 3 days old
+  LEASE_TENURE=$(date -d '1 hour ago' +%s) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'fix(runner): alpha'
+  # negative control: a verdict written in this tenure is a row
+  touch "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  LEASE_TENURE=$(date -d '1 hour ago' +%s) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is FAILED: no detail #high'
+  # no tenure on record counts the old verdict: an unread record never hides a fault
+  touch -d '3 days ago' "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is FAILED: no detail #high'
 }
 
 @test "triage: a gone unit whose reset-failed fails is still filed" {
