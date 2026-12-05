@@ -161,13 +161,18 @@ store_split_why() {
 }
 
 probe_hosts() {
-  local name place max listed bad repos out h ready why answers
-  HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
+  local name place max listed bad repos out h ready why answers keep=0
+  # A kick's later rounds keep its first round's probe and count only the units again: the probe is about 3 s of ssh a
+  # worker (kit, harness-ready), and a kick runs up to KICK_ROUNDS of them within a minute or two (ar-7539).
+  [ "${KICK:-0}" = 1 ] && [ -n "${KICK_PROBED:-}" ] && keep=1
+  [ "$keep" = 1 ] || HOST_PROBE=() HOST_HARN=() HOST_HARN_WHY=() HOST_KIT=() HOST_MISSING=()
+  HOST_FREE=() HOST_MAX=() HOST_RUNS="$1"$'\n'"$(live_runs --gateway)"$'\n'"$(live_hand)"
   fleet_hosts >/dev/null
   while IFS='|' read -r name place max listed bad repos; do
     [ "$place" = true ] || continue
     HOST_MAX[$name]=$max
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
+    [ "$keep" = 0 ] || continue
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
     if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
       HOST_PROBE[$name]=$(sed '/^kit$/,$d' <<<"$out" | tr '\n' ' ')
@@ -187,6 +192,7 @@ probe_hosts() {
     fi
   # '|', not a tab: IFS collapses a run of tabs, so an empty listed would shift bad into it.
   done < <(fleet_peer_rows | jq -r '(.harnesses // [] | map(tostring)) as $h | [.name, .place, .max_live, ($h | map(select(test("^[a-z0-9][a-z0-9-]*$"))) | join(" ")), ($h | map(select(test("^[a-z0-9][a-z0-9-]*$") | not) | gsub("[|\n]"; "?")) | join(", ")), (.repos // [] | map(tostring | select(test("^/[^ |]+$"))) | join(" "))] | map(tostring) | join("|")')
+  KICK_PROBED=1
 }
 
 # host_runs <name> <harness> -- the harness's launcher is in that worker's kit (probe_hosts), and

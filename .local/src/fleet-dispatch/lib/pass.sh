@@ -121,14 +121,18 @@ pass_reset() {
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
 # run units), gap (the pace target less every live session) and room (the starts that fit, per-pass cap
-# included); also UNITS_FREE and FLOOR_LIVE. Read after pace_target.
+# included); also UNITS_FREE and FLOOR_LIVE. Read after pace_target. Every count reads one queue read and one
+# answer per worker session (room_snapshot), dropped before the caller's starts.
 pass_room() {
-  local runs h remote=0; runs=$(live_runs)
+  local runs h remote=0
+  room_snapshot
+  runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
   FLOOR_LIVE=$(grep -c . <<<"$runs" || true)
   probe_hosts "$runs"
   RED_LIVE=$(live_reds | grep -c . || true) RED_WATCH=$(watch_reds) PLAN_LIVE=$(live_plans | grep -c . || true)
   CHAIN_LIVE=0; [ "${DISPATCH_CHAIN_FLOOR:-0}" -gt 0 ] 2>/dev/null && CHAIN_LIVE=$(live_chains | grep -c . || true)
+  room_snapshot_drop
   UNITS_FREE=$(( TARGET - live ))
   # Room is this machine's units plus every placed worker's.
   # A worker adds room only when it takes a session now (host_why), not merely by being placed.
@@ -176,7 +180,7 @@ cmd_kick() {
   # one and no kick read them for minutes (ar-6548). A pass waiting on the lock reads the queue next, so it ends
   # the rounds and the wake is its.
   local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 ))
-  PASS_TIMES='' PASS_MARK=$SECONDS
+  PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   for ((round = 0; round < rounds; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
     kick_start; start_failed_end $?; rc=$?
@@ -280,7 +284,9 @@ kick_start() {
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
   # within a kick, not at the next timed pass.
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
-  GATES_LOADED=''; load_gates; pass_mark "${KICK_ROUND:-}gates"
+  # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
+  # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539).
+  [ -n "${GATES_LOADED:-}" ] || { load_gates; pass_mark gates; }
   pass_reset
   pace_target
   [ -n "$TOTAL_LIVE" ] || { settle NOOP "kick: live sessions unreadable (the fleet state document is missing or stale), the pass reads it"; return 0; }

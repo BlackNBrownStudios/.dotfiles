@@ -235,8 +235,35 @@ live_tagged() { live_where '(" " + (.tags // "") + " ") | contains(" '"$1"' ")';
 
 live_plans() { live_where "$HUMAN_ASK_JQ"' human_plan_item'; }
 
+# active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
+# the read room_snapshot took while one is open. item_sessions, live_where and watch_reds read through it.
+active_items() {
+  if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
+  else agent-queue list --json --state active 2>/dev/null; fi
+}
+
+# room_snapshot -- open the reads every count of one room shares (pass_room): ACTIVE_SNAP, one active queue read
+# (active_items), and SESSION_SNAP, session_live's answer for each worker session in it, one ssh each. Each count
+# read its own: 6 or 7 queue reads of about 0.85 s, and an ssh per worker session per count, 10 to 19 s of every
+# kick round (ar-7539). A failed queue read opens none, so each count reads its own as before.
+# room_snapshot_drop closes it, before any start moves the queue.
+room_snapshot() {
+  local q host server sess
+  room_snapshot_drop
+  q=$(agent-queue list --json --state active 2>/dev/null) || return 0
+  ACTIVE_SNAP=$q
+  fleet_hosts >/dev/null
+  while read -r host server sess; do
+    if session_live "$sess" "$server" "$host"; then SESSION_SNAP["$host|$server|$sess"]=0; else SESSION_SNAP["$host|$server|$sess"]=1; fi
+  done < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.host // "") != "" and .host != $me)
+    | .host as $h | (.session // "") | select(contains(":")) | index(":") as $i | "\($h) \(.[:$i]) \(.[$i + 1:])"] | unique[]' <<<"$q" 2>/dev/null)
+}
+
+# shellcheck disable=SC2034  # SESSION_SNAP is read by session_live (core.sh)
+room_snapshot_drop() { unset ACTIVE_SNAP; SESSION_SNAP=(); }
+
 live_where() {
-  agent-queue list --json --state active 2>/dev/null | jq -r '
+  active_items | jq -r '
     select(.state != "queued" and .by == "dispatch")
     | select('"$1"')
     | (.host // "") as $h | (.session // "") | select(contains(":")) | index(":") as $i | "\(.[:$i]) \(.[$i + 1:]) \($h)"' 2>/dev/null |
@@ -253,7 +280,7 @@ watch_reds() {
   # had printed 0 for the empty input, so `|| echo 0` made it "0\n0" and every pass died in the red
   # floor's arithmetic (2026-11-18 00:51 to 01:36, nothing started).
   local n
-  n=$(agent-queue list --json --state active 2>/dev/null | jq -s '[.[] | select(.state == "running" or (.state == "queued" and (.hold // "") == ""))
+  n=$(active_items | jq -s '[.[] | select(.state == "running" or (.state == "queued" and (.hold // "") == ""))
     | select((" " + (.tags // "") + " ") | contains(" red ") and contains(" watch "))] | length' 2>/dev/null) || n=0
   echo "${n:-0}"
 }

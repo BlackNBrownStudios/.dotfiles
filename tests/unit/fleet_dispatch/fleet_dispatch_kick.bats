@@ -307,7 +307,8 @@ running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c
   KICK_STARTS=1 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
   assert_success
   assert_output --partial "kick: started 1, the kick's cap (KICK_STARTS=1)"
-  assert_output --partial 'round 2: gates '
+  assert_output --partial 'round 2: pr waits '
+  refute_output --partial 'round 2: gates'   # the gates are read once a kick (ar-7539)
   assert_output --partial ' item-moved closed-mid-round]'
   refute_output --partial 'round 3: '
   refute_output --partial 'unserved'
@@ -329,6 +330,28 @@ running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c
   assert_output --partial 'kick: unserved, a wake landed during its last round (KICK_ROUNDS=2)'
   assert_equal "$(running_n)" 5
   assert_equal "$(queued_n)" 0
+}
+
+# ar-7539: a kick cost about a core. Each round probed every worker over ssh again (about 3 s a worker), and the
+# room's counts read the queue 6 or 7 times and asked each worker session over ssh once per count.
+@test "a kick probes each worker once, and its room asks each worker session once a round (ar-7539)" {
+  game_ready
+  worker '2.0 16 1 50'
+  remote_item far
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  fleet_state 1
+  rm -f "$FLEET_DISPATCH_DIR/.wake"
+  # A wake that moves every round runs both rounds, and each reads the room.
+  stub agent-hold "case \"\$*\" in 'check dispatch'*) echo \"\$(date +%s%N) item-moved again\" > '$FLEET_DISPATCH_DIR/.wake';; esac; exit 0"
+  KICK_ROUNDS=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_output --partial 'round 2: pr waits '
+  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" 1
+  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 2
+  # Negative control: a timed pass keeps no kick's probe, so it probes the worker itself.
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" -ge 1 ]
 }
 
 # The check of ar-6548: a close wakes a kick, and that kick's one outcome line names the close, so the activity
