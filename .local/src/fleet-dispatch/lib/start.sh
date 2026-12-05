@@ -63,13 +63,11 @@ stack_base() {
 # <dir> is no git checkout, so stack_base moves nothing it cannot tell apart.
 repo_key() { [ -n "$1" ] && git -C "$1" rev-parse --path-format=absolute --git-common-dir 2>/dev/null; }
 
-# start_host_checks <host> <harness> <hjson> <item json> <cwd> <slug> -> rc 2 with the reason said when the worker's kit cannot take this start: a needs:cluster item, a harness its fleet_harnesses does not list, a codex thread that lives on this machine, a repo it has no clone of.
+# start_host_checks <host> <harness> <hjson> <item json> <cwd> <slug> -> rc 2 with the reason said when the worker's kit cannot take this start: a harness its fleet_harnesses does not list, a codex thread that lives on this machine, a repo it has no clone of.
 start_host_checks() {
   local host=$1 harness=$2 hjson=$3 it=$4 cwd=$5 item=$6
   [ "$harness" = claude ] || jq -e --arg h "$harness" '.harnesses | index($h)' <<<"$hjson" >/dev/null ||
     { say "start: $item would run on $harness, which $host does not list in fleet_harnesses"; return 2; }
-  ! cluster_login_item "$it" ||
-    { say "start: $item needs the cluster login (needs:cluster), which only this machine has; start it here, without --host"; return 2; }
   # A codex thread to take up lives in this machine's ~/.codex (item_rollout), so its resume runs here.
   [ -z "$(resume_thread "$it" "$harness")" ] ||
     { say "start: $item resumes its last $harness thread, which is on this machine; start it here, without --host"; return 2; }
@@ -358,6 +356,8 @@ start_fresh() {
   # lists (harness_prep refuses an opencode one it cannot run there).
   [ -z "$host" ] || hwhy=$(host_start_why "$host" "$item" "$harness") || { say "start: $hwhy"; return 2; }
   [ -z "$host" ] || start_host_checks "$host" "$harness" "$hjson" "$it" "$cwd" "$item" || return 2
+  # Here or on a worker, a needs:cluster item starts only where the tools lease is (cluster_login_why).
+  hwhy=$(cluster_login_why "$it" "$host"); [ -z "$hwhy" ] || { say "start: $item stays queued: $hwhy"; return 2; }
   stack_base "$it" "$project" "$item" "$host" || return $?
   if [ "$harness" = claude ]; then start_claude_cmd || return; else start_other_cmd || return; fi
   # A worker prepares its own account dirs (shared setup, first-run done) before the pane opens: the

@@ -244,13 +244,18 @@ load 'fleet_dispatch_run_harness'
 }
 
 # The work only this machine can do never reaches a worker, however idle: host_agent names no harness for it,
-# so host_takers lists none, and the item starts here.
+# so host_takers lists none, and the item starts here. A needs:cluster item reaches only the tools lease holder.
 @test "workers first: a red, a needs:cluster item and a stacked one stay here; a plain item has a harness for a worker" {
   run host_agent '{"slug":"fix-menu","project":"game"}'
   assert_output claude
   run host_agent '{"slug":"fix-red","project":"game","tags":"red"}'
   assert_output ''
   run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
+  assert_output ''
+  # Unless another machine holds the tools lease, the cluster login's (ar-7584).
+  FLEET_LEASE_TOOLS_HOLDER=razer-laptop run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
+  assert_output claude
+  FLEET_LEASE_TOOLS_HOLDER=none run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
   assert_output ''
   run host_agent '{"slug":"fix-st","project":"game","stacked_on":"p1=o/r#7"}'
   assert_output ''
