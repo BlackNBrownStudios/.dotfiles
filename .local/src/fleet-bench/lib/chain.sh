@@ -520,6 +520,27 @@ pipeline_registry() {
     { say "pipeline: the stage registry $(stage_file) cannot be read, so there are no steps to count"; return 1; }
 }
 
+# intake_passes <now> -> the intake runner's stop and how its passes went: {why, stopped_min, held}, from its agent-proof
+# state (BENCH_INTAKE_DIR). The stop is its standing hold, the one every other reader takes (fleet-dispatch stopped,
+# Sessions' Runners): held_since, the first BLOCKED pass of an unbroken run, and held_why, the latest one's reason.
+# stopped_min is the minutes since held_since, 0 while no hold stands; held is the hold in words, null while none stands.
+# why is how its passes ended over 24h, top 3 (worked, nothing to do, or the verdict and its why), read from the
+# `outcome=` lines of its activity.log ([] when none ended in 24h). Fails when the log cannot be read.
+# Why: the rail read intake `on` with no reason while inbox-triage stopped at its budget for hours (ar-7621).
+intake_passes() {
+  local d=$BENCH_INTAKE_DIR since hw
+  [ -r "$d/activity.log" ] || return 1
+  since=$(cat "$d/held_since" 2>/dev/null); [[ "$since" =~ ^[0-9]+$ ]] || since=null
+  hw=$(cat "$d/held_why" 2>/dev/null) || hw=
+  grep -a ' outcome=' "$d/activity.log" | tail -n "$BENCH_INTAKE_TAIL" \
+    | jq -Rnc --argjson t "$1" --argjson since "$since" --arg hw "$hw" --arg name "${d##*/}" "$JQ_LIB"'
+    {why: [inputs | capture("^\\[(?<ts>[^\\]]+)\\] outcome=(?<v>[A-Z]+) ?(?<rest>.*)$")? | select((.ts | epoch) as $e | $e != null and $e > $t - 86400 and $e <= $t)
+           | if .v == "WORKED" then "worked" elif .v == "NOOP" then "nothing to do"
+             else "\(.v | ascii_downcase) (\((.rest | capture("why: (?<w>.*)$").w)? // "unrecorded" | gsub("[0-9]+"; "N") | .[0:60]))" end] | tally,
+     stopped_min: (if $since == null then 0 else [$t - $since, 0] | max / 60 | floor end),
+     held: (if $since == null then null else "\($name) is held (\(if $hw == "" then "no why recorded" else $hw end))" end)}'
+}
+
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
 # (flow.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
@@ -545,19 +566,21 @@ pipeline_registry() {
 # Each step also carries score (its measure over its bound), verdict (stopped, over at 1 or more,
 # near at 0.8 or more, ok; "-" with no bound or no measure, never ok), why (the top 3 reasons as
 # {reason, n}, counted from the step's own record; always a list, [] when nothing is tallied or the record is unreadable, because hub-core reads it as a Vec and a null fails the whole snapshot) and clears (what ends a stop, in the words of the
-# gate that holds; dispatch only). The measure is the age p90 against step_age_p90_<step>_max in
+# gate that holds; dispatch only). The intake stage reads its runner's agent-proof state (intake_passes): it is stopped
+# while the runner's standing hold stands, measures the minutes it has stood against intake_stopped_max, and its why is
+# how the runner's passes ended over 24h. The measure is the age p90 against step_age_p90_<step>_max in
 # kpi-thresholds (an empty step measures 0), for the promote stage the items the queue cap (admission, a gate
 # promote folds in) held in 24h (agent-queue admission --json day) against promote_held_24h_max, and for the
 # dispatch stage the minutes the runner's hold has stood
 # (`fleet-dispatch stopped`, which reads the live hold; none is 0) against DISPATCH_STARVED_MIN. Dispatch is stopped when
-# `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first,
+# `fleet-dispatch stopped` says so: any start, a floor one too, ends the hold (agent-proof.sh, ar-4387). headline names the worst step, stopped first (the largest score of them first),
 # then the largest score past 1, a state or a stage, in one sentence (its step is that id); null while none is. The bottleneck is the step
 # whose age p90 is furthest past its bound, null while every step is inside it. A source that cannot
 # be read leaves its numbers null. doors_24h, out_24h, loops and exits are ingest_flow's doors, out, loops and exits (loops and
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
-  local t=$1 items fin board rec inbox stop hr ing adm acts verdicts lim='{}' ev=null prof='' reg
+  local t=$1 items fin board rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
   reg=$(pipeline_registry) || return 1
   stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
@@ -575,21 +598,18 @@ pipeline_json() {
     | jq -sc 'map(select(.stage == "intake" or .action == "land-failed") | {ts, action, text, why})')
   acts=null; [ -r "$BENCH_PASSES" ] && acts=$(tail -n "$BENCH_RECORD_TAIL" "$BENCH_PASSES" \
     | jq -Rnc '[inputs | fromjson? | objects | select((.ts | type) == "string")]')
+  intake=$(intake_passes "$t") || intake=null
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
   bench_profile && prof=$BENCH_PROFILE
   ev=$(ingest_flow "$t" "$(jq -c .flow <<<"$reg")") || ev=null
   jq -cn --argjson t "$t" --argjson reg "$reg" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
-     --arg prof "$prof" --argjson ev "$ev" \
+     --arg prof "$prof" --argjson ev "$ev" --argjson in "$intake" \
      --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") \
      --slurpfile b <(printf '%s' "$board") --slurpfile r <(printf '%s' "$rec") --slurpfile v <(printf '%s' "${verdicts:-null}") \
      --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile q <(printf '%s' "${adm:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
     def ts_epoch: strings | epoch // empty;   # fmt.sh epoch, and nothing for a missing or unreadable time
     def mins: ($t - .) / 60 | floor;
     def pct($p): sort | if length == 0 then null else .[([length * $p / 100 | ceil, 1] | max) - 1] end;
-    def top: group_by(.reason) | map({reason: .[0].reason, n: (map(.n) | add)}) | sort_by(-.n, .reason) | .[:3];
-    def tally: map({reason: ., n: 1}) | top;
-    def mdur: floor | if . >= 1440 then "\(. / 1440 | floor)d\(. % 1440 / 60 | floor)h"
-      elif . >= 60 then "\(. / 60 | floor)h\(. % 60 | if . < 10 then "0\(.)" else tostring end)m" else "\(.)m" end;
     # A dispatch pass in a few words, from its record: a start (on a floor or not), else the gate
     # that pass_record in fleet-dispatch wrote (a failed start has the gate "a start failed").
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
@@ -620,13 +640,14 @@ pipeline_json() {
        running: (held("running"; "started") | if . == null or $d == null then . else . + {why: ($d | map(select((.finished | ts_epoch) > $t - 86400) | .end_reason | strings) | tally)} end),
        review: (held("review"; "review") | if . == null or $g == null then . else . + {why: ([$g[] | select(.e > $t - 86400 and .action == "land-failed")
                   | "land failed, " + (.why // "" | split(" (")[0] | gsub("[0-9]+"; "N") | .[0:60])] | tally)} end),
-       waiting: held("waiting"; "waiting"),
+       waiting: held("waiting"; "waiting"), intake: $in,
        done: (if $d == null then null else {n: ($d | map(select((.finished | ts_epoch) > $t - 86400)) | length), ages: []} end)} as $now
     | ($r.steps // [] | INDEX(.step)) as $flow
     | def row($s; $kind): $now[$s] as $w | ($flow[$s] // {}) as $f
        | (($lim["step_age_p90_\($s)_max"] | numbers) // null) as $bound | ($w.ages // [] | pct(90)) as $p90
        | (if $s == "promote" then {m: $w.n, b: (($lim.promote_held_24h_max | numbers) // null)}
           elif $s == "dispatch" then {m: $held_min, b: $hr.starved_min}
+          elif $s == "intake" then {m: $in.stopped_min, b: (($lim.intake_stopped_max | numbers) // null)}
           else {m: ($p90 // (if $w.n == 0 then 0 else null end)), b: $bound} end) as $mb
        | (if $mb.m == null or $mb.b == null or $mb.b <= 0 then null else $mb.m / $mb.b * 100 | round / 100 end) as $score
        | {($kind): $s, wip: $w.n, age_p50_min: ($w.ages // [] | pct(50)), age_p90_min: $p90, oldest_min: ($w.ages // [] | max),
@@ -634,12 +655,12 @@ pipeline_json() {
           dwell_p50_min: $f.dwell_p50_min, dwell_p90_min: $f.dwell_p90_min, bound: $bound,
           ratio: (if $bound == null or $bound <= 0 or $p90 == null then null else $p90 / $bound * 100 | round / 100 end),
           measure: $mb.m, measure_bound: $mb.b, score: $score,
-          verdict: (if $s == "dispatch" and $stop != null then "stopped" elif $score == null then "-"
+          verdict: (if ($s == "dispatch" and $stop != null) or ($s == "intake" and $in.held != null) then "stopped" elif $score == null then "-"
                     elif $score >= 1 then "over" elif $score >= 0.8 then "near" else "ok" end),
           why: ($w.why // []), clears: (if $s == "dispatch" then $stop.clears else null end),
           problems_n: $f.problems_n, problems: ($f.problems // []),
           blocked: (if $s == "queued" and $stop != null then $stop.line else null end)}
-       + (if $s == "dispatch" then {held: ($stop.why // $hr.held), held_kind: $hr.held_kind} else {} end);
+       + (if $s == "dispatch" then {held: ($stop.why // $hr.held), held_kind: $hr.held_kind} elif $s == "intake" then {held: $in.held} else {} end);
     [$reg.states[] | row(.; "step")] as $rows | [$reg.stages[] | row(.id; "stage") + {from, to, moves_24h: $ev.arrows[.id]}] as $stages
     | (if $a == null or $r == null then null
        else ($r.steps | map(.step as $s | (.items // [])[] | {key: ., value: $s}) | from_entries) as $rec
@@ -648,7 +669,7 @@ pipeline_json() {
            + ([$rec | keys[] | select($st[.] == null)] | length) end) as $drift
     | ([$r.steps[]? | select(.step == "inbox") | .open | numbers] | first) as $inbox_open
     | (if $inbox_open == null or $i == null then null else $inbox_open - ($i | length) | fabs end) as $inbox_drift
-    | ($rows + $stages | map(. + {id: (.step // .stage)}) | [.[] | select(.verdict == "stopped")] + ([.[] | select(.verdict == "over")] | sort_by(-.score)) | first) as $worst
+    | ($rows + $stages | map(. + {id: (.step // .stage)}) | ([.[] | select(.verdict == "stopped")] | sort_by(-(.score // 0))) + ([.[] | select(.verdict == "over")] | sort_by(-.score)) | first) as $worst
     | {as_of: $t, since: $r.since, items_since: $r.items_since, drift: $drift, inbox_drift: $inbox_drift,
        doors_24h: $ev.doors, out_24h: $ev.out, loops: $ev.loops, exits: $ev.exits,
        bottleneck: ($rows | map(select((.ratio // 0) > 1)) | max_by(.ratio) | if . then {step, age_p90_min, bound, ratio} else null end),
@@ -658,8 +679,9 @@ pipeline_json() {
                                          elif .verdict == "stopped" then "stopped \(.measure | mdur)"
                                          else "held \(.measure | mdur)" end) + $of
             elif .id == "promote" then "\(.measure) rows the queue cap held in 24h\($of)"
+            elif .id == "intake" then "stopped \(.measure | mdur)\($of)"
             else "age p90 \(.measure | mdur)\($of)" end) as $m
-         | ((if .id == "dispatch" then .held else null end) // (.why | first | if . then "\(.reason) (\(.n))" else null end)) as $y
+         | (.held // (.why | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step: .id, verdict, score, text: "\(.id), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
        steps: $rows, stages: $stages}'
 }

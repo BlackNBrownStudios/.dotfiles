@@ -363,6 +363,7 @@ fn why_head(key: &str) -> &'static str {
     match key {
         "backlog" => "Not picked",
         "dispatch" => "Passes, last hour",
+        "intake" => "Passes, 24h",
         _ => "Why",
     }
 }
@@ -582,6 +583,9 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
                 dur(m),
                 dur(b)
             )),
+            ("intake", Some(m), Some(b)) => {
+                facts.push(format!("stopped {}, limit {}", dur(m), dur(b)))
+            }
             _ => {}
         }
         // Promote's reasons are the held line above; the rest say theirs.
