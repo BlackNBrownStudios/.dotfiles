@@ -38,6 +38,17 @@ No session is touched: a session needs no lease, and its Stop hook pushes to the
 4. Both remotes unreachable: no peer can tell, so none takes it (`fleet-lease` exits 2 and systemd skips the singletons). Restore the store remote first; it is forge-primary, with the GitHub backup.
 5. The machine comes back: it rejoins as a candidate and does not take the lease back while the holder renews. If it comes before the holder in the home order, the holder hands `fleet` back once the machine publishes a ready record ("Where the fleet lease sits").
 
+### Losing the workstation
+
+The `fleet` lease does not need the workstation: it lives on razer-laptop and fails over to any lease-ready peer. The rest of what the workstation runs has no second home today, so it stops until the workstation is back (inventory 2026-12-05, plan `hc-1637-workstation-jobs-elsewhere`):
+
+- The `tools` lanes: no other machine passes `fleet-node tools`, so nobody takes the lease. `rg -l '^LEASE=tools' ~/.config/agentctl/agents/` lists them, and each conf's `LEASE=tools` comment says what it reads. The `lease: tools` Sentinel watches stop with them.
+- CI node taints: `ci-node apply` writes only on the `tools` holder, so the taints stay as they were last written.
+- Provisioning: plays run from cachyos-rog when it is awake, otherwise nowhere (home-config `docs/ansible.md`, "Where plays run"). The in-cluster ansible-runner keeps its nightly check.
+- PXE: no host netboots, since `pxe-server.sh` serves from the workstation (home-config `infrastructure/pxe-server/`).
+- The `local (qwen3.5-9b)` model route: llama-server runs on the workstation GPU, and the route has no fallback, so its callers get an error instead of a cloud model.
+- Dictation: `parakeet-asr` and `whisper-asr` are user units on the workstation desk.
+
 ## The drill
 
 `fleet-failover-drill` on the holder runs the whole thing, both ways, and prints PASS or FAIL for each step:
