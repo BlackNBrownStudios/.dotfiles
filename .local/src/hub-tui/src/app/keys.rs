@@ -56,7 +56,7 @@ impl App {
         self.read_ladder_due();
         self.read_coverage_due();
         // The Overview's sections are Home's cards, so it reads what Home reads.
-        if t == Tab::Home || t == Tab::Overview {
+        if t.cards() {
             self.read_home();
             self.read_home_cards();
         }

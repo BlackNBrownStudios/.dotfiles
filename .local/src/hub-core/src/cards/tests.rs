@@ -1369,3 +1369,19 @@ fn the_overview_is_agents_then_ops_red_first_and_no_work_card() {
         .iter()
         .all(|x| x.cards.iter().all(|c| section(c.tab) == Some(x.site))));
 }
+
+#[test]
+fn an_overview_card_opens_a_tab_on_its_own_site() {
+    // The Overview's links leave for the card's host (agent-web app.js leaveFor), so a card that
+    // opened another site's tab would take the click to the wrong subdomain.
+    for (card, site) in SECTION.iter().filter(|(_, s)| OVERVIEW.contains(s)) {
+        let tab = crate::layout::resolve(opens(card)).unwrap_or_else(|| panic!("{card}: no tab"));
+        assert_eq!(
+            tab.site,
+            *site,
+            "{card} opens #{} on {}",
+            opens(card),
+            tab.site
+        );
+    }
+}

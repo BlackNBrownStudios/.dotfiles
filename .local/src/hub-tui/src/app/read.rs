@@ -8,7 +8,7 @@ impl App {
     /// and Shepherd read their own (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
-            Tab::Home | Tab::Projects | Tab::Log => true,
+            Tab::Home | Tab::Overview | Tab::Projects | Tab::Log => true,
             Tab::Sessions => self.sessions_inner == "sessions",
             _ => false,
         }

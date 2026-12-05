@@ -105,6 +105,10 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Home and the Overview draw the headline cards, so both keep the cards' reads fresh.
+    pub fn cards(self) -> bool {
+        matches!(self, Tab::Home | Tab::Overview)
+    }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
     pub const ALL: [Tab; 15] = [
         Tab::Overview,

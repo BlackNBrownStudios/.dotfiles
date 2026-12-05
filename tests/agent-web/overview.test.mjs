@@ -68,7 +68,7 @@ test("the Overview is a strip to each site, then Agents and Ops, each card linki
 test("the vitals are one line under the Agents heading, the off rows open under it", async () => {
   const h = await draw(answer(vitals()));
   assert.ok(h.indexOf("sec-agents") < h.indexOf("sec-vitals") && h.indexOf("sec-vitals") < h.indexOf("sec-ops"));
-  assert.match(h, /<summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
+  assert.match(h, /<details class="cfold" data-k="vitals" id="sec-vitals" open><summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
   assert.match(h, /<div class="cline vital"><b>Cost<\/b> \$12.54 per merged item<\/div>/);
   assert.match(h, /<div class="cline vital warn"><b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
 });
@@ -82,7 +82,7 @@ test("vitals all on target are one green line, and the trend is one click away",
   const h = await draw(answer(vitals({ head: "2 of 2 on target", all_ok: true })));
   assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
   assert.doesNotMatch(h, /cline vital/, "green is one line (dashboards rule 4)");
-  assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /1 of 2 off target <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/);
+  assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /<\/details><div class="cline"> <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend link sits beside the fold, never in its summary");
 });
 
 test("no vitals read is said, never drawn as green", async () => {
@@ -100,4 +100,19 @@ test("a failed read says so, keeps the last sections, and an unanswered one says
   assert.match(box.innerHTML, /sec-agents/);
   run("ovst.secs = null; ovst.secsErr = null; drawOverview()");
   assert.match(box.innerHTML, /Reading\.\.\./);
+});
+
+test("a card not read marks its section amber, never as healthy as a green one", async () => {
+  const secs = [{ site: "ops", title: "Ops", cards: [card("alerts", "Alerts", { tone: undefined, big: "NO DATA", error: "alertmanager: timeout" })] }];
+  assert.match(await draw(answer(vitals()), secs), /<h2 class="sec warn" id="sec-ops">/);
+});
+
+test("a failed vitals read says so under Agents, and the vitals show with the sections unread", async () => {
+  await draw(answer(vitals()));
+  run("ovst.data = null; ovst.err = 'prometheus: timeout'; drawOverview()");
+  assert.match(box.innerHTML, /id="sec-agents">.*<div class="cline warn" id="sec-vitals">vitals: prometheus: timeout<\/div>/);
+  run("ovst.err = null; drawOverview()");
+  assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
+  run(`ovst.data = ${JSON.stringify(answer(vitals()))}; ovst.secs = null; ovst.secsErr = 'boom'; drawOverview()`);
+  assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
 });

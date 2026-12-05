@@ -184,16 +184,17 @@ impl Card {
     }
 }
 
-/// The tab a card id opens: Needs you and Main red are Home's own lists, Done today is the
-/// queue's done items (the Flow tab) and Health the Infra tab; CI is `ci`, the retired tab name that lands on
-/// Infra's Runners tab (`layout::RETIRED`, `layout::section`); every other card is its tab's.
+/// The tab a card id opens, always on the card's own site (`an_overview_card_opens_a_tab_on_its_own_site`):
+/// Needs you is Home's own list, Done today is the queue's done items (the Flow tab), Health the
+/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's Runners tab
+/// (`layout::RETIRED`, `layout::section`); every other card is its tab's.
 fn opens(id: &str) -> &str {
     match id {
-        "needs" | "red" => "home",
+        "needs" => "home",
+        // A red nightly is CI's, on the ops site, like the CI card.
+        "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
-        // The briefing's Money section is the one place the lines are written down.
-        "money" => "daily",
         tab => tab,
     }
 }
