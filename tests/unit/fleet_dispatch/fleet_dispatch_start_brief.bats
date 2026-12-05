@@ -57,6 +57,49 @@ load 'common'
   refute_output --partial 'un-started'
 }
 
+# ar-7645: the human cancelled the Fable phase ("CANCLE IT NOW"); reap un-started its row and the judge
+# dispatched it again within the hour.
+@test "a board item cancelled on the human's words drops its row with them, recorded nothing, and is never judged again" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  # The record agent-queue's cancel_why writes for cancel --quote (an answered ask reads "(ask <id>)").
+  agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_output --partial "dropped game: gm-1 (queue item gm-1 cancelled: no fable (the human: 'CANCLE IT NOW'))"
+  grep -qF -- "- [x] fix crash on load" "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
+  grep -qF -- "dropped: no fable (the human: 'CANCLE IT NOW')" "$NOTES_FIXTURE/rows.game.human" || fail "drop lost the why"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
+  run cmd_reap
+  refute_output --partial 'dropped'
+}
+
+@test "an answered ask drops the row too, but a return that names an ask, or an ask mentioned mid-why, hands it back" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  # A return carrying an ask (end_reason returned) whose row stayed started only handed the row back.
+  agent-queue cancel gm-1 --why "parked (ask a1)"
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
+  sed -i '/^status: /a end_reason: returned' "$f"
+  run cmd_reap
+  assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled, returned)'
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "returned row not un-started"
+  # An ask named mid-why is no record of the human's answer: cancel_why ends with it.
+  sed -i -e '/^end_reason: returned/d' -e 's/^cancel_why: .*/cancel_why: superseded, see (ask a1) later/' "$f"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.human"
+  run cmd_reap
+  refute_output --partial 'dropped'
+  # The record of a cancel on an answered ask drops it.
+  sed -i -e 's/^cancel_why: .*/cancel_why: dead chain (ask a1)/' "$f"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.human"
+  run cmd_reap
+  assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: dead chain (ask a1))'
+  grep -qF -- 'dropped: dead chain (ask a1)' "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
+}
+
 @test "a board item that ends on a usage limit hands its row back with no verdict, so the row is not held" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
@@ -212,6 +255,40 @@ load 'common'
   assert_output --partial 'another start held the queue lock for 0s; fix-app stays queued'
   [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
   assert_not_called 'wt new'
+}
+
+# 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
+# so every later start and kick waited DISPATCH_START_WAIT and failed. A child that can outlive the start runs under
+# no_inherit, with none of the start's descriptors past stderr.
+@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start" {
+  two_items
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  # Negative control: the probe sees a lock descriptor its caller passes down.
+  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"
+  wt >/dev/null; exec 7>&-
+  grep -q '/\.start\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
+  rm "$NOTES_FIXTURE/wt.fds"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  assert_failure
+}
+
+@test "start --resume opens its tmux session with none of its caller's lock descriptors" {
+  project game beta "$SANDBOX/repos/game"
+  tmux_script 'case "$*" in *new-session*) for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/tmux.fds"; echo %1 ;; *has-session*) exit 1 ;; esac; exit 0'
+  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"
+  # Negative control: a child of `run` does get the descriptor, so the start below is handed it.
+  run bash -c 'readlink /proc/$$/fd/7'
+  assert_output --regexp '/\.start\.lock$'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game \
+    --server default --session fix-crash --cwd "$SANDBOX/repos/game" --resume abc-123
+  exec 7>&-
+  assert_success
+  [ -s "$NOTES_FIXTURE/tmux.fds" ] || fail "tmux new-session never ran: $output"
+  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/tmux.fds"
+  assert_failure
 }
 
 @test "a start that cannot mark its item running closes the session it opened, so no pass starts the item twice (ar-2753)" {

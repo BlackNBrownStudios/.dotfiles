@@ -101,7 +101,7 @@ doc_states() {
   local units doc
   units=$(for r in "$PUB" "$PRIV"; do
     git -C "$r" ls-files -z '.config/systemd/user/*.service' | (cd "$r" && xargs -0 cat)
-  done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p' | sort -u)
+  done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' | sort -u)
   [ -n "$units" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE 'A lane with no conf \([^)]*\)' |
     sed -E 's/.*\(//; s/\)$//' | tr ',' '\n' | tr -d ' ' | sort)
