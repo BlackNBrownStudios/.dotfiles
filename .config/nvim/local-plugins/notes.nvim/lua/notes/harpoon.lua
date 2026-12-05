@@ -59,8 +59,9 @@ end
 
 -- The hub list (any ~/.notes cwd outside lab, which is where the hub notes nvim runs): today's
 -- daily in slot 1, the projects index in slot 2, then the user's own pins in their order. Pins
--- last until the user clears the list (`:HarpoonClear`, or X in the menu); a new day only swaps
--- the daily, so every dated note in the daily dir other than today's is dropped.
+-- last until the user clears the list (`:HarpoonClear`, or X in the menu). A new day swaps only
+-- slot 1: a dated note there is the daily the last sync put in, so it is dropped; a dated note
+-- anywhere else is one the user pinned and stays.
 --
 -- opts: daily (abs path of today's note), index (abs path of the projects index).
 function M.hub_slots(items, opts)
@@ -69,11 +70,11 @@ function M.hub_slots(items, opts)
     { value = opts.index, context = {} },
   }
   local daily_dir = vim.fn.fnamemodify(opts.daily, ":h")
-  for _, item in ipairs(items) do
+  for i, item in ipairs(items) do
     local path = vim.fn.fnamemodify(item.value, ":p")
-    local dated = vim.fn.fnamemodify(path, ":h") == daily_dir
+    local old_daily = i == 1 and vim.fn.fnamemodify(path, ":h") == daily_dir
       and vim.fn.fnamemodify(path, ":t"):match("^%d%d%d%d%-%d%d%-%d%d%.md$")
-    if not dated and path ~= opts.index then table.insert(out, item) end
+    if not old_daily and path ~= opts.daily and path ~= opts.index then table.insert(out, item) end
   end
   return out
 end

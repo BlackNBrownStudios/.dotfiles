@@ -35,12 +35,10 @@ return {
         -- Clear the list. In ~/.notes the notes sync puts its fixed slots back (hub: today's
         -- daily and the projects index; lab: the index and stage sheets); elsewhere it stays empty.
         local function clear()
-            local list = harpoon:list()
-            local n = list:length()
-            list:clear()
+            harpoon:list():clear()
             local ok, notes = pcall(require, "notes")
             if ok and notes.sync_harpoon then notes.sync_harpoon() end
-            vim.notify(("harpoon: cleared %d"):format(n))
+            vim.notify("harpoon: list cleared")
         end
         vim.api.nvim_create_user_command("HarpoonClear", clear, { desc = "Harpoon: clear the list" })
 

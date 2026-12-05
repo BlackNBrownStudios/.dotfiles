@@ -167,7 +167,7 @@ end
 -- Rebuild the cwd's harpoon list. In lab: the projects index, then every beta and alpha
 -- project sheet, then whatever the user added (order in notes.harpoon.lab_slots).
 -- Everywhere else in ~/.notes (the hub): today's daily, the projects index, then the user's
--- pins from today; a new day wipes the list back to the two (notes.harpoon.hub_slots).
+-- pins in their order; a new day only swaps the daily (notes.harpoon.hub_slots).
 local function sync_notes_harpoon_slots()
   if not is_in_notes_dir() then return end
 
