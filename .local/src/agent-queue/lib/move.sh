@@ -196,12 +196,7 @@ cmd_move() {
     ( cmd_settle_after "$slug" ) || echo "agent-queue: the items after $slug were not settled; fleet-dispatch reap runs agent-queue settle-after --all again" >&2
     return 0
   fi
-  # A cancel on the human's answer drops the row, as cancel --ask does (drop_cancelled_row, ar-7645).
-  if [ "$status" = cancelled ] && [ -n "$ask" ] && [ -z "${AQ_LOCKED-}" ]; then
-    drop_cancelled_row "$slug" "$(item_row "$dest")" "$(fm_get "$dest" profile)" "$(fm_get "$dest" lane)" "$why"
-    return
-  fi
-  [ "$to" = done ] && [ "$status" = ok ] || return 0
+  [ "$to" = done ] && [ "$status" = ok ] || { move_cancel_drop "$slug" "$dest" "$status" "$ask" "$why"; return; }
   close_done_rows "$slug" "$dest"
   pull_after "$slug" "$dest"
 }

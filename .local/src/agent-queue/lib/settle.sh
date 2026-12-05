@@ -53,6 +53,14 @@ drop_cancelled_row() {
     { echo "agent-queue: $1 is cancelled, but its board row ${2#*:} on ${2%%:*} was not dropped: $UNSTART_HINT" >&2; return 1; }
 }
 
+# move_cancel_drop <slug> <item file> <status> <ask> <why> -- the end of a move that closed no row ok: a cancel
+# on the human's answer (--ask) drops the row as cancel --ask does; anything else, or a caller under AQ_LOCKED
+# (it holds the lock notes may need), does nothing.
+move_cancel_drop() {
+  [ "$3" = cancelled ] && [ -n "$4" ] && [ -z "${AQ_LOCKED-}" ] || return 0
+  drop_cancelled_row "$1" "$(item_row "$2")" "$(fm_get "$2" profile)" "$(fm_get "$2" lane)" "$5"
+}
+
 # cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
 # when it owns one, then status, cancelled_by:, cancel_why:, cancel_cause: and, for a return, end_reason:.
 # The caller holds the lock and has checked <why>.
