@@ -12,7 +12,7 @@
 
 use serde::Serialize;
 
-use crate::bar::{BarCandidate, BarSession, Ready};
+use crate::bar::{BarCandidate, BarHost, BarSession, Count, Ready};
 use crate::flow::{Node, Rail, Target};
 use crate::queue::{Closed, Queue, State};
 use crate::stage_switch::Stages;
@@ -40,6 +40,9 @@ pub struct ChainNode {
     pub tone: Level,
     /// Why the tone is not ok, in words.
     pub why: Option<String>,
+    /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
+    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 session, 14 free (opus 1)`). Empty on every other node.
+    pub summary: Vec<String>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
     pub rows: Vec<String>,
     /// Rows past the cap: the `+N more`.
@@ -98,11 +101,12 @@ pub struct Chain {
     pub line: String,
 }
 
-/// What the rows read besides the Rail: the bar's own session, ready and candidate lists and the
-/// project of each PR merged today.
+/// What the rows read besides the Rail: the bar's own session, ready, candidate and machine lists
+/// and the project of each PR merged today.
 pub struct Feeds<'a> {
     pub queue: &'a Queue,
     pub sessions: &'a [BarSession],
+    pub hosts: &'a [BarHost],
     pub ready: &'a Ready,
     pub candidates: &'a [BarCandidate],
     pub merged: Option<&'a [String]>,
@@ -149,6 +153,8 @@ fn project_counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<(String, usiz
 /// and are never cut by a long `list`; `omitted` counts list rows the bar did not send at all.
 #[derive(Default)]
 struct Rows {
+    /// The lines above the rows, outside the cap (`ChainNode::summary`).
+    summary: Vec<String>,
     lead: Vec<String>,
     /// Each list row as its one-line form and its cells under `head`.
     list: Vec<(String, Vec<String>)>,
@@ -223,6 +229,7 @@ fn running_rows(f: &Feeds) -> Rows {
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
     live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
     Rows {
+        summary: f.hosts.iter().map(machine_line).collect(),
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
@@ -231,6 +238,32 @@ fn running_rows(f: &Feeds) -> Rows {
         head: &["PROJECT", "STATE", "PR", "IDLE", "ON", "TASK"],
         ..Rows::default()
     }
+}
+
+/// A machine's Machines line from hub-core's `BarHost` figures (counted in `bar::hosts`, not here):
+/// its sessions, the stuck ones, a worker's free slots or else its tmux spaces, the count per model.
+/// `cachyos-x8664-main 17 sessions, 1 stuck, 3 free (opus 12, sonnet 5)`.
+fn machine_line(h: &BarHost) -> String {
+    let named = |cs: &[Count]| {
+        cs.iter()
+            .map(|c| format!("{} {}", c.name, c.n))
+            .collect::<Vec<_>>()
+            .join(", ")
+    };
+    let noun = if h.live == 1 { "session" } else { "sessions" };
+    let mut line = format!("{} {} {noun}", h.name, h.live);
+    if h.stuck > 0 {
+        line += &format!(", {} stuck", h.stuck);
+    }
+    match h.free {
+        Some(free) => line += &format!(", {free} free"),
+        None if !h.spaces.is_empty() => line += &format!(" on {}", named(&h.spaces)),
+        None => {}
+    }
+    if !h.models.is_empty() {
+        line += &format!(" ({})", named(&h.models));
+    }
+    line
 }
 
 /// A session's check state as one spelling, `fail`, whatever case the feed sent.
@@ -345,6 +378,7 @@ impl Chain {
             &Feeds {
                 queue,
                 sessions: &[],
+                hosts: &[],
                 ready: &ready,
                 candidates: &[],
                 merged: None,
@@ -415,6 +449,7 @@ impl Chain {
                 sub: sub_of(&st.id, f),
                 tone,
                 why,
+                summary: l.summary,
                 rows: l.rows,
                 more: l.more,
                 head: l.head,
@@ -461,6 +496,7 @@ fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Opt
 /// A node's dropdown as drawn: the capped lines with what the cap and the feed left out, and the
 /// table cells of the list's lines kept, from `table_at`, under `head` (empty with no table).
 struct Laid {
+    summary: Vec<String>,
     rows: Vec<String>,
     more: usize,
     head: Vec<String>,
@@ -480,6 +516,7 @@ impl Rows {
             self.head.iter().map(|h| h.to_string()).collect()
         };
         Laid {
+            summary: self.summary,
             rows,
             more: more + self.omitted,
             head,
