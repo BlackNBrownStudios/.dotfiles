@@ -327,3 +327,33 @@ load 'common'
   run grep -e '^curl POST pulls/42/merge' -e '^curl PATCH' "$LOG"
   assert_failure
 }
+
+@test "git auth: a GitHub landing fetches its git@github.com origin over HTTPS, a Forgejo one keeps its remote (ar-7581)" {
+  mv "$SANDBOX/bin/git" "$SANDBOX/bin/git.stub"
+  # Each fetch's env-config, then the stub; the real git resolves the URL under it below.
+  cat >"$SANDBOX/bin/git" <<'STUB'
+#!/usr/bin/env bash
+case " $* " in *' fetch '*) env | grep '^GIT_CONFIG_' | sort >"$NOTES_FIXTURE/fetch.env" ;; esac
+exec "$(dirname "$0")/git.stub" "$@"
+STUB
+  chmod +x "$SANDBOX/bin/git"
+  local real_git
+  real_git=$(PATH="${PATH#"$SANDBOX/bin:"}" command -v git)
+  run "$LAND" 42 --item ship
+  assert_success
+  mapfile -t cfg <"$NOTES_FIXTURE/fetch.env"
+  run env "${cfg[@]}" "$real_git" ls-remote --get-url git@github.com:o/r.git
+  assert_output https://github.com/o/r.git
+  run env "${cfg[@]}" "$real_git" ls-remote --get-url ssh://git@github.com/o/r.git
+  assert_output https://github.com/o/r.git
+  # NEGATIVE CONTROL: a Forgejo landing's fetch carries no rewrite.
+  rm -f "$NOTES_FIXTURE/fetch.env"
+  item ship2 'board:dotfiles:ship it too' agent
+  forgejo
+  printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
+  run "$LAND" 42 --item ship2
+  assert_success
+  [ -e "$NOTES_FIXTURE/fetch.env" ] || fail "the Forgejo landing ran no fetch"
+  run grep -c insteadOf "$NOTES_FIXTURE/fetch.env"
+  assert_output 0
+}
