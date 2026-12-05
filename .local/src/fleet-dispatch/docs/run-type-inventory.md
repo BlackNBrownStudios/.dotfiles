@@ -44,6 +44,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_why` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_idle` | name | reads the canary top-up's idle stamp, `$DIR/canary-idle` | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_backfill_end` | branch | backfills end_reason on done items, leaving out the run types fleet-bench judges (judged_by) | end_reason | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_canary_close` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |

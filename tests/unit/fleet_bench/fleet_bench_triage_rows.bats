@@ -333,6 +333,25 @@ EOF
   assert_output WORKED
 }
 
+# 2026-12-04: the rows and the retire each read the queue, the holds and the runner logs, about 12s a pass twice over (ar-7459).
+@test "triage: one pass reads the queue once for its hold rows and its retire, and still retires a recovered row" {
+  triage_setup
+  export TRIAGE_ITEMS_CMD=items-stub; ITEMS="$SANDBOX/items.jsonl"; : > "$ITEMS"
+  printf '#!/usr/bin/env bash\necho "$*" >> %q.calls\ncat %q\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/items-stub"; chmod +x "$SANDBOX/bin/items-stub"
+  watch drift OK -90000 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'retire: check(watch): drift tripped since'
+  run grep -c . "$ITEMS.calls"
+  assert_output 1
+  # NEGATIVE CONTROL: an unreadable queue retires nothing, as before.
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/items-stub"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'retire:'
+}
+
 @test "triage: a started watch row no live item holds closes on recovery; one a live item holds stays" {
   triage_setup
   export TRIAGE_ITEMS_CMD=items-stub; ITEMS="$SANDBOX/items.jsonl"

@@ -454,3 +454,36 @@ load 'common'
   [ ! -e "$SANDBOX/bench.calls" ] || fail "a full queue asked: $(cat "$SANDBOX/bench.calls")"
   assert_output --partial 'canary top-up (keep 3, 2 queued, 1 wanted): none queued, the queue is at its cap'
 }
+
+# 2026-12-04: every pass asked for canaries no lane could queue (no source, a spent quota, the week queued), about 20s a pass for nothing (ar-7459).
+@test "canary top-up: a top-up that queued nothing is not asked again in its week for DISPATCH_CANARY_IDLE_MIN; a new week or the time passing asks again" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
+  fleet_state 8
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
+  rm "$SANDBOX/bench.calls"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  [ ! -e "$SANDBOX/bench.calls" ] || fail "an idle top-up asked again within the hour: $(cat "$SANDBOX/bench.calls")"
+  # Positive controls: the idle stamp of an earlier week, or one older than the cadence, asks again.
+  echo "2000w01 $(date +%s)" > "$FLEET_DISPATCH_DIR/canary-idle"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
+  rm "$SANDBOX/bench.calls"
+  echo "$(date +%Gw%V) $(( $(date +%s) - 3601 ))" > "$FLEET_DISPATCH_DIR/canary-idle"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
+  # A top-up that queued one clears the stamp, so the next pass asks again.
+  rm "$SANDBOX/bench.calls"
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: 1 queued for 2026w47'"
+  echo "2000w01 0" > "$FLEET_DISPATCH_DIR/canary-idle"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a top-up that queued kept the idle stamp"
+  # A top-up that failed is not stamped: the next pass asks again.
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: the queue is unreadable, so no lane is topped up'; exit 1"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
+}

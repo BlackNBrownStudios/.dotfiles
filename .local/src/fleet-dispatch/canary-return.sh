@@ -47,6 +47,7 @@ canary_return() {
     fi
     say "returned canary $slug to its lane: its source holds it ($h: $why)"
     logline "returned canary $slug to its lane: held by its source ($h: $why)"
+    rm -f "$DIR/canary-idle"   # its lane is asked again next pass, not after canary_idle's wait
   done < <(agent-queue list --json --state queued 2>/dev/null |
     jq -c --arg cut "$cut" "$CANARY_JQ"'select(canary_item) | select((.queued // "") != "" and .queued <= $cut)' 2>/dev/null)
   return 0

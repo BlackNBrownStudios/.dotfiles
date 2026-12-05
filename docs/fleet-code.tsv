@@ -914,6 +914,7 @@ fleet-dispatch	item_oc_end	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	item_agy_end	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	item_rollout	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	canary_top_up	.local/src/fleet-dispatch/lib/ladder.sh
+fleet-dispatch	canary_idle	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	planned_reboot	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	world_lost	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	record_world	.local/src/fleet-dispatch/lib/restore.sh
@@ -1640,11 +1641,13 @@ fleet-bench	triage_spent_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_held_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_coverage	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_owned_closed	.local/src/fleet-bench/lib/routes.sh
+fleet-bench	triage_snap	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_hold_rows	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	alerts_readable	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_in_hand	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_retire	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	cmd_triage	.local/src/fleet-triage/lib/triage.sh
+fleet-bench	triage_act	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	canary_brief	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_lane_name	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_slug	.local/src/fleet-triage/lib/canary-queue.sh

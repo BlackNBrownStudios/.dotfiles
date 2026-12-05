@@ -549,13 +549,40 @@ triage_ask_held() {
   return 1
 }
 
-# triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge
+# triage_snap <dry> <causes> -> one pass. It reads each source once into its own locals (ar-7459:
+# reading them twice cost about 12s a pass), which triage_hold_rows, triage_retire and log_lines read
+# through bash's dynamic scope while triage_act runs: TRIAGE_BOARD (the agent board rows prefixed
+# "--agent", then the sheet's prefixed "-"; TRIAGE_BOARD_READ 0 when the board is unreadable),
+# TRIAGE_T, TRIAGE_ITEMS (TRIAGE_ITEMS_READ 0 when the queue is unreadable), TRIAGE_HOLDS
+# (TRIAGE_HOLDS_READ 0 on a partial read) and TRIAGE_LOG_LINES, which log_lines then answers from
+# (TRIAGE_LOG_READ 0 when runs.jsonl is unreadable). The board is read only when triage_retire will
+# run (not for --causes), and before the queue: a row dispatch starts between the two reads then shows its item, so
+# row_in_hand never reads a just-started row as one no item holds.
+triage_snap() {
+  local TRIAGE_BOARD TRIAGE_BOARD_READ TRIAGE_T TRIAGE_ITEMS TRIAGE_ITEMS_READ TRIAGE_HOLDS TRIAGE_HOLDS_READ TRIAGE_LOG_LINES TRIAGE_LOG_READ sheet
+  TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_READ=1
+  TRIAGE_GONE=$(triage_reset_gone "$1")
+  if [ -z "$2" ] && [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
+    TRIAGE_BOARD_READ=1
+    TRIAGE_BOARD=$(sed 's/^/--agent\t/' <<<"$TRIAGE_BOARD")
+    # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
+    # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
+    sheet=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null </dev/null) && TRIAGE_BOARD+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
+  fi
+  TRIAGE_T=$(now)
+  TRIAGE_ITEMS=$(reds_items "$TRIAGE_T") || TRIAGE_ITEMS_READ=0
+  [ "$TRIAGE_ITEMS_READ" = 0 ] || TRIAGE_HOLDS=$(hold_reds "$TRIAGE_T" "$TRIAGE_ITEMS") || TRIAGE_HOLDS_READ=0
+  # shellcheck disable=SC2034  # log_lines (fleet-bench lib/reds.sh) answers from it
+  TRIAGE_LOG_LINES=$(TRIAGE_LOG_READ='' log_lines) || TRIAGE_LOG_READ=0
+  triage_act "$1" "$2"
+}
+
+# triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge, from
+# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not
 triage_hold_rows() {
-  local t items
-  t=$(now)
-  items=$(reds_items "$t") || return 0
-  hold_reds "$t" "$items" | jq -r "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
-    | "\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high"'
+  [ "${TRIAGE_ITEMS_READ:-}" = 1 ] && [ -n "${TRIAGE_HOLDS:-}" ] || return 0
+  jq -r "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
+    | "\(hold_key)\t\(hold_key) after cleanup merge\(if (.merges | length) > 1 then "s" else "" end) \($m): \(.what)\t#high"' <<<"$TRIAGE_HOLDS"
 }
 
 # alerts_readable -> 1 when the alert watch says what is firing: it is not paused and is OK (nothing
@@ -588,25 +615,18 @@ row_in_hand() {
 # could not be read, every unit row when systemctl cannot list the failed units, every alert row unless the alert watch is read (alerts_readable), and a ci- hold whose
 # merge has left the REDS_DAYS window hold_reds reads. A row
 # that fails to close is said and tried again next pass: retiring never stops new reds being filed.
-# Leaves the count in TRIAGE_RETIRED.
+# Reads triage_snap's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
+# its hold rows among them) rather than building them again. Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
-  local dry=$1 scope sheet t items holds holds_read=1 live board slugs title raw key recent logs_read=1 runner units_read=1 alerts_read n
+  local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live slugs title raw key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
   local merge='after cleanup merges? ([^ ]+) \('
   TRIAGE_RETIRED=0
   [ -d "$TRIAGE_WATCH_STATE" ] || return 0
-  t=$(now)
-  # The board is read before the queue: a row dispatch starts between the two reads then shows its
-  # item, so row_in_hand never reads a just-started row as one no item holds.
-  board=$(board_key_rows "$KPI_BOARD") || { say "retire: $KPI_BOARD agent board unreadable"; return 0; }
-  board=$(sed 's/^/--agent\t/' <<<"$board")
-  # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed
-  # the same way once its red is gone. An unreadable sheet is skipped, never a reason to keep the agent rows.
-  sheet=$($BENCH_NOTES_CMD ptask "$KPI_BOARD" list 2>/dev/null </dev/null) && board+=$'\n'$(sed 's/^/-\t/' <<<"$sheet")
-  items=$(reds_items "$t") || return 0
-  holds=$(hold_reds "$t" "$items") || holds_read=0
-  recent=$(log_recent) || logs_read=0
+  [ "$TRIAGE_BOARD_READ" = 1 ] || { say "retire: $KPI_BOARD agent board unreadable"; return 0; }
+  [ "$TRIAGE_ITEMS_READ" = 1 ] || return 0
+  [ "$logs_read" = 0 ] || recent=$(log_recent) || logs_read=0
   failed_units >/dev/null || units_read=0
-  live=$({ reds_live "$holds"; watch_keys ERROR; } | tr '[:upper:]' '[:lower:]')
+  live=$({ printf '%s\n' "$2"; watch_keys TRIP; watch_keys ERROR; } | tr '[:upper:]' '[:lower:]')
   slugs=$(jq -r '.[].slug' <<<"$items")
   alerts_read=$(alerts_readable)
   while IFS=$'\t' read -r scope _ _ title raw; do
@@ -629,7 +649,7 @@ triage_retire() {
     fi
     [[ $key == 'fix(unit): '* ]] && [ "$units_read" = 0 ] && continue
     if [[ $key == 'fix(hold): '* ]]; then
-      [ "$holds_read" = 1 ] || continue
+      [ "$TRIAGE_HOLDS_READ" = 1 ] || continue
       if [[ $key == 'fix(hold): ci-'* ]]; then
         [[ $raw =~ $merge ]] && grep -qxF -- "${BASH_REMATCH[1]}" <<<"$slugs" || continue
       fi
@@ -640,11 +660,11 @@ triage_retire() {
     else
       say "retire: could not close $key"
     fi
-  done <<<"$board"
+  done <<<"$TRIAGE_BOARD"
 }
 
 cmd_triage() {
-  local rows filed dry=0 causes="" q h text re route skill fix tags key extra gone did
+  local rows dry=0 causes="" q text re route skill fix tags key
   case "${1:-}" in
     "") ;;
     --dry-run) dry=1 ;;
@@ -681,9 +701,16 @@ cmd_triage() {
       ;;
     *) say "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]"; return 2 ;;
   esac
-  TRIAGE_GONE=$(triage_reset_gone "$dry")
+  triage_snap "$dry" "$causes"
+}
+
+# triage_act <dry> <causes> -> builds the pass's rows from triage_snap's reads, then lists them (dry),
+# prints their causes, or files, queues and retires them.
+triage_act() {
+  local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags
   gone=$(grep -c . <<<"$TRIAGE_GONE")
   rows=$({ triage_rows; triage_log_rows; triage_red_rows; triage_hold_rows; } | grep .)
+  keys=$(cut -f1 <<<"$rows")
   # A liveness hold row is the same red as the watch's own row, with its suspects named: one fix.
   if grep -q '^fix(hold): liveness-' <<<"$rows"; then
     rows=$(while IFS= read -r r; do [ "$(key_watch "$r")" = fleet-liveness ] || printf '%s\n' "$r"; done <<<"$rows")
@@ -701,10 +728,10 @@ cmd_triage() {
   fi
   if [ "$dry" = 1 ]; then
     [ -z "$rows" ] || awk -F'\t' '{ print $2, $3 ($4 == "-" ? "" : " (" $4 ")") }' <<<"$rows"
-    triage_retire 1
+    triage_retire 1 "$keys"
     return 0
   fi
-  triage_retire 0
+  triage_retire 0 "$keys"
   did=$(printf '%s' "$([ "$TRIAGE_RETIRED" -gt 0 ] && echo "$TRIAGE_RETIRED recovered rows closed")$([ "$gone" -gt 0 ] && echo " $gone failed units reset")" | sed 's/^ //')
   if [ -z "$rows" ]; then
     triage_spent_write ''
