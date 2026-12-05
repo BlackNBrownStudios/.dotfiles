@@ -348,13 +348,13 @@ running_n() { find "$AGENT_QUEUE_DIR/running" -name '*.md' 2>/dev/null | grep -c
   assert_output --partial 'round 2: pr waits '
   # Two probes, one a round, so round 2 reads the load after round 1's starts; only the first asks the kit.
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" 2
-  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cE "kept'?\$")" 1
+  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 1
   assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'has-session')" 2
   # Negative control: a timed pass keeps nothing from a kick, so every probe it makes asks the kit.
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep -c 'FLEET_PROBE_REPOS')" -ge 1 ]
-  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cE "kept'?\$")" 0
+  assert_equal "$(grep '^ssh ' "$NOTES_FIXTURE/calls.log" | grep 'FLEET_PROBE_REPOS' | grep -cF "'kept'")" 0
 }
 
 # The check of ar-6548: a close wakes a kick, and that kick's one outcome line names the close, so the activity

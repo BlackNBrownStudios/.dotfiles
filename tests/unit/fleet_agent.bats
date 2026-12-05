@@ -97,6 +97,6 @@ STUB
   run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --probe
   assert_success
   assert_output --partial 'test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0'
-  assert_output --partial 'echo kit; fleet-dispatch kit'
+  assert_output --partial 'echo kit; [ "$0" = kept ] || fleet-dispatch kit'   # the smoke runs it as _, the full probe
   refute_output --partial "'\\''"
 }
