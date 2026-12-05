@@ -765,6 +765,47 @@ fn today_and_past_days(shared: bool) {
 }
 
 #[test]
+fn a_lapse_alone_answers_the_kept_past_days_and_reads_them_again_off_the_caller() {
+    let mut r = Rig::new("lapse", true);
+    let again = Arc::new(Again {
+        root: r.root.clone(),
+        runs: Default::default(),
+    });
+    r.memo.background = Some(again.clone());
+    r.memo.past_ttl = Duration::ZERO;
+    let old = days_ago(2);
+    std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
+    r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
+    let task = || {
+        let items = list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap();
+        assert_eq!(
+            items.iter().map(|i| i.slug.as_str()).collect::<Vec<_>>(),
+            ["q", "old"]
+        );
+        items[1].task.clone()
+    };
+    let bg = || again.runs.load(std::sync::atomic::Ordering::SeqCst);
+    assert_eq!(task(), "t", "a cold read is the caller's");
+    assert_eq!((r.runs(), bg()), (2, 0));
+    assert_eq!(task(), "t", "a lapse answers the kept days");
+    r.memo.settle();
+    assert_eq!(
+        (r.runs(), bg()),
+        (2, 1),
+        "and reads them again on the background runner, not the caller's"
+    );
+    assert_eq!(task(), "again", "the background read replaced them");
+    r.memo.settle();
+    r.touch(&format!("queue/done/{old}/old.md"), "o2", 30);
+    assert_eq!(
+        task(),
+        "t",
+        "a changed day is read by the caller, as before"
+    );
+    assert_eq!(r.runs(), 3);
+}
+
+#[test]
 fn the_same_reads_with_no_memo_run_every_time() {
     let r = Rig::new("control", false);
     r.touch("queue/queued/q.md", "x", 0);

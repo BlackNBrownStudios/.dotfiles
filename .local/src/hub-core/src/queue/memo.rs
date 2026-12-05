@@ -15,7 +15,9 @@ pub const MEMO_SECS: u64 = 60;
 /// How long the window's earlier finished days stand while their directories are unchanged. They
 /// carry no hold or age, so this bounds only the size and points joined from a board row, which
 /// their key leaves out: a board sheet moves every few seconds, and with the past days a list
-/// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's (ar-7288).
+/// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's (ar-7288). Once
+/// it lapses with the days unchanged, the kept days answer while a read on its own thread
+/// replaces them (`Memo::past`): a list waited 6.7 s on that read for the clock alone (ar-7554).
 // mechanism: a cache bound on how stale a finished item's joined size reads, no operator choice
 pub const PAST_SECS: u64 = 600;
 
@@ -95,10 +97,27 @@ impl<T> Slot<T> {
         key: impl FnOnce() -> Option<Key>,
         read: impl FnOnce(Option<&Key>) -> Result<T, String>,
     ) -> Result<Arc<T>, String> {
+        self.get_or_lapsed(ttl, key, read, |_| false)
+    }
+
+    /// `get`, save that a kept value whose key is still `key()` and only `ttl` lapsed answers as
+    /// it is when `lapsed`, handed that key, starts a read that will `replace` it. The kept value
+    /// then stands another `ttl`, so one lapse starts one read.
+    pub(super) fn get_or_lapsed(
+        &self,
+        ttl: Duration,
+        key: impl FnOnce() -> Option<Key>,
+        read: impl FnOnce(Option<&Key>) -> Result<T, String>,
+        lapsed: impl FnOnce(&Key) -> bool,
+    ) -> Result<Arc<T>, String> {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
         let key = key();
-        if let (Some(key), Some((k, at, v))) = (&key, &*kept) {
-            if k == key && at.elapsed() < ttl {
+        if let (Some(key), Some((k, at, v))) = (&key, &mut *kept) {
+            let fresh = at.elapsed() < ttl;
+            if k == key && (fresh || lapsed(key)) {
+                if !fresh {
+                    *at = Instant::now();
+                }
                 return Ok(Arc::clone(v));
             }
         }
@@ -108,6 +127,16 @@ impl<T> Slot<T> {
             *kept = Some((key, Instant::now(), Arc::clone(&v)));
         }
         Ok(v)
+    }
+
+    /// What a read started by `get_or_lapsed` found: kept under `key` when it is `Ok`, dropped when
+    /// it failed, so the next caller reads it and shows that error. Either only while the kept
+    /// value is still the one read under `was`, so it never replaces a newer read.
+    pub(super) fn replace(&self, was: &Key, key: Key, read: Result<T, String>) {
+        let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
+        if kept.as_ref().is_some_and(|(k, _, _)| k == was) {
+            *kept = read.ok().map(|v| (key, Instant::now(), Arc::new(v)));
+        }
     }
 }
 
@@ -120,9 +149,16 @@ pub struct Memo {
     store: PathBuf,
     boards: Vec<PathBuf>,
     ttl: Duration,
+    /// How long `past` stands before it is read again: `PAST_SECS`, or the TTL when longer.
+    pub(super) past_ttl: Duration,
+    /// The runner that reads `past` again on its own thread once only `past_ttl` lapsed. None (a
+    /// test's memo unless it sets one): the caller waits on that read.
+    pub(super) background: Option<Arc<dyn Runner + Send + Sync>>,
     today: Slot<Vec<Item>>,
-    past: Slot<Vec<Item>>,
+    past: Arc<Slot<Vec<Item>>>,
     stats: Slot<Stats>,
+    /// The background read of `past` last started, which a test joins (`Memo::settle`).
+    refresh: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
 impl Memo {
@@ -131,9 +167,12 @@ impl Memo {
             store,
             boards,
             ttl,
+            past_ttl: ttl.max(Duration::from_secs(PAST_SECS)),
+            background: None,
             today: Slot::new(),
-            past: Slot::new(),
+            past: Arc::new(Slot::new()),
             stats: Slot::new(),
+            refresh: Mutex::new(None),
         }
     }
 
@@ -151,39 +190,15 @@ impl Memo {
                 .iter()
                 .map(|r| notes.join(r))
                 .collect();
-            Memo::new(store, boards, Duration::from_secs(MEMO_SECS))
+            let mut memo = Memo::new(store, boards, Duration::from_secs(MEMO_SECS));
+            memo.background = Some(Arc::new(crate::session_actions::System));
+            memo
         })
     }
 
-    /// The store's items: with `active`, every state directory agent-queue keeps but `done`, and
-    /// from `done` the days from `from` on, before `until` when given. The loose files beside
-    /// the states (its logs) are written on every pass and are not items. None when the store
-    /// cannot be read.
+    /// The store's items: `stamp` over this memo's store.
     fn store(&self, active: bool, from: &str, until: Option<&str>) -> Option<Stamp> {
-        let mut store = Stamp::default();
-        for e in std::fs::read_dir(&self.store).ok()?.flatten() {
-            let path = e.path();
-            if !path.is_dir() {
-                continue;
-            }
-            if e.file_name() != "done" {
-                if active {
-                    store.walk(&path, 0).ok()?;
-                }
-                continue;
-            }
-            if active {
-                store.note(&e.metadata().ok()?);
-            }
-            for d in std::fs::read_dir(&path).ok()?.flatten() {
-                let name = d.file_name();
-                let Some(day) = name.to_str() else { continue };
-                if day >= from && until.is_none_or(|u| day < u) {
-                    store.walk(&d.path(), 0).ok()?;
-                }
-            }
-        }
-        Some(store)
+        stamp(&self.store, active, from, until)
     }
 
     /// The board sheets: <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>.
@@ -201,17 +216,6 @@ impl Memo {
         Some(Key {
             store: self.store(true, &since, None)?,
             boards: self.boards()?,
-            since,
-        })
-    }
-
-    /// `past`'s key: the window's done directories before today, and no board (`PAST_SECS`).
-    fn past_key(&self) -> Option<Key> {
-        let since = days_ago(DONE_DAYS - 1);
-        let today = days_ago(0);
-        Some(Key {
-            store: self.store(false, &since, Some(&today))?,
-            boards: Stamp::default(),
             since,
         })
     }
@@ -253,28 +257,46 @@ impl Memo {
 
     /// The items that finished in the window before today: `agent-queue list --state done
     /// --since <DONE_DAYS - 1 days ago>` less today's, which `today` holds (agent-queue has no
-    /// end day, so the run lists today's too and they are dropped here). Days that hold no item
-    /// run nothing.
+    /// end day, so the run lists today's too and they are dropped here). A lapse alone, with
+    /// those days unchanged, answers the kept ones and reads them again on the background runner
+    /// (`refresh_past`).
     fn past(&self, runner: &dyn Runner) -> Result<Arc<Vec<Item>>, String> {
-        let ttl = self.ttl.max(Duration::from_secs(PAST_SECS));
-        self.past.get(
-            ttl,
-            || self.past_key(),
-            |key| {
-                if key.is_some_and(|k| k.store.files == 0) {
-                    return Ok(vec![]);
-                }
-                let today = days_ago(0);
-                let done = run_list(
-                    runner,
-                    &["--state", "done", "--since", &days_ago(DONE_DAYS - 1)],
-                )?;
-                Ok(done
-                    .into_iter()
-                    .filter(|i| done_day(i).is_some_and(|d| d < today.as_str()))
-                    .collect())
-            },
+        self.past.get_or_lapsed(
+            self.past_ttl,
+            || past_key(&self.store),
+            |key| read_past(runner, key),
+            |was| self.refresh_past(was),
         )
+    }
+
+    /// Read `past` on the background runner's own thread into its slot, unless a caller read it
+    /// again meanwhile (`Slot::replace`). False when the memo has no background runner.
+    fn refresh_past(&self, was: &Key) -> bool {
+        let Some(runner) = self.background.clone() else {
+            return false;
+        };
+        let (slot, store, was) = (Arc::clone(&self.past), self.store.clone(), was.clone());
+        let read = std::thread::spawn(move || {
+            if let Some(key) = past_key(&store) {
+                let read = read_past(&*runner, Some(&key));
+                slot.replace(&was, key, read);
+            }
+        });
+        *self.refresh.lock().unwrap_or_else(|e| e.into_inner()) = Some(read);
+        true
+    }
+
+    /// Wait for the background read of `past` last started, so a test reads what it kept.
+    #[cfg(test)]
+    pub(super) fn settle(&self) {
+        let read = self
+            .refresh
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(read) = read {
+            read.join().expect("the past days' read panicked");
+        }
     }
 
     /// `agent-queue stats --json`, kept for the TTL and the day: a store or board change does not
@@ -290,4 +312,62 @@ impl Memo {
         };
         self.stats.get(self.ttl, key, |_| run_stats(runner))
     }
+}
+
+/// The items under the store `root`: with `active`, every state directory agent-queue keeps but
+/// `done`, and from `done` the days from `from` on, before `until` when given. The loose files
+/// beside the states (its logs) are written on every pass and are not items. None when the store
+/// cannot be read.
+fn stamp(root: &Path, active: bool, from: &str, until: Option<&str>) -> Option<Stamp> {
+    let mut store = Stamp::default();
+    for e in std::fs::read_dir(root).ok()?.flatten() {
+        let path = e.path();
+        if !path.is_dir() {
+            continue;
+        }
+        if e.file_name() != "done" {
+            if active {
+                store.walk(&path, 0).ok()?;
+            }
+            continue;
+        }
+        if active {
+            store.note(&e.metadata().ok()?);
+        }
+        for d in std::fs::read_dir(&path).ok()?.flatten() {
+            let name = d.file_name();
+            let Some(day) = name.to_str() else { continue };
+            if day >= from && until.is_none_or(|u| day < u) {
+                store.walk(&d.path(), 0).ok()?;
+            }
+        }
+    }
+    Some(store)
+}
+
+/// `past`'s key: the window's done directories before today, and no board (`PAST_SECS`).
+fn past_key(root: &Path) -> Option<Key> {
+    let since = days_ago(DONE_DAYS - 1);
+    let today = days_ago(0);
+    Some(Key {
+        store: stamp(root, false, &since, Some(&today))?,
+        boards: Stamp::default(),
+        since,
+    })
+}
+
+/// The finished items `Memo::past` keeps. Days that hold no item (`key`) run nothing.
+fn read_past(runner: &dyn Runner, key: Option<&Key>) -> Result<Vec<Item>, String> {
+    if key.is_some_and(|k| k.store.files == 0) {
+        return Ok(vec![]);
+    }
+    let today = days_ago(0);
+    let done = run_list(
+        runner,
+        &["--state", "done", "--since", &days_ago(DONE_DAYS - 1)],
+    )?;
+    Ok(done
+        .into_iter()
+        .filter(|i| done_day(i).is_some_and(|d| d < today.as_str()))
+        .collect())
 }

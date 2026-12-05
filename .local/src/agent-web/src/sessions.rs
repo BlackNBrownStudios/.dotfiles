@@ -102,11 +102,14 @@ impl Cache {
         // Fetched inside the kept read, so a table that is fresh touches neither source.
         let s = s.clone();
         let read = async move {
-            let (live, queue) = tokio::join!(
+            // `ended` (seconds on a loaded machine) runs beside the other two, not after them.
+            let (live, queue, ended) = tokio::join!(
                 s.live.get((), session_table::Live::read),
-                s.queue.feed_items()
+                s.queue.feed_items(),
+                off(|| session_table::ended(&System))
             );
             let live = live?;
+            let ended = ended.and_then(|e| e);
             off(move || {
                 let (state, vocab, silent) = session_table::read_state(&boards::fleet_state());
                 let active = queue
@@ -119,7 +122,7 @@ impl Cache {
                     .map(|r| r.agent.clone())
                     .zip(live.joined(&active))
                     .collect();
-                let feed = session_table::feed_with(&System, &session_table::registry(), queue);
+                let feed = session_table::feed_from(&session_table::registry(), queue, ended);
                 let mut rows = session_table::rows(&state, &vocab, &feed, &agents);
                 session_table::join_agents(&live.sidebar(&active), &mut rows);
                 Read {

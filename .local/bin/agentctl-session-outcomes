@@ -986,12 +986,15 @@ cmd_ended() {
   work="$(mktemp -d)" || return 1
   # shellcheck disable=SC2064
   trap "rm -rf '$work'" EXIT
-  so_latest "$OUT" > "$work/latest.jsonl" || return 1
   if compgen -G "$SESSIONS/*/sessions.jsonl" >/dev/null; then
     cat "$SESSIONS"/*/sessions.jsonl
   fi | jq -cnR --argjson since "$since" '
     [inputs | fromjson? | select(type == "object" and .session_id and (.updated | type) == "number" and .updated >= $since)]
     | group_by(.session_id) | map(max_by(.updated)) | .[]' > "$work/reg.jsonl" || return 1
+  # Only the outcome rows of a session this can list: one in the registry window, or one whose
+  # newest row is in it (so_latest_since).
+  jq -r '.session_id' "$work/reg.jsonl" > "$work/reg.ids" || return 1
+  so_latest_since "$OUT" "$since" "$work/reg.ids" > "$work/latest.jsonl" || return 1
   # One grep over every transcript, its first entrypoint each (-m1 per file; -o can print two from
   # that line, so awk keeps the first). A missing transcript, or one with no entrypoint, is not
   # headless: grep exits nonzero for it, which must not fail the listing.

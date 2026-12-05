@@ -385,20 +385,29 @@ fn ended_since(out: &str, since: i64) -> Vec<Ended> {
 
 /// Read the feed. A source that fails leaves its part empty and says so in `errors`.
 pub fn feed(runner: &dyn Runner, registry: &Path) -> Feed {
-    feed_with(runner, registry, queue::list(runner, "all"))
+    feed_from(registry, queue::list(runner, "all"), ended(runner))
 }
 
-/// `feed` over the queue read the caller already holds (agent-web keeps it), so no
-/// `agent-queue list` runs. `items` is that read as `queue::list(runner, "all")` returns it.
-pub fn feed_with(runner: &dyn Runner, registry: &Path, items: Result<Vec<Item>, String>) -> Feed {
+/// The sessions that ended since local midnight (`agentctl-session-outcomes ended`), a read
+/// of its own so a caller that holds the queue read already runs it beside its other reads.
+pub fn ended(runner: &dyn Runner) -> Result<Vec<Ended>, String> {
+    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
+    runner.run(&ended_argv()).map(|o| ended_since(&o, since))
+}
+
+/// The feed from reads the caller already holds (agent-web keeps the queue read and runs
+/// `ended` beside it), so no `agent-queue list` runs. `items` is that read as
+/// `queue::list(runner, "all")` returns it, `ended` as [`ended`] does.
+pub fn feed_from(
+    registry: &Path,
+    items: Result<Vec<Item>, String>,
+    ended: Result<Vec<Ended>, String>,
+) -> Feed {
     let mut errors = vec![];
     let items = items
         .map_err(|e| errors.push(format!("agent-queue: {e}")))
         .unwrap_or_default();
-    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
-    let ended = runner
-        .run(&ended_argv())
-        .map(|o| ended_since(&o, since))
+    let ended = ended
         .map_err(|e| errors.push(format!("session outcomes: {e}")))
         .unwrap_or_default();
     Feed {

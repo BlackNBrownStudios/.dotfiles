@@ -957,6 +957,42 @@ so_latest_of() {
     | map(max_by([.observed, .updated])) | .[]'
 }
 
+# so_latest_since OUT SINCE IDS_FILE - so_latest for the sessions with a row updated at or after
+# SINCE (epoch seconds) and those IDS_FILE names, one id a line: every row of each, so its newest is
+# the one so_latest picks. A session left out has every row older, so a reader that keeps only
+# rows updated since SINCE loses nothing. One awk reads the store twice before jq parses anything
+# (agentctl-session-outcomes ended, which the Sessions table runs on each refresh: 0.6 s against
+# 2.4 s for so_latest on 90 MB at load 10, ar-7554). A row with no updated_epoch number counts as
+# new, and a row is kept for any session_id it names, so the guess only ever keeps too much.
+so_latest_since() {
+  local out="$1" since="$2" ids="$3"
+  compgen -G "$out/*/*.jsonl" >/dev/null || return 0
+  # shellcheck disable=SC2016 # awk's own fields
+  LC_ALL=C awk -v since="$since" '
+    function sids(line,   p, n, s) {
+      n = 0
+      while ((p = index(line, "\"session_id\":")) > 0) {
+        line = substr(line, p + 13); sub(/^ */, "", line)
+        if (substr(line, 1, 1) == "\"") { s = substr(line, 2); p = index(s, "\""); if (p > 0) id[++n] = substr(s, 1, p - 1) }
+      }
+      return n
+    }
+    function newest(line,   p, e, v) {
+      e = -1
+      while ((p = index(line, "\"updated_epoch\":")) > 0) {
+        line = substr(line, p + 16); v = line; sub(/^ */, "", v)
+        if (match(v, /^[0-9]+/)) { v = substr(v, 1, RLENGTH) + 0; if (v > e) e = v }
+      }
+      return e
+    }
+    pass == 0 { want[$0] = 1; next }
+    pass == 1 { e = newest($0); if (e < 0 || e >= since) { n = sids($0); for (i = 1; i <= n; i++) want[id[i]] = 1 }; next }
+    { n = sids($0); for (i = 1; i <= n; i++) if (id[i] in want) { print; next } }
+  ' pass=0 "$ids" pass=1 "$out"/*/*.jsonl pass=2 "$out"/*/*.jsonl | jq -cn '
+    [inputs] | group_by(.session_id)
+    | map(max_by([.observed, .updated])) | .[]'
+}
+
 # so_friction_def - the ONE ranking every reader uses: a sort key for "look at this
 # session first", not a grade (an idle session scores 0 like a perfect one). A revert
 # undoes shipped work (5); a PR closed unmerged or a written-down correction is redirected
