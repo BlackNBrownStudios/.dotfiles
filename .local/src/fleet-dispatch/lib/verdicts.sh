@@ -247,7 +247,8 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
 #    so no worker takes it there; then the agent row is dropped with a --why naming where it went.
 #    An open item's unlinked story row (its `item: <slug>` names an item with no row, story_exit) takes
-#    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563).
+#    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563); a link
+#    that fails takes the human exit after all, so no row sits on the board with no exit.
 #  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule the
 #    judge marked agent_only true) never reaches the human sheet or improvements.md. It stays on the
 #    agent board with its exit recorded as `hold`, so a pass does not take it again; a text edit or a new
@@ -359,6 +360,7 @@ skip_exits() {
       continue
     fi
     [ "$e" = hold ] || [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
+    [ "$e" != link ] || story_link "$prof" "$p" "$id" "$board" || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
     why=$(exit_why "$rule" "$planned" "$d")
     case "$e" in
       plan)
@@ -369,7 +371,6 @@ skip_exits() {
         np "$prof" ptask "$p" --agent tag --add "$gate" "$id" >/dev/null 2>&1 || { say "skip_exits: could not gate $p $id #$gate"; continue; }
         e=$gate ;;
       hold) EXITS_HELD=$(( EXITS_HELD + 1 )) ;;
-      link) story_link "$prof" "$p" "$id" "$board"; continue ;;
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
@@ -436,14 +437,14 @@ story_slug() {
 story_exit() { story_slug "$@" >/dev/null && echo link; }
 
 # story_link <profile> <project> <row id> <board json> -- link the row to its item (agent-queue link starts it, so
-# no pass judges it again) and log it; a link that fails is said, takes no exit, and is tried on the next pass.
+# no pass judges it again) and log it; exit 1, said, when the item is no longer row-less or the link fails.
 story_link() {
   local s out
-  s=$(story_slug "$2" "$3" "$4") || return 0
+  s=$(story_slug "$2" "$3" "$4") || return 1
   if out=$(agent-queue link "$s" "$2:$3" "profile=$1" 2>&1 </dev/null); then
     logline "skip_exits: $2 agent row $3 is the story row of queue item $s, so it is linked to it, not moved off the board"
   else
-    say "skip_exits: $2 agent row $3 names queue item $s, which has no row, but would not link (${out##*$'\n'}), so it stays for the next pass"
+    say "skip_exits: $2 agent row $3 names queue item $s, which has no row, but would not link (${out##*$'\n'}), so it takes its human exit"; return 1
   fi
 }
 
