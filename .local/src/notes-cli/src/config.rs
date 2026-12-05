@@ -1113,11 +1113,16 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         search_dirs,
         state_dir,
         log_file,
-        intake_ledger: std::env::var_os("AGENT_STORE_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| home().join(".agent"))
-            .join("intake"),
+        intake_ledger: intake_ledger_dir(),
     })
+}
+
+/// The daily cap's per-host ledger dir: `intake` in the agent store (`$AGENT_STORE_DIR`, else `~/.agent`).
+fn intake_ledger_dir() -> PathBuf {
+    std::env::var_os("AGENT_STORE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".agent"))
+        .join("intake")
 }
 
 /// Every profile NAME this machine lists, sorted. Cross-profile aggregation
