@@ -143,7 +143,8 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 FILLED_PROJECTS='' FLOOR_SHORT='' FILL_DRAINED=''
+  local filled_projects=''
+  FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
@@ -163,7 +164,7 @@ fill_day() {
   [ -n "${2:-}" ] || [ "$DRY" = 1 ] || [ "$(grep -c . <<<"$picked" || true)" -lt "$offered" ] || FILL_DRAINED=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
-    FILLED=$(( FILLED + 1 )); FILLED_PROJECTS+="$(jq -r '.project // ""' <<<"$c") "
+    FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
     if [ "$DRY" = 1 ]; then echo "would queue: $(jq -r '"\(.project) (\(.stage)) \(.lane), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$c")"
     else
       tags=$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")
@@ -173,7 +174,7 @@ fill_day() {
       promote "$c" "$tags" "$(row_task "$c")"
     fi
   done <<<"$picked"
-  { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall   # the main fill or a project floor: say what a project floor lacks
+  { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall "$filled_projects"   # the main fill or a project floor: say what a project floor lacks
   return 0
 }
 
@@ -198,7 +199,7 @@ project_gaps() {
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
 }
 
-# floor_shortfall -- at the end of fill_day: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
+# floor_shortfall <filled projects> -- at the end of fill_day, given the projects of the rows it promoted: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
 # over all its projects) still under its min_live after this fill, say and log one line per project naming the shortfall
 # and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
 # said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
@@ -208,7 +209,7 @@ floor_shortfall() {
   local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
   local gap ps p have short why line log_tail
   while read -r gap ps; do
-    have=$(for p in $ps; do tr ' ' '\n' <<<"${FILLED_PROJECTS:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
+    have=$(for p in $ps; do tr ' ' '\n' <<<"${1:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
     short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps is already net of it
     [ "$short" -gt 0 ] || continue
     for p in $ps; do

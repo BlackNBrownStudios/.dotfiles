@@ -145,7 +145,7 @@ triage_rows() {
 # start>", then one "<name> TAB <err start> TAB <normalized> TAB <line>" per error line it logged.
 # Each run's bytes come from its runs.jsonl err range; a range past the end of the log was rotated
 # away and is no run. rc 1 when runs.jsonl cannot be read. In a triage pass (TRIAGE_LOG_READ set) it
-# answers from the one read triage_read kept, which triage_log_rows and log_recent then share.
+# answers from the one read triage_pass kept, which triage_log_rows and log_recent then share.
 log_lines() {
   local sd name a b f
   if [ -n "${TRIAGE_LOG_READ:-}" ]; then

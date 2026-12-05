@@ -410,12 +410,9 @@ cmd_headroom() {
   # One room read for the away target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
-  # One read of the live runs for the units, the floor and the workers: each read asks every session's tmux (about 6s, ar-7459).
-  runs=$(live_runs)
-  live=$(units_on '' <<<"$runs")
-  floor_live=$(grep -c . <<<"$runs" || true)
-  # The gate's machine pace lifts while a worker is open, so read the workers as a pass does (after
-  # a pass, its own reading stands).
+  # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units, the floor and
+  # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
+  runs=$(live_runs); live=$(units_on '' <<<"$runs"); floor_live=$(grep -c . <<<"$runs" || true)
   [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
