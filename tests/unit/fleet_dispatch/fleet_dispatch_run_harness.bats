@@ -423,15 +423,19 @@ case "$1" in log) echo run-9 ;; classify)
 # cannot read, and the batch review sent them back; perf, ci and check landed 1 of 11 trainee tries (ar-7625).
 @test "trainee: a perf, ci or human-only check row is refused by its kind (kinds.json trainee); a fix row of the same size is taken" {
   trainee_ready
-  for k in fix perf ci check; do
+  for k in fix perf check; do
     agent-queue add --project game --slug "t-$k" --priority low --tags tier1 "$k(menu): the save title is slow #pts/1" >/dev/null
   done
   run trainee_why "$(agent-queue show t-fix --json)" gotrain
   assert_success
-  for k in perf ci check; do
+  for k in perf check; do
     run trainee_why "$(agent-queue show "t-$k" --json)" gotrain
     assert_failure; assert_output "its kind $k is one no trainee takes (kinds.json trainee, or human_only)"
   done
+  # A ci row here is tier 3, refused before its kind is read, so its kind is asked on its own.
+  run trainee_kind_ok ci; assert_failure
+  run trainee_kind_ok fix; assert_success
+  run trainee_kind_ok nosuch; assert_success
   # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
   jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
   DISPATCH_KINDS="$SANDBOX/kinds.json"
