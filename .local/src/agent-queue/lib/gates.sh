@@ -112,6 +112,24 @@ add_stacks() {
   if [ -n "${AQ_ITEM_PLAN:-}" ] || [[ " $2 " == *" validate "* ]] || plan_phase_task "$1"; then echo 1; fi
 }
 
+# review_stack <item file> <tags> <after> -> "<author>=<PR>" when the item is a validate item whose review_pr:
+# (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else nothing.
+# hold_for stacks it there, not on the author's own PRs (stack_pr), which miss it once the author closed on
+# another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750
+# after ar-7557 closed on home-config#2045, was cut in dotfiles, its project's repo (ar-7583).
+review_stack() {
+  local ref MEMO_V AST
+  local -a a
+  read -ra a <<<"$3"
+  [ -n "$1" ] && [[ " $2 " == *" validate "* ]] && [ "${#a[@]}" -eq 1 ] || return 0
+  ref="$(fm_get "$1" review_pr)"
+  [ -n "$ref" ] || return 0
+  after_status "${a[0]}"
+  case "$AST" in ok | "") ;; *) return 0 ;; esac
+  memo "pr:$ref" pr_state "$ref"
+  [ "$MEMO_V" != OPEN ] || printf '%s=%s' "${a[0]}" "$ref"
+}
+
 # hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to hold_reason's answer for these
 # header values, HOLD_DEAD to 1 when that hold can never release (cmd_gate reads it), and
 # HOLD_STACK to "<slug>=<PR>" for each after: slug that is live with an open PR, when the item waiting
@@ -119,23 +137,14 @@ add_stacks() {
 # work in a dead hold; <item file> names it for the stack check alone.
 # gate: aq-hold-for
 hold_for() {
-  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames review=""
+  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames
   local -a afters
-  HOLD="" HOLD_DEAD="" HOLD_STACK=""
-  # A validate item stacks on the PR it reviews (review_pr:, which cmd_validate's add --pr writes) while that
-  # PR is open, its author live or closed ok: stack_pr reads the author's own PRs, which miss it once the
-  # author closed on another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on
-  # unity-core-playground#3750 after ar-7557 closed on home-config#2045, was cut in dotfiles (ar-7583).
-  [ -z "$dep" ] || [[ " $tags " != *" validate "* ]] || review="$(fm_get "$dep" review_pr)"
+  HOLD="" HOLD_DEAD="" HOLD_STACK=""; [[ " $tags " != *" validate "* ]] || HOLD_STACK="$(review_stack "$dep" "$tags" "$after")"
   # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
-  # since it never releases.
-  read -ra afters <<<"$after"
+  # since it never releases. A validate item stacked on the PR it reviews (review_stack) waits on none.
+  read -ra afters <<<"$after"; [ -z "$HOLD_STACK" ] || afters=()
   for s in "${afters[@]}"; do
     after_status "$s"
-    if [ -n "$review" ] && { [ "$AST" = ok ] || [ -z "$AST" ]; }; then
-      memo "pr:$review" pr_state "$review"
-      [ "$MEMO_V" != OPEN ] || { HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$review"; continue; }
-    fi
     case "$AST" in
       ok) ;;
       "") stack_pr "$s"
