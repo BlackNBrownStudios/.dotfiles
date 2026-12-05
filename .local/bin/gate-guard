@@ -54,7 +54,8 @@ import sys
 LABEL = "gate-change"
 LIST = ".github/gate-files"
 DOC_MAP = ".github/doc-map"
-NO_DOCS = re.compile(r"^\s*Docs:\s*none,\s*\S", re.M)
+# The why is the rest of the same line, and the template's own `<why>` is no reason.
+NO_DOCS = re.compile(r"^[ \t]*Docs:[ \t]*none,[ \t]*(?!<why>[ \t]*$)\S", re.M)
 WORKFLOW_DIRS = (".github/workflows/", ".forgejo/workflows/")
 CALLERS = tuple(d + "gate-guard.yml" for d in WORKFLOW_DIRS)
 MODES = ("edit", "down", "up", "max")
@@ -404,9 +405,9 @@ def docs_cmd(argv):
     map_file, body_file, pos, it = None, None, [], iter(argv)
     for a in it:
         if a == "--map":
-            map_file = next(it, None)
+            map_file = next(it, "")
         elif a == "--body":
-            body_file = next(it, None)
+            body_file = next(it, "")
         else:
             pos.append(a)
     if len(pos) != 2 or any(f is not None and not os.path.isfile(f) for f in (map_file, body_file)):

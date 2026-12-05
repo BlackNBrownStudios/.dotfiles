@@ -481,7 +481,7 @@ docs() { python3 "$GG" docs "$@" main HEAD; }
   assert_success
 }
 
-@test "docs: a body line 'Docs: none, <why>' passes; a bare 'Docs: none,' does not" {
+@test "docs: a body line 'Docs: none, <a reason>' passes; a bare 'Docs: none,' does not, nor one whose why is on the next line or is the template" {
   base_doc_map
   echo 'echo changed' > tools/check.sh && commit change
   printf '%s\n' 'Summary.' 'Docs: none, refactor with no behavior change' > "$BATS_TEST_TMPDIR/body"
@@ -489,6 +489,12 @@ docs() { python3 "$GG" docs "$@" main HEAD; }
   assert_success
   assert_output --partial 'the PR body says why'
   printf '%s\n' 'Docs: none,' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_failure 1
+  printf '%s\n' 'Docs: none,' 'Test plan: ran it' > "$BATS_TEST_TMPDIR/body"
+  run docs --body "$BATS_TEST_TMPDIR/body"
+  assert_failure 1
+  printf '%s\n' 'Docs: none, <why>' > "$BATS_TEST_TMPDIR/body"
   run docs --body "$BATS_TEST_TMPDIR/body"
   assert_failure 1
 }
@@ -517,5 +523,7 @@ docs() { python3 "$GG" docs "$@" main HEAD; }
   run python3 "$GG" docs main
   assert_failure 2
   run python3 "$GG" docs --body /nonexistent main HEAD
+  assert_failure 2
+  run python3 "$GG" docs main HEAD --body
   assert_failure 2
 }
