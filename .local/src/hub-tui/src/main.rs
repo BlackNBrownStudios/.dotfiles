@@ -56,7 +56,7 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub tab sessions [runners/RUNNER | sessions/ID | INNER]
        hub actions --since WHEN [--json | --records]
        hub phone --json
-       hub cards --json [--figures]
+       hub cards --json
        hub vitals [--json]
        hub needs --json | --page
        hub ui-text --json
@@ -100,7 +100,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           completed since WHEN (a retired host) is left out. day-log reads it. Exits 1 when the
           archive cannot be read
   cards   Home's cards as the Tilecast widget document agent-web serves at /widget.json:
-          every card, one section each, with `updated_at`; --figures adds `figures`, the whole numbers by name; agent-mqtt-publish sends it
+          every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
+          from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
   needs   Home's NEEDS YOU as {needs, errors, figures}, ranked, each row with the score it counted;
           figures are the Needs you card's whole numbers (needs_headline, needs_only_you, ...)
@@ -395,8 +396,8 @@ fn needs(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     if !page {
-        // `figures` are the Needs you card's whole numbers (`hub cards --json --figures` names
-        // them the same). They are counted over what was read, so a failed read leaves them in
+        // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
+        // same). They are counted over what was read, so a failed read leaves them in
         // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
         let mut card = hub_core::cards::needs(&home, chrono::Utc::now().timestamp());
         card.error = None;
@@ -582,14 +583,11 @@ fn briefing(args: Vec<String>) -> i32 {
 /// `hub cards --json`: the document agent-web serves at `/widget.json` (`hub_core::widget_doc`),
 /// over the reads `--once` makes for Home, so a card is the same on every surface. Taps carry
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
-/// `--figures` adds a `figures` object, the cards' whole numbers (`widget_doc::figures`), for a
-/// reader that keeps numbers and drops text (`hub-figure`). Every read here runs cold, 28s to 58s
-/// at load 45, so a reader that ticks takes agent-web's `/widget.json?figures=true`, the same
-/// document over its kept reads (agent-mqtt-publish's summary/cards, ar-6913).
+/// Every read here runs cold, 28s to 58s at load 45, so a reader of the cards' whole numbers takes
+/// agent-web's `/widget.json?figures=true`, the same document over its kept reads, with `figures`
+/// (agent-mqtt-publish's summary/cards, ar-6913; hub-figure, ar-7576).
 fn cards(args: Vec<String>) -> i32 {
-    let figures = args.iter().any(|a| a == "--figures");
-    if !args.iter().any(|a| a == "--json") || args.iter().any(|a| a != "--json" && a != "--figures")
-    {
+    if args != ["--json"] {
         die(USAGE);
     }
     let (tx, _rx) = mpsc::channel();
@@ -622,9 +620,7 @@ fn cards(args: Vec<String>) -> i32 {
     a.read_home_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
-    let mut doc =
-        hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
-    doc.figures = figures.then(|| hub_core::widget_doc::figures(&cards));
+    let doc = hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
     println!("{}", serde_json::to_string(&doc).unwrap_or_default());
     0
 }
