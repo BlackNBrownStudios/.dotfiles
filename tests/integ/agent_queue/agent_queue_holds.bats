@@ -970,3 +970,28 @@ nrun() {
   assert_failure 5
   assert_output --partial "(#after/lv-1)"
 }
+
+# validate-ar-7557-ff81bbf1 reviewed unity-core-playground#3750 after ar-7557 had closed on home-config#2045, so
+# stack_pr read no open PR and dispatch cut its worktree in dotfiles, the item's project repo.
+@test "a validate item stacks on the PR it reviews (add --pr, its review_pr:), whether its author is live or closed ok (ar-7583)" {
+  story_notes; stack_gh
+  echo OPEN > "$SANDBOX/pr-8"
+  "$AQ" add --project level --slug base --running "a" >/dev/null
+  "$AQ" set base pr=Org/tools#8 >/dev/null
+  # Live author whose own pr: names another open PR first: the item stacks on the PR it reviews.
+  run env AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-base --after base --pr Org/game#7 --tags validate --from auto:validate "review PR 7"
+  assert_success
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.pr // "")|\(.review_pr)|\(.hold // "")|\(.stacked_on)"')" "|Org/game#7||base=Org/game#7"
+  # The author closed ok on its other PR: the review PR is still open, so the item still stacks on it.
+  "$AQ" set base pr= >/dev/null
+  "$AQ" move base done --status ok >/dev/null
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
+  # An author closed cancelled stays a dead hold, review PR open or not.
+  "$AQ" add --project level --slug gone --running "b" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-gone --after gone --pr Org/game#7 --tags validate --from auto:validate "review PR 7" >/dev/null
+  "$AQ" move gone done --status cancelled >/dev/null
+  assert_equal "$("$AQ" show validate-gone --json | jq -r '"\(.hold // "" | test("dead"))|\(.stacked_on // "")"')" "true|"
+  # NEGATIVE CONTROL: once the review PR is no longer open, nothing stacks it.
+  echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
+  assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
+}
