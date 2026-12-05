@@ -171,9 +171,9 @@ pub struct BarHost {
     pub models: Vec<Count>,
     /// Its sessions in the STALLED bucket.
     pub stuck: usize,
-    /// A fleet worker's session cap and its free slots, from the last dispatch pass's snapshot
-    /// (`fleet-dispatch hosts --json`); None for a machine that is no worker, or while the snapshot
-    /// is stale or unread (named in `errors`).
+    /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
+    /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
+    /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
     /// The one line the dropdown prints under the machine: why it takes no session, when it last
@@ -182,7 +182,8 @@ pub struct BarHost {
     pub note: Option<String>,
 }
 
-/// One worker as the last dispatch pass wrote it (`fleet-dispatch` `host_rows`).
+/// One worker, or the lease holder, as the last dispatch pass wrote it (`fleet-dispatch` `host_rows`,
+/// `holder_row`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Slot {
     pub name: String,
@@ -196,6 +197,9 @@ pub struct Slot {
     pub alerts: Vec<String>,
     /// Sessions that ended `failed`, and that ended at all, on it in the last 7 days.
     pub fails: Option<(i64, i64)>,
+    /// When the rate counts from later than 7 days ago: the lease holder's tenure began then
+    /// (`fleet-dispatch` `host_fails`), so the line names that age in place of the window.
+    pub fails_since: Option<i64>,
 }
 
 impl Slot {
@@ -208,8 +212,11 @@ impl Slot {
             parts.push(format!("{} firing", self.alerts.join(", ")));
         }
         if let Some((failed, total)) = self.fails.filter(|(_, t)| *t > 0) {
+            let window = self
+                .fails_since
+                .map_or("7d".to_string(), |t| agent_core::fmt::age(now - t));
             parts.push(format!(
-                "{failed} of {total} sessions failed in 7d ({:.1}%)",
+                "{failed} of {total} sessions failed in {window} ({:.1}%)",
                 failed as f64 * 100.0 / total as f64
             ));
         }
@@ -259,6 +266,7 @@ impl Workers {
                     fails: h["fails"]["failed"]
                         .as_i64()
                         .zip(h["fails"]["total"].as_i64()),
+                    fails_since: h["fails"]["since"].as_i64(),
                 })
             })
             .collect();
@@ -1035,6 +1043,32 @@ mod tests {
         // A snapshot from before these fields reads as nothing to say, not as an error.
         let old = Workers::parse(r#"[{"name":"r","max_live":3,"free":1}]"#).unwrap();
         assert_eq!(old.rows[0].note(5000), None);
+    }
+
+    // ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
+    #[test]
+    fn a_holder_rate_since_its_tenure_names_that_age() {
+        let w = Workers::parse(
+            r#"[{"name":"h","holder":true,"max_live":35,"free":11,"why":"load: 13 over 12",
+                 "boot":null,"alerts":[],"fails":{"failed":2,"total":40,"since":1000}}]"#,
+        )
+        .unwrap();
+        let now = 1000 + 3 * 86400;
+        assert_eq!(
+            w.rows[0].note(now).unwrap(),
+            "2 of 40 sessions failed in 3d (5.0%), load: 13 over 12"
+        );
+        let bar = build(
+            &state(json!([sess("lab/a:1", "NEEDS", 5, "")])),
+            Ok(vec![]),
+            Ok(Stats::default()),
+            Ok(Candidates::default()),
+            Ok(w),
+            &reads(),
+            now,
+        );
+        let h = bar.hosts.iter().find(|h| h.name == "h").unwrap();
+        assert_eq!((h.max_live, h.free), (Some(35), Some(11)));
     }
 
     #[test]
