@@ -167,7 +167,7 @@ end
 -- Rebuild the cwd's harpoon list. In lab: the projects index, then every beta and alpha
 -- project sheet, then whatever the user added (order in notes.harpoon.lab_slots).
 -- Everywhere else in ~/.notes (the hub): today's daily, the projects index, then the user's
--- pins from today; a new day wipes the list back to the two (notes.harpoon.hub_slots).
+-- pins in their order; a new day only swaps the daily (notes.harpoon.hub_slots).
 local function sync_notes_harpoon_slots()
   if not is_in_notes_dir() then return end
 
@@ -329,8 +329,8 @@ function M.setup()
   })
 
   -- The hub nvim lives for days, so VimEnter alone leaves yesterday's daily pinned. Prefix+C-n
-  -- (`tmx root hub`) `:e`s today's daily; entering that file is the day-turn event, so the
-  -- list resets there rather than on a timer. Lab keeps its own list and is left alone.
+  -- (`tmx root hub`) `:e`s today's daily; entering that file is the day-turn event, so slot 1
+  -- swaps to today's daily there rather than on a timer. Lab keeps its own list and is left alone.
   autocmd("BufEnter", {
     desc = "Re-pin the hub harpoon list on entering today's daily",
     group = journal_harpoon_group,
@@ -421,6 +421,10 @@ function M.setup()
   -- self-guards on is_in_notes_dir() and defers, so this is a no-op elsewhere.
   sync_notes_harpoon_slots()
 end
+
+-- Rebuild the notes harpoon slots for the cwd; a no-op outside ~/.notes. plugins/harpoon.lua's
+-- clear calls it, so a clear keeps the daily and the index (lab: the index and stage sheets).
+M.sync_harpoon = sync_notes_harpoon_slots
 
 -- Expose the neo-tree reveal helpers on the module too (in addition to the `_G`
 -- shims), so callers can migrate to require("notes").open_today_refs() over time.
