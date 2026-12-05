@@ -1404,6 +1404,10 @@ pub fn print(p: &Profile) {
     println!("profile     {}", p.name);
     println!("resolved by {}", p.source);
     println!("root        {}", p.root.display());
+    println!(
+        "automation  {}",
+        if automation(&p.name) { "on" } else { "off" }
+    );
     // Cross-org, so identical on every profile. Printed next to `root` precisely so the two are
     // easy to compare: for `personal` they coincide, and that coincidence is what let cross-org
     // state quietly acquire a personal address.

@@ -98,6 +98,14 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
     // The schedule, not its pre-merge `scheduled.md` ancestor: that file was folded into
     // `schedule.md` and renamed aside, so checking it reported a healthy vault as broken.
     file_check(&mut r, "schedule", &p.schedule);
+    // Board automation (sweep, propose, migrate-rows, dispatch) skips a profile set off, so a
+    // reader checking that flag needs it here, not only in the TOML.
+    let automation = if crate::config::automation(&p.name) {
+        "on"
+    } else {
+        "off (board automation leaves this profile's sheets alone)"
+    };
+    r.add(Status::Pass, "automation", automation);
 
     // Captures backlog — pending captures awaiting triage; warn if any are stale
     let (pending, stale) = crate::inbox::backlog_counts(p);
