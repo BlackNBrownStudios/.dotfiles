@@ -5,11 +5,29 @@
 # trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once in
 # this shell so the checks route() runs in subshells reuse it; {} (no trainee lane) when it cannot be read.
 trainee_load() {
-  # The slugs a ladder run already took (lane trainee in model-lane's run log), one read a pass: a board row
-  # promoted again has a fresh queue item with no `.trainee`, so the log is the one record of the first try.
-  [ -n "${TRAINEE_TRIED+x}" ] || TRAINEE_TRIED=$(jq -rR 'fromjson? | select(.lane == "trainee") | .item // empty' "$LANE_RUNS" 2>/dev/null | sort -u)
+  # One read a pass of model-lane's run log (lane trainee): the slugs a ladder run already took, since a board
+  # row promoted again has a fresh queue item with no `.trainee`, so the log is the one record of the first
+  # try; and each harness's last trainee start (TRAINEE_LAST, harness -> ts), which trainee_harnesses orders by.
+  if [ -z "${TRAINEE_TRIED+x}" ]; then
+    local runs
+    runs=$(jq -ncR '[inputs | fromjson? | select(type == "object" and .lane == "trainee")]
+      | {tried: (map(.item // empty) | unique), last: (map(select((.harness // "") != "")) | group_by(.harness)
+          | map({key: .[0].harness, value: (map(.ts // "") | max)}) | from_entries)}' "$LANE_RUNS" 2>/dev/null) || runs='{}'
+    TRAINEE_TRIED=$(jq -r '.tried[]?' <<<"$runs")
+    TRAINEE_LAST=$(jq -c '.last // {}' <<<"$runs")
+  fi
   [ -z "${TRAINEE_CONF:-}" ] || return 0
   TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
+}
+
+# trainee_harnesses -> the trainee harnesses (lanes.yaml candidates), one a line, the one whose last
+# trainee start (TRAINEE_LAST) is oldest first, one with none before any, ties by name: the order the
+# floor walks the board in, each pick taken off it before the next harness walks it. In name order nim
+# walked before opencode-go every pass and took the one row a pass held, so go started nothing from
+# 2026-11-28 to 12-05 with its 2 slots free (ar-7624).
+trainee_harnesses() {
+  trainee_load
+  jq -r --argjson last "${TRAINEE_LAST:-"{}"}" '[.candidates[]?.harness] | unique | sort_by([($last[.] // ""), .])[]' <<<"$TRAINEE_CONF"
 }
 
 # item_points <item json> -> the item's points: its board row's now (`points`, which runnable joins
@@ -389,7 +407,7 @@ trainee_floor_why() {
 # trainee_floor_start -- keep the trainee slots busy (each source's room, lanes.yaml max_waiting) past the
 # pace target: the free keys sat at 0% on 11-18 while every pass ran over it. First the owner of a
 # trainee's PR (trainee_land_start), else the batch review (trainee_batch_start), one trainee review
-# live at a time, then one start a pass on each trainee harness with a slot: the first queued
+# live at a time, then one start a pass on each trainee harness with a slot, least recently run first (trainee_harnesses): the first queued
 # row it takes (trainee_queued_pick), else the top-ranked board row it takes (trainee_board_pick),
 # promoted and started in the same step, so no promoted row waits in the queue. The gate still holds
 # it, route still needs the trainee's source room, and each pass says why the floor is shut when it
@@ -398,7 +416,7 @@ trainee_floor_why() {
 trainee_floor_start() {
   local before=${STARTED:-0} why h hs=() shut=() dry=() queued board='' bread=0 bfail=0 it c key rc
   trainee_load
-  mapfile -t hs < <(jq -r '[.candidates[]?.harness] | unique[]' <<<"$TRAINEE_CONF")
+  mapfile -t hs < <(trainee_harnesses)
   trainee_floor_why; why=$FLOOR_WHY
   # A shut floor is no dry pool: its hold or gate is what starved and the Stopped line name.
   [ -z "$why" ] || { rm -f "$TRAINEE_DRY"; say "trainee floor: shut, $why"; return "$FLOOR_SHUT"; }
@@ -601,11 +619,12 @@ trainee_rows() {
 # floor runs (trainee_row_why). One refusal a row, the first. Then per trainee source its slots (the
 # source's cap and what it is computed from, claude-acct room --json), how many are busy (every item live
 # on it, canaries too) and the next row each of its harnesses takes: the queued item trainee_queued_pick
-# gives it, else the board row trainee_board_pick does, each taken off the lists as the floor does.
+# gives it, else the board row trainee_board_pick does, each taken off the lists as the floor does, the
+# harnesses in the floor's order (trainee_harnesses), and none for one the floor passes over, with its why.
 cmd_trainee_pool() {
   local hs=() row why n ok lines dir w f i pids=() eligible queued h it nexts=() srcs rooms
   trainee_load; load_kinds
-  mapfile -t hs < <(jq -r '[.candidates[]?.harness] | unique[]' <<<"$TRAINEE_CONF")
+  mapfile -t hs < <(trainee_harnesses)
   dir=$(mktemp -d) || return 1
   trainee_rows >"$dir/rows" || { rm -rf "$dir"; return 1; }
   sed -i '/^$/d' "$dir/rows"
@@ -629,7 +648,11 @@ cmd_trainee_pool() {
   rm -rf "$dir"
   queued=$(next_items --points)
   for h in "${hs[@]}"; do
-    if it=$(trainee_queued_pick "$h" "$queued") && [ -n "$it" ]; then
+    # A harness the floor passes over (no lane sandbox, or ladder_open_why) takes no row here either,
+    # so the rows it would have shown stay for the harnesses after it, in the floor's order.
+    if [ -z "$(harness_sandbox "$h")" ] && why="$h runs in no lane sandbox" || ! why=$(ladder_open_why "$h"); then
+      nexts+=("$(jq -nc --arg h "$h" --arg w "$why" '{harness: $h, from: null, why: $w}')")
+    elif it=$(trainee_queued_pick "$h" "$queued") && [ -n "$it" ]; then
       nexts+=("$(jq -c --arg h "$h" '{harness: $h, from: "queue", id: .slug, project, title}' <<<"$it")")
       queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
     elif it=$(trainee_board_pick "$h" "$eligible") && [ -n "$it" ]; then
@@ -663,7 +686,7 @@ cmd_trainee_pool() {
   [ -z "$lines" ] || awk -F'\t' '{printf "  %4d  %s\n", $1, $2}' <<<"$lines"
   echo "trainee floor: $floor${floor_why:+, $floor_why}"
   jq -r '.[] | "source \(.name // "-"): \(if .slots then "\(.slots) slots (\(.basis))" else "no slot cap" end), \(.busy // "?") busy, \(if .room then "open" else "shut, \(.why)" end)",
-    (.next[] | "  \(.harness) next: \(if .from == null then "none it takes" else "\(.from) \(.project) \(.id): \(.title | .[0:80])" end)")' <<<"$srcs"
+    (.next[] | "  \(.harness) next: \(if .from == null then (if .why then "none, \(.why)" else "none it takes" end) else "\(.from) \(.project) \(.id): \(.title | .[0:80])" end)")' <<<"$srcs"
 }
 
 # row_item <candidate row> -> the queue item promote would make of it, as trainee_why reads one: its id
