@@ -529,7 +529,8 @@ claude-acct	config_dir_of	.local/src/claude-acct/lib/core.sh
 claude-acct	gateway_of	.local/src/claude-acct/lib/core.sh
 claude-acct	env_of	.local/src/claude-acct/lib/core.sh
 claude-acct	usage_probe	.local/src/claude-acct/lib/usage.sh
-claude-acct	sources_elsewhere	.local/src/claude-acct/lib/usage.sh
+claude-acct	source_host	.local/src/claude-acct/lib/usage.sh
+claude-acct	read_remote	.local/src/claude-acct/lib/usage.sh
 claude-acct	sources	.local/src/claude-acct/lib/usage.sh
 claude-acct	cap_of	.local/src/claude-acct/lib/usage.sh
 claude-acct	runs_in	.local/src/claude-acct/lib/usage.sh

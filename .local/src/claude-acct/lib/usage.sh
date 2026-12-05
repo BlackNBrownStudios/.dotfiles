@@ -10,12 +10,28 @@ usage_probe() {
         "$HARNESSES" 2>/dev/null
 }
 
-# sources_elsewhere -> the name of each row that sources() skips for its host= option
-sources_elsewhere() {
+# source_host <name> -> the host that reads the source, when the row's host= names hosts that are not this
+# one: the first it names. Nothing when this host reads it, or the row names no host.
+source_host() {
     [[ -f "$SRC_CONF" ]] || return 0
-    awk -v me="${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" '
-        /^[ \t]*#/ || NF < 3 { next }
-        { for (i = 4; i <= NF; i++) if ($i ~ /^host=/) { h = "," substr($i, 6) ","; if (index(h, "," me ",") == 0) print $1 } }' "$SRC_CONF"
+    awk -v me="${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}}" -v n="$1" '
+        /^[ \t]*#/ || NF < 3 || $1 != n { next }
+        { for (i = 4; i <= NF; i++) if ($i ~ /^host=/) { h = substr($i, 6); if (index("," h ",", "," me ",") == 0) { split(h, a, ","); print a[1] } exit } }' "$SRC_CONF"
+}
+
+# read_remote <host> <name> -> the source's usage JSON as its host reads it: `claude-acct usage-source` there,
+# over fleet_host_run, told it is <host> so it reads the row itself. A host= row's login (agy, codex) is on its
+# host only, and the fleet lease holder paces the runs it places there wherever it runs: razer-laptop holding
+# the lease read no agy row, so the agy trainee lanes stood shut from 2026-12-02 (ar-7623).
+read_remote() {
+    local out rc=0
+    declare -F fleet_host_run >/dev/null || . "$ACCT_BIN/../lib/fleet-hosts.sh" ||
+        { echo "claude-acct: $2: no fleet-hosts.sh, so its host $1 cannot be asked" >&2; return 1; }
+    out=$(fleet_host_run "$1" env CLAUDE_ACCT_HOST="$1" claude-acct usage-source "$2") || rc=$?
+    if (( rc != 0 )) || ! jq -e 'type == "object"' <<< "$out" >/dev/null 2>&1; then
+        echo "claude-acct: $2: its host $1 did not read it (exit $rc; host= in $SRC_CONF)" >&2; return 1
+    fi
+    printf '%s\n' "$out"
 }
 
 # sources -> "name US kind US ref US reserve US max_live US parent US alert US priority US run_usd US basis US rpd" per line of the
@@ -38,11 +54,11 @@ sources() {
             echo "claude-acct: $SRC_CONF: $name is listed twice; the later line is skipped" >&2; continue
         fi
         seen+=" $name"
-        reserve='' max_live='' parent='' alert='' priority='' host='' rpm='' run_rpm='' run_usd='' rpd=''
+        reserve='' max_live='' parent='' alert='' priority='' rpm='' run_rpm='' run_usd='' rpd=''
         for opt in ${SOURCE_OVERRIDES:-}; do [[ "$opt" != "source.$name."* ]] || opts+=" ${opt#"source.$name."}"; done
         for opt in $opts; do
             case "$opt" in
-                host=*) host=${opt#host=} ;;
+                host=*) ;;   # where the row is read (source_host), not a cap
                 reserve=*) reserve=${opt#reserve=} ;;
                 max_live=*) max_live=${opt#max_live=} ;;
                 rpm=*) rpm=${opt#rpm=} ;;
@@ -55,8 +71,6 @@ sources() {
                 *) echo "claude-acct: $SRC_CONF: $name: unknown option '$opt'" >&2 ;;
             esac
         done
-        # a row for another host's source is not this host's, and says nothing here
-        [[ -z "$host" || ",$host," == *",${CLAUDE_ACCT_HOST:-${HOSTNAME%%.*}},"* ]] || continue
         [[ -z "$reserve" || "$reserve" =~ ^[0-9]+(\.[0-9]+)?$ ]] || { echo "claude-acct: $SRC_CONF: $name: reserve is not a number" >&2; reserve=''; }
         [[ -z "$max_live" || "$max_live" =~ ^[0-9]+$ ]] || { echo "claude-acct: $SRC_CONF: $name: max_live is not a whole number" >&2; max_live=''; }
         [[ -z "$rpd" || "$rpd" =~ ^[1-9][0-9]*$ ]] || { echo "claude-acct: $SRC_CONF: $name: rpd is not a whole number over 0" >&2; rpd=''; }
@@ -473,12 +487,15 @@ codex_refused_since() {
 }
 
 # fetch_source <name> <kind> <ref> -> the usage JSON of one source, cached for TTL like fetch, except
-# that a codex refusal written since the cache makes it stale (codex_refused_since)
+# that a codex refusal written since the cache makes it stale (codex_refused_since). A row another host
+# reads (source_host) is that host's answer (read_remote).
 fetch_source() {
-    local name="$1" kind="$2" ref="$3" cache="$CACHE/$1.json" out tmp info refused
+    local name="$1" kind="$2" ref="$3" cache="$CACHE/$1.json" out tmp info refused home
     if [[ -s "$cache" ]] && (( $(date +%s) - $(stat -c %Y "$cache") < TTL )) &&
         ! { [[ "$kind" == codex ]] && codex_refused_since "$ref" "$cache"; }; then cat "$cache"; return 0; fi
-    case "$kind" in
+    home=$(source_host "$name")
+    if [[ -n "$home" ]]; then out=$(read_remote "$home" "$name")
+    else case "$kind" in
         codex) out=$(read_codex "$ref") ;;
         litellm-key|litellm-team)
             [[ -r "$ref" ]] || { echo "claude-acct: $name: no key file $ref" >&2; return 1; }
@@ -496,7 +513,7 @@ fetch_source() {
             fi ;;
         agy) out=$(read_agy "$ref") ;;
         *) echo "claude-acct: $name: unknown kind '$kind' (codex, agy, litellm-key, litellm-team)" >&2; return 1 ;;
-    esac || return 1
+    esac; fi || return 1
     [[ -n "$out" ]] || return 1
     mkdir -p "$CACHE"
     tmp=$(mktemp "$CACHE/.$name.XXXXXX") && printf '%s\n' "$out" > "$tmp" && mv "$tmp" "$cache" || return 1

@@ -358,7 +358,7 @@ cmd_models() {
     local name="${1:?usage: claude-acct models <source>}" kind='' ref='' out
     IFS=$'\037' read -r _ kind ref _ < <(sources 2>/dev/null | awk -F'\037' -v n="$name" '$1 == n')
     if [[ "$kind" != litellm-key ]]; then
-        echo "claude-acct: no litellm-key source '$name' in $SRC_CONF for this host" >&2
+        echo "claude-acct: no litellm-key source '$name' in $SRC_CONF" >&2
         return 3
     fi
     out=$(gateway_get "$ref" /v1/models | jq -r '.data | map(.id) | .[]') || {
@@ -367,6 +367,19 @@ cmd_models() {
     }
     [[ -z "$out" ]] || printf '%s\n' "$out"
 }
+
+# usage-source <name>: the usage JSON of one row of the sources file (fetch_source), for read_remote: another host's
+# claude-acct asks the host its row names (host=) this, with CLAUDE_ACCT_HOST set to that host so it reads the row itself.
+cmd_usage_source() {
+    local name='' kind='' ref=''
+    IFS=$'\037' read -r name kind ref _ < <(sources 2>/dev/null | awk -F'\037' -v n="${1:-}" '$1 == n')
+    [[ -n "$name" ]] || { echo "claude-acct: no source '${1:-}' in $SRC_CONF" >&2; return 3; }
+    fetch_source "$name" "$kind" "$ref"
+}
+
+# source-host <name>: the host that reads the source when its host= names others than this one (source_host), nothing
+# when this host reads it: fleet-dispatch places a harness on that source there, never here (here_harness_why).
+cmd_source_host() { source_host "${1:?usage: claude-acct source-host <name>}"; }
 
 # check usage: can every account be read? A failed read sends every start to the default account
 # without a word, which is how the 2026-10-30 API change went two days unseen.
@@ -419,10 +432,7 @@ cmd_check() {
                        and (.resets - $now) <= $hours * 3600 and (.week_gone - .week_used) >= $gap)
                      | "\(.name) \(.week_used | floor)% used, \(.week_gone | floor)% of its week gone, resets in \((.resets - $now) / 3600 | floor)h"],
                    n: ($rs | length)}' "$@")
-            # a name that is another host's row (host=) is not read here, and the probe says so, not a fault
-            jq -r --argjson elsewhere "$(sources_elsewhere | jq -R . | jq -sc .)" \
-                'if .missing != [] and (.missing - $elsewhere) == [] then "unreadable: \(.missing | join(", ")) is a source of another host (host= in the sources file)"
-                elif .missing != [] then "not a paced source: \(.missing | join(", "))"
+            jq -r 'if .missing != [] then "not a paced source: \(.missing | join(", "))"
                 elif .n == 0 then "no sources read"
                 elif .under != [] then "under-used near its reset: \(.under | join("; "))"
                 else "no source under-used near its reset (\(.n) sources)" end' <<< "$rows"
