@@ -674,10 +674,18 @@ LIB
   open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
   SENTINEL_SINCE=$(date -d 2026-11-04T12:00:01Z +%s) run "$SUBJECT" chain --check
   assert_success
+  # the watch's own probe (--kpi, through chain_snapshot) counts under its watermark too, beside an hour's count without one
+  run "$SUBJECT" chain --check --kpi merged_open_rows
+  assert_failure 1
+  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:01Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
+  assert_success
   # NEGATIVE CONTROL: one finished at or after the watermark still counts
   SENTINEL_SINCE=$(date -d 2026-11-04T12:00:00Z +%s) run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'merged_open_rows 1 (max 0)'
+  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:00Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
+  assert_failure 1
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
