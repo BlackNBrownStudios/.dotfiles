@@ -32,21 +32,26 @@ cmd_board() {
 
 # board_reads -> the sources board counts, as files in the read cache: the board feed, the live queue items'
 # rows, the doctor findings per board, the room reading and line, and the two chain KPIs; 1 when the feed
-# cannot be read. Every other source that fails reads null, never a clean zero.
+# cannot be read. Every other source that fails reads null, never a clean zero, and says so on stderr.
 board_reads() {
-  local c=$BENCH_READ_CACHE k chain='{}' n d
+  local c=$BENCH_READ_CACHE k chain='{}' n d doc
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$c/board.feed" && [ -s "$c/board.feed" ] \
     || { say "board: the board feed cannot be read"; return 1; }
-  bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs 'map(.row // empty)' > "$c/board.items" 2>/dev/null || echo null > "$c/board.items"
-  # one `<profile>/<project>: <finding>` line each
-  { bench_read $BENCH_DOCTOR_PROJECTS_CMD 2>/dev/null || :; } | jq -Rcs 'split("\n") | map(capture("^(?<k>[^/: ]+/[^: ]+): ") | .k)
-    | if length == 0 then null else group_by(.) | map({key: .[0], value: length}) | from_entries end' > "$c/board.doctor"
+  bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -cs . > "$c/board.items" 2>/dev/null || echo null > "$c/board.items"
+  # gated rows own their started rows too (row_owned, the orphan pass's rule)
+  plan_gated_rows "$(cat "$c/board.feed")" | jq -cs . > "$c/board.gated"
+  # one `<profile>/<project>: <finding>` line each; a clean run is {} and a failed one null
+  if doc=$(bench_read $BENCH_DOCTOR_PROJECTS_CMD 2>/dev/null); then
+    jq -Rcs 'split("\n") | map(capture("^(?<k>[^/: ]+/[^: ]+): ") | .k) | group_by(.) | map({key: .[0], value: length}) | from_entries' \
+      <<<"$doc" > "$c/board.doctor"
+  else echo null > "$c/board.doctor"; warn "board: notes doctor --projects failed, so its findings read ?"
+  fi
   read -r n d < <(board_reading)
   jq -cn --arg n "$n" --arg d "$d" --arg line "$(intake_room)" \
     '{board_open: ($n | tonumber? // null), board_days: ($d | tonumber? // null), line: $line}' > "$c/board.room"
   for k in urgent_per_board stale_urgent_d; do
     chain=$(cmd_chain --kpi "$k" --json 2>/dev/null | jq -c --argjson a "$chain" --arg k "$k" '$a + {($k): {value: .[$k]["7d"], max: .[$k].threshold}}' 2>/dev/null) \
-      || chain=$(jq -cn --argjson a "${chain:-{\}}" --arg k "$k" '$a + {($k): {value: null, max: null}}')
+      || { warn "board: fleet-bench chain --kpi $k failed, so it reads ?"; chain=$(jq -cn --argjson a "${chain:-{\}}" --arg k "$k" '$a + {($k): {value: null, max: null}}'); }
   done
   printf '%s\n' "$chain" > "$c/board.chain"
 }
@@ -56,16 +61,16 @@ board_reads() {
 board_json() {
   local c=$BENCH_READ_CACHE
   jq -n --argjson t "$(now)" --argjson oldest "$1" --slurpfile f "$c/board.feed" --slurpfile i "$c/board.items" \
-    --slurpfile dr "$c/board.doctor" --slurpfile room "$c/board.room" --slurpfile chain "$c/board.chain" '
+    --slurpfile g "$c/board.gated" --slurpfile dr "$c/board.doctor" --slurpfile room "$c/board.room" --slurpfile chain "$c/board.chain" \
+    "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
     def age($t): if (.since // "" | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) then (($t - (.since + "T12:00:00Z" | fromdateiso8601)) / 86400 | floor) else null end;
     def brief: (.details // []) as $x | ($x | any(test("^goal:"))) and ($x | any(test("^check:")));
     def count(f): map(select(f)) | length;
     ($i[0]) as $items | ($dr[0]) as $doc
-    | (if $items == null then null else $items | map({key: ., value: true}) | from_entries end) as $live
     | def counts: {
         rows: length,
         doing: count(.state == "doing"),
-        doing_stale: (if $live == null then null else count(.state == "doing" and ($live[.project + ":" + .id] | not)) end),
+        doing_stale: (if $items == null then null else orphan_started($items; $g[0]) | length end),
         urgent: count(.priority == "urgent"), high: count(.priority == "high"), normal: count(.priority == "normal"), low: count(.priority == "low"),
         untriaged: count(.untriaged == true),
         no_detail: count((.details // []) | length == 0),
@@ -114,9 +119,9 @@ board_table() {
     "board \(.date): \(.total.rows) open agent rows on \(.boards | length) boards",
     .room.line,
     "chain: urgent_per_board \(.chain.urgent_per_board.value | d) (max \(.chain.urgent_per_board.max | d)), stale_urgent_d \(.chain.stale_urgent_d.value | d) (max \(.chain.stale_urgent_d.max | d))",
-    "queue: \(.queue_active | d) active items; doctor: \(.doctor | d) findings (notes doctor --projects)",
+    "queue: \(.queue_active | d) active items; doctor: \(.doctor | d) finding lines (notes doctor --projects; one line can cover many rows)",
     "",
-    "| board | rows | doing | stale doing | urgent | high | normal | low | untriaged | no detail | no brief | no points | no epic | >14d | >30d | doctor |",
+    "| board | rows | doing | stale doing | urgent | high | normal | low | untriaged | no detail | no brief | no points | no epic | >14d | >30d | doctor lines |",
     "|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|---|",
     (.boards[] | "| \(.board) | \(cells) | \(.doctor | d) |"),
     "| total | \(.total | cells) | \(.doctor | d) |",

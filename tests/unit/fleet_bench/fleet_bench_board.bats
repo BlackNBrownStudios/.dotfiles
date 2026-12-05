@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench board (lib/kpi.sh cmd_board): the board-cleanup report, open agent rows by category per board, and --vs.
+# fleet-bench board (lib/board.sh cmd_board): the board-cleanup report, open agent rows by category per board, and --vs.
 
 load common
 
@@ -101,4 +101,28 @@ setup_board() {
   run "$SUBJECT" board
   assert_failure 1
   assert_output --partial 'the board feed cannot be read'
+}
+
+@test "board: a doing row an item owns by its takes is not stale (row_owned, the orphan pass's rule)" {
+  setup_board
+  printf '#!/usr/bin/env bash\necho %q\necho %q\n' '{"row":"game:g-3"}' '{"row":"game:g-9","takes":"game:g-4"}' > "$SANDBOX/bin/items-stub"
+  BENCH_NOW=$T0 run "$SUBJECT" board --json
+  assert_success
+  run jq -c '[.total.doing, .total.doing_stale, .queue_active]' <<<"$output"
+  assert_output '[2,0,2]'
+}
+
+@test "board: a clean doctor reads 0 findings, a failed one reads unknown" {
+  setup_board
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/doctor-stub"
+  BENCH_NOW=$T0 run "$SUBJECT" board --json
+  assert_success
+  run jq -c '[.doctor, (.boards[] | select(.board == "personal/game") | .doctor)]' <<<"$output"
+  assert_output '[0,0]'
+  export BENCH_DOCTOR_PROJECTS_CMD=false
+  BENCH_NOW=$T0 "$SUBJECT" board --json > "$SANDBOX/out.json" 2> "$SANDBOX/err"
+  run jq -c '[.doctor, (.boards[] | select(.board == "personal/game") | .doctor)]' "$SANDBOX/out.json"
+  assert_output '[null,null]'
+  run cat "$SANDBOX/err"
+  assert_output --partial 'notes doctor --projects failed'
 }
