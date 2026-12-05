@@ -5,7 +5,8 @@
 #   fleet-bench sample           one sample: progress line per live session, a new ETA for
 #                                any session whose phase moved, score any that finished,
 #                                the window per project as fleet_bench.prom, and each project's
-#                                state and open release window as fleet_projects.prom
+#                                state and open release window as fleet_projects.prom, and the
+#                                hosts each after-merge apply item owns as fleet_after_merge.prom
 #   fleet-bench eta [--json]     the latest ETA per live session
 #   fleet-bench report           live table, ETA accuracy so far, when the sampler last ran
 #   fleet-bench accuracy --json  per basis: how far its raw ETAs ran, and the factor new ones get
@@ -508,6 +509,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=agent-queue list --json --state all}"   # every item, done included: an epic's items and PRs
+AFTER_MERGE_DAYS=2   # after_merge_prom: the closed apply items it lists; ConvergenceDrift reads only a dry run under 2 days old
 DIR="${FLEET_BENCH_DIR:-$HOME/.agent/bench}"
 PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
 ESTIMATES="$DIR/estimates.jsonl"
