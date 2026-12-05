@@ -11,8 +11,8 @@ _TEST_PICK_REPO="$(git -C "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" rev-
 # shellcheck source=uncomment.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/uncomment.sh"
 _test_pick_names() {
-  [ "${_TEST_PICK_NAMES_FOR-}" = "${_TEST_PICK_NARROWED-}"$'\x1f'"${_TEST_PICK_TOP-}"$'\x1f'"$1" ] && return 0
-  _TEST_PICK_NAMES_FOR="${_TEST_PICK_NARROWED-}"$'\x1f'"${_TEST_PICK_TOP-}"$'\x1f'"$1"
+  [ "${_TEST_PICK_NAMES_FOR-}" = "${_TEST_PICK_LIBS-}"$'\x1f'"$1" ] && return 0
+  _TEST_PICK_NAMES_FOR="${_TEST_PICK_LIBS-}"$'\x1f'"$1"
   local shared
   shared="$(git -C "$_TEST_PICK_REPO" ls-files 2>/dev/null | grep -v '^tests/' | sed 's#.*/##' | grep -E '.\.' | sort | uniq -d)"
   # The extensionless files under a bin/ directory, the commands, for _test_pick_bare: a data file
@@ -38,24 +38,17 @@ _test_pick_names() {
     awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
     END {if (o!="") printf "(fixtures/|sandbox_init[[:space:]]+)(%s)($|[^A-Za-z0-9._-])", o}')" || true
   # The changed paths with a directory in them, as one ERE bounded like a path: the one-level read
-  # of a script a test runs (test_picked) matches only these. A lib _test_pick_expand narrowed is
-  # matched apart (_TEST_PICK_HOP_LIB, test_picked), unless its own top-level code runs a touched
-  # function (_TEST_PICK_TOP), when every use of it reaches the change.
-  local lib
-  lib="$(grep -v '^$' <<<"${_TEST_PICK_NARROWED-}" | { grep -vxFf <(printf '%s\n' "${_TEST_PICK_TOP-}") || true; })" || true
-  _TEST_PICK_HOP="$(grep '/' <<<"$1" | { grep -vxFf <(printf '%s\n' "$lib") || true; } | _test_pick_path_re)" || true
-  _TEST_PICK_HOP_LIB="$(_test_pick_path_re <<<"$lib")" || true
-  _TEST_PICK_LIBS=$lib
+  # of a script a test runs (test_picked) matches only these. A lib _test_pick_expand narrowed
+  # (_TEST_PICK_LIBS) is matched apart (_TEST_PICK_HOP_LIB, _test_pick_hop_hit).
+  _TEST_PICK_HOP="$(grep '/' <<<"$1" | { grep -vxFf <(printf '%s\n' "${_TEST_PICK_LIBS-}") || true; } | _test_pick_word_re .)" || true
+  _TEST_PICK_HOP_LIB="$(_test_pick_word_re . <<<"$_TEST_PICK_LIBS")" || true
 }
-# _test_pick_path_re: the paths on stdin, one a line, as one ERE alternation bounded like a path.
-_test_pick_path_re() {
-  awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
-    END {if (o!="") printf "(^|[^A-Za-z0-9._-])(%s)($|[^A-Za-z0-9._-])", o}'
-}
-# _test_pick_word_re: the names on stdin, one a line, as one ERE alternation bounded by anything but a
-# name character; none prints nothing.
+# _test_pick_word_re [.]: the names on stdin, one a line, as one ERE alternation bounded by anything
+# but a name character; none prints nothing. With `.` a dot is a name character too, so the
+# alternation is bounded like a path.
 _test_pick_word_re() {
-  awk '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0} END {if (o!="") printf "(^|[^A-Za-z0-9_-])(%s)($|[^A-Za-z0-9_-])", o}'
+  awk -v c="A-Za-z0-9${1-}_-" '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
+    END {if (o!="") printf "(^|[^%s])(%s)($|[^%s])", c, o, c}'
 }
 # _test_pick_aliases: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` the shared helpers
 # (tests/helpers/*.bash) define, and one ERE for a use of any of those variables, built once.
@@ -67,19 +60,22 @@ _test_pick_aliases() {
 }
 
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed .sh file (a
-# lib, wherever it sits) added, to any depth (a lib that sources a lib), plus each .local/bin link to a tool's entry point among them: a test names release-state,
-# not store-auth.sh, so a change to .local/lib/store-auth.sh picked none of store_sales,
-# release_state or store_reviews (ar-2508), and a change to .local/src/agent-run/lib/role.sh picked
-# no agent_run test (ar-6689). A source line is an uncommented `. <path>` or `source <path>` that
-# names the lib (_test_pick_resolve); the result is _TEST_PICK_EXT, built once per change list. Limits: it
-# reads the working tree, and a lib sourced through a variable or a glob is not seen.
+# lib, wherever it sits) added, to any depth (a lib that sources a lib), plus each .local/bin link
+# to a tool's entry point among them: a test names release-state, not store-auth.sh, so a change to
+# .local/lib/store-auth.sh picked none of store_sales, release_state or store_reviews (ar-2508), and
+# a change to .local/src/agent-run/lib/role.sh picked no agent_run test (ar-6689). A source line
+# is an uncommented `. <path>` or `source <path>` that names the lib (_test_pick_resolve), or
+# `. "$VAR"` with VAR assigned its path (_test_pick_sourcers); the result is _TEST_PICK_EXT, built
+# once per change list. Limits: it reads the working tree, and a glob is not seen.
 # When the picker can read the lib's diff (_test_pick_touched), only a sourcer whose code calls a
-# function the diff touched joins _TEST_PICK_EXT; the name of one that does not (_TEST_PICK_COND_WORDS)
-# picks a test only when the test calls a touched function itself (_test_pick_word_hit). A
-# comment-only change adds none. #4244's one-comment change to dotfiles-repos.sh picked 132 unit
-# and 37 integ files, against 23 and 5 without it (plan ar-7120 P8). Each lib read that way is in
-# _TEST_PICK_NARROWED, and a script a test runs that names it on a source line no longer picks the
-# test by that line (_test_pick_names): the sourcers were decided here. A lib outside .local/lib
+# function the diff touched joins _TEST_PICK_EXT; the name of one that does not
+# (_TEST_PICK_COND_WORDS) picks a test only when the test calls a touched function itself
+# (_test_pick_word_hit). A comment-only change adds none. #4244's one-comment change to
+# dotfiles-repos.sh picked 132 unit and 37 integ files, against 23 and 5 without it (plan ar-7120
+# P8). Each lib read that way, less one whose own top-level code runs a touched function (every use
+# of it reaches the change), is in _TEST_PICK_LIBS, and a script a test runs that names it on a
+# source line no longer picks the test by that line (_test_pick_names): the sourcers were decided
+# here. A lib outside .local/lib
 # and the tool lib folders was not read at all: #4622 moved one comment in
 # .config/shared-hooks/project-name.sh, which 39 scripts source by path, and picked 137 unit files
 # through those scripts (ar-7619).
@@ -89,14 +85,14 @@ _TEST_PICK_SOURCE_RE='(^|[[:space:];&|({])(\.|source)[[:space:]]'
 _test_pick_expand() {
   [ -n "${_TEST_PICK_EXT_FOR+x}" ] && [ "$_TEST_PICK_EXT_FOR" = "${TEST_PICK_BASE-}:$1" ] && return 0
   _TEST_PICK_EXT_FOR="${TEST_PICK_BASE-}:$1" _TEST_PICK_EXT="$1" _TEST_PICK_COND_WORDS="" _TEST_PICK_CALLS=""
-  _TEST_PICK_NARROWED="" _TEST_PICK_TOP=""
-  local pkg l names whole="" funcs="" touched="" deps scope close hit="" miss="" f
+  _TEST_PICK_LIBS=""
+  local pkg l names top="" whole="" funcs="" touched="" deps scope close hit="" miss="" f
   pkg="$(_test_pick_pkg_entries "$1")"
   [ -z "$pkg" ] || _TEST_PICK_EXT="$(printf '%s\n%s\n%s\n' "$_TEST_PICK_EXT" "$pkg" "$(_test_pick_links "$pkg")" | grep -v '^$' | sort -u)"
   while read -r l; do
     [ -n "$l" ] || continue
     if ! names="$(_test_pick_touched "$l")"; then whole+=$l$'\n' && continue; fi
-    _TEST_PICK_NARROWED+=$l$'\n'
+    _TEST_PICK_LIBS+=$l$'\n'
     [ -z "$names" ] || funcs+=$l$'\n' touched+=$names$'\n'
   done < <(grep -E "$_TEST_PICK_LIB_RE" <<<"$1" || true)
   if [ -n "$touched" ]; then
@@ -109,8 +105,9 @@ _test_pick_expand() {
     close="$(_test_pick_close "$touched" "$scope")"
     _TEST_PICK_CALLS="$(sed -n 's/^N //p' <<<"$close")"
     # A file whose top-level code calls a touched function runs it for every script that sources it.
-    l="$(sed -n 's/^F //p' <<<"$close")" _TEST_PICK_TOP=$l
-    [ -z "$l" ] || hit="$(printf '%s\n%s\n' "$l" "$(_test_pick_fanout "$l")" | grep -xFf <(printf '%s\n' "$deps") || true)"
+    top="$(sed -n 's/^F //p' <<<"$close")"
+    [ -z "$top" ] || _TEST_PICK_LIBS="$(grep -vxFf <(printf '%s\n' "$top") <<<"$_TEST_PICK_LIBS" || true)"
+    [ -z "$top" ] || hit="$(printf '%s\n%s\n' "$top" "$(_test_pick_fanout "$top")" | grep -xFf <(printf '%s\n' "$deps") || true)"
     while read -r f; do
       [ -n "$f" ] && ! grep -qxF "$f" <<<"$hit" || continue
       # Not a pipe: grep -q stops at the first match, and under pipefail that fails the pipe.
@@ -585,7 +582,6 @@ _test_pick_bare() {
 # files named project-name.sh only there (#4622, ar-7619). A test that sources, runs or reads the
 # variable keeps the line.
 _test_pick_unpoint() {
-  [ -n "${_TEST_PICK_LIBS-}" ] || { cat; return 0; }
   PICK_LIBS=$_TEST_PICK_LIBS awk '
     BEGIN { n = split(ENVIRON["PICK_LIBS"], a, "\n"); for (i = 1; i <= n; i++) if (a[i] != "") lib[a[i]] }
     { L[NR] = $0 }
@@ -783,8 +779,8 @@ test_picked() {
   fi
   _test_pick_names "$1"
   _test_pick_hop_hit "$code" && return 0
-  local named
-  named="$(_test_pick_unpoint <<<"$text")"
+  local named=$text
+  [ -z "${_TEST_PICK_LIBS-}" ] || named="$(_test_pick_unpoint <<<"$text")"
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$named" && return 0
   _test_pick_word_hit "$named" && return 0
   # A fixture is data for the tests that name it, so a change under tests/fixtures/<top> picks
@@ -807,7 +803,8 @@ test_picked() {
   # destination is not a reference (_test_pick_undest).
   local start='(^|[^A-Za-z0-9._/-]|(\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"?|~|\.\.?|\))/)'
   local after='($|[*"'"'"'[:space:]);])'
-  grep -qE "$start($_TEST_PICK_DIRS)/$after" <<<"$(_test_pick_undest <<<"$text$side")"
+  grep -qE "$start($_TEST_PICK_DIRS)/$after" <<<"$text$side" &&
+    grep -qE "$start($_TEST_PICK_DIRS)/$after" <<<"$(_test_pick_undest <<<"$text$side")"
 }
 
 # _test_pick_undest: stdin to stdout without the last word of each cp, mv, ln or install line, the

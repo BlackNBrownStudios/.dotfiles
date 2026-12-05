@@ -412,8 +412,7 @@ _lib_repo() {
 
 # _lib_change <sed script>: applies it to l.sh and commits.
 _lib_change() {
-  sed -i "$1" "$R/.local/lib/l.sh"
-  git -C "$R" -c user.name=t -c user.email=t@t commit -qam change
+  _file_change .local/lib/l.sh "$1"
 }
 
 # _lib_add <path> <line>...: writes the file (lines appended to an existing one) and makes it the base.
