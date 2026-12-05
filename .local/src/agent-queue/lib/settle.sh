@@ -13,21 +13,22 @@ close_on() {
 }
 
 cmd_cancel() {
-  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--ask <id>]}" f why="" ask="" by
+  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" by
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --why) why="${2:?--why needs a reason}"; shift 2 ;;
       --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
-      *) die "usage: agent-queue cancel <slug> [--why <text>] [--ask <id>]" ;;
+      --quote) quote="$(oneline "${2:?--quote needs words the human typed}")"; shift 2 ;;
+      *) die "usage: agent-queue cancel <slug> [--why <text>] [--ask <id> | --quote <words>]" ;;
     esac
   done
   cancel_check "$why"
   by="$(cancel_who)"
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || { cancel_record_only "$slug" "$why" "$by"; return; }
-  cancel_guard "$f" "$ask"
-  why="$(cancel_why "$why" "$ask")"
+  cancel_guard "$f" "$ask" "$quote"
+  why="$(cancel_why "$why" "$ask" "$quote")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" ""
   unlock
   front_sync "$slug"
@@ -706,11 +707,24 @@ cancel_guard() {
   # gate: aq-cancel-guard
   [ -n "$(cancel_who)" ] || return 0
   human_work "$(fm_get "$1" from)" "$(fm_get "$1" tags)" || return 0
-  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), or the human cancels it from a terminal or the Queue tab"
+  # --quote: the human said cancel in the session that runs this, so their words are the decision and no
+  # ask stands between them and it. The words must ask for a cancel (AQ_CANCEL_WORD) and be ones
+  # agent-ask said finds typed in this attended session in the last hour; which item they mean is the
+  # session's reading, as it is for agent-ask answer --quote. 2026-12-05: the human said "cancel it now"
+  # three times and each needed an ask posted first that named the full slug (ar-7651).
+  if [ -n "${3:-}" ]; then
+    grep -qiE "$AQ_CANCEL_WORD" <<<"$3" \
+      || die "$slug: --quote '$3' does not say cancel or drop: quote the human's words that ask for it"
+    local said
+    said="$("$AQ_ASK" said --since "@$(( $(date +%s) - AQ_HUMAN_QUOTE_SECS ))" "$3" 2>&1)" \
+      || die "$slug: --quote is not the human's words in this session in the last hour: ${said:-agent-ask said failed}"
+    return 0
+  fi
+  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab"
 }
 
-# cancel_why <why> <ask> -> the reason with the ask that settled it, so the item names the decision.
-cancel_why() { printf '%s' "$1${2:+${1:+ }(ask $2)}"; }
+# cancel_why <why> <ask> [quote] -> the reason with the ask or the human's words that settled it, so the item names the decision.
+cancel_why() { local q="${3:+(the human: '$3')}"; printf '%s' "$1${2:+${1:+ }(ask $2)}${q:+${1:+ }$q}"; }
 
 # cancel_stamp <file> <why> -> cancelled_by: and cancel_why: on the item, the one record of a cancel.
 cancel_stamp() {
