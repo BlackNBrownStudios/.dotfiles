@@ -988,6 +988,7 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
+# WORKER_LOCAL=1 makes it the workstation (ansible_connection: local), a worker while this machine holds the lease.
 # A test writes the dirs the worker has no checkout of, one a line, to $NOTES_FIXTURE/ssh.missing: the probe's "missing" section.
 worker() {
   export FLEET_INVENTORY="$SANDBOX/inventory.yml"
@@ -1002,6 +1003,7 @@ all:
         razer-laptop:
           ansible_host: 192.0.2.26
           ansible_user: kb
+          ${WORKER_LOCAL:+ansible_connection: local}
     fleet_workers:
       vars:
         fleet_max_live: ${WORKER_MAX_LIVE:-1}
