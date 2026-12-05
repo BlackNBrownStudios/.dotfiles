@@ -644,7 +644,28 @@ fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
         r.head.as_ref().map(|h| h.text.as_str()),
         Some("Bottleneck: promote, past its bound: cap (70).")
     );
-    // NEGATIVE CONTROL: a step with no reason ends at its age, as a_red_line_heads_the_rail_over_a_state_past_its_bound reads.
+    // Dispatch's reason is its hold, as the snapshot's.
+    let mut p = pipe(0.5);
+    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    (d.score, d.held) = (Some(1.2), Some("slots, 41 live over 40".into()));
+    let r = build(Some(&queue()), Some(p), &stages());
+    assert_eq!(
+        r.head.as_ref().map(|h| h.text.as_str()),
+        Some("Bottleneck: dispatch, past its bound: slots, 41 live over 40.")
+    );
+    // NEGATIVE CONTROL: a runnable item is no reason, and a step with none ends at its age.
+    let mut p = pipe(0.5);
+    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
+    i.why = vec![Reason {
+        reason: "runnable".into(),
+        n: 8,
+    }];
+    let r = build(Some(&queue()), Some(p), &stages());
+    assert_eq!(
+        r.head.as_ref().map(|h| h.text.as_str()),
+        Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d).")
+    );
 }
 
 #[test]

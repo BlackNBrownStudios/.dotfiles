@@ -626,15 +626,14 @@ fn head(text: String, tone: Level, key: &str) -> Head {
     }
 }
 
-/// Why a step past its bound is there, as the snapshot's headline says it: dispatch's hold, else
-/// its first reason, `dropped (32)`.
+/// Why a step past its bound is there, as the snapshot's headline says it (fleet-bench
+/// `lib/chain.sh`): dispatch's hold, else its first reason, `dropped (32)`. A runnable item is not
+/// held, so it is no reason.
 fn first_reason(key: &str, s: &Step) -> Option<String> {
     let held = s.held.clone().filter(|_| key == "dispatch");
     held.or_else(|| {
-        s.why.first().map(|r| match r.n {
-            0 => r.reason.clone(),
-            n => format!("{} ({n})", r.reason),
-        })
+        let r = s.why.iter().find(|r| r.reason != "runnable")?;
+        Some(format!("{} ({})", r.reason, r.n))
     })
 }
 

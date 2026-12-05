@@ -659,7 +659,7 @@ pipeline_json() {
                                          else "held \(.measure | mdur)" end) + $of
             elif .id == "promote" then "\(.measure) rows the queue cap held in 24h\($of)"
             else "age p90 \(.measure | mdur)\($of)" end) as $m
-         | ((if .id == "dispatch" then .held else null end) // (.why | first | if . then "\(.reason) (\(.n))" else null end)) as $y
+         | ((if .id == "dispatch" then .held else null end) // (.why | map(select(.reason != "runnable")) | first | if . then "\(.reason) (\(.n))" else null end)) as $y
          | {step: .id, verdict, score, text: "\(.id), \($m)\(if $y then ": \($y)" else "" end).\(if .clears then " \(.clears)." else "" end)"} end),
        steps: $rows, stages: $stages}'
 }
