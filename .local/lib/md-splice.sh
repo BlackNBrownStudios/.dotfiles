@@ -56,8 +56,14 @@ md_splice() {
   [ -f "$file" ] && [ -r "$file" ] || return 1
   grep -qF -- "$startpat" "$file" || return 2
 
-  tmp="$(mktemp)" || return 1
-  body="$(mktemp)" || { rm -f "$tmp"; return 1; }
+  # The new file is built beside the target and renamed over it, never in $TMPDIR: /tmp is a
+  # tmpfs, so mv from there copied into the open target, and razer's unclean shutdown on
+  # 2026-11-30 left ~/.agent/anchors/dotfiles.md at 0 bytes. regen-anchor then refused the
+  # empty anchor every night (project-index STALLED, ar-2940).
+  local stem
+  stem="$(dirname -- "$file")/.$(basename -- "$file")"
+  tmp="$(mktemp "$stem.XXXXXX")" || return 1
+  body="$(mktemp "$stem.body.XXXXXX")" || { rm -f "$tmp"; return 1; }
 
   # Collapse the old block to a single sentinel line; keep everything else verbatim.
   awk -v startpat="$startpat" -v endpat="$endpat" -v sent="$MD_SPLICE_SENTINEL" '
@@ -93,7 +99,11 @@ md_splice() {
     rm -f "$tmp"
     MD_SPLICE_CHANGED=0
   else
-    mv "$tmp" "$file" || rc=1
+    # mktemp made it 0600: keep the target's mode. sync FILE fsyncs it before the rename;
+    # BSD sync takes no operand, hence the guard.
+    chmod --reference="$file" "$tmp" 2>/dev/null || :
+    sync -- "$tmp" 2>/dev/null || :
+    mv "$tmp" "$file" || { rm -f "$tmp"; rc=1; }
     MD_SPLICE_CHANGED=1
   fi
   return "$rc"

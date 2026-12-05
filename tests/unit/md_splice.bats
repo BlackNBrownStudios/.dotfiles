@@ -183,3 +183,21 @@ EOF
   run cmp -s "$snapshot" "$FILE"
   assert_success
 }
+
+@test "md_splice: writes beside the target and renames, never through TMPDIR, and keeps the mode" {
+  # Built in /tmp (a tmpfs), the new file reached the target by a cross-filesystem mv, a copy
+  # with no fsync, and an unclean shutdown left an anchor at 0 bytes (ar-2940). An unwritable
+  # TMPDIR proves nothing goes through it; the mode check catches mktemp's 0600 on the file.
+  seed
+  chmod 644 "$FILE"
+  mkdir "$BATS_TEST_TMPDIR/ro"
+  chmod 500 "$BATS_TEST_TMPDIR/ro"
+  TMPDIR="$BATS_TEST_TMPDIR/ro" run md_splice "$FILE" 'AUTO:START' 'AUTO:END' emit_v2
+  chmod 700 "$BATS_TEST_TMPDIR/ro"
+  assert_success
+  run grep -c 'new generated content' "$FILE"
+  assert_output '1'
+  assert_equal "$(stat -c %a "$FILE")" 644
+  run find "$BATS_TEST_TMPDIR" -maxdepth 1 -name '.doc.md.*'
+  assert_output ''
+}

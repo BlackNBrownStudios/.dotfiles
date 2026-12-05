@@ -331,7 +331,8 @@ if [ "$ROTATE" = "1" ]; then
   # rotate a log that has not actually grown.
   TOTAL=$(awk '/^## Decisions log/{f=1;next} f&&/^## /{f=0} f&&/^- \*\*/{n++} END{print n+0}' "$ANCHOR")
   if [ "$TOTAL" -gt "$KEEP" ]; then
-    ROT_TMP="$(mktemp)"; SIDE_TMP="$(mktemp)"
+    # ROT_TMP replaces the anchor, so it is built beside it and renamed (md_splice says why).
+    ROT_TMP="$(mktemp "$ANCHOR_DIR/.$PROJECT.rot.XXXXXX")"; SIDE_TMP="$(mktemp)"
     # Displayed ~-relative: the anchor is read by humans and models on more than one
     # machine, and a hard-coded /home/<user> path reads as machine-specific state.
     awk -v keep="$KEEP" -v side="$SIDE_TMP" -v link="${SIDECAR/#$HOME/\~}" '
@@ -363,6 +364,7 @@ if [ "$ROTATE" = "1" ]; then
         [ -f "$SIDECAR" ] && sed '1{/^# /d}' "$SIDECAR"
       } > "$SIDECAR.new"
       mv "$SIDECAR.new" "$SIDECAR"
+      chmod --reference="$ANCHOR" "$ROT_TMP" 2>/dev/null || :
       mv "$ROT_TMP" "$ANCHOR"
       echo "rotated $((TOTAL - KEEP)) decisions to: $SIDECAR"
     else
