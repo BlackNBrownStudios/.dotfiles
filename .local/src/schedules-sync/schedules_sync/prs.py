@@ -30,7 +30,7 @@ PR_OPTS = {"--state", "--since", "--branch"}
 RED = FAILED + ("cancelled", "action_required", "startup_failure")  # pr-ci.sh's red_re
 # pr_checks' raw-line picks: every sha and run id a ledger line names, nested ones too, so the pick is a superset.
 SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
-RUN_ID_RE = re.compile(r'"run_id":\s*(\d+)')
+RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
 # so_pr_index's revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
 REVERT_RE = r"(?i)\brevert(s|ed|ing)?(?![-\w])(?!\s+(in|by)\b)"
 

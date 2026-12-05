@@ -31,7 +31,8 @@ fleet_state_rows() {
 # fleet-state.service (FLEET_STATE_REFRESH is the command, for a test), a start that joins a tick already
 # running instead of a second pass beside it, and fails, saying why on stderr, when the document is then
 # missing or older than state_stale_secs. With since, a document generated before it (a joined tick that
-# began before the caller acted) gets one more start, and still before it fails. A machine without the
+# began before the caller acted) gets one more start, and still before it fails. generated_epoch is whole
+# seconds, so a caller passes the second after its act: a tick started in that same second may predate it. A machine without the
 # fleet lease skips the unit (its ExecCondition) and reads the copy the holder's last tick pushed it.
 # Why: the shepherd's own `--write` passes ran beside the minute tick at about 50 s of CPU each (ar-7540).
 state_refresh() {

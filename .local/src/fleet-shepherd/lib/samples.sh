@@ -161,7 +161,7 @@ takeover_sample() {
     | [.session_id, .target, .pane, ((.fact // "-") | tostring | gsub("[\t\n]"; " ")), ((.idle_min // 0) | floor),
        (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-")]
     | map(tostring | if . == "" then "-" else gsub("[\t\n]"; " ") end) | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$acted" || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # close_items_sample: the only-item step's named step, done. A row whose only blocker is its own queue
@@ -192,7 +192,7 @@ close_items_sample() {
         and ((if .bucket == "PARKED" then (.idle_min // 0) else ([.idle_min // 0, .age_min // 0] | min) end) >= $idle)
         and all(.session_id, .target; type == "string" and . != "" and (test("[\t\n]") | not)))
     | . as $r | $r.close.items[] | [$r.session_id, $r.target, .] | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$acted" || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # close_page <sid> <target> <fact>: the page for a window close that failed. Once per session: nothing
@@ -318,7 +318,7 @@ close_sample() {
        ([(.blockers // [])[] | strings | capture("^open ask (?<id>[A-Za-z0-9_-]+)$").id] | join(",") | if . == "" then "-" else . end),
        ((.asks // 0) | floor)]
     | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$acted" || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # reopen_own_asks <sid> <ids|-> <asks>: set each of the session's open asks (comma separated) to
