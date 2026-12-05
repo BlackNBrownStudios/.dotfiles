@@ -938,6 +938,12 @@ SH
   jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
   worker_state_push "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
+  # A view that comes out empty never replaces the worker's document.
+  jq -c '.silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+  worker_view() { :; }
+  worker_state_push "$FLEET_STATE_FILE"
+  assert_equal "$(jq -r .written_by "$got")" state
+  unset -f worker_view
   # A worker that does not answer is left as it was, and the pass goes on.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
   jq -c '.generated_epoch = 2000 | .silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"

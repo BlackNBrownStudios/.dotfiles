@@ -630,10 +630,11 @@ worker_state_push() {
     [ -n "$h" ] && [ "$h" != "$FLEET_HOST" ] || continue
     worker_view "$h" "$1" \
       | FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'd=${XDG_STATE_HOME:-$HOME/.local/state}/fleet
-        mkdir -p "$d" && cat > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json" && rm -f "$d/holder-state.json"' >/dev/null 2>&1 &
+        mkdir -p "$d" && cat > "$d/state.json.tmp" && [ -s "$d/state.json.tmp" ] && mv -f "$d/state.json.tmp" "$d/state.json" && rm -f "$d/holder-state.json"' >/dev/null 2>&1 &
     pids+=("$!")
   done < <(fleet_hosts 2>/dev/null | jq -r --slurpfile d "$1" '.name | select(IN($d[0].silent[]?.host) | not)')
-  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}"
+  # A worker that refused or missed the push keeps its last file; the pass goes on either way.
+  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || :
   return 0
 }
 
@@ -642,7 +643,8 @@ worker_view() {
   jq -c --arg h "$1" --arg me "${FLEET_HOST:-}" '
     .written_by = (.host // $me) | .host = $h
     | .sessions |= map(
-        if .host == $h then .host = null | .target |= ltrimstr($h + "@")
+        if .target == null then .
+        elif .host == $h then .host = null | .target |= ltrimstr($h + "@")
         elif .host == null then .host = $me | .target = ($me + "@" + .target)
         else . end)' "$2"
 }
