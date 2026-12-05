@@ -57,8 +57,8 @@ test("the Overview is a strip to each site, then Agents and Ops, each card linki
   const h = await draw(answer(vitals()));
   assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
   assert.match(h, /<a href="#home">Work -&gt;<\/a>.*<a href="#flow">Agents -&gt;<\/a>.*<a href="#alerts">Ops -&gt;<\/a>/);
-  assert.match(h, /<h2 class="sec" id="sec-agents"><a href="#flow">Agents<\/a><\/h2>/);
-  assert.match(h, /<h2 class="sec bad" id="sec-ops"><a href="#alerts">Ops<\/a><\/h2>/, "a red card marks its section");
+  assert.match(h, /<a class="seclink" href="#flow"><h2 class="sec" id="sec-agents">Agents<\/h2><\/a>/);
+  assert.match(h, /<a class="seclink" href="#alerts"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
   assert.match(h, /<a class="kt" href="#infra"/);
   assert.ok(h.indexOf("sec-agents") < h.indexOf("sec-ops"), "Agents lead");

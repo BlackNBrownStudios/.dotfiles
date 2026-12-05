@@ -287,6 +287,8 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .muted { color: var(--muted); font-weight: normal; }
 /* agent-web keeps its own warn and bad hues for a section head (web-kit ui.css uses the kit's). */
 .sec.warn { color: var(--b-stalled); } .sec.bad { color: var(--b-needs); }
+/* An Overview section head links to its site; it keeps the head's own hue, underlined on hover. */
+.seclink { display: block; color: inherit; text-decoration: none; } .seclink:hover h2.sec { text-decoration: underline; }
 .bhead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); font-family: var(--mono); margin-bottom: 10px; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; }
 .tog { margin-left: auto; font-size: var(--fs-sm); font-weight: normal; display: flex; gap: 6px; align-items: center; cursor: pointer; }

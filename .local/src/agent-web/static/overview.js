@@ -54,8 +54,8 @@ function sectionHtml(s) {
   const bad = s.cards.some((c) => c.tone === "bad");
   const warn = s.cards.some((c) => c.tone === "warn" || !c.tone || c.error);
   const host = siteHost(s.site);
-  const head = `<h2 class="sec${bad ? " bad" : warn ? " warn" : ""}" id="sec-${esc(s.site)}"><a href="${esc(siteHref(s.site))}">${esc(s.title)}</a>` +
-    (host ? ` <span class="n">${esc(host)} -&gt;</span>` : "") + `</h2>`;
+  const head = `<a class="seclink" href="${esc(siteHref(s.site))}">` +
+    secHead(s.site, s.title, host ? `${host} ->` : null, bad ? "bad" : warn ? "warn" : null) + "</a>";
   const extra = s.site === "agents" ? vitalsLine() : "";
   const cards = s.cards.length ? `<div class="kgrid">${s.cards.map(cardHtml).join("")}</div>` : `<div class="empty">${esc(NO_DATA)}</div>`;
   return head + extra + cards;
