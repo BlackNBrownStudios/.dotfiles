@@ -40,8 +40,8 @@ pub struct ChainNode {
     pub tone: Level,
     /// Why the tone is not ok, in words.
     pub why: Option<String>,
-    /// The lines above the rows that sum the whole stage up, never capped: the Running node's one
-    /// line per machine (`razer-laptop 1 session, 14 free (opus 1)`). Empty on every other node.
+    /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
+    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 session, 14 free (opus 1)`). Empty on every other node.
     pub summary: Vec<String>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
     pub rows: Vec<String>,

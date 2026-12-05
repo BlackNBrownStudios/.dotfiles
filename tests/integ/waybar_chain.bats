@@ -4,7 +4,8 @@
 # What these pin: each node's text, class and tooltip come from the document and nothing is counted
 # here; a count over 999 is shortened; a `N stuck` sub shows as xN; an unread count is a red `-`;
 # no document, one older than LATE_SECS, or one with no node for the state reads `<word> ?` in amber;
-# the rows are capped to the bar channel's lines with +N more; what hub-core could not read shows in
+# a node's summary lines (the Running node's one per machine) sit above its rows; the summary and
+# rows are capped to the bar channel's lines with +N more; what hub-core could not read shows in
 # amber; the chain chips share one broker read; the modules are gated and registered.
 setup() {
   load '../vendor/bats-support/load'
@@ -104,6 +105,20 @@ send() {
   run tip
   assert_line --index 1 "ar-1 the chain doc"
   refute_output --partial "sessions"
+}
+
+@test "a squeezed hover keeps to the line cap and counts the machine lines it cut in +N more" {
+  printf '[channel.bar]\nmax_lines = 8\nmax_line = 60\n' > "$FX/channels.toml"
+  export COMMS_CHANNELS="$FX/channels.toml"
+  send main 99940 '[]' "$(mknode running R '"9"' "" ok "" 0 r1 r2 r3 | jq -c '.summary = ["m1", "m2", "m3", "m4", "m5"]')"
+  run "$MODULE" running
+  run tip
+  # 8 lines: the head, a blank, 4 machine lines, a blank, +N more (the 3 rows and the 5th machine).
+  assert_equal "$(wc -l <<< "$output")" 8
+  assert_line --index 4 "m4"
+  assert_line --index 5 "+4 more"
+  refute_output --partial "m5"
+  refute_output --partial "r1"
 }
 
 @test "an unread count is a red -, never 0" {
