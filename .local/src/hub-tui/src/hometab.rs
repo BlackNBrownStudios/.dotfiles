@@ -627,6 +627,7 @@ mod tests {
             sub: None,
             tone,
             why: None,
+            summary: vec![],
             rows: vec![],
             more: 0,
             to: None,
