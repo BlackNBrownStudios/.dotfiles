@@ -30,8 +30,8 @@ field() { sed -n "/^$1: /{s///p;q;}" "$MARKER" 2>/dev/null; }
 # runners hold is this machine's (runners.<host>): a reboot here leaves the other machines running,
 # and the fleet lease moves the singletons to one of them.
 LEVERS=(dispatch "$RUNNERS_HOLD_HOST")
-# held <resource>: a hold on it is in force.
-held() { agent-hold list 2>/dev/null | awk -F'\t' -v r="$1" '$1 == r { found = 1 } END { exit !found }'; }
+# in_force <resource>: a hold on it is in force.
+in_force() { agent-hold list 2>/dev/null | awk -F'\t' -v r="$1" '$1 == r { found = 1 } END { exit !found }'; }
 PANES="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/panes"
 # conversations <pane record>... -> the Claude conversations those records hold.
 conversations() {
@@ -103,7 +103,7 @@ cmd_down() {
   if [ -e "$MARKER" ]; then cmd_status; return 0; fi
   local set=() why="maintenance: $reason" r
   for r in "${LEVERS[@]}"; do
-    if held "$r"; then
+    if in_force "$r"; then
       say "$r already held, left as it is"
     elif [ "$dry" = 1 ]; then
       say "would hold $r: $why"

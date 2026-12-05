@@ -678,17 +678,22 @@ cmd_list_json() {
     done | jq -s .
 }
 
+# list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
+# <name>s that still start through it; nothing while none does.
+list_hold_lead() {
+    local held n crit=()
+    held=$(runners_held) || return 0
+    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
+    for n in "$@"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
+    [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
+}
+
 cmd_list() {
     [ "${1:-}" = --md ] && { cmd_list_md; return; }
     [ "${1:-}" = --json ] && { cmd_list_json; return; }
-    local held n crit=()
     local -a names=()
     mapfile -t names < <(list_agent_names)
-    if held=$(runners_held); then
-        printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
-        for n in "${names[@]}"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
-        [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
-    fi
+    list_hold_lead "${names[@]}"
     if [ "${#names[@]}" -eq 0 ]; then
         printf '(no agents configured at %s)\n' "$CONFIG_DIR"
         return 0
