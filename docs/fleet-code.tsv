@@ -1134,6 +1134,8 @@ fleet-dispatch	place_host	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	stuck_on	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_alerts	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_fails	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	lease_tenure	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	holder_row	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_rows	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	hosts_write	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_hosts	.local/src/fleet-dispatch/lib/hosts.sh

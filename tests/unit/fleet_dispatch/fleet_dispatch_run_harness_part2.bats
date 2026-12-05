@@ -410,7 +410,7 @@ load 'fleet_dispatch_run_harness'
   [ ! -e "$snap" ] || fail "a dry pass wrote the hosts snapshot"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
-  assert_equal "$(jq -c '[.[] | {name, max_live}]' "$snap")" '[{"name":"razer-laptop","max_live":1}]'
+  assert_equal "$(jq -c '[.[] | select(.holder | not) | {name, max_live}]' "$snap")" '[{"name":"razer-laptop","max_live":1}]'
   jq -e '.[0].free | type == "number"' "$snap" >/dev/null || fail "the worker's free slots are not a number: $(cat "$snap")"
   # The same rows `hosts --json` prints, so a reader of the file and of the verb agree.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
@@ -455,6 +455,37 @@ done_on() {
   worker '2.0 16 1 50 0 1 -'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_equal "$(jq -c '.[0].boot' "$snap")" null
+}
+
+# ar-7611: the lease holder is in the roster but no worker, so its bar line read live 24 with no cap, free slots or note.
+@test "the hosts snapshot carries the lease holder's own row: its pace target, free run units, held reason, boot and rate since its tenure" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  export FLEET_HOST=state
+  # The tenure began two days ago: a hostless (holder's own) session started before it ran under the last holder.
+  mkdir -p "$HOME/.agent/.sync"
+  local ten; ten=$(date -u -d '2 days ago' +%s)
+  echo "$ten" > "$HOME/.agent/.sync/since-fleet"
+  local s d="$AGENT_QUEUE_DIR/done/$(date -u +%F)"
+  # h3 names the holder as its host (settle reads that as none) and starts with fractional seconds: both count.
+  done_on h1 '' failed; done_on h2 '' landed; done_on h3 state failed; done_on h0 '' failed; done_on w1 razer-laptop failed
+  for s in h1 h2; do printf 'started: %s\n' "$(date -u -d '1 day ago' +%FT%TZ)" >> "$d/20261202-000000-$s.md"; done
+  printf 'started: %s\n' "$(date -u -d "@$ten" +%FT%T).250Z" >> "$d/20261202-000000-h3.md"
+  printf 'started: %s\n' "$(date -u -d '3 days ago' +%FT%TZ)" >> "$d/20261202-000000-h0.md"
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  local hr="$FLEET_DISPATCH_DIR/headroom.json"
+  assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
+  assert_equal "$(jq -c '.[1] | [.holder, .max_live, .free, .why]' "$snap")" "$(jq -c '[true, .max_live, ([.slots_free, 0] | max), (.held // "")]' "$hr")"
+  jq -e '.[1].boot | type == "number"' "$snap" >/dev/null || fail "the holder's boot is not a number: $(cat "$snap")"
+  assert_equal "$(jq -c '.[1].fails' "$snap")" "{\"failed\":2,\"total\":3,\"since\":$ten}"
+  assert_equal "$(jq -c '.[0].fails' "$snap")" '{"failed":1,"total":1}'
+  # No tenure on record: the holder's rate is null, never the whole window guessed as its own.
+  rm "$HOME/.agent/.sync/since-fleet"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c '.[1].fails' "$snap")" null
 }
 
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
