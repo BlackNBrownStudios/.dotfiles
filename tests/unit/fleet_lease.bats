@@ -337,10 +337,12 @@ EOS
   f="$REPO_ROOT/.config/systemd/user/schedules-sync.service"
   run grep -c '^ExecCondition=' "$f"
   assert_output 0
-  grep -q "^ExecStart=.*if %h/.local/bin/fleet-lease schedules-sync; then exec %h/.local/bin/schedules-sync; else exec %h/.local/bin/schedules-sync sync --local; fi" "$f" ||
+  grep -qF 'if %h/.local/bin/fleet-lease schedules-sync; then touch "$$RUNTIME_DIRECTORY/holder"; exec %h/.local/bin/schedules-sync; fi;' "$f" &&
+    grep -q "^ExecStart=.*exec %h/.local/bin/schedules-sync sync --local'$" "$f" ||
     fail "schedules-sync.service runs no --local pass off the lease holder"
-  grep -q "^ExecStartPost=.*fleet-lease held --lane schedules-sync >/dev/null || exit 0; .*hub-cases flips" "$f" ||
-    fail "schedules-sync.service runs hub-cases off the lease holder"
+  # hub-cases after the holder's pass only, each step its own ExecStartPost and so its own timeout
+  run grep -cF "ExecStartPost=-/bin/sh -c '[ -e \"\$\$RUNTIME_DIRECTORY/holder\" ] || exit 0; exec %h/.local/bin/hub-cases " "$f"
+  assert_output 3
   run grep -rlE 'fleet-is-home|AGENT_STATE_LOCAL|AGENT_STATE_HOST' "$REPO_ROOT/.config/systemd/user"
   assert_output ''
 }
