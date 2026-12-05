@@ -33,7 +33,7 @@ read_remote() {
     fi
     declare -F fleet_host_run >/dev/null || . "$ACCT_BIN/../lib/fleet-hosts.sh" ||
         { echo "claude-acct: $2: no fleet-hosts.sh, so its host $1 cannot be asked" >&2; return 1; }
-    out=$(fleet_host_run "$1" timeout -k 5 "${CLAUDE_ACCT_REMOTE_TIMEOUT:-45}" env CLAUDE_ACCT_HOST="$1" claude-acct usage-source "$2") || rc=$?
+    out=$(fleet_host_run "$1" timeout -k 5 "${CLAUDE_ACCT_REMOTE_TIMEOUT:-45}" env CLAUDE_ACCT_HOST="$1" claude-acct usage-source "$2") || rc=$?   # mechanism: a guard past agy's own bound
     if (( rc == 255 || rc == 124 )) && mkdir -p "$CACHE"; then echo "$rc" > "$failed"; fi
     if (( rc != 0 )) || ! jq -e 'type == "object"' <<< "$out" >/dev/null 2>&1; then
         echo "claude-acct: $2: its host $1 did not read it (exit $rc; host= in $SRC_CONF)" >&2; return 1
