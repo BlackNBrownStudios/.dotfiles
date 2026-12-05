@@ -1382,10 +1382,9 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
         .filter(move |c| section(c) == Some(site))
 }
 
-/// The Overview's sections, in page order: the agents' and ops' headline cards (the ask of
-/// 2026-12-05: the Overview shows those two, each card opening its tab on its own host). Work's cards
-/// stay on work's own Home; the Overview links to it.
-pub const OVERVIEW: [&str; 2] = ["agents", "ops"];
+/// The Overview's sections, in page order: each site's headline cards, every card opening its tab
+/// on its own host (asked 2026-12-05: Agents and Ops, then Work's Needs you, Board and Projects).
+pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
 /// One Overview section: its site id from `layout::SITES`, its title, and its cards.
 #[derive(Clone, Debug, Serialize)]

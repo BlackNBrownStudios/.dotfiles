@@ -1347,7 +1347,7 @@ fn every_card_sits_in_exactly_one_overview_section() {
 }
 
 #[test]
-fn the_overview_is_agents_then_ops_red_first_and_no_work_card() {
+fn the_overview_is_work_agents_then_ops_red_first() {
     let mut all = grid(&Default::default());
     let mut red = Card::new("ci", "CI", "");
     red.level = Level::Red;
@@ -1356,13 +1356,19 @@ fn the_overview_is_agents_then_ops_red_first_and_no_work_card() {
     all.push(Card::new("needs", "Needs you", ""));
     let s = overview(all);
     let sites: Vec<&str> = s.iter().map(|x| x.site).collect();
-    assert_eq!(sites, ["agents", "ops"]);
-    assert_eq!(s[0].title, "Agents");
+    assert_eq!(sites, ["work", "agents", "ops"]);
+    assert_eq!((s[0].title, s[1].title), ("Work", "Agents"));
     let ids = |i: usize| s[i].cards.iter().map(|c| c.tab).collect::<Vec<_>>();
-    assert_eq!(ids(0), ["queue", "sessions", "done", "costs"]);
-    assert_eq!(ids(1)[0], "ci", "the red card leads its section");
+    assert_eq!(ids(0)[0], "needs", "Needs you leads Work");
     assert!(
-        !ids(1).contains(&"red"),
+        ids(0).contains(&"board") && ids(0).contains(&"projects"),
+        "{:?}",
+        ids(0)
+    );
+    assert_eq!(ids(1), ["queue", "sessions", "done", "costs"]);
+    assert_eq!(ids(2)[0], "ci", "the red card leads its section");
+    assert!(
+        !ids(2).contains(&"red"),
         "a card the read lacks is left out"
     );
     assert!(s

@@ -1,6 +1,6 @@
 //! The Overview tab, the first page of the first site (`hub_core::layout::SITES`): is everything
 //! OK. The vitals, fleet-bench's KPIs against their targets (they were Home's until 2026-12-02),
-//! then the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's cards are.
+//! then work's, the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's cards are.
 //! The vitals read is Prometheus's, the one Infra and Home's cards already hold.
 
 use hub_core::cards::Card;
@@ -161,22 +161,27 @@ mod tests {
     }
 
     #[test]
-    fn the_sections_follow_the_vitals_agents_then_ops_and_no_money() {
+    fn the_sections_are_work_agents_then_ops_and_no_money() {
         let p = Palette { no_color: true };
-        let text = page(None, hub_core::cards::grid(&Default::default()), p, 100)
+        let mut cards = vec![hub_core::cards::needs(&Default::default(), 0)];
+        cards.extend(hub_core::cards::grid(&Default::default()));
+        let text = page(None, cards, p, 100)
             .iter()
             .map(plain)
             .collect::<Vec<_>>()
             .join("\n");
-        let (a, o) = (text.find("AGENTS").unwrap(), text.find("OPS").unwrap());
-        assert!(a < o, "{text}");
+        let (w, a, o) = (
+            text.find("WORK").unwrap(),
+            text.find("AGENTS").unwrap(),
+            text.find("OPS").unwrap(),
+        );
+        assert!(w < a && a < o, "{text}");
         assert!(
-            text[a..o].contains("SESSIONS") && text[o..].contains("ALERTS"),
+            text[w..a].contains("NEEDS YOU")
+                && text[a..o].contains("SESSIONS")
+                && text[o..].contains("ALERTS"),
             "{text}"
         );
-        assert!(
-            !text.contains("MONEY") && !text.contains("NEEDS YOU"),
-            "{text}"
-        );
+        assert!(!text.contains("MONEY"), "{text}");
     }
 }

@@ -34,7 +34,7 @@ pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
     Json(page(read(&s).await).into_iter().map(Card::drawn).collect())
 }
 
-/// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), the agents' and ops'
+/// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
 /// headline cards from the same `read` Home's grid and the widget take, Main red included (it is
 /// an ops card there, not Needs you's rows).
 pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {

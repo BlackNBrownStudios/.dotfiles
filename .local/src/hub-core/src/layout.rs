@@ -69,7 +69,7 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
 }
 
 pub const TABS: [Tab; 15] = [
-    // The Overview, the front page: is everything OK? The agents' and ops' headline cards
+    // The Overview, the front page: is everything OK? Work's, the agents' and ops' headline cards
     // (`cards::overview`), each opening its tab on its own site's host; the vitals, fleet-bench's
     // KPIs against their targets, are one line under the Agents heading.
     Tab {
@@ -77,7 +77,7 @@ pub const TABS: [Tab; 15] = [
         site: "kblab",
         title: "Overview",
         question: "Is everything OK?",
-        sections: &["agents", "vitals", "ops"],
+        sections: &["work", "agents", "vitals", "ops"],
         inner: &[],
     },
     // The work site's page: every action that waits on the human. Is everything OK is the Overview.

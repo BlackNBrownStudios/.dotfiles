@@ -42,6 +42,7 @@ const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off targe
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
 const card = (tab, title, o = {}) => ({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
 const sections = () => [
+  { site: "work", title: "Work", cards: [card("home", "Needs you", { tone: "warn", big: "2", unit: "asks" }), card("projects", "Projects")] },
   { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },
   { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
 ];
@@ -53,7 +54,7 @@ const draw = async (d, secs = sections()) => {
   return box.innerHTML;
 };
 
-test("the Overview is a strip to each site, then Agents and Ops, each card linking to its tab", async () => {
+test("the Overview is a strip to each site, then Work, Agents and Ops, each card linking to its tab", async () => {
   const h = await draw(answer(vitals()));
   assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
   assert.match(h, /<a href="#home">Work -&gt;<\/a>.*<a href="#flow">Agents -&gt;<\/a>.*<a href="#alerts">Ops -&gt;<\/a>/);
@@ -61,7 +62,9 @@ test("the Overview is a strip to each site, then Agents and Ops, each card linki
   assert.match(h, /<a class="seclink" href="#alerts"><h2 class="sec bad" id="sec-ops">Ops<\/h2><\/a>/, "a red card marks its section");
   assert.match(h, /<a class="kt" href="#sessions"/);
   assert.match(h, /<a class="kt" href="#infra"/);
-  assert.ok(h.indexOf("sec-agents") < h.indexOf("sec-ops"), "Agents lead");
+  assert.match(h, /<a class="seclink" href="#home"><h2 class="sec warn" id="sec-work">Work<\/h2><\/a>/);
+  assert.match(h, /<a class="kt" href="#projects"/);
+  assert.ok(h.indexOf("sec-work") < h.indexOf("sec-agents") && h.indexOf("sec-agents") < h.indexOf("sec-ops"), "Work, then Agents, then Ops");
   assert.doesNotMatch(h, /Money|money/);
 });
 
