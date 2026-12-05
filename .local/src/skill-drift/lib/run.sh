@@ -140,15 +140,18 @@ dup_corpus() {
   } | sort -u
 }
 
-# The main checkout's copy of FILE when FILE sits in a linked git worktree, else nothing.
-# The corpus is the stowed main checkout, so --file on a worktree path matched no corpus
-# file and reported 0 pairs: the edit-time guard never fired for an agent's edit (ar-6519).
+# When FILE sits in a linked git worktree of a non-bare repo: the main checkout's root, then
+# FILE's path there (which may not exist yet), one a line; else nothing. The corpus is the
+# stowed main checkout, so --file on a worktree path matched no corpus file and reported
+# 0 pairs: the edit-time guard never fired for an agent's edit (ar-6519).
 dup_twin() {
-  local dir="${1%/*}" top common
+  local dir="${1%/*}" top common main
   top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
   common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
   [ "$(git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$common" ] && return 0
-  readlink -e -- "${common%/.git}/${1#"$top"/}" 2>/dev/null || true
+  [ "${common##*/}" = .git ] || return 0
+  main=$(readlink -m -- "${common%/.git}")
+  printf '%s\n%s\n' "$main" "$(readlink -m -- "$main/${1#"$top"/}")"
 }
 
 # --- lint (what CI runs) ------------------------------------------------------

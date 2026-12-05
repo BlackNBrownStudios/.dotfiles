@@ -176,8 +176,9 @@
 #                                with the pairs listed while the count is over it, 2 when the
 #                                row is missing. --json adds max and over. --file PATH keeps the
 #                                pairs that have a line in that file, exit 1 when there are any
-#                                (the edit-time guard's question); a PATH outside the corpus, such
-#                                as a worktree copy, is read in place of its main-checkout twin.
+#                                (the edit-time guard's question). A PATH in a worktree of a repo
+#                                whose main checkout holds corpus files is read in place of its
+#                                main-checkout twin; every other file is still read from there.
 #                                Anchor/anchor pairs are not counted: every anchor is
 #                                one generated template.
 #                                AUTO:START/END blocks are skipped (a file with `<!-- shared: -->`
@@ -518,12 +519,16 @@ if [ "$MODE" = dups ]; then
   [ -n "$corpus" ] || { echo "skill-drift --dups: no docs found - refusing to report success" >&2; exit 2; }
   dups_global=$(readlink -e "$CLAUDE_MD" 2>/dev/null)
   dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")
-  # --file on a worktree copy reads that copy in place of its main-checkout twin, as the global file too when that is the twin.
+  # --file on a worktree copy, of a repo whose main checkout holds corpus files, reads that copy in place of
+  # its main-checkout twin (as the global file too when that is the twin), or beside them when it is new.
+  # Any other path outside the corpus is not read, so it has no pairs. Only that one file is swapped.
   if [ -n "$dups_only" ] && [ -f "$dups_only" ] && ! grep -qxF -- "$dups_only" <<<"$corpus"; then
-    twin=$(dup_twin "$dups_only")
-    [ -n "$twin" ] && corpus=$(grep -vxF -- "$twin" <<<"$corpus")
-    [ -n "$twin" ] && [ "$twin" = "$dups_global" ] && dups_global="$dups_only"
-    corpus=$(printf '%s\n%s' "$corpus" "$dups_only")
+    { read -r dups_main; read -r dups_twin; } < <(dup_twin "$dups_only")
+    if [ -n "${dups_main:-}" ] && awk -v p="$dups_main/" 'index($0, p) == 1 { f = 1; exit } END { exit !f }' <<<"$corpus"; then
+      corpus=$(grep -vxF -- "$dups_twin" <<<"$corpus")
+      [ "$dups_twin" = "$dups_global" ] && dups_global="$dups_only"
+      corpus=$(printf '%s\n%s' "$corpus" "$dups_only")
+    fi
   fi
   homes="$AGENTCTL_DIR/instruction-homes.json"
   [ -r "$homes" ] || { echo "skill-drift --dups: no $homes - no rank to pick a winner by" >&2; exit 2; }

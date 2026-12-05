@@ -313,6 +313,29 @@ global lessons skill
   run "$DRIFT" --dups --file "$HOME/repo/skills/x/SKILL.md" --json
   run jq -r .pairs <<< "$output"
   assert_output '1'
+  # a skill new in the worktree has no twin and is read beside the corpus
+  mkdir -p "$HOME/wt/skills/y"
+  printf -- '---\nname: y\n---\n%s\n' "$RULE" > "$HOME/wt/skills/y/SKILL.md"
+  run "$DRIFT" --dups --file "$HOME/wt/skills/y/SKILL.md"
+  assert_failure 1
+  assert_output --partial 'winner: global'
+}
+
+@test "--file outside the corpus and outside any worktree of it has no pairs" {
+  mkdir -p "$HOME/loose" "$HOME/other/skills/z"
+  printf '%s\n' "$RULE" > "$HOME/loose/SKILL.md"
+  run "$DRIFT" --dups --file "$HOME/loose/SKILL.md"
+  assert_success
+  assert_output --partial '0 pair(s)'
+  # a worktree of a repo the corpus does not read stays out too
+  printf '%s\n' "$RULE" > "$HOME/other/skills/z/SKILL.md"
+  git -C "$HOME/other" init -q
+  git -C "$HOME/other" add -A
+  git -C "$HOME/other" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/other" worktree add -q "$HOME/other-wt"
+  run "$DRIFT" --dups --file "$HOME/other-wt/skills/z/SKILL.md"
+  assert_success
+  assert_output --partial '0 pair(s)'
 }
 
 @test "--file on a worktree copy of the global file keeps it the global home" {
