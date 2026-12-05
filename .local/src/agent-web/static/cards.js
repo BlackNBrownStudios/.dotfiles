@@ -45,11 +45,13 @@ function packCards(root) {
   cardPacker?.disconnect();
   cardPacker = null;
   drawnHold.delete(root.id);
-  const grid = root.querySelector(".kgrid");
-  if (!grid) return;
-  const packed = packSpans(grid);
+  // Every grid on the page: Home has one, the Overview one per section.
+  const grids = [...root.querySelectorAll(".kgrid")];
+  if (!grids.length) return;
+  const packAll = () => grids.map(packSpans).every(Boolean);
+  const packed = packAll();
   if (typeof ResizeObserver !== "function") return;
   if (!packed) drawnHold.add(root.id);
-  cardPacker = new ResizeObserver(() => { if (packSpans(grid) && drawnHold.delete(root.id)) drawnCheck(); });
-  for (const c of grid.querySelectorAll(".kcard")) cardPacker.observe(c);
+  cardPacker = new ResizeObserver(() => { if (packAll() && drawnHold.delete(root.id)) drawnCheck(); });
+  for (const c of root.querySelectorAll(".kgrid .kcard")) cardPacker.observe(c);
 }

@@ -16,9 +16,7 @@ use hub_core::app_flags::{self, Set as FlagSet};
 use hub_core::projects;
 use hub_core::session_actions::System;
 use hub_core::settings::{self, End, Set};
-use hub_core::settings_live::{
-    self, Live, ModeReq, PauseReq, QuarantineReq, UnquarantineReq, WatchReq,
-};
+use hub_core::settings_live::{self, Live, ModeReq, QuarantineReq, UnquarantineReq, WatchReq};
 use hub_core::settings_page::{self, Event, Page};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -33,7 +31,7 @@ const SETTINGS_SECS: u64 = 120;
 
 static LAST: ReadCache<Page, SETTINGS_SECS> = ReadCache::new("settings");
 
-/// The live switches (holds, the pause, the machine mode, the watches) are files and a CLI no event
+/// The live switches (holds, the machine mode, the watches) are files and a CLI no event
 /// follows, so they are read again after this long, and at once after any write made here. The Settings
 /// tab polls at the same pace.
 const LIVE_SECS: u64 = 15;
@@ -55,8 +53,6 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/end", routing::post(end))
         .route("/api/settings/project", routing::post(set_project))
         .route("/api/settings/live", routing::get(live))
-        .route("/api/settings/pause", routing::post(pause))
-        .route("/api/settings/resume", routing::post(resume))
         .route("/api/settings/mode", routing::post(mode))
         .route("/api/settings/watch", routing::post(watch))
         .route("/api/settings/quarantine", routing::post(quarantine))
@@ -150,15 +146,6 @@ pub async fn live() -> ApiResult<Json<Live>> {
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
     Ok(Json((*l).clone()))
-}
-
-/// `agentctl pause`: no runner starts a session.
-pub async fn pause(Json(b): Json<PauseReq>) -> ApiResult<StatusCode> {
-    live_act(move || settings_live::pause(&System, &b)).await
-}
-
-pub async fn resume() -> ApiResult<StatusCode> {
-    live_act(|| settings_live::resume(&System)).await
 }
 
 /// Switch the machine mode, or `auto` to give it back to the clock.

@@ -96,7 +96,7 @@ fn once_reports(a: &mut App, section: Option<&str>) {
 
 /// Reads what Home and the default pages show that the other tabs do not.
 pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
-    if matches!(tab, None | Some(Tab::Home)) {
+    if tab.is_none_or(Tab::cards) {
         a.proposals = Some(hub_core::proposals::read(
             &hub_core::session_actions::System,
         ));
@@ -107,7 +107,7 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         a.boards = Some(app::Boards::read(&a.files, None));
     }
     // Home counts the queue too, so it is read for the default pages as well.
-    if matches!(tab, None | Some(Tab::Home | Tab::Flow)) {
+    if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
@@ -233,16 +233,11 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
             &hub_core::session_actions::System,
         ));
     }
-    // Home's NEEDS YOU joins the human-sheet rows.
-    if matches!(tab, None | Some(Tab::Home)) {
+    // Home's NEEDS YOU joins the human-sheet rows; the Overview's sections are Home's cards.
+    if tab.is_none_or(Tab::cards) {
         a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
         // The live app reads each card's tab off-thread; a printed page waits for them here.
         a.read_home_cards_now();
-    }
-    // The Overview's Money is a read of its own (`store-sales`, Prometheus), not the infra checks.
-    if matches!(tab, None | Some(Tab::Overview)) {
-        let day = hub_core::briefing::date_before(hub_core::jobs::now(), 1);
-        a.polls.money.data = Some(hub_core::money::read(&day));
     }
     let tabs = match tab {
         Some(t) => vec![t],

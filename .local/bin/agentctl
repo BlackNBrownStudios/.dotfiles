@@ -38,20 +38,19 @@ STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-${HOME}/.local/state/agentctl
 
 mkdir -p "$STATE_DIR"
 
-# The fleet-wide stop switch. agentctl@.service's ExecCondition skips every oneshot start
-# while this file exists, so a timer fire, `agentctl start` and a Restart= all honour it;
-# persistent runners (sentinel) and CRITICAL=yes ones (the RAM and disk reapers) keep
-# running, so a paused fleet is still watched and its tmpfs and disks still reaped.
-# It is runtime state, not config: pausing must not dirty a tracked conf.
-PAUSE_FILE="$STATE_DIR/PAUSED"
-# Each pause and resume, one timestamped line: the pause's ExecCondition skips a start with no log
-# line, so a gap it left was traced only through session transcripts (2026-11-29, ar-7124).
-PAUSE_LOG="$STATE_DIR/pause.log"
+# The stop switches are agent-hold resources, read through .local/lib/runners-hold.sh: `runners` stops
+# every machine's oneshot starts (one hold in the synced agent store), `runners.<host>` this machine's.
+# agentctl@.service's ExecCondition skips a oneshot start while either is held, so a timer fire,
+# `agentctl start` and a Restart= all honour them; persistent runners (sentinel) and CRITICAL=yes ones
+# (the RAM and disk reapers) keep running, so a held fleet is still watched and its tmpfs and disks
+# still reaped. A forgotten hold pages through the hold-age watch (`agent-hold aged`), and the hold
+# carries its own who, why and since.
+# shellcheck source=../lib/runners-hold.sh
+. "$(dirname "$SETTINGS_BIN")/../lib/runners-hold.sh"
 
-# A pause is a lever for a hot hour, not a way to switch the fleet off: `agentctl liveness`
-# reports one older than this, because a forgotten pause stops every scheduled runner
-# without a single red.
-LIVENESS_PAUSE_MAX_S=86400
+# A start a runners hold skipped stays excused this long after the skipped fire, so the hold's
+# release does not page for the fires it held back until each runner's next one.
+LIVENESS_HELD_SKIP_S=86400
 
 # A FAILED or STALLED verdict is a liveness fault only from this many bad passes in a row
 # (proof_report's bad_streak). last-outcome changes only on the runner's next pass, so one bad
@@ -59,7 +58,7 @@ LIVENESS_PAUSE_MAX_S=86400
 LIVENESS_BAD_STREAK=2
 
 # Skipped starts in a row (skip_streak in the runner's state dir) while this machine holds the fleet
-# lease and no pause is on: a liveness fault from this many. Nothing but a gate that failed skips a
+# lease and the runners holds are free: a liveness fault from this many. Nothing but a gate that failed skips a
 # start then (lock busy, no remote answered), and liveness forgave each such skip for a day, so a
 # lease holder whose gate kept failing ran no singleton lane and paged nothing (ar-7124).
 LIVENESS_SKIP_STREAK=3
@@ -192,17 +191,17 @@ load_agent() {
         : "${SCHEDULE:=}"
         : "${AUTOSTART:=no}"
         resolve_enabled "$NAME" || exit 1
-        # CRITICAL=yes starts even while `agentctl pause` is on (agentctl@.service's
+        # CRITICAL=yes starts even while a runners hold is set (agentctl@.service's
         # ExecCondition): infra the machine needs whatever the fleet is doing.
         : "${CRITICAL:=no}"
         case "$CRITICAL" in
             yes|no) ;;
             *) printf 'invalid CRITICAL=%s (yes|no)\n' "$CRITICAL" >&2; exit 1 ;;
         esac
-        # A pause is how model work and load are stopped, so only a runner that runs no model
-        # may start through one.
+        # The runners holds are how model work and load are stopped, so only a runner that runs no
+        # model may start through one.
         [ "$CRITICAL" = no ] || [ "$EFFECT" = none ] \
-            || { printf 'CRITICAL=yes needs EFFECT=none, not %s: a pause must stop model work\n' "$EFFECT" >&2; exit 1; }
+            || { printf 'CRITICAL=yes needs EFFECT=none, not %s: the runners holds must stop model work\n' "$EFFECT" >&2; exit 1; }
         # A systemd time span, or 0 for a runner whose start time is a promise (see
         # write_timer_file). Checked here so a typo is an invalid conf, not a timer that
         # systemd quietly runs with no delay.
@@ -530,7 +529,7 @@ cmd_report() {
         stop)
             # systemd sets these for ExecStopPost only. Anything but `success` is a fault
             # worth a glyph, which is the distinction `inactive` alone can never make.
-            # exec-condition is a skip: the pause switch, or a singleton on a machine that does
+            # exec-condition is a skip: a runners hold, or a singleton on a machine that does
             # not hold the fleet lease (fleet-lease), which is no fault while another holds it.
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
                 mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name"); STATUS_PUBLISH_ARGS=(--runner "$name")
@@ -544,7 +543,7 @@ cmd_report() {
             # it one at a time - which is exactly how nightly-sync missed the guard dream
             # already had, and went six nights writing nothing.
             _outcome_promote "$name"
-            # A paused skip is not a run, so it gets no ledger line.
+            # A skipped start is not a run, so it gets no ledger line.
             [ "${SERVICE_RESULT:-}" = exec-condition ] || _ledger_stop "$name"
             # This run's arguments (cmd_start --): the next start writes its own, and a skipped one's must not linger.
             rm -f "$STATE_DIR/$name/args" ;;
@@ -679,13 +678,22 @@ cmd_list_json() {
     done | jq -s .
 }
 
+# list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
+# <name>s that still start through it; nothing while none does.
+list_hold_lead() {
+    local held n crit=()
+    held=$(runners_held) || return 0
+    printf '%s - no oneshot runner starts until: agent-hold release %s\n' "$held" "$(runners_held_res "$held")"
+    for n in "$@"; do [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n"); done
+    [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
+}
+
 cmd_list() {
     [ "${1:-}" = --md ] && { cmd_list_md; return; }
     [ "${1:-}" = --json ] && { cmd_list_json; return; }
-    [ -e "$PAUSE_FILE" ] && printf 'PAUSED since %s - no runner starts until: agentctl resume\n' \
-        "$(head -1 "$PAUSE_FILE" 2>/dev/null)"
     local -a names=()
     mapfile -t names < <(list_agent_names)
+    list_hold_lead "${names[@]}"
     if [ "${#names[@]}" -eq 0 ]; then
         printf '(no agents configured at %s)\n' "$CONFIG_DIR"
         return 0
@@ -984,29 +992,26 @@ _leases_held() {
 #     PENDING with the unit not running
 #   - a timer fire with no run recorded after it: the start was refused or died before
 #     ExecStartPost, so the verdict on file is an older run's and reads green
-#   - a pause older than LIVENESS_PAUSE_MAX_S
-#   - on the lease holder with no pause on, LIVENESS_SKIP_STREAK starts in a row skipped
+#   - on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK starts in a row skipped
 #     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
 #     no other trace
-# A start the pause skipped (Result=exec-condition) is the pause working, not a fault, while
-# the pause is on and for a day after the skipped fire; past that the missed run is a fault.
+# A start a runners hold skipped (Result=exec-condition) is the hold working, not a fault, while
+# it is held and for LIVENESS_HELD_SKIP_S after the skipped fire; past that the missed run is a fault.
+# A hold left on is the hold-age watch's page (agent-hold aged), not liveness's.
 # A singleton whose newest fire was skipped here while another machine held its lease is out of
 # scope (_lease_skipped): that fire ran on the holder of the time, though this machine holds it now.
 # Fails closed: an empty roster, or nobody reporting, is exit 1, because "no runner reports"
 # looks exactly like "the reporting broke".
 cmd_liveness() {
     local now n conf f kind sched auto timer fired armed ran rc=0 roster=0 reported=0
-    local running skipped since paused=0 seed lease
+    local running skipped stopped=0 seed lease
     now=$(date +%s)
-    if [ -e "$PAUSE_FILE" ]; then
-        paused=1
-        since=$(stat -c %Y "$PAUSE_FILE")
-        if [ $((now - since)) -gt "$LIVENESS_PAUSE_MAX_S" ]; then
-            printf 'fleet: paused for %s (%s), no scheduled runner starts: agentctl resume\n' \
-                "$(fmt_dur $((now - since)))" "$(head -1 "$PAUSE_FILE")"
-            rc=1
-        fi
-    fi
+    local hrc=0
+    runners_held >/dev/null 2>&1 || hrc=$?
+    case $hrc in
+        0) stopped=1 ;;
+        2) printf 'fleet: agent-hold check failed on the runners holds (%s), so neither stops a start: %s\n' "${RUNNERS_HOLDS[*]}" "$RUNNERS_HOLD_BIN"; rc=1 ;;
+    esac
     # A singleton lane runs only on its lease's holder (fleet, or tools), so on any other machine its
     # skipped fires and stopped units are the lease working. With no holder known, no machine may be
     # running them: one fault says so. No fleet-lease (exit 127) checks every lane.
@@ -1038,10 +1043,10 @@ cmd_liveness() {
             fi
             seed=$(timer_seed "$timer") || fired=$(unit_epoch "$timer" LastTriggerUSec) || fired=""
         fi
-        [ "${held[${lease:-fleet}]}" = 1 ] && [ "$paused" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
+        [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
-           && { [ "$paused" = 1 ] || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_PAUSE_MAX_S" ]; }; then skipped=1; fi
+           && { [ "$stopped" = 1 ] || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
         if [ "$kind" = persistent ] && [ "$auto" = yes ] && [ "$running" = 0 ]; then
             printf '%s: persistent runner not running (agentctl start %s)\n' "$n" "$n"; rc=1; continue
         fi
@@ -1079,38 +1084,6 @@ cmd_liveness() {
     [ "$roster" -gt 0 ] || { printf 'fleet: no enabled runner on the roster: the config is broken\n'; return 1; }
     [ "$reported" -gt 0 ] || { printf 'fleet: no runner has reported an outcome\n'; return 1; }
     return "$rc"
-}
-
-# pause [reason] / resume - the one switch for the whole fleet. See PAUSE_FILE. A reason that starts
-# with "-" is refused and --help prints the usage, PAUSED left as it was: `agentctl pause --status` and
-# `--help` once wrote the flag as the reason over a standing pause's.
-cmd_pause() {
-    local usage='usage: agentctl pause [--] [reason]  Stop every oneshot runner from starting, until: agentctl resume'
-    case "${1:-}" in
-        -h | --help) printf '%s\n' "$usage"; return 0 ;;
-        --) shift ;;   # the end of options: what follows is the reason, dash or not
-        -*) printf 'agentctl pause: a reason cannot start with "-" (%s; put -- before it), so PAUSED is left as it was\n%s\n' "$1" "$usage" >&2; return 2 ;;
-    esac
-    local ts; ts=$(date -Is)
-    printf '%s%s\n' "$ts" "${1:+ $*}" > "$PAUSE_FILE"
-    printf '%s pause%s\n' "$ts" "${1:+ $*}" >> "$PAUSE_LOG" 2>/dev/null || true
-    printf 'agentctl: paused - no oneshot runner starts until: agentctl resume\n'
-    local n crit=()
-    for n in $(list_agent_names); do
-        [ "$(agent_field "$n" CRITICAL)" = yes ] && crit+=("$n")
-    done
-    [ "${#crit[@]}" -eq 0 ] || printf 'agentctl: still running (CRITICAL=yes): %s\n' "${crit[*]}"
-}
-
-cmd_resume() {
-    local usage='usage: agentctl resume  Lift the pause, so oneshot runners start again'
-    case "${1:-}" in
-        -h | --help) printf '%s\n' "$usage"; return 0 ;;
-        -*) printf 'agentctl resume: unknown option %s, so the pause stands\n%s\n' "$1" "$usage" >&2; return 2 ;;
-    esac
-    [ ! -e "$PAUSE_FILE" ] || printf '%s resume\n' "$(date -Is)" >> "$PAUSE_LOG" 2>/dev/null || true
-    rm -f "$PAUSE_FILE"
-    printf 'agentctl: resumed\n'
 }
 
 cmd_logs() {
@@ -1357,9 +1330,7 @@ Usage:
   agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer)
   agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
   agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
-  agentctl pause [--] [reason]   Stop every oneshot runner from starting (sentinel and CRITICAL=yes keep running)
   agentctl liveness              Exit 1 naming each runner not running at its times (the fleet-liveness probe)
-  agentctl resume                Undo pause
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
   agentctl <action> [k=v ...]    Any other word is a row of the action table the hub and agent-web run (agent-action; rows below; a row named like a subcommand above, stop, runs as agent-action stop)
@@ -1436,8 +1407,6 @@ case "${1:-}" in
     enable)            shift; cmd_enable "$@" ;;
     disable)           shift; cmd_disable "$@" ;;
     enabled)           shift; cmd_enabled "$@" ;;
-    pause)             shift; cmd_pause "$@" ;;
-    resume)            shift; cmd_resume "$@" ;;
     liveness)          cmd_liveness ;;
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;

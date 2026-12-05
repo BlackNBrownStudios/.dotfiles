@@ -1,7 +1,7 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
 //! page reads it and calls that writer instead of keeping a registry row. Each pipeline stage's switch
-//! (one row per stage of the stage registry, `stage_switch`), holds (`agent-hold`), the
-//! fleet pause (`agentctl pause|resume`), the machine mode (`machine-mode`) and a Sentinel watch's
+//! (one row per stage of the stage registry, `stage_switch`), holds (`agent-hold`, the `runners` hold
+//! included), the machine mode (`machine-mode`) and a Sentinel watch's
 //! pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`). Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
 //! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
@@ -19,8 +19,6 @@ use crate::vocab::Level;
 
 /// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
 pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
-/// A pause this old is a forgotten one: `agentctl liveness` reports it at the same age.
-pub const PAUSE_OLD_SECS: i64 = 86_400;
 /// The longest a reason runs, in characters.
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
@@ -35,8 +33,6 @@ const QUARANTINE_OWNER: &str = "human";
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub holds: PathBuf,
-    /// agentctl's `PAUSED` flag.
-    pub pause: PathBuf,
     /// Sentinel's manifests, and the state its loop writes.
     pub watches: PathBuf,
     pub state: PathBuf,
@@ -49,8 +45,6 @@ impl Paths {
         let (watches, state) = crate::alerts::watch_dirs();
         Paths {
             holds: holds::dir(),
-            pause: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl")
-                .join("PAUSED"),
             watches,
             state,
             stages: agent_core::stages::file(),
@@ -81,17 +75,6 @@ pub struct Holds {
     pub rows: Vec<HoldRow>,
     /// What a hold lasts, in hours, for the picker.
     pub hours: Vec<u32>,
-}
-
-/// agentctl's pause flag.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Pause {
-    pub error: Option<String>,
-    pub paused: bool,
-    pub since: String,
-    pub reason: Shown,
-    /// `warn` once it has stood past `PAUSE_OLD_SECS`: no runner has started since.
-    pub level: &'static str,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -167,7 +150,6 @@ pub struct Live {
     /// Each stage's switch: its hold, shown and set per stage.
     pub stages: crate::stage_switch::Stages,
     pub holds: Holds,
-    pub pause: Pause,
     pub mode: Mode,
     pub watches: Watches,
 }
@@ -201,34 +183,6 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         error: None,
         rows,
         hours: HOLD_HOURS.to_vec(),
-    }
-}
-
-/// `agentctl pause` writes `<date -Is> <reason>` to the flag; no file is no pause.
-fn pause_of(paths: &Paths, now: i64) -> Pause {
-    let text = match std::fs::read_to_string(&paths.pause) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Pause::default(),
-        Err(e) => {
-            return Pause {
-                error: Some(format!("{}: {e}", paths.pause.display())),
-                ..Pause::default()
-            }
-        }
-    };
-    let line = text.lines().next().unwrap_or("").trim();
-    let (stamp, reason) = line.split_once(' ').unwrap_or((line, ""));
-    let since = crate::fleet::ts(stamp);
-    Pause {
-        error: None,
-        paused: true,
-        since: since.map_or("an unreadable time".into(), at),
-        reason: Shown::note(reason.trim()),
-        level: if since.is_none_or(|s| now - s >= PAUSE_OLD_SECS) {
-            "warn"
-        } else {
-            "ok"
-        },
     }
 }
 
@@ -361,7 +315,6 @@ pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
     Live {
         stages: crate::stage_switch::Stages::of(agent_core::stages::read_at(&paths.stages), &holds),
         holds,
-        pause: pause_of(paths, now),
         mode: mode_of(runner),
         watches: watches_of(paths, now),
     }
@@ -444,25 +397,6 @@ pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> 
         ));
     }
     Ok(argv_of(&["agent-hold", "release", &req.resource]))
-}
-
-/// A request to stop every oneshot runner from starting.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PauseReq {
-    #[serde(default)]
-    pub reason: String,
-}
-
-/// `agentctl pause -- <reason>`: after `--`, so a reason that starts with a dash is still a reason.
-pub fn pause_argv(req: &PauseReq) -> Result<Vec<String>, String> {
-    let mut a = argv_of(&["agentctl", "pause", "--"]);
-    a.push(reason_of(&req.reason)?);
-    Ok(a)
-}
-
-pub fn resume_argv() -> Vec<String> {
-    argv_of(&["agentctl", "resume"])
 }
 
 /// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
@@ -616,14 +550,6 @@ pub fn unquarantine_argv(w: &Watches, req: &UnquarantineReq) -> Result<Vec<Strin
 /// The holds in force now (`action_table`'s `hold-release` checks its target against them).
 pub fn holds_now() -> Holds {
     holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
-}
-
-pub fn pause(runner: &dyn Runner, req: &PauseReq) -> Result<String, String> {
-    runner.run(&pause_argv(req)?)
-}
-
-pub fn resume(runner: &dyn Runner) -> Result<String, String> {
-    runner.run(&resume_argv())
 }
 
 pub fn mode(runner: &dyn Runner, req: &ModeReq) -> Result<String, String> {

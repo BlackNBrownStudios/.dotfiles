@@ -677,7 +677,10 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
     assert_eq!(titles, ["Apps", "Flow", "Flags"]);
     assert_eq!(inner_tab(rel, Some("flags")).map(|i| i.id), Some("flags"));
     // The old words land there.
-    assert_eq!(resolve("kblab").unwrap().sections, ["vitals", "money"]);
+    assert_eq!(
+        resolve("kblab").unwrap().sections,
+        ["agents", "vitals", "ops"]
+    );
     for (tab, old) in [
         ("home", "vitals"),
         ("settings", "set-apps"),

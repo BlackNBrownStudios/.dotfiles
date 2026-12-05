@@ -6,7 +6,7 @@ metadata:
   category: research
   tags: [research, web, multi-agent]
   system: [any]
-  reviewed: "2026-11-28"
+  reviewed: "2026-12-05"
 ---
 
 # deep-research
@@ -54,6 +54,13 @@ Do **not** use for: codebase search (use `Explore`), a single-fact lookup (just 
 - **Small/standard:** spawn parallel `Agent` calls in a single message (one per thread); synthesize in the main context.
 - **Deep/exhaustive, or when verification has structure:** author a **Workflow** script - `pipeline(threads, research, verify)` so each thread's claims verify as soon as its research returns, then synthesize. (Workflow needs explicit user opt-in; invoking this skill for a deep/exhaustive run is that opt-in.)
 - Cap concurrency at the runner default; pass all threads - excess queue.
+
+## Neon trial thread (agy:neon)
+On a standard or deeper run, one thread runs on Gemini 4 Neon through agy, so Neon earns the research role by its score beside Claude's on the same question (plan trinity-skill-maker-replicated-kernighan P3; the bars are `model-lane`'s). Skip it on a quick run, when the question or brief holds personal or client data (agy is not personal-safe and its route refuses `DATA_CLASS=personal`), or when agy has no room (the call refuses and says so): then the thread runs as a subagent and nothing is logged for Neon.
+1. Log every thread of the run before the verify pass, the subagent ones too, and keep each id: `model-lane log --lane eval --by rule --role research --task "<thread angle>" --picked <model> --ran <model> [--harness agy]`, with `neon` and `--harness agy` for the Neon thread and `sonnet` with no harness for a `deep-research-agent` one, the shape fleet-dispatch logs. Lane eval is an experiment: it never demotes a lane.
+2. Start the Neon thread first, with Bash `run_in_background` (it is slow, tens of seconds to its first token and minutes in all; agy's own cap is 180 minutes), and read its output before the dedup step, where its claims join like any thread's. On the Workflow path it is one more thread whose research step is this command. It runs from an empty scratch dir, since agy's sandbox refuses a cwd holding `$HOME` and runs only a role that grants writes, confined to that dir: `d=$(mktemp -d); (cd "$d" && DATA_CLASS=public SANDBOX_PROFILE=agy AGENTCTL_MODEL=gemini-4-neon-medium agentctl-run --role build --harness agy -p "<thread brief plus the structured-brief contract>"); rm -rf "$d"`. The sandbox lets agy reach only Google's hosts, so Neon searches with agy's own grounding and fetches no page itself: treat its claims as `snippet` tier unless the verify pass fetches the source.
+3. After the verify pass, rate each logged thread by its verified load-bearing claims: `model-lane outcome <id> ok --why "refuted <k> of <n>"` when at most one in ten was refuted, `model-lane outcome <id> redo --why "refuted <k> of <n>"` when more were, and leave it unrated when fewer than three of its claims were verified. A thread with no verify pass is never rated.
+4. Name the Neon thread and its refuted count in the report's Method section. `fleet-bench models --by role` shows the rows under role research.
 
 ## Structured brief (each researcher returns)
 Require each thread agent to return, densely:

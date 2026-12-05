@@ -196,13 +196,13 @@ apply_merge_drivers() {
   # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover
   # makes two holders in a row, and both copies met in a text merge (razer-laptop held the lease 09:55-10:10 on
   # 2026-11-19 while cachyos-x8664-main was away; its 10:15 sync stopped on bench/findings.last, dispatch/headroom.json,
-  # dispatch/idle). bench/chain.*.counts is no singleton (any host's chain probe writes it) but a cache, so the holder's
-  # count serves (ar-7590). This file outranks the tracked one and the last match wins, so the shepherd logs go back to
-  # union after `shepherd/*`, and its hand-written standing orders to a text merge. A missing line is appended at the end.
+  # dispatch/idle). bench/chain.*.counts and chain.orphans.tsv are no singletons (any host's chain probe writes
+  # them) but caches, so the holder's copy serves (ar-7590, ar-7663). This file outranks the tracked one and the last
+  # match wins, so the shepherd logs go back to union after `shepherd/*`, and its standing orders to a text merge.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease'
-    'bench/chain.*.counts merge=lease' 'releases/state.json merge=lease' 'shepherd/*.jsonl merge=union'
+    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'shepherd/*.jsonl merge=union'
     'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
@@ -1156,9 +1156,9 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.* is its writer's lock and the temp file it renames over the overrides (lib/settings.sh).
+# settings/overrides.* and bench/chain.orphans.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh).
 LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*')
+  'settings/overrides.*' 'bench/chain.orphans.??????')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0

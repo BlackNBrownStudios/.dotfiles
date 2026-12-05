@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # session-snapshot - spin the fleet down for a planned reboot or upgrade, and back up after it.
 #
-#   session-snapshot down [--dry-run] ["<reason>"]   hold dispatch, pause the agentctl runners, write the marker
+#   session-snapshot down [--dry-run] ["<reason>"]   hold dispatch and this machine's runners, write the marker
 #   session-snapshot up [--dry-run]                  hand the reopens to the restore walk, undo what down set, clear the marker
 #   session-snapshot status                          the marker and what it holds, and what is still to reopen; rc 1 while down
 #
 # down sets only what is not already set and writes what it set into the marker, so up never lifts
-# a hold or a pause somebody else put up. Nothing is parked or killed: the reboot stops the sessions,
+# a hold somebody else put up. Nothing is parked or killed: the reboot stops the sessions,
 # and `fleet-dispatch restore` reopens them from the pane record, in fleet-restore.service, not in up.
 # session-snapshot-up.service runs `up` at boot only while the marker exists. The inventory half and the why: the session-snapshot skill.
 
@@ -24,9 +24,12 @@ SAY_PREFIX='session-snapshot'
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/say.sh"
 field() { sed -n "/^$1: /{s///p;q;}" "$MARKER" 2>/dev/null; }
-dispatch_held() { agent-hold list 2>/dev/null | awk -F'\t' '$1 == "dispatch" { found = 1 } END { exit !found }'; }
-# agentctl has no read verb for the pause; list leads with it.
-fleet_paused() { agentctl list 2>/dev/null | grep -q '^PAUSED since'; }
+# shellcheck source=../lib/runners-hold.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/runners-hold.sh"
+# The holds down sets, in order: dispatch first, so no session starts while the runners stop. The
+# runners hold is this machine's (runners.<host>): a reboot here leaves the other machines running,
+# and the fleet lease moves the singletons to one of them.
+LEVERS=(dispatch "$RUNNERS_HOLD_HOST")
 PANES="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/panes"
 # conversations <pane record>... -> the Claude conversations those records hold.
 conversations() {
@@ -49,8 +52,7 @@ still_lost() { conversations "$PANES"/*.lost.json; }
 # undo <set word> -- lift one thing down set; rc 1 when the lever refused.
 undo() {
   case $1 in
-    agentctl-pause) agentctl resume >/dev/null ;;
-    dispatch-hold) agent-hold release dispatch >/dev/null ;;
+    *-hold) agent-hold release "${1%-hold}" >/dev/null ;;
     *) return 0 ;;
   esac
 }
@@ -97,26 +99,19 @@ cmd_down() {
   done
   local reason="${words[*]:-planned reboot}"
   if [ -e "$MARKER" ]; then cmd_status; return 0; fi
-  local set=() why="maintenance: $reason"
-  if dispatch_held; then
-    say "dispatch already held, left as it is"
-  elif [ "$dry" = 1 ]; then
-    say "would hold dispatch: $why"
-  elif agent-hold set dispatch --by session-snapshot "$why" >/dev/null; then
-    set+=(dispatch-hold)
-  else
-    say "down: agent-hold set dispatch failed; nothing left set"; return 1
-  fi
-  if fleet_paused; then
-    say "agentctl already paused, left as it is"
-  elif [ "$dry" = 1 ]; then
-    say "would pause agentctl: $why"
-  elif agentctl pause "$why" >/dev/null; then
-    set+=(agentctl-pause)
-  else
-    for w in "${set[@]}"; do undo "$w"; done
-    say "down: agentctl pause failed; nothing left set"; return 1
-  fi
+  local set=() why="maintenance: $reason" r
+  for r in "${LEVERS[@]}"; do
+    if agent-hold list 2>/dev/null | cut -f1 | grep -qxF "$r"; then   # a hold on it is in force
+      say "$r already held, left as it is"
+    elif [ "$dry" = 1 ]; then
+      say "would hold $r: $why"
+    elif agent-hold set "$r" --by session-snapshot --kind resource "$why" >/dev/null; then
+      set+=("$r-hold")
+    else
+      for w in "${set[@]}"; do undo "$w"; done
+      say "down: agent-hold set $r failed; nothing left set"; return 1
+    fi
+  done
   if [ "$dry" = 1 ]; then
     say "would reopen $(on_record) conversation(s) at the next boot"
     return 0
