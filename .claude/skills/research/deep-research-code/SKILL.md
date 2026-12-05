@@ -80,7 +80,7 @@ Dense, factual - it's data for an orchestrator, not a user message:
 - Never present a doc/CHANGELOG claim as confirmed. The verdict column is the point.
 
 ## Output
-Save a report (default `claudedocs/code-research_{slug}_{YYYY-MM-DD}.md`) and print a tight summary:
+Save a report (default `~/.agent/research/{YYYY-MM-DD}_code-{slug}.md`) and print a tight summary. In plan mode, write it into the plan file, the one writable file, and copy it to the report path once plan mode ends; never leave it only in chat:
 ```
 # Code Research: {question}   ({YYYY-MM-DD}, depth={depth})
 ## Answer <- conclusion / recommendation first
