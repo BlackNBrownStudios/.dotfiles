@@ -476,6 +476,8 @@ EOF
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
   mkdir -p "$XDG_STATE_HOME/ci"; : > "$LEDGER"
   echo '{"repos":{"github:O/Game":{"synced_at":"2025-11-05T09:00:00Z","error":null}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  # last read 27h ago, before the feed's window: the pass reads that gap (ar-5591), and it ran nothing
+  runs | serve 'repos/o/game/actions/runs?created=2025-11-05T08:00:00Z..2025-11-05T13:00:00Z&per_page=100&page=1'
   run "$SUBJECT"
   assert_success
   run jq -c '.repos | keys' "$XDG_STATE_HOME/ci/sync.json"

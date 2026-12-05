@@ -68,6 +68,9 @@ FEED_PAGES = 50  # a cold 24h window is ~1,500 runs; this bounds one pass at 5,0
 # any repo, apart so a cold 30-day ledger never starves a live run.
 BACKFILL_CALLS = int(os.environ.get("SCHEDULES_BACKFILL_CALLS", "20"))
 LIST_PAGES = 10  # a repo's runs in one open status, 100 a page; one still unseen is read by id
+GAP_MIN_SLICE = timedelta(minutes=30)  # a feed gap's created range is halved no finer than this (created_runs)
+# gh calls a pass may spend on one repo's feed gap; the rest waits for the next pass (gap_since). Ten is one full range.
+GAP_CALLS = int(os.environ.get("SCHEDULES_GAP_CALLS", "30"))
 ATTEMPT_READS = 50  # a repo's superseded attempts read a pass: the first pass after ar-4126 met about 200 in one repo
 JOB_KEYS = ("id", "name", "conclusion", "runner_name", "labels", "created_at", "started_at", "completed_at")
 STEP_KEYS = ("number", "name", "conclusion", "started_at", "completed_at")
