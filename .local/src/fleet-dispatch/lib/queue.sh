@@ -233,7 +233,7 @@ overlap_why() {
 
 # pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the cluster
 # login for a needs:cluster item placed where it is not (cluster_login_why, its place in pick_item's host), the cluster
-# for cluster work, then live work its row overlaps (overlap_why). It sets pick_item's why, cause
+# for cluster work, then live work its row overlaps (overlap_why), then, for a start here, a checkout of its repo here (here_clone_why). It sets pick_item's why, cause
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(cluster_login_why "$1" "$host")
@@ -244,7 +244,10 @@ pick_holds() {
     [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords kind=cluster; return; }
   fi
   why=$(overlap_why "$1")
-  [ -z "$why" ] || cause='live work overlaps' kind=overlap
+  [ -z "$why" ] || { cause='live work overlaps' kind=overlap; return; }
+  [ -z "$host" ] || return 0
+  why=$(here_clone_why "$1")
+  [ -z "$why" ] || { why+=", and no fleet worker with one takes it now"; cause='no checkout here' kind=checkout; }
 }
 
 # pick_item <item json lines> -- PICKED is the first item that has a place and nothing
@@ -255,8 +258,8 @@ pick_holds() {
 # this machine's units while an item it does not hold waits on them (uheld).
 # The place is the roomiest worker that takes the item (place_host), whatever this machine's own room:
 # the workstation runs the human's sessions and the work only it can do, so it takes a start only when no worker
-# can (every one full, held or unplaced) and it has the item's checkout (here_clone_why; without one the item waits), or the item stays here (a red, a stacked item, a codex resume, needs:cluster
-# while this machine holds the tools lease; host_takers), and then while it fits in UNITS_FREE and, when there are fleet workers to
+# can (every one full, held or unplaced) or the item stays here (a red, a stacked item, a codex resume, needs:cluster
+# while this machine holds the tools lease; host_takers), and then while it has the item's checkout (pick_holds), fits in UNITS_FREE and, when there are fleet workers to
 # go to, its own pace is open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker
 # whose fleet_first names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
@@ -276,10 +279,10 @@ pick_item() {
     [ -n "$it" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
     host='' why='' uwait=0 cause='run units' kind=units
-    # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE), so a trainee start reads it here either way.
+    # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
+    # so a trainee start reads it here either way.
     if host=$(place_host "$it" first); then :
     elif host=$(place_host "$it"); then :
-    elif cwhy=$(here_clone_why "$it") && [ -n "$cwhy" ]; then why="$cwhy, and no fleet worker with one takes it now"; cause='no checkout here' kind=checkout
     elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker takes it, or each is full or held: it starts here
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"

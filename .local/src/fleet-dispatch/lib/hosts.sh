@@ -266,16 +266,14 @@ host_lacks_clone() {
   case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
-# here_clone_why <item json> -> why this machine cannot cut the item's worktree (its project maps no repo, or
-# there is no checkout at the one it maps), or nothing. pick_item reads it before a start here: razer-laptop
+# here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
+# project maps), or nothing; a project that maps none is start_fresh's to refuse. pick_holds reads it before a start here: razer-laptop
 # held the lease with no unity-core clone, and each pass no worker took a unity-core item it started one
 # there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
 here_clone_why() {
   local p dir
   p=$(jq -r .project <<<"$1"); dir=$(repo_dir "$p")
-  if [ -z "$dir" ]; then echo "$p maps no repo (project-map)"
-  elif [ ! -d "$dir" ]; then echo "this machine has no checkout of $dir"
-  fi
+  [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
 }
 
 # host_takers <item json> -> the roster's workers provisioned for this item, one name a line: an
