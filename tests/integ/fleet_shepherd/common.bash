@@ -19,6 +19,12 @@ setup() {
   echo '{"harnesses": {"claude": {"ready": {"signal": "pane-text", "text": {"bypassPermissions": "bypass permissions on"}}}}}' > "$HOME/.config/agentctl/harnesses.json"
   # `nudged` (fleet-shepherd say's ledger check) answers STUB_NUDGED: unset is a fact not yet nudged
   stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"; [ "$1" != nudged ] || [ -n "${STUB_NUDGED:-}" ]'
+  # The start of fleet-state.service (state_refresh): it logs the start, runs $HOME/refresh.hook as the tick's
+  # collect would see the fleet, and stamps the document generated now; STUB_REFRESH_FAIL is a tick that wrote nothing.
+  stub state-refresh 'echo start >> "$HOME/refresh.calls"; [ -z "${STUB_REFRESH_FAIL:-}" ] || exit 1
+[ ! -x "$HOME/refresh.hook" ] || "$HOME/refresh.hook"
+jq ".generated_epoch = (now | floor)" "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.r" 2>/dev/null && mv "$FLEET_STATE_FILE.r" "$FLEET_STATE_FILE" || rm -f "$FLEET_STATE_FILE.r"'
+  export FLEET_STATE_REFRESH="$SANDBOX/bin/state-refresh"
   stub fleet-assess 'if [ "${1:-}" = --blocked ]; then printf "%b" "${STUB_BLOCKED:-}"; elif [ "${1:-}" = --fleet ]; then printf "%b" "${STUB_FLEET:-}"; ! printf "%b" "${STUB_FLEET:-}" | grep -qE "^fleet: OVER|NOT live"; else echo "verdict: ${STUB_VERDICT:-CLEAR} load 0.5x"; fi'
   stub agent-hold 'case "$*" in *--expired*) printf "%s" "${STUB_EXPIRED:-}" ;; *) printf "%s" "${STUB_HOLDS:-}" ;; esac'
   # a pass's measured cost (pass_cost); unset is a session with none
