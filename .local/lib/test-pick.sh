@@ -679,6 +679,32 @@ _test_pick_word_hit() {
   [ -n "$_TEST_PICK_COND_WORDS" ] && grep -qE "$_TEST_PICK_COND_WORDS" <<<"$t" && _test_pick_calls < <(uncomment <<<"$1")
 }
 
+# _test_pick_hop_hit <code>: whether a repo script the test code runs by path names the change.
+# A repo script the test runs by path is read one level down, for the whole repo paths its code
+# names: worktree_create_hook.bats runs worktree-remove.sh, which runs .local/src/tmux/worktree.sh
+# by path, so #2127's worktree.sh change was not picked and went red on main (ar-4309). Only a
+# changed path with a directory in it counts there, never a bare name, so a script that runs
+# fifty commands by name picks no more tests than before. A top-level tests/<name>.sh counts too.
+# A lib _test_pick_expand narrowed (_TEST_PICK_HOP_LIB) counts only off a source line, whose
+# sourcer it judged, and only in a script that calls a touched function: such a line holds the
+# path for a later `. "$VAR"` (`PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-<path>}"`, in 12 scripts
+# that source project-name.sh) or tests that it is there.
+_test_pick_hop_hit() {
+  [ -n "$_TEST_PICK_HOP$_TEST_PICK_HOP_LIB" ] || return 1
+  local ref body
+  while read -r ref; do
+    case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac
+    _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
+    body="$(uncomment <"$_TEST_PICK_REPO/$ref")"
+    # Not a pipe: grep -q stops at the first match, and under the callers' pipefail the writer's
+    # SIGPIPE on a large script would turn that match into a failure.
+    [ -n "$_TEST_PICK_HOP" ] && grep -qE "$_TEST_PICK_HOP" <<<"$body" && return 0
+    [ -n "$_TEST_PICK_HOP_LIB" ] && grep -qE "$_TEST_PICK_HOP_LIB" < <(grep -vE "$_TEST_PICK_SOURCE_RE" <<<"$body" || true) &&
+      _test_pick_calls <<<"$body" && return 0
+  done < <(grep -oE '\$\{?REPO_ROOT\}?/[A-Za-z0-9._/-]+' <<<"$1" | sed -E 's#^\$\{?REPO_ROOT\}?/##' | sort -u)
+  return 1
+}
+
 test_picked() {
   grep -qE '^tests/(helpers|vendor|fixtures/basic)/|^tests/(Makefile|run-bats\.sh)$' <<<"$1" && return 0
   # The scripts that source a changed lib count as changed files, not as changed directories: the
@@ -755,29 +781,8 @@ test_picked() {
     done < <(grep -oE "$_TEST_PICK_ALIAS_RE" <<<"$code" | sed -E 's/^\$\{?([A-Za-z0-9_]+).*/\1/' | sort -u |
       awk 'NR==FNR {u[$1]; next} ($1 in u)' - <(printf '%s\n' "$_TEST_PICK_ALIASES"))
   fi
-  # A repo script the test runs by path is read one level down, for the whole repo paths its code
-  # names: worktree_create_hook.bats runs worktree-remove.sh, which runs .local/src/tmux/worktree.sh
-  # by path, so #2127's worktree.sh change was not picked and went red on main (ar-4309). Only a
-  # changed path with a directory in it counts there, never a bare name, so a script that runs
-  # fifty commands by name picks no more tests than before. A top-level tests/<name>.sh counts too.
-  # A lib _test_pick_expand narrowed (_TEST_PICK_HOP_LIB) counts only off a source line, whose
-  # sourcer it judged, and only in a script that calls a touched function: such a line holds the
-  # path for a later `. "$VAR"` (`PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-<path>}"`, in 12 scripts
-  # that source project-name.sh) or tests that it is there.
   _test_pick_names "$1"
-  if [ -n "$_TEST_PICK_HOP$_TEST_PICK_HOP_LIB" ]; then
-    local body
-    while read -r ref; do
-      case $ref in tests/[!/]*.sh) ;; tests/* | '') continue ;; esac
-      _test_pick_hop_readable "$_TEST_PICK_REPO/$ref" || continue
-      body="$(uncomment <"$_TEST_PICK_REPO/$ref")"
-      # Not a pipe: grep -q stops at the first match, and under the callers' pipefail the writer's
-      # SIGPIPE on a large script would turn that match into a failure.
-      [ -n "$_TEST_PICK_HOP" ] && grep -qE "$_TEST_PICK_HOP" <<<"$body" && return 0
-      [ -n "$_TEST_PICK_HOP_LIB" ] && grep -qE "$_TEST_PICK_HOP_LIB" < <(grep -vE "$_TEST_PICK_SOURCE_RE" <<<"$body" || true) &&
-        _test_pick_calls <<<"$body" && return 0
-    done < <(grep -oE '\$\{?REPO_ROOT\}?/[A-Za-z0-9._/-]+' <<<"$code" | sed -E 's#^\$\{?REPO_ROOT\}?/##' | sort -u)
-  fi
+  _test_pick_hop_hit "$code" && return 0
   local named
   named="$(_test_pick_unpoint <<<"$text")"
   [ -n "$_TEST_PICK_PATHS" ] && _test_pick_path_named "$1" "$named" && return 0
