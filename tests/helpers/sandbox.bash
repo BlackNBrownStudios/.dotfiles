@@ -136,6 +136,8 @@ sandbox_tool_files() {
   # sandbox_detach_env ran first) and asks the host's `hub` when it is stale: a test with no hub-figure stub read the workstation's
   # live figure (agent_ask_judge.bats count --all printed 31, not ?). Point both inside the sandbox;
   # hub-figure test sets its own after sandbox_init, and a `hub` stub in $SANDBOX/bin is the one it asks.
+  # Its card figures come from agent-web, opened only with the widget key in XDG_CONFIG_HOME, the
+  # sandbox's, which holds none: they read ? unless a test writes a key and stubs curl.
   export HUB_FIGURE_CACHE="$SANDBOX/tmp/hub-figure.json" HUB_FIGURE_HUB="$SANDBOX/bin/hub"
 }
 
