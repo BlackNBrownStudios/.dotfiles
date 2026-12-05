@@ -231,12 +231,25 @@ fn the_roadmap_json_carries_the_rows_the_join_needs() {
     );
     assert_eq!(r[0].rows[1].prs, ["9"]);
     assert_eq!(r[0].rows[1].title, "a bug");
+    assert_eq!(r[0].rows[1].area, "ui");
     let json = serde_json::to_value(&r[0]).unwrap();
     assert_eq!(json["rows"][0]["id"], "ar-5");
     assert!(
         json["progress"].get("rows").is_none(),
         "--stats stays counts"
     );
+}
+
+#[test]
+fn a_leaf_row_carries_its_area_and_an_unprefixed_row_has_none() {
+    // NEGATIVE CONTROL: a row with no well-formed `type(area):` reads an empty area, never a
+    // guessed one, so session outcomes stamp it unscoped.
+    let scoped = LeafRow::of("- [ ] fix(ci): a red #size/s <!-- id:ar-1 -->");
+    let bare = LeafRow::of("- [ ] a red with no prefix <!-- id:ar-2 -->");
+    assert_eq!((scoped.kind.as_str(), scoped.area.as_str()), ("fix", "ci"));
+    assert_eq!((bare.kind.as_str(), bare.area.as_str()), ("untyped", ""));
+    let json = serde_json::to_value(&scoped).unwrap();
+    assert_eq!(json["area"], "ci");
 }
 
 #[test]

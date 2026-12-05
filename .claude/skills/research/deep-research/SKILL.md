@@ -32,7 +32,7 @@ Do **not** use for: codebase search (use `Explore`), a single-fact lookup (just 
 ## Inputs
 - **Question** (required) - the refined research question.
 - **Depth** (optional) - `quick | standard | deep | exhaustive` (default `standard`). Scales thread count + verify rounds.
-- **Save** (optional) - report path. Default `claudedocs/research_{slug}_{YYYY-MM-DD}.md`.
+- **Save** (optional) - report path. Default `~/.agent/research/{YYYY-MM-DD}_{slug}.md`, beside the earlier reports and the nightly research picks (`DREAMING.md`).
 
 ## The pattern
 1. **Clarify & scope** - confirm question, constraints, success criteria. Ask 2-3 questions only if genuinely underspecified.
@@ -77,7 +77,7 @@ Tell the agent its output is *data for an orchestrator, not a user-facing messag
 - Degrade gracefully: if Tavily MCP isn't configured, use built-in `WebSearch`/`WebFetch`.
 
 ## Output
-Save to the report path and print a tight summary. Structure:
+Save to the report path and print a tight summary. In plan mode the plan file is the one writable file: write the full report there, then copy it to the report path on the first turn after plan mode ends. Never end a run with the report only in chat; if the path is taken, add `-2`. Structure:
 ```
 # Research: {question}   ({YYYY-MM-DD}, depth={depth})
 ## Answer <- conclusion / recommendation first
