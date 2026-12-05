@@ -267,12 +267,16 @@ load 'fleet_dispatch_run_trainee'
   harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
   srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
   TRAINEE_LANE=$(jq -c '.candidates += [{harness: "atrain", model: "glm"}]' <<<"$TRAINEE_LANE"); export TRAINEE_LANE
-  unset TRAINEE_TRIED TRAINEE_LAST TRAINEE_CONF
+  unset TRAINEE_TRIED TRAINEE_CONF
   # No run logged: name order.
   : > "$DISPATCH_LANE_RUNS"
   LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
   assert_output $'atrain\ngotrain'
-  # Negative control: gotrain started last, so atrain still walks first.
+  # gotrain's last start is older: it walks first, against name order.
+  jq -nc '{ts: "2026-12-05T10:00:00+00:00", lane: "trainee", harness: "gotrain", item: "old-g"}, {ts: "2026-12-05T11:00:00+00:00", lane: "trainee", harness: "atrain", item: "old-a"}' > "$DISPATCH_LANE_RUNS"
+  LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
+  assert_output $'gotrain\natrain'
+  # Negative control: the same log with the times swapped puts atrain first again.
   jq -nc '{ts: "2026-12-05T10:00:00+00:00", lane: "trainee", harness: "atrain", item: "old-a"}, {ts: "2026-12-05T11:00:00+00:00", lane: "trainee", harness: "gotrain", item: "old-g"}' > "$DISPATCH_LANE_RUNS"
   LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
   assert_output $'atrain\ngotrain'

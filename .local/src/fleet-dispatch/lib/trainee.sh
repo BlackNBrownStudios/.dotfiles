@@ -5,29 +5,26 @@
 # trainee_load -- the trainee block of lanes.yaml (`model-lane trainee`) in TRAINEE_CONF, read once in
 # this shell so the checks route() runs in subshells reuse it; {} (no trainee lane) when it cannot be read.
 trainee_load() {
-  # One read a pass of model-lane's run log (lane trainee): the slugs a ladder run already took, since a board
-  # row promoted again has a fresh queue item with no `.trainee`, so the log is the one record of the first
-  # try; and each harness's last trainee start (TRAINEE_LAST, harness -> ts), which trainee_harnesses orders by.
-  if [ -z "${TRAINEE_TRIED+x}" ]; then
-    local runs
-    runs=$(jq -ncR '[inputs | fromjson? | select(type == "object" and .lane == "trainee")]
-      | {tried: (map(.item // empty) | unique), last: (map(select((.harness // "") != "")) | group_by(.harness)
-          | map({key: .[0].harness, value: (map(.ts // "") | max)}) | from_entries)}' "$LANE_RUNS" 2>/dev/null) || runs='{}'
-    TRAINEE_TRIED=$(jq -r '.tried[]?' <<<"$runs")
-    TRAINEE_LAST=$(jq -c '.last // {}' <<<"$runs")
-  fi
+  # The slugs a ladder run already took (lane trainee in model-lane's run log), one read a pass: a board row
+  # promoted again has a fresh queue item with no `.trainee`, so the log is the one record of the first try.
+  [ -n "${TRAINEE_TRIED+x}" ] || TRAINEE_TRIED=$(jq -rR 'fromjson? | select(.lane == "trainee") | .item // empty' "$LANE_RUNS" 2>/dev/null | sort -u)
   [ -z "${TRAINEE_CONF:-}" ] || return 0
   TRAINEE_CONF=$(model-lane trainee 2>/dev/null) && jq -e 'type == "object"' <<<"$TRAINEE_CONF" >/dev/null 2>&1 || TRAINEE_CONF='{}'
 }
 
 # trainee_harnesses -> the trainee harnesses (lanes.yaml candidates), one a line, the one whose last
-# trainee start (TRAINEE_LAST) is oldest first, one with none before any, ties by name: the order the
-# floor walks the board in, each pick taken off it before the next harness walks it. In name order nim
-# walked before opencode-go every pass and took the one row a pass held, so go started nothing from
-# 2026-11-28 to 12-05 with its 2 slots free (ar-7624).
+# trainee start (lane trainee in model-lane's run log, written when the start is routed, every ts in one
+# UTC format, so text order is time order) is oldest first, one with
+# none before any, ties by name; an unreadable log leaves name order. It is the order the floor walks
+# the board in, each pick taken off it before the next harness walks it. In name order nim walked before
+# opencode-go every pass and took the one row a pass held, so go started nothing from 2026-11-28 to
+# 12-05 with its 2 slots free (ar-7624).
 trainee_harnesses() {
   trainee_load
-  jq -r --argjson last "${TRAINEE_LAST:-"{}"}" '[.candidates[]?.harness] | unique | sort_by([($last[.] // ""), .])[]' <<<"$TRAINEE_CONF"
+  { cat "$LANE_RUNS" 2>/dev/null || :; } | jq -nrR --argjson c "$TRAINEE_CONF" '
+    (reduce (inputs | fromjson? | select(type == "object" and .lane == "trainee" and (.harness // "") != "")) as $r
+      ({}; .[$r.harness] = ([.[$r.harness] // "", $r.ts // ""] | max))) as $last
+    | [$c.candidates[]?.harness] | unique | sort_by([($last[.] // ""), .])[]'
 }
 
 # item_points <item json> -> the item's points: its board row's now (`points`, which runnable joins
@@ -439,8 +436,7 @@ trainee_floor_start() {
   queued=${NEXT_QUEUED-$(next_items --points)}
   local nb refused; refused=$(mktemp) || return 1
   for h in "${hs[@]}"; do
-    [ -n "$(harness_sandbox "$h")" ] || { shut+=("$h runs in no lane sandbox"); continue; }
-    why=$(ladder_open_why "$h") || { shut+=("$why"); continue; }
+    why=$(trainee_pass_why "$h") || { shut+=("$why"); continue; }
     it=$(trainee_queued_pick "$h" "$queued")
     if [ -z "$it" ]; then
       [ "$bread" = 1 ] || { board=$(trainee_rows) || { say "trainee floor: the board read failed"; bfail=1; }; bread=1; }
@@ -614,6 +610,33 @@ trainee_rows() {
   rm -rf "$d"
 }
 
+# trainee_pass_why <harness> -> rc 1 with why the floor passes over the harness (no lane sandbox, or
+# ladder_open_why: its source shut, a provider hold, max_waiting), else rc 0. The floor and trainee-pool share it.
+trainee_pass_why() {
+  [ -n "$(harness_sandbox "$1")" ] || { echo "$1 runs in no lane sandbox"; return 1; }
+  ladder_open_why "$1"
+}
+
+# trainee_next_picks <queued> <eligible> <harness>... -> one JSON line a harness, in the order given: the
+# queued item trainee_queued_pick gives it, else the board row trainee_board_pick does, each taken off its
+# list before the next harness, or none (with the why for a harness trainee_pass_why passes over, so the
+# rows it would have shown stay for the harnesses after it, as on the floor). A snapshot: the floor
+# re-reads each harness's room after every start, so a later harness can still differ.
+trainee_next_picks() {
+  local queued=$1 eligible=$2 h it why; shift 2
+  for h; do
+    if ! why=$(trainee_pass_why "$h"); then
+      jq -nc --arg h "$h" --arg w "$why" '{harness: $h, from: null, why: $w}'
+    elif it=$(trainee_queued_pick "$h" "$queued") && [ -n "$it" ]; then
+      jq -c --arg h "$h" '{harness: $h, from: "queue", id: .slug, project, title}' <<<"$it"
+      queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
+    elif it=$(trainee_board_pick "$h" "$eligible") && [ -n "$it" ]; then
+      jq -c --arg h "$h" '{harness: $h, from: "board", id: .key, project, title: (.text | sub("^- \\[.\\] "; ""))}' <<<"$it"
+      eligible=$(jq -c --arg k "$(jq -r .key <<<"$it")" --arg p "$(jq -r .project <<<"$it")" 'select(.key != $k or .project != $p)' <<<"$eligible")
+    else jq -nc --arg h "$h" '{harness: $h, from: null}'; fi
+  done
+}
+
 # cmd_trainee_pool [--json] -- what the trainee floor draws from (trainee_rows, the floor's own read),
 # how many a trainee takes, and how many each refusal turns away of the rest, by the checks the
 # floor runs (trainee_row_why). One refusal a row, the first. Then per trainee source its slots (the
@@ -622,7 +645,7 @@ trainee_rows() {
 # gives it, else the board row trainee_board_pick does, each taken off the lists as the floor does, the
 # harnesses in the floor's order (trainee_harnesses), and none for one the floor passes over, with its why.
 cmd_trainee_pool() {
-  local hs=() row why n ok lines dir w f i pids=() eligible queued h it nexts=() srcs rooms
+  local hs=() row why n ok lines dir w f i pids=() eligible nexts=() srcs rooms
   trainee_load; load_kinds
   mapfile -t hs < <(trainee_harnesses)
   dir=$(mktemp -d) || return 1
@@ -646,20 +669,7 @@ cmd_trainee_pool() {
   lines=$(cat "$dir"/part.*.out 2>/dev/null | grep -vx ok | grep . | sort | uniq -c | sort -rn | awk '{c=$1; $1=""; sub(/^ /,""); printf "%s\t%s\n", c, $0}') || true
   eligible=$(cat "$dir"/part.*.ok 2>/dev/null | sort -n | cut -f2-) || true
   rm -rf "$dir"
-  queued=$(next_items --points)
-  for h in "${hs[@]}"; do
-    # A harness the floor passes over (no lane sandbox, or ladder_open_why) takes no row here either,
-    # so the rows it would have shown stay for the harnesses after it, in the floor's order.
-    if [ -z "$(harness_sandbox "$h")" ] && why="$h runs in no lane sandbox" || ! why=$(ladder_open_why "$h"); then
-      nexts+=("$(jq -nc --arg h "$h" --arg w "$why" '{harness: $h, from: null, why: $w}')")
-    elif it=$(trainee_queued_pick "$h" "$queued") && [ -n "$it" ]; then
-      nexts+=("$(jq -c --arg h "$h" '{harness: $h, from: "queue", id: .slug, project, title}' <<<"$it")")
-      queued=$(jq -c --arg s "$(jq -r .slug <<<"$it")" 'select(.slug != $s)' <<<"$queued")
-    elif it=$(trainee_board_pick "$h" "$eligible") && [ -n "$it" ]; then
-      nexts+=("$(jq -c --arg h "$h" '{harness: $h, from: "board", id: .key, project, title: (.text | sub("^- \\[.\\] "; ""))}' <<<"$it")")
-      eligible=$(jq -c --arg k "$(jq -r .key <<<"$it")" --arg p "$(jq -r .project <<<"$it")" 'select(.key != $k or .project != $p)' <<<"$eligible")
-    else nexts+=("$(jq -nc --arg h "$h" '{harness: $h, from: null}')"); fi
-  done
+  mapfile -t nexts < <(trainee_next_picks "$(next_items --points)" "$eligible" "${hs[@]}")
   # The floor's own gate, read now: shut with its reason, or open. Its
   # room read (ACCT_ROWS), when it made one, gives the sources their slots; room --json exits 1 with no
   # account to pick, its answer still whole, so only an unreadable answer leaves the slots unknown.
