@@ -16,6 +16,7 @@ from .config import (
     FEED,
     FEED_LIMIT,
     FEED_PAGES,
+    GAP_MIN_SLICE,
     GH_BUDGET,
     GH_CALL_TIMEOUT_S,
     JOBS_LEDGER,
@@ -23,6 +24,7 @@ from .config import (
     KUBECTL,
     LEDGER,
     LIST_PAGES,
+    OVERLAP,
     PROJECT_MAP,
     STALE,
 )
@@ -182,6 +184,45 @@ def stale_open(repo, last, fed, exporter, t):
     ended = [gh(f"repos/{repo}/actions/runs/{r['id']}/attempts/{r['attempt']}", missing={}) or gone_attempt(r)
              for r in superseded[:ATTEMPT_READS]]
     return [got for r in old if (got := listed.get(r["id"]) or gh(f"repos/{repo}/actions/runs/{r['id']}", missing={}))] + ended
+
+
+def feed_gap(entry, exporter, t, fill_since=None):
+    """-> (since, until) of a feed repo's runs this machine never read, else None. The feed serves only
+    what moved in its window, so a repo whose last pass here (`entry`'s synced_at) is older than that
+    window missed every run that finished in between: the fleet lease sat on another machine for more
+    than a day, or this one was off (ar-5591). A cold entry (no synced_at) reads the window alone, as
+    before; `fill_since` (sync --fill-since) reaches back to a gap from before this check. None while
+    the feed fails: those repos wait for it, and the gap is read once it answers."""
+    if exporter.get("error"):
+        return None
+    edge = t - timedelta(seconds=exporter.get("window_secs") or 86400)
+    last = when(entry.get("synced_at"))
+    since = [x for x in (last - OVERLAP if last and last < edge else None, fill_since) if x]
+    since = max(min(since), t - KEEP) if since else None
+    return (since, edge + OVERLAP) if since and since < edge else None
+
+
+def gap_runs(repo, since, until):
+    """A GitHub repo's runs created in [since, until], from actions/runs?created=: the one read of a
+    feed gap. GitHub serves at most 1,000 runs of one filtered list (LIST_PAGES pages of 100), so a
+    range that fills them is halved and each half read again, down to GAP_MIN_SLICE."""
+    out, todo = [], [(since, until)]
+    while todo:
+        a, b = todo.pop()
+        got, whole = [], False
+        for page in range(1, LIST_PAGES + 1):
+            d = gh(f"repos/{repo}/actions/runs?created={iso(a)}..{iso(b)}&per_page=100&page={page}")
+            batch = (d.get("workflow_runs") if isinstance(d, dict) else None) or []
+            got.extend(batch)
+            if len(batch) < 100:
+                whole = True
+                break
+        if whole or b - a <= GAP_MIN_SLICE:
+            out.extend(got)
+        else:
+            mid = a + (b - a) / 2
+            todo += [(a, mid), (mid, b)]
+    return out
 
 
 def gone_attempt(r):

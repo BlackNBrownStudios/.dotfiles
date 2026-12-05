@@ -37,6 +37,9 @@ most SCHEDULES_FJ_JOB_CALLS (150) job pages, split evenly across the Forgejo rep
 takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `jobs_error` in sync.json.
 
   schedules-sync          sync every repo, write the state file and the ledger, print the state path
+  schedules-sync sync --fill-since <YYYY-MM-DDTHH:MM:SSZ>
+                          the same pass, and each exporter repo also reads its runs created from that
+                          time to the feed's window from GitHub: a ledger gap older than the last pass
   schedules-sync repos    the repo list, a JSON array of {forge, repo, base, host, clone}: the
                           exporter feed's `repos` (github) and `forgejo_repos` (forgejo), and each
                           project-map tracker with `prsOnly` (forge prs-only: its PR store alone).
@@ -153,7 +156,12 @@ changes feed, read through the API server's Service proxy with SCHEDULES_KUBECTL
 the cursor, epoch, repos and last error are in sync.json's "exporter", and a new epoch reads the exporter's
 24h window again. A feed that fails is recorded there and those repos wait; it is never
 covered by asking GitHub. The feed's `runs` (each of its repos' runs each time its state moves)
-go to the run ledger, and are the only GitHub run source: a pass lists a repo's actions/runs only
+go to the run ledger, and are the GitHub run source with one exception: a repo whose last pass on
+this machine is older than the feed's window (the fleet lease sat on another machine, or this one
+was off) missed every run that ended in between, so that pass first reads the runs created from
+an hour before its last pass to an hour into the window from actions/runs?created=<from>..<to>,
+halving a range that fills GitHub's 1,000-run cap (ar-5591); `sync --fill-since` reaches back to a
+gap a later pass already stepped over. Otherwise a pass lists a repo's actions/runs only
 by status (queued, in_progress), and only for the runs the ledger holds open since before the
 feed's window (each run's newest attempt); one no longer in its status's list is read by id, and a
 rerun's older attempt still held open is read from actions/runs/<id>/attempts/<n>. Their
@@ -213,7 +221,7 @@ import os
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))  # the package beside this entry
-from schedules_sync.base import GhDeferred, GhError, GhShared, iso, now, read_sync, write_json
+from schedules_sync.base import GhDeferred, GhError, GhShared, iso, now, parse_iso, read_sync, write_json
 from schedules_sync.config import (
     BACKFILL_CALLS,
     FJ_JOB_CALLS,
@@ -227,6 +235,8 @@ from schedules_sync.config import (
 from schedules_sync.forgejo import forgejo_jobs
 from schedules_sync.ledger import (
     direct_jobs,
+    feed_gap,
+    gap_runs,
     import_feed,
     job_key,
     job_log,
@@ -295,6 +305,15 @@ def main(argv):
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return 2
+    fill_since = None
+    if argv[1:]:
+        try:
+            if len(argv) != 3 or argv[1] != "--fill-since":
+                raise ValueError
+            fill_since = parse_iso(argv[2])
+        except ValueError:
+            print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ>]", file=sys.stderr)
+            return 2
     try:
         classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
     except ValueError as e:  # the helper's ClassRules
@@ -348,7 +367,9 @@ def main(argv):
                                                          tasks, jlast, [0, fj_share], t)
                 jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
             elif forge == "github":
-                got = fed_runs.get(repo.lower(), [])
+                # A gap older than the feed's window first, so the feed's newer state of a run wins.
+                gap = feed_gap(entry, exporter, t, fill_since)
+                got = (gap_runs(repo, *gap) if gap else []) + fed_runs.get(repo.lower(), [])
                 got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
                 rows.extend(gh_row(repo, r) for r in got)
                 seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs

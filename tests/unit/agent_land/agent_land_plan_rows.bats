@@ -286,18 +286,34 @@ EOF2
   assert_output 'agent-runtime:ar-4306'
 }
 
-@test "an item with no row whose Task: names no open row lands with nothing linked (ar-4231)" {
+@test "an item with no row whose Task: names no row on any board lands with nothing linked (ar-4231)" {
   item tidy-loader
   printf 'The change.\nTask: ar-77\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line 'item-row: Task: ar-77 is not one open row on any board, left unlinked'
+  assert_line 'item-row: Task: ar-77 is not one row on any board, left unlinked'
   assert_line 'landed #42'
   run board_calls
   refute_output --partial ' done '
   run jq -r '.row // ""' <<<"$(agent-queue show tidy-loader --json)"
   assert_output ''
+}
+
+@test "an item with no row whose Task: names a row closed before it landed records that row and leaves it closed (ar-5591)" {
+  item pr-o-r-42
+  printf 'The change.\nTask: ucp-1925\n' >"$NOTES_FIXTURE/body"
+  jq -n '{rows: [], done: [{profile: "bnb", project: "unity-core-playground", lane: "agent", id: "ucp-1925", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item pr-o-r-42
+  assert_success
+  assert_line 'item-row: recorded unity-core-playground:ucp-1925 from the body'"'"'s Task: line, a row already closed'
+  assert_line 'landed #42'
+  run jq -r '"\(.row) \(.lane) \(.profile)"' <<<"$(agent-queue show pr-o-r-42 --json)"
+  assert_output 'unity-core-playground:ucp-1925 agent bnb'
+  # set, never link: the closed row is not marked run, nor reopened
+  run board_calls
+  refute_output --partial ' run ucp-1925'
+  refute_output --partial 'reopen'
 }
 
 @test "a done item with no row links no Task: row on its second PR, since its board step leaves rows to the closing PR (ar-4231)" {

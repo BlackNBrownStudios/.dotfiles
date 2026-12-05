@@ -273,8 +273,11 @@ stamp_item() {
 
 # link_task_row: an item with no row links the row its PR body's "Task: <id>" line names, when that id
 # is one open row on the boards (as close_rows reads them), so the row closes on landing (ar-4231).
-# A Task: id that is no open row (closed, mistyped, a text key) links nothing and says so. An item
-# already done (done_as more or again) links nothing: its board step leaves the row to its closing PR.
+# An id that is one closed row (done or dropped before its PR landed) is recorded as the item's row and
+# left closed, so the release that ships the PR names the row it did: adopt-prs landed five PRs of
+# dropped rows with no row, and `hub releases check` named each (ar-5591). An id that is no row
+# (mistyped, a text key) links nothing and says so. An item already done (done_as more or again)
+# links nothing: its board step leaves the row to its closing PR.
 link_task_row() {
   local task_id feed hit prof proj lane out
   [ -z "$row" ] && [ -z "$done_as" ] || return 0
@@ -282,7 +285,7 @@ link_task_row() {
   [ -n "$task_id" ] || return 0
   feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
   hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
-  [ -n "$hit" ] || { echo "item-row: Task: $task_id is not one open row on any board, left unlinked"; return 0; }
+  [ -n "$hit" ] || { record_closed_row "$task_id"; return 0; }
   IFS=$'\x1f' read -r prof proj lane <<<"$hit"
   # link, not set row=: it marks the row taken now, so a landing that stops short (a conflict) leaves no open row
   # for a promote to queue a second item on (ar-6521).
@@ -290,6 +293,20 @@ link_task_row() {
   it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
+}
+
+# record_closed_row <id>: link_task_row's closed case. The row stays closed: set, not link, which would mark
+# it run; the board step then finds it "already closed, left as is".
+record_closed_row() {
+  local hit prof proj lane out
+  hit=$(notes board --json --id "$1" 2>/dev/null | jq -r '[.rows[]? | select(.state != "open")] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' 2>/dev/null) || hit=''
+  [ -n "$hit" ] || { echo "item-row: Task: $1 is not one row on any board, left unlinked"; return 0; }
+  IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+  out=$(aq_retry set "$item" "row=$proj:$1" ${lane:+"lane=$lane"} ${prof:+"profile=$prof"} 2>&1) ||
+    { echo "item-row: Task: $1 is a closed row, not recorded ($(lastline "$out")): agent-queue set $item row=$proj:$1"; return 0; }
+  it=$(land_item_json) || exit 1
+  set_row
+  echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
 # deploy_steps: each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for
