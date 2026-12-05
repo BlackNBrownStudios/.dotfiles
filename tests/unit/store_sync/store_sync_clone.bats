@@ -234,6 +234,7 @@ SH
     printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"
     printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.0.counts"
     printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.1796.counts"
+    printf '1\np:%s-1\t1\n' $m > "$SANDBOX/$m/bench/chain.orphans.tsv"
   done
   run on a
   assert_success
@@ -254,6 +255,7 @@ SH
   assert_equal "$(show "$ORIGIN" bench/findings.last)" a
   assert_equal "$(show "$ORIGIN" bench/chain.0.counts)" $'1\nk=a'
   assert_equal "$(show "$ORIGIN" bench/chain.1796.counts)" $'1\nk=a'
+  assert_equal "$(show "$ORIGIN" bench/chain.orphans.tsv)" $'1\np:a-1\t1'
   assert_equal "$(show "$ORIGIN" shepherd/0bb7fbc0)" 'id: a'
   run git -C "$SANDBOX/b" status --porcelain
   assert_output ''
