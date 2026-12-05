@@ -85,6 +85,10 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
 
 @test "canary queue: an unknown flag prints the usage, --off-claude goes with --max alone, a model needs a harness; each is refused with 2 before the queue is read" {
   canary_fixture
+  # Every queue call is logged, so a refusal that read the queue first shows.
+  mv "$SANDBOX/bin/cq-stub" "$SANDBOX/bin/cq-real"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$CQ/calls.log"\nexec cq-real "$@"\n' > "$SANDBOX/bin/cq-stub"
+  chmod +x "$SANDBOX/bin/cq-stub"
   run "$SUBJECT_TRIAGE" canary queue --bogus
   assert_failure 2
   assert_output --partial 'usage: fleet-triage canary queue'
@@ -97,7 +101,11 @@ nope() { if "$@"; then echo "succeeded: $*" >&2; return 1; fi; }
   assert_output --partial 'goes with --max alone'
   run "$SUBJECT_TRIAGE" canary queue --model sol
   assert_output --partial '--model needs --harness'
-  [ ! -e "$CQ/add.log" ]
+  [ ! -e "$CQ/calls.log" ] || fail "the queue was called: $(cat "$CQ/calls.log")"
+  # Negative control: a lane that passes the checks reads the queue.
+  run "$SUBJECT_TRIAGE" canary queue --harness codex --model sol
+  assert_success
+  grep -qx 'list --json --state all --since 10d' "$CQ/calls.log"
 }
 
 @test "canary queue: a refused add stops the lane; a model that cannot be set cancels the item as the queue step's own, so it is not queued again that week" {
