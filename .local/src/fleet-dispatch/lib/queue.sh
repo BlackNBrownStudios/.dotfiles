@@ -101,9 +101,9 @@ start_items() {
       # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
       if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
       elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
-      # A full project share or sprint's slots hold by design: cmd_run goes on to the board for another project's
+      # A full project share, a sprint's slots or no checkout here (the queue-age watch and hosts' unplaceable line report one no worker ever takes) hold by design: cmd_run goes on to the board for another project's
       # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-      elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* ]]; then
+      elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* || "$PICK_WHY" == "no checkout here"* ]]; then
         if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
       # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
       elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
@@ -183,7 +183,7 @@ start_failed_end() {
 # held the Unity ones, and the line named only the Unity items (ar-7272). Units alone are a full fleet
 # (NOOP), and the share names the pass only when neither cluster nor load held the rest: a pass read
 # "project share full" and settled NOOP while load held 22 other items (2026-11-21, ar-4450). A tie keeps
-# the cluster. Items held only for the cluster login (pick_holds) lead with it, never with machine pace.
+# the cluster. Items held only for the cluster login (pick_holds), or for no checkout here (here_clone_why), lead with it, never with machine pace.
 held_pass_why() {
   local lead='machine pace' tally lk='' projs
   # <causes> lines are "<kind>\t<cause>\t<project>": the tally groups by cause and names the projects
@@ -194,7 +194,7 @@ held_pass_why() {
     END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$6" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
+  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
   elif [ "$2" -ge "$3" ]; then lead=cluster lk=cluster
   fi
   if [ -n "$lk" ]; then
@@ -205,11 +205,11 @@ held_pass_why() {
 }
 
 # held_waits <waits> <causes> -> the tail of a held pass's reason. "every queue item waits" reads as a full
-# stop when a project-scoped hold (cluster, share, sprint) is in the mix, so it says what waits on units or pace instead
+# stop when a project-scoped hold (cluster, share, sprint, checkout) is in the mix, so it says what waits on units or pace instead
 # (ar-7280). Any other <waits> (a floor pass's own) stands.
 held_waits() {
   local n
-  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(cluster|share|sprint)$/ { f = 1 } END { exit !f }' <<<"$2"; then
+  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(cluster|share|sprint|checkout)$/ { f = 1 } END { exit !f }' <<<"$2"; then
     echo "$1"; return
   fi
   n=$(awk -F'\t' '$1 == "units" || $1 == "machine" { c++ } END { print c + 0 }' <<<"$2")
@@ -233,7 +233,7 @@ overlap_why() {
 
 # pick_holds <item json> -- pick_item's holds on an item with a place, read in turn until one holds: the cluster
 # login for a needs:cluster item placed where it is not (cluster_login_why, its place in pick_item's host), the cluster
-# for cluster work, then live work its row overlaps (overlap_why). It sets pick_item's why, cause
+# for cluster work, then live work its row overlaps (overlap_why), then, for a start here, a checkout of its repo here (here_clone_why). It sets pick_item's why, cause
 # and kind and counts the hold in chit (bash scope is dynamic), and reads the cluster once a pick (cread).
 pick_holds() {
   why=$(cluster_login_why "$1" "$host")
@@ -244,7 +244,10 @@ pick_holds() {
     [ -z "$cwords" ] || { why="$cwords, and this is cluster work (DISPATCH_CLUSTER_PROJECTS)"; chit=$(( chit + 1 )) cause=$cwords kind=cluster; return; }
   fi
   why=$(overlap_why "$1")
-  [ -z "$why" ] || cause='live work overlaps' kind=overlap
+  [ -z "$why" ] || { cause='live work overlaps' kind=overlap; return; }
+  [ -z "$host" ] || return 0
+  why=$(here_clone_why "$1")
+  [ -z "$why" ] || { why+=", and no fleet worker with one takes it now"; cause='no checkout here' kind=checkout; }
 }
 
 # pick_item <item json lines> -- PICKED is the first item that has a place and nothing
@@ -257,6 +260,7 @@ pick_holds() {
 # this machine's own room. The workstation runs the human's sessions and the work only it can do, so it goes last:
 # - Holding the lease, it starts an item here only when no worker can (every one full, held or unplaced) or the
 #   item stays here (a red, a stacked item, a codex resume, needs:cluster while it holds the tools lease; host_takers).
+#   Without the item's checkout here it holds the item instead (pick_holds, here_clone_why).
 # - With another peer holding the lease, it is that peer's worker, named only by `place_host last`: after the other
 #   workers and the holder's own room, or ahead of the holder for an item the holder cannot run (here_runs: no
 #   checkout or cluster login there). ar-7609.

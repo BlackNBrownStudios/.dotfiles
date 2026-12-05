@@ -375,7 +375,7 @@ fj_repo=${fj#*/}
 [ -z "$fj" ] || [ -z "$repo" ] || [ "${repo,,}" = "${fj_repo,,}" ] ||
   die "#$pr is in $repo ($repo_from), but this checkout's Forgejo repo is $fj_repo: run from a checkout of $repo"
 # On GitHub every git call below goes over HTTPS with gh's token (github_over_https), as wt's do
-# (wt_host_creds): a dispatched session has no ssh-agent key, so a fetch of a git@github.com origin
+# (host_creds): a dispatched session has no ssh-agent key, so a fetch of a git@github.com origin
 # failed with "Permission denied (publickey)" (ar-7581). A Forgejo remote is left as it is.
 [ -n "$fj" ] || github_over_https
 # The token is read once, in this shell, so every $(...) below inherits it. A dry run calls nothing.

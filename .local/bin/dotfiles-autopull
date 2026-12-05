@@ -147,7 +147,8 @@ attach_skills() {
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/stat.sh" || announce "~: cannot load .local/lib/stat.sh: no rebuild or stale-unit restart this run"
 
 # shellcheck source=../lib/origin-repo.sh
-# main_checkout, for --now: which of REPOS a path belongs to. Without it --now names no repo and pulls nothing.
+# main_checkout, for --now: which of REPOS a path belongs to. Without it --now names no repo and pulls nothing,
+# and the shell pass fetches over the checkout's own remote, without host_creds.
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/origin-repo.sh" || announce "~: cannot load .local/lib/origin-repo.sh: --now pulls nothing"
 
 # restart_stale <unit> <file> <what>: a running user <unit> that started before <file> last changed
@@ -382,7 +383,7 @@ restore_no_work() {
 # pull <checkout> -> one line on stdout saying what happened, after one line per file
 # restore_no_work restored; every outcome but "already current" is logged, so the silent shell pass leaves a trace of a checkout it could not move.
 pull() {
-  local repo=$1 name branch head up out files
+  local repo=$1 name branch head up out files creds
   name=${repo/#"$HOME"/\~}
   if git -C "$repo" rev-parse -q --verify MERGE_HEAD >/dev/null 2>&1 ||
     [ -d "$repo/.git/rebase-merge" ] || [ -d "$repo/.git/rebase-apply" ]; then
@@ -397,7 +398,12 @@ pull() {
     announce "$name: $branch has no upstream, left alone"
     return
   }
-  capped "$FETCH_SECS" git -C "$repo" fetch --quiet 2>/dev/null || {
+  # Over the host's own credentials (host_creds): only agent-land's call ran with gh's token, so a
+  # pass from anything else with no ssh-agent key failed to fetch and left a merge unlive (ar-7632).
+  # A string, not an array: an empty array under set -u is unbound on macOS's bash 3.2.
+  creds=
+  ! declare -F host_creds >/dev/null || creds=host_creds
+  $creds capped "$FETCH_SECS" git -C "$repo" fetch --quiet 2>/dev/null || {
     announce "$name: fetch failed, $branch left at $(git -C "$repo" rev-parse --short HEAD 2>/dev/null)"
     return
   }

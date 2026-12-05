@@ -420,6 +420,64 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     assert_eq!(link_at(&on, "dispatch").state, LinkState::On);
 }
 
+/// ar-7621: intake read `on` with no reason while inbox-triage stopped at its budget.
+#[test]
+fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail() {
+    let mut p = pipe(0.5);
+    let mut i = p.stages[0].clone();
+    i.step = "intake".into();
+    (i.age_p90_min, i.bound, i.ratio, i.problems_n) = (None, None, None, None);
+    (i.measure, i.measure_bound, i.score) = (Some(156.0), Some(360.0), Some(0.43));
+    i.verdict = Some("stopped".into());
+    i.held = Some("inbox-triage is held (stopped at its budget)".into());
+    i.why = vec![
+        Reason {
+            reason: "blocked (stopped at its budget)".into(),
+            n: 3,
+        },
+        Reason {
+            reason: "worked".into(),
+            n: 1,
+        },
+    ];
+    let mut on = i.clone();
+    p.stages.push(i);
+    let r = build(Some(&queue()), Some(p), &stages());
+    let l = link_at(&r, "intake");
+    assert_eq!(
+        (l.state, l.stop.as_deref()),
+        (
+            LinkState::Paused,
+            Some("inbox-triage is held (stopped at its budget)")
+        )
+    );
+    assert_eq!(
+        l.facts,
+        [
+            "stopped 2h36m, limit 6h00m",
+            "Passes, 24h: 3 blocked (stopped at its budget), 1 worked",
+        ]
+    );
+    assert_eq!(
+        r.head.as_ref().map(|h| (h.text.as_str(), h.key.as_str())),
+        Some((
+            "Bottleneck: intake paused: inbox-triage is held (stopped at its budget).",
+            "intake"
+        ))
+    );
+    // NEGATIVE CONTROL: a pass that worked after the stop leaves intake on, with no stop line.
+    (on.verdict, on.held, on.measure, on.score) = (Some("ok".into()), None, Some(0.0), Some(0.0));
+    let mut p = pipe(0.5);
+    p.stages.push(on);
+    let r = build(Some(&queue()), Some(p), &stages());
+    let l = link_at(&r, "intake");
+    assert_eq!((l.state, l.stop.as_deref()), (LinkState::On, None));
+    assert_eq!(
+        l.facts,
+        ["Passes, 24h: 3 blocked (stopped at its budget), 1 worked"]
+    );
+}
+
 #[test]
 fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     let hold = crate::settings_live::HoldRow {
