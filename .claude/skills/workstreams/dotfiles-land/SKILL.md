@@ -105,6 +105,8 @@ agent-land <public#> --item <slug>              # from the public worktree; add 
 
 Order: the PR that provides what the other reads lands first, and the second lands only after the first prints `live:` (or after the manual fast-forward below). A conf key, file or flag lands before the code that reads it; a removal or rename lands the code first and the conf last. Why: a runner whose live code reads a key its live conf lacks exits 78 on its next pass (ar-7311). The example above is the usual private-first case; when the public PR must go first, it takes `--partial` and the private one the closing flags.
 
+When the public PR goes first and the private PR's checks read public main (the queue doc job compares `flow.json` and the settings registry with the public fixtures), sync Forgejo's mirror of the public repo before you open or push the private PR: `POST repos/Kblack0610/.dotfiles/mirror-sync` on the Forgejo API (the forgejo-ops skill has its base URL; the token is `forgejo-token`). The mirror pulls GitHub every 10 minutes, and a job that runs earlier reads the old fixture and goes red. If that already happened, sync the mirror and push a new head; an agent cannot re-run a Forgejo job. Why: #202 went red on a mirror 4 minutes behind (ar-1282).
+
 Each run prints `live:` once it fast-forwards that stowed checkout. When a run has no `live:` line (the checkout was dirty or off main), run `git fetch` THEN `git merge --ff-only origin/main` there on main (fetch first: the merge is server-side, so the local ref is stale).
 
 Cleanup: `wt reap "$WT"`, which refuses a live session (a refusal is the answer, leave the tree); delete the local feature branches it keeps, since `-d` keeps a squash-merged one. Leave the
