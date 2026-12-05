@@ -46,6 +46,17 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'step_age_p90_queued 120 (max 60)'
+  # the headline's reason is the first hold: a runnable item is not held, so it is no reason (ar-7622)
+  run "$SUBJECT" pipeline --json
+  run jq -r '.headline.text' <<<"$output"
+  assert_output 'queued, age p90 2h00m (200% of 1h00m).'
+  # NEGATIVE CONTROL: with more runnable items than held ones, the hold is still the reason
+  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
+  items_stub "$Q" "$(item q2 queued high human "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")" \
+    "$(item q3 queued high human "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\",\"hold\":\"after up\"}")" "$R" "$V" "$W"
+  run "$SUBJECT" pipeline --json
+  run jq -r '.headline.text' <<<"$output"
+  assert_output 'queued, age p90 2h00m (200% of 1h00m): after (1).'
 }
 
 @test "pipeline: an empty step's age reads 0 to chain --check, not unreadable (ar-7136)" {

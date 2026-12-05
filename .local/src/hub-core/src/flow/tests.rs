@@ -612,6 +612,63 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
 }
 
 #[test]
+fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
+    let mut p = pipe(0.5);
+    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
+    i.why = vec![
+        Reason {
+            reason: "dropped".into(),
+            n: 32,
+        },
+        Reason {
+            reason: "dup".into(),
+            n: 5,
+        },
+    ];
+    let r = build(Some(&queue()), Some(p.clone()), &stages());
+    assert_eq!(
+        r.head.as_ref().map(|h| h.text.as_str()),
+        Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d): dropped (32).")
+    );
+    // A link past its bound says its reason too: promote's first.
+    let mut p = pipe(0.5);
+    let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
+    (a.measure, a.measure_bound, a.score) = (Some(70.0), Some(50.0), Some(1.4));
+    a.why = vec![Reason {
+        reason: "cap".into(),
+        n: 70,
+    }];
+    let r = build(Some(&queue()), Some(p), &stages());
+    assert_eq!(
+        r.head.as_ref().map(|h| h.text.as_str()),
+        Some("Bottleneck: promote, past its bound: cap (70).")
+    );
+    // Dispatch's reason is its hold, as the snapshot's.
+    let mut p = pipe(0.5);
+    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    (d.score, d.held) = (Some(1.2), Some("slots, 41 live over 40".into()));
+    let r = build(Some(&queue()), Some(p), &stages());
+    assert_eq!(
+        r.head.as_ref().map(|h| h.text.as_str()),
+        Some("Bottleneck: dispatch, past its bound: slots, 41 live over 40.")
+    );
+    // NEGATIVE CONTROL: a runnable item is no reason, and a step with none ends at its age.
+    let mut p = pipe(0.5);
+    let i = p.steps.iter_mut().find(|s| s.step == "inbox").unwrap();
+    (i.age_p90_min, i.bound, i.score) = (Some(5472.0), Some(2880.0), Some(1.9));
+    i.why = vec![Reason {
+        reason: "runnable".into(),
+        n: 8,
+    }];
+    let r = build(Some(&queue()), Some(p), &stages());
+    assert_eq!(
+        r.head.as_ref().map(|h| h.text.as_str()),
+        Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d).")
+    );
+}
+
+#[test]
 fn waiting_past_its_bound_heads_the_rail_under_running() {
     let r = build(Some(&queue()), Some(pipe(2.25)), &stages());
     let running = node_at(&r, "running");
