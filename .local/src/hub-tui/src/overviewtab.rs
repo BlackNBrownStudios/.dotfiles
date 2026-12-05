@@ -3,7 +3,7 @@
 //! then the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's cards are.
 //! The vitals read is Prometheus's, the one Infra and Home's cards already hold.
 
-use hub_core::cards::Section;
+use hub_core::cards::Card;
 use hub_core::home::Level;
 use hub_core::infra::Infra;
 use hub_core::vitals::Vitals;
@@ -13,13 +13,8 @@ use crate::fit::clip_line;
 use crate::fmt::Palette;
 
 /// The Overview as lines: the vitals, or why there are none (Prometheus unread or silent), then
-/// each section's heading and cards; a section with no card says so.
-pub fn page(
-    infra: Option<&Infra>,
-    sections: &[Section],
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
+/// each section of `cards` (`hub_core::cards::overview`) with its heading; a section with no card says so.
+pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = match infra {
         None => vec![Line::styled("Reading Prometheus...", p.dim())],
         Some(i) => match hub_core::vitals::read(i) {
@@ -33,7 +28,7 @@ pub fn page(
             )],
         },
     };
-    for s in sections {
+    for s in hub_core::cards::overview(cards) {
         out.push(Line::raw(""));
         out.push(Line::styled(s.title.to_uppercase(), p.head()));
         if s.cards.is_empty() {
@@ -156,20 +151,19 @@ mod tests {
     fn no_prometheus_read_says_so_never_an_all_clear() {
         let p = Palette { no_color: true };
         let none = |l: Vec<Line<'static>>| l.iter().map(plain).collect::<Vec<_>>().join("\n");
-        assert_eq!(none(page(None, &[], p, 80)), "Reading Prometheus...");
+        assert!(none(page(None, vec![], p, 80)).starts_with("Reading Prometheus...\n"));
         let down = Infra {
             error: Some("timed out".into()),
             ..Default::default()
         };
-        assert!(none(page(Some(&down), &[], p, 80))
+        assert!(none(page(Some(&down), vec![], p, 80))
             .starts_with("VITALS    not read: Prometheus timed out"));
     }
 
     #[test]
     fn the_sections_follow_the_vitals_agents_then_ops_and_no_money() {
         let p = Palette { no_color: true };
-        let secs = hub_core::cards::overview(hub_core::cards::grid(&Default::default()));
-        let text = page(None, &secs, p, 100)
+        let text = page(None, hub_core::cards::grid(&Default::default()), p, 100)
             .iter()
             .map(plain)
             .collect::<Vec<_>>()
