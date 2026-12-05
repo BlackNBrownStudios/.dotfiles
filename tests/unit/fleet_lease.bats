@@ -328,11 +328,19 @@ EOS
 }
 
 @test "each singleton unit outside agentctl is gated on the lease under its own lane name" {
-  local u
-  for u in fleet-state agent-ask-deliver schedules-sync; do
+  local u f
+  for u in fleet-state agent-ask-deliver; do
     grep -qx "ExecCondition=%h/.local/bin/fleet-lease $u" "$REPO_ROOT/.config/systemd/user/$u.service" ||
       fail "$u.service has no fleet-lease ExecCondition"
   done
+  # schedules-sync gates its PR store half in ExecStart: off the holder it runs the ledger half, never skips (ar-7618)
+  f="$REPO_ROOT/.config/systemd/user/schedules-sync.service"
+  run grep -c '^ExecCondition=' "$f"
+  assert_output 0
+  grep -q "^ExecStart=.*if %h/.local/bin/fleet-lease schedules-sync; then exec %h/.local/bin/schedules-sync; else exec %h/.local/bin/schedules-sync sync --local; fi" "$f" ||
+    fail "schedules-sync.service runs no --local pass off the lease holder"
+  grep -q "^ExecStartPost=.*fleet-lease held --lane schedules-sync >/dev/null || exit 0; .*hub-cases flips" "$f" ||
+    fail "schedules-sync.service runs hub-cases off the lease holder"
   run grep -rlE 'fleet-is-home|AGENT_STATE_LOCAL|AGENT_STATE_HOST' "$REPO_ROOT/.config/systemd/user"
   assert_output ''
 }

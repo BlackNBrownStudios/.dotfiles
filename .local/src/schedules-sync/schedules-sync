@@ -40,6 +40,12 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
   schedules-sync sync --fill-since <YYYY-MM-DDTHH:MM:SSZ>
                           the same pass, and each exporter repo also reads its runs created from that
                           time to the feed's window from GitHub: a ledger gap older than the last pass
+  schedules-sync sync --local
+                          the same pass less the PR store (no prs-only tracker, no PR sync or prune,
+                          so no wake): the ledger, job archive, state and quarantine are this
+                          machine's files, the PR store is the shared store's. The unit runs it on a
+                          machine another holds the fleet lease from, so its readers never read a
+                          ledger frozen at the last handover (ar-7618)
   schedules-sync repos    the repo list, a JSON array of {forge, repo, base, host, clone}: the
                           exporter feed's `repos` (github) and `forgejo_repos` (forgejo), and each
                           project-map tracker with `prsOnly` (forge prs-only: its PR store alone).
@@ -157,7 +163,7 @@ the cursor, epoch, repos and last error are in sync.json's "exporter", and a new
 24h window again. A feed that fails is recorded there and those repos wait; it is never
 covered by asking GitHub. The feed's `runs` (each of its repos' runs each time its state moves)
 go to the run ledger, and are the GitHub run source with one exception: a repo whose last pass on
-this machine is older than the feed's window (the fleet lease sat on another machine, or this one
+this machine is older than the feed's window (its passes failed for a day, or this one
 was off) missed every run that ended in between, so that pass first reads the runs created from
 an hour before its last pass to an hour into the window from actions/runs?created=<from>..<to>,
 halving a range that fills GitHub's 1,000-run cap, oldest first, at most SCHEDULES_GAP_CALLS (30) gh calls a
@@ -254,17 +260,19 @@ from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, r
 
 
 def sync_opts(argv):
-    """The pass's options from `[sync [--fill-since <ISO>]]` -> {"fill_since": datetime or None}, else None
-    after printing the usage error."""
+    """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None,
+    "local": bool}, else None after printing the usage error."""
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return None
     try:
+        if argv[1:] == ["--local"]:
+            return {"fill_since": None, "local": True}
         if argv[1:] and (len(argv) != 3 or argv[1] != "--fill-since"):
             raise ValueError
-        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None}
+        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None, "local": False}
     except ValueError:
-        print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ>]", file=sys.stderr)
+        print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ> | --local]", file=sys.stderr)
         return None
 
 
@@ -343,7 +351,9 @@ def main(argv):
         print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         return 1
-    prune_prs(repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
+    shared = not opts["local"]  # the PR store and its wakes: the fleet lease holder's pass alone writes them
+    if shared:
+        prune_prs(repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
     if prune_sync(sync, repos):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
     budget = [0, BACKFILL_CALLS]
@@ -351,7 +361,8 @@ def main(argv):
     opened = oldest_open(last)
     for forge, repo, base, host in repos:
         if forge == PRS_ONLY:  # the PR store alone: no runs, schedules or quarantine
-            bad += bool(sync_prs("github", repo, None, t))
+            if shared:
+                bad += bool(sync_prs("github", repo, None, t))
             continue
         rows = []
         # Case-blind, as sync_prs is: a list that respells a repo (kblack0610 -> Kblack0610) folds
@@ -407,7 +418,7 @@ def main(argv):
         n, torn = write_ledger(last, n, torn, repo_run_costs(classes, last, rows, forge, repo, jlast), t, rewrite=redo), False
         redo = False
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
-        if has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
+        if shared and has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
             bad += 1
     write_json(STATE, {"generated_at": iso(t), "repos": out})
     quarantine_pass(repos, last, t)
