@@ -1,8 +1,9 @@
 //! The one order open rows are worked in: what the sheet's sections are cut from, and what
 //! every reader of `notes board --json` sorts by instead of deriving its own.
 //!
-//! Smaller is sooner: a row due soon, then the priority tag, then a row the human asked for
-//! (`#requested`), then the oldest `#cMMDD`. Ties keep file order (callers sort stably).
+//! Smaller is sooner: a row due soon, then the priority tag, then a fault (a `fix(area):` row)
+//! before any other row of its priority, then a row the human asked for (`#requested`), then
+//! the oldest `#cMMDD`. Ties keep file order (callers sort stably).
 //! Counted from the row's own tags, so the order explains itself and no model scores it.
 //! One input is not the row's own: a row aimed at the project's targeted version ([`Aim`])
 //! takes the target day as its due date when that is sooner. It ranks; it never pins.
@@ -105,6 +106,10 @@ impl Aim {
 /// The tag the human's own asks carry (`ptask add --want`).
 const REQUESTED: &str = "#requested";
 
+/// The row type of a fault: a `fix(area):` row ranks before every other row of its priority
+/// (the hc-1341 rule "faults first"; fleet-dispatch kinds.json ranks the same kind first).
+const FAULT_TYPE: &str = "fix";
+
 /// Days ahead a due date pulls a row up: the same window `fleet-dispatch` RANK_JQ uses.
 pub(crate) const DUE_SOON_DAYS: i64 = 3;
 
@@ -120,6 +125,8 @@ pub(crate) struct Rank {
     /// Index into [`md::PRIORITIES`]: 0 `#urgent`, 1 `#high`, 2 `#normal`, 3 `#low`; untagged is
     /// [`md::DEFAULT_PRIORITY`].
     pub prio: u8,
+    /// 0 when the row is a fault ([`FAULT_TYPE`]).
+    pub fault: u8,
     /// 0 when the human asked for it.
     pub req: u8,
     /// The created day; an undated row sorts as made today, after every dated one.
@@ -135,7 +142,9 @@ impl Rank {
         let day = (self.created - NaiveDate::default())
             .num_days()
             .clamp(0, 999_999) as u64;
-        let head = (u64::from(self.due) * md::PRIORITIES.len() as u64 + u64::from(self.prio)) * 2
+        let head = ((u64::from(self.due) * md::PRIORITIES.len() as u64 + u64::from(self.prio)) * 2
+            + u64::from(self.fault))
+            * 2
             + u64::from(self.req);
         head * 1_000_000 + day
     }
@@ -162,12 +171,14 @@ pub(crate) fn aimed(line: &str, today: NaiveDate, aim: Option<&Aim>) -> Rank {
         _ => DUE_LATER,
     };
     let prio = md::priority_index(line).unwrap_or(md::DEFAULT_PRIORITY) as u8;
+    let fault = u8::from(projects::row_type_area(line).is_none_or(|(ty, _)| ty != FAULT_TYPE));
     let head = line.split("<!--").next().unwrap_or(line);
     let req = u8::from(!head.split_whitespace().any(|t| t == REQUESTED));
     let created = md::find_created(line, today).unwrap_or(today);
     Rank {
         due,
         prio,
+        fault,
         req,
         created,
     }
@@ -247,6 +258,8 @@ mod tests {
             "- [ ] due today #low #due1109",
             "- [ ] due far #low #due1230",
             "- [ ] bare",
+            "- [ ] fix(ci): fault high #high #c1001",
+            "- [ ] feat(ci): asked high #high #requested #c0901",
         ];
         let mut by_rank: Vec<&str> = rows.to_vec();
         by_rank.sort_by_key(|l| of(l, d(TODAY)));
@@ -283,6 +296,31 @@ mod tests {
         let l = "- [ ] tagged #v1.1.0";
         assert_eq!(aim.due_of(l), Some(d("2026-12-15")));
         assert_eq!(aimed(l, d(TODAY), Some(&aim)), of(l, d(TODAY)));
+    }
+
+    #[test]
+    fn a_fault_ranks_above_its_priority_and_below_a_higher_one() {
+        // hc-1703: fix rows sat under a same-priority #requested feat (hc-1474 under hc-1637).
+        let out = sorted(&[
+            "- [ ] feat(fleet): asked normal #normal #requested #c1101",
+            "- [ ] chore(printer): old normal #normal #c0901",
+            "- [ ] fix(ci): fault normal #normal #c1105",
+            "- [ ] feat(app): high #high #c1108",
+            "- [ ] fix(net): fault low #low #c0901",
+        ]);
+        assert_eq!(
+            out,
+            [
+                "feat(app): high",
+                "fix(ci): fault normal",
+                "feat(fleet): asked normal",
+                "chore(printer): old normal",
+                "fix(net): fault low",
+            ]
+        );
+        // Negative control: a row that only says fix, with no well-formed fix(area): type, is no fault.
+        assert_eq!(of("- [ ] fix the thing #normal", d(TODAY)).fault, 1);
+        assert_eq!(of("- [ ] fix(ci): x #normal", d(TODAY)).fault, 0);
     }
 
     #[test]
