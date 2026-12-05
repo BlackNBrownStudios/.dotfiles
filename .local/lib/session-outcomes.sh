@@ -642,6 +642,8 @@ so_pr_view() {
 # forge, so no token goes to a host not listed. Case is the forge's mark (Kblack0610 on GitHub, kblack0610
 # on Forgejo), so the match is exact: a case-blind one names both remotes. A ref no such remote names
 # exactly, or one remotes on both forges name, and a bare number are read where the checkout lands (so_forgejo_repo).
+# A GitHub-named ref on a Forgejo-canonical clone with no Forgejo remote stays rc 2, unread: a mirror-only
+# clone cannot tell a pre-flip PR from a mirror ref (agent_queue_job_front.bats, "a Forgejo-canonical PR").
 so_ref_forgejo() {
   local url host hosts fj='' gh=''
   if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
@@ -653,7 +655,7 @@ so_ref_forgejo() {
       elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
     done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
     if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
-    [ -n "$fj" ] || [ -z "$gh" ] || return 1
+    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || [ $? -ne 2 ] || return 2; return 1; fi
   fi
   so_forgejo_repo "$2"
 }
