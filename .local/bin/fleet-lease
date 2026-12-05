@@ -438,8 +438,8 @@ cmd_held() {
   exit 2
 }
 
-# cmd_tenure [--lane N]: held's message and exit code; on the holder, the epoch its tenure began on stdout
-# (a verdict a runner wrote before it belongs to an older tenure, ar-4272). An every-node lane: exit 0, no epoch.
+# cmd_tenure [--lane N]: held's exit code, its message on stderr, and on stdout only the epoch the holder's tenure
+# began (a verdict a runner wrote before it belongs to an older tenure, ar-4272). An every-node lane: exit 0, no epoch.
 cmd_tenure() {
   local rc=0 t
   if [ "${1:-}" = --lane ]; then
@@ -447,7 +447,7 @@ cmd_tenure() {
     [ "$(scope "$2")" = singleton ] || exit 0
     use_lease "$(lease_of "$2")"
   fi
-  (cmd_held) || rc=$?
+  (cmd_held) >&2 || rc=$?
   [ "$rc" = 0 ] || exit "$rc"
   read -r t 2>/dev/null < "$SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
   exit 0
