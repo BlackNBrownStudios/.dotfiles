@@ -116,7 +116,7 @@ approved_fixture() {
 
 @test "take_approved_rows: a verdict naming a capabilities.md key or a failed session holds the row, said once; the item carries its area and tier" {
   approved_fixture
-  row game human gh-6 "- [ ] feat(game): plug in the headset #ask/ok1/a <!-- id:gh-6 -->"
+  row game human gh-6 "- [ ] feat(game): plug in the cable #ask/ok1/a <!-- id:gh-6 -->"
   row game human gh-7 "- [ ] feat(game): the gate #ask/ok1/a <!-- id:gh-7 -->"
   printf '%s\n' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' > "$SANDBOX/caps.md"
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
