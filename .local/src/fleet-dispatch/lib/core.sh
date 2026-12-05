@@ -360,6 +360,10 @@ note_add() {
 # its first run after an ask's answer, its was: holding the requeue before the ask, ar-7078).
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 
+# What settle_item's note says after `session <name>` when a session ended with no PR and did not close
+# its item (lib/settle.sh); reconcile_epics matches it (note_head) to queue that epic's verify again.
+REAP_DIED_NOTE=" ended before it closed the item"
+
 # item_board_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
