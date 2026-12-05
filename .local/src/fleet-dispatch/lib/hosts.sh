@@ -266,14 +266,27 @@ host_lacks_clone() {
   case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
-# here_runs <item json> -- this machine can start the item: it has the project's checkout, and for a
-# needs:cluster item it holds the tools lease (cluster_login_why). An item it cannot run goes to the
-# workstation before it is tried here (pick_item): with razer-laptop holding the lease, unity-core,
-# tilecast and audio are cloned only on the workstation, and the cluster login is only there.
+# here_runs <item json> -- this machine can start the item: it has the project's checkout, its harness's
+# login (here_harness_why), and for a needs:cluster item it holds the tools lease (cluster_login_why). An item
+# it cannot run goes to the workstation before it is tried here (pick_item): with razer-laptop holding the lease,
+# unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
   local dir
   dir=$(repo_dir "$(jq -r .project <<<"$1")")
-  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ]
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
+}
+
+# here_harness_why <item json> -> why this machine cannot run the item's harness (host_agent): its source's row in
+# the claude-acct sources file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for
+# claude, an item that stays here by design, or a source this machine reads. razer-laptop has the agy and codex
+# binaries but neither login, so its kit alone cannot tell (ar-7623).
+here_harness_why() {
+  local agent src home
+  agent=$(host_agent "$1")
+  [ -n "$agent" ] && [ "$agent" != claude ] || return 0
+  src=$(harness_source "$agent"); [ -n "$src" ] || return 0
+  home=$(claude-acct source-host "$src" 2>/dev/null)
+  [ -z "$home" ] || echo "$agent spends $src, whose login is on $home (host= in the claude-acct sources file)"
 }
 
 # here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its

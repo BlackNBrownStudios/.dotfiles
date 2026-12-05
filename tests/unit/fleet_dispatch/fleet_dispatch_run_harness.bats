@@ -209,6 +209,40 @@ case "$1" in log) echo run-9 ;; classify)
   assert_not_called 'claude-acct link'
 }
 
+# 2026-12-02 to 12-05: razer-laptop held the lease, and agy items had no run, since agy's login is on the workstation alone (ar-7623).
+@test "a harness whose login is on another host (claude-acct source-host) never starts here: it waits for a worker that runs it" {
+  route_ready
+  acct main:ok
+  srcs codex:ok:5
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct '[ "$1 ${2:-}" != "source-host codex" ] || { cat "$NOTES_FIXTURE/codex.home" 2>/dev/null; exit 0; }; exec claude-acct-room "$@"'
+  echo razer-laptop > "$NOTES_FIXTURE/codex.home"
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug cx-away --agent codex --priority urgent "Fix the map" >/dev/null
+  agent-queue set cx-away model=sol >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item cx-away'
+  assert_output --partial 'codex spends codex, whose login is on razer-laptop (host= in the claude-acct sources file), and no fleet worker that runs it takes it now'
+  [ -n "$(qitem queued cx-away)" ] || fail "the item left the queue with no host that has its login: $output"
+  # The worker runs codex: the pass places it there.
+  worker '2.0 16 1 50' true '[]' '[codex]'
+  printf 'harnesses\ncodex\n' >> "$NOTES_FIXTURE/ssh.probe"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item cx-away on razer-laptop'
+  # Negative control: a source this machine reads (source-host says nothing) starts here with no worker that runs it.
+  agent-queue move cx-away done --status ok >/dev/null
+  rm "$NOTES_FIXTURE/codex.home"
+  worker '2.0 16 1 50' false '[]' '[]'
+  agent-queue add --project game --slug cx-here --agent codex --priority urgent "Fix the menu" >/dev/null
+  agent-queue set cx-here model=sol >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item cx-here'
+  refute_output --partial 'started queue item cx-here on razer-laptop'
+}
+
 # 2026-11-21: trader tr-109 ran on razer-laptop with only the schedules-sync kubeconfig and failed Forbidden on freqtrade jobs (ar-5944).
 @test "needs:cluster: an item tagged for the cluster login, or a research row of a cluster project, stays off every worker; the same item untagged is placed" {
   route_ready
