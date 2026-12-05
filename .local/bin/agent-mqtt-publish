@@ -273,7 +273,7 @@ bar_lines() {
 # cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
 # snapshot): Home's cards as the widget document plus `figures`, their whole numbers by name, so every
 # figure on a snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
-# (about 0.1s); a cold `hub cards --json --figures` took 43s and 67 CPU-s at load 45, past
+# (about 0.1s); a cold `hub cards` took 43s and 67 CPU-s at load 45, past
 # READER_TIMEOUT, and the queue chip read Q? (ar-6913). A stopped agent-web sends no cards: the last
 # send stands until EXPIRE_AFTER, then the topic drops (slow_reader), so the chip says it cannot read.
 # The document rides as attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as

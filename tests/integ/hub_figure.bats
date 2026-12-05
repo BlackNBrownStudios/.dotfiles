@@ -21,7 +21,7 @@ setup() {
 #!/usr/bin/env bash
 printf '%s\\n' "\$@" >> "$T/curl.args"
 echo "curl \${!#}" >> "$T/calls"
-[ "\${!#}" = "http://agent-web.test/widget.json?figures=true" ] || exit 22
+case "\${!#}" in */widget.json?figures=true) ;; *) exit 22 ;; esac
 printf '%s\\n' "\$@" | grep -qx 'Authorization: Bearer {{key:trim}}' || exit 22
 cat "$T/web.json" 2>/dev/null || exit 22
 STUB
@@ -163,6 +163,44 @@ age() { touch -d "$1 seconds ago" "$HUB_FIGURE_CACHE"; }
   assert_equal "$(calls)" 0
   # A failed read like any other: the back-off holds the next one off.
   [ -f "$HUB_FIGURE_CACHE.cards.fail" ]
+}
+
+# Where agent-web runs: the fleet lease holder only. fleet-lease is a stub: held exits $T/held,
+# holder prints $T/holder (exit 2 when absent); the roster is FLEET_HOSTS_JSON.
+lease_stub() {
+  unset AGENT_WEB_URL
+  printf '%s' "$1" > "$T/held"
+  [ -z "${2:-}" ] || printf '%s\n' "$2" > "$T/holder"
+  printf '#!/usr/bin/env bash\ncase "$1" in held) exit "$(cat "%s/held")" ;; holder) cat "%s/holder" 2>/dev/null || exit 2 ;; esac\n' "$T" "$T" > "$T/bin/fleet-lease"
+  chmod +x "$T/bin/fleet-lease"
+  export FLEET_HOSTS_JSON='{"name":"razer","dest":"me@10.0.0.9","port":22}'
+}
+
+@test "off the lease, a card figure reads the holder's agent-web at its roster address" {
+  lease_stub 1 razer
+  web '{"sessions_working":16}'
+  run "$SUBJECT" sessions_working
+  assert_success
+  assert_output 16
+  assert_equal "$(cat "$T/calls")" "curl http://10.0.0.9:8790/widget.json?figures=true"
+}
+
+@test "on the lease holder, a card figure reads this host's agent-web" {
+  lease_stub 0
+  web '{"sessions_working":16}'
+  run "$SUBJECT" sessions_working
+  assert_output 16
+  assert_equal "$(cat "$T/calls")" "curl http://127.0.0.1:8790/widget.json?figures=true"
+}
+
+# Negative control: no live holder known, no agent-web to ask: ?, and no request goes out.
+@test "no lease holder known: a card figure is ? and nothing is asked" {
+  lease_stub 2
+  web '{"sessions_working":16}'
+  run "$SUBJECT" sessions_working
+  assert_failure 1
+  assert_output '?'
+  assert_equal "$(calls)" 0
 }
 
 @test "the cards cache is its own: a needs read and a sessions read do not serve each other" {

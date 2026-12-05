@@ -216,6 +216,25 @@ EOS
   assert_output --partial "not a peer clone"
 }
 
+@test "holder prints the live holder's name alone from the local record, on every machine, and 2 with none" {
+  run -2 on a holder
+  assert_output ''
+  on a fleet-dispatch 2>/dev/null
+  on b fleet-dispatch 2>/dev/null || :
+  # No remote at all: holder never dials one.
+  printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$R/gone.git" "$R/gone2.git" > "$STORE_SYNC_CONF"
+  run on a holder
+  assert_success
+  assert_output a
+  run on b holder
+  assert_success
+  assert_output a
+  # Negative control: a lapsed record names no holder.
+  export FLEET_LEASE_NOW=$((T0 + 301))
+  run -2 on b holder
+  assert_output ''
+}
+
 @test "a machine marked no-lease skips every singleton, never takes the lease, and its renew stops the holder's units" {
   : > "$SANDBOX/b/.sync/no-lease"
   run -1 on b fleet-dispatch

@@ -9,7 +9,8 @@
 # needs_blocked, needs_to_do, needs_your_turn. A kind with no rows reads 0 (the card leaves a zero
 # kind out). Any other name is read from agent-web's `/widget.json?figures=true`, the cards over the
 # reads it keeps (about 0.1s; a cold `hub cards` took 28s to 58s at load 45, ar-7576), opened with the
-# widget key (agent-web-key.sh; no key, no figure): sessions_headline (live
+# widget key, on the fleet lease holder, where agent-web runs (agent-web-key.sh `web_base`; no key or
+# no holder known, no figure): sessions_headline (live
 # sessions, every host, less the fleet's own), sessions_working, sessions_need_you, sessions_stalled,
 # sessions_ready_to_close; done_shipped and done_checks (queue items closed today with and without a
 # merge; done_headline equals done_shipped, and done_prs_merged is the day-log record's PRs merged); costs_headline (the fleet cost over 24h,
@@ -26,7 +27,8 @@
 # younger than $HUB_FIGURE_TTL seconds is served as is, an older one is served while ONE background
 # hub (flock) replaces it, and one older than $HUB_FIGURE_MAX_AGE is not served at all: the reader
 # waits for a fresh count, and prints "?" when that fails. --fresh always waits for a fresh count (a
-# page, a report). With nothing to serve, one caller reads hub and the rest wait for it; a failed
+# page, a report); for a card figure that is agent-web's answer now, over reads it keeps for
+# seconds (the Sessions read 15s, agent-web src/sessions.rs CACHE_SECS). With nothing to serve, one caller reads hub and the rest wait for it; a failed
 # read holds every other read off for $HUB_FIGURE_BACKOFF seconds, so a hub that is down is asked
 # once, not once per tick.
 #
@@ -43,7 +45,7 @@ MAX_AGE="${HUB_FIGURE_MAX_AGE:-900}"
 BACKOFF="${HUB_FIGURE_BACKOFF:-30}"   # mechanism: seconds after a failed hub read before another is started
 LOCK_WAIT="${HUB_FIGURE_LOCK_WAIT:-30}"   # the longest a caller waits on another caller's hub read
 WEB_TIMEOUT=20   # mechanism: seconds one agent-web cards read may take before it counts as failed
-# AGENT_WEB and web_key, the widget key as curl options (one definition, agent-mqtt-publish's too).
+# web_base and web_key, the widget key as curl options (one definition, agent-mqtt-publish's too).
 # shellcheck source=../lib/agent-web-key.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-web-key.sh"
 
@@ -80,10 +82,10 @@ fetch() {
   if [ "$kind" = needs ]; then
     out="$("$HUB" needs --json 2>/dev/null)"
   else
-    local auth=()
+    local auth=() base
     mapfile -t auth < <(web_key)
-    [ "${#auth[@]}" -gt 0 ] &&
-      out="$(curl -sSf -m "$WEB_TIMEOUT" "${auth[@]}" "$AGENT_WEB/widget.json?figures=true" 2>/dev/null)"
+    [ "${#auth[@]}" -gt 0 ] && base="$(web_base)" &&
+      out="$(curl -sSf -m "$WEB_TIMEOUT" "${auth[@]}" "$base/widget.json?figures=true" 2>/dev/null)"
   fi
   if jq -e '.figures | objects' >/dev/null 2>&1 <<<"$out"; then
     printf '%s' "$out" | jq -c '{figures, errors}' >"$tmp" && mv "$tmp" "$CACHE" && { rm -f "$FAIL"; return 0; }
