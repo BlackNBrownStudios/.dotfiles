@@ -88,7 +88,7 @@ impl Cache {
         }
     }
 
-    /// `all` as `session_table::feed_with` takes it.
+    /// `all` as `session_table::feed_from` takes it.
     pub(crate) async fn feed_items(&self) -> Read<Vec<Item>> {
         self.all().await
     }
@@ -530,7 +530,7 @@ mod tests {
             runs_agent_queue("session_table::feed(&System, &registry)"),
             ["session_table::feed("]
         );
-        assert!(runs_agent_queue("session_table::feed_with(&System, &r, items)").is_empty());
+        assert!(runs_agent_queue("session_table::feed_from(&r, items, ended)").is_empty());
     }
 
     #[test]

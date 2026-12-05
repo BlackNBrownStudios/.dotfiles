@@ -383,22 +383,43 @@ fn ended_since(out: &str, since: i64) -> Vec<Ended> {
         .collect()
 }
 
-/// Read the feed. A source that fails leaves its part empty and says so in `errors`.
+/// Read the feed: the queue and `ended` side by side on a runner that allows it (`Runner::shared`),
+/// as agent-web reads them. A source that fails leaves its part empty and says so in `errors`.
 pub fn feed(runner: &dyn Runner, registry: &Path) -> Feed {
-    feed_with(runner, registry, queue::list(runner, "all"))
+    let (items, ended) = match runner.shared() {
+        Some(r) => std::thread::scope(|s| {
+            let ended = s.spawn(|| ended(r));
+            let items = queue::list(r, "all");
+            let ended = ended
+                .join()
+                .unwrap_or_else(|_| Err("agentctl-session-outcomes ended: panicked".into()));
+            (items, ended)
+        }),
+        None => (queue::list(runner, "all"), ended(runner)),
+    };
+    feed_from(registry, items, ended)
 }
 
-/// `feed` over the queue read the caller already holds (agent-web keeps it), so no
-/// `agent-queue list` runs. `items` is that read as `queue::list(runner, "all")` returns it.
-pub fn feed_with(runner: &dyn Runner, registry: &Path, items: Result<Vec<Item>, String>) -> Feed {
+/// The sessions that ended since local midnight (`agentctl-session-outcomes ended`), a read
+/// of its own so a caller that holds the queue read already runs it beside its other reads.
+pub fn ended(runner: &dyn Runner) -> Result<Vec<Ended>, String> {
+    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
+    runner.run(&ended_argv()).map(|o| ended_since(&o, since))
+}
+
+/// The feed from reads the caller already holds (agent-web keeps the queue read and runs
+/// `ended` beside it), so no `agent-queue list` runs. `items` is that read as
+/// `queue::list(runner, "all")` returns it, `ended` as [`ended`] does.
+pub fn feed_from(
+    registry: &Path,
+    items: Result<Vec<Item>, String>,
+    ended: Result<Vec<Ended>, String>,
+) -> Feed {
     let mut errors = vec![];
     let items = items
         .map_err(|e| errors.push(format!("agent-queue: {e}")))
         .unwrap_or_default();
-    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
-    let ended = runner
-        .run(&ended_argv())
-        .map(|o| ended_since(&o, since))
+    let ended = ended
         .map_err(|e| errors.push(format!("session outcomes: {e}")))
         .unwrap_or_default();
     Feed {
@@ -1159,7 +1180,8 @@ mod tests {
 
     #[test]
     fn outcomes_that_fail_leave_the_queue_rows_and_say_why() {
-        struct R;
+        /// Offering itself as `Runner::shared` when `.0`, so `feed` reads both on two threads.
+        struct R(bool);
         impl Runner for R {
             fn run(&self, argv: &[String]) -> Result<String, String> {
                 if argv[0] == "agent-queue" {
@@ -1168,10 +1190,15 @@ mod tests {
                     Err("exit 1".into())
                 }
             }
+            fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+                self.0.then_some(self as &(dyn Runner + Sync))
+            }
         }
-        let f = super::feed(&R, Path::new("/nonexistent"));
-        assert_eq!(rows(&[], &vocab(), &f, &[]).len(), 1);
-        assert_eq!(f.errors, ["session outcomes: exit 1"]);
+        for shared in [false, true] {
+            let f = super::feed(&R(shared), Path::new("/nonexistent"));
+            assert_eq!(rows(&[], &vocab(), &f, &[]).len(), 1, "shared: {shared}");
+            assert_eq!(f.errors, ["session outcomes: exit 1"], "shared: {shared}");
+        }
     }
 
     #[test]
