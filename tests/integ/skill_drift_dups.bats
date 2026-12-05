@@ -289,6 +289,47 @@ $HOME/.agent/anchors/beta.md"
   assert_output --partial '0 pair(s)'
 }
 
+@test "--file on a worktree copy reads it in place of its main-checkout twin" {
+  # The corpus is the main checkout, and agents edit in worktrees: before ar-6519 a
+  # worktree path matched no corpus file and the edit-time guard read 0 pairs.
+  mkdir -p "$HOME/repo/skills/x"
+  cp "$HOME/.claude/skills/x/SKILL.md" "$HOME/repo/skills/x/SKILL.md"
+  git -C "$HOME/repo" init -q
+  git -C "$HOME/repo" add -A
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt"
+  export CLAUDE_SKILLS="$HOME/repo/skills"
+  run "$DRIFT" --dups --json
+  files=$(jq -r .files <<< "$output")
+  printf '%s\n' "$RULE" >> "$HOME/wt/skills/x/SKILL.md"
+  run "$DRIFT" --dups --file "$HOME/wt/skills/x/SKILL.md" --json
+  assert_failure 1
+  # its own copy of the lesson's line and the global rule it restates; never a pair with its twin
+  run jq -r '"\(.files) \(.pairs)", ([.items[] | .a.home, .b.home] | sort | unique | join(" ")), ([.items[] | .a.file, .b.file] | map(select(contains("/repo/"))) | length)' <<< "$output"
+  assert_output "$files 2
+global lessons skill
+0"
+  # negative control: the main copy, without the restated rule, has only the lesson pair
+  run "$DRIFT" --dups --file "$HOME/repo/skills/x/SKILL.md" --json
+  run jq -r .pairs <<< "$output"
+  assert_output '1'
+}
+
+@test "--file on a worktree copy of the global file keeps it the global home" {
+  mkdir -p "$HOME/repo"
+  printf '# global\n%s\n' "$RULE" > "$HOME/repo/global.md"
+  git -C "$HOME/repo" init -q
+  git -C "$HOME/repo" add -A
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt"
+  export CLAUDE_MD="$HOME/repo/global.md" DRIFT_DOCS="$HOME/repo/global.md
+$HOME/.agent/lessons/p.md"
+  printf '# lessons\n%s\n' "$RULE" > "$HOME/.agent/lessons/p.md"
+  run "$DRIFT" --dups --file "$HOME/wt/global.md"
+  assert_failure 1
+  assert_output --partial 'winner: global'
+}
+
 @test "--check and --file do not combine; an unknown flag is refused" {
   run "$DRIFT" --dups --check --file "$CLAUDE_MD"
   assert_failure 2

@@ -140,6 +140,17 @@ dup_corpus() {
   } | sort -u
 }
 
+# The main checkout's copy of FILE when FILE sits in a linked git worktree, else nothing.
+# The corpus is the stowed main checkout, so --file on a worktree path matched no corpus
+# file and reported 0 pairs: the edit-time guard never fired for an agent's edit (ar-6519).
+dup_twin() {
+  local dir="${1%/*}" top common
+  top=$(git -C "$dir" rev-parse --show-toplevel 2>/dev/null) || return 0
+  common=$(git -C "$dir" rev-parse --path-format=absolute --git-common-dir 2>/dev/null) || return 0
+  [ "$(git -C "$dir" rev-parse --path-format=absolute --git-dir 2>/dev/null)" = "$common" ] && return 0
+  readlink -e -- "${common%/.git}/${1#"$top"/}" 2>/dev/null || true
+}
+
 # --- lint (what CI runs) ------------------------------------------------------
 #
 # The baseline holds `TYPE|subject` lines. Only debt that predates its rule may sit there:

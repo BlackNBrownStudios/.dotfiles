@@ -176,8 +176,10 @@
 #                                with the pairs listed while the count is over it, 2 when the
 #                                row is missing. --json adds max and over. --file PATH keeps the
 #                                pairs that have a line in that file, exit 1 when there are any
-#                                (the edit-time guard's question). Anchor/anchor pairs are not
-#                                counted: every anchor is one generated template.
+#                                (the edit-time guard's question); a PATH outside the corpus, such
+#                                as a worktree copy, is read in place of its main-checkout twin.
+#                                Anchor/anchor pairs are not counted: every anchor is
+#                                one generated template.
 #                                AUTO:START/END blocks are skipped (a file with `<!-- shared: -->`
 #                                markers holds none of the spliced text), and so are the regex keys (match, unless, where, a block scalar's lines included) in a file's closed YAML frontmatter, which hand_methods.py compiles; a row's use and why still count. A lexical floor: only
 #                                near-verbatim lines are found, paraphrase is not.
@@ -512,8 +514,17 @@ if [ "$MODE" = systems ]; then
 fi
 
 if [ "$MODE" = dups ]; then
-  nfiles=$(dup_corpus | wc -l)
-  [ "$nfiles" -gt 0 ] || { echo "skill-drift --dups: no docs found - refusing to report success" >&2; exit 2; }
+  corpus=$(dup_corpus)
+  [ -n "$corpus" ] || { echo "skill-drift --dups: no docs found - refusing to report success" >&2; exit 2; }
+  dups_global=$(readlink -e "$CLAUDE_MD" 2>/dev/null)
+  dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")
+  # --file on a worktree copy reads that copy in place of its main-checkout twin, as the global file too when that is the twin.
+  if [ -n "$dups_only" ] && [ -f "$dups_only" ] && ! grep -qxF -- "$dups_only" <<<"$corpus"; then
+    twin=$(dup_twin "$dups_only")
+    [ -n "$twin" ] && corpus=$(grep -vxF -- "$twin" <<<"$corpus")
+    [ -n "$twin" ] && [ "$twin" = "$dups_global" ] && dups_global="$dups_only"
+    corpus=$(printf '%s\n%s' "$corpus" "$dups_only")
+  fi
   homes="$AGENTCTL_DIR/instruction-homes.json"
   [ -r "$homes" ] || { echo "skill-drift --dups: no $homes - no rank to pick a winner by" >&2; exit 2; }
   dups_max=""
@@ -522,8 +533,7 @@ if [ "$MODE" = dups ]; then
     dups_max=$(settings_kpi_lines "$thr" | sed -n 's/^dup_pairs_max=\([0-9][0-9]*\)$/\1/p' | tail -1)
     [ -n "$dups_max" ] || { echo "skill-drift --dups --check: no dup_pairs_max=<n> in $thr - nothing to hold the count to" >&2; exit 2; }
   fi
-  dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")
-  dup_corpus | DUPS_MAX="$dups_max" DUPS_ONLY="$dups_only" DUPS_GLOBAL="$(readlink -e "$CLAUDE_MD" 2>/dev/null)" DUPS_HOMES="$homes" DUPS_JSON="$DOCS_JSON" DUPS_HOME="$HOME" python3 -c '
+  printf '%s\n' "$corpus" | DUPS_MAX="$dups_max" DUPS_ONLY="$dups_only" DUPS_GLOBAL="$dups_global" DUPS_HOMES="$homes" DUPS_JSON="$DOCS_JSON" DUPS_HOME="$HOME" python3 -c '
 import fnmatch, json, os, re, sys
 from collections import Counter, defaultdict
 
