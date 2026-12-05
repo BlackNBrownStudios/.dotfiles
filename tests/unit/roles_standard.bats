@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# roles.md rule 2: every role has a rung. For a subagent the rung is the tools: key of its agent
+# roles.md rule 2: every role has a rung. This reads the public repo's agent files only; the private overlay has no CI here. For a subagent the rung is the tools: key of its agent
 # file, and a file with no tools: key inherits every tool. The doc's rules each carry their why.
 
 setup() {
