@@ -1,5 +1,5 @@
 "use strict";
-// The Overview tab (`kblab`): is everything OK? A strip to each site, then the agents' and ops'
+// The Overview tab (`kblab`): is everything OK? A strip to each site, then work's, the agents' and ops'
 // headline cards from /api/overview (hub_core::cards::overview), each section under a heading that
 // opens its site. A card links to its tab (`#flow`, `#infra`); route() hands a tab another site owns
 // to that site's host (app.js leaveFor), so a card opens its own subdomain. The vitals
