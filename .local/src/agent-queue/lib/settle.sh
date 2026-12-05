@@ -191,7 +191,8 @@ cmd_return() {
   local AQ_RETURN_GATES="" own=""
   [ "${#gtags[@]}" -eq 0 ] || { own="$(find_item "$slug")"; [ -z "$own" ] || own="$(item_row "$own")"; }
   for t in "${gtags[@]}"; do
-    t="${t#\#}"
+    # A queue hold tag (ask:<id>=<option>+<option>) names the same gate: its board form (gate_board_tag).
+    t="${t#\#}"; ! gate_board_tag "$t" || t=$GB
     # A row gated after itself waits on its own close, which never comes; its open row reads pending.
     [ -z "$own" ] || [ "$t" != "after/${own#*:}" ] || die "cannot return $slug behind $t: that is its own row, which would wait on itself for good"
     gw="$( (cmd_gate --json "$t") 2>/dev/null)"
@@ -208,7 +209,7 @@ cmd_return() {
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
   local row; row="$(item_row "$f")"
   if [ -n "$AQ_RETURN_GATES" ] && [ -z "$row" ]; then
-    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; agent-queue requeue $slug --ask <id> | --hold <resource> waits in the queue instead"
+    die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; a wait on a resource is agent-queue requeue $slug --hold <resource>, and on the human, post the ask with --task $slug and stop (fleet-dispatch reap parks it in waiting/)"
   fi
   if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
     die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), ask/<id> (an open ask: agent-ask post one for a blocker that has no row yet), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"

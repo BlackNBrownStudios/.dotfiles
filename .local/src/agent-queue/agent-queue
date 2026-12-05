@@ -105,8 +105,8 @@
 #       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
 #       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
-#   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to queued, held on that agent-hold
-#       or ask (hold:<res>, ask:<id>), row or no row: dispatch starts it once that clears
+#   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
+#       resource (hold:<res>): dispatch starts it once that frees
 #   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
 #       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see cmd_handoff
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
