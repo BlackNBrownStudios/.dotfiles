@@ -47,7 +47,7 @@ _test_pick_names() {
 # but a name character; none prints nothing. With `.` a dot is a name character too, so the
 # alternation is bounded like a path.
 _test_pick_word_re() {
-  awk -v c="A-Za-z0-9${1-}_-" '{gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
+  awk -v c="A-Za-z0-9${1-}_-" '$0 != "" {gsub(/[][\\.*^$+?(){}|]/, "\\\\&"); o=o (o==""?"":"|") $0}
     END {if (o!="") printf "(^|[^%s])(%s)($|[^%s])", c, o, c}'
 }
 # _test_pick_aliases: `VAR repo-path` for each `VAR="$REPO_ROOT/<path>"` the shared helpers
@@ -95,6 +95,14 @@ _test_pick_expand() {
     _TEST_PICK_LIBS+=$l$'\n'
     [ -z "$names" ] || funcs+=$l$'\n' touched+=$names$'\n'
   done < <(grep -E "$_TEST_PICK_LIB_RE" <<<"$1" || true)
+  # Only a file a script sources is matched apart (_test_pick_hop_hit): one that nothing outside
+  # tests/ sources runs as a command, and a script that runs it by path runs all of it
+  # (worktree-remove.sh runs .local/src/tmux/worktree.sh, ar-4309). Limit: a lib that one script
+  # sources and another runs by path is judged as sourced.
+  _TEST_PICK_LIBS="$(while read -r l; do
+    # Not grep -q: it would stop reading, and under pipefail the writer's SIGPIPE fails the pipe.
+    [ -n "$l" ] && _test_pick_sourcers "$l" | grep -v '^tests/' >/dev/null && echo "$l"
+  done <<<"$_TEST_PICK_LIBS" || true)"
   if [ -n "$touched" ]; then
     # The calls close over the files that can share a process with a touched function: the changed
     # libs, the libs that source one, and every file those source (an entry sources pass.sh and
@@ -204,21 +212,19 @@ _test_pick_sourced() {
 # _test_pick_sourcers <lib paths, one a line>: the tracked files with an uncommented `. <path>` or
 # `source <path>` line that names one of them (_test_pick_resolve), its basename bounded by a
 # non-name character on both sides, or with an assignment that names one, `VAR="${VAR:-<path>}"`,
-# and a source line of that variable, `. "$VAR"`: mkt and project-timeline source project-name.sh
-# that way, and a test hands them the lib through VAR (_test_pick_unpoint).
+# and a source line of a variable, `. "$VAR"`: mkt and project-timeline source project-name.sh
+# that way, event-catalogue through a second variable, and a test hands them the lib through VAR
+# (_test_pick_unpoint).
 _test_pick_sourcers() {
   local -a args=()
   local f
   while read -r f; do [ -n "$f" ] && args+=(-e "${f##*/}"); done <<<"$1"
   [ "${#args[@]}" -gt 0 ] || return 0
   {
-    # `V <file> <var>` for each variable a file sources the value of, first, for the join below.
+    # `V <file>` for each file that sources the value of a variable, first, for the join below.
     git -C "$_TEST_PICK_REPO" grep -nIE '(\.|source)[[:space:]]+"?\$' 2>/dev/null | awk -F: '
-      { t = substr($0, length($1) + length($2) + 3); if (t ~ /^[[:space:]]*#/) next
-        while (match(t, /(^|[[:space:];&|({])(\.|source)[[:space:]]+"?\$\{?[A-Za-z_][A-Za-z0-9_]*/)) {
-          v = substr(t, RSTART, RLENGTH); sub(/.*\$\{?/, "", v); print "V\t" $1 "\t" v
-          t = substr(t, RSTART + RLENGTH)
-        } }'
+      { t = substr($0, length($1) + length($2) + 3)
+        if (t !~ /^[[:space:]]*#/ && t ~ /(^|[[:space:];&|({])(\.|source)[[:space:]]+"?\$\{?[A-Za-z_]/) print "V\t" $1 }'
     git -C "$_TEST_PICK_REPO" grep -nIF "${args[@]}" 2>/dev/null |
       PICK_SOURCE_RE=$_TEST_PICK_SOURCE_RE awk -F: -v names="$(sed 's#.*/##' <<<"$1" | sort -u | tr '\n' '|')" "$_TEST_PICK_TAIL_AWK"'
         BEGIN { n = split(names, nm, "|") }
@@ -238,7 +244,7 @@ _test_pick_sourcers() {
               off = k
             }
           } }'
-  } | awk -F'\t' '$1 == "V" { src[$2 "\t" $3]; next } $1 == "S" || ($2 "\t" $4) in src { print $2 "\t" $3 }' |
+  } | awk -F'\t' '$1 == "V" { src[$2]; next } $1 == "S" || $2 in src { print $2 "\t" $3 }' |
     _test_pick_resolve | awk -F'\t' 'NR == FNR { want[$0]; next } $2 in want { print $1 }' <(printf '%s\n' "$1") - | sort -u
 }
 
@@ -813,5 +819,5 @@ test_picked() {
 # .config/shared-hooks/project-name.sh picked all 39 files that load it (ar-7619). The source stays,
 # so copying the directory itself still picks.
 _test_pick_undest() {
-  sed -E '/(^|[;&|({])[[:space:]]*(cp|mv|ln|install)[[:space:]]/ s/[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"']+)[[:space:]]*$//'
+  sed -E '/(^|[;&|({])[[:space:]]*(cp|mv|ln|install)[[:space:]][^;&|]*$/ s/[[:space:]]+("[^"]*"|'"'"'[^'"'"']*'"'"'|[^[:space:]"'"'"']+)[[:space:]]*$//'
 }

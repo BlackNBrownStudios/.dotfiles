@@ -546,6 +546,8 @@ _file_change() {
   _lib_add .config/hooks/pn.sh '# pn.sh: a hook lib' 'pn_one() {' '  echo one' '}' 'pn_two() {' '  echo two' '}'
   _lib_add .local/bin/iota-tool '. "$HOME/.config/hooks/pn.sh"' 'pn_one'
   _lib_add .local/bin/kappa-tool 'PN_LIB="${PN_LIB:-$HOME/.config/hooks/pn.sh}"' '. "$PN_LIB"' 'pn_two'
+  _lib_add .local/bin/mu-tool 'L="$HOME/.config/hooks/pn.sh"' 'PN_LIB="${PN_LIB:-$L}"' '. "$PN_LIB"' 'pn_two'
+  _lib_add .local/bin/lambda-tool 'pn_two'
   local hop='run "$REPO_ROOT/.local/bin/kappa-tool"' ptr=$'export PN_LIB="$REPO_ROOT/.config/hooks/pn.sh"\nrun kappa-tool'
   _file_change .config/hooks/pn.sh 's/a hook lib/the hook lib/'
   local t
@@ -558,8 +560,13 @@ _file_change() {
     run test_picked .config/hooks/pn.sh tests/x.bats <<<"$t"
     assert_success
   done
-  run test_picked .config/hooks/pn.sh tests/x.bats <<<'run iota-tool'
-  assert_failure
+  # mu-tool names the lib in a second variable; lambda-tool calls pn_two but never loads the lib.
+  run test_picked .config/hooks/pn.sh tests/x.bats <<<'run mu-tool'
+  assert_success
+  for t in 'run iota-tool' 'run "$REPO_ROOT/.local/bin/lambda-tool"'; do
+    run test_picked .config/hooks/pn.sh tests/x.bats <<<"$t"
+    assert_failure
+  done
   # A test that uses the pointer's variable itself keeps the line.
   run test_picked .config/hooks/pn.sh tests/x.bats <<<$'export PN_LIB="$REPO_ROOT/.config/hooks/pn.sh"\n. "$PN_LIB"'
   assert_success
@@ -575,5 +582,20 @@ _file_change() {
   run test_picked "$c" tests/x.bats <<<'cp -r "$REPO_ROOT/.config/shared-hooks/" "$HOME/.config/"'
   assert_success
   run test_picked "$c" tests/x.bats <<<'ls "$HOME/.config/shared-hooks/"'
+  assert_success
+  run test_picked "$c" tests/x.bats <<<'cp a b && ls "$HOME/.config/shared-hooks/"'
+  assert_success
+}
+
+# A changed script nothing sources runs as a command: one function changed in it still picks a test
+# that runs a script which runs it by path (worktree-remove.sh runs worktree.sh, ar-4309).
+@test "picker: a function change in a script that is run by path, not sourced, still picks through the one-level hop (ar-7619)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/src/tt/tt.sh 't_go() {' '  echo a' '}' '"$@"'
+  _lib_add .local/bin/runner '"$HOME/.local/src/tt/tt.sh" "$@"'
+  _file_change .local/src/tt/tt.sh 's/echo a/echo A/'
+  run test_picked .local/src/tt/tt.sh tests/x.bats <<<'run "$REPO_ROOT/.local/bin/runner"'
   assert_success
 }
