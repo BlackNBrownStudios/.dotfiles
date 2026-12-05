@@ -268,7 +268,9 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"   # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the daily cap)
+    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
+    # and, on its second line, the reason notes says on stderr
+    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
     [ -f "$f" ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,

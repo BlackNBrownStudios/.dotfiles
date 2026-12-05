@@ -363,12 +363,13 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
 @test "reap: a stuck item whose agent board refuses the row says so on stderr, pages nobody, and files it once the board takes it" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/pr.state"
-  touch "$NOTES_FIXTURE/refuse.game"
+  printf '6\ngame takes a session row only as an evidenced fault\n' > "$NOTES_FIXTURE/refuse.game"
   run cmd_reap
   printf '%s 0\n%s\n' "$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))" "$(sed -n 2p "$FLEET_DISPATCH_DIR/stuck/fix-crash")" > "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (not filed: the game board did not take the row (notes exit 1))'
-  assert_output --partial 'fleet-dispatch: the game board did not take the row (notes exit 1): chore(review): reap has not read PR o/game#12'
+  assert_output --partial 'agent row for queue item fix-crash (not filed: the game board did not take the row (notes exit 6))'
+  # notes' own reason rides on the line, since exit 6 is the gate or the daily cap and only it tells which (ar-7558)
+  assert_output --partial 'fleet-dispatch: the game board did not take the row (notes exit 6: game takes a session row only as an evidenced fault): chore(review): reap has not read PR o/game#12'
   # NEGATIVE CONTROL: a refused row is not marked filed, so the next pass tries again
   run cmd_reap
   assert_output --partial 'not filed: the game board did not take the row'
