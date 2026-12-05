@@ -249,7 +249,7 @@ room_sessions() {
   fleet_hosts >/dev/null
   while read -r host server sess; do
     session_live "$sess" "$server" "$host"; echo "$host|$server|$sess $?"
-  done < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.host // "") != "" and .host != $me)
+  done < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.mode // "") != "job" and (.host // "") != "" and .host != $me)
     | .host as $h | (.session // "") | select(contains(":")) | index(":") as $i | "\($h) \(.[:$i]) \(.[$i + 1:])"] | unique[]' <<<"$1" 2>/dev/null)
 }
 

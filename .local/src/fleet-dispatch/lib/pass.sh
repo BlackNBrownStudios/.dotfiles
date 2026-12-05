@@ -289,7 +289,8 @@ kick_start() {
   # within a kick, not at the next timed pass.
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
   # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
-  # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539).
+  # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
+  # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
   [ -n "${GATES_LOADED:-}" ] || { load_gates; pass_mark gates; }
   pass_reset
   pace_target
