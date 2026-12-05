@@ -10,6 +10,10 @@
 # old revision kept for rollback) still has a report but runs nothing, so it is left out. The sentinel `home-k3s-trivy-criticals`
 # watch runs this with --max as a ratchet bound: it only goes down, as bumps land.
 #
+# lease: tools - it lists every workload kind cluster-wide, which the fleet lanes' scoped kubeconfig
+# cannot (Forbidden on statefulsets and daemonsets), so a Sentinel probe of it runs on the tools holder
+# (sentinel-manifest reads this line; ar-7612).
+#
 # A workload whose scan failed has no report and would count 0, so the total would read low
 # (frigate 0.18.3's scan failed on 2026-11-23 and the count read 236, not 262). Every container of
 # a live workload (a ReplicaSet with replicas, a StatefulSet with replicas, a DaemonSet with pods,
