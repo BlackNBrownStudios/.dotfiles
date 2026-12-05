@@ -564,10 +564,12 @@ died() {
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-5-3,verify-gm-6-2'
   # gm-5's session died: its next try has its own slug; gm-6 failed for another reason and stays spent
   # (negative control), as does a died note that is only an older run's (`was:`)
-  died verify-gm-5-3
+  died verify-gm-5-3 'session game-agent-3 ended before it closed the item (end_reason: stopped)'
   died verify-gm-6-2 'PR o/r#1 closed unmerged; session game-agent-4 ended; was: session game-agent-4 ended before it closed the item'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  run agent-queue show verify-gm-6-2-t2 --json
+  assert_failure
   assert_equal "$(jq -r '[.title, .from] | join("|")' <<<"$(agent-queue show verify-gm-5-3-t2 --json)")" 'check(epics): verify gm-5 ranked matches|auto:epics'
   # the same pass again adds nothing: the try is queued
   reconcile_epics
