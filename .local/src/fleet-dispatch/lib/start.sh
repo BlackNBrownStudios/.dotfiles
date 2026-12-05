@@ -746,18 +746,28 @@ fix_ci_brief() {
 # names, and its session ended without merging it (a --pr-only run, fix-ci, or a window closed for takeover). This session decides it as one row of ingest-prs: land it through
 # agent-land, close it with the reason, or ask the human, and only that.
 land_brief() {
-  local slug pr n head why repo='' land_repo=''
+  local slug pr n head why repo='' land_repo='' dir fj='' how co
   IFS=$'\x1f' read -r slug pr n head why < <(jq -r '(.land_tries | split(" ")) as $t | [.slug, .pr, $t[0], ($t[1] // ""), ($t[2] // "")] | join("\u001f")' <<<"$1")
   [[ "$pr" != */*#* ]] || { repo=" -R ${pr%#*}"; land_repo=" --repo ${pr%#*}"; }
+  # A Forgejo PR is read with its API and git, as so_pr_view read it green: gh -R reads the GitHub mirror,
+  # whose same number is another PR (ar-6518 was briefed .dotfiles-private#194, an October GitHub PR).
+  [[ "$pr" != */*#* ]] || { dir=$(pr_repo_dir "$pr" "$(jq -r '.project // ""' <<<"$1")"); [ -z "$dir" ] || fj=$(so_ref_forgejo "$pr" "$dir" 2>/dev/null) || fj=''; }
+  if [ -n "$fj" ]; then
+    how="it is on Forgejo ($fj), not GitHub: gh reads the GitHub mirror, whose #${pr##*#} is another PR, so use no gh for it. Its title, body, branches and head: $(fj_pr_read "$fj" "${pr##*#}"); its checks: the same curl on commits/<sha>/status; its diff: git fetch <remote> <base> <head branch> && git diff <remote>/<base>...<remote>/<head branch>, where <remote> is this checkout's remote on ${fj%%/*} (git remote -v)"
+    co="git worktree add ~/.worktrees/<repo>-<head branch> -b <head branch> <remote>/<head branch>"
+  else
+    how="gh pr view ${pr##*#}$repo, its diff and checks"
+    co="gh pr checkout ${pr##*#}$repo"
+  fi
   if [ "$why" = conflict ]; then
     echo "This is agent-queue item $slug. Its PR $pr is open and in conflict with its base${head:+ at ${head:0:12}}, so its checks cannot run, and the session that opened it has ended without merging it, so this session decides it: merge its base into its branch and resolve the conflicts (never a rebase or a force push), then land it, or close it (try $n of $DISPATCH_FIX_TRIES)."
   else
     echo "This is agent-queue item $slug. Its PR $pr is open and green${head:+ at ${head:0:12}}, and the session that opened it has ended without merging it, so this session decides it: land it or close it (try $n of $DISPATCH_FIX_TRIES)."
   fi
   echo
-  echo "1. Read the PR (gh pr view ${pr##*#}$repo, its diff and checks), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
-  echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch (gh pr checkout ${pr##*#}$repo; when another worktree has the branch, work in that one), merge its base in if it is behind, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug in the foreground."
-  echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, or why it is no longer wanted), never deleting the branch, and end: reap fails the item on its closed PR."
+  echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
+  echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in if it is behind, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug in the foreground."
+  echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, or why it is no longer wanted)${fj:+ through the Forgejo API (POST issues/${pr##*#}/comments, then PATCH pulls/${pr##*#} with {\"state\": \"closed\"\}, on the same URL)}, never deleting the branch, and end: reap fails the item on its closed PR."
   if headless "$2"; then no_human "$slug"; else echo "If the verdict is the human's call (a product decision, or a repo that needs their approval to merge), file it with agent-ask post (options land and close, your recommendation in --recommend) and end: the item waits on the answer."; fi
 }
 

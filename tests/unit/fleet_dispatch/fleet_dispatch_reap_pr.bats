@@ -650,6 +650,25 @@ OUT
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 444444444444, try 1 of 2)'
 }
 
+# ar-6518: the lander of .dotfiles-private#194, a Forgejo PR, was told `gh pr view 194 -R`, which read the GitHub mirror's #194, merged in October.
+@test "land brief: a Forgejo PR is read, checked out and closed through Forgejo, never gh" {
+  fj_item open success
+  agent-queue set fix-crash "land_tries=1 $OID" pr_owner=land >/dev/null
+  run land_brief "$(agent-queue show fix-crash --json)" claude
+  assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
+  assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
+  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head branch> -b <head branch> <remote>/<head branch>'
+  assert_output --partial 'PATCH pulls/12 with {"state": "closed"}, on the same URL), never deleting the branch'
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
+  refute_output --partial 'gh pr '
+  # NEGATIVE CONTROL: the same ref with no Forgejo remote is a GitHub PR, read with gh.
+  git -C "$SANDBOX/repos/game" remote remove forgejo
+  run land_brief "$(agent-queue show fix-crash --json)" claude
+  assert_output --partial 'gh pr view 12 -R o/game, its diff and checks'
+  assert_output --partial 'gh pr checkout 12 -R o/game;'
+  refute_output --partial 'Forgejo'
+}
+
 # ar-3741: a PR in conflict with its base runs no checks, so it read NONE and sat in review with no owner.
 @test "reap: takeover: a PR in conflict with its base gets a lander told to merge the base in, whatever its checks read" {
   local h1=1111111111111111111111111111111111111111
