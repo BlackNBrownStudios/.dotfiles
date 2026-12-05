@@ -41,7 +41,7 @@ widget_spacing = 6
 
 [[bar.default.capsule_group]]
 id = "work"
-members = ["health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "chain-review", "chain-done"]
+members = ["health", "providers", "needs", "chain-inbox", "projects", "chain-queued", "chain-running", "ci", "chain-done"]
 fill = "surface_container_high"
 border = "on_surface_variant"
 padding = 8.0
@@ -150,9 +150,9 @@ type = "dotfiles/chips:chip"
 module = "custom/chain-running"
 divider = "after"
 
-[widget.chain-review]
+[widget.ci]
 type = "dotfiles/chips:chip"
-module = "custom/chain-review"
+module = "custom/ci"
 divider = "after"
 
 [widget.chain-done]

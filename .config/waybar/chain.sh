@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Waybar module: one stage of the work chain, custom/chain-<state> (plan jsut-vectorized-crown P3).
 # They sit after the heart, Needs and Projects, in flow.json order, each its flow.json chip icon:
-#   <mail> 1.4k | <list> 49 | <robot> 27 x2 | <server> 18 | <check> 10 (the board is on Projects)
+#   <mail> 1.4k | <list> 49 | <robot> 27 x2 | CI r:7 q:3 | <check> 10 (the board is on Projects, CI is ci_runners.sh)
 # It lays out one node of `hub bar --json` .chain (hub-core chain.rs), which the fleet lease
 # holder's agent-mqtt-publish sends retained as agents/<host>/summary/bar, and counts nothing
 # (dashboards.md rule 8): the count, its sub-count, its tone, why and the dropdown rows are hub-core's.
@@ -12,7 +12,9 @@
 # Hover: the stage and its count, why when not ok, the node's rows (worst first, at most 8, then
 # +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
 #
-# Usage: chain.sh <state>    a flow.json state id with a chip (inbox queued running review done)
+# Usage: chain.sh <state>    a flow.json state id with a chip (inbox queued running done). The
+#                          bar has no review chip: a PR is its session's (the sessions PR column), and
+#                          the CI place is custom/ci, the runner view (ci_runners.sh).
 #
 # Env: AGENT_MQTT_HOST/AGENT_MQTT_PORT (else ~/.config/agent-mqtt.env), AGENT_FLOW_FILE (the chip
 # word when no document came), CHAIN_CACHE, CHAIN_NOW, COMMS_CHANNELS.
@@ -31,8 +33,8 @@ LATE_SECS=300
 # How long mosquitto_sub listens at most once subscribed; --retained-only ends it sooner. Retained
 # copies arrive with the subscribe, so 1s reads them all (2.0s a read from the workstation, 1.0s of it the connect, 2026-11-21).
 WAIT_SECS=1
-# The six chips tick together: the first takes the broker read under the lock and the rest take its
-# copy while it is this young, so a tick is one read, not six.
+# The chain chips tick together: the first takes the broker read under the lock and the rest take its
+# copy while it is this young, so a tick is one read, not one per chip.
 SHARE_SECS=10
 # A chip waits this long for another chip's read before it reads on its own.
 LOCK_SECS=5
