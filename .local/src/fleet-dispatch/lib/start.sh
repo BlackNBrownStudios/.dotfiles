@@ -207,12 +207,14 @@ start_lock_item() {
   [ -n "$harness" ] || [ -n "$model" ] || ! cloud_routed "$item" || harness=claude-cloud
   # Before the lock: model-lane may ask an LLM (20s timeout), and another start must not wait on it.
   verdict=${START_VERDICT:-}; [ -n "$verdict" ] || [ -n "$model" ] || verdict=$(lane_pick "$item" "$harness")
-  # One start of a queue item at a time, from the queued check until the item is running: on
-  # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. fd 7
-  # closes when this item is running, or when the caller (start_item, or the process) ends. A child that
-  # can outlive the start (wt new, which may start the tmux server) runs under no_inherit, or it holds fd 7 on.
-  mkdir -p "$DIR"; exec 7>"$DIR/.start.lock"
-  flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start held the queue lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
+  # One start of each queue item at a time, from the queued check until the item is running: on
+  # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. The lock is
+  # the item's own: one lock for every start (#812) held each start's wt new, so the fleet started
+  # one session a minute (2026-12-05). fd 7 closes when this item is running, or when the caller
+  # (start_item, or the process) ends. A child that can outlive the start (wt new, which may start
+  # the tmux server) runs under no_inherit, or it holds fd 7 on.
+  mkdir -p "$DIR/.start"; exec 7>"$DIR/.start/$item.lock"
+  flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start of $item held its lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
   return 0
 }
 
