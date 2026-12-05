@@ -101,9 +101,9 @@ start_items() {
       # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
       if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
       elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
-      # A full project share or sprint's slots hold by design: cmd_run goes on to the board for another project's
+      # A full project share, a sprint's slots or no checkout here (the queue-age watch and hosts' unplaceable line report one no worker ever takes) hold by design: cmd_run goes on to the board for another project's
       # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-      elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* ]]; then
+      elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* || "$PICK_WHY" == "no checkout here"* ]]; then
         if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
       # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
       elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
@@ -194,7 +194,7 @@ held_pass_why() {
     END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$6" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || lead='no checkout here'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
+  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
   elif [ "$2" -ge "$3" ]; then lead=cluster lk=cluster
   fi
   if [ -n "$lk" ]; then
@@ -205,11 +205,11 @@ held_pass_why() {
 }
 
 # held_waits <waits> <causes> -> the tail of a held pass's reason. "every queue item waits" reads as a full
-# stop when a project-scoped hold (cluster, share, sprint) is in the mix, so it says what waits on units or pace instead
+# stop when a project-scoped hold (cluster, share, sprint, checkout) is in the mix, so it says what waits on units or pace instead
 # (ar-7280). Any other <waits> (a floor pass's own) stands.
 held_waits() {
   local n
-  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(cluster|share|sprint)$/ { f = 1 } END { exit !f }' <<<"$2"; then
+  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(cluster|share|sprint|checkout)$/ { f = 1 } END { exit !f }' <<<"$2"; then
     echo "$1"; return
   fi
   n=$(awk -F'\t' '$1 == "units" || $1 == "machine" { c++ } END { print c + 0 }' <<<"$2")

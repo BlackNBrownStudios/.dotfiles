@@ -515,6 +515,9 @@ done_on() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   refute_output --partial 'no repo to cut a worktree from'
   assert_output --partial "this machine has no checkout of $SANDBOX/repos/game, and no fleet worker with one takes it now"
+  # A hold by design, like a full share: NOOP, never the BLOCKED fleet-liveness reads as a stall.
+  assert_output --partial 'no checkout here for game: '
+  assert_equal "$(outcome)" NOOP
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "the item left the queue: $output"
   # Negative control: with the checkout here, the same pass starts it here.
