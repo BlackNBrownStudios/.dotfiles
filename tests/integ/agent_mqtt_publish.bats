@@ -627,16 +627,22 @@ sessions_figures() {
 # true only while UNTIL is ahead and the watch is still red, so a lapsed or OK one never hides.
 @test "a watch is quarantined only while its quarantine is in force and it is still red" {
   now=$(date +%s)
-  printf '%s ar-1 %s waits on the provider\n' $(( now + 3600 )) "$now" > "$WATCH_STATE_DIR/skill-drift.quarantine"
+  # the store's quarantine dir, the one record every lease holder reads (ar-7628)
+  export SENTINEL_QUARANTINE="$SANDBOX/quarantine"; mkdir -p "$SENTINEL_QUARANTINE"
+  printf '%s ar-1 %s waits on the provider\n' $(( now + 3600 )) "$now" > "$SENTINEL_QUARANTINE/skill-drift.quarantine"
   seed_watch lapsed TRIP
-  printf '%s ar-1 %s gone\n' $(( now - 60 )) "$now" > "$WATCH_STATE_DIR/lapsed.quarantine"
+  printf '%s ar-1 %s gone\n' $(( now - 60 )) "$now" > "$SENTINEL_QUARANTINE/lapsed.quarantine"
   seed_watch green OK
-  printf '%s ar-1 %s fine\n' $(( now + 3600 )) "$now" > "$WATCH_STATE_DIR/green.quarantine"
+  printf '%s ar-1 %s fine\n' $(( now + 3600 )) "$now" > "$SENTINEL_QUARANTINE/green.quarantine"
+  # a copy left in this machine's watch state is not the record
+  seed_watch local-only TRIP
+  printf '%s ar-1 %s stale\n' $(( now + 3600 )) "$now" > "$WATCH_STATE_DIR/local-only.quarantine"
   run "$PUB" --quiet
   assert_success
   assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/skill_drift)")" true
   assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/lapsed)")" false
   assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/green)")" false
+  assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/local_only)")" false
 }
 @test "a scheduled runner whose last run STALLED, or any runner whose state is error, is failed" {
   seed_runner beta

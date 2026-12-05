@@ -11,13 +11,14 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn paths(root: &Path) -> Paths {
-    for d in ["holds", "watches", "state"] {
+    for d in ["holds", "watches", "state", "quarantine"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     Paths {
         holds: root.join("holds"),
         watches: root.join("watches"),
         state: root.join("state"),
+        quarantine: root.join("quarantine"),
         stages: root.join("flow.json"),
     }
 }
@@ -203,7 +204,7 @@ fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
 fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
     let root = scratch("quarantine");
     let p = paths(&root);
-    for n in ["a-red", "b-old", "c-none", "d-bad"] {
+    for n in ["a-red", "b-old", "c-none", "d-bad", "e-ended"] {
         std::fs::write(
             root.join(format!("watches/{n}.yaml")),
             format!("name: {n}\n"),
@@ -212,7 +213,7 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
         std::fs::write(root.join(format!("state/{n}.state")), "TRIP\n").unwrap();
     }
     let q = |n: &str, body: &str| {
-        std::fs::write(root.join(format!("state/{n}.quarantine")), body).unwrap()
+        std::fs::write(root.join(format!("quarantine/{n}.quarantine")), body).unwrap()
     };
     q(
         "a-red",
@@ -223,6 +224,14 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
         &format!("{} ar-9 {} was parked\n", NOW - 1, NOW - 90_000),
     );
     q("d-bad", "soon nobody\n");
+    // an ended quarantine is an empty file, so a renewal elsewhere never meets a delete in the store
+    q("e-ended", "");
+    // the machine-local state dir is not where a quarantine lives: a copy left there is not read
+    std::fs::write(
+        root.join("state/c-none.quarantine"),
+        format!("{} ar-9 {} a stale local copy\n", NOW + 3600, NOW - 60),
+    )
+    .unwrap();
     let w = watches_of(&p, NOW);
     let got: Vec<(&str, Option<&str>)> = w
         .rows
@@ -240,7 +249,8 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
             ("a-red", Some("ar-9")),
             ("b-old", None),
             ("c-none", None),
-            ("d-bad", None)
+            ("d-bad", None),
+            ("e-ended", None)
         ]
     );
     assert_eq!(w.quarantined, 1);

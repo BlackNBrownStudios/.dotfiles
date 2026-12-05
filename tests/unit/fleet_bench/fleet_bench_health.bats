@@ -12,8 +12,8 @@ setup() {
   SM="$REPO_ROOT/.local/bin/sentinel-manifest"
   export HEALTH_MANIFEST_CMD="$SM" BENCH_LIB_DIR="$REPO_ROOT/.local/lib"
   export FLEET_ARCH_DOC="$SANDBOX/ARCHITECTURE.md" HEALTH_EXCLUDE="$SANDBOX/health-exclude"
-  export TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_WATCH_STATE="$SANDBOX/state"
-  mkdir -p "$TRIAGE_WATCHES" "$TRIAGE_WATCH_STATE"
+  export TRIAGE_WATCHES="$SANDBOX/watches" TRIAGE_WATCH_STATE="$SANDBOX/state" SENTINEL_QUARANTINE="$SANDBOX/quarantine"
+  mkdir -p "$TRIAGE_WATCHES" "$TRIAGE_WATCH_STATE" "$SENTINEL_QUARANTINE"
   cat > "$FLEET_ARCH_DOC" <<'EOF'
 # Fleet architecture
 
@@ -135,7 +135,7 @@ watch() {
 
 @test "health: a quarantined red reads TRIP/Q, a warning that turns no part red, and a live TRIP still wins" {
   printf TRIP > "$TRIAGE_WATCH_STATE/queue-watch.state"
-  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$TRIAGE_WATCH_STATE/queue-watch.quarantine"
+  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/queue-watch.quarantine"
   run "$SUBJECT" health
   assert_line --regexp '^Dispatch +TRIP/Q +queue-watch=TRIP/Q$'
   assert_line --partial 'fleet health GAPS: 4 parts, 1 OK, 0 TRIP, 0 ERROR, 1 UNCOVERED, 2 TRIP/Q (quarantined: Asks, Dispatch)'
@@ -148,8 +148,8 @@ watch() {
 
 @test "health: a quarantined watch that names a red its quarantine does not cover reads TRIP, not TRIP/Q (ar-3916)" {
   printf TRIP > "$TRIAGE_WATCH_STATE/queue-watch.state"
-  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$TRIAGE_WATCH_STATE/queue-watch.quarantine"
-  printf 'TRIP exit 1\nRED dispatch 3 rows stuck\n' > "$TRIAGE_WATCH_STATE/queue-watch.quarantine.covers"
+  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/queue-watch.quarantine"
+  printf 'TRIP exit 1\nRED dispatch 3 rows stuck\n' > "$SENTINEL_QUARANTINE/queue-watch.quarantine.covers"
   printf 'TRIP exit 1\nRED dispatch 5 rows stuck\n' > "$TRIAGE_WATCH_STATE/queue-watch.out"
   run "$SUBJECT" health
   assert_line --regexp '^Dispatch +TRIP/Q +queue-watch=TRIP/Q$'
@@ -162,7 +162,7 @@ watch() {
 @test "health: every part covered with one quarantined reads GAPS, not GREEN, and exits 0; a zero-padded UNTIL is decimal" {
   watch lifecycle-watch OK '[Lifecycle]'
   printf TRIP > "$TRIAGE_WATCH_STATE/runner-watch.state"
-  printf '0%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$TRIAGE_WATCH_STATE/runner-watch.quarantine"
+  printf '0%s ar-1 %s waits on a fix\n' "$(( $(date +%s) + 3600 ))" "$(date +%s)" > "$SENTINEL_QUARANTINE/runner-watch.quarantine"
   run "$SUBJECT" health
   assert_success
   assert_line --regexp '^Runners +TRIP/Q '
@@ -171,7 +171,7 @@ watch() {
 
 @test "health negative control: a quarantine past its UNTIL reads red again" {
   printf TRIP > "$TRIAGE_WATCH_STATE/queue-watch.state"
-  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) - 60 ))" "$(( $(date +%s) - 7200 ))" > "$TRIAGE_WATCH_STATE/queue-watch.quarantine"
+  printf '%s ar-1 %s waits on a fix\n' "$(( $(date +%s) - 60 ))" "$(( $(date +%s) - 7200 ))" > "$SENTINEL_QUARANTINE/queue-watch.quarantine"
   run "$SUBJECT" health
   assert_failure
   assert_line --regexp '^Dispatch +TRIP +queue-watch=TRIP$'

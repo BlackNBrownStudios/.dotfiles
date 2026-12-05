@@ -257,6 +257,40 @@ load 'common'
   assert_not_called 'wt new'
 }
 
+# 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
+# so every later start and kick waited DISPATCH_START_WAIT and failed. A child that can outlive the start runs under
+# no_inherit, with none of the start's descriptors past stderr.
+@test "a start's wt new, which may start the tmux server, inherits no lock descriptor of the start" {
+  two_items
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  # Negative control: the probe sees a lock descriptor its caller passes down.
+  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"
+  wt >/dev/null; exec 7>&-
+  grep -q '/\.start\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
+  rm "$NOTES_FIXTURE/wt.fds"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_success
+  [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  assert_failure
+}
+
+@test "start --resume opens its tmux session with none of its caller's lock descriptors" {
+  project game beta "$SANDBOX/repos/game"
+  tmux_script 'case "$*" in *new-session*) for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/tmux.fds"; echo %1 ;; *has-session*) exit 1 ;; esac; exit 0'
+  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"
+  # Negative control: a child of `run` does get the descriptor, so the start below is handed it.
+  run bash -c 'readlink /proc/$$/fd/7'
+  assert_output --regexp '/\.start\.lock$'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game \
+    --server default --session fix-crash --cwd "$SANDBOX/repos/game" --resume abc-123
+  exec 7>&-
+  assert_success
+  [ -s "$NOTES_FIXTURE/tmux.fds" ] || fail "tmux new-session never ran: $output"
+  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/tmux.fds"
+  assert_failure
+}
+
 @test "a start that cannot mark its item running closes the session it opened, so no pass starts the item twice (ar-2753)" {
   two_items
   # The queue refuses the move to running, as a lock miss does; every other call goes through.
