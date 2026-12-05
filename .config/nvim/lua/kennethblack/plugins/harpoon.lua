@@ -31,6 +31,32 @@ return {
 
         local harpoon_extensions = require("harpoon.extensions")
         harpoon:extend(harpoon_extensions.builtins.highlight_current_file())
+
+        -- Clear the list. In ~/.notes the notes sync puts its fixed slots back (hub: today's
+        -- daily and the projects index; lab: the index and stage sheets); elsewhere it stays empty.
+        local function clear()
+            harpoon:list():clear()
+            local ok, notes = pcall(require, "notes")
+            if ok and notes.sync_harpoon then notes.sync_harpoon() end
+            vim.notify("harpoon: list cleared")
+        end
+        vim.api.nvim_create_user_command("HarpoonClear", clear, { desc = "Harpoon: clear the list" })
+
+        -- Keys in the quick menu only: X closes the menu (which saves its lines) and then clears,
+        -- so the save cannot land over the clear; J/K move the row under the cursor, saved on close.
+        harpoon:extend({
+            UI_CREATE = function(cx)
+                local function map(lhs, rhs, desc)
+                    vim.keymap.set("n", lhs, rhs, { buffer = cx.bufnr, silent = true, desc = desc })
+                end
+                map("X", function()
+                    harpoon.ui:toggle_quick_menu()
+                    clear()
+                end, "Harpoon menu: clear the list")
+                map("J", "<cmd>silent! move .+1<CR>", "Harpoon menu: move row down")
+                map("K", "<cmd>silent! move .-2<CR>", "Harpoon menu: move row up")
+            end,
+        })
         vim.keymap.set("n", "<leader>a", function() harpoon:list():add() end, { desc = "Harpoon: add file" })
         vim.keymap.set(
             "n",
