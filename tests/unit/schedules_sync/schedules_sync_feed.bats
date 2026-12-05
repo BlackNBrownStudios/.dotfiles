@@ -347,7 +347,7 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   assert_output --partial 'usage: schedules-sync sync [--fill-since'
 }
 
-@test "feed gap: a created range that fills GitHub's 1,000-run cap is halved and each half read; a dead feed reads no gap" {
+@test "feed gap: a created range that fills GitHub's 1,000-run cap is halved, oldest half first, within a per-pass budget; a dead feed reads no gap" {
   game_files
   feed 0 e1 1 false '' "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed success)"
   run "$SUBJECT"
@@ -370,10 +370,24 @@ no_gap() { runs | serve "repos/o/empty/actions/runs?created=$1&per_page=100&page
   run grep -c 'actions/runs?created=' "$GHD/calls"
   assert_output 0
   rm "$KD/down"
-  gap_pass 1762606800
+  # a pass spends one full range's calls past the first range it reads: the older half now, the rest next pass
+  SCHEDULES_GAP_CALLS=10 gap_pass 1762606800
   assert_success
   run grep -c 'o/game/actions/runs?created=2025-11-06T11:00:00Z..2025-11-07T14:00:00Z' "$GHD/calls"
   assert_output 10
+  run jq -r '.repos["github:o/game"].gap_since' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output '2025-11-07T00:30:00Z'
+  run jq -sc '[.[] | select(.id >= 41) | .id] | unique' "$LEDGER"
+  assert_output '[41]'
+  # the next pass starts where it stopped, to an hour into the moved window, and the gap is closed
+  runs "$(gh_run 42 .github/workflows/checks.yml 2025-11-07T09:00:00Z completed failure 1 push)" \
+    | serve 'repos/o/game/actions/runs?created=2025-11-07T00:30:00Z..2025-11-07T14:10:00Z&per_page=100&page=1'
+  SCHEDULES_GAP_CALLS=10 gap_pass 1762607400
+  assert_success
+  run grep -c 'actions/runs?created=2025-11-06T11:00:00Z' "$GHD/calls"
+  assert_output 0
+  run jq -r '.repos["github:o/game"].gap_since // "none"' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output none
   run jq -sc '[.[] | select(.id >= 41) | .id] | unique' "$LEDGER"
   assert_output '[41,42]'
 }

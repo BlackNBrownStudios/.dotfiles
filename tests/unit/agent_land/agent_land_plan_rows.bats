@@ -292,7 +292,7 @@ EOF2
   jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line 'item-row: Task: ar-77 is not one row on any board, left unlinked'
+  assert_line 'item-row: Task: ar-77 is not one open row, nor one done or dropped row, on any board, left unlinked'
   assert_line 'landed #42'
   run board_calls
   refute_output --partial ' done '

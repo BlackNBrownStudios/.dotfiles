@@ -16,6 +16,7 @@ from .config import (
     FEED,
     FEED_LIMIT,
     FEED_PAGES,
+    GAP_CALLS,
     GAP_MIN_SLICE,
     GH_BUDGET,
     GH_CALL_TIMEOUT_S,
@@ -189,47 +190,64 @@ def stale_open(repo, last, fed, exporter, t):
 def feed_gap(entry, exporter, t, fill_since=None):
     """-> (since, until) of a feed repo's runs this machine never read, else None. The feed serves only
     what moved in its window, so a repo whose last pass here (`entry`'s synced_at) is older than that
-    window missed every run that finished in between: the fleet lease sat on another machine for more
-    than a day, or this one was off (ar-5591). A cold entry (no synced_at) reads the window alone, as
-    before; `fill_since` (sync --fill-since) reaches back to a gap from before this check. None while
-    the feed fails: those repos wait for it, and the gap is read once it answers."""
+    window missed every run created in between: the fleet lease sat on another machine for more than a
+    day, or this one was off (ar-5591). A run created before that pass was already in the ledger, and
+    stale_open closes it. A cold entry (no synced_at) reads the window alone, as before; `fill_since`
+    (sync --fill-since) reaches back to a gap a pass already stepped over, and the entry's gap_since is
+    where the last pass's read stopped. None while the feed fails: those repos wait for it."""
     if exporter.get("error"):
         return None
     edge = t - timedelta(seconds=exporter.get("window_secs") or 86400)
     last = when(entry.get("synced_at"))
-    since = [x for x in (last - OVERLAP if last and last < edge else None, fill_since) if x]
+    since = [x for x in (last - OVERLAP if last and last < edge else None, fill_since, when(entry.get("gap_since"))) if x]
     since = max(min(since), t - KEEP) if since else None
     return (since, edge + OVERLAP) if since and since < edge else None
 
 
 def gap_runs(repo, entry, exporter, t, fill_since=None):
     """The runs of `repo`'s feed gap (feed_gap), else []. The pass puts them before the feed's own, so the
-    feed's newer state of a run wins."""
+    feed's newer state of a run wins. A pass spends at most GAP_CALLS on it, oldest first; where it
+    stopped is the entry's gap_since, which the next pass starts from."""
     gap = feed_gap(entry, exporter, t, fill_since)
-    return created_runs(repo, *gap) if gap else []
+    runs, read_to = created_runs(repo, *gap) if gap else ([], None)
+    if gap and read_to < gap[1]:
+        entry["gap_since"] = iso(read_to)
+    else:
+        entry.pop("gap_since", None)
+    return runs
 
 
 def created_runs(repo, since, until):
-    """A GitHub repo's runs created in [since, until], from actions/runs?created=: the one read of a
-    feed gap. GitHub serves at most 1,000 runs of one filtered list (LIST_PAGES pages of 100), so a
-    range that fills them is halved and each half read again, down to GAP_MIN_SLICE."""
-    out, todo = [], [(since, until)]
+    """A GitHub repo's runs created in [since, until] from actions/runs?created=, oldest range first,
+    within GAP_CALLS calls once one range is read, so each pass moves on -> (runs, the time they cover up to). GitHub serves at most 1,000 runs of
+    one filtered list (LIST_PAGES pages of 100), so a range that fills them is halved and each half
+    read again, down to GAP_MIN_SLICE; a slice that still fills them is kept and named. The ends of a
+    range are inclusive, so a run on a halving edge comes twice and is kept once."""
+    out, todo, calls, moved = {}, [(since, until)], 0, False
     while todo:
-        a, b = todo.pop()
+        a, b = todo[0]
+        if moved and calls + LIST_PAGES > GAP_CALLS:
+            return list(out.values()), a
+        todo.pop(0)
         got, whole = [], False
         for page in range(1, LIST_PAGES + 1):
+            calls += 1
             d = gh(f"repos/{repo}/actions/runs?created={iso(a)}..{iso(b)}&per_page=100&page={page}")
             batch = (d.get("workflow_runs") if isinstance(d, dict) else None) or []
             got.extend(batch)
             if len(batch) < 100:
                 whole = True
                 break
-        if whole or b - a <= GAP_MIN_SLICE:
-            out.extend(got)
-        else:
+        if not whole and b - a > GAP_MIN_SLICE:
             mid = a + (b - a) / 2
-            todo += [(a, mid), (mid, b)]
-    return out
+            todo[:0] = [(a, mid), (mid, b)]
+            continue
+        if not whole:
+            print(f"schedules-sync: {repo}: more than {LIST_PAGES * 100} runs created {iso(a)}..{iso(b)}; the rest are not read",
+                  file=sys.stderr)
+        out.update(((r.get("id"), r.get("run_attempt", 1)), r) for r in got)
+        moved = True
+    return list(out.values()), until
 
 
 def gone_attempt(r):

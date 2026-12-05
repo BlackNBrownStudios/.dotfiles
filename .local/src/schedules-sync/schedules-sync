@@ -160,8 +160,9 @@ go to the run ledger, and are the GitHub run source with one exception: a repo w
 this machine is older than the feed's window (the fleet lease sat on another machine, or this one
 was off) missed every run that ended in between, so that pass first reads the runs created from
 an hour before its last pass to an hour into the window from actions/runs?created=<from>..<to>,
-halving a range that fills GitHub's 1,000-run cap (ar-5591); `sync --fill-since` reaches back to a
-gap a later pass already stepped over. Otherwise a pass lists a repo's actions/runs only
+halving a range that fills GitHub's 1,000-run cap, oldest first, at most SCHEDULES_GAP_CALLS (30) gh calls a
+pass once one range is read; the repo's `gap_since` in sync.json is where the next pass goes on (ar-5591).
+`sync --fill-since` reaches back to a gap a later pass already stepped over. Otherwise a pass lists a repo's actions/runs only
 by status (queued, in_progress), and only for the runs the ledger holds open since before the
 feed's window (each run's newest attempt); one no longer in its status's list is read by id, and a
 rerun's older attempt still held open is read from actions/runs/<id>/attempts/<n>. Their

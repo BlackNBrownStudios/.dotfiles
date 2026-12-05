@@ -295,12 +295,14 @@ link_task_row() {
   echo "item-row: linked $proj:$task_id from the body's Task: line"
 }
 
-# record_closed_row <id>: link_task_row's closed case. The row stays closed: set, not link, which would mark
-# it run; the board step then finds it "already closed, left as is".
+# record_closed_row <id>: link_task_row's closed case, a done or dropped row; a dup-closed one is a row nobody
+# worked, so it is left unlinked. The row stays closed: set, not link, which would mark it run; the board
+# step then finds it "already closed, left as is".
 record_closed_row() {
-  local hit prof proj lane out
-  hit=$(notes board --json --id "$1" 2>/dev/null | jq -r '[.rows[]? | select(.state != "open")] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' 2>/dev/null) || hit=''
-  [ -n "$hit" ] || { echo "item-row: Task: $1 is not one row on any board, left unlinked"; return 0; }
+  local feed hit prof proj lane out
+  feed=$(notes board --json --id "$1" 2>&1) || { echo "item-row: notes board --json --id $1 failed ($(lastline "$feed")), so Task: $1 is not linked"; return 0; }
+  hit=$(jq -r '[.rows[]? | select(.state != "open" and (.dup // "") == "")] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  [ -n "$hit" ] || { echo "item-row: Task: $1 is not one open row, nor one done or dropped row, on any board, left unlinked"; return 0; }
   IFS=$'\x1f' read -r prof proj lane <<<"$hit"
   out=$(aq_retry set "$item" "row=$proj:$1" ${lane:+"lane=$lane"} ${prof:+"profile=$prof"} 2>&1) ||
     { echo "item-row: Task: $1 is a closed row, not recorded ($(lastline "$out")): agent-queue set $item row=$proj:$1"; return 0; }
