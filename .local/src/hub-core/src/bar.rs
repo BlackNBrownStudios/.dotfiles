@@ -36,6 +36,15 @@ const HERE: &str = "local";
 /// The cleared board candidates sent: what dispatch would promote after the ready items.
 pub const CANDIDATES_SENT: usize = 3;
 
+/// How long the read of the lease holder's retained bar listens once subscribed, and how long the
+/// whole read may take, connect included: chain.sh's WAIT_SECS and its timeout (retained copies
+/// arrive with the subscribe, so 1 s reads them all).
+const BROKER_WAIT_SECS: &str = "1";
+const BROKER_TIMEOUT_SECS: &str = "4";
+
+/// The broker port when neither the env nor agent-mqtt.env names one.
+const BROKER_PORT: &str = "1883";
+
 /// One live session, the fields of its `SessionRow` a hover line needs.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BarSession {
@@ -643,12 +652,12 @@ fn document_with(
 /// it, but a former holder switched off keeps its retained copy, so the newest `as_of` wins (chain.sh
 /// reads it the same way).
 fn holder_bar(run: &dyn crate::session_actions::Runner, broker: &str) -> Result<Value, String> {
-    let (host, port) = broker.rsplit_once(':').unwrap_or((broker, "1883"));
+    let (host, port) = broker.rsplit_once(':').unwrap_or((broker, BROKER_PORT));
     // --retained-only ends the read once the retained copies arrive; -W bounds the listen, and
     // timeout a broker that never answers the connect.
     let argv = crate::session_actions::argv(&[
         "timeout",
-        "5",
+        BROKER_TIMEOUT_SECS,
         "mosquitto_sub",
         "-h",
         host,
@@ -659,10 +668,15 @@ fn holder_bar(run: &dyn crate::session_actions::Runner, broker: &str) -> Result<
         "agents/+/summary/bar",
         "--retained-only",
         "-W",
-        "2",
+        BROKER_WAIT_SECS,
     ]);
-    let (_, out) = run.output(&argv)?;
-    newest_bar(&out).ok_or_else(|| format!("no summary/bar on {host}:{port}"))
+    // mosquitto_sub exits 27 when -W ends; timeout exits 127 when it cannot start mosquitto_sub.
+    let (code, out) = run.output(&argv)?;
+    newest_bar(&out).ok_or_else(|| match code {
+        0 | 27 => format!("no summary/bar on {host}:{port}"),
+        127 => "mosquitto_sub is not installed".to_string(),
+        _ => format!("cannot reach the broker {host}:{port}"),
+    })
 }
 
 /// The bar document with the newest `as_of` among `mosquitto_sub -v` lines (`<topic> <payload>`).
@@ -690,6 +704,7 @@ fn broker() -> Result<String, String> {
         .map(std::path::PathBuf::from)
         .unwrap_or_else(|| {
             std::env::var_os("XDG_CONFIG_HOME")
+                .filter(|d| !d.is_empty())
                 .map(std::path::PathBuf::from)
                 .unwrap_or_else(|| agent_core::session::home().join(".config"))
                 .join("agent-mqtt.env")
@@ -714,7 +729,7 @@ fn broker_of(host: Option<String>, port: Option<String>, conf: &str) -> Option<S
     let host = set(host).or_else(|| set(line("AGENT_MQTT_HOST")))?;
     let port = set(port)
         .or_else(|| set(line("AGENT_MQTT_PORT")))
-        .unwrap_or_else(|| "1883".into());
+        .unwrap_or_else(|| BROKER_PORT.into());
     Some(format!("{host}:{port}"))
 }
 
@@ -1237,11 +1252,11 @@ mod tests {
         }
     }
 
-    /// A runner that answers `fleet-lease held` with an exit code and mosquitto_sub with retained
-    /// lines (Err: it could not run), and records each command.
+    /// A runner that answers `fleet-lease held` with an exit code and mosquitto_sub with its exit
+    /// code and retained lines, and records each command.
     struct Lease {
         held: i32,
-        sub: Result<String, String>,
+        sub: (i32, String),
         ran: std::cell::RefCell<Vec<String>>,
     }
     impl crate::session_actions::Runner for Lease {
@@ -1254,20 +1269,20 @@ mod tests {
             match cmd.as_str() {
                 "fleet-lease held" => Ok((self.held, String::new())),
                 c if c.starts_with(
-                    "timeout 5 mosquitto_sub -h broker.test -p 1883 -v -t agents/+/summary/bar",
+                    "timeout 4 mosquitto_sub -h broker.test -p 1883 -v -t agents/+/summary/bar",
                 ) =>
                 {
-                    self.sub.clone().map(|o| (27, o))
+                    Ok(self.sub.clone())
                 }
                 other => panic!("unexpected command: {other}"),
             }
         }
     }
 
-    fn lease(held: i32, sub: Result<&str, &str>) -> Lease {
+    fn lease(held: i32, sub: (i32, &str)) -> Lease {
         Lease {
             held,
-            sub: sub.map(str::to_string).map_err(str::to_string),
+            sub: (sub.0, sub.1.to_string()),
             ran: Default::default(),
         }
     }
@@ -1307,7 +1322,7 @@ mod tests {
             "agents/y/summary/bar not json".to_string(),
         ]
         .join("\n");
-        let run = lease(1, Ok(lines.as_str()));
+        let run = lease(1, (27, lines.as_str()));
         let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
         let names: Vec<&str> = doc["hosts"]
             .as_array()
@@ -1322,7 +1337,7 @@ mod tests {
     #[test]
     fn the_holder_and_a_machine_that_knows_no_holder_build_the_bar_here() {
         for held in [0, 2] {
-            let run = lease(held, Err("never read"));
+            let run = lease(held, (27, "never read"));
             let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
             assert_eq!(doc["errors"], json!(["built here"]), "held exit {held}");
             assert_eq!(run.ran.borrow().as_slice(), ["fleet-lease held"]);
@@ -1333,7 +1348,10 @@ mod tests {
     fn an_old_holder_bar_says_how_old_and_an_unread_one_falls_to_the_local_build_named() {
         let run = lease(
             1,
-            Ok(sent("razer_laptop", NOW - 3600, &["razer-laptop"]).as_str()),
+            (
+                0,
+                sent("razer_laptop", NOW - 3600, &["razer-laptop"]).as_str(),
+            ),
         );
         let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
         assert_eq!(doc["hosts"][0]["name"], "razer-laptop");
@@ -1342,20 +1360,15 @@ mod tests {
             "lease holder's bar: the newest summary/bar was sent 1h ago"
         );
 
-        // Negative controls: no retained bar, mosquitto_sub not runnable, no broker configured.
+        // Negative controls: no retained bar, no mosquitto_sub, no broker answering, none set.
+        let set = Ok("broker.test:1883");
         for (sub, broker, why) in [
+            ((27, ""), set, "no summary/bar on broker.test:1883"),
+            ((127, ""), set, "mosquitto_sub is not installed"),
+            ((124, ""), set, "cannot reach the broker broker.test:1883"),
+            ((1, ""), set, "cannot reach the broker broker.test:1883"),
             (
-                Ok(""),
-                Ok("broker.test:1883"),
-                "no summary/bar on broker.test:1883",
-            ),
-            (
-                Err("timeout: mosquitto_sub: No such file"),
-                Ok("broker.test:1883"),
-                "timeout: mosquitto_sub: No such file",
-            ),
-            (
-                Ok(""),
+                (27, ""),
                 Err("no broker: set AGENT_MQTT_HOST in /x"),
                 "no broker: set AGENT_MQTT_HOST in /x",
             ),
