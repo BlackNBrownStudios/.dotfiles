@@ -195,7 +195,7 @@ held_pass_why() {
     END { if (k > 1) for (i = 1; i <= k; i++) print n[o[i]] "\t" o[i] (pc[o[i]] == 0 ? "" : " in " pj[o[i]] (pc[o[i]] > 3 ? "/" pc[o[i]] - 3 " more" : "")) }' <<<"$6" \
     | sort -s -t$'\t' -k1,1nr | awk -F'\t' '{ printf "%s%s on %s", (NR > 1 ? ", " : ""), $1, $2 }')
   if [ "$1" = 1 ]; then lead='run units'
-  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'harness$'\t'* ]] || lead='harness login elsewhere'; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
+  elif [ $(( $2 + $3 )) = 0 ]; then [[ $'\n'"$6" != *$'\n'checkout$'\t'* ]] || { lead='no checkout here' lk=checkout; }; [[ $'\n'"$6" != *$'\n'harness$'\t'* ]] || { lead='harness login elsewhere' lk=harness; }; [[ $'\n'"$6" != *$'\n'overlap$'\t'* ]] || lead='live work overlaps'; [[ $'\n'"$6" != *$'\n'login$'\t'* ]] || lead='cluster login'; [ "$5" = 0 ] || { lead='sprint slots full' lk=sprint; }; [ "$4" = 0 ] || { lead='project share full' lk=share; }
   elif [ "$2" -ge "$3" ]; then lead=cluster lk=cluster
   fi
   if [ -n "$lk" ]; then
@@ -206,11 +206,11 @@ held_pass_why() {
 }
 
 # held_waits <waits> <causes> -> the tail of a held pass's reason. "every queue item waits" reads as a full
-# stop when a project-scoped hold (cluster, share, sprint, checkout) is in the mix, so it says what waits on units or pace instead
+# stop when a project-scoped hold (cluster, share, sprint, checkout, harness) is in the mix, so it says what waits on units or pace instead
 # (ar-7280). Any other <waits> (a floor pass's own) stands.
 held_waits() {
   local n
-  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(cluster|share|sprint|checkout)$/ { f = 1 } END { exit !f }' <<<"$2"; then
+  if [ "$1" != "every queue item waits" ] || ! awk -F'\t' '$1 ~ /^(cluster|share|sprint|checkout|harness)$/ { f = 1 } END { exit !f }' <<<"$2"; then
     echo "$1"; return
   fi
   n=$(awk -F'\t' '$1 == "units" || $1 == "machine" { c++ } END { print c + 0 }' <<<"$2")

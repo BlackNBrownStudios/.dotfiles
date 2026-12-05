@@ -22,12 +22,19 @@ source_host() {
 # read_remote <host> <name> -> the source's usage JSON as its host reads it: `claude-acct usage-source` there,
 # over fleet_host_run, told it is <host> so it reads the row itself. A host= row's login (agy, codex) is on its
 # host only, and the fleet lease holder paces the runs it places there wherever it runs: razer-laptop holding
-# the lease read no agy row, so the agy trainee lanes stood shut from 2026-12-02 (ar-7623).
+# the lease read no agy row, so the agy trainee lanes stood shut from 2026-12-02 (ar-7623). The call is bounded
+# there (CLAUDE_ACCT_REMOTE_TIMEOUT, 45 s: past agy's own 30), and a host that did not answer (ssh 255, or that
+# bound) is remembered for TTL ($CACHE/host-<host>.failed), so its rows cost one wait a TTL, not one each a call.
 read_remote() {
-    local out rc=0
+    local out rc=0 failed="$CACHE/host-$1.failed"
+    if [[ -f "$failed" ]] && (( $(date +%s) - $(stat -c %Y "$failed") < TTL )); then
+        echo "claude-acct: $2: its host $1 did not answer $(( $(date +%s) - $(stat -c %Y "$failed") )) s ago (exit $(cat "$failed")); asked again after ${TTL} s" >&2
+        return 1
+    fi
     declare -F fleet_host_run >/dev/null || . "$ACCT_BIN/../lib/fleet-hosts.sh" ||
         { echo "claude-acct: $2: no fleet-hosts.sh, so its host $1 cannot be asked" >&2; return 1; }
-    out=$(fleet_host_run "$1" env CLAUDE_ACCT_HOST="$1" claude-acct usage-source "$2") || rc=$?
+    out=$(fleet_host_run "$1" timeout -k 5 "${CLAUDE_ACCT_REMOTE_TIMEOUT:-45}" env CLAUDE_ACCT_HOST="$1" claude-acct usage-source "$2") || rc=$?
+    if (( rc == 255 || rc == 124 )) && mkdir -p "$CACHE"; then echo "$rc" > "$failed"; fi
     if (( rc != 0 )) || ! jq -e 'type == "object"' <<< "$out" >/dev/null 2>&1; then
         echo "claude-acct: $2: its host $1 did not read it (exit $rc; host= in $SRC_CONF)" >&2; return 1
     fi

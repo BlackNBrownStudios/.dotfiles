@@ -74,6 +74,13 @@ load 'common'
   CLAUDE_ACCT_HOST=razer FLEET_HOST=other FLEET_INVENTORY="$SANDBOX/empty.yml" run --separate-stderr "$ACCT" status --json
   [ "$(field codex .state <<<"$output")" = unread ]
   [[ "$stderr" == *"codex: its host ws did not read it"* ]] || fail "$stderr"
+  # ws that did not answer is not asked again within the TTL, though it would answer now
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
+  [ "$(field codex .state <<<"$output")" = unread ]
+  [[ "$stderr" == *"codex: its host ws did not answer"*"asked again after 300 s"* ]] || fail "$stderr"
+  touch -d '@1' "$XDG_CACHE_HOME/claude-acct/host-ws.failed"
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
+  [ "$(field codex .state <<<"$output")" = ok ]
   # a name no row has is a fault, for usage-source and the underuse watch
   run --separate-stderr "$ACCT" usage-source nosuch
   assert_failure 3
