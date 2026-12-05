@@ -166,11 +166,12 @@ unreadable: 1 workloads on home-k3s have no current Trivy report, so the count i
 }
 
 @test "a digest-pinned image counts under its plain tag, once beside the same tag unpinned" {
-  reports "$(report app/a app/a:1.0 "$(vuln CVE-1 CRITICAL 1.1)")" "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  reports "$(report app/a app/a:1.0 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-2 CRITICAL 2)")" \
+    "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-3 CRITICAL 3)")"
   run "$REPO_ROOT/.local/bin/trivy-criticals"
   assert_success
-  assert_output '   1 fixable  ghcr.io/app/a:1.0
-Fixable critical CVEs on home-k3s: 1 in 1 images; 0 more have no fix'
+  assert_output '   3 fixable  ghcr.io/app/a:1.0
+Fixable critical CVEs on home-k3s: 3 in 1 images; 0 more have no fix'
 }
 
 @test "a short count already above the bound trips, exit 1, not unreadable" {

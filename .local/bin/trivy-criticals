@@ -86,6 +86,9 @@ if ! reports="$(k vulnerabilityreports -A)" \
         | {repo: (if ($r.reg | test("^(index\\.)?docker\\.io$")) and ($c.repo | contains("/") | not)
                   then "library/" + $c.repo else $c.repo end),
            tag: ($c.tag // (if ($d | length) > 1 then null else "latest" end))};
+      # the tag of a report: a digest-pinned image gets one of <repo>:<tag>, so it is what follows the
+      # last colon; matching and counting both read it here, so one image is never two names
+      def tagof: .artifact.tag // "" | split(":") | last // "";
       nslist("OPERATOR_EXCLUDE_NAMESPACES"; true) as $skip | nslist("OPERATOR_TARGET_NAMESPACES"; false) as $only
       | [$w[0].items[] | select(.kind == "ReplicaSet" and (.spec.replicas // 0) == 0)
          | .metadata.namespace + "/" + .metadata.name] as $idle
@@ -103,8 +106,7 @@ if ! reports="$(k vulnerabilityreports -A)" \
         ] as $want
       | (reduce (.items[] | (.metadata.labels // {}) as $l
            | {key: "\($l["trivy-operator.resource.kind"])/\($l["trivy-operator.resource.namespace"])/\($l["trivy-operator.resource.name"])/\($l["trivy-operator.container.name"])",
-              # a digest-pinned image gets a tag of <repo>:<tag>, so the tag is what follows the last colon
-              repo: .report.artifact.repository, tag: (.report.artifact.tag // "" | split(":") | last // "")}) as $x
+              repo: .report.artifact.repository, tag: (.report | tagof)}) as $x
           ({}; .[$x.key] += [$x])) as $have
       | ([ $want[] | (.image | ref) as $i
           | select(any(($have[.key] // [])[]; .repo == $i.repo and ($i.tag == null or .tag == $i.tag)) | not)
@@ -118,9 +120,7 @@ if ! reports="$(k vulnerabilityreports -A)" \
         | select($l["trivy-operator.resource.kind"] != "ReplicaSet"
                  or ($idle | index($l["trivy-operator.resource.namespace"] + "/" + $l["trivy-operator.resource.name"]) | not))
         | .report as $r
-        # the tag after its last colon, as $have reads it: a digest-pinned image counts under the
-        # same name as the same tag pulled unpinned, never twice
-        | ($r.artifact.tag // "" | split(":") | last // "") as $tag
+        | ($r | tagof) as $tag
         | ( (($r.registry.server // "") | if . == "" then "" else . + "/" end)
             + $r.artifact.repository
             + (if $tag != "" then ":" + $tag else "@" + ($r.artifact.digest // "") end)
