@@ -107,7 +107,8 @@ impl Aim {
 const REQUESTED: &str = "#requested";
 
 /// The row type of a fault: a `fix(area):` row ranks before every other row of its priority
-/// (the hc-1341 rule "faults first"; fleet-dispatch kinds.json ranks the same kind first).
+/// (the hc-1341 rule "faults first"; dotfiles `.config/fleet-dispatch/kinds.json` ranks the same
+/// kind first).
 const FAULT_TYPE: &str = "fix";
 
 /// Days ahead a due date pulls a row up: the same window `fleet-dispatch` RANK_JQ uses.
@@ -147,6 +148,13 @@ impl Rank {
             * 2
             + u64::from(self.req);
         head * 1_000_000 + day
+    }
+
+    /// Whether a window commits the row before the rest of its class: the human asked for it
+    /// or it is a fault. `project_sweep::fit` and the sprint lock (`window`) both read this,
+    /// so a fault is never left out of a window a same-priority `#requested` row takes.
+    pub(crate) fn called_for(&self) -> bool {
+        self.req == 0 || self.fault == 0
     }
 }
 

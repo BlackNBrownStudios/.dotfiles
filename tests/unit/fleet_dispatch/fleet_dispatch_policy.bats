@@ -661,8 +661,9 @@ J
   grep -q 'rank term idle pool unity: game human row gm-9' "$FLEET_DISPATCH_DIR/log.md" || fail "no rank-term log line: $(cat "$FLEET_DISPATCH_DIR/log.md")"
 }
 
-@test "idle pool rank: the term breaks ties inside one head of the feed rank (due, priority, #requested), above age, and moves no row past another head; with no pool idle the feed order stands" {
-  # frank is head * 1e6 + created day (notes-cli Rank::key): head 19 #urgent, 21 #high, 23 #low, no due date.
+@test "idle pool rank: the term breaks ties inside one head of the feed rank (due, priority, fault, #requested), above age, and moves no row past another head; with no pool idle the feed order stands" {
+  # frank is head * 1e6 + created day (notes-cli Rank::key); heads 19 < 21 < 23 stand for three heads in order
+  # (say #urgent, #high, #low), not their real values.
   r() { jq -cn --arg k "$1" --arg p "$2" --argjson fr "$3" --arg pi "$4" \
         '{project: $p, stage: "beta", lane: "human", key: $k, frank: $fr} + (if $pi != "" then {pool_idle: $pi} else {} end)'; }
   rows=$(r ap-1 app 21020000 ''; r gm-9 game 21020010 unity; r gm-7 game 23019000 unity; r ap-2 app 19020020 ''; r ap-3 app 21020005 '')
