@@ -237,6 +237,8 @@ pub fn record(p: &Profile, ev: &Event) {
         }
         Ok(())
     })();
+    // The daily cap counts the fleet's new agent rows from every host's ledger, not this record.
+    crate::gate::ledger_note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());
     }

@@ -58,8 +58,9 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state, never the bulk logs.
-    NOW_PATHS=(queue asks presence lease-ready)
+    # What a write hook (--now) commits: the coordination state, never the bulk logs. intake is each
+    # host's ledger of the new agent rows its boards admitted, which every host's daily cap counts (notes-cli gate.rs).
+    NOW_PATHS=(queue asks presence lease-ready intake)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
@@ -1156,9 +1157,10 @@ rollback_head() {
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.* is its writer's lock and the temp file it renames over the overrides (lib/settings.sh).
+# settings/overrides.* is its writer's lock and the temp file it renames over the overrides (lib/settings.sh);
+# intake/*.tmp is the temp file a prune of a host's intake ledger renames over it (notes-cli gate.rs).
 LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*')
+  'settings/overrides.*' 'intake/*.tmp')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
