@@ -324,9 +324,9 @@ AQ_EX_FINISHED=4
 # (kind land: an after-merge step, one per step while one is queued, and an After deploy:
 # line, one per line a merged PR's body names), a --plan (an approved
 # plan) and the pull of a phase it filed on its board row (plan_phase_task), cap 0. Urgent and `red`
-# respect the cap too (the human, 2026-11-18): at it, make_room first returns the last-ranked item
-# that has a row to its board, so they go in without the queue growing; so does pull-after's pull of a
-# row an ok close cleared (AGENT_QUEUE_PULL=after).
+# respect the cap too (the human, 2026-11-18): at it, make_room first returns the last-ranked board pull
+# (from: board:) to its row, so they go in without the queue growing, and with none to return they are held;
+# so does pull-after's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after).
 # The cap is the setting queue.cap (aq_cap): its registry row holds the default, `settings set queue.cap N` changes
 # it live, and AGENT_QUEUE_CAP still wins for a test or a hand run. Why the number, and when to revisit it: its
 # provisional rules.jsonl row (`fleet-bench rules`).

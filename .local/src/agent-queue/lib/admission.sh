@@ -45,11 +45,12 @@ admission_held() {
 # room_victims <rank> [<n>] [pulls] -> the runnable items a return may take to make room, last-ranked first, one slug a line,
 # at most <n> (empty: all): none ranked above <rank> (prio_rank, 0 takes any); with `pulls`, only the board's own pulls
 # (from board:), so neither a trim nor make_room undoes an add the cap exempts (trainee, canary, auto:*, a land step's item:).
-# Why: 2026-12-05 22:53Z red ConvergenceDrift adds returned the after-merge applies that clear them (ar-6394). Never chosen: a held item (it takes no room), urgent or red
+# Never chosen: a held item (it takes no room), urgent or red
 # work, the human's (human_work), an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:,
 # salvage:, handoff:; the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item): its phases go in
 # past the cap (a --plan, a phase pull), and a returned one waits on its row behind dispatch's fill, which stops at the
 # cap, so its chain stops there; nor a slug in AQ_ROOM_KEEP. make_room and cmd_trim choose by it.
+# Why `pulls` for make_room too: 2026-12-05 22:53Z red ConvergenceDrift adds returned the after-merge applies that clear them (ar-6394).
 room_victims() {
   local cands c f k=0
   cands="$(collect queued | jq -r --argjson pr "$1" --argjson rank "$PRIO_RANK_JSON" --arg keep " ${AQ_ROOM_KEEP:-} " --arg pulls "${3:-}" '
