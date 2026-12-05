@@ -57,6 +57,27 @@ load 'common'
   refute_output --partial 'un-started'
 }
 
+# ar-7645: the human cancelled the Fable phase ("CANCLE IT NOW"); reap un-started its row and the judge
+# dispatched it again within the hour.
+@test "a board item cancelled on the human's words drops its row with them, recorded nothing, and is never judged again" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  # The record agent-queue's cancel_why writes for cancel --quote (an answered ask reads "(ask <id>)").
+  agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_output --partial "dropped game: gm-1 (queue item gm-1 cancelled: no fable (the human: 'CANCLE IT NOW'))"
+  grep -qF -- "- [x] fix crash on load" "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
+  grep -qF -- "dropped: no fable (the human: 'CANCLE IT NOW')" "$NOTES_FIXTURE/rows.game.human" || fail "drop lost the why"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
+  run cmd_reap
+  refute_output --partial 'dropped'
+  # NEGATIVE CONTROL: a cancel with no word of the human's hands the row back (the test above).
+}
+
 @test "a board item that ends on a usage limit hands its row back with no verdict, so the row is not held" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill

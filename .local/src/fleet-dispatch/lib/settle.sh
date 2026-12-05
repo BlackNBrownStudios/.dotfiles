@@ -426,6 +426,7 @@ settle_row() {
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ "$line" == '- [/]'* ]] || return 0
   ! row_newer_item "$it" || return 0
+  ! human_cancel_drop "$it" "$prof" "$project" "$key" "${flag[@]}" || return 0
   np "$prof" ptask "$project" "${flag[@]}" unstart "$key" >/dev/null 2>&1
   end=$(jq -r '.end_reason // ""' <<<"$it")
   # A returned run whose row carries the gate the return put on it handed the row back on purpose; one
@@ -438,6 +439,26 @@ settle_row() {
   logline "settled queue item $1: $project $lane row un-started: $key"
   settle_event "$project" "row un-started: item ended $(jq -r .status <<<"$it")" --item "$1" --id "$key"
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"
+}
+
+# human_cancel_drop <item json> <profile> <project> <key> [--agent] -- an item cancelled on the human's words
+# (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why writes them as "(ask <id>)" and "(the
+# human: '...')") ended the work, not a run: its row is dropped with that why, no failure recorded, so it is
+# never judged again. Returns 1, doing nothing, for any other end; a drop notes refuses is logged and left
+# started for the next pass. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started
+# here and dispatched again within the hour.
+human_cancel_drop() {
+  local it=$1 prof=$2 project=$3 key=$4 why
+  shift 4
+  why=$(jq -r 'select(.status == "cancelled") | .cancel_why // ""' <<<"$it")
+  grep -qE "\((ask [A-Za-z0-9_-]+|the human: ')" <<<"$why" || return 1
+  if ! np "$prof" ptask "$project" "$@" drop "$key" --why "$why" >/dev/null 2>&1; then
+    logline "settled queue item $(jq -r .slug <<<"$it"): $project row $key not dropped (notes refused); the next reap tries again"
+    return 0
+  fi
+  logline "settled queue item $(jq -r .slug <<<"$it"): $project row dropped on the human's cancel: $key"
+  settle_event "$project" "row dropped: the human cancelled it" --item "$(jq -r .slug <<<"$it")" --id "$key"
+  echo "dropped $project: $key (queue item $(jq -r .slug <<<"$it") cancelled: $why)"
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a

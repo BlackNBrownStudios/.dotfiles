@@ -196,7 +196,7 @@ cmd_move() {
     ( cmd_settle_after "$slug" ) || echo "agent-queue: the items after $slug were not settled; fleet-dispatch reap runs agent-queue settle-after --all again" >&2
     return 0
   fi
-  [ "$to" = done ] && [ "$status" = ok ] || { move_cancel_drop "$slug" "$dest" "$status" "$ask" "$why"; return; }
+  [ "$to" = done ] && [ "$status" = ok ] || return 0
   close_done_rows "$slug" "$dest"
   pull_after "$slug" "$dest"
 }
