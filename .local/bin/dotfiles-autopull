@@ -400,9 +400,10 @@ pull() {
   }
   # Over the host's own credentials (host_creds): only agent-land's call ran with gh's token, so a
   # pass from anything else with no ssh-agent key failed to fetch and left a merge unlive (ar-7632).
-  creds=()
-  ! declare -F host_creds >/dev/null || creds=(host_creds)
-  "${creds[@]}" capped "$FETCH_SECS" git -C "$repo" fetch --quiet 2>/dev/null || {
+  # A string, not an array: an empty array under set -u is unbound on macOS's bash 3.2.
+  creds=
+  ! declare -F host_creds >/dev/null || creds=host_creds
+  $creds capped "$FETCH_SECS" git -C "$repo" fetch --quiet 2>/dev/null || {
     announce "$name: fetch failed, $branch left at $(git -C "$repo" rev-parse --short HEAD 2>/dev/null)"
     return
   }

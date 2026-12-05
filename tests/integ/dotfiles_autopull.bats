@@ -396,6 +396,7 @@ git_spy() {
   run "$PULL" --now "$PUB"
   assert_success
   assert_output --regexp '^~/\.dotfiles: fast-forwarded main '
+  [ -f "$SANDBOX/fetch.env" ] || fail 'the spy saw no fetch'
   run cat "$SANDBOX/fetch.env"
   assert_line 'GIT_CONFIG_KEY_0=url.https://github.com/.insteadOf'
   assert_line 'GIT_CONFIG_VALUE_0=git@github.com:'
