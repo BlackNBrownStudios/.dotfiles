@@ -209,12 +209,26 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
     let run = node(&c, "running");
     assert_eq!(run.rows.iter().filter(|r| r.contains("parked")).count(), 0);
     assert!(run.rows.iter().any(|r| r.starts_with("dotfiles a, ")));
+    assert!(
+        run.rows.iter().any(|r| r.contains("c, PR #13 fail, opus")),
+        "{:?}",
+        run.rows
+    );
     let ci = node(&c, "review");
     assert!(ci.rows[0].starts_with("PR #13 fail"), "{:?}", ci.rows);
     assert!(ci.rows[1].starts_with("PR #12 pass"), "{:?}", ci.rows);
     // The dropdown's table: one cell row per list row, stuck first, lined up under the head.
-    assert_eq!(run.head, ["PROJECT", "STATE", "IDLE", "ON", "TASK"]);
-    assert_eq!(run.table[0], ["dotfiles", "stuck", "", "opus", "b"]);
+    // Its PR column carries each session's check state, a red PR's session right after the stuck.
+    assert_eq!(run.head, ["PROJECT", "STATE", "PR", "IDLE", "ON", "TASK"]);
+    assert_eq!(
+        run.table[0],
+        ["dotfiles", "stuck", "#12 pass", "", "opus", "b"]
+    );
+    assert_eq!(
+        run.table[1],
+        ["dotfiles", "working", "#13 fail", "", "opus", "c"]
+    );
+    assert_eq!(run.table[2], ["dotfiles", "working", "", "", "opus", "a"]);
     assert_eq!(run.table.len(), 3);
     for (i, cells) in run.table.iter().enumerate() {
         let row = &run.rows[run.table_at + i];
