@@ -131,7 +131,7 @@
     {"id": "running -> review", "why": "the session's own work, not a fleet arrow"},
     {"id": "release", "why": "release windows have their own stages (~/.local/src/docs/stages.md)"},
     {"id": "runner.<n>.ENABLED", "why": "machine level: this runner is installed"},
-    {"id": "agentctl pause", "why": "machine level: the whole-fleet stop"},
+    {"id": "runners hold", "why": "fleet level: stops every machine's oneshot runners"},
     {"id": "machine-mode", "why": "machine level: sets the pace"}
   ]
 }

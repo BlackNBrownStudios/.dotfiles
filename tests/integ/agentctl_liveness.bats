@@ -31,8 +31,6 @@ runner() {
 show() { printf '%s\n' "$3" > "$NOTES_FIXTURE/systemctl.show.$1.$2"; }
 # stamp <seconds ago> - a timestamp as `systemctl show --timestamp=unix` prints one
 stamp() { printf '@%s' "$((NOW - $1))"; }
-# pause_for <seconds ago> - the pause file, aged by its mtime
-pause_for() { printf 'x hot box\n' > "$AGENTCTL_STATE_DIR/PAUSED"; touch -d "@$((NOW - $1))" "$AGENTCTL_STATE_DIR/PAUSED"; }
 # streak <name> <n> - proof_report's count of bad passes in a row
 streak() { printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/bad_streak"; }
 # outcome <name> <verdict> <seconds ago>
@@ -74,23 +72,23 @@ outcome() {
   assert_success
 }
 
-@test "a start the pause skipped is the pause working; a pause over a day is the fault" {
-  show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
+# A hold left on too long is the hold-age watch's page (agent-hold aged), so liveness reads none.
+@test "a start the runners hold skipped is the hold working, however long ago the fire was" {
   show agentctl@alpha.service Result exec-condition
-  outcome alpha WORKED 90000
-  pause_for 3600
+  outcome alpha WORKED 200000
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 90000)"
+  sandbox_hold_runners
   run "$AGENTCTL_BIN" liveness
   assert_success
-
-  pause_for 90000
+  refute_output --partial 'alpha:'
+  # Negative control: released, the same day-old skipped fire is the missed run.
+  sandbox_release_runners
   run "$AGENTCTL_BIN" liveness
   assert_failure
-  assert_output --partial 'fleet: paused for'
-  assert_output --partial 'hot box'
-  refute_output --partial 'alpha:'
+  assert_output --partial 'alpha: timer fired'
 }
 
-@test "after resume a skipped fire is forgiven for a day, then the missed run is a fault" {
+@test "after the runners hold is released a skipped fire is forgiven for a day, then the missed run is a fault" {
   runner weekly 'SCHEDULE=weekly'
   show agentctl@weekly.service Result exec-condition
   outcome weekly WORKED 700000
@@ -240,14 +238,17 @@ outcome() {
   assert_output --partial 'beta: invalid conf (invalid CRITICAL=maybe'
 }
 
-@test "pause names the CRITICAL runners that keep starting" {
+@test "list names the CRITICAL runners that keep starting under the runners hold" {
   runner beta 'SCHEDULE=hourly' 'CRITICAL=yes'
-  run "$AGENTCTL_BIN" pause hot box
+  run "$AGENTCTL_BIN" list
+  refute_output --partial 'still starting'
+  sandbox_hold_runners
+  run "$AGENTCTL_BIN" list
   assert_success
-  assert_line 'agentctl: still running (CRITICAL=yes): beta'
+  assert_line --index 1 'still starting (CRITICAL=yes): beta'
 }
 
-@test "only an EFFECT=none runner can be CRITICAL: a pause must stop model work" {
+@test "only an EFFECT=none runner can be CRITICAL: the runners hold must stop model work" {
   for effect in draft shadow acts; do
     runner beta 'SCHEDULE=hourly' 'CRITICAL=yes' "EFFECT=$effect"
     run "$AGENTCTL_BIN" liveness
@@ -285,7 +286,7 @@ outcome() {
   refute_output --partial 'alpha:'
 }
 
-@test "on the lease holder with no pause, LIVENESS_SKIP_STREAK skipped starts in a row are a fault; fewer, a pause or another holder are not" {
+@test "on the lease holder with the runners hold free, LIVENESS_SKIP_STREAK skipped starts in a row are a fault; fewer, the hold or another holder are not" {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   show agentctl@alpha.service Result exec-condition
   outcome alpha WORKED 90000
@@ -297,18 +298,18 @@ outcome() {
   skips 3
   run "$AGENTCTL_BIN" liveness
   assert_failure
-  assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder with no pause on'
+  assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder with the runners hold free'
   assert_output --partial 'alpha.stderr.log'
   # A count left from before a run that was not a skip reads nothing.
   show agentctl@alpha.service Result success
   run "$AGENTCTL_BIN" liveness
   refute_output --partial 'starts in a row skipped'
   show agentctl@alpha.service Result exec-condition
-  # The pause skips every start on purpose; on another machine the lease skips a singleton.
-  pause_for 600
+  # The hold skips every start on purpose; on another machine the lease skips a singleton.
+  sandbox_hold_runners
   run "$AGENTCTL_BIN" liveness
   assert_success
-  rm "$AGENTCTL_STATE_DIR/PAUSED"
+  sandbox_release_runners
   # Off the holder the singleton is out of scope, so only the fail-closed "no runner" line is left.
   FLEET_LEASE_STUB_RC=1 run "$AGENTCTL_BIN" liveness
   refute_output --partial 'starts in a row skipped'

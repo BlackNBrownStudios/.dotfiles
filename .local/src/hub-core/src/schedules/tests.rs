@@ -710,10 +710,10 @@ fn status_says_how_it_stands_what_is_on_it_and_when_next() {
 #[test]
 fn a_liveness_fault_folds_into_the_state_and_says_why() {
     let live = parse_liveness(
-            "inbox-plan: FAILED\nfleet: paused for 2d (x), no scheduled runner starts: agentctl resume\n\
+        "inbox-plan: FAILED\nfleet: no runner has reported an outcome\n\
              dream: timer fired Thu 03:00 but no run since (last run 2d ago, result=success)\n\
              fresh: never reported an outcome\n",
-        );
+    );
     assert_eq!(
         live.len(),
         3,

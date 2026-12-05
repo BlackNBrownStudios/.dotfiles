@@ -1,18 +1,18 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
 # passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
-# PAUSE_FILE, the LIVENESS_* tunables and the systemd readers these call.
+# runners_held, the LIVENESS_* tunables and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
 _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
 
 # _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
-# A skip this machine cannot explain (it holds the lane's lease, no pause is on, the runner is on) adds
+# A skip this machine cannot explain (it holds the lane's lease, the runners hold is free, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
 _skip_kvs() {
     local lease lrc n sf="$STATE_DIR/$1/skip_streak"
     rm -f "$STATE_DIR/$1/lease_skip"
-    if [ -e "$PAUSE_FILE" ]; then rm -f "$sf"; printf '%s\n' state=idle detail=paused; return 0; fi
+    if runners_held >/dev/null; then rm -f "$sf"; printf '%s\n' state=idle "detail=held: $RUNNERS_HOLD"; return 0; fi
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
     lease=${lease%%$'\n'*}
     case $lrc in
@@ -49,12 +49,12 @@ _lease_skipped() {
 
 # _skip_standing <name>: exit 0, printing the liveness fault, once its skip_streak reaches
 # LIVENESS_SKIP_STREAK and its last start was still a skip (a count left from before a run reads
-# nothing). The caller asks only on the lane's lease holder with no pause on.
+# nothing). The caller asks only on the lane's lease holder with the runners hold free.
 _skip_standing() {
     local s
     s=$(cat "$STATE_DIR/$1/skip_streak" 2>/dev/null) && [[ "$s" =~ ^[0-9]+$ ]] && [ "$s" -ge "$LIVENESS_SKIP_STREAK" ] \
         && [ "$(unit_result "$1")" = exec-condition ] || return 1
-    printf '%s: %s starts in a row skipped on the lease holder with no pause on (its start checks: %s)\n' \
+    printf '%s: %s starts in a row skipped on the lease holder with the runners hold free (its start checks: %s)\n' \
         "$1" "$s" "$STATE_DIR/$1.stderr.log"
 }
 

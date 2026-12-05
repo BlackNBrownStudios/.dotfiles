@@ -415,6 +415,11 @@ sandbox_terminal() {
 sandbox_runner_off() { sandbox_runner_on "$1"; printf 'runner.%s.ENABLED|no|0||sandbox\n' "$1" >> "$SETTINGS_OVERRIDES"; }
 sandbox_runner_on() { { grep -v "^runner\.$1\.ENABLED|" "$SETTINGS_OVERRIDES" || true; } > "$SETTINGS_OVERRIDES.new"; mv -f "$SETTINGS_OVERRIDES.new" "$SETTINGS_OVERRIDES"; }
 
+# sandbox_hold_runners [agent-hold set flag]...|sandbox_release_runners: set or release the runners hold (the stop for every
+# machine's oneshot runners) through the real agent-hold, in this test's HOME.
+sandbox_hold_runners() { "$REPO_ROOT/.local/bin/agent-hold" set runners --by test "$@" "hot box" >/dev/null; }
+sandbox_release_runners() { "$REPO_ROOT/.local/bin/agent-hold" release runners >/dev/null; }
+
 # sandbox_init [fixture-name]
 # Builds $SANDBOX with an isolated HOME/TMPDIR, puts stubs first on PATH, and seeds
 # fixture data by copy (never by running the real tool).

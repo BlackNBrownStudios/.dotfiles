@@ -308,7 +308,6 @@ const stages = (held = {}) => ({
 const live = (o = {}) => ({
   stages: stages(),
   holds: { error: null, hours: [1, 4, 12, 24], rows: [] },
-  pause: { error: null, paused: false, since: "", reason: shown(""), level: "" },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
   watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
@@ -317,7 +316,7 @@ const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
   Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} });
-  Object.assign(run("slive"), { data: l, err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
+  Object.assign(run("slive"), { data: l, err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -330,31 +329,8 @@ test("the strip has the five inner tabs, and Switches and Watches each draw in t
   const h = showLive(live());
   assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "intake", "projects", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
+  assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
-});
-
-test("a running fleet offers Pause, which asks a second click and posts its reason", async () => {
-  let h = showLive(live());
-  assert.match(h, /<span class="ok">Running<\/span>/);
-  assert.doesNotMatch(h, /Sure\?/);
-  fire("input", { target: { dataset: { lf: "pauseReason" }, value: "  rebooting " } });
-  lclick("pause");
-  assert.deepEqual(posted(), [], "the first click only asks");
-  assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-lk="pause" data-la="" data-yes>Yes/);
-  click({ keep: "" });
-  assert.doesNotMatch(box.innerHTML, /Sure\?/, "Keep it drops the ask");
-  lclick("pause"); lclick("pause", "", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
-  assert.ok(asked.some(([u]) => u === "/api/settings/live"), "the switches are read again");
-});
-
-test("a paused fleet says since when and why, and Resume posts at once", async () => {
-  const h = showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
-  assert.match(h, /Paused since Mon 07:00: rebooting/);
-  lclick("resume");
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/resume", "{}"]);
 });
 
 test("a hold asks for a span and posts the action table's hold-set, dispatch unless another resource is named; a held dispatch offers Release, which asks first", async () => {
@@ -443,14 +419,6 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[1], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
-  // Resume: Undo pauses again with the reason it had.
-  showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
-  lclick("resume");
-  await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /Fleet resumed \(was paused since Mon 07:00: rebooting\)\./);
-  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[1], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
   // A refused write shows no toast; Dismiss drops one.
   showLive(live());
   answer = () => refuse("no mode 'quiet'");
@@ -539,8 +507,8 @@ test("a refused write shows the server's words under its section, and a section 
   lclick("hold");
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /id="live-msg-hold">Could not send to action \(HTTP 400\): agent-hold: dispatch is not held/);
-  const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], rows: [] } }));
-  assert.match(h, /not read: the pause flag: agentctl\/PAUSED: permission denied/);
+  const h = showLive(live({ mode: { error: "machine-mode: no state file" }, holds: { error: "holds: permission denied", hours: [], rows: [] } }));
+  assert.match(h, /not read: the machine mode: machine-mode: no state file/);
   assert.match(h, /not read: the holds: holds: permission denied/);
   assert.doesNotMatch(h, /Nothing is held/, "an unread store is never shown as free");
 });
