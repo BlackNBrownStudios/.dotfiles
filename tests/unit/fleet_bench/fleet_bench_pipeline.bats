@@ -519,6 +519,7 @@ pipeline_flow_fixture() {
 @test "pipeline: the intake stage is stopped while its runner's hold stands, measured from held_since, why its passes over 24h (ar-7621)" {
   pipeline_fixture
   lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
+  export BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # common.bash sets it too; set here so the test runs against a base that lacks it
   mkdir -p "$BENCH_INTAKE_DIR"
   echo intake_stopped_max=360 >> "$KPI_THRESHOLDS"
   {
