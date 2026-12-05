@@ -1381,6 +1381,44 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
         .filter(move |c| section(c) == Some(site))
 }
 
+/// The Overview's sections, in page order: the agents' and ops' headline cards (the ask of
+/// 2026-12-05: the Overview shows those two, each card opening its tab on its own host). Work's cards
+/// stay on work's own Home; the Overview links to it.
+pub const OVERVIEW: [&str; 2] = ["agents", "ops"];
+
+/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+#[derive(Clone, Debug, Serialize)]
+pub struct Section {
+    pub site: &'static str,
+    pub title: &'static str,
+    pub cards: Vec<Card>,
+}
+
+/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards from
+/// `SECTION`, red first, then amber and no data, then green (dashboards rule 4), `ORDER` within a
+/// level. A card `all` lacks is left out, never drawn empty.
+pub fn overview(all: Vec<Card>) -> Vec<Section> {
+    let rank = |l: &Level| match l {
+        Level::Red => 0,
+        Level::Warn | Level::Nodata => 1,
+        Level::Ok => 2,
+    };
+    OVERVIEW
+        .iter()
+        .map(|site| {
+            let mut cards: Vec<Card> = in_section(site)
+                .filter_map(|id| all.iter().find(|c| c.tab == id).cloned())
+                .collect();
+            cards.sort_by_key(|c| rank(&c.level));
+            Section {
+                site,
+                title: crate::layout::site(site).map_or(site, |s| s.title),
+                cards,
+            }
+        })
+        .collect()
+}
+
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
 /// (`layout.rs` holds the retired tab names beside this).
 pub const ALIASES: &[(&str, &str)] = &[("infra", "health")];
@@ -1449,9 +1487,6 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.projects, "projects", "Projects", projects),
     ]
 }
-
-mod money_card;
-pub use money_card::money_card;
 
 #[cfg(test)]
 mod tests;

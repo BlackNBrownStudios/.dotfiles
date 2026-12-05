@@ -1,7 +1,7 @@
 // Unit tests for the Overview tab (.local/src/agent-web/static/overview.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. The read itself is hub_core::vitals, tested in Rust;
-// this checks how /api/vitals' and /api/money's answers are drawn and that the tab reads only while it shows.
+// this checks how /api/vitals' and /api/overview's answers are drawn and that the tab reads only while it shows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,7 +17,7 @@ const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll:
 const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const reads = [];
 let vitalsNow = null;
-let moneyNow = null;
+let secsNow = null;
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -27,7 +27,7 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/money" ? moneyNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
 const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "cards.js", "overview.js"]);
@@ -40,21 +40,35 @@ const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off targe
   { question: "Outcome", tone: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
 ], ...o });
 const answer = (v, o = {}) => ({ vitals: v, grafana: "", ...o });
-const card = (o = {}) => ({ tab: "money", title: "Money", big: "+$1.20", unit: "made yesterday", tone: "ok", bar: [], parts: [
-  { label: "Stores", value: "+$0.00", tone: "ok" }, { label: "Trader", value: "+$1.20", tone: "ok" },
-], lists: [{ head: "Yesterday", rows: [{ text: "Alpaca (paper): made $1.20 yesterday.", sub: "", tone: "ok", link: null }] }], counted: "what was made", error: null, link: "#daily", ...o });
-const draw = async (d, m = card()) => {
-  vitalsNow = d; moneyNow = m; reads.length = 0;
+const card = (tab, title, o = {}) => ({ tab, title, big: "7", unit: "running", tone: "ok", bar: [], parts: [], lists: [], counted: "what was counted", error: null, link: "#" + tab, ...o });
+const sections = () => [
+  { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },
+  { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
+];
+const draw = async (d, secs = sections()) => {
+  vitalsNow = d; secsNow = secs; reads.length = 0;
   run("st.tab = 'kblab'");
   run("TABS.kblab").show();
   await settled(); await settled();
   return box.innerHTML;
 };
 
-test("Vitals draws a row per question, the off ones marked", async () => {
+test("the Overview is a strip to each site, then Agents and Ops, each card linking to its tab", async () => {
   const h = await draw(answer(vitals()));
-  assert.ok(reads.includes("/api/vitals"), reads.join(" "));
-  assert.match(h, /<h2 class="sec warn" id="sec-vitals">Vitals<\/h2><div class="cline warn">1 of 2 off target<\/div>/);
+  assert.ok(reads.includes("/api/overview") && reads.includes("/api/vitals"), reads.join(" "));
+  assert.match(h, /<a href="#home">Work -&gt;<\/a>.*<a href="#flow">Agents -&gt;<\/a>.*<a href="#alerts">Ops -&gt;<\/a>/);
+  assert.match(h, /<h2 class="sec" id="sec-agents"><a href="#flow">Agents<\/a><\/h2>/);
+  assert.match(h, /<h2 class="sec bad" id="sec-ops"><a href="#alerts">Ops<\/a><\/h2>/, "a red card marks its section");
+  assert.match(h, /<a class="kt" href="#sessions"/);
+  assert.match(h, /<a class="kt" href="#infra"/);
+  assert.ok(h.indexOf("sec-agents") < h.indexOf("sec-ops"), "Agents lead");
+  assert.doesNotMatch(h, /Money|money/);
+});
+
+test("the vitals are one line under the Agents heading, the off rows open under it", async () => {
+  const h = await draw(answer(vitals()));
+  assert.ok(h.indexOf("sec-agents") < h.indexOf("sec-vitals") && h.indexOf("sec-vitals") < h.indexOf("sec-ops"));
+  assert.match(h, /<summary><span class="warn">vitals: 1 of 2 off target<\/span><\/summary>/);
   assert.match(h, /<div class="cline vital"><b>Cost<\/b> \$12.54 per merged item<\/div>/);
   assert.match(h, /<div class="cline vital warn"><b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
 });
@@ -64,37 +78,26 @@ test("an unread vital is dim, so it never looks like a healthy row", async () =>
   assert.match(await draw(answer(vitals({ rows }))), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
 });
 
-test("Vitals folds to its head when all are on target, and the trend is one click away", async () => {
+test("vitals all on target are one green line, and the trend is one click away", async () => {
   const h = await draw(answer(vitals({ head: "2 of 2 on target", all_ok: true })));
-  assert.match(h, /<h2 class="sec" id="sec-vitals">Vitals<\/h2><div class="cline">2 of 2 on target<\/div>/);
+  assert.match(h, /<div class="cline" id="sec-vitals">vitals: 2 of 2 on target<\/div>/);
   assert.doesNotMatch(h, /cline vital/, "green is one line (dashboards rule 4)");
   assert.match(await draw(answer(vitals(), { grafana: "https://g" })), /1 of 2 off target <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/);
 });
 
-test("no vitals read is said, never drawn as a green or empty page", async () => {
-  assert.match(await draw(answer(null)), /id="sec-vitals">Vitals<\/h2><div class="cline warn">Prometheus answered, but no vitals could be read from it\./);
+test("no vitals read is said, never drawn as green", async () => {
+  assert.match(await draw(answer(null)), /<div class="cline warn" id="sec-vitals">vitals: Prometheus answered, but no vitals could be read from it\./);
 });
 
-test("a failed read says so before any answer, and an unanswered one says it is reading", async () => {
-  vitalsNow = null;
-  run("ovst.data = null; ovst.err = 'boom'; st.tab = 'kblab'; drawOverview()");
-  assert.match(box.innerHTML, /boom/);
-  run("ovst.data = null; ovst.err = null; drawOverview()");
+test("a section with no card says no data, never an empty grid", async () => {
+  assert.match(await draw(answer(vitals()), [{ site: "ops", title: "Ops", cards: [] }]), /id="sec-ops">.*<div class="empty">no data<\/div>/);
+});
+
+test("a failed read says so, keeps the last sections, and an unanswered one says it is reading", async () => {
+  await draw(answer(vitals()));
+  run("ovst.secsErr = 'boom'; drawOverview()");
+  assert.match(box.innerHTML, /boom, showing the last read/);
+  assert.match(box.innerHTML, /sec-agents/);
+  run("ovst.secs = null; ovst.secsErr = null; drawOverview()");
   assert.match(box.innerHTML, /Reading\.\.\./);
-});
-
-test("Money draws its card under the vitals, from its own read", async () => {
-  const h = await draw(answer(vitals()));
-  assert.ok(reads.includes("/api/money"), reads.join(" "));
-  assert.match(h, /id="sec-money">Money<\/h2><div class="kgrid"><section class="kcard" data-card="money">/);
-  assert.match(h, /\+\$1\.20<span class="ku">made yesterday<\/span>/);
-  assert.match(h, /Alpaca \(paper\): made \$1\.20 yesterday\./);
-  assert.ok(h.indexOf("sec-vitals") < h.indexOf("sec-money"), "Vitals lead");
-});
-
-test("a Money that no source answered says NO DATA and why, never a $0 card", async () => {
-  const h = await draw(answer(vitals()), card({ big: "NO DATA", unit: "", tone: "neutral", parts: [], lists: [], error: "store-sales: not found; Alpaca (paper): no data" }));
-  assert.match(h, /NO DATA/);
-  assert.match(h, /store-sales: not found/);
-  assert.doesNotMatch(h, /\$0\.00/);
 });

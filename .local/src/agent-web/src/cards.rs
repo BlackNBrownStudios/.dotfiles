@@ -20,10 +20,6 @@ use crate::Shared;
 /// one for half a minute; the Releases tab reads its own fresh.
 static RELEASES: ReadCache<Releases, 30> = ReadCache::new("releases-card");
 
-/// The stores' sales and the trader's P&L for a day: `store-sales` and Prometheus are slow and a
-/// finished day does not change, so the Overview's Money card keeps one for ten minutes, per day.
-static MONEY: ReadCache<hub_core::money::Read, 600, String> = ReadCache::new("money-card");
-
 /// A read as the grid takes it, through any pointer the cache keeps it behind.
 fn got<T: ?Sized, P: std::ops::Deref<Target = T>>(r: &Result<P, String>) -> cards::Got<'_, T> {
     Some(r.as_ref().map(|p| &**p).map_err(String::as_str))
@@ -38,20 +34,12 @@ pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
     Json(page(read(&s).await).into_iter().map(Card::drawn).collect())
 }
 
-/// `/api/money`: the Overview's Money card (`hub_core::cards::money_card`) over yesterday's read. Its
-/// own read beside the vitals, so a slow store never holds the Overview's first section.
-pub async fn money() -> Json<Card> {
-    let day = hub_core::briefing::date_before(hub_core::jobs::now(), 1);
-    let at = day.clone();
-    Json(
-        match MONEY
-            .get(day, off(move || hub_core::money::read(&at)))
-            .await
-        {
-            Ok(m) => cards::money_card(&m),
-            Err(e) => Card::failed("money", "Money", "", e),
-        },
-    )
+/// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), the agents' and ops'
+/// headline cards from the same `read` Home's grid and the widget take, Main red included (it is
+/// an ops card there, not Needs you's rows).
+pub async fn overview(State(s): State<Shared>) -> Json<Vec<cards::Section>> {
+    let all = read(&s).await.into_iter().map(Card::drawn).collect();
+    Json(cards::overview(all))
 }
 
 /// The cards Home's page draws: every card but `PAGE_SKIPS`, in order.

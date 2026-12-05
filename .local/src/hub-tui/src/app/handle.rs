@@ -124,12 +124,6 @@ impl App {
                     self.read_settings();
                 }
             }
-            Msg::Money(m) => {
-                self.polls.money.got(*m);
-                if self.polls.money.read.done() && self.tab == Tab::Overview {
-                    self.read_money();
-                }
-            }
             _ => {}
         }
     }
@@ -165,7 +159,7 @@ impl App {
                     self.read_costs();
                 }
             }
-            m @ (Msg::Stack(_) | Msg::Settings(_) | Msg::Money(_)) => self.handle_polled(m),
+            m @ (Msg::Stack(_) | Msg::Settings(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -725,6 +719,8 @@ impl App {
         }
         if self.tab == Tab::Home {
             self.night_at = None;
+        }
+        if self.tab == Tab::Home || self.tab == Tab::Overview {
             self.read_home();
             self.read_home_cards();
         }
