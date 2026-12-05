@@ -230,12 +230,13 @@ worked_item() {
 # review_verdict: --verdict pass|fail --note <text>, the second agent's verdict, run by the validate
 # item's session from its worktree at the head it reviewed. Refused from any other item or from a
 # session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
-# GitHub's 140 characters) and keeps the whole note on the validate item. A fail also sends the author
+# GitHub's 140 characters) and keeps the whole note on the validate item. When HEAD only merged <base>
+# into the reviewed head (covers), the status goes on the reviewed head, where validate_gate reads it. A fail also sends the author
 # item back to the queue with the findings and stops, the PR left open; a pass goes on to land, where
 # validate_gate reads the status back. skip-guard denies posting that status any other way.
 review_verdict() {
   [ -n "$verdict" ] || return 0
-  local vslug sha state desc out
+  local vslug vhead sha head state desc out
   vslug=$(jq -r '.validate // ""' <<<"$it")
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
@@ -243,8 +244,16 @@ review_verdict() {
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || die "--verdict needs CLAUDE_CODE_SESSION_ID: the verdict must come from a session other than $item's"
   ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null ||
     die "session $CLAUDE_CODE_SESSION_ID also worked $item: the verdict must come from another agent"
-  sha=$(git rev-parse HEAD)
-  [[ "$sha" == "${vslug##*-}"* ]] || die "$vslug reviews ${vslug##*-}, but HEAD is ${sha:0:8}: review the head it names"
+  # A HEAD that only merged <base> into the reviewed head (this session's own catch-up push, before a
+  # timed-out re-run) keeps the verdict on the reviewed head, which validate_gate's covers carries to it (ucp-4257).
+  vhead=${vslug##*-} head=$(git rev-parse HEAD) sha=$head
+  if [[ "$head" != "$vhead"* ]]; then
+    sha=$(git rev-parse --verify -q "$vhead^{commit}") || die "$vslug names $vhead, a commit this checkout cannot read: fetch the PR, or review the head it names"
+    # covers counts commits outside $remote/$base, so a stale ref would read main's own as the PR's
+    out=$(git fetch -q "$remote" "$base" 2>&1) || die "could not fetch $remote/$base ($(lastline "$out")), so whether HEAD only merged it into $vhead is unknown; re-run"
+    covers "$vhead" || die "$vslug reviews $vhead, but HEAD is ${head:0:8}, which is more than a merge of $base into it: review the head it names"
+    echo "validate: HEAD ${head:0:8} only merged $base into $vhead, so the verdict goes on $vhead"
+  fi
   state=success; [ "$verdict" = pass ] || state=failure
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
@@ -272,7 +281,7 @@ covers() {
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
-# copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
+# copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists (a grown function, file or call has no escape since
 # ar-6688 P11), and only this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
@@ -288,7 +297,7 @@ shape_gate() {
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
   done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
-  if git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
+  if [ "$outage" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0
   fi
@@ -432,4 +441,40 @@ plan_pr_refs() {
   sed -E 's|https?://[^/[:space:]]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls?/([0-9]+)|\1#\2|g' "$@" |
     grep -oE '(^|[^A-Za-z0-9_./-])([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+ ?#[0-9]+' |
     sed -E 's/^[^A-Za-z0-9_.-]//; s/ #/#/' | tr '[:upper:]' '[:lower:]' | sort -u || true
+}
+
+# foreign_merge: a squash lands only the head's tree, so it drops every parent the head merged in. A
+# merge on the head's first-parent line whose first parent is on <base> and whose second is not is
+# another history merged onto the base (a Forgejo catch-up of the GitHub mirror's main), so it lands as
+# a merge commit, which keeps that parent: .dotfiles-private#3 was squashed and the mirror's push stayed
+# non-fast-forward (ar-7535). A merge-up of <base> (second parent on it) or a `git pull` of the PR's own
+# branch (first parent off it) still squashes. Only the first-parent line: a merge inside a side branch
+# is that branch's own history, which a squash is meant to fold. A second parent off <base> is checked
+# again after a fetch, so a base that moved on since catch_up's fetch never reads a merge-up as foreign.
+foreign_merge() {
+  local m merges fetched='' out
+  [ "$method" = --squash ] || return 0
+  merges=$(git rev-list --first-parent --merges "$remote/$base..HEAD" 2>&1) ||
+    fail merge "listing the head's merges on $remote/$base: $(lastline "$merges")"
+  for m in $merges; do
+    on_base "$m^1" || continue
+    on_base "$m^2" && continue
+    if [ -z "$fetched" ]; then
+      out=$(git fetch -q "$remote" 2>&1) || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
+      fetched=1
+      on_base "$m^2" && continue
+    fi
+    method=--merge
+    echo "merge: ${m:0:8} merges a history from outside $remote/$base onto it, so #$pr lands as a merge commit, which keeps that parent, not a squash"
+    return 0
+  done
+}
+
+# on_base REV: 0 when REV is on <remote>/<base>, 1 when not. A git error (a missing ref or object) fails
+# the merge step: read as either answer, it would pick the merge method from a fault.
+on_base() {
+  local rc=0 err
+  err=$(git merge-base --is-ancestor "$1" "$remote/$base" 2>&1) || rc=$?
+  [ "$rc" -le 1 ] || fail merge "reading whether $1 is on $remote/$base: $(lastline "$err")"
+  return "$rc"
 }

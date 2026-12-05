@@ -2,7 +2,7 @@
 # agentctl-inbox-triage file_routed: the board's daily quota (intake.daily_cap)
 # holds a line in its inbox and never sends it to improvements.md; an evidence-gate refusal with room
 # left still does (ar-6777). Sourced with notes stubbed, so it runs without a built notes; the whole
-# sweep against a real notes is tests/integ/inbox_triage/*.bats.
+# sweep against a real notes is tests/integ/inbox_triage/*.bats. The last case is the watcher waiting on the runners hold.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -75,4 +75,35 @@ setup() {
   agent_new 'fix(x): phase #origin/plan #agent' --want outbox || fail "a phase with its row off did not count"
   agent_new 'fix(x): story #origin/agent-queue #agent' --want outbox && fail "a story row with its row on counted"
   return 0
+}
+
+# Sourced under the script's set -u, so a state path its libs read and it no longer sets is an unbound exit.
+@test "the triage cache and intake records resolve under the agentctl state dir" {
+  run triage_cache backlog scratch
+  assert_success
+  assert_output "$(proof_state_dir)/inbox-triage/backlog-scratch.jsonl"
+}
+
+# The watcher is persistent, so agentctl@.service's hold check never stops it: it reads the runners hold
+# itself. A hold's until announces nothing, so the wait ends there; a hold with no until waits on its release.
+@test "a watched sweep waits while a runners hold stands, waking at its until; free, it sweeps (negative control)" {
+  pass() { echo ran >>"$LOG/pass"; }
+  flag_state() { :; }
+  WATCH=1 DRY=1 WAIT=0
+  sandbox_hold_runners --until '+1 hour'
+  watch_sweep
+  [ ! -e "$LOG/pass" ] || fail "swept under the runners hold"
+  [ "$WAIT" -gt 3500 ] && [ "$WAIT" -le 3600 ] || fail "WAIT=$WAIT, not the hold's until"
+  sandbox_release_runners
+  sandbox_hold_runners
+  watch_sweep
+  [ ! -e "$LOG/pass" ] || fail "swept under the runners hold"
+  assert_equal "$WAIT" 0
+  sandbox_release_runners
+  "$REPO_ROOT/.local/bin/agent-hold" set "$RUNNERS_HOLD_HOST" --by test "reboot" >/dev/null
+  watch_sweep
+  [ ! -e "$LOG/pass" ] || fail "swept under this machine's runners hold"
+  "$REPO_ROOT/.local/bin/agent-hold" release "$RUNNERS_HOLD_HOST" >/dev/null
+  watch_sweep
+  [ -e "$LOG/pass" ] || fail "no sweep with the hold free"
 }

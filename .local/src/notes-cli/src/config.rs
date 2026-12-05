@@ -718,6 +718,9 @@ pub struct Profile {
     pub search_dirs: Vec<PathBuf>,
     pub state_dir: PathBuf,
     pub log_file: PathBuf,
+    /// The daily cap's per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
+    /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows.
+    pub intake_ledger: PathBuf,
 }
 
 impl Profile {
@@ -760,23 +763,38 @@ fn expand(s: &str) -> PathBuf {
     }
 }
 
-fn detect_hostname() -> String {
+pub(crate) fn detect_hostname() -> String {
     if let Ok(h) = std::env::var("NOTES_HOSTNAME") {
         if !h.is_empty() {
             return h;
         }
     }
-    if let Ok(out) = std::process::Command::new("hostname").arg("-s").output() {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                return s;
-            }
-        }
+    system_hostname()
+}
+
+/// The kernel's hostname, cut at the first dot like `hostname -s`. Read by gethostname(2), not
+/// the `hostname` binary: razer-laptop has none and no $HOSTNAME outside zsh, so it wrote no
+/// intake ledger (ar-7608).
+#[cfg(unix)]
+fn system_hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `buf.len()` bytes into a buffer this function owns.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
     }
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("HOST"))
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    short_hostname(&String::from_utf8_lossy(&buf[..end]))
+}
+
+#[cfg(not(unix))]
+fn system_hostname() -> String {
+    std::env::var("COMPUTERNAME")
+        .map(|h| short_hostname(&h.to_lowercase()))
         .unwrap_or_default()
+}
+
+fn short_hostname(h: &str) -> String {
+    h.trim().split('.').next().unwrap_or_default().to_string()
 }
 
 /// `$NOTES_CONFIG`, expanded, when set and not empty.
@@ -976,7 +994,6 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     let opt = |v: &Option<String>| v.as_ref().map(|s| join(s));
     let summaries = join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
-    let log_file = state_dir.join("journal.log");
 
     // Scheduled (one-shot future dates) and its recurring sibling. Both optional so
     // configs predating the fields keep working: scheduled falls back to a `scheduled.md`
@@ -1108,9 +1125,18 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         captures: join(&rp.captures),
         tag_scan,
         search_dirs,
+        log_file: state_dir.join("journal.log"),
         state_dir,
-        log_file,
+        intake_ledger: intake_ledger_dir(),
     })
+}
+
+/// The daily cap's per-host ledger dir: `intake` in the agent store (`$AGENT_STORE_DIR`, else `~/.agent`).
+fn intake_ledger_dir() -> PathBuf {
+    std::env::var_os("AGENT_STORE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".agent"))
+        .join("intake")
 }
 
 /// Every profile NAME this machine lists, sorted. Cross-profile aggregation
@@ -1363,6 +1389,7 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         search_dirs: Vec::new(),
         state_dir: r.join(".state"),
         log_file: r.join(".state/journal.log"),
+        intake_ledger: r.join(".state/intake"),
     }
 }
 

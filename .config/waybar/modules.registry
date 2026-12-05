@@ -14,9 +14,10 @@ inbox|Chain In: inbox lines per project|custom/chain-inbox
 projects|Projects: progress per project|custom/projects
 queue|Chain Q: up next and held|custom/chain-queued
 session|Chain sessions: working and stuck|custom/chain-running
-ci|Chain CI: agent PRs by check state|custom/chain-review
+ci|CI runners: jobs per machine, pools, runs waiting|custom/ci
 done|Chain Done: shipped today|custom/chain-done
 health|System health|custom/health
+providers|Providers: third-party incidents|custom/providers
 fleet|Fleet health|custom/fleet
 load|CPU and load (fleet on hover)|custom/load
 printer|3D printers|custom/printer

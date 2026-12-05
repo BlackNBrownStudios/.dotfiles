@@ -46,6 +46,17 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'step_age_p90_queued 120 (max 60)'
+  # the headline's reason is the first hold: a runnable item is not held, so it is no reason (ar-7622)
+  run "$SUBJECT" pipeline --json
+  run jq -r '.headline.text' <<<"$output"
+  assert_output 'queued, age p90 2h00m (200% of 1h00m).'
+  # NEGATIVE CONTROL: with more runnable items than held ones, the hold is still the reason
+  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
+  items_stub "$Q" "$(item q2 queued high human "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")" \
+    "$(item q3 queued high human "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\",\"hold\":\"after up\"}")" "$R" "$V" "$W"
+  run "$SUBJECT" pipeline --json
+  run jq -r '.headline.text' <<<"$output"
+  assert_output 'queued, age p90 2h00m (200% of 1h00m): after (1).'
 }
 
 @test "pipeline: an empty step's age reads 0 to chain --check, not unreadable (ar-7136)" {
@@ -513,6 +524,43 @@ pipeline_flow_fixture() {
   run "$SUBJECT" pipeline --json
   run jq -c '.stages[] | select(.stage == "dispatch") | .why' <<<"$output"
   assert_output '[]'
+}
+
+# ar-7621: the rail read intake `on` with no reason while inbox-triage's passes ended BLOCKED at its budget for hours.
+@test "pipeline: the intake stage is stopped while its runner's hold stands, measured from held_since, why its passes over 24h (ar-7621)" {
+  pipeline_fixture
+  lt() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%S%:z; }
+  export BENCH_INTAKE_DIR="$SANDBOX/inbox-triage"   # common.bash sets it too; set here so the test runs against a base that lacks it
+  mkdir -p "$BENCH_INTAKE_DIR"
+  echo intake_stopped_max=360 >> "$KPI_THRESHOLDS"
+  {
+    echo "[$(lt 90000)] outcome=BLOCKED older than the day why: over the cap"
+    echo "[$(lt 20000)] outcome=WORKED moved 4 from the outbox, filed 0, batch 40"
+    echo "[$(lt 15000)] outcome=NOOP moved 0 from the outbox, filed 0, batch 40"
+    echo "[$(lt 9360)] outcome=BLOCKED off: priority: tagged 0, batch 40 why: stopped at its budget"
+    echo 'a torn line'
+    echo "[$(lt 9000)] outcome=BLOCKED off: size: scored 0, batch 40 why: stopped at its budget"
+  } > "$BENCH_INTAKE_DIR/activity.log"
+  echo "$((T0 - 9360))" > "$BENCH_INTAKE_DIR/held_since"
+  printf 'stopped at its budget' > "$BENCH_INTAKE_DIR/held_why"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  json=$output
+  run jq -c '.stages[] | select(.stage == "intake") | [.measure, .measure_bound, .score, .verdict, .held, .why]' <<<"$json"
+  assert_output '[156,360,0.43,"stopped","inbox-triage is held (stopped at its budget)",[{"reason":"blocked (stopped at its budget)","n":2},{"reason":"nothing to do","n":1},{"reason":"worked","n":1}]]'
+  run jq -r '.headline.text' <<<"$json"
+  assert_output 'intake, stopped 2h36m (43% of 6h00m): inbox-triage is held (stopped at its budget).'
+  # Of two stopped stages the headline names the one furthest past its bound: dispatch at 107% over intake at 43%
+  stop_stub "$((T0 - 3840))" 'pace target' 'Clears when a live session ends'
+  jq -cn '{runnable: 5, held: "pace target", held_kind: "slots", starved_min: 60}' > "$BENCH_HEADROOM"
+  run "$SUBJECT" pipeline --json
+  run jq -r '.headline.step' <<<"$output"
+  assert_output 'dispatch'
+  # NEGATIVE CONTROL: a pass that works ends the hold (agent-proof removes held_since), so intake is no longer stopped
+  rm "$BENCH_INTAKE_DIR/held_since" "$BENCH_INTAKE_DIR/held_why"
+  run "$SUBJECT" pipeline --json
+  run jq -c '.stages[] | select(.stage == "intake") | [.measure, .score, .verdict, .held]' <<<"$output"
+  assert_output '[0,0,"ok",null]'
 }
 
 # hub-core's Step reads why as a list (pipeline.rs), and serde's default covers a missing key, not a null:

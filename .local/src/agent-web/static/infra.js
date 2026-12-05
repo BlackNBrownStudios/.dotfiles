@@ -49,7 +49,7 @@ const KPI_TONE = { ok: "var(--b-done)", warn: "var(--b-stalled)", bad: "var(--b-
 function kpis(list = []) {
   const tiles = list.map((k) => tile(esc(k.name), esc(k.value), k.tone ? KPI_TONE[k.tone] : "var(--b-working)", esc(k.sub), k.href));
   tiles.splice(Math.max(0, list.findIndex((k) => k.name === "SESSIONS")), 0, tile("SPEND", "on Costs", "var(--c2)", "the LAZER pool, Claude 24h and every cut", hrefTo("tab", "costs")));
-  return `<div class="tiles roomy">${tiles.join("")}</div>`;
+  return `<div class="kb-tiles roomy">${tiles.join("")}</div>`;
 }
 
 // The Space section (hub_core::workload::Space): the cluster's cores and memory by class, the
@@ -224,7 +224,7 @@ const INFRA_T = {
 function doneToday(ci) {
   const t = ci.day;
   if (!t.read) return `<div class="panel">No hourly data yet.</div>`;
-  const tiles = `<div class="tiles roomy">${
+  const tiles = `<div class="kb-tiles roomy">${
     tile("CI RUNS", t.runs, "var(--c1)", `${pct(t.pass)} pass`)}${
     tile("FAILED ON MAIN", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile("FAILED ON BRANCHES", t.failed_branch, "var(--b-stalled)")}${
@@ -376,6 +376,23 @@ function pageTable(d, labels, cells, empty) {
   return `<div class="panel scroll"><table class="tbl"><tr>${head}</tr>${d.rows.map((r, i) => `<tr>${keys.map((k) => cells[k](r, tblLinks(d.table, i))).join("")}</tr>`).join("")}</table></div>`;
 }
 
+// The third-party services we depend on (hub_core::providers): the open incidents first, by
+// hub-core's verdict, then every provider with its status page. An answer that was not read is a
+// warn line, never an empty all-clear table (dashboards.md rule 6).
+const PROV_COLS = { provider: ["provider"], state: ["state"], incident: ["incident"] };
+const PROV_CELLS = {
+  provider: (r, l) => td("", tblLink(l.provider, r.name)),
+  state: (r) => td(lvl(r.level).trim(), esc(r.state)),
+  incident: (r, l) => td(`wrap${lvl(r.level)}`, tblLink(l.incident, r.incidents.map((i) => `${i.name} (${i.impact})`).join("; "))),
+};
+function providersSection(p) {
+  if (!p) return "";
+  const says = (p.says || []).map((s) => `<div class="cline${lvl(p.level)}">${esc(s)}</div>`).join("");
+  // No rows: its says line is the whole answer (hub_core Providers::says), never an empty table.
+  return secHead("providers", "Providers", p.open || null, p.level) + says +
+    ((p.rows || []).length && p.table ? pageTable(p, PROV_COLS, PROV_CELLS, "") : "");
+}
+
 // Bytes as a reader says them, as hub_core::host_now::bytes does: 2.5G, 340M, 12K.
 function bytes(b) {
   if (b == null) return "-";
@@ -513,7 +530,7 @@ function drawInfra() {
   if (!d) { paint(el, strip + `<div class="empty">${ist.err ? esc(ist.err) : "Loading..."}</div>`); return; }
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
-  if (!d.ok) { paint(el, strip + `<div class="bhead"><span>infra</span><span>${links}</span></div><div class="panel down">${esc(d.error || "Prometheus did not answer")}</div>`); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + `<div class="bhead"><span>infra</span><span>${links}</span></div><div class="panel down">${esc(d.error || "Prometheus did not answer")}</div>` + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;
@@ -523,7 +540,7 @@ function drawInfra() {
   html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
-    innerWrap("infra", "local", localSection(d.ci));
+    innerWrap("infra", "local", localSection(d.ci)) + innerWrap("infra", "providers", providersSection(d.providers));
   paint(el, html, ist.open);
   seekSection();
 }
@@ -551,10 +568,10 @@ function renderInfra() {
 
 // The sections whose inner tab carries a count: Runners' lines hub_core::ci judged red (a queued
 // job no online runner can take), runs that need a look (Builds::needs_look), a red pipeline
-// (Pipelines::red) and a failed suite in the Tests run on show (ci.js); the hub's
-// App::infra_flagged reads the same.
+// (Pipelines::red), a failed suite in the Tests run on show (ci.js) and a provider that is not
+// ok or not read (hub_core::providers); the hub's App::infra_flagged reads the same.
 const infraFlagged = (d) => [d && d.ci && (d.ci.red || []).length && "ci", bld.data?.look && "runs", pip.data?.red > 0 && "pipelines",
-  tst.data?.totals?.failed_suites > 0 && "tests"].filter(Boolean);
+  tst.data?.totals?.failed_suites > 0 && "tests", d?.providers?.level && d.providers.level !== "ok" && "providers"].filter(Boolean);
 
 const pollInfra = poll("infra", refreshInfra, INFRA_REFRESH_MS);
 

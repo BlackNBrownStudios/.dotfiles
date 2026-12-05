@@ -92,7 +92,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   assert.ok(row, html);
   assert.ok(Math.abs(Date.parse(row[1]) / 1000 - (now() - 3900)) < 5, "the hover is the exact time");
   assert.match(html, /data-need="nightly:unity-core"><td class="n">2<\/td><td>Failing<\/td><td>-<\/td><td class="n">-<\/td><td class="wrap muted">-<\/td>/, "an empty cell says so");
-  assert.doesNotMatch(html, /class="card need/, "a card is only an opened row");
+  assert.doesNotMatch(html, /class="kb-card need/, "a card is only an opened row");
   assert.doesNotMatch(html, /ntally|nchip/);
 });
 
@@ -121,7 +121,7 @@ test("an opened ask or dialog is its answer card under its row; an opened red ni
     { kind: "nightly", need: "red", project: "unity-core", text: "PlayMode.Lobby red", id: "unity-core" },
   ];
   const html = draw(home({ needs }), [live("lab/w:1", "tool")], ["ask:a1", "session:lab/w:1", "nightly:unity-core"]);
-  assert.match(html, /<tr class="jr sel" data-need="ask:a1">.*<\/tr><tr class="wdet"><td colspan="6"><div class="card need k-ask" data-id="a1">.*data-a="yes"/s);
+  assert.match(html, /<tr class="jr sel" data-need="ask:a1">.*<\/tr><tr class="wdet"><td colspan="6"><div class="kb-card need k-ask" data-id="a1">.*data-a="yes"/s);
   assert.match(html, /data-need="session:lab\/w:1">.*<tr class="wdet">.*need k-perm" data-t="lab\/w:1".*data-k="1"/s, html);
   assert.match(html, /need k-red.*<span class="nkind">Failing<\/span><span>unity-core<\/span><span>nightly failed<\/span><\/div><div class="ntitle">PlayMode\.Lobby red/s, "the id that only repeats the project is not shown twice");
   const shut = draw(home({ needs }), [live("lab/w:1", "tool")]);
@@ -251,7 +251,7 @@ test("a reply being typed in an open card survives a refresh", () => {
   draw(home({ needs }), [], ["ask:a1"]);
   const fresh = { value: "", focus() { this.focused = true; } };
   const card = { dataset: { id: "a1" }, querySelector: () => fresh };
-  doc.activeElement = { value: "half a repl", closest: (sel) => (sel === "#home .card" ? card : null), matches: (sel) => sel === "[data-free]" };
+  doc.activeElement = { value: "half a repl", closest: (sel) => (sel === "#home .kb-card" ? card : null), matches: (sel) => sel === "[data-free]" };
   doc.querySelectorAll = () => [card];
   vm.runInContext("renderHome()", ctx);
   doc.activeElement = undefined;

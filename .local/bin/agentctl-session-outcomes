@@ -50,6 +50,10 @@
 # item of a chain that has either wins; a session with no item has no class. fleet-bench models --by
 # class reads it. A row written before the stamp has none until the session is observed again; an
 # observation that cannot resolve the item or its roadmap row keeps the class the last row had.
+# `system` beside it is the `(area)` of that row's `type(area):` prefix (fix(ci) -> ci), the role
+# fleet-bench models --by role reads; the first item of a chain whose row has one wins, and a session
+# whose items name no row, or a row with no well-formed prefix, has none (null, never a guess) and
+# keeps the system the last row had on an unreadable roadmap, as class does.
 # Rework (session-outcomes.sh "rework"): each merged PR whose repo has a clone in the project map
 # carries the fixes that rewrote its lines, from one blame pass per repo per run. A session with a
 # merged PR is observed once more when it turns SO_REWORK_VERIFY_DAYS (30) old, so the verified
@@ -152,7 +156,7 @@ queue_index() {
   return 1
 }
 
-# roadmap_index QUEUE_FILE DUE_FILE FILE - {"<project>:<id>": {size, kind}} for every row the due
+# roadmap_index QUEUE_FILE DUE_FILE FILE - {"<project>:<id>": {size, kind, area}} for every row the due
 # sessions' items name, one roadmap read per project. An unreadable roadmap leaves its rows out (the
 # row's last class, else the item's type, then stands in) and the run goes on: a class is a label,
 # not a gate.
@@ -160,9 +164,10 @@ roadmap_index() {
   local p
   for p in $(jq -r --slurpfile d "$2" '[$d[].session_id] as $ids
       | [to_entries[] | select(.key as $k | $ids | index($k)) | .value.refs[]?.row | select(test(":")) | split(":")[0]] | unique[]' "$1"); do
-    $ROADMAP "$p" --json 2>/dev/null | jq -c --arg p "$p" 'arrays | .[].rows[]? | {key: "\($p):\(.id)", value: {size, kind}}' 2>/dev/null
+    $ROADMAP "$p" --json 2>/dev/null | jq -c --arg p "$p" 'arrays | .[].rows[]? | {key: "\($p):\(.id)", value: {size, kind, area}}' 2>/dev/null
   done | jq -cs 'from_entries' > "$3" 2>/dev/null || printf '{}' > "$3"
   [ -s "$3" ] || printf '{}' > "$3"
+  jq -e 'length == 0 or any(.[]; .area != null)' "$3" >/dev/null 2>&1 || echo "$NAME: the roadmap rows carry no area (notes is older than the system stamp), so no session gets a system until it is rebuilt" >&2
 }
 
 # The one harness rule, for `run` and `backfill-harness`: what the row says. The launcher records it:
@@ -198,7 +203,7 @@ due_rows() {
       | group_by(.session_id) | map(max_by(.updated)) | .[]
       | . + {final: (($now - .updated) >= $days * 86400),
              rework_settled: (($now - .updated) >= $vdays * 86400),
-             prior_class: ($s[.session_id].class // null), prior_harness: ($s[.session_id].harness // null)}
+             prior_class: ($s[.session_id].class // null), prior_system: ($s[.session_id].system // null), prior_harness: ($s[.session_id].harness // null)}
       | select(($s[.session_id] // null) as $p
                | $all or $p == null
                  or $p.updated_epoch != .updated
@@ -306,6 +311,7 @@ queue_join() {
       | .class = (([($i.refs // [])[] | ($rm[0][.row] // {}) as $r
                    | {size: ($r.size // null), kind: ((($r.kind // "") | select(. != "")) // (.type | select(. != "")) // null)}
                    | select(.size != null or .kind != null)] | first) // .prior_class)
+      | .system = (([($i.refs // [])[] | ($rm[0][.row].area // "") | select(. != "")] | first) // .prior_system)
       | .harness = harness_of($i)
       | (if .harness | IN("opencode", "codex", "agy") then $i.pr // "" | tostring | split(" ") else [] end) as $brief
       | .prs = (((.prs // []) + [($brief + ($i.landed // []))[] | capture("^(?<repo>[^#]+/[^#]+)#(?<n>[0-9]+)$")
@@ -592,6 +598,7 @@ cmd_run_line_row_jq() {
           provider: $row.provider,
           items: ($row.items // []),
           class: ($row.class // null),
+          system: ($row.system // null),
           agent: (if $runner then ($agents[0][$row.session_id] // null) else null end),
           title: ($row.title // $row.first_prompt // ""),
           updated: ($row.updated | todate),

@@ -697,22 +697,6 @@ GATE_LISTED='[{"name":"gate guard","bucket":"pass","workflow":"gate guard"},{"na
 
 # --- the wait handoff: a dispatched session's checks wait ends before the prompt cache TTL (ar-6496) ---
 
-# handoff_stub <rc>: the sandbox agent-queue answers handoff with <rc> and logs its argv, then runs for real.
-handoff_stub() {
-  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
-  cat >"$SANDBOX/bin/agent-queue" <<EOS
-#!/usr/bin/env bash
-if [ "\$1" = handoff ]; then
-  echo "\$*" >>"$SANDBOX/handoff.log"
-  [ $1 -eq 0 ] || { echo "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session" >&2; exit $1; }
-  echo "ship: handed off (1 of 2) to wait on \$6 in review"
-  exit 0
-fi
-exec "$SANDBOX/bin/agent-queue.real" "\$@"
-EOS
-  chmod +x "$SANDBOX/bin/agent-queue"
-}
-
 pending_checks() {
   printf '%s\n' '{"statusCheckRollup":[{"name":"Checks (docs)","workflowName":"Checks","status":"IN_PROGRESS","conclusion":null,"detailsUrl":"https://github.com/o/r/actions/runs/1/job/137130856490"}]}' >"$NOTES_FIXTURE/checks.rollup"
   printf '#!/usr/bin/env bash\nexit 124\n' >"$SANDBOX/bin/timeout"

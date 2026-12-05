@@ -4,7 +4,7 @@ use tokio::sync::{oneshot, Notify};
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 25] = [
+const WARMED: [&str; 26] = [
     "actions",
     "agents",
     "alerts",
@@ -17,6 +17,7 @@ const WARMED: [&str; 25] = [
     "intake",
     "judge-eval",
     "projects",
+    "providers",
     "queue",
     "queue-stats",
     "ranked",
@@ -34,7 +35,7 @@ const WARMED: [&str; 25] = [
 /// The caches read on their first open, and why that is fine. Times are each tab's first open
 /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
 /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 15] = [
+const ON_OPEN: [(&str, &str); 14] = [
         (
             "reports",
             "Reports, a `notes report list` of local files; the nav badge reads it on page load",
@@ -72,10 +73,6 @@ const ON_OPEN: [(&str, &str); 15] = [
         (
             "sprints-across",
             "one per project, keyed by the Sprint tab opened; its open window draws without it",
-        ),
-        (
-            "money-card",
-            "the Overview's Money, its own read under the vitals, which draw without it; store-sales calls the stores' and the broker's APIs, so a restart (one per landing) does not",
         ),
     ];
 /// Like `machine-page`: a page per name.

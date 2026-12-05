@@ -114,7 +114,7 @@ function dispatchTiles(d) {
     tile("STARTED", d.log_24h.started || 0, "var(--c1)", "sessions, 24h") +
     tile("REAPED", d.log_24h.reaped || 0, "var(--c3)", "sessions, 24h") +
     tile("FILLED", d.log_24h.filled || 0, "var(--c2)", "queue items, 24h");
-  return `<div class="tiles">${tiles}</div>`;
+  return `<div class="kb-tiles">${tiles}</div>`;
 }
 
 // A runner page list's first `cap` rows, or all of them when cap is null (its "+N more" was pressed).
@@ -140,7 +140,7 @@ function judgeTiles(j) {
     tile("DEFERRED", j.deferred, "var(--c-other)", "judge said: ask you") +
     tile("PENDING", j.pending, "var(--b-stalled)", "judged, unanswered") +
     tile("UNSCORED", j.unscored, "var(--c3)", "free text, no option named");
-  return `<div class="tiles">${tiles}</div>`;
+  return `<div class="kb-tiles">${tiles}</div>`;
 }
 
 // The answer judge per type and impact level, judge-eval's cells under its current prompt. A live
@@ -215,7 +215,7 @@ function runnerExtras(x) {
       const tiles = kinds.map((k) => tile(k.toUpperCase(), x.counts_7d[k], "var(--c1)", `in 7d${x.partial ? "+" : ""}`)).join("");
       const rows = firstRows(x.steps, rst.data.shown).map((t) => `<tr><td class="n">${when(t.ts)}</td><td>${esc(t.action)}${t.id ? ` <span class="muted">${esc(t.id)}</span>` : ""}</td><td class="muted">${esc(t.from)}${t.to && t.to !== t.from ? ` -&gt; ${esc(t.to)}` : ""}</td><td class="muted">${esc(t.by || "-")}</td><td class="wrap">${cut(t.text)}${t.row && t.row !== t.text ? `<div class="muted">=&gt; ${cut(t.row)}</div>` : ""}</td><td class="wrap muted">${cut(t.why || "")}</td></tr>`).join("");
       return secHead("", "Intake") +
-        (tiles ? `<div class="tiles">${tiles}</div>` : "") +
+        (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") +
         `<div class="panel scroll">${rows ? `<table class="tbl"><tr><th class="n" data-role="glance">when</th><th data-role="glance">action</th><th data-role="glance">from -&gt; to</th><th>by</th><th data-role="lead">line</th><th>why</th></tr>${rows}</table>` : `<div class="empty">No intake step in 7 days.</div>`}</div>` +
         (x.steps.length > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
     }
@@ -249,7 +249,7 @@ function renderRunner(el) {
   h += `<div class="ovbar">${actBar(`runner:${r.name}`, [...verbs, "runners-reload"], verbs.length ? { target: r.name } : {}, refreshRunner)}</div>`;
   const state = r.state === "running" ? `since ${when(r.running_since)}` : r.enabled ? "" : "disabled in its conf";
   const detail = r.status.detail || "";
-  h += `<div class="tiles roomy">` +
+  h += `<div class="kb-tiles roomy">` +
     tile("STATE", esc(pillWord(r.state)), r.state === "running" ? "var(--b-working)" : r.state === "off" ? "var(--b-parked)" : "var(--c1)", state) +
     tile("NEXT", r.next ? when(r.next) : "-", "var(--c1)", r.next ? "" : "no timer, no retry") +
     tile("RUNS 14D", r.runs_total, "var(--c1)", `${r.failed_total} failed`) +

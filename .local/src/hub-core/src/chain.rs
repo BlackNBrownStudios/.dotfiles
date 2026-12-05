@@ -204,26 +204,47 @@ fn running_rows(f: &Feeds) -> Rows {
         } else {
             format!(", idle {idle}")
         };
-        let line = format!("{} {}{said}, {}", s.project, s.task, s.runs_on);
+        let pr = pr_cell(s);
+        let on_pr = if pr.is_empty() {
+            String::new()
+        } else {
+            format!(", PR {pr}")
+        };
+        let line = format!("{} {}{said}, {}{on_pr}", s.project, s.task, s.runs_on);
         let state = if s.bucket == "STALLED" {
             "stuck"
         } else {
             "working"
         };
-        cells(line, &[&s.project, state, &idle, &s.runs_on, &s.task])
+        cells(line, &[&s.project, state, &pr, &idle, &s.runs_on, &s.task])
     };
     let closing = f.sessions.iter().filter(|s| s.done).count();
-    // Stuck first, as the old Agents dropdown led with them.
+    // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
-    live_rows.sort_by_key(|s| s.bucket != "STALLED");
+    live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
     Rows {
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
             .collect(),
         list: live_rows.into_iter().map(row).collect(),
-        head: &["PROJECT", "STATE", "IDLE", "ON", "TASK"],
+        head: &["PROJECT", "STATE", "PR", "IDLE", "ON", "TASK"],
         ..Rows::default()
+    }
+}
+
+/// A session's check state as one spelling, `fail`, whatever case the feed sent.
+fn checks(s: &BarSession) -> String {
+    s.ci.to_ascii_lowercase()
+}
+
+/// A session's PR and its check state, `#13 fail`; `#13` with no checks read, empty with no PR.
+/// The bar has no review chip: a PR is the work of the session that opened it.
+fn pr_cell(s: &BarSession) -> String {
+    match s.pr.as_deref().filter(|p| no_dash(p)) {
+        Some(pr) if no_dash(&s.ci) => format!("#{pr} {}", checks(s)),
+        Some(pr) => format!("#{pr}"),
+        None => String::new(),
     }
 }
 
@@ -234,20 +255,20 @@ fn review_rows(f: &Feeds) -> Rows {
         .filter(|s| !s.done && s.pr.as_deref().is_some_and(no_dash))
         .collect();
     // Red first, then running, then green waiting to land.
-    prs.sort_by_key(|s| match s.ci.as_str() {
+    prs.sort_by_key(|s| match checks(s).as_str() {
         "fail" => 0,
         "pending" => 1,
         _ => 2,
     });
     let row = |s: &&BarSession| {
         let ci = if no_dash(&s.ci) {
-            s.ci.as_str()
+            checks(s)
         } else {
-            "no checks"
+            "no checks".to_string()
         };
         let pr = s.pr.as_deref().unwrap_or_default();
         let line = format!("PR #{pr} {ci}: {} {}", s.project, s.task);
-        cells(line, &[&format!("#{pr}"), ci, &s.project, &s.task])
+        cells(line, &[&format!("#{pr}"), &ci, &s.project, &s.task])
     };
     Rows {
         list: prs.iter().map(row).collect(),

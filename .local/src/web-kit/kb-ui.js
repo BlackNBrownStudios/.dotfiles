@@ -21,12 +21,12 @@ const kbUi = (() => {
     `<details${cls ? ` class="${cls}"` : ""}${o.k ? ` data-k="${esc(o.k)}"` : ""}${o.id ? ` id="${esc(o.id)}"` : ""}${o.attrs || ""}${o.open ? " open" : ""}>` +
     `<summary${o.sum || ""}>${summary}</summary>${inner}</details>`;
 
-  // An error block: msg (text) in the error hue. card sizes it as a card, tag "span" draws it
-  // inline, id keeps an empty one as a live region, cls adds classes. An empty msg draws the
-  // empty block.
+  // An error block: msg (text) in the error hue. card sizes it as a kb-card (components.css),
+  // tag "span" draws it inline, id keeps an empty one as a live region, cls adds classes. An
+  // empty msg draws the empty block.
   const errPanel = (msg, o = {}) => {
     const tag = o.tag || "div";
-    return `<${tag} class="${[o.cls, o.card && "card", "err"].filter(Boolean).join(" ")}"${o.id ? ` id="${esc(o.id)}"` : ""}>${esc(msg || "")}</${tag}>`;
+    return `<${tag} class="${[o.cls, o.card && "kb-card", "err"].filter(Boolean).join(" ")}"${o.id ? ` id="${esc(o.id)}"` : ""}>${esc(msg || "")}</${tag}>`;
   };
 
   // A table cell's text at most two lines (ui.md rule 9), the whole of it (full, text) on hover.

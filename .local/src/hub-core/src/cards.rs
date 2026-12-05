@@ -184,16 +184,17 @@ impl Card {
     }
 }
 
-/// The tab a card id opens: Needs you and Main red are Home's own lists, Done today is the
-/// queue's done items (the Flow tab) and Health the Infra tab; CI is `ci`, the retired tab name that lands on
-/// Infra's Runners tab (`layout::RETIRED`, `layout::section`); every other card is its tab's.
+/// The tab a card id opens, always on the card's own site (`an_overview_card_opens_a_tab_on_its_own_site`):
+/// Needs you is Home's own list, Done today is the queue's done items (the Flow tab), Health the
+/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's Runners tab
+/// (`layout::RETIRED`, `layout::section`); every other card is its tab's.
 fn opens(id: &str) -> &str {
     match id {
-        "needs" | "red" => "home",
+        "needs" => "home",
+        // A red nightly is CI's, on the ops site, like the CI card.
+        "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
-        // The briefing's Money section is the one place the lines are written down.
-        "money" => "daily",
         tab => tab,
     }
 }
@@ -227,6 +228,28 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
         level,
         link,
     }
+}
+
+/// The Sessions card with the state document's unread machines (`session_table::silent`) named
+/// first: their sessions are in no row, so with no live row at all it has no count to show, never
+/// a 0 (dashboards.md rule 6). A list and not `error`, which would drop the count of every machine
+/// that did answer from the figures (`widget_doc::figures`) while one laptop sleeps.
+fn with_unread(mut c: Card, silent: &[String]) -> Card {
+    if silent.is_empty() {
+        return c;
+    }
+    let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
+    let head = "Missing machines".into();
+    let rows = rows.collect();
+    c.lists.insert(0, Rows { head, rows });
+    if c.level != Level::Red {
+        c.level = Level::Warn;
+    }
+    if c.big == "0" {
+        c.big = "-".into();
+        c.parts.clear();
+    }
+    c
 }
 
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first.
@@ -1209,6 +1232,8 @@ pub type Got<'a, T> = Option<Result<&'a T, &'a str>>;
 #[derive(Default)]
 pub struct Reads<'a> {
     pub sessions: Got<'a, [crate::session_table::SessionRow]>,
+    /// The machines `sessions` has no rows of (`session_table::silent`).
+    pub silent: &'a [String],
     pub board: Got<'a, crate::tasks::Feed>,
     pub queue: Got<'a, crate::queue::Queue>,
     /// The project of each PR merged today (`phone::merged_today`); None with no day-log record.
@@ -1357,6 +1382,44 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
         .filter(move |c| section(c) == Some(site))
 }
 
+/// The Overview's sections, in page order: the agents' and ops' headline cards (the ask of
+/// 2026-12-05: the Overview shows those two, each card opening its tab on its own host). Work's cards
+/// stay on work's own Home; the Overview links to it.
+pub const OVERVIEW: [&str; 2] = ["agents", "ops"];
+
+/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+#[derive(Clone, Debug, Serialize)]
+pub struct Section {
+    pub site: &'static str,
+    pub title: &'static str,
+    pub cards: Vec<Card>,
+}
+
+/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards from
+/// `SECTION`, red first, then amber and no data, then green (dashboards rule 4), `ORDER` within a
+/// level. A card `all` lacks is left out, never drawn empty.
+pub fn overview(all: Vec<Card>) -> Vec<Section> {
+    let rank = |l: &Level| match l {
+        Level::Red => 0,
+        Level::Warn | Level::Nodata => 1,
+        Level::Ok => 2,
+    };
+    OVERVIEW
+        .iter()
+        .map(|site| {
+            let mut cards: Vec<Card> = in_section(site)
+                .filter_map(|id| all.iter().find(|c| c.tab == id).cloned())
+                .collect();
+            cards.sort_by_key(|c| rank(&c.level));
+            Section {
+                site,
+                title: crate::layout::site(site).map_or(site, |s| s.title),
+                cards,
+            }
+        })
+        .collect()
+}
+
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
 /// (`layout.rs` holds the retired tab names beside this).
 pub const ALIASES: &[(&str, &str)] = &[("infra", "health")];
@@ -1413,7 +1476,9 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.infra, "health", "Health", health),
         one(r.board, "board", "Board", board),
         one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
-        one(r.sessions, "sessions", "Sessions", sessions),
+        one(r.sessions, "sessions", "Sessions", |s| {
+            with_unread(sessions(s), r.silent)
+        }),
         one(r.infra, "ci", "CI", ci),
         done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
@@ -1423,9 +1488,6 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         one(r.projects, "projects", "Projects", projects),
     ]
 }
-
-mod money_card;
-pub use money_card::money_card;
 
 #[cfg(test)]
 mod tests;

@@ -119,6 +119,10 @@ pub(crate) fn without_origin(text: &str) -> String {
 /// fleet-bench`): the one writer whose keyed red may bypass ingest ([`Writer::bypass`]).
 const RED_FILER: &str = "fleet-bench";
 
+/// The runner whose pass queues a landed epic's verify (`AGENTCTL_NAME=fleet-dispatch`,
+/// reconcile_epics): the one writer whose verify row the gate admits ([`Writer::verifies_epic`]).
+const EPIC_VERIFIER: &str = "fleet-dispatch";
+
 /// The triage runner: its new epics, like a self-filing writer's, must name a listed system.
 pub(super) const TRIAGE: &str = "inbox-triage";
 
@@ -337,6 +341,16 @@ impl Writer {
             .find(|w| w == watch)
     }
 
+    /// Whether `row` is fleet-dispatch's verify of a landed epic ([`crate::gate::verify_check`]),
+    /// which the evidence gate admits: only from that runner's own shell ([`EPIC_VERIFIER`]), so
+    /// neither a session, another runner nor the row's title can claim it, as [`Writer::bypass`].
+    pub(super) fn verifies_epic(&self, row: &str) -> bool {
+        self.runner
+            && self.name.as_deref() == Some(EPIC_VERIFIER)
+            && admission::exempt(admission::GATE_VERIFY_CHECK)
+            && crate::gate::verify_check(row)
+    }
+
     /// The `why` of this writer's `added` event: a row filed while triage was off, or the watch an
     /// ingest-bypass red names (a runner's red never self-files: it bypasses).
     pub(super) fn added_why(&self) -> Option<String> {
@@ -485,8 +499,9 @@ pub(super) fn intake_refusal(
         return Ok(None);
     }
     let gate = if writer.gated() {
-        crate::gate::refusal(canon, row, want)?
-            .filter(|_| !crate::gate::pass_admits(p, writer.from.as_deref(), row))
+        crate::gate::refusal(canon, row, want)?.filter(|_| {
+            !crate::gate::pass_admits(p, writer.from.as_deref(), row) && !writer.verifies_epic(row)
+        })
     } else {
         None
     };

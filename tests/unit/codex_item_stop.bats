@@ -8,8 +8,15 @@ setup() {
   PUB="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
   SUBJECT="$PUB/.claude/hooks/codex-item-stop.sh"
   export SETTINGS_REGISTRY="$BATS_TEST_DIRNAME/../fixtures/settings/settings.json" SETTINGS_OVERRIDES="$BATS_TEST_TMPDIR/overrides" SETTINGS_HOOK_REPORT="$BATS_TEST_TMPDIR/hook-report.jsonl"
-  export AGENT_QUEUE_BIN="$BATS_TEST_TMPDIR/agent-queue" AGENT_QUEUE_ITEM=cx
+  export AGENT_QUEUE_BIN="$BATS_TEST_TMPDIR/agent-queue" AGENT_QUEUE_ITEM=cx AGENT_ASK_BIN="$BATS_TEST_TMPDIR/agent-ask"
+  asks ''
   item '{"slug": "cx", "state": "running", "sessions": "th-0 th-1"}'
+}
+
+# asks <task> -- `agent-ask list --all --open` prints one open ask filed for that task (column 8), or none.
+asks() {
+  printf '#!/bin/sh\n[ -z "%s" ] || printf "a1\\tp\\tpending\\t\\t\\t\\t\\t%s\\n"\n' "$1" "$1" > "$AGENT_ASK_BIN"
+  chmod +x "$AGENT_ASK_BIN"
 }
 
 # item <json> -- what `agent-queue show cx --json` prints.
@@ -26,10 +33,18 @@ stop() { run bash "$SUBJECT" <<<"{\"hook_event_name\": \"Stop\", \"session_id\":
   assert_equal "$(jq -r .decision <<<"$output")" block
   run jq -r .reason <<<"$output"
   assert_output --partial 'agent-land <N> --item cx'
-  assert_output --partial 'agent-queue requeue cx --ask <id>'
+  assert_output --partial 'agent-ask post --task cx'
   assert_output --partial 'agent-queue move cx done --status failed'
   stop th-1 true
   assert_success; assert_output ''
+}
+
+# ar-7309: a run that posted its ask for the item and stops has closed it its way; reap returns the item behind the ask.
+@test "a run that filed its ask for the item stops through; an open ask for another task still blocks (negative control)" {
+  asks cx; stop
+  assert_success; assert_output ''
+  asks other; stop
+  assert_equal "$(jq -r .decision <<<"$output")" block
 }
 
 @test "every other Stop goes through: a closed, parked or PR'd item, another thread, no item, an unreadable queue" {

@@ -56,12 +56,13 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
        hub tab sessions [runners/RUNNER | sessions/ID | INNER]
        hub actions --since WHEN [--json | --records]
        hub phone --json
-       hub cards --json [--figures]
+       hub cards --json
        hub vitals [--json]
        hub needs --json | --page
        hub ui-text --json
        hub bar --json
        hub alerts --reasons --json
+       hub providers --json
        hub ci [--pods | --json | --pool-match SECS]
        hub ci pass [--since WHEN] [--until WHEN] [--branch B]
        hub ci hosts [--since WHEN] [--until WHEN] [--last N]
@@ -99,7 +100,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           completed since WHEN (a retired host) is left out. day-log reads it. Exits 1 when the
           archive cannot be read
   cards   Home's cards as the Tilecast widget document agent-web serves at /widget.json:
-          every card, one section each, with `updated_at`; --figures adds `figures`, the whole numbers by name; agent-mqtt-publish sends it
+          every card, one section each, with `updated_at`, read cold; the cards' whole numbers come
+          from agent-web's `/widget.json?figures=true`, over the reads it keeps
   phone   the phone widget's rows as {state, rows}: what agent-mqtt-publish sends Home Assistant
   needs   Home's NEEDS YOU as {needs, errors, figures}, ranked, each row with the score it counted;
           figures are the Needs you card's whole numbers (needs_headline, needs_only_you, ...)
@@ -115,6 +117,9 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           sessions worst first, the items ready
           to start in start order, the top cleared board candidates; agent-mqtt-publish sends it
           retained as summary/bar. A source it could not read is in errors and the exit is still 0
+  providers the third-party services we depend on as {at, error, level, says, rows}
+          (hub_core::providers): provider-status --json, kept 5 minutes on this machine. The
+          waybar providers chip reads it
   briefing the human overview (what needs you, what landed, a line per project, builds and
           releases, overnight, money) for the window from WHEN (epoch seconds or RFC 3339, default 12h ago); --md is
           the file agentctl-briefing writes as briefing.md, and --agents-md FILE writes the agent
@@ -151,6 +156,24 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           actor and the escalations, trips and failed runs, or {actions, counts, errors} with
           --json. Exits 1 when a ledger could not be read.";
 
+/// A verb's command: its arguments after the verb in, its exit code out.
+type Verb = fn(Vec<String>) -> i32;
+
+/// The verbs that take their own arguments and exit with their own code.
+const VERBS: [(&str, Verb); 11] = [
+    ("actions", actions),
+    ("cards", cards),
+    ("phone", phone),
+    ("vitals", vitals),
+    ("briefing", briefing),
+    ("ci", ci),
+    ("needs", needs),
+    ("ui-text", ui_text),
+    ("providers", providers),
+    ("releases", releases_cmd),
+    ("quarantine", quarantine_cmd),
+];
+
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let mut once = false;
@@ -170,9 +193,9 @@ fn main() {
         }
         return;
     }
-    if it.peek().map(|a| a.as_str()) == Some("actions") {
+    if let Some((_, run)) = it.peek().and_then(|a| VERBS.iter().find(|(v, _)| v == a)) {
         it.next();
-        std::process::exit(actions(it.cloned().collect()));
+        std::process::exit(run(it.cloned().collect()));
     }
     if it.peek().map(|a| a.as_str()) == Some("tabs") {
         for t in &hub_core::layout::TABS {
@@ -213,34 +236,6 @@ fn main() {
         println!("{}", hub_core::sheet_view::gather());
         return;
     }
-    if it.peek().map(|a| a.as_str()) == Some("cards") {
-        it.next();
-        std::process::exit(cards(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("phone") {
-        it.next();
-        std::process::exit(phone(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("vitals") {
-        it.next();
-        std::process::exit(vitals(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("briefing") {
-        it.next();
-        std::process::exit(briefing(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("ci") {
-        it.next();
-        std::process::exit(ci(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("needs") {
-        it.next();
-        std::process::exit(needs(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("ui-text") {
-        it.next();
-        std::process::exit(ui_text(it.cloned().collect()));
-    }
     if it.peek().map(|a| a.as_str()) == Some("alerts") {
         it.next();
         if it.cloned().collect::<Vec<String>>() != ["--reasons", "--json"] {
@@ -261,17 +256,9 @@ fn main() {
         }
         println!(
             "{}",
-            serde_json::to_string(&hub_core::bar::gather()).unwrap_or_default()
+            serde_json::to_string(&hub_core::bar::document()).unwrap_or_default()
         );
         return;
-    }
-    if it.peek().map(|a| a.as_str()) == Some("releases") {
-        it.next();
-        std::process::exit(releases_cmd(it.cloned().collect()));
-    }
-    if it.peek().map(|a| a.as_str()) == Some("quarantine") {
-        it.next();
-        std::process::exit(quarantine_cmd(it.cloned().collect()));
     }
     while let Some(a) = it.next() {
         match a.as_str() {
@@ -337,6 +324,15 @@ fn actions(args: Vec<String>) -> i32 {
     i32::from(!g.errors.is_empty())
 }
 
+/// `hub providers --json`: `hub_core::providers`' answer, which the waybar providers chip reads.
+fn providers(args: Vec<String>) -> i32 {
+    if args != ["--json"] {
+        die(USAGE);
+    }
+    println!("{}", hub_core::providers::read().doc());
+    0
+}
+
 /// `hub ui-text --json`: every text the pages agent-web and the TUI draw send, one JSON object per
 /// line ({ts, path, role, text}), what comms-lint grades under its `ui` channel
 /// (`hub_core::display::walk`). Home, the board, the projects cards and the briefing are read as
@@ -400,8 +396,8 @@ fn needs(args: Vec<String>) -> i32 {
         hub_core::jobs::now(),
     );
     if !page {
-        // `figures` are the Needs you card's whole numbers (`hub cards --json --figures` names
-        // them the same). They are counted over what was read, so a failed read leaves them in
+        // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
+        // same). They are counted over what was read, so a failed read leaves them in
         // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
         let mut card = hub_core::cards::needs(&home, chrono::Utc::now().timestamp());
         card.error = None;
@@ -587,14 +583,11 @@ fn briefing(args: Vec<String>) -> i32 {
 /// `hub cards --json`: the document agent-web serves at `/widget.json` (`hub_core::widget_doc`),
 /// over the reads `--once` makes for Home, so a card is the same on every surface. Taps carry
 /// `AGENT_WEB_BASE_URL` as they do there; a card whose read failed says NO DATA in the document.
-/// `--figures` adds a `figures` object, the cards' whole numbers (`widget_doc::figures`), for a
-/// reader that keeps numbers and drops text (`hub-figure`). Every read here runs cold, 28s to 58s
-/// at load 45, so a reader that ticks takes agent-web's `/widget.json?figures=true`, the same
-/// document over its kept reads (agent-mqtt-publish's summary/cards, ar-6913).
+/// Every read here runs cold, 28s to 58s at load 45, so a reader of the cards' whole numbers takes
+/// agent-web's `/widget.json?figures=true`, the same document over its kept reads, with `figures`
+/// (agent-mqtt-publish's summary/cards, ar-6913; hub-figure, ar-7576).
 fn cards(args: Vec<String>) -> i32 {
-    let figures = args.iter().any(|a| a == "--figures");
-    if !args.iter().any(|a| a == "--json") || args.iter().any(|a| a != "--json" && a != "--figures")
-    {
+    if args != ["--json"] {
         die(USAGE);
     }
     let (tx, _rx) = mpsc::channel();
@@ -627,9 +620,7 @@ fn cards(args: Vec<String>) -> i32 {
     a.read_home_cards_now();
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
     let cards = a.widget_cards();
-    let mut doc =
-        hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
-    doc.figures = figures.then(|| hub_core::widget_doc::figures(&cards));
+    let doc = hub_core::widget_doc::document(&cards, &[], hub_core::jobs::now(), base.as_deref());
     println!("{}", serde_json::to_string(&doc).unwrap_or_default());
     0
 }

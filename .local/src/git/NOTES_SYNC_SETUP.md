@@ -127,10 +127,14 @@ What the setup installs: `git openssh neovim tmux cronie termux-services`; wrapp
 | Widget tap shows `notes-mobile: cannot execute: required file not found` | Shortcut pointed at a `#!/usr/bin/env bash` script, which only works where termux-exec is preloaded, and widget launches have none | Re-run `notes-phone-setup`, which installs wrappers that call Termux's bash |
 | A tap opens yesterday's note, or every tap leaves another Termux session | The phone's `~/.dotfiles` clone is behind the launcher that switches to today and closes the previous session | In Termux run `git -C ~/.dotfiles pull`, then tap `notes`; the wrappers run the clone's scripts, so nothing else changes |
 | The icon opens the phone copy when a hub PC is named | `~/.config/notes-mobile/host` is missing, or ssh to it fails (PC off, away from the LAN, or the phone's key not in the PC's `authorized_keys`) | In Termux run `ssh -o BatchMode=yes "$(cat ~/.config/notes-mobile/host)" true`; its error names which. Re-run `notes-phone-setup` to change the host; it names the cause and prints the key only when the PC refused it |
+| Lines, check marks and other non-ASCII characters show as `_` after a tap | A widget tap and the ssh command to the hub PC can start with no UTF-8 locale, and tmux then draws non-ASCII as `_` | Update the phone's `~/.dotfiles` clone: `notes-mobile` starts every tmux client as UTF-8 (`tmux -u` on the phone, `LC_CTYPE=C.UTF-8` for the hub, ar-7513) |
 | Storage step finishes but `/sdcard/notes` never appears | "All files access" was not turned on in time | Turn it on (Settings -> Apps -> Termux -> Files and media / All files access), then re-run the setup |
 | No hourly sync; `sv status crond` says down | `sv-enable crond` failed because termux-services was not running in the setup shell | Re-run the setup; it removes `$PREFIX/var/service/crond/down` and starts runsvdir |
 | Clone fails away from home | The URL is a LAN-only hostname; Tailscale does not route it | Use the public hostname for the notes remote |
 | `pkg install failed` | No working Termux mirror | Run `termux-change-repo`, pick a mirror, re-run |
+| Setup stops with `has changes not pushed yet` while moving to `NOTES_VAULT` | The old clone in Termux private storage has edits or commits the remote lacks, and setup will not move them | Run `notes-sync`, then re-run the setup |
+| git in `~/.notes` says `detected dubious ownership` | The clone is in shared storage, which another user owns, and `safe.directory` does not list it | Re-run the setup with the same `NOTES_VAULT`; it adds the clone's real path to `safe.directory` |
+| Obsidian edits never reach the PC | Sync runs hourly while Termux runs; a `notes` tap syncs the phone copy only when no hub PC is set | Run `notes-sync` in Termux; check `sv status crond` is up |
 
 **Full path (builds the Rust CLI + all services).** Uses the private-overlay `notes-bootstrap`:
 
@@ -157,7 +161,7 @@ To get the home-screen icon: install **Termux:Widget** from the same source as T
 
 ### Glance widget: today's note on the home screen
 
-Other apps cannot read `~/.notes` (Termux private storage), so `notes-mobile` and the phone's sync cron mirror today's note into shared storage via `notes-mirror-shared`:
+Other apps cannot read `~/.notes` while it is in Termux private storage (the default; see [Obsidian on the phone](#obsidian-on-the-phone)), so `notes-mobile` and the phone's sync cron mirror today's note into shared storage via `notes-mirror-shared`:
 
 - `/sdcard/notes/today.md`: the full note (for a content widget)
 - `/sdcard/notes/tasks.txt`: checkbox lines as todo.txt (for a read-only task widget)
@@ -168,6 +172,16 @@ Other apps cannot read `~/.notes` (Termux private storage), so `notes-mobile` an
 - **Full note text:** install **KWGT**, add its widget, add one Text layer, and in the text field enter (wrapped in `$...$` so Kustom evaluates it rather than showing it literally): `$wg("/sdcard/notes/today.md", raw)$`. Grant KWGT storage access; if it comes up blank try `$wg("file:///sdcard/notes/today.md", raw)$`. KWGT shows plain text: markdown is not rendered. (`wg(path, raw)` reads a local file; `fl()` is for evaluating formulas, not file reads.)
 
 The mirror is one-way; nothing writes back into the vault. A checkable widget that folds check-offs back into the note is a separate, deliberately-scoped feature.
+
+### Obsidian on the phone
+
+To open the notes in Obsidian, keep the clone itself in shared storage. Set `NOTES_VAULT` and re-run the setup:
+
+```bash
+NOTES_VAULT=~/storage/shared/Documents/notes ~/.dotfiles/.local/bin/notes-phone-setup
+```
+
+Setup clones into that folder and makes `~/.notes` a symlink to it, so `notes-sync`, the hourly cron and the `notes` icon run as before on the same files. Shared storage has no exec bits or symlinks and a different owner, so the clone gets `core.fileMode false`, `core.symlinks false` and a `safe.directory` entry. An earlier clone in Termux private storage moves to `~/.notes.app-private` only when everything in it is pushed; delete it once Obsidian shows the notes. In Obsidian, pick "Open folder as vault" and choose `Documents/notes`. Edits reach the PC on the next sync. The old Obsidian config is in the notes repo at `_archive/obsidian/dot-obsidian/`; copy it to `.obsidian/` in the vault to bring the old settings back.
 
 ## Webhook fan-out (cluster side)
 

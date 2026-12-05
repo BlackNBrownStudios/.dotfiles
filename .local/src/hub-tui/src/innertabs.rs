@@ -165,7 +165,7 @@ mod tests {
         assert_eq!(named(projects, "requirements"), Some("ladder"));
         assert_eq!(named(infra, "red"), None);
         assert_eq!(named(infra, "nope"), None);
-        assert_eq!(step(infra, "machines", true), "jobs");
+        assert_eq!(step(infra, "machines", true), "providers");
     }
 
     #[test]

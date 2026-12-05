@@ -712,6 +712,59 @@ fn an_unchanged_store_runs_list_and_stats_once_for_every_view() {
 }
 
 #[test]
+fn a_queue_change_reads_today_again_and_keeps_the_earlier_finished_days() {
+    for shared in [false, true] {
+        today_and_past_days(shared);
+    }
+}
+
+/// The split read, on one thread or on two (`Runner::shared`, what `System` offers).
+fn today_and_past_days(shared: bool) {
+    let mut r = Rig::new(if shared { "past-shared" } else { "past" }, true);
+    r.shared = shared;
+    let old = days_ago(2);
+    std::fs::create_dir_all(r.root.join("queue/done").join(&old)).unwrap();
+    r.touch(&format!("queue/done/{old}/old.md"), "o", 0);
+    let window = || list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap();
+    let slugs = |items: Vec<Item>| items.into_iter().map(|i| i.slug).collect::<Vec<_>>();
+    assert_eq!(
+        slugs(window()),
+        ["q", "old"],
+        "today's read, then the earlier days' less today's"
+    );
+    assert_eq!(
+        slugs(list(&r, "all").unwrap()),
+        ["q"],
+        "today's list holds no earlier day"
+    );
+    assert_eq!(r.runs(), 2);
+    r.touch("queue/running/q.md", "y", 10);
+    r.touch("boards/game/agent/README.md", "- [ ] row", 20);
+    window();
+    assert_eq!(
+        r.runs(),
+        3,
+        "a queue or board change reads today alone again"
+    );
+    r.touch(&format!("queue/done/{old}/old.md"), "o2", 30);
+    window();
+    assert_eq!(
+        r.runs(),
+        4,
+        "a rewrite in an earlier day reads those days alone again"
+    );
+    window();
+    assert_eq!(r.runs(), 4);
+    r.fail.store(true, std::sync::atomic::Ordering::SeqCst);
+    r.touch("queue/queued/q.md", "z", 40);
+    assert_eq!(
+        list_since(&r, "all", &days_ago(DONE_DAYS - 1)).unwrap_err(),
+        "agent-queue: store unreadable",
+        "a failed read of today is the list's error, never the kept days alone"
+    );
+}
+
+#[test]
 fn the_same_reads_with_no_memo_run_every_time() {
     let r = Rig::new("control", false);
     r.touch("queue/queued/q.md", "x", 0);
@@ -723,7 +776,7 @@ fn the_same_reads_with_no_memo_run_every_time() {
 }
 
 #[test]
-fn a_store_change_reads_again() {
+fn a_store_change_reads_the_list_again_and_keeps_the_stats() {
     let r = Rig::new("store", true);
     r.touch("queue/queued/q.md", "x", 0);
     list(&r, "all").unwrap();
@@ -734,8 +787,8 @@ fn a_store_change_reads_again() {
     stats(&r).unwrap();
     assert_eq!(
         r.runs(),
-        4,
-        "an item that moved state is a new list and stats"
+        3,
+        "an item that moved state is a new list; the week's stats stand for the TTL"
     );
 }
 

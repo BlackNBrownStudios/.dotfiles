@@ -77,13 +77,14 @@ fj_pr_json() {
   [ -n "$(qitem queued idle)" ] || fail "a waiting item with no ask was not requeued"
   assert_equal "$(qfield "$(qitem queued idle)" note)" 'session game-agent-2 ended: waiting with no ask, PR or report; requeued'
   grep -q 'reaped game-agent-2: session gone, queue item idle requeued: waiting with no ask, PR or report' "$FLEET_DISPATCH_DIR/log.md"
-  # A pending ask, row or no row, requeues the item behind it (ar-3628 P3); a review item with no PR stays in review.
-  assert_output --partial "requeued queue item blocked behind ask $id (game-agent-1 ended)"
-  assert_equal "$(agent-queue show blocked --json | jq -r '[.state, .tags] | join(" ")')" "queued ask:$id=a+b"
+  # A pending ask on an item with no row leaves it in waiting/, where the answer moves it, never queued/
+  # (ar-7309); a review item with no PR stays in review.
+  refute_output --partial 'queue item blocked'
+  assert_equal "$(agent-queue show blocked --json | jq -r .state)" waiting
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
   assert_equal "$(qfield "$(qitem review parked)" note)" 'session game-agent-3 ended; review without a PR'
   assert_not_called 'model-lane'
-  mtime=$(stat -c %y "$(qitem queued blocked)")
+  mtime=$(stat -c %y "$(qitem waiting blocked)")
   dispatch_event() { echo "$*" >> "$NOTES_FIXTURE/events.log"; }
 
   # Its requeued run ends waiting again: it stays parked, with one row, and is not requeued a second time.
@@ -99,7 +100,7 @@ fj_pr_json() {
   assert_equal "$(agent-queue show idle --json | jq -r .state)" waiting
   assert_equal "$(grep -c 'twice ended waiting with no ask, PR or report' "$NOTES_FIXTURE/calls.log")" 1
   assert [ ! -e "$NOTES_FIXTURE/events.log" ]
-  assert_equal "$(stat -c %y "$(qitem queued blocked)")" "$mtime"
+  assert_equal "$(stat -c %y "$(qitem waiting blocked)")" "$mtime"
   assert_equal "$(agent-queue show parked --json | jq -r .state)" review
 }
 
@@ -259,6 +260,44 @@ OUT
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
 }
 
+# 2026-12-01 to 12-05: .dotfiles-private flipped to Forgejo, and its GitHub-era pr: Kblack0610/.dotfiles-private#1488
+# was read as Forgejo PR 1488, so reap logged "could not read PR" and the item sat in running (ar-7566).
+@test "reap: a ref that names the GitHub remote of a Forgejo checkout is read with gh, and one naming its Forgejo remote from Forgejo" {
+  fj_item merged success
+  git -C "$SANDBOX/repos/game" remote add github https://github.com/O/game.git
+  agent-queue set fix-crash pr=O/game#12 >/dev/null
+  printf 'CLOSED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.state"'
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR O/game#12 closed unmerged)'
+  [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "Forgejo asked for a GitHub ref"
+  grep -q '^gh pr view 12 -R O/game ' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for O/game"
+  # the same checkout under forge-failover lands on GitHub; a ref naming its Forgejo remote still reads Forgejo
+  rm -rf "$SANDBOX/repos/game/.forgejo"
+  git -C "$SANDBOX/repos/game" remote set-url forgejo https://git.example.test/f/game.git
+  started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'
+  agent-queue set fix-two pr=f/game#12 lane=agent >/dev/null
+  run cmd_reap
+  grep -qx 'https://git.example.test/api/v1/repos/f/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked for a Forgejo ref"
+  run grep -c '^gh pr view 12 -R f/game' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
+@test "reap: a ref remotes on both forges name, or one no remote names in its exact case, is read where the checkout lands" {
+  fj_item merged success
+  git -C "$SANDBOX/repos/game" remote add github https://github.com/o/game.git
+  run cmd_reap
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
+  rm -f "$NOTES_FIXTURE/fj.urls"
+  started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'
+  agent-queue set fix-two pr=O/Game#12 lane=agent >/dev/null
+  run cmd_reap
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked for a case-blind ref"
+  run grep -c '^gh pr view' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "reap: a Forgejo PR on a host not listed is never asked (no token leaves) and the item is left; a bare pr: needs its Item stamp" {
   fj_item merged success
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap
@@ -351,7 +390,8 @@ OUT
   run cmd_reap
   assert_output --partial 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, on the game board)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_human] | join("|")')" "review|$h2 fix"
-  assert_called "notes --profile bnb ptask game --agent add fix(ci): PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s"
+  # the gated agent-runtime board takes a row only with an evidenced reason (ar-7558)
+  assert_called "notes --profile bnb ptask game --agent add fix(ci): PR o/game#12 is red at ${h2:0:12} after 2 fix-ci tries; fix it or close it (queue item fix-crash) #red #escalate #size/s --origin fleet-dispatch --why runtime-fault"
   run cmd_reap
   refute_output --partial 'fix-crash'
   assert_equal "$(grep -c 'ptask game --agent add fix(ci)' "$NOTES_FIXTURE/calls.log")" 1
@@ -482,7 +522,7 @@ OUT
 }
 
 # ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
-@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits in the queue behind that ask (ar-4892)" {
+@test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits in waiting/ behind that ask (ar-4892, ar-7309)" {
   local h1=1111111111111111111111111111111111111111 it id x
   pr_item OPEN
   agent-queue claim fix-crash --sid run-2 >/dev/null
@@ -507,7 +547,7 @@ OUT
   fix_ended "$h1" PASS
   run cmd_reap
   assert_success
-  assert_output --partial "requeued queue item fix-crash behind ask $id"
+  assert_output --partial "queue item fix-crash waiting on ask $id"
   refute_output --partial 'land queue item fix-crash'
 }
 
@@ -609,6 +649,37 @@ OUT
   fix_ended 4444444444444444444444444444444444444444 PASS
   run cmd_reap
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 444444444444, try 1 of 2)'
+}
+
+# ar-6518: the lander of .dotfiles-private#194, a Forgejo PR, was told `gh pr view 194 -R`, which read the GitHub mirror's #194, merged in October.
+@test "a land, fix-ci or continue brief reads, checks out and closes a Forgejo PR through Forgejo, never gh" {
+  fj_item open success
+  agent-queue set fix-crash "land_tries=1 $OID" "fix_tries=1 $OID" pr_owner=land >/dev/null
+  local it; it=$(agent-queue show fix-crash --json)
+  run land_brief "$it" claude
+  assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
+  assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
+  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
+  assert_output --partial 'POST https://git.example.test/api/v1/repos/o/game/issues/12/comments'
+  assert_output --partial 'PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {"state": "closed"}, never deleting the branch'
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
+  refute_output --partial 'gh pr '
+  run fix_ci_brief "$it" claude
+  assert_output --partial 'never a new one: it is on Forgejo (git.example.test/o/game)'
+  refute_output --partial 'gh pr '
+  run pr_line "$it"
+  assert_output --partial 'check out its head branch (it is on Forgejo (git.example.test/o/game)'
+  refute_output --partial 'gh pr '
+  # NEGATIVE CONTROL: the same ref with no Forgejo remote is a GitHub PR, read with gh.
+  git -C "$SANDBOX/repos/game" remote remove forgejo
+  run land_brief "$it" claude
+  assert_output --partial 'gh pr view 12 -R o/game, its diff and checks'
+  assert_output --partial 'gh pr checkout 12 -R o/game;'
+  refute_output --partial 'Forgejo'
+  run fix_ci_brief "$it" claude
+  assert_output --partial 'never a new one: gh pr checkout 12 -R o/game here (when git'
+  run pr_line "$it"
+  assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
 }
 
 # ar-3741: a PR in conflict with its base runs no checks, so it read NONE and sat in review with no owner.

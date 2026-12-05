@@ -1,8 +1,9 @@
 //! The Overview tab, the first page of the first site (`hub_core::layout::SITES`): is everything
-//! OK. Today it is the vitals, fleet-bench's KPIs against their targets (they were Home's until
-//! 2026-12-02); each section's headline cards follow (`hub_core::cards::SECTION`). The read is
-//! Prometheus's, the one Infra and Home's cards already hold.
+//! OK. The vitals, fleet-bench's KPIs against their targets (they were Home's until 2026-12-02),
+//! then the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's cards are.
+//! The vitals read is Prometheus's, the one Infra and Home's cards already hold.
 
+use hub_core::cards::Card;
 use hub_core::home::Level;
 use hub_core::infra::Infra;
 use hub_core::vitals::Vitals;
@@ -12,13 +13,8 @@ use crate::fit::clip_line;
 use crate::fmt::Palette;
 
 /// The Overview as lines: the vitals, or why there are none (Prometheus unread or silent), then
-/// Money as the card it is on the web, or that it is still being read.
-pub fn page(
-    infra: Option<&Infra>,
-    money: Option<&hub_core::money::Read>,
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
+/// each section of `cards` (`hub_core::cards::overview`) with its heading; a section with no card says so.
+pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = match infra {
         None => vec![Line::styled("Reading Prometheus...", p.dim())],
         Some(i) => match hub_core::vitals::read(i) {
@@ -32,21 +28,16 @@ pub fn page(
             )],
         },
     };
-    out.push(Line::raw(""));
-    out.extend(money_section(money, p, w));
+    for s in hub_core::cards::overview(cards) {
+        out.push(Line::raw(""));
+        out.push(Line::styled(s.title.to_uppercase(), p.head()));
+        if s.cards.is_empty() {
+            out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
+        } else {
+            out.extend(crate::hometab::cards(&s.cards, p, w));
+        }
+    }
     out
-}
-
-/// MONEY: `hub_core::cards::money_card` over yesterday's read, drawn as Home's cards are.
-pub fn money_section(
-    money: Option<&hub_core::money::Read>,
-    p: Palette,
-    w: usize,
-) -> Vec<Line<'static>> {
-    let Some(m) = money else {
-        return vec![Line::styled("MONEY     reading...", p.dim())];
-    };
-    crate::hometab::cards(&[hub_core::cards::money_card(m)], p, w)
 }
 
 /// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row
@@ -160,50 +151,32 @@ mod tests {
     fn no_prometheus_read_says_so_never_an_all_clear() {
         let p = Palette { no_color: true };
         let none = |l: Vec<Line<'static>>| l.iter().map(plain).collect::<Vec<_>>().join("\n");
-        assert_eq!(
-            none(page(None, None, p, 80)),
-            "Reading Prometheus...\n\nMONEY     reading..."
-        );
+        assert!(none(page(None, vec![], p, 80)).starts_with("Reading Prometheus...\n"));
         let down = Infra {
             error: Some("timed out".into()),
             ..Default::default()
         };
-        assert!(none(page(Some(&down), None, p, 80))
-            .starts_with("VITALS    not read: Prometheus timed out\n"));
-    }
-
-    fn made(name: &str, basis: &str, usd: f64) -> hub_core::money::Source {
-        hub_core::money::Source {
-            name: name.into(),
-            basis: basis.into(),
-            made: Some(vec![hub_core::money::Amount {
-                currency: "USD".into(),
-                amount: usd,
-            }]),
-            ..Default::default()
-        }
+        assert!(none(page(Some(&down), vec![], p, 80))
+            .starts_with("VITALS    not read: Prometheus timed out"));
     }
 
     #[test]
-    fn money_is_the_card_over_the_read_and_an_unread_source_is_not_zero() {
+    fn the_sections_follow_the_vitals_agents_then_ops_and_no_money() {
         let p = Palette { no_color: true };
-        let text = |m: &hub_core::money::Read| {
-            money_section(Some(m), p, 100)
-                .iter()
-                .map(plain)
-                .collect::<Vec<_>>()
-                .join("\n")
-        };
-        let mut m = hub_core::money::Read {
-            day: "2026-12-01".into(),
-            sales: Ok(vec![]),
-            trader: vec![made("Alpaca (paper)", hub_core::money::PNL, 1.2)],
-        };
-        let ok = text(&m);
-        assert!(ok.starts_with("MONEY  +$1.20 made yesterday"), "{ok}");
-        m.sales = Err("store-sales: not found".into());
-        let down = text(&m);
-        assert!(down.contains("Stores no data"), "{down}");
-        assert!(down.contains("store-sales: not found"), "{down}");
+        let text = page(None, hub_core::cards::grid(&Default::default()), p, 100)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n");
+        let (a, o) = (text.find("AGENTS").unwrap(), text.find("OPS").unwrap());
+        assert!(a < o, "{text}");
+        assert!(
+            text[a..o].contains("SESSIONS") && text[o..].contains("ALERTS"),
+            "{text}"
+        );
+        assert!(
+            !text.contains("MONEY") && !text.contains("NEEDS YOU"),
+            "{text}"
+        );
     }
 }

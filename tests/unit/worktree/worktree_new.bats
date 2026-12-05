@@ -437,7 +437,7 @@ make_unfillable_submodule() {
     export GIT_CONFIG_COUNT=$((n + 1))
   }
   so_forgejo_git_env() { : >"$SANDBOX/forgejo-env-called"; }
-  wt_gh_has_token() { true; }
+  gh_has_token() { true; }
   wt_recycle "$WT" 1 origin/main
   run git -C "$WT/sub" rev-parse HEAD
   assert_output "$C2"
@@ -462,7 +462,7 @@ make_unfillable_submodule() {
     export GIT_CONFIG_COUNT=$((n + 1))
   }
   so_forgejo_git_env() { :; }
-  wt_gh_has_token() { true; }
+  gh_has_token() { true; }
   before=${GIT_CONFIG_COUNT:-0}
   wt_prepare "$MAIN" "$WT_ROOT/repo-agent-1" 1 fresh 2>"$SANDBOX/err"
   run cat "$SANDBOX/err"
@@ -497,7 +497,7 @@ make_unfillable_submodule() {
     export GIT_CONFIG_COUNT=$((n + 1))
   }
   so_forgejo_git_env() { :; }
-  wt_gh_has_token() { true; }
+  gh_has_token() { true; }
   before=${GIT_CONFIG_COUNT:-0}
   wt_recycle "$WT_ROOT/repo-agent-1" 1 origin/main
   assert_equal "$(git -C "$WT_ROOT/repo-agent-1" rev-parse HEAD)" "$tip"
@@ -514,7 +514,7 @@ make_unfillable_submodule() {
   git -C "$SANDBOX/other" commit --quiet --allow-empty -m landed-elsewhere
   git -C "$SANDBOX/other" push --quiet origin main
   tip=$(git -C "$ORIGIN" rev-parse main)
-  wt_gh_has_token() { false; }
+  gh_has_token() { false; }
   so_forgejo_git_env() { :; }
   mkdir -p "$SANDBOX/bin"
   REAL_GIT=$(command -v git)
@@ -560,12 +560,12 @@ STUB
     export GIT_CONFIG_COUNT=$((n + 1))
   }
   so_forgejo_git_env() { :; }
-  wt_gh_has_token() { true; }
+  gh_has_token() { true; }
   wt_fetch_pruned "$MAIN"
   printf '%s\n' "$WT_PRUNED_REPOS" | grep -qxF "$MAIN" || fail "the fetch did not go over the host's credentials"
   # NEGATIVE CONTROL: with no gh token the URL stays on ssh, which refuses, and the warning says why
   unset WT_FETCHED_REPOS WT_PRUNED_REPOS
-  wt_gh_has_token() { false; }
+  gh_has_token() { false; }
   run wt_fetch_pruned "$MAIN"
   assert_output --partial 'fetch --prune failed in'
   assert_output --partial 'Could not read from remote repository'
@@ -575,7 +575,7 @@ STUB
   make_empty_submodule
   github_over_https() { : >"$SANDBOX/https-called"; }
   so_forgejo_git_env() { :; }
-  wt_gh_has_token() { false; }
+  gh_has_token() { false; }
   run wt_recycle "$WT" 1 origin/main
   assert_success
   [ ! -e "$SANDBOX/https-called" ] || fail "github_over_https ran with no gh token"

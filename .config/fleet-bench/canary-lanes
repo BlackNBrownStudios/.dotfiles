@@ -5,7 +5,8 @@
 # A harness with a `projects` allowlist replays only those projects' tasks (ocfree: public input only).
 # A canary is the score that can lift a harness's `max_tier` (harnesses.json): go, nim, ocfree and agy take tier-1
 # work only until their canaries score beside the claude lane's. agy runs the Gemini models its `agy` source meters
-# (the gemini buckets), hydrogen for sonnet-class work and carbon in place of the retired flash; agy-claude runs Claude Sonnet and
+# (the gemini buckets), hydrogen for sonnet-class work, carbon in place of the retired flash and neon, the top model, whose
+# pass admits it as a trainee (plan trinity-skill-maker-replicated-kernighan P3); agy-claude runs Claude Sonnet and
 # Opus on the `agy-3p` source (the 3p buckets), so it scores the same model as the claude lane through another harness.
 codex sol medium
 codex sol high
@@ -17,5 +18,6 @@ opencode-go haiku
 nim nemotron
 agy hydrogen
 agy carbon
+agy neon
 agy-claude sonnet
 agy-claude opus

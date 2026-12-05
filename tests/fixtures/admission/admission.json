@@ -263,6 +263,16 @@
       "active": true
     },
     {
+      "id": "notes-gate-verify-check",
+      "layer": "notes-cli",
+      "who": "fleet-dispatch (AGENTCTL_NAME=fleet-dispatch), filing its own row while inbox-triage is off",
+      "trigger": "a check(epics): verify <epic> row that is #of/<that epic>: the story row of the verify item reconcile_epics queues",
+      "skips": "gate",
+      "reason": "a landed epic needs its verify to close, and the daily cap still holds the row (ask TCxbia keep-cap); refused at the gate, landed_unverified only grew (ar-7586)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "notes-gate-hand-tool",
       "layer": "notes-cli",
       "who": "a plan's phases or agent-queue's story row, by its carried origin on any writer path",

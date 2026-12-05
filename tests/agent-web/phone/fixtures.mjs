@@ -261,6 +261,12 @@ infra.tables = {
   runners: { rows: [], table: table(0, ["host", "slot", "state", "pool", "ran", "usual", "job", "ref"]) },
   queued: { rows: [], table: table(0, ["job", "pool", "ref", "n", "wait", "needs", "can"]) },
 };
+// Providers: hub_core::providers::Providers::doc as agent-web's providers_doc serves it, one minor incident.
+infra.providers = {
+  at: NOW, level: "warn", open: 1, says: ["DigitalOcean: Managed Kubernetes Worker Node Connectivity (minor)"],
+  rows: ["DigitalOcean", "GitHub", "Claude", "Cloudflare", "AWS"].map((name, i) => ({ name, kind: "statuspage", page: `https://status.${name.toLowerCase()}.com`, state: i ? "ok" : "incident", level: i ? "ok" : "warn", incidents: i ? [] : [{ name: "Managed Kubernetes Worker Node Connectivity", impact: "minor", url: "https://stspg.io/x" }] })),
+  table: { ...table(5, ["provider", "state", "incident"], ["all", "incident", "unreachable"]), links: [{ provider: "https://status.digitalocean.com", incident: "https://stspg.io/x" }, {}, {}, {}, {}] },
+};
 
 // Log: the day, and the actions table from hub_core::actions.
 const log = {
@@ -552,7 +558,6 @@ const settingsLive = {
       { resource: "mac-desktop", kind: "claim", by: "agent-23", since: "Mon 30 Nov 09:10", until: "-", reason: shown("note", "driving the store console"), can_release: false, level: "ok" },
     ],
   },
-  pause: { error: null, paused: true, since: "Mon 30 Nov 07:00", reason: shown("note", "rebooting the workstation"), level: "warn" },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
   watches: {
     error: null, tripped: 1, paused: 1, quarantined: 0, hours: [4, 24, 72, 168],

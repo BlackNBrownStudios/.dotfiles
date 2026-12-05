@@ -318,6 +318,18 @@ load 'common'
   assert_output 'moved:a moved on (queued)'
   run item_of "$(qi "done${t}lab:s2${t}sid-1 sid-9${t}a${t}500")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (done)'
+  # a done item that gave its work up says how (pr_left reads it), a landed one stays done
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}-${t}cancelled")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (cancelled)'
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (failed pr 9)'
+  # any other match outranks a gave-up one, whatever the order: a retry running elsewhere is never hidden
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed" "running${t}lab:s3${t}sid-9${t}b${t}0")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:b moved on (running in lab:s3)'
+  run item_of "$(qi "running${t}lab:s3${t}sid-9${t}b${t}0" "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:b moved on (running in lab:s3)'
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}landed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (done)'
   run item_of "$(qi "running${t}lab:s2${t}sid-9${t}a${t}0")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (running in lab:s2)'
   # running here is its own; waiting here is only named (here:), and either beats one that moved on

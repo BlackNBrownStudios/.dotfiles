@@ -1,10 +1,10 @@
 "use strict";
 // Settings' Switches and Watches inner tabs: the live state that has a writer of its own, from
-// /api/settings/live (hub_core::settings_live): the fleet pause, the machine mode, the dispatch hold
-// and every hold in force, the fleet lease, and each Sentinel watch with its pause and quarantine.
-// Each button posts its route (hold, release, pause, resume, mode, watch, quarantine), which calls
-// that writer and audits the click. What stops work (pause, a release, a watch's pause) asks a
-// second click first, since the page has no confirm dialog. A mode, hold or Resume click that went
+// /api/settings/live (hub_core::settings_live): the machine mode, every hold in force (the runners
+// hold stops every runner), the fleet lease, and each Sentinel watch with its pause and quarantine.
+// Each button posts its route (hold, release, mode, watch, quarantine), which calls that writer and
+// audits the click. What stops work (a release, a watch's pause) asks a second click first, since
+// the page has no confirm dialog. A mode or hold click that went
 // through shows a toast with what it was and what it is now, and an Undo that posts the opposite (a
 // mode's goes through `machine-mode undo`, which refuses once the mode has moved since). The machine
 // mode row links Infra and CI, where its pace shows. settings.js owns the tab and draws these parts
@@ -16,12 +16,12 @@ const SETTINGS_LIVE_MS = 15e3;
 const slive = {
   // The switches, the last refusal per section, the action waiting on its second click ("kind:arg") and the one write in flight.
   data: null, err: null, msg: {}, ask: "", busy: "",
-  // The hold, pause and quarantine forms' drafts, and the watch whose quarantine form is open.
-  draft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" },
+  // The hold and quarantine forms' drafts, and the watch whose quarantine form is open.
+  draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" },
   qopen: "",
   // The fleet lease's Renew: in flight, what it printed, its refusal.
   lease: { busy: false, out: "", err: "" },
-  // The toast of the last mode, hold or Resume click: its words and the write that undoes it.
+  // The toast of the last mode or hold click: its words and the write that undoes it.
   toast: null,
 };
 let settingsToastTimer = 0;
@@ -29,14 +29,12 @@ let settingsToastTimer = 0;
 // A hold and its release are rows of the typed action table (hub_core::action_table), not routes of
 // their own: `/api/action/<LIVE_ACTIONS[kind]>`.
 const LIVE_ACTIONS = { hold: "hold-set", release: "hold-release" };
-const LIVE_ROUTES = { pause: "pause", resume: "resume", mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
+const LIVE_ROUTES = { mode: "mode", "watch-pause": "watch", "watch-resume": "watch", quarantine: "quarantine", unquarantine: "unquarantine" };
 // What stops work or silences a check asks twice.
-const LIVE_ASKS = new Set(["pause", "release", "watch-pause"]);
+const LIVE_ASKS = new Set(["release", "watch-pause"]);
 const liveReq = (kind, arg) => ({
   hold: () => ({ target: (slive.draft.holdResource || "").trim() || "dispatch", hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
   release: () => ({ target: arg }),
-  pause: () => ({ reason: slive.draft.pauseReason.trim() }),
-  resume: () => ({}),
   mode: () => ({ mode: arg }),
   "watch-pause": () => ({ name: arg, paused: true }),
   "watch-resume": () => ({ name: arg, paused: false }),
@@ -44,7 +42,7 @@ const liveReq = (kind, arg) => ({
   unquarantine: () => ({ name: arg }),
 })[kind]();
 // The section a write's refusal shows under.
-const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind === "resume" ? "pause" : kind);
+const liveSection = (kind) => (kind.startsWith("watch") || kind.endsWith("quarantine") ? "watch" : kind === "release" ? "hold" : kind);
 
 // A button, or for a dangerous one its second click: "Sure?" with a way out.
 function liveButton(kind, arg, label, cls = "btn") {
@@ -65,11 +63,6 @@ const LIVE_TOAST = {
     return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
   hold: (w, arg, req) => (w?.holds?.error ? null : { text: `${req.target === "dispatch" ? "Dispatch" : req.target} held for ${req.hours} hours (was ${req.target === "dispatch" ? "running" : "free"}).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } }),
-  resume: (w) => {
-    const p = w?.pause;
-    if (!p || p.error || !p.paused) return null;
-    return { text: `Fleet resumed (was paused since ${p.since}${p.reason ? `: ${shownFull(p.reason)}` : ""}).`, undo: { kind: "pause", body: { reason: shownFull(p.reason) } } };
-  },
 };
 
 function settingsShowToast(t) {
@@ -86,19 +79,6 @@ const liveMsg = (sec) => errPanel(slive.msg[sec], { id: `live-msg-${sec}` });
 
 function liveRead(what, err) {
   return `<div class="panel down">${NOT_READ}: ${what}: ${esc(err)}</div>`;
-}
-
-function settingsPause(p) {
-  if (p.error) return liveRead("the pause flag", p.error);
-  const reason = shownFull(p.reason);
-  const state = p.paused
-    ? `<span class="${levelClass(p.level) || "warn"}">Paused since ${esc(p.since)}${reason ? `: ${esc(reason)}` : ""}</span> <span class="muted">No runner starts a session; running ones continue.</span>`
-    : `<span class="ok">Running</span>`;
-  const act = p.paused
-    ? liveButton("resume", "", "Resume")
-    : `<input type="text" data-lf="pauseReason" value="${esc(slive.draft.pauseReason)}" placeholder="reason (optional)" maxlength="200"> ${liveButton("pause", "", "Pause the fleet")}`;
-  return `<div class="panel set-form"><div class="set-row"><b>Fleet pause</b> ${state}</div><div class="set-row">${act}</div>${liveMsg("pause")}` +
-    `<div class="muted fold">The same flag as <code>agentctl pause</code> and <code>agentctl resume</code>.</div></div>`;
 }
 
 function settingsMode(m) {
@@ -153,10 +133,10 @@ async function settingsRenew() {
 }
 
 function settingsSwitches(d) {
-  const warn = d.pause.paused || d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
-  const bad = [d.pause.error, d.mode.error, d.holds.error].some(Boolean);
+  const warn = d.mode.off_clock || d.holds.rows.some((r) => r.level === "warn");
+  const bad = [d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
-  return head + settingsPause(d.pause) + settingsMode(d.mode) + settingsLease() +
+  return head + settingsMode(d.mode) + settingsLease() +
     secHead("settings-stages", "Stages", null, "", "h3") + settingsStages() +
     secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
@@ -216,7 +196,7 @@ async function settingsLiveAct(kind, arg, undo = null) {
       if (at) toast.undo.body.at = at; else delete toast.undo;
     }
     settingsShowToast(toast);
-    if (kind === "hold") slive.draft.holdReason = ""; if (kind === "pause") slive.draft.pauseReason = ""; if (kind === "quarantine") { slive.draft.qWhy = ""; slive.qopen = ""; }
+    if (kind === "hold") slive.draft.holdReason = ""; if (kind === "quarantine") { slive.draft.qWhy = ""; slive.qopen = ""; }
   }
   catch (e) { slive.msg[sec] = e.message; }
   slive.busy = "";

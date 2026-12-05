@@ -3,6 +3,7 @@
 #
 #   store-sync [--store agent|notes] [--now] [--bg]  commit, merge the remote, push origin, then backup
 #   store-sync join [--keep-dirty]                   make this agent-store clone a peer (once per machine)
+#   store-sync fresh <slug>                          sync first when origin changed queue item <slug> (agent-queue, before a transition)
 #   store-sync merge-derived <base> <ours> <theirs> <path>   git's `derived` merge driver (below)
 #   store-sync merge-item <base> <ours> <theirs> <path>      git's `item` merge driver for queue items (below)
 #   store-sync merge-note <base> <ours> <theirs> <path>      git's `note` merge driver for a day's wind-down note (below)
@@ -57,8 +58,8 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state, never the bulk logs.
-    NOW_PATHS=(queue asks presence lease-ready)
+    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger), never the bulk logs.
+    NOW_PATHS=(queue asks presence lease-ready intake)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
@@ -83,7 +84,7 @@ BRANCH=master
 # shellcheck source=../lib/frontmatter.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/frontmatter.sh"
 # shellcheck source=../lib/chain-event.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/chain-event.sh"; . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/store-sync/feed-pulled.sh"
 TRIES=3
 # A sync waits this long for another one on this machine to finish; past it the write stays
 # committed or on disk, and the next sync pushes it.
@@ -192,17 +193,17 @@ apply_merge_drivers() {
     grep -vxF "$a" "$attrs" > "$attrs.new"; mv -f "$attrs.new" "$attrs"
     g config --unset merge.close.driver
   fi
-  # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a
-  # handover makes two holders in a row, and both copies met in a text merge (razer-laptop held the lease
-  # 09:55-10:10 on 2026-11-19 while cachyos-x8664-main was away; its 10:15 sync stopped on
-  # bench/findings.last, dispatch/headroom.json, dispatch/idle). This file outranks the tracked one and
-  # the last match wins, so the shepherd logs go back to union after `shepherd/*`, and its hand-written
-  # standing orders to a text merge. A missing line is appended, so a new one only ever goes last.
+  # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover
+  # makes two holders in a row, and both copies met in a text merge (razer-laptop held the lease 09:55-10:10 on
+  # 2026-11-19 while cachyos-x8664-main was away; its 10:15 sync stopped on bench/findings.last, dispatch/headroom.json,
+  # dispatch/idle). bench/chain.*.counts and chain.orphans.tsv are no singletons (any host's chain probe writes
+  # them) but caches, so the holder's copy serves (ar-7590, ar-7663). This file outranks the tracked one and the last
+  # match wins, so the shepherd logs go back to union after `shepherd/*`, and its standing orders to a text merge.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease'
-    'releases/state.json merge=lease' 'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union'
-    'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
+    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'shepherd/*.jsonl merge=union'
+    'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
   # this still merges by that union line until it updates.
@@ -1152,13 +1153,12 @@ rollback_head() {
   return 1
 }
 
-
 # This machine's own state in the store's tree: written here, read here, never shared. A shared copy
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
-# settings/overrides.* is its writer's lock and the temp file it renames over the overrides (lib/settings.sh).
+# settings/overrides.* and bench/chain.orphans.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh).
 LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
-  'settings/overrides.*')
+  'settings/overrides.*' 'bench/chain.orphans.??????')
 apply_local_excludes() {
   local ex a
   [ "$STORE_NAME" = agent ] || return 0
@@ -1379,7 +1379,7 @@ cmd_sync() {
   commit_paths "$HOST_TAG store-sync $mode $(date '+%Y-%m-%d_%H:%M:%S')" "${paths[@]}" \
     || { log "ERROR: could not commit ${paths[*]}"; exit "$EXIT_NO_COMMIT"; }
   SYNC_BASE=$(g rev-parse HEAD 2>/dev/null)
-  trap 'wake_on_pull; follow_merges; reload_on_pull' EXIT
+  trap 'wake_on_pull; feed_pulled; follow_merges; reload_on_pull' EXIT
 
   local round=0 again r rc rs=() conflict=""
   declare -A down=() why=()
@@ -1483,6 +1483,7 @@ cmd_join() {
 
 case "${1:-}" in
   join) shift; cmd_join "$@" ;;
+  fresh) shift; . "$(dirname "$(realpath "$0")")/../src/store-sync/fresh.sh"; cmd_fresh "$@" ;;
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;

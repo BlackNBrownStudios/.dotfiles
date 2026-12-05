@@ -10,7 +10,7 @@ setup() {
   load '../helpers/sandbox'
   sandbox_init
   FLEET_NODE="$REPO_ROOT/.local/bin/fleet-node"
-  unset GH_CONFIG_DIR KUBECONFIG CODEX_HOME RBW_PROFILE
+  unset GH_CONFIG_DIR KUBECONFIG CODEX_HOME RBW_PROFILE SOPS_AGE_KEY_FILE
   export CLAUDE_ACCT_CONFIG="$REPO_ROOT/.config/claude-acct/accounts"
   export CLAUDE_ACCT_TOKEN_DIR="$SANDBOX/tokens"
   # rbw is locked here, so claude-acct reads the copy `token push` leaves in the token dir.
@@ -19,9 +19,9 @@ setup() {
   export STORE_SYNC_CONF="$SANDBOX/store.env" FLEET_KUBECONFIG_SCOPED="$SANDBOX/scoped-kubeconfig"
   # No roster unless a test writes one, so this node reads as the workstation, never a fleet worker.
   export FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_HOST=node1
-  # fleet-lease held exits $SANDBOX/held-rc (2, no holder known, unless a test writes one).
+  # fleet-lease homes prints $SANDBOX/homes; held exits $SANDBOX/held-rc (2, no holder known, unless a test writes one).
   export FLEET_NODE_LEASE="$SANDBOX/lease-stub"
-  printf '#!/bin/sh\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" >"$FLEET_NODE_LEASE"
+  printf '#!/bin/sh\n[ "$1" != homes ] || exec cat "%s/homes"\nexit "$(cat "%s/held-rc" 2>/dev/null || echo 2)"\n' "$SANDBOX" "$SANDBOX" >"$FLEET_NODE_LEASE"
   chmod +x "$FLEET_NODE_LEASE"
 }
 
@@ -307,6 +307,41 @@ dot_origin() {
   assert_output --partial 'agent-web is not installed'
   assert_output --partial 'oauth.json'
   assert_output --partial "agent-web's unit and env file are not stowed"
+}
+
+# homes_with_peer <ssh stderr> -> a roster of this node, the lease home node2 and the worker node3, and an
+# ssh that fails with that line.
+homes_with_peer() {
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        node1:\n          ansible_host: 192.0.2.5\n        node2:\n          ansible_host: 192.0.2.6\n        node3:\n          ansible_host: 192.0.2.7\n' >"$FLEET_INVENTORY"
+  printf 'node1\nnode2\n' >"$SANDBOX/homes"
+  printf '#!/bin/sh\necho "$*" >>"%s/ssh.log"\necho "%s" >&2\nexit 255\n' "$SANDBOX" "$1" >"$SANDBOX/bin/ssh"
+  chmod +x "$SANDBOX/bin/ssh"
+}
+
+@test "a lease home that refuses this node's ssh login is named, and a worker that refuses is not" {
+  lease_ready_all
+  homes_with_peer 'kblack0610@host: Permission denied (publickey,password).'
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output "node2 refuses this machine's ssh login, so its sessions go uncounted here: authorize this machine's key there (home-config authorized_keys_extra)"
+}
+
+@test "a lease home whose host key this node does not know is named" {
+  lease_ready_all
+  homes_with_peer 'Host key verification failed.'
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "node2's ssh host key is not the one this machine knows"
+}
+
+@test "a lease home that is down, or a local ssh fault, is no need of this node's (the negative control)" {
+  lease_ready_all
+  homes_with_peer 'open ~/.ssh/config: Permission denied; connect to host 192.0.2.6 port 22: Connection timed out'
+  run "$FLEET_NODE" ready
+  assert_success
+  assert_output ''
+  run grep -c '192.0.2.6' "$SANDBOX/ssh.log"
+  assert_output 1
 }
 
 @test "ready with an unknown argument is a usage error, not a full check" {

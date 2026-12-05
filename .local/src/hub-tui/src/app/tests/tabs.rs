@@ -761,6 +761,27 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
     }
 }
 
+/// Infra's inner-tab strip as it opens, on Machines.
+const INFRA_STRIP_TOP: &str =
+    "[Machines] Runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
+
+#[test]
+fn infra_ends_on_providers_and_right_wraps_to_machines() {
+    let mut a = infra_app();
+    let (t, q) = crate::tabreq::parse("infra providers").unwrap();
+    a.handle(Msg::Tab(t, q));
+    assert_eq!(a.infra_inner, "providers");
+    let s = screen(&mut a, 160, 200);
+    assert!(
+        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests  Jobs [Providers]"),
+        "{s}"
+    );
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
+    assert_eq!(a.infra_inner, "machines");
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
+    assert_eq!(a.infra_inner, "providers");
+}
+
 #[test]
 fn infra_leads_with_its_strip_and_left_right_switch() {
     let mut a = infra_app();
@@ -772,7 +793,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
         "{s}"
     );
     assert!(
-        top(&s).starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs   <- -> switch"),
+        top(&s).starts_with(INFRA_STRIP_TOP),
         "the strip is the first line: {s}"
     );
     // What is red is Alerts' now: no health, red now or fixes here.
@@ -815,9 +836,9 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
         s.contains("Enter opens the table") && !s.contains("JOB KINDS  all"),
         "{s}"
     );
-    // Right from the last wraps to the first, Left back again.
+    // Right from Jobs is Providers (the wrap: the test below); Left back again.
     a.handle(right());
-    assert_eq!(a.infra_inner, "machines");
+    assert_eq!(a.infra_inner, "providers");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
     assert_eq!(a.infra_inner, "jobs");
     // An inner tab's own name opens it; a name that moved goes to its new tab.

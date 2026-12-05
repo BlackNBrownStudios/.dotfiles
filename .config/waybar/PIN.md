@@ -79,8 +79,8 @@ A group in a pin's module list is expanded to its members (looked up in the pin 
 
 ## Status cluster
 
-The heart, Needs and the six work chain chips sit in `group/status` (`config.base`), on the main bar and both pin views; timebox, fleet and printer sit beside it in `config.desktop` and `config.laptop`.
-Each chain chip is `chain.sh <state>`, one node of `hub bar --json` `.chain` from the retained `summary/bar` topic. The six share one broker read per tick (a cache under `$XDG_RUNTIME_DIR`, taken under `flock`), and a missing or stale document reads `<word> ?` in amber, never a 0.
+The heart, Needs, the work chain chips and the CI runners chip sit in `group/status` (`config.base`), on the main bar and both pin views; timebox, fleet and printer sit beside it in `config.desktop` and `config.laptop`.
+Each chain chip is `chain.sh <state>`, one node of `hub bar --json` `.chain` from the retained `summary/bar` topic. The chain chips share one broker read per tick (a cache under `$XDG_RUNTIME_DIR`, taken under `flock`), and a missing or stale document reads `<word> ?` in amber, never a 0.
 `layout.css` draws a divider between each visible member, so a module added to that
 group's `modules` list gets its line with no CSS change, and a hidden one (toggled off
 or handed to the pin) takes its line with it. `layout.css` is theme-neutral and every
@@ -143,8 +143,10 @@ Only the default moves. An app set to Default follows it mid-call (WirePlumber `
 - `config.pin-min`   - minimal bar
 - `config.pin-full`  - bigger bar
 - `pin.sh`           - toggle / resize state machine (`/tmp/waybar-pin.state`)
-- `chain.sh`         - `custom/chain-<state>`, one stage of the work chain (inbox, Q, sessions, CI, Done; the board is on `projects.sh`): its node of `hub bar --json` `.chain`, `?` when unread or stale
+- `ci_runners.sh`    - `custom/ci`, the CI runners: `hub ci --json` `.glance`, jobs running and runs waiting on the bar, per machine, pool and kind in the hover
+- `chain.sh`         - `custom/chain-<state>`, one stage of the work chain (inbox, Q, sessions, Done; the board is on `projects.sh`, CI on `ci_runners.sh`): its node of `hub bar --json` `.chain`, `?` when unread or stale
 - `projects.sh`      - `custom/projects`, Projects: `A:`/`H:` board rows across every org, the per-org and per-project tables in the hover, from `hub projects --json`; `?` when unread
+- `providers.sh`     - `custom/providers`, Providers: the count of third-party services with an open incident or a feed not read, red or amber by hub-core's level, from `hub providers --json`; hidden while all are ok, `?` when unread
 - `needs.sh`         - `custom/needs`, Needs you: Home's count from the retained `agents/+/summary/overview` card, `?` when unread or stale
 - `webcam.sh`        - `custom/webcam`, the red CAM pill while a process holds the webcam
 - `audio_input.sh`   - `custom/audio-input`, the input apps hear and the switch between them (Noctalia only)

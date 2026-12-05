@@ -53,7 +53,7 @@ q=.; a=("$@")
 for i in "${!a[@]}"; do [ "${a[$i]}" = --jq ] && q="${a[$((i + 1))]}"; done
 case "$*" in
   "workflow run"*) echo "$*" >> "$FX/dispatched"; echo https://github.com/acme/game/actions/runs/99; exit 0 ;;
-  *contents/.github/ci-budgets.json*) [ -e "$FX/budgets" ] || exit 1; cat "$FX/budgets"; exit 0 ;;
+  *contents/config/ci/ci-budgets.json*) [ -e "$FX/budgets" ] || exit 1; cat "$FX/budgets"; exit 0 ;;
   # The version's tag, then $FX/gametags (a JSON array of the cut's game refs, v1.2.10 too).
   *matching-refs/tags/*) [ -e "$FX/norefs" ] && exit 1; [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
   # GitHub answers 404 for a commit the repo does not have ($FX/nocommit).
@@ -282,10 +282,10 @@ board() {
   run "$BIN" --dry-run
   assert_success
   assert_output --partial 'would dispatch cut.yml on acme/game: version=1.2.0 sha=ccc, then wait ?s on it'
-  assert_output --partial '; no cut.yml budget in acme/game .github/ci-budgets.json'
+  assert_output --partial '; no cut.yml budget in acme/game config/ci/ci-budgets.json'
   run "$BIN"
   assert_failure
-  assert_output --partial 'has no cut.yml budget in .github/ci-budgets.json on main'
+  assert_output --partial 'has no cut.yml budget in config/ci/ci-budgets.json on main'
   grep -qF -- '-d release-cut:nobudget-game@v1.2.0' "$F/paged"
   [ ! -e "$F/dispatched" ]
   # NEGATIVE CONTROL: the row back and a STEP_TIMEOUT the wait fits, it dispatches.

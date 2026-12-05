@@ -64,7 +64,7 @@ q=.; a=("$@")
 for i in "${!a[@]}"; do [ "${a[$i]}" = --jq ] && q="${a[$((i + 1))]}"; done
 case "$*" in
   "workflow run"*) echo "$*" >> "$FX/dispatched"; echo https://github.com/acme/game/actions/runs/99; exit 0 ;;
-  *contents/.github/ci-budgets.json*) echo '{"workflows":{"cut":{"jobs":{"cut":{"p90":5}}}}}'; exit 0 ;;
+  *contents/config/ci/ci-budgets.json*) echo '{"workflows":{"cut":{"jobs":{"cut":{"p90":5}}}}}'; exit 0 ;;
   *matching-refs/tags/*) j="$(git -C "$ORIGIN" tag -l v1.2.0 | jq -Rsc 'split("\n") | map(select(. != "") | {ref: "refs/tags/\(.)"})')" ;;
   "run list"*cut.yml*) j='[]' ;;
   "run list"*test.yml*) j='[{"databaseId":5,"displayTitle":"Tests (all)","headSha":"aaa"}]' ;;

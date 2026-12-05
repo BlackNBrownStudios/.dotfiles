@@ -145,12 +145,13 @@
         "orientation": "horizontal",
         "modules": [
             "custom/health",
+            "custom/providers",
             "custom/needs",
             "custom/chain-inbox",
             "custom/projects",
             "custom/chain-queued",
             "custom/chain-running",
-            "custom/chain-review",
+            "custom/ci",
             "custom/chain-done"
         ]
     },
@@ -225,7 +226,7 @@
         "tooltip": true
     },
     // The work chain: one chip per stage, each the node of `hub bar --json` .chain (hub-core chain.rs)
-    // that chain.sh lays out, from the retained summary/bar. The six share one broker read a tick.
+    // that chain.sh lays out, from the retained summary/bar. The chain chips share one broker read a tick.
     // 30s: the publisher resends the document every minute.
     // In: inbox lines per project and the oldest. Click opens the hub on Daily (the Outbox), right-click Projects.
     "custom/chain-inbox": {
@@ -275,16 +276,17 @@
         "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab sessions",
         "tooltip": true
     },
-    // CI: agent PRs by check state, red first. Click opens the hub on Flow, right-click Infra CI.
-    "custom/chain-review": {
+    // CI: jobs running and queued on the bar (CI run N wait N), no runner count or red; runners by machine and the last day's finished
+    // jobs on hover (ci_runners.sh). 60s because the exporter and rules move once a minute.
+    "custom/ci": {
         "format": "{}",
         "return-type": "json",
-        "interval": 30,
-        "exec": "$HOME/.config/waybar/modules.sh gate custom/chain-review $HOME/.config/waybar/chain.sh review",
+        "interval": 60,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/ci $HOME/.config/waybar/ci_runners.sh",
         "signal": 10,
         "hide-empty-text": true,
-        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab flow",
-        "on-click-right": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra ci'",
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra ci'",
+        "on-click-right": "sh -c '. $HOME/.config/command-center/env 2>/dev/null; xdg-open ${CC_GRAFANA_URL:-https://grafana.example.com}'",
         "tooltip": true
     },
     // Done: items shipped today by project, checks closed, PRs merged. Click opens the hub on Log, right-click Releases.
@@ -346,6 +348,19 @@
         "signal": 10,
         "hide-empty-text": true,
         "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab home",
+        "tooltip": true
+    },
+    // Providers: shown only while a service we depend on names an incident or is not read, the
+    // count red or amber by hub-core's level (providers.sh, `hub providers --json`). Click opens
+    // the hub on Infra's Providers.
+    "custom/providers": {
+        "format": "{}",
+        "return-type": "json",
+        "interval": 60,
+        "exec": "$HOME/.config/waybar/modules.sh gate custom/providers $HOME/.config/waybar/providers.sh",
+        "signal": 10,
+        "hide-empty-text": true,
+        "on-click": "kitty --class floating-term -e $HOME/.local/bin/hub --popup --tab 'infra providers'",
         "tooltip": true
     },
     // Machine mode: the mode's initial, in every mode. Placed by config.desktop only (right of

@@ -144,9 +144,15 @@ triage_rows() {
 # log_lines -> each readable run of the last TRIAGE_LOG_HOURS, oldest first, as "<name> TAB <err
 # start>", then one "<name> TAB <err start> TAB <normalized> TAB <line>" per error line it logged.
 # Each run's bytes come from its runs.jsonl err range; a range past the end of the log was rotated
-# away and is no run. rc 1 when runs.jsonl cannot be read.
+# away and is no run. rc 1 when runs.jsonl cannot be read. In a triage pass (TRIAGE_LOG_READ set) it
+# answers from the one read triage_snap kept, which triage_log_rows and log_recent then share.
 log_lines() {
   local sd name a b f
+  if [ -n "${TRIAGE_LOG_READ:-}" ]; then
+    [ "$TRIAGE_LOG_READ" = 1 ] || return 1
+    [ -z "$TRIAGE_LOG_LINES" ] || printf '%s\n' "$TRIAGE_LOG_LINES"
+    return 0
+  fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
   jq -rs --argjson s $(($(now) - TRIAGE_LOG_HOURS * 3600)) \

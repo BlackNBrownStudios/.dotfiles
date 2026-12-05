@@ -208,20 +208,6 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/settings/pause",
-        |_| "fleet.paused".into(),
-        &[],
-        &["reason"],
-    ),
-    route(
-        "POST",
-        "/api/settings/resume",
-        |_| "fleet.resumed".into(),
-        &[],
-        &[],
-    ),
-    route(
-        "POST",
         "/api/settings/mode",
         |_| "machine.mode".into(),
         &["mode"],

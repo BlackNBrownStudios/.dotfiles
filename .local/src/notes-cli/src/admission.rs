@@ -23,6 +23,8 @@ pub const GATE_WHY: &str = "notes-gate-why";
 pub const GATE_SPLIT: &str = "notes-gate-split";
 /// The evidence gate: a verify pass's gap under its epic.
 pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
+/// The evidence gate: fleet-dispatch's verify row of a landed epic, under that epic.
+pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
 /// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 /// The daily cap: the person's `--want` on a human channel.
@@ -151,6 +153,7 @@ mod tests {
             GATE_WHY,
             GATE_SPLIT,
             GATE_VERIFY_GAP,
+            GATE_VERIFY_CHECK,
             GATE_HAND_TOOL,
             CAP_WANT,
             CAP_PERSON,

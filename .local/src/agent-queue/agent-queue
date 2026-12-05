@@ -45,11 +45,14 @@
 #       From a session ($AGENT_QUEUE_ITEM) whose task is this plan (it names the file, or the session wrote it) and whose own plan (~/.claude/plans/<item>.md) is another file with an open phase,
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
-#       list joins each item's board row (`notes board --json`, one read of the whole board): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
-#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id>] | bump <slug> <priority>
+#       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
+#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id> | --quote <words>] | bump <slug> <priority>
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
 #       board row, from a session or script only with --ask <id>, an answered ask naming the item; the ask joins cancel_why:
+#       cancel also takes --quote '<the human's words>' instead: words typed in this attended session in the last hour
+#       (agent-ask said) that say cancel or drop, misspelt or not, and not not, don't, never or keep; one quote cancels
+#       one item (quote-cancels.tsv), and the words join cancel_why: (ar-7651)
 #       cancel of an item whose after: closed dead also records cancel_cause: (that item's own cause, else who closed it and why)
 #       cancel of a slug with no file but still active in the chain record closes it in the record
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
@@ -105,8 +108,8 @@
 #       not counting a --self item, AQ_OVERLAP_SELF, their plan's items or AQ_OVERLAP_PLAN's: `notes ptask add` asks it which live item holds a
 #       row like the one it files (ar-7421), and add records the overlap it reports (add_overlap)
 #   grant-names <slug>                   the names a hold grant can give the item (row id or slug, #of/ epics, plan slug), space-separated: agent-land passes them to agent-hold covers --for
-#   requeue <slug> --hold <resource> [--class c] | --ask <id>   a started item back to queued, held on that agent-hold
-#       or ask (hold:<res>, ask:<id>), row or no row: dispatch starts it once that clears
+#   requeue <slug> --hold <resource> [--class c]   a started item back to queued, held on that agent-hold
+#       resource (hold:<res>): dispatch starts it once that frees
 #   handoff <slug> --note <file> [--dir <checkout>]   a running item to a fresh session with its work pushed: salvage: (or its pr:),
 #       handoff: <note>, back to queued with end_reason: handoff (unrated), AGENT_HANDOFF_MAX (2) per item; see cmd_handoff
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
@@ -251,7 +254,15 @@ AQ_DESK_START_MIN=10
 # An `rbw:<folder>/<name>` item waits until this rbw lists that Bitwarden entry.
 AQ_RBW="${AGENT_QUEUE_RBW:-rbw}"
 AQ_RBW_TIMEOUT_S=5
-AQ_ASK="$AQ_BIN/agent-ask"
+AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
+# How far back cancel --quote takes the human's words: agent-hold's HUMAN_QUOTE_SECS, the same hour.
+AQ_HUMAN_QUOTE_SECS=3600
+# A word of the human's that asks for a cancel (cancel_guard --quote), case-blind: cancel or drop, and the
+# misspellings typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: the human typed 'yes ccancle it' and
+# then 'CANCLE IT NOW', and both read as no answer.
+AQ_CANCEL_WORD='(^|[^a-z])(c+a*n+a*c+[a-z]*l[a-z]*|drop(ped|s)?)([^a-z]|$)'
+# Words in a quote that say the human did not ask for the cancel (quote_check).
+AQ_CANCEL_NOT="(^|[^a-z])(not|don'?t|never|keep)([^a-z]|\$)"
 # The answers that cancel the human's work (cancel_guard): an ask's option of this name, answered with it.
 AQ_CANCEL_ANSWERS='cancel|drop'
 # waiting: its session needs the human (a plan, a dialog, an ask). review: its session ended or
@@ -409,7 +420,7 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # it; a later `## Unblocked ...` heading releases it. Why: binks-zai-rate-limit sat 6 days in
 # queued/ with a Blocked section, read as runnable and aged as a stuck queue (ar-4471).
 # A queued item whose `outside_hold` names another open red that holds it (fleet-dispatch outside_mark: a
-# red cluster, a firing finding or a landing queue over its max) has no ready either, but no hold: dispatch still weighs it each pass and
+# red cluster) has no ready either, but no hold: dispatch still weighs it each pass and
 # starts it once that red clears. Its `outside_cleared` (when dispatch last saw that red clear) counts as
 # a return to the queue, as `requeued` does; one that started before a pass cleared its mark is ready at its
 # start, since the red let it go at most one pass before. Why: the queued age p90 counted each outage's held items
@@ -567,13 +578,6 @@ PHASE_KEY_JQ='def phase_key: sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | 
 # resuming it (ar-2922: one busy queue left P1 only and every later phase was added by hand).
 PLAN_LOCK_TRIES=6
 
-# sizing_join <items json array> -> the array with each item's `points` and `size` band read from the
-# board row it works (item_row's "<board>:<key>"), the one size store: `notes board --json` names
-# both on every row, open or closed in the last SIZING_DONE_DAYS. An item with no row, or whose row
-# is gone, keeps the `size:` it was started with and has no points. A board that cannot be read joins
-# nothing: the list is still the queue.
-SIZING_DONE_DAYS=60
-
 # The fields only the dispatcher and the session record. Identity fields (slug, queued) are not
 # settable: they are what the item is. `from` is, so a project rename can move a board origin, and
 # `title` is, so an item whose plan changed stops showing its old title (one line, as add --title
@@ -684,6 +688,16 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
   trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
 trap 'exit 1' "$AQ_TWIN_SIG"
+# A transition reads origin's copy of its item first (store-sync fresh), outside the queue lock; fresh
+# bounds its own wait on the sync lock, so it is never killed mid-merge. Decided on a clone a sync
+# interval behind, a start, claim or close of an item another host had already moved went to lost/ and
+# tripped store-sync-fresh (ar-3439: a worker's claim started an item 12 seconds after origin held the
+# dispatcher's start, 2026-12-03). Same guards as the hook.
+case "${1:-}" in
+  claim | cancel | return | move | requeue | handoff | start | reopen)
+    [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] || [[ "${2:-}" != [A-Za-z0-9]* ]] ||
+      AGENT_STORE_HOOK=1 store-sync fresh "$2" 8>&- </dev/null >/dev/null 2>&1 || true ;;
+esac
 command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;

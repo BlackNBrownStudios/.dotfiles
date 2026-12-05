@@ -832,3 +832,40 @@ EOF2
   run "$SM" validate "$M"
   assert_success
 }
+
+# The fleet lanes' scoped kubeconfig cannot exec, hand over a client cert, or list every workload kind:
+# four home-k3s watches read TRIP on razer-laptop, the fleet holder, with the cluster fine (ar-7612).
+@test "kubectl exec, kubectl config view --raw and a helper marked lease: tools need lease: tools" {
+  command_watch "kubectl --context home-k3s -n binks-api exec deploy/binks-api -- node -e 'x'"
+  run "$SM" validate "$M"
+  assert_failure
+  assert_output --partial "expect_cmd runs kubectl exec, which only the tools lease holder has"
+  command_watch "end=\$(kubectl config view --raw --minify --context home-k3s -o jsonpath='{.users[0]}')"
+  run "$SM" validate "$M"
+  assert_failure
+  assert_output --partial "expect_cmd runs kubectl config view --raw,"
+  command_watch "kubectl config view --raw=true --minify"
+  run "$SM" validate "$M"
+  assert_failure
+  assert_output --partial "expect_cmd runs kubectl config view --raw,"
+  local cmd
+  for cmd in 'trivy-criticals --max 305' 'timeout 600 "$HOME/.local/bin/trivy-criticals" --context lab'; do
+    command_watch "$cmd"
+    run "$SM" validate "$M"
+    assert_failure
+    assert_output --partial "expect_cmd runs trivy-criticals,"
+    echo 'lease: tools' >> "$M"
+    run "$SM" validate "$M"
+    assert_success
+  done
+}
+
+@test "a kubectl read the scoped account can make, an unmarked helper and exec past a pipe need no lease" {
+  local cmd
+  for cmd in "kubectl --context home-k3s get nodes --no-headers" "kubectl config view --minify --context home-k3s" \
+    'kubectl --context home-k3s get pods -A | grep exec' 'kubectl get pods -n exec' 'black-dev-log-errors' 'trivy-criticals-report --help'; do
+    command_watch "$cmd"
+    run "$SM" validate "$M"
+    assert_success
+  done
+}

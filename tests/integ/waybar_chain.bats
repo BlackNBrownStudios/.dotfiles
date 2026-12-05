@@ -5,7 +5,7 @@
 # here; a count over 999 is shortened; a `N stuck` sub shows as xN; an unread count is a red `-`;
 # no document, one older than LATE_SECS, or one with no node for the state reads `<word> ?` in amber;
 # the rows are capped to the bar channel's lines with +N more; what hub-core could not read shows in
-# amber; the six chips share one broker read; the modules are gated and registered.
+# amber; the chain chips share one broker read; the modules are gated and registered.
 setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
@@ -128,7 +128,7 @@ send() {
   refute_output --partial "r6"
 }
 
-@test "the six chips share one broker read while it is young" {
+@test "the chain chips share one broker read while it is young" {
   send main 99940 '[]' "$(mknode inbox In '"5"' "" ok "" 0)" "$(mknode done Done '"10"' "" ok "" 0)"
   run "$MODULE" inbox
   run "$MODULE" done
@@ -138,7 +138,7 @@ send() {
 }
 
 @test "each chain module is gated on signal 10 and registered" {
-  for s in inbox queued running review done; do
+  for s in inbox queued running done; do
     run sed -n "/\"custom\/chain-$s\": {/,/^    }/p" "$W/config.base"
     assert_output --partial "modules.sh gate custom/chain-$s \$HOME/.config/waybar/chain.sh $s"
     assert_output --partial '"signal": 10,'

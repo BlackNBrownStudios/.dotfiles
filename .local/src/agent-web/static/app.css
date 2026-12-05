@@ -1,5 +1,6 @@
-/* agent-web's own look on top of web-kit's tokens.css (fonts, type scale, palette, page base) and
-   shell.css (the top bar and the grouped tab list). Only what is agent-web's own lives here. */
+/* agent-web's own look on top of web-kit's tokens.css (fonts, type scale, palette, page base),
+   shell.css (the top bar and the grouped tab list) and components.css (kb-card, kb-tiles, kb-badge).
+   Only what is agent-web's own lives here. */
 :root {
   --user: var(--accent-bg);
   /* fleet-sessions buckets, named on the kit's status hues and series (one palette, ui.md rule 1) */
@@ -14,7 +15,6 @@ html, body { height: 100%; }
 .kb-nav .outl button:hover { color: var(--ink); }
 .seg button { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 5px 10px; border-radius: var(--radius); cursor: pointer; font: inherit; }
 .seg button.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
-.badge { display: inline-block; min-width: 18px; padding: 0 5px; border-radius: var(--radius-pill); background: var(--bad-bg); color: var(--wait); font-size: var(--fs-xs); font-weight: 600; text-align: center; margin-left: 4px; }
 .signout { white-space: nowrap; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; padding: 5px 4px; }
 .foot-link { white-space: nowrap; color: var(--muted); font-size: var(--fs-sm); text-decoration: none; padding: 5px 4px; }
 .conn { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); }
@@ -88,7 +88,7 @@ main.open #back { display: inline-block; }
 .stb .sti { background: var(--accent-bg); }
 .jump { position: absolute; right: 16px; z-index: 2; border-radius: var(--radius-pill); background: var(--accent); border-color: var(--accent); color: var(--panel); }
 #ask-pin { border-top: 1px solid var(--line); background: var(--panel); padding: 8px 16px 0; max-height: 45vh; overflow-y: auto; }
-#ask-pin .card { margin: 0 0 8px; }
+#ask-pin .kb-card { margin: 0 0 8px; }
 .ts { color: var(--muted); font-size: var(--fs-xs); }
 #screen { margin: 0; font: var(--fs-sm)/1.35 var(--mono); white-space: pre; overflow-x: auto; }
 .older { display: block; margin: 0 auto 12px; min-height: 30px; }
@@ -101,20 +101,19 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 .empty { color: var(--muted); padding: 24px 16px; }
 .cstat { color: var(--muted); font-size: var(--fs-sm); display: flex; align-items: center; gap: 6px; }
 .cstat:empty { display: none; }
-.card.sending button, .card.sending input { pointer-events: none; opacity: .55; }
-.card.sending { cursor: progress; }
+.kb-card.sending button, .kb-card.sending input { pointer-events: none; opacity: .55; }
+.kb-card.sending { cursor: progress; }
 .btn .spin { display: inline-block; vertical-align: -2px; margin-right: 6px; }
 .spin { width: 12px; height: 12px; border: 2px solid var(--line); border-top-color: var(--accent); border-radius: 50%; animation: spin .8s linear infinite; flex: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .spin { animation: none; border-top-color: var(--line); background: var(--accent); } }
 #asks { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
-.card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; margin: 0 auto 12px; }
-.card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
-.card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
-.card .q.planq { max-height: 24em; overflow-y: auto; font-size: var(--fs-md); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); }
+.kb-card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
+.kb-card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
+.kb-card .q.planq { max-height: 24em; overflow-y: auto; font-size: var(--fs-md); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); }
 .planpeek { flex-basis: 100%; margin: 4px 0; font-size: var(--fs-sm); background: var(--fill); padding: 6px 8px; border-radius: var(--radius); }
-.card .opts { display: flex; flex-wrap: wrap; gap: 6px; }
-.card input { flex: 1; min-width: 140px; font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
+.kb-card .opts { display: flex; flex-wrap: wrap; gap: 6px; }
+.kb-card input { flex: 1; min-width: 140px; font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
 /* Board tabs */
 #b-root summary { cursor: pointer; }
 #b-root summary h2.sec { display: inline-flex; margin: 12px 0 8px; }
@@ -288,17 +287,9 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .muted { color: var(--muted); font-weight: normal; }
 /* agent-web keeps its own warn and bad hues for a section head (web-kit ui.css uses the kit's). */
 .sec.warn { color: var(--b-stalled); } .sec.bad { color: var(--b-needs); }
+/* An Overview section head links to its site; it keeps the head's own hue, underlined on hover. */
+.seclink { display: block; color: inherit; text-decoration: none; } .seclink:hover h2.sec { text-decoration: underline; }
 .bhead { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; font-size: var(--fs-sm); font-family: var(--mono); margin-bottom: 10px; }
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
-.tile { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; text-align: left; background: var(--panel); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 10px 12px; font: inherit; overflow: hidden; }
-button.tile, a.tile { cursor: pointer; }
-a.tile { text-decoration: none; }
-button.tile:hover, a.tile:hover { border-color: var(--c, var(--accent)); }
-.tile.on { border-color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 8%, var(--panel)); }
-.tl { font-size: var(--fs-xs); letter-spacing: .05em; color: var(--muted); font-weight: 600; }
-.tv { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; }
-.tile .tv { color: var(--c, var(--ink)); }
-.ts1 { font-size: var(--fs-md); font-family: var(--mono); }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; }
 .tog { margin-left: auto; font-size: var(--fs-sm); font-weight: normal; display: flex; gap: 6px; align-items: center; cursor: pointer; }
 .lanes { display: flex; flex-direction: column; gap: 3px; }
@@ -356,8 +347,7 @@ button.tile:hover, a.tile:hover { border-color: var(--c, var(--accent)); }
 .stiles { margin-bottom: 10px; }
 /* A table's head (table.js tblBar): its state tiles in their hue (hub-core Chip.tone, rule 5), a
    tile at zero dimmed, then the query bar fused to the top of the table under it. */
-.tile.t-ok { --c: var(--b-done); } .tile.t-warn { --c: var(--b-stalled); } .tile.t-bad { --c: var(--b-needs); }
-.tile.zero:not(.on) { opacity: .55; }
+.kb-tile.zero:not(.on) { opacity: .55; }
 .tqbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 8px 14px; }
 .tqbar:has(+ [id$="-body"] > .panel:first-child) { border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .tqbar + [id$="-body"] > .panel:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }
@@ -365,7 +355,7 @@ button.tile:hover, a.tile:hover { border-color: var(--c, var(--accent)); }
 .tqbar input[data-tsearch]:focus-visible { outline: 1px solid var(--accent); outline-offset: -1px; border-color: var(--accent); }
 .tqf { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .tqf:empty { display: none; }
-.tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
+.kb-tiles.roomy { grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); }
 .daynav b { margin: 0 6px; font-family: var(--mono); }
 .daynav .btn:disabled { opacity: .4; cursor: default; }
 .tpager { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; padding: 4px 0; }
@@ -450,7 +440,6 @@ details.area summary { cursor: pointer; font-weight: 600; display: flex; gap: 8p
 details.sec-d summary { list-style: none; cursor: pointer; }
 details.sec-d summary::-webkit-details-marker { display: none; }
 /* Infra tab */
-.tv.sm { font-size: var(--fs-xl); }
 .sp { height: 8px; }
 .glink { color: var(--accent); text-decoration: none; margin-left: 10px; font-family: var(--sans); }
 .burn.bad { color: var(--b-needs); } .burn.warn { color: var(--b-stalled); } .burn.ok { color: var(--b-done); }
@@ -481,7 +470,7 @@ span.warn { color: var(--b-stalled); }
 .tbl .bsum { font-size: var(--fs-xs); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 /* Projects: the opened row, under its line (board.js). The record stays in view when the table scrolls sideways. */
 .tbl tr.bopen > td { white-space: normal; padding: 0; }
-.bopen .card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
+.bopen .kb-card { position: sticky; left: 0; max-width: min(100%, calc(100vw - 32px)); box-sizing: border-box; }
 .tbl tr.rc, .tbl tr.rh { cursor: pointer; }
 .tbl tr.jr:hover td, .tbl tr.wr:hover td, .tbl tr.prop:hover td, .tbl tr.qr:hover td, .tbl tr.rc:hover td, .tbl tr.rh:hover td, .tbl tr.click:hover td { background: color-mix(in srgb, var(--accent) 9%, transparent); }
 /* Any opened row is the accent tint: the one cue it has, so no row class is left out. */
@@ -556,8 +545,8 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .stiles { display: flex; flex-wrap: nowrap; overflow-x: auto; gap: 6px; scrollbar-width: none; }
   .stiles > * { flex: 0 0 auto; }
   /* The row scrolls, so what is broken, then what needs attention, leads it (rule 4). */
-  .stiles > .t-bad { order: -2; } .stiles > .t-warn { order: -1; }
-  .stiles .tile { flex-direction: row; align-items: center; gap: 6px; min-height: 40px; padding: 4px 10px 4px 12px; }
+  .stiles > [data-tone=bad] { order: -2; } .stiles > [data-tone=warn] { order: -1; }
+  .stiles .kb-tile { flex-direction: row; align-items: center; gap: 6px; min-height: 40px; padding: 4px 10px 4px 12px; }
   .stiles .tv { font-size: var(--fs-lg); }
   .stiles .ts1 { display: none; }
   /* A row on a phone: its lead wraps at full width, its glance sits under it, the rest wait for a
@@ -595,7 +584,6 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tbl.rdjobs td::before { content: attr(data-label) " "; color: var(--muted); }
   .seg button, .tsort, .tqbar select, .tdate, .tpager .btn { min-height: 40px; }
   .board { padding: 12px; }
-  .card { padding: 12px; }
   .need .opts .btn, .aopt { min-height: 40px; }
   .thsort { display: inline-block; padding: 10px 2px; }
   .lane { grid-template-columns: 122px minmax(0, 1fr); gap: 6px; }

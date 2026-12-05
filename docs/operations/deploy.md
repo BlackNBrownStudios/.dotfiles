@@ -31,6 +31,7 @@ Revert the PR on `main` (a new revert PR, never a rewrite of pushed history), pu
 | Symptom | Cause | Fix |
 |---|---|---|
 | A `~/.local/bin` command vanished (`command not found: agent-queue`) | A script run with the real `$HOME` removed the link. On 2026-11-18 a mis-edited test ran an `rm "$HOME/.local/bin/agent-queue"` above its `export HOME=<scratch>` line (ar-3037). `dotfiles-deploy` did not do it. Separately, it prunes a dangling link into a checkout only while that checkout is settled on its default branch; mid-rebase, mid-merge, detached or on another branch it holds the link (HELD). | `dotfiles-deploy --apply --missing` relinks every tracked path. A test sets its scratch `HOME` before it touches any `$HOME` path. |
+| `autopull.log` says `~/.dotfiles: fetch failed, main left at <sha>` though the merge is on GitHub, and a `hub` built before the merge still runs | A pass started outside agent-land (by hand from an agent session, or `fleet-dispatch record` on the lease holder) ran with no ssh-agent key, and the fetch of the `git@github.com` origin was refused. On 2026-12-05 #4641 was not live on the workstation for this reason (ar-7632). | The fetch now runs under `host_creds` (`.local/lib/origin-repo.sh`): GitHub over HTTPS with gh's token. On a host where `gh auth token` fails it still goes over ssh, so run `gh auth login` there, then `dotfiles-autopull --now ~/.dotfiles`. |
 | `dotfiles-deploy --check` lists MIRROR for a submodule (`.local/src/gungan`, `muxpoon`, `android-suite`), and `git -C ~/.local/src/<name>` says the gitfile is not a valid repository | `stow --no-folding .` lays a submodule out as a real directory of per-file links, whose `.git` link reads the gitfile from the wrong place. On 2026-12-01 the installer's `apply_dotfiles`, run by fleet-node's ansible apply, did it to all three (ar-6981). | `dotfiles-deploy --apply --only .local/src/<name>` turns a directory holding only those links into one directory link; one holding a file of its own is refused. `apply_dotfiles` now links each submodule this way before stow runs. |
 
 ## Not yet in place
@@ -59,7 +60,7 @@ A worktree is not the deployed copy: links point at the main checkout, so run a 
 
 ## Stop and roll back
 
-- Stop everything: `agentctl pause [reason]` (no oneshot starts until `agentctl resume`; `sentinel` keeps watching). One runner: `agentctl disable <name>`.
+- Stop everything: `agent-hold set runners "<why>"` (no oneshot starts on any machine until `agent-hold release runners`; `sentinel` and `CRITICAL=yes` reapers keep running). One runner: `agentctl disable <name>`.
 - Caps: a runner over its budget exits 75 and pages once; `agentctl budget <name> raise <usd>` lifts it until midnight.
 - Roll back by reverting the PR on `main` (a new revert PR, never a rewrite of pushed history), pulling in the checkout, and running `agentctl reload`.
 

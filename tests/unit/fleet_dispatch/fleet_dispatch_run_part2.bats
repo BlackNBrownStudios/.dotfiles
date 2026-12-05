@@ -510,7 +510,7 @@ load 'run'
   assert_success
   assert_equal "$(grep -c 'pass steps: ' <<<"$output")" 1
   line=$(grep 'pass steps: ' <<<"$output")
-  for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap landed' 'reap sessions' 'reap replays' 'reap orphans' \
+  for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap ask-held' 'reap landed' 'reap sessions' 'reap replays' 'reap orphans' \
       'reap held rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
       exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"

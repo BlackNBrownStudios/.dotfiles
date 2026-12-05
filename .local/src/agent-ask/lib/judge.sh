@@ -311,6 +311,7 @@ capability_unkeyed() {
 # project's human sheet and a resource hold `human-<id>` the waiting work checks (agent-hold check),
 # and is cancelled. Prints what was filed on stderr, nothing on stdout. Fails, filing no hold,
 # when the sheet row cannot be added (no sheet for the project), and the ask stays the human's.
+# The row's `agent-hold release <hold>)` is what `agent-hold aged` reads to tell the hold is open work.
 route_physical() {
   local f="$1" id project profile board q hold row rid rc=0
   id="$(field "$f" id)"; project="$(field "$f" project)"; profile="$(field "$f" profile)"

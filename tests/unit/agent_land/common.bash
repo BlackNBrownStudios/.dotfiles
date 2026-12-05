@@ -164,6 +164,8 @@ dir=''
 [ "$1" != -C ] || { dir=$2; shift 2; }
 case "$1" in
 rev-list)
+  # merges: the head's first-parent merges off the base (rev-list --first-parent --merges; none when absent)
+  case "$*" in *' --merges '*) cat "$NOTES_FIXTURE/merges" 2>/dev/null; exit 0 ;; esac
   # behind.seq: one count per call, popped as read; then behind
   q="$NOTES_FIXTURE/behind.seq"
   if [ -s "$q" ]; then head -1 "$q"; sed -i 1d "$q"; else cat "$NOTES_FIXTURE/behind"; fi ;;
@@ -190,7 +192,8 @@ worktree) cat "$NOTES_FIXTURE/worktree.list" 2>/dev/null || true ;;
 # head.foreign: the PR's head commit is not in this checkout's HEAD
 # merge-base A B: prints a fixed base; --is-ancestor X HEAD fails on head.foreign (origin/main HEAD on base.ahead), X <base> on not.ancestor
 # behind.<oid>: an open PR's head <oid> lacks the base's tip (merge-base --is-ancestor origin/main <oid> fails)
-merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
+# off.base.<rev>: <rev> (a merge's parent, <oid>^1 or <oid>^2) is not on the base
+merge-base) if [ "$2" != --is-ancestor ]; then echo 5eedbase5eedbase; elif [ "$*" = 'merge-base --is-ancestor origin/main HEAD' ]; then [ ! -f "$NOTES_FIXTURE/base.ahead" ]; elif [ "${*: -1}" = HEAD ]; then [ ! -f "$NOTES_FIXTURE/head.foreign" ]; elif [ "$3" = origin/main ] && [ -f "$NOTES_FIXTURE/behind.${*: -1}" ]; then false; elif [ -f "$NOTES_FIXTURE/off.base.$3" ]; then false; else [ ! -f "$NOTES_FIXTURE/not.ancestor" ]; fi ;;
 # msg.<rev>: the message of <rev>'s commit (git log -1 --format=%B <rev>; nothing when absent)
 log) cat "$NOTES_FIXTURE/msg.${*: -1}" 2>/dev/null || true ;;
 merge) [ "$2" = --abort ] || [ ! -f "$NOTES_FIXTURE/merge.conflicts" ] || { echo 'CONFLICT (content)'; exit 1; } ;;
@@ -251,6 +254,19 @@ EOF
   # schedules-sync: the shared stub; it logs its call, exits ss.rc (0 by default) with ss.err on stderr
   ss_stub
 
+  # provider-status: outage_wait's read. Each call is logged to provider.calls (not calls.log, which the
+  # call-order cases read) and answers the next line of provider.seq, popped as read, then provider.json,
+  # then GitHub all clear; it exits 1 on an incident as the real one does
+  cat >"$SANDBOX/bin/provider-status" <<'EOF'
+#!/usr/bin/env bash
+printf 'provider-status %s\n' "$*" >>"$NOTES_FIXTURE/provider.calls"
+q="$NOTES_FIXTURE/provider.seq"
+if [ -s "$q" ]; then r=$(head -1 "$q"); sed -i 1d "$q"; else r=$(cat "$NOTES_FIXTURE/provider.json" 2>/dev/null || echo '[{"name":"GitHub","state":"ok","incidents":[]}]'); fi
+echo "$r"
+case "$r" in *'"incident"'*) exit 1 ;; esac
+EOF
+  chmod +x "$SANDBOX/bin/provider-status"
+
   # shape-grow: logs its call, keeps its stdin (the body) in shape.body, prints shape.out and exits
   # shape.rc (0, nothing grew, by default)
   cat >"$SANDBOX/bin/shape-grow" <<'EOF'
@@ -264,8 +280,8 @@ EOF
   export SHAPE_GROW="$SANDBOX/bin/shape-grow"
 }
 
-# board_calls -> the notes calls that write a board, leaving out the chain's ingest record lines
-board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json$' || true; }
+# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id) and the chain's ingest record lines
+board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' || true; }
 # ran -> the call log without the read that picks the forge (fj_detect), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
 # not_recorded -> the call log without the chain's record lines, which a stopped landing writes too
@@ -317,6 +333,23 @@ moved_again() {
 # gh's watch exits 0 when the only Checks is a cancelled run, while the newer run on the same head
 # has no check yet; GitHub then refused the merge BLOCKED (unity-core-playground#2166).
 CANCELLED='[{"name":"Checks","bucket":"cancel","workflow":"Checks"}]'
+
+# handoff_stub <rc>: for the wait handoff (ar-6496), the sandbox agent-queue answers handoff with <rc> and logs its argv, then runs for real.
+handoff_stub() {
+  mv "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/agent-queue.real"
+  cat >"$SANDBOX/bin/agent-queue" <<EOS
+#!/usr/bin/env bash
+if [ "\$1" = handoff ]; then
+  echo "\$*" >>"$SANDBOX/handoff.log"
+  [ $1 -eq 0 ] || { echo "agent-queue: ship has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session" >&2; exit $1; }
+  echo "ship: handed off (1 of 2) to wait on \$6 in review"
+  exit 0
+fi
+exec "$SANDBOX/bin/agent-queue.real" "\$@"
+EOS
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
 fake_sleep() {
   printf '#!/bin/sh\necho "sleep $1" >>"$NOTES_FIXTURE/calls.log"\n' >"$SANDBOX/bin/sleep"
   chmod +x "$SANDBOX/bin/sleep"

@@ -4,7 +4,7 @@
 #   fleet-sessions                    one row per session, grouped by bucket, from the state document
 #                                     (under a second); its age is the first line, and one older than
 #                                     FLEET_STATE_STALE_SECS exits 1 naming --fresh. On a fleet worker
-#                                     it reads the lease holder's pushed rows: this host's sessions only
+#                                     it reads the document the lease holder pushed (worker_state_push)
 #   fleet-sessions --fresh            the same table from a full pass (about a minute)
 #   fleet-sessions --json             the same, one JSON object per line (for the shepherd)
 #   fleet-sessions --write            --json, and the fleet state document every view renders
@@ -36,7 +36,7 @@
 #                                     close-now first (CLOSE_JQ; the shepherd skill's triage verb)
 #   fleet-sessions close --self [<sid>]  this session's verdict from a fresh pass, as at the end of
 #                                     its turn, then its blockers; exit 0 on now (/wind-down auto). On a
-#                                     fleet worker it reads the lease holder's pushed row, not a pass,
+#                                     fleet worker it reads the lease holder's pushed document, not a pass,
 #                                     with an open PR read again from this worker's refreshed PR store
 #   fleet-sessions stages [--from EPOCH] [--to EPOCH] [--json]  watch.log replayed over a window
 #                                     (default the last 24h): minutes and episodes per stage and

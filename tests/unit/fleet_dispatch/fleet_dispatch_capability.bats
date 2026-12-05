@@ -113,3 +113,42 @@ approved_fixture() {
   run take_approved_rows
   [ -z "$(agent-queue list --state queued --json)" ] || fail "a full queue took a row"
 }
+
+@test "take_approved_rows: a verdict naming a capabilities.md key or a failed session holds the row, said once; the item carries its area and tier" {
+  approved_fixture
+  row game human gh-6 "- [ ] feat(game): plug in the headset #ask/ok1/a <!-- id:gh-6 -->"
+  row game human gh-7 "- [ ] feat(game): the gate #ask/ok1/a <!-- id:gh-7 -->"
+  printf '%s\n' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' > "$SANDBOX/caps.md"
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  verdict game human gh-1 dispatch S 1 porch
+  verdict game human gh-6 skip
+  verdict game human gh-7 failed
+  # gh-7's failure holds at once (hold: true, as promote records a cause a retry cannot change), so it is in force
+  jq -c 'if .key == "gh-6" then .rule = "needs-person" | .agent_only = false | .capability = "physical"
+    elif .key == "gh-7" then .hold = true else . end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  # a busy area waits: nothing is taken while an active item holds game/porch
+  queue_areas() { echo Game/Porch; }
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  assert_success
+  [ -z "$(agent-queue list --state queued --json)" ] || fail "a row was taken on a busy area"
+  assert_output --partial 'human row gh-6 stays on the sheet: the judge names capability: physical'
+  assert_output --partial 'human row gh-7 stays on the sheet: its last session failed'
+  unset -f queue_areas
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  assert_success
+  assert_equal "$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)" 'gh-1'
+  assert_equal "$(sed -n 's/^area: //p' "$AGENT_QUEUE_DIR"/*/*-gh-1.md)" 'porch'
+  [[ " $(item_tags gh-1) " == *" tier1 "* ]] || fail "no tier on the item: $(item_tags gh-1)"
+  # each held row was said once, not again on this pass
+  refute_output --partial 'gh-6'
+  refute_output --partial 'gh-7'
+  # negative control: a decision class, not a key, is what the answer settles, so the row is taken
+  jq -c 'if .key == "gh-6" then .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" &&
+    mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  [[ ",$(agent-queue list --state queued --json | jq -r .slug | paste -sd,)," == *,gh-6,* ]] || fail "a taste skip with an answered ask was not taken: $output"
+}

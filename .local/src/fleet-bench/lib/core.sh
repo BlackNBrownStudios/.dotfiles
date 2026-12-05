@@ -75,7 +75,7 @@ outcomes_newest() {
 # its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's, read
 # once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in).
 outcomes_latest() {
-  outcomes_newest | jq -cs 'map({key: .session_id, value: {prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, tool_errors: .hard_errors.tool_errors,
+  outcomes_newest | jq -cs 'map({key: .session_id, value: {prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, system, tool_errors: .hard_errors.tool_errors,
     prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}}) | from_entries'
 }
 

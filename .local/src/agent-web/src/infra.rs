@@ -31,6 +31,51 @@ pub const TABLES: [(&str, &str); 4] = [
     ("queued", "w"),
 ];
 
+/// provider-status's answer for the Providers section (`hub_core::providers`), read beside the
+/// gather and never inside it, so a slow status feed never holds the Prometheus numbers.
+/// hub-core keeps the answer for `providers::KEEP_SECS` in a file, so a fill here is mostly a
+/// file read; an answer with an error is shown and read again on the next request.
+static PROVIDERS: ReadCache<Value, 60> = ReadCache::new("providers");
+
+/// The Providers section's document: `Providers::doc` with its rows as a page table, each row
+/// with its `level` (a minor incident is amber, a major one red), as a machine row carries its own.
+fn providers_doc(p: &hub_core::providers::Providers) -> Value {
+    let (rows, table) = View::new::<hub_core::providers::Provider>("", "", "", "").summary(&p.rows);
+    let rows: Vec<Value> = rows
+        .iter()
+        .map(|r| {
+            let mut v = json!(r);
+            v["level"] = json!(r.level());
+            v
+        })
+        .collect();
+    let mut doc = p.doc();
+    doc["rows"] = json!(rows);
+    doc["table"] = json!(table);
+    doc
+}
+
+/// How long a request waits on the Providers read. A cold read runs provider-status, which reads
+/// each feed in turn (one dead feed costs about 20s), so past this the page is served with the
+/// section saying so, and the read goes on in its own task and fills the cache for the next poll.
+const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // mechanism: a page answers in about this
+
+pub(crate) async fn providers() -> Value {
+    use hub_core::providers::Providers;
+    let fill = tokio::spawn(async {
+        let read = off(|| providers_doc(&hub_core::providers::read()));
+        match PROVIDERS.get_if((), read, |d| d["error"].is_null()).await {
+            Ok(d) => (*d).clone(),
+            Err(e) => providers_doc(&Providers::failed(e)),
+        }
+    });
+    match tokio::time::timeout(PROVIDERS_WAIT, fill).await {
+        Ok(Ok(d)) => d,
+        Ok(Err(e)) => providers_doc(&Providers::failed(format!("the read failed: {e}"))),
+        Err(_) => providers_doc(&Providers::failed("still reading; the next poll shows it")),
+    }
+}
+
 /// The page's URL query: every table's view keys, by their prefix.
 pub type ViewQuery = HashMap<String, String>;
 
@@ -75,10 +120,16 @@ struct Body<'a> {
     #[serde(flatten)]
     base: &'a Map<String, Value>,
     tables: Map<String, Value>,
+    providers: &'a Value,
 }
 
 /// The answer as JSON with each table under its view (`tables`).
-pub fn render(infra: &Infra, base: &Map<String, Value>, q: &ViewQuery) -> String {
+pub fn render(
+    infra: &Infra,
+    base: &Map<String, Value>,
+    providers: &Value,
+    q: &ViewQuery,
+) -> String {
     let mut tables = Map::new();
     for (name, pre) in TABLES {
         let t = match name {
@@ -89,8 +140,12 @@ pub fn render(infra: &Infra, base: &Map<String, Value>, q: &ViewQuery) -> String
         };
         tables.insert(name.into(), t);
     }
-    serde_json::to_string(&Body { base, tables })
-        .unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}).to_string())
+    serde_json::to_string(&Body {
+        base,
+        tables,
+        providers,
+    })
+    .unwrap_or_else(|e| json!({"ok": false, "error": e.to_string()}).to_string())
 }
 
 impl Cache {
@@ -104,10 +159,10 @@ impl Cache {
         })
     }
 
-    /// The Infra tab's answer with the page's views, as JSON.
+    /// The Infra tab's answer with the page's views and the Providers section, as JSON.
     pub async fn get(&self, q: ViewQuery) -> String {
-        let a = self.answer().await;
-        off(move || render(&a.0, &a.1, &q))
+        let (a, p) = tokio::join!(self.answer(), providers());
+        off(move || render(&a.0, &a.1, &p, &q))
             .await
             .unwrap_or_else(|e| json!({"ok": false, "error": e}).to_string())
     }
@@ -374,7 +429,7 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         let (infra, base) = with_base(infra);
-        let out: Value = serde_json::from_str(&render(&infra, &base, &q)).unwrap();
+        let out: Value = serde_json::from_str(&render(&infra, &base, &Value::Null, &q)).unwrap();
         let m = &out["tables"]["machines"];
         assert_eq!(m["table"]["state"], "cloud");
         assert_eq!(m["rows"].as_array().unwrap().len(), 1);
@@ -386,5 +441,24 @@ mod tests {
         }
         assert!(out["ci"].get("rows").is_none());
         assert!(out["ci"]["red"].is_array());
+    }
+
+    /// The Providers section rides the answer as a page table with hub-core's verdict, problems
+    /// first, so infra.js judges nothing.
+    #[test]
+    fn providers_ride_as_a_page_table_with_their_verdict() {
+        let p = hub_core::providers::parse(
+            1,
+            r#"[{"name":"Claude","state":"ok"},
+                {"name":"GitHub","state":"incident","incidents":[{"name":"Actions down","impact":"major"}]}]"#,
+            5,
+        );
+        let d = providers_doc(&p);
+        assert_eq!(d["level"], "bad");
+        assert_eq!(d["says"][0], "GitHub: Actions down (major)");
+        assert_eq!(d["rows"][0]["name"], "GitHub");
+        assert_eq!(d["rows"][0]["level"], "bad");
+        assert_eq!(d["rows"][1]["level"], "ok");
+        assert_eq!(d["table"]["columns"][0]["key"], "provider");
     }
 }

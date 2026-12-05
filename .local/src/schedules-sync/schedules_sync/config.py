@@ -38,12 +38,13 @@ BIN_DIR = os.path.normpath(os.path.join(os.path.dirname(os.path.realpath(__file_
 RUN_CLASSES = os.environ.get("SCHEDULES_RUN_CLASSES") or os.path.join(BIN_DIR, "../../.config/ci/run-classes.toml")
 KUBECTL = os.environ.get("SCHEDULES_KUBECTL", "kubectl")
 QUARANTINE = os.environ.get("SCHEDULES_QUARANTINE", os.path.join(os.path.dirname(LEDGER), "quarantine.json"))
-# The repo's own quarantine reader and list; a repo whose base has the script has a lane.
-QUARANTINE_DIR = "scripts/test"
-QUARANTINE_FILES = ("quarantine.py", "quarantine.txt")
-# What quarantine.py imports or reads beside it (flake_patterns reads flake-causes.json by its
-# repo-root path), cached when the base has them; an older quarantine.py needs neither.
-QUARANTINE_WITH = ("flake_patterns.py", "flake-causes.json")
+# The repo's own quarantine reader and list, at their repo paths; a repo whose base has both has a lane.
+QUARANTINE_FILES = ("scripts/test/quarantine.py", "config/ci/quarantine.txt")
+# What quarantine.py imports or reads (config_paths places each config file from the repo root
+# two levels above itself), cached when the base has them.
+QUARANTINE_WITH = ("scripts/test/config_paths.py", "scripts/test/flake_patterns.py", "config/ci/flake-causes.json")
+# The directories listed for them, the reader's first: a base without it costs one call.
+QUARANTINE_DIRS = tuple(dict.fromkeys(os.path.dirname(p) for p in QUARANTINE_FILES + QUARANTINE_WITH))
 QUARANTINE_RECHECK = timedelta(days=1)  # how often a repo with no quarantine is asked again
 NIGHT_FILE = "config/ci/nightly.json"  # the repo's night set: which workflows the nightly runs (night, then wide) or holds
 NIGHT_BROKEN = f"{NIGHT_FILE}: not a JSON object"  # the error a broken file keeps until its sha moves
@@ -67,6 +68,9 @@ FEED_PAGES = 50  # a cold 24h window is ~1,500 runs; this bounds one pass at 5,0
 # any repo, apart so a cold 30-day ledger never starves a live run.
 BACKFILL_CALLS = int(os.environ.get("SCHEDULES_BACKFILL_CALLS", "20"))
 LIST_PAGES = 10  # a repo's runs in one open status, 100 a page; one still unseen is read by id
+GAP_MIN_SLICE = timedelta(minutes=30)  # a feed gap's created range is halved no finer than this (created_runs)
+# gh calls a pass may spend on one repo's feed gap; the rest waits for the next pass (gap_since). Ten is one full range.
+GAP_CALLS = int(os.environ.get("SCHEDULES_GAP_CALLS", "30"))
 ATTEMPT_READS = 50  # a repo's superseded attempts read a pass: the first pass after ar-4126 met about 200 in one repo
 JOB_KEYS = ("id", "name", "conclusion", "runner_name", "labels", "created_at", "started_at", "completed_at")
 STEP_KEYS = ("number", "name", "conclusion", "started_at", "completed_at")

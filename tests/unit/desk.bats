@@ -71,7 +71,7 @@ on_waybar() { mkdir -p "$(dirname "$STATE")" && echo "bar=waybar-classic" > "$ST
 
 @test "signal reads each chip's number from config.base and the pin config" {
   on_waybar
-  run "$DESK" signal custom/gungan custom/passthrough custom/machines custom/chain-review
+  run "$DESK" signal custom/gungan custom/passthrough custom/machines custom/ci
   assert_success
   run cat "$FX/calls.log"
   assert_output $'pkill -RTMIN+9 -x waybar\npkill -RTMIN+10 -x waybar\npkill -RTMIN+11 -x waybar'
@@ -186,7 +186,7 @@ on_waybar() { mkdir -p "$(dirname "$STATE")" && echo "bar=waybar-classic" > "$ST
 @test "signal under noctalia sends each number once over the plugin IPC, no pkill" {
   printf '#!/usr/bin/env bash\necho "noctalia $*" >> "$FX/calls.log"\n' > "$SANDBOX/bin/noctalia" && chmod +x "$SANDBOX/bin/noctalia"
   mkdir -p "$(dirname "$STATE")" && echo "bar=noctalia" > "$STATE"
-  run "$DESK" signal custom/gungan custom/chain-review custom/passthrough custom/gungan
+  run "$DESK" signal custom/gungan custom/ci custom/passthrough custom/gungan
   assert_success
   run cat "$FX/calls.log"
   assert_output $'noctalia msg plugin dotfiles/chips:chip all refresh 9\nnoctalia msg plugin dotfiles/chips:chip all refresh 10\nnoctalia msg plugin dotfiles/chips:chip all refresh 11'
@@ -400,6 +400,16 @@ chips_sim() {
   assert_line --index 0 'panel=custom/ci'
 }
 
+@test "a config reload with a dropdown open does not leave every chip's dropdown dead" {
+  # Noctalia drops the destroyed panel's onClose, so its open state outlived it (2026-12-05).
+  run chips_sim 'chip custom/ci' 'chip custom/fleet' 'click custom/ci' settle reload 'hover custom/fleet on' settle show
+  assert_success
+  assert_line --index 0 'panel=custom/fleet'
+  run chips_sim 'chip custom/ci' 'hover custom/ci on' settle reload 'hover custom/ci off' 'hover custom/ci on' settle show
+  assert_success
+  assert_line --index 0 'panel=custom/ci'
+}
+
 @test "a chip with dropdown = false keeps its plain tooltip and opens nothing on hover" {
   run chips_sim 'chip custom/mic nodrop' 'hover custom/mic on' settle show
   assert_success
@@ -444,11 +454,11 @@ sys.exit(1 if bad else 0)
   assert_success
 }
 
-@test "noctalia's work pod is waybar's group/status: the heart, Needs, then the chain in flow order" {
+@test "noctalia's work pod is waybar's group/status: the heart, Providers, Needs, then the chain in flow order" {
   # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
   # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
   waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
-  chain="custom/health custom/needs custom/chain-inbox custom/projects$(printf ' custom/chain-%s' queued running review done)"
+  chain="custom/health custom/providers custom/needs custom/chain-inbox custom/projects custom/chain-queued custom/chain-running custom/ci custom/chain-done"
   run python3 -c '
 import sys, tomllib
 c = tomllib.load(open(sys.argv[1], "rb"))

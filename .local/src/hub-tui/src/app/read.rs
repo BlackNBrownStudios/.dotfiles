@@ -8,7 +8,7 @@ impl App {
     /// and Shepherd read their own (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
-            Tab::Home | Tab::Projects | Tab::Log => true,
+            Tab::Home | Tab::Overview | Tab::Projects | Tab::Log => true,
             Tab::Sessions => self.sessions_inner == "sessions",
             _ => false,
         }
@@ -99,20 +99,7 @@ impl App {
             Tab::Settings if !tick || self.polls.settings.due(SETTINGS_REFRESH) => {
                 self.read_settings()
             }
-            Tab::Overview if !tick || self.polls.money.due(MONEY_REFRESH) => self.read_money(),
             _ => {}
-        }
-    }
-
-    /// The Overview's Money reads on entering, on `r`, and on the tick while it is shown once
-    /// `MONEY_REFRESH` has passed: `store-sales` and Prometheus have no file to watch.
-    pub fn read_money(&mut self) {
-        if self.polls.money.read.want() {
-            let tx = self.tx.clone();
-            std::thread::spawn(move || {
-                let day = hub_core::briefing::date_before(jobs::now(), 1);
-                let _ = tx.send(Msg::Money(Box::new(hub_core::money::read(&day))));
-            });
         }
     }
 
@@ -1463,6 +1450,14 @@ impl App {
             let tx = self.tx.clone();
             std::thread::spawn(move || {
                 let _ = tx.send(Msg::Infra(Box::new(hub_core::infra::gather())));
+            });
+        }
+        // Apart from the gather, so a slow status feed never holds the Prometheus numbers; the
+        // answer is kept for `providers::KEEP_SECS`, so most of these reads are a file read.
+        if self.polls.providers.read.want() {
+            let tx = self.tx.clone();
+            std::thread::spawn(move || {
+                let _ = tx.send(Msg::Providers(Box::new(hub_core::providers::read())));
             });
         }
     }

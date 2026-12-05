@@ -64,6 +64,16 @@ notes_shows() { _tm capture-pane -p -t '=notes:' 2>/dev/null | grep -q "$1"; }
   wait_until 'notes_shows DAY-TWO'
 }
 
+@test "with no UTF-8 locale, a tap still draws the note's non-ASCII characters, not underscores" {
+  local check; check="$(printf '\342\234\223')" # U+2713, which a non-UTF-8 client draws as _
+  echo "DAY-ONE $check" >"$SANDBOX/day1.md"
+  printf '%s' "$SANDBOX/day1.md" >"$SANDBOX/today"
+  tmux_start "env -u LANG -u LC_ALL -u LC_CTYPE $TAP"
+  wait_until 'notes_shows DAY-ONE'
+  # The pane the tap runs in stands in for the Termux screen: what the notes client drew there.
+  wait_until 'screen_has "DAY-ONE $check"'
+}
+
 # A stub ssh in the sandbox PATH. The reachability probe (last word `true`) exits with
 # <probe rc>; the hub call logs its words, prints HUB-SESSION, then stands in for a live
 # session (cat waits on the pane) or exits with <session rc>.
@@ -74,7 +84,7 @@ ssh_stub() {
 #!/bin/sh
 case "\$*" in *' true') exit "\$(cat '$SANDBOX/probe_rc')" ;; esac
 printf '%s\n' "\$@" >>'$SANDBOX/ssh_args'
-echo HUB-SESSION
+printf 'HUB-SESSION \\342\\234\\223\\n'
 rc="\$(cat '$SANDBOX/session_rc')"
 [ "\$rc" = live ] && exec cat
 exit "\$rc"
@@ -91,7 +101,7 @@ hub_shows() { _tm capture-pane -p -t '=notes-hub:' 2>/dev/null | grep -q "$1"; }
   ssh_stub 0
   tmux_start "$TAP"
   wait_until 'hub_shows HUB-SESSION'
-  run grep -x '~/.local/bin/tmx root hub' "$SANDBOX/ssh_args"
+  run grep -x 'LC_CTYPE=C.UTF-8 ~/.local/bin/tmx root hub' "$SANDBOX/ssh_args"
   assert_success
   run grep -x 'pc-test' "$SANDBOX/ssh_args"
   assert_success
@@ -99,6 +109,14 @@ hub_shows() { _tm capture-pane -p -t '=notes-hub:' 2>/dev/null | grep -q "$1"; }
   [ "$(_tm show -v -t '=notes-hub:' status)" = off ]
   run _tm has-session -t '=notes'
   assert_failure
+}
+
+@test "with no UTF-8 locale, the hub screen still draws non-ASCII characters, not underscores" {
+  local check; check="$(printf '\342\234\223')" # U+2713, which a non-UTF-8 client draws as _
+  ssh_stub 0
+  tmux_start "env -u LANG -u LC_ALL -u LC_CTYPE $TAP"
+  wait_until 'hub_shows HUB-SESSION'
+  wait_until 'screen_has "HUB-SESSION $check"'
 }
 
 @test "a second hub tap starts a fresh hub session and the previous tap's session exits 0" {

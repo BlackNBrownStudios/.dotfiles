@@ -593,6 +593,44 @@ fn a_card_with_nothing_counted_is_no_data_never_green() {
 }
 
 #[test]
+fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green() {
+    let silent = crate::session_table::silent(&serde_json::json!({
+        "silent": [{"host": "razer-laptop", "why": "did not answer"}]}));
+    let c = with_unread(sessions(&[live("WORKING", "a")]), &silent);
+    assert_eq!((c.big.as_str(), c.level), ("1", Level::Warn));
+    assert_eq!(c.lists[0].head, "Missing machines");
+    assert!(c.lists[0].rows[0].text.contains("razer-laptop"));
+    // The machines that did answer still publish their count.
+    let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(figs.get("sessions_working"), Some(&1));
+    // Red stays red, and with every machine read the card names none.
+    assert_eq!(
+        with_unread(sessions(&[live("NEEDS", "a")]), &silent).level,
+        Level::Red
+    );
+    let all = with_unread(sessions(&[live("WORKING", "a")]), &[]);
+    assert_eq!(all.level, Level::Ok);
+    assert!(all.lists.iter().all(|l| l.head != "Missing machines"));
+}
+
+#[test]
+fn no_live_row_with_a_machine_unread_is_a_dash_through_the_grid_never_0() {
+    let silent = ["not read: razer-laptop did not answer".to_string()];
+    let g = grid(&Reads {
+        sessions: Some(Ok(&[])),
+        silent: &silent,
+        ..Default::default()
+    });
+    let c = g.iter().find(|c| c.tab == "sessions").unwrap();
+    assert_eq!((c.big.as_str(), c.level), ("-", Level::Warn));
+    assert!(c.parts.is_empty(), "no part counts a 0 either");
+    assert_eq!(c.lists[0].rows[0].text, silent[0]);
+    assert!(crate::widget_doc::figures(std::slice::from_ref(c)).is_empty());
+    // Negative control: every machine answered, so none live is a counted 0.
+    assert_eq!(with_unread(sessions(&[]), &[]).big, "0");
+}
+
+#[test]
 fn the_old_infra_id_still_names_its_card_now_health() {
     let picked = pick(grid(&Default::default()), &["infra", "nope", "queue"]);
     assert_eq!(
@@ -1308,141 +1346,42 @@ fn every_card_sits_in_exactly_one_overview_section() {
     assert_eq!(in_section("ops").next(), Some("red"));
 }
 
-fn made(name: &str, basis: &str, usd: f64) -> crate::money::Source {
-    use crate::money::{Amount, Source};
-    Source {
-        name: name.into(),
-        basis: basis.into(),
-        made: Some(vec![Amount {
-            currency: "USD".into(),
-            amount: usd,
-        }]),
-        ..Default::default()
-    }
-}
-
-fn unread(name: &str, basis: &str) -> crate::money::Source {
-    crate::money::Source {
-        name: name.into(),
-        basis: basis.into(),
-        error: Some("no data at 00:00".into()),
-        ..Default::default()
-    }
-}
-
-fn day(
-    sales: Result<Vec<crate::money::Source>, String>,
-    trader: Vec<crate::money::Source>,
-) -> crate::money::Read {
-    crate::money::Read {
-        day: "2026-12-01".into(),
-        sales,
-        trader,
-    }
-}
-
-fn part<'a>(c: &'a Card, label: &str) -> &'a Part {
-    c.parts
+#[test]
+fn the_overview_is_agents_then_ops_red_first_and_no_work_card() {
+    let mut all = grid(&Default::default());
+    let mut red = Card::new("ci", "CI", "");
+    red.level = Level::Red;
+    all.retain(|c| c.tab != "ci");
+    all.push(red);
+    all.push(Card::new("needs", "Needs you", ""));
+    let s = overview(all);
+    let sites: Vec<&str> = s.iter().map(|x| x.site).collect();
+    assert_eq!(sites, ["agents", "ops"]);
+    assert_eq!(s[0].title, "Agents");
+    let ids = |i: usize| s[i].cards.iter().map(|c| c.tab).collect::<Vec<_>>();
+    assert_eq!(ids(0), ["queue", "sessions", "done", "costs"]);
+    assert_eq!(ids(1)[0], "ci", "the red card leads its section");
+    assert!(
+        !ids(1).contains(&"red"),
+        "a card the read lacks is left out"
+    );
+    assert!(s
         .iter()
-        .find(|p| p.label == label)
-        .unwrap_or_else(|| panic!("no {label} part"))
+        .all(|x| x.cards.iter().all(|c| section(c.tab) == Some(x.site))));
 }
 
 #[test]
-fn money_sums_the_usd_read_with_a_sign_and_one_line_per_source() {
-    use crate::money::PNL;
-    let c = money_card(&day(
-        Ok(vec![made("App Store", "proceeds", 12.5)]),
-        vec![made("Alpaca (paper)", PNL, -3.0)],
-    ));
-    assert_eq!(
-        (c.big.as_str(), c.unit.as_str()),
-        ("+$9.50", "made yesterday")
-    );
-    assert_eq!(c.level, Level::Ok);
-    assert_eq!(part(&c, "Stores").value, "+$12.50");
-    assert_eq!(part(&c, "Trader").value, "-$3.00");
-    let rows = &c.lists[0].rows;
-    assert_eq!(c.lists[0].head, "Yesterday");
-    assert_eq!(rows.len(), 2, "no source is cut off the card");
-    assert_eq!(rows[1].text, "Alpaca (paper): lost $3.00 yesterday.");
-    assert_eq!(
-        c.link.href(),
-        "#daily",
-        "the briefing's Money section is the one place"
-    );
-    assert!(
-        !ORDER.contains(&"money"),
-        "Home asks what needs me: Money is the Overview's"
-    );
-}
-
-#[test]
-fn a_money_source_not_read_is_amber_and_never_a_zero() {
-    use crate::money::PNL;
-    let c = money_card(&day(
-        Ok(vec![made("App Store", "proceeds", 2.0)]),
-        vec![
-            unread("Alpaca (paper)", PNL),
-            made("Kalshi paper league", PNL, 1.0),
-        ],
-    ));
-    assert_eq!(c.big, "+$3.00");
-    assert_eq!(c.level, Level::Warn);
-    assert_eq!(part(&c, "Trader").level, Level::Warn, "one of two read");
-    assert!(c
-        .error
-        .as_deref()
-        .unwrap()
-        .contains("Alpaca (paper): no data"));
-    let down = &c.lists[0].rows[1];
-    assert_eq!(down.level, Level::Warn);
-    assert!(
-        down.text.starts_with("Alpaca (paper): not read"),
-        "{}",
-        down.text
-    );
-}
-
-#[test]
-fn money_with_no_source_read_is_no_data_with_every_reason() {
-    use crate::money::PNL;
-    let c = money_card(&day(
-        Err("store-sales: not found".into()),
-        vec![unread("Alpaca (paper)", PNL)],
-    ));
-    assert_eq!(c.big, NO_DATA.to_uppercase());
-    assert_eq!(c.level, Level::Nodata);
-    let why = c.error.unwrap();
-    assert!(why.contains("store-sales: not found"), "{why}");
-    assert!(why.contains("Alpaca (paper): no data"), "{why}");
-}
-
-#[test]
-fn a_down_store_reader_leaves_stores_no_data_beside_a_read_trader() {
-    use crate::money::PNL;
-    let c = money_card(&day(
-        Err("store-sales: not found".into()),
-        vec![made("Alpaca (paper)", PNL, 0.0)],
-    ));
-    assert_eq!(c.big, "$0.00", "a read flat day is a zero");
-    assert_eq!(c.level, Level::Warn);
-    let stores = part(&c, "Stores");
-    assert_eq!(
-        (stores.value.as_str(), stores.level),
-        (NO_DATA, Level::Nodata)
-    );
-    assert_eq!(part(&c, "Trader").value, "$0.00");
-}
-
-#[test]
-fn a_store_paid_in_euros_is_amber_and_says_the_sum_leaves_it_out() {
-    let mut s = made("App Store", "proceeds", 0.0);
-    s.made = Some(vec![crate::money::Amount {
-        currency: "EUR".into(),
-        amount: 120.0,
-    }]);
-    let c = money_card(&day(Ok(vec![s]), vec![]));
-    assert_eq!(c.level, Level::Warn, "a green zero would hide the euros");
-    assert_eq!(c.error.as_deref(), Some("EUR is not in the USD sum"));
+fn an_overview_card_opens_a_tab_on_its_own_site() {
+    // The Overview's links leave for the card's host (agent-web app.js leaveFor), so a card that
+    // opened another site's tab would take the click to the wrong subdomain.
+    for (card, site) in SECTION.iter().filter(|(_, s)| OVERVIEW.contains(s)) {
+        let tab = crate::layout::resolve(opens(card)).unwrap_or_else(|| panic!("{card}: no tab"));
+        assert_eq!(
+            tab.site,
+            *site,
+            "{card} opens #{} on {}",
+            opens(card),
+            tab.site
+        );
+    }
 }

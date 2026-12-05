@@ -13,7 +13,7 @@ One row per execution of a test case, read once from every finished run of a rep
 | Who runs it | `schedules-sync.service`: `ExecStartPost=-hub-cases ingest` after each sync (the lease holder only). The `-` keeps a failure from failing the sync; the summary and errors are in `journalctl --user -u schedules-sync` |
 | Retention | rows and marks 90 days (`KEEP_DAYS`) |
 | The score | `hub_core::flake` (`.local/src/hub-core/src/flake.rs`), the one home of the Wilson bound and the verdict rules; output `~/.local/state/ci/flake.json` (`$HUB_FLAKE_JSON` moves it): `{generated_at, repos: {OWNER/NAME: Score}}`. Readers (agent-web, `quarantine.py lift`, Sentinel) read it and never recompute |
-| The cause table and the lift bound | the repo's `scripts/test/flake-causes.json` in its checkout (`flakeCauses` on the tracker moves it): `causes` and `policy.liftBound.value`. No checkout or no file: no cause is named and the bound is `DEFAULT_LIFT_BOUND` (5%); the score says so in `causes_from` and `lift_bound_from` |
+| The cause table and the lift bound | the file the tracker's `flakeCauses` names in the repo's checkout (default `scripts/test/flake-causes.json`): `causes` and `policy.liftBound.value`. No checkout or no file: no cause is named and the bound is `DEFAULT_LIFT_BOUND` (5%); the score says so in `causes_from` and `lift_bound_from` |
 | Who writes it | `schedules-sync.service`: `ExecStartPost=-hub-cases score` after the ingest |
 
 ## Use

@@ -55,7 +55,8 @@ impl App {
         }
         self.read_ladder_due();
         self.read_coverage_due();
-        if t == Tab::Home {
+        // The Overview's sections are Home's cards, so it reads what Home reads.
+        if t.cards() {
             self.read_home();
             self.read_home_cards();
         }
@@ -661,6 +662,7 @@ impl App {
         let merged = hub_core::phone::merged_today();
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
+            silent: &self.controls.silent,
             board: self
                 .tasks
                 .as_ref()

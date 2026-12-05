@@ -239,9 +239,9 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
-# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item
-# (cluster_login_item; agent-land's after-merge and after-deploy applies carry it: lwG1vz, TFs3Mt and
-# hc-1300 ran on razer-laptop, which has no ansible, age key or fleet ssh), a thread it resumes here, or
+# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item when
+# this machine holds the cluster login or no machine is known to (cluster_login_host; host_takers names
+# only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
@@ -249,7 +249,7 @@ remote_open() {
 host_agent() {
   local agent
   ! is_red "$1" || return 0
-  ! cluster_login_item "$1" || return 0
+  if cluster_login_item "$1"; then local login; login=$(cluster_login_host) && [ -n "$login" ] || return 0; fi
   agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
   [ -n "$agent" ] || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
@@ -266,6 +266,26 @@ host_lacks_clone() {
   case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
+# here_runs <item json> -- this machine can start the item: it has the project's checkout, and for a
+# needs:cluster item it holds the tools lease (cluster_login_why). An item it cannot run goes to the
+# workstation before it is tried here (pick_item): with razer-laptop holding the lease, unity-core,
+# tilecast and audio are cloned only on the workstation, and the cluster login is only there.
+here_runs() {
+  local dir
+  dir=$(repo_dir "$(jq -r .project <<<"$1")")
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ]
+}
+
+# here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
+# project maps), or nothing; a project that maps none is start_fresh's to refuse. pick_holds reads it before a start here: razer-laptop
+# held the lease with no unity-core clone, and each pass no worker took a unity-core item it started one
+# there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
+here_clone_why() {
+  local p dir
+  p=$(jq -r .project <<<"$1"); dir=$(repo_dir "$p")
+  [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
+}
+
 # host_takers <item json> -> the roster's workers provisioned for this item, one name a line: an
 # item with no cloud route, heavy or light, plan or none (host_agent), in a repo the worker has cloned (fleet_repos,
 # fleet_repos_extra), on a harness the worker runs (host_runs: its kit, and past claude fleet_harnesses, probed ready),
@@ -277,20 +297,22 @@ host_lacks_clone() {
 # starts here waits for this machine) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
+# A needs:cluster item has one taker at most: the worker that holds the tools lease (cluster_login_host).
 host_takers() {
-  local dir classes=null agent name need
+  local dir classes=null agent name need only=
   if [ "${2:-}" = first ]; then
     classes=$(jq -c --arg tr "${TRAINEE_PASS:-0}" "$CANARY_JQ"'[if canary_item then "canary" else empty end, if $tr == "1" then "trainee" else empty end]' <<<"$1")
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
+  ! cluster_login_item "$1" || only=$(cluster_login_host)
   dir=$(repo_dir "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
     echo "$name"
-  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n)
+  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" --arg o "$only" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n) | select($o == "" or .name == $o)
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
 
@@ -315,20 +337,32 @@ host_share() {
   room_share "${HOST_FREE[$1]:-0}" "${HOST_MAX[$1]:-0}" "${load:-0}" "${cores:-1}" "${mem:--1}"
 }
 
-# place_host <item json> [first] -> the worker host_takers names that takes a session of the
+# place_host <item json> [first|last] -> the worker host_takers names that takes a session of the
 # item's run units (weight_units) now and has the most free room (host_share); the first in roster order
-# on a tie.
+# on a tie. The workstation (the roster row with `local`, its ansible_connection) is a worker only while
+# another peer holds the lease, and it goes last whatever host that is: only "last" names it, and
+# pick_item asks for it after this machine's own room. With razer-laptop holding the lease the
+# workstation was its roomiest worker and took 211 of 580 starts 12-03 to 12-05 (ar-7609).
 place_host() {
-  local name need share best='' top=-1
+  local name need share best='' top=-1 ws
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  ws=$'\n'$(fleet_peer_rows | jq -r 'select(.local == true) | .name')$'\n'
   while IFS= read -r name; do
+    case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" = last ] || continue ;; *) [ "${2:-}" != last ] || continue ;; esac
     [ -n "${HOST_PROBE[$name]:-}" ] && [ -z "$(host_why "$name" "$need")" ] || continue
     share=$(host_share "$name")
     [ "$share" -gt "$top" ] && { best=$name top=$share; }
   done < <(host_takers "$1" "${2:-}")
   [ -n "$best" ] || return 1
   echo "$best"
+}
+
+# place_ahead <item json> -> the worker the item goes to ahead of this machine: one whose fleet_first names
+# its class, else the roomiest other worker (place_host), else the workstation when this machine cannot
+# run the item (here_runs). pick_item tries this machine's own room next, and the workstation last.
+place_ahead() {
+  place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
 # stuck_on <worker> -> how many of its Claude items, started over DISPATCH_REAP_GRACE ago, have no
@@ -364,10 +398,11 @@ stuck_on() {
 # host_rows [active queue JSON] -- one `hosts --json` line per worker in the roster but this machine, from the probe this
 # process holds (probe_hosts, and each start's HOST_FREE since): cmd_hosts prints them, hosts_write stores them.
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
-# ssh per worker, and no reader of the snapshot wants it. A row that does not build stops it, status 1.
+# ssh per worker, and no reader of the snapshot wants it. [fails] is host_fails' object when the caller read it already.
+# A row that does not build stops it, status 1.
 host_rows() {
-  local h name fails
-  fails=$(host_fails)
+  local h name fails=${2:-}
+  [ -n "$fails" ] || fails=$(host_fails)
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
@@ -391,27 +426,65 @@ host_alerts() {
   awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
 }
 
-# host_fails -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that ended on each worker in the
-# last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how many of those outcomes
-# were `failed`. This machine's own sessions carry no host:, so only a worker has a rate. {} when agent-queue
-# does not answer, never a failure: the snapshot is then written without it.
+# host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that
+# ended on each worker in the last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how
+# many of those outcomes were `failed`. The lease holder's own sessions carry no host: (or its own name, which settle
+# reads as none), and one the last holder started is no more this one's, so <holder> gets those started since its tenure
+# began (lease_tenure), compared as epochs since a start may carry fractional seconds; with a tenure
+# shorter than the window its entry carries `since`, that epoch, which the bar's line names in place of the window.
+# {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
   local since
   since=$(date -u -d "$HOST_FAIL_DAYS days ago" +%FT%TZ)
-  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" '
-    map(select((.host // "") != "" and (.outcome // "") != "cancelled" and (.finished // "") >= $since))
-    | group_by(.host) | map({key: .[0].host, value: {failed: (map(select(.outcome == "failed")) | length), total: length}}) | from_entries' 2>/dev/null || echo '{}'
+  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" --arg me "${1:-}" --arg ten "${2:-}" '
+    def rate: {failed: (map(select(.outcome == "failed")) | length), total: length};
+    map(select((.outcome // "") != "cancelled" and (.finished // "") >= $since))
+    | (map(select((.host // "") != "" and .host != $me)) | group_by(.host) | map({key: .[0].host, value: rate}) | from_entries)
+      + (($ten | tonumber? // null) as $t | if $me == "" or $t == null then {} else
+          {($me): (map(select((.host // "" | . == "" or . == $me)
+                     and ((.started // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $t))) | rate
+              + (if ($t | todate) > $since then {since: $t} else {} end))} end)' 2>/dev/null || echo '{}'
 }
 
-# hosts_write -- the workers as `hosts --json` reads them, one JSON array in HOSTS_SNAP, beside the candidates
-# snapshot: hub-core's bar reads each worker's max_live and free slots from it (hub_core::bar, its `hosts`), so no
-# view runs ssh. After the pass, from the probe it and headroom hold: a worker neither probed has a null free.
-# Written whole or not at all: rows that do not build leave the last one, whose age the bar names.
+# lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease's since-fleet), when it
+# holds the lease; nothing otherwise, or when the file is unread, so the holder's rate is null, never a guess.
+lease_tenure() {
+  local t
+  fleet-lease held >/dev/null 2>&1 || return 0
+  read -r t 2>/dev/null < "$LEASE_SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
+  return 0
+}
+
+# holder_row <fails> -> the one `hosts --json`-shaped row for this machine while it holds the fleet lease: it is
+# in the roster but no worker (fleet_peer_rows leaves it out), so without this row its bar line had no cap, free
+# slots or note (ar-7611). Its size and free slots are the pass's headroom (max_live, slots_free, as fleet-assess
+# run_units reads the holder's size), why is the gate that held the pass (headroom `held`), boot this machine's
+# btime; each null or empty when unread. Nothing on a machine that does not hold the lease.
+holder_row() {
+  local hr boot
+  fleet-lease held >/dev/null 2>&1 || return 0
+  hr=$(headroom_last)
+  boot=$(awk '/^btime/ {print $2}' /proc/stat 2>/dev/null)
+  jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
+    def num: if type == "number" then . else null end;
+    {name: $name, holder: true, max_live: ($hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
+     why: ($hr.held? // "" | tostring), boot: ($b | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[$name] // null)}'
+}
+
+# hosts_write -- the workers as `hosts --json` reads them, then this machine while it holds the lease (holder_row), one
+# JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
+# slots from it (hub_core::bar, its `hosts`), so no view runs ssh. After the pass, from the probe it and headroom
+# hold: a worker neither probed has a null free.
+# Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
+# that does not build is left out and said, so it never holds back the workers' rows.
 hosts_write() {
-  local rows
+  local rows fails own
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
-  if rows=$(host_rows) && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
+  fails=$(host_fails "$FLEET_HOST" "$(lease_tenure)")
+  jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
+  own=$(holder_row "$fails") || { own=''; say "hosts snapshot: this machine's own row did not build, so it is left out"; }
+  if rows=$(host_rows '' "$fails") && rows+=${own:+$'\n'$own} && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 

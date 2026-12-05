@@ -9,10 +9,12 @@
 # The watch keeps what it prints as the trip's evidence, so a red names its incident.
 #
 # Usage:
-#   provider-status          one line per relevant incident or unreachable feed
-#   provider-status --json   a JSON array, one object per roster row:
+#   provider-status [<name>...]          one line per relevant incident or unreachable feed
+#   provider-status --json [<name>...]   a JSON array, one object per roster row:
 #                            {name, kind, page, state: ok|incident|unreachable,
-#                             incidents: [{name, impact, url}]}
+#                             incidents: [{name, impact, url, components: [<name>]}]}
+# Names read only those roster rows (agent-land's outage wait reads GitHub alone, once a
+# minute, instead of every feed); a name no row has leaves no rows, which is unreachable.
 # A roster that cannot be read or holds no rows is one unreachable row named "roster", so
 # neither form ever reads it as all clear. A malformed row (not four tab-separated fields) is
 # unreachable too, with its line number on stderr.
@@ -23,13 +25,15 @@ set -uo pipefail
 
 ROSTER="${PROVIDER_STATUS_ROSTER:-${XDG_CONFIG_HOME:-$HOME/.config}/provider-status/providers.tsv}"
 
-json=0
-case "${1:-}" in
-  "") ;;
-  --json) json=1 ;;
-  -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
-  *) echo "provider-status: unknown argument: $1" >&2; exit 64 ;;
-esac
+json=0 only=()
+for arg in "$@"; do
+  case "$arg" in
+    --json) json=1 ;;
+    -h|--help) sed -n '2,/^set -uo/p' "$0" | sed '$d; s/^# \{0,1\}//'; exit 0 ;;
+    -*) echo "provider-status: unknown argument: $arg" >&2; exit 64 ;;
+    *) only+=("$arg") ;;
+  esac
+done
 
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
@@ -75,15 +79,16 @@ if [ -r "$ROSTER" ]; then
   while IFS= read -r line <&3 || [ -n "$line" ]; do
     lineno=$((lineno + 1))
     case "$line" in ''|'#'*) continue ;; esac
-    rows=$((rows + 1))
     IFS=$'\t' read -r name kind feed relevant <<<"$line"
+    [ "${#only[@]}" -eq 0 ] || [[ " ${only[*]} " == *" $name "* ]] || continue
+    rows=$((rows + 1))
     host="${feed#*://}"; host="${host%%/*}"
     tabs="${line//[^$'\t']/}"
     if [ "${#tabs}" != 3 ] || [ -z "$relevant" ]; then
       echo "provider-status: $ROSTER:$lineno: not four tab-separated fields" >&2
       verdict "$name" "$kind" "https://$host" unreachable '[]'
     elif all="$(incidents "$kind" "$feed")" \
-       && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null)})" <<<"$all" 2>/dev/null)"; then
+       && hits="$(jq -ce "map(select($relevant) | {name, impact, url: (.shortlink // null), components: [.components[]?.name]})" <<<"$all" 2>/dev/null)"; then
       if [ "$hits" = '[]' ]; then verdict "$name" "$kind" "https://$host" ok '[]'
       else verdict "$name" "$kind" "https://$host" incident "$hits"; fi
     else
@@ -92,7 +97,7 @@ if [ -r "$ROSTER" ]; then
   done 3< "$ROSTER"
 fi
 if [ "$rows" = 0 ]; then
-  echo "provider-status: no roster rows in $ROSTER" >&2
+  echo "provider-status: no roster rows${only[*]:+ named ${only[*]}} in $ROSTER" >&2
   verdict roster roster "$ROSTER" unreachable '[]'
 fi
 

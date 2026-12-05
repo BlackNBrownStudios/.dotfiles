@@ -334,7 +334,7 @@ fn every_section_is_in_exactly_one_inner_tab() {
         assert_eq!(groups_check(t), Ok(()), "{}", t.id);
     }
     assert_eq!(resolve("costs").unwrap().inner.len(), 4);
-    assert_eq!(resolve("infra").unwrap().inner.len(), 6);
+    assert_eq!(resolve("infra").unwrap().inner.len(), 7);
 }
 
 #[test]
@@ -508,10 +508,19 @@ fn infra_old_links_open_their_inner_tab() {
     assert_eq!(at(Some("tests")), Some("tests"));
     assert_eq!(at(Some("quarantine")), Some("tests"));
     assert_eq!(at(Some("jobs")), Some("jobs"));
+    assert_eq!(at(Some("providers")), Some("providers"));
     let titles: Vec<&str> = infra.inner.iter().map(|i| i.title).collect();
     assert_eq!(
         titles,
-        ["Machines", "Runners", "Runs", "Pipelines", "Tests", "Jobs"]
+        [
+            "Machines",
+            "Runners",
+            "Runs",
+            "Pipelines",
+            "Tests",
+            "Jobs",
+            "Providers"
+        ]
     );
     // a retired tab name that became a section lands on the inner tab holding it
     assert_eq!(at(section("ci")), Some("runners"));
@@ -668,7 +677,10 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
     assert_eq!(titles, ["Apps", "Flow", "Flags"]);
     assert_eq!(inner_tab(rel, Some("flags")).map(|i| i.id), Some("flags"));
     // The old words land there.
-    assert_eq!(resolve("kblab").unwrap().sections, ["vitals", "money"]);
+    assert_eq!(
+        resolve("kblab").unwrap().sections,
+        ["agents", "vitals", "ops"]
+    );
     for (tab, old) in [
         ("home", "vitals"),
         ("settings", "set-apps"),

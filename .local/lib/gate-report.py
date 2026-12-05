@@ -100,41 +100,6 @@ def later_messages(cwd, sha, ref):
     return [(c, m) for c, m in (r for r in rows if len(r) == 2)]
 
 
-def fetch_blobs(oids):
-    """One request for oids (current directory): what git does per blob on a miss, in a single round trip."""
-    if oids:
-        sh(["git", "-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
-            "--filter=blob:none", "origin", "--stdin"], stdin="\n".join(sorted(oids)) + "\n")
-
-
-def prefetch_blobs(gg, prs):
-    """In a blobless clone (current directory), fetch the blobs gate-guard's checks read in two requests, not
-    one lazy ssh fetch per blob (about 0.5 s each, 29 to 55 a day on unity-core-playground). First each base's
-    gate-files list and caller workflows, which give the rules; then the two sides of each changed file that
-    is read for content: a ratchet-mode file, a workflow file, a test file. A listed `edit` file, a binary or
-    an asset is never read, so never fetched. A failure falls back to git's lazy fetch, which is slower and
-    still right, and is said on stderr."""
-    if sh(["git", "config", "--get", "remote.origin.promisor"], check=False).strip() != "true":
-        return
-    try:
-        bases = [p["mergeCommit"]["oid"] + "^" for p in prs]
-        fetch_blobs({o for mb in bases for path in (gg.LIST,) + gg.CALLERS
-                     for o in [sh(["git", "rev-parse", "-q", "--verify", "%s:%s" % (mb, path)], check=False).strip()] if o})
-        want = set()
-        for mb in bases:
-            rules = gg.parse_list(gg.show(mb, gg.LIST))
-            fields = sh(["git", "diff", "--raw", "--no-abbrev", "--no-renames", "-z", mb, mb[:-1]], check=False).split("\0")
-            for meta, path in zip(fields[0::2], fields[1::2]):
-                mode = gg.mode_of(path, rules)
-                if (mode and mode != "edit") or (path.startswith(gg.WORKFLOW_DIRS) and path.endswith((".yml", ".yaml"))) \
-                        or any(k.path.search(path) for k in gg.TEST_KINDS):
-                    old_mode, new_mode, old, new = meta.lstrip(":").split()[:4]
-                    want.update(o for m, o in ((old_mode, old), (new_mode, new)) if m != "160000" and set(o) != {"0"})  # a submodule's commit is no blob
-        fetch_blobs(want)
-    except (RuntimeError, OSError, ValueError) as e:
-        print("gate-report: blob prefetch failed, reading them one by one: %s" % str(e)[:200], file=sys.stderr)
-
-
 def read_repo(gg, repo, path, since, until):
     """(changes, unread) for one repo: its merged gate changes, and each PR git could not compare."""
     cwd = checkout(repo, path)
@@ -145,7 +110,7 @@ def read_repo(gg, repo, path, since, until):
     cwd0 = os.getcwd()
     os.chdir(cwd)  # gate-guard's git helpers run in the current directory
     try:
-        prefetch_blobs(gg, prs)
+        gg.prefetch([(p["mergeCommit"]["oid"] + "^", p["mergeCommit"]["oid"]) for p in prs], "gate-report")
         out, unread = [], {}
         for p in prs:
             sha = p["mergeCommit"]["oid"]

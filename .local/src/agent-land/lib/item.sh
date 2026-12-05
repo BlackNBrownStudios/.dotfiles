@@ -273,8 +273,11 @@ stamp_item() {
 
 # link_task_row: an item with no row links the row its PR body's "Task: <id>" line names, when that id
 # is one open row on the boards (as close_rows reads them), so the row closes on landing (ar-4231).
-# A Task: id that is no open row (closed, mistyped, a text key) links nothing and says so. An item
-# already done (done_as more or again) links nothing: its board step leaves the row to its closing PR.
+# An id that is one closed row (done or dropped before its PR landed) is recorded as the item's row and
+# left closed, so the release that ships the PR names the row it did: adopt-prs landed five PRs of
+# dropped rows with no row, and `hub releases check` named each (ar-5591). An id that is no row
+# (mistyped, a text key) links nothing and says so. An item already done (done_as more or again)
+# links nothing: its board step leaves the row to its closing PR.
 link_task_row() {
   local task_id feed hit prof proj lane out
   [ -z "$row" ] && [ -z "$done_as" ] || return 0
@@ -282,7 +285,7 @@ link_task_row() {
   [ -n "$task_id" ] || return 0
   feed=$(notes board --json 2>/dev/null) || { echo "item-row: notes board --json failed, so Task: $task_id is not linked"; return 0; }
   hit=$(jq -r --arg id "$task_id" '[.rows[]? | select(.id == $id)] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
-  [ -n "$hit" ] || { echo "item-row: Task: $task_id is not one open row on any board, left unlinked"; return 0; }
+  [ -n "$hit" ] || { record_closed_row "$task_id"; return 0; }
   IFS=$'\x1f' read -r prof proj lane <<<"$hit"
   # link, not set row=: it marks the row taken now, so a landing that stops short (a conflict) leaves no open row
   # for a promote to queue a second item on (ar-6521).
@@ -290,6 +293,22 @@ link_task_row() {
   it=$(land_item_json) || exit 1
   set_row
   echo "item-row: linked $proj:$task_id from the body's Task: line"
+}
+
+# record_closed_row <id>: link_task_row's closed case, a done or dropped row; a dup-closed one is a row nobody
+# worked, so it is left unlinked. The row stays closed: set, not link, which would mark it run; the board
+# step then finds it "already closed, left as is".
+record_closed_row() {
+  local feed hit prof proj lane out
+  feed=$(notes board --json --id "$1" 2>&1) || { echo "item-row: notes board --json --id $1 failed ($(lastline "$feed")), so Task: $1 is not linked"; return 0; }
+  hit=$(jq -r '[.rows[]? | select(.state != "open" and (.dup // "") == "")] | if length == 1 then .[0] | [.profile // "", .project // "", .lane // ""] | join("\u001f") else empty end' <<<"$feed" 2>/dev/null) || hit=''
+  [ -n "$hit" ] || { echo "item-row: Task: $1 is not one open row, nor one done or dropped row, on any board, left unlinked"; return 0; }
+  IFS=$'\x1f' read -r prof proj lane <<<"$hit"
+  out=$(aq_retry set "$item" "row=$proj:$1" ${lane:+"lane=$lane"} ${prof:+"profile=$prof"} 2>&1) ||
+    { echo "item-row: Task: $1 is a closed row, not recorded ($(lastline "$out")): agent-queue set $item row=$proj:$1"; return 0; }
+  it=$(land_item_json) || exit 1
+  set_row
+  echo "item-row: recorded $proj:$1 from the body's Task: line, a row already closed"
 }
 
 # deploy_steps: each "After deploy: <step>" line of the merged PR's body is a step the PR leaves for
@@ -304,7 +323,7 @@ link_task_row() {
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 deploy_steps() {
-  local text step slug project out rc steps=() repo=${pr_ref%#*}
+  local text step slug project steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
@@ -314,20 +333,12 @@ deploy_steps() {
   [ "${#steps[@]}" -gt 0 ] || return 0
   project=$(jq -r '.project // empty' <<<"$it")
   for step in "${steps[@]}"; do
-    rc=0
     # the repo last: agent-queue cuts a slug at 40 characters
     slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
     # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
     # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
-    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
-      "chore(deploy): $step (left by $pr_ref)"$'\n\n'"$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." 2>&1) || rc=$?
-    case "$rc" in
-      0) echo "deploy: added $slug: $step" ;;
-      5) echo "deploy: $slug filed on the $project board, the queue takes it from there: $step" ;;
-      4) echo "deploy: $slug already ran: $step" ;;
-      *) if [[ "$out" == *"already in the queue"* ]]; then echo "deploy: $slug already queued: $step"
-         else echo "deploy: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(deploy): $step (left by $pr_ref)'" >&2; fi ;;
-    esac
+    merge_step_add deploy "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed."
   done
 }
 
@@ -411,17 +422,25 @@ after_merge_steps() {
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
 after_merge_add() {
-  local slug=$1 step=$2 task="$3 $2" out rc=0
+  local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
-    "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
+}
+
+# merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
+# step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
+# project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
+merge_step_add() {
+  local out rc=0
+  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "$5"$'\n\n'"$6" 2>&1) || rc=$?
   case "$rc" in
-    0) echo "after-merge: added $slug: $step" ;;
-    5) echo "after-merge: $slug filed on the $project board, the queue takes it from there: $step" ;;
-    4) echo "after-merge: $slug already ran: $step" ;;
-    *) if [[ "$out" == *"already in the queue"* ]]; then echo "after-merge: $slug already queued: $step"
-       else echo "after-merge: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(after-merge): $step (left by $pr_ref)'" >&2; fi ;;
+    0) echo "$1: added $2: $4" ;;
+    5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
+    4) echo "$1: $2 already ran: $4" ;;
+    *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags $3 '$5'" >&2; fi ;;
   esac
 }
 

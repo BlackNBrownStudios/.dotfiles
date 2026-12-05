@@ -408,7 +408,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
     );
     assert_eq!(
         ids(&h.board()),
-        ["dm-2", "dm-1"],
+        ["dm-1", "dm-2"], // the fix dm-1 ranks above the same-priority feat dm-2 (hc-1703)
         "the refused add wrote nothing"
     );
 }

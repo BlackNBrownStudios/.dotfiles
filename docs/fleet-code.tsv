@@ -394,7 +394,7 @@ agent-ask	post_session_name	.local/src/agent-ask/lib/post.sh
 agent-ask	post_one_per_session	.local/src/agent-ask/lib/post.sh
 agent-ask	post_kind_floor	.local/src/agent-ask/lib/post.sh
 agent-ask	post_check_recommend	.local/src/agent-ask/lib/post.sh
-agent-ask	post_gh_login	.local/src/agent-ask/lib/post.sh
+agent-ask	post_check	.local/src/agent-ask/lib/post.sh
 agent-ask	post_blocker_lock	.local/src/agent-ask/lib/post.sh
 agent-ask	post_new_file	.local/src/agent-ask/lib/post.sh
 agent-ask	post_write_ask	.local/src/agent-ask/lib/post.sh
@@ -411,8 +411,10 @@ agent-ask	add_context	.local/src/agent-ask/lib/post.sh
 agent-ask	join_blocker	.local/src/agent-ask/lib/post.sh
 agent-ask	detach_session	.local/src/agent-ask/lib/post.sh
 agent-ask	gh_login_ask	.local/src/agent-ask/lib/post.sh
-agent-ask	gh_clean_on	.local/src/agent-ask/lib/post.sh
-agent-ask	gh_login_settle	.local/src/agent-ask/lib/post.sh
+agent-ask	check_passes	.local/src/agent-ask/lib/post.sh
+agent-ask	check_answer	.local/src/agent-ask/lib/post.sh
+agent-ask	check_settle	.local/src/agent-ask/lib/post.sh
+agent-ask	cmd_check	.local/src/agent-ask/lib/post.sh
 agent-ask	judge_line	.local/src/agent-ask/lib/view.sh
 agent-ask	render_ask	.local/src/agent-ask/lib/view.sh
 agent-ask	cmd_list	.local/src/agent-ask/lib/view.sh
@@ -914,6 +916,7 @@ fleet-dispatch	item_oc_end	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	item_agy_end	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	item_rollout	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	canary_top_up	.local/src/fleet-dispatch/lib/ladder.sh
+fleet-dispatch	canary_idle	.local/src/fleet-dispatch/lib/ladder.sh
 fleet-dispatch	planned_reboot	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	world_lost	.local/src/fleet-dispatch/lib/restore.sh
 fleet-dispatch	record_world	.local/src/fleet-dispatch/lib/restore.sh
@@ -1075,11 +1078,6 @@ fleet-dispatch	chain_floor_slots	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	chain_floor_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	other_source_start	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	short_floor_start	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	load_findings	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	landing_deep	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	finding_hold	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	held_by	.local/src/fleet-dispatch/lib/pace.sh
-fleet-dispatch	firing_findings	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	pending_load	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	over_pace	.local/src/fleet-dispatch/lib/pace.sh
 fleet-dispatch	cpu_jiffies	.local/src/fleet-dispatch/lib/pace.sh
@@ -1138,6 +1136,8 @@ fleet-dispatch	place_host	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	stuck_on	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_alerts	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_fails	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	lease_tenure	.local/src/fleet-dispatch/lib/hosts.sh
+fleet-dispatch	holder_row	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	host_rows	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	hosts_write	.local/src/fleet-dispatch/lib/hosts.sh
 fleet-dispatch	cmd_hosts	.local/src/fleet-dispatch/lib/hosts.sh
@@ -1437,6 +1437,9 @@ fleet-bench	prio_origins	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_defaults	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	row_last	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_grace	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_firsts	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_sight	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphans_held	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	stores_behind	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphans_unless_behind	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh
@@ -1646,11 +1649,13 @@ fleet-bench	triage_spent_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_held_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_coverage	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_owned_closed	.local/src/fleet-bench/lib/routes.sh
+fleet-bench	triage_snap	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_hold_rows	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	alerts_readable	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_in_hand	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_retire	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	cmd_triage	.local/src/fleet-triage/lib/triage.sh
+fleet-bench	triage_act	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	canary_brief	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_lane_name	.local/src/fleet-triage/lib/canary-queue.sh
 fleet-bench	canary_slug	.local/src/fleet-triage/lib/canary-queue.sh
@@ -1841,11 +1846,11 @@ fleet-sessions	explain	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_view	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_self	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_report	.local/src/fleet-sessions/lib/state.sh
-fleet-sessions	holder_state_file	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	on_worker	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_self_held	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	held_pr_now	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	worker_state_push	.local/src/fleet-sessions/lib/state.sh
+fleet-sessions	worker_view	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	json_rows	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	overdue_of	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	write_state	.local/src/fleet-sessions/lib/state.sh

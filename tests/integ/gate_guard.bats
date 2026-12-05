@@ -433,3 +433,20 @@ report() { run "$GG" report "$@"; }
   report --bogus
   assert_failure 2
 }
+
+@test "a blob:none clone fetches the diff's blobs in one round trip, not one per file" {
+  git checkout -q main
+  for i in $(seq 1 20); do printf '%s\n' "def test_$i():" '    assert 1' > "tests/test_$i.py"; done
+  commit tests && git checkout -q -B pr
+  for i in $(seq 1 20); do echo '    assert 2' >> "tests/test_$i.py"; done
+  commit more
+  C="$BATS_TEST_TMPDIR/blobless"
+  git config uploadpack.allowFilter true && git config uploadpack.allowAnySHA1InWant true
+  git clone -q --filter=blob:none --no-checkout "file://$R" "$C" && cd "$C"
+  before=$(git count-objects -v | awk '/^packs:/ {print $2}')
+  run python3 "$GG" check --labels '' origin/main origin/pr
+  assert_success
+  assert_output --partial 'no gate loosened'
+  after=$(git count-objects -v | awk '/^packs:/ {print $2}')
+  [ $((after - before)) -le 2 ]  # the prefetch, plus at most one lazy read of a file outside the diff
+}

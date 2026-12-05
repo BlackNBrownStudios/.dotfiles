@@ -379,6 +379,12 @@ pub trait Runner {
     fn memo(&self) -> Option<&crate::queue::Memo> {
         None
     }
+
+    /// This runner when it can run on two threads at once, so the queue memo reads its two lists
+    /// side by side (`Memo::items`). None (a test fake on a `RefCell`): they run one after the other.
+    fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+        None
+    }
 }
 
 /// The real runner: the command with no shell and no stdin, marked as audited by its caller
@@ -390,6 +396,10 @@ pub struct System;
 impl Runner for System {
     fn memo(&self) -> Option<&crate::queue::Memo> {
         Some(crate::queue::Memo::system())
+    }
+
+    fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+        Some(self)
     }
 
     fn run(&self, argv: &[String]) -> Result<String, String> {

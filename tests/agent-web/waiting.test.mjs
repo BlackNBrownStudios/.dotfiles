@@ -42,7 +42,7 @@ const askHtml = (a, agents = [], row = {}) => run("st.agents = input.agents; ask
 
 test("a session card leads with its kind, project and wait, then what the session is", () => {
   const html = sessionHtml(agent());
-  assert.match(html, /^<div class="card need k-perm" data-t="lab:w-1" data-kind="tool">/);
+  assert.match(html, /^<div class="kb-card need k-perm" data-t="lab:w-1" data-kind="tool">/);
   assert.match(html, /<div class="nband"><span class="nkind">Permission<\/span><span>p<\/span><span>5m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle" title="lab:w-1">Wire the join<\/div>/);
   assert.match(html, /<button class="btn sm" data-open>Open session<\/button>/);
@@ -68,7 +68,7 @@ test("a session card with no summary is titled by its plan, then its target; its
 
 test("an ask card: first sentence as title, age, who filed it, then the rest of the question", () => {
   const html = askHtml(ask());
-  assert.match(html, /^<div class="card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h00m<\/span><\/div>/);
+  assert.match(html, /^<div class="kb-card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h00m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle">Ship it\?<\/div>/);
   assert.match(html, /<div class="q md">.*CI is green\..*<\/div>/s);
   assert.doesNotMatch(html, /<div class="q md">[^<]*<p>Ship it/, "the title sentence is not repeated");
@@ -159,7 +159,7 @@ test("a re-render keeps the reply being typed into a card", () => {
   doc.querySelectorAll = () => [again];
   let drawn = false;
   ctx.draw = () => { drawn = true; };
-  vm.runInContext(`keepTyping("#asks .card", draw)`, ctx);
+  vm.runInContext(`keepTyping("#asks .kb-card", draw)`, ctx);
   doc.activeElement = undefined;
   doc.querySelectorAll = () => [];
   assert.ok(drawn);
@@ -171,9 +171,9 @@ test("a card mid-send draws locked, saying what it sent, and a redraw keeps it s
   run('askst.sending["ask:a1"] = \'"yes"\'', {});
   const html = askHtml(ask());
   run('delete askst.sending["ask:a1"]', {});
-  assert.match(html, /^<div class="card need k-ask sending" data-id="a1">/);
+  assert.match(html, /^<div class="kb-card need k-ask sending" data-id="a1">/);
   assert.match(html, /<div class="cstat" role="status"><span class="spin"><\/span>Sending &quot;yes&quot;\.\.\.<\/div>/);
-  assert.match(askHtml(ask()), /^<div class="card need k-ask" data-id="a1">.*<div class="cstat" role="status"><\/div><div class="err"><\/div><\/div>$/s);
+  assert.match(askHtml(ask()), /^<div class="kb-card need k-ask" data-id="a1">.*<div class="cstat" role="status"><\/div><div class="err"><\/div><\/div>$/s);
 });
 
 test("answering an ask locks its card until the server replies, takes no second click, and a failure unlocks it with why", async () => {
@@ -244,12 +244,12 @@ test("the badge is the server's count, `?` when the read failed, and blank only 
   doc.getElementById = (id) => spots[id] || getById(id);
   try {
     const badge = (w) => { run("st.waiting = input.w; renderBadge()", { w }); return spots["ask-badge"].innerHTML; };
-    assert.equal(badge({ count: 2, href: "#home" }), '<span class="badge">2</span>');
-    assert.equal(spots["menu-badge"].innerHTML, '<span class="badge">2</span>', "the menu badge says the same");
-    assert.equal(badge({ count: 5, sessions: 3, href: "#home" }), '<span class="badge">5</span>');
-    assert.equal(spots["wait-badge"].innerHTML, '<span class="badge">3</span>', "Sessions' tab shows Waiting.sessions, not a count of its own");
+    assert.equal(badge({ count: 2, href: "#home" }), '<span class="kb-badge">2</span>');
+    assert.equal(spots["menu-badge"].innerHTML, '<span class="kb-badge">2</span>', "the menu badge says the same");
+    assert.equal(badge({ count: 5, sessions: 3, href: "#home" }), '<span class="kb-badge">5</span>');
+    assert.equal(spots["wait-badge"].innerHTML, '<span class="kb-badge">3</span>', "Sessions' tab shows Waiting.sessions, not a count of its own");
     assert.equal(badge({ count: 0, href: "#home" }), "");
-    assert.match(badge(null), /^<span class="badge" title="[^"]+">\?<\/span>$/, "a failed read is never drawn as 0");
+    assert.match(badge(null), /^<span class="kb-badge" title="[^"]+">\?<\/span>$/, "a failed read is never drawn as 0");
   } finally {
     doc.getElementById = getById;
   }

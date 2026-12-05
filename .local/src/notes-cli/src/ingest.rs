@@ -219,24 +219,31 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
     }
 }
 
+/// Append `ev` to the JSONL file `path` as one line, making its directory, and return the file's size
+/// after. One write, so two sessions appending at once cannot interleave within a line.
+pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
+    f.write_all(format!("{line}\n").as_bytes())?;
+    Ok(f.metadata()?.len())
+}
+
 pub fn record(p: &Profile, ev: &Event) {
     let path = path(p);
     let res = (|| -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
-        // One write, so two sessions appending at once cannot interleave within a line.
-        f.write_all(format!("{line}\n").as_bytes())?;
-        if f.metadata()?.len() > MAX_BYTES {
+        if append(&path, ev)? > MAX_BYTES {
             prune(&path, PRUNE_TO_BYTES)?;
         }
         Ok(())
     })();
+    // The daily cap counts the fleet's new agent rows from every host's ledger, not this record.
+    crate::gate::ledger_note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());
     }

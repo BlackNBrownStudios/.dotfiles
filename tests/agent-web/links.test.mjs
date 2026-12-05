@@ -40,7 +40,7 @@ test("the sweep sees a built record link, and skips comments, selectors and tag 
     "const a = (n) => \"#sessions/runners/\" + n;",
     "// href=\"#queue/<slug>\" in a comment",
     "const b = `<a href=\"#home\">Home</a>`;",
-    "keepTyping(\"#home .card\", draw);",
+    "keepTyping(\"#home .kb-card\", draw);",
     "const c = (t) => \"#\" + t;",
     "const d = `#costs?by=model`;",
     "const e = `<a href=\"#queue\">Q</a><a href=\"#log/actions\">L</a>`;",

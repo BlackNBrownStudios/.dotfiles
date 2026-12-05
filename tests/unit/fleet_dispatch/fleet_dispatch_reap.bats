@@ -548,6 +548,44 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
+# died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).
+died() {
+  agent-queue move "$1" done --status failed >/dev/null
+  agent-queue set "$1" "note=${2:-session game-agent-3 ended before it closed the item}" >/dev/null
+}
+
+@test "reap queues an epic's verify again when its session died, DISPATCH_FIX_TRIES runs in all (ar-7592)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
+      {"id": "gm-6", "title": "lobby", "system": "ui", "open": 0, "done": 2}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-5-3,verify-gm-6-2'
+  # gm-5's session died: its next try has its own slug; gm-6 failed for another reason and stays spent
+  # (negative control), as does a died note that is only an older run's (`was:`)
+  died verify-gm-5-3 'session game-agent-3 ended before it closed the item (end_reason: stopped)'
+  died verify-gm-6-2 'PR o/r#1 closed unmerged; session game-agent-4 ended; was: session game-agent-4 ended before it closed the item'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  run agent-queue show verify-gm-6-2-t2 --json
+  assert_failure
+  assert_equal "$(jq -r '[.title, .from] | join("|")' <<<"$(agent-queue show verify-gm-5-3-t2 --json)")" 'check(epics): verify gm-5 ranked matches|auto:epics'
+  # the same pass again adds nothing: the try is queued
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  # a try the cap bumped unrun is queued again under its own slug, not counted as a run
+  agent-queue return verify-gm-5-3-t2 --why 'made room for high x: the queue is at its cap of 30' >/dev/null
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  # DISPATCH_FIX_TRIES (2) runs died: the slug is spent until the done count moves
+  died verify-gm-5-3-t2
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  DISPATCH_FIX_TRIES=3 reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t3'
+}
+
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {
   project game beta "$SANDBOX/repos/game"
   mkdir -p "$SANDBOX/lab/game" && : > "$SANDBOX/lab/game/playtest.md"

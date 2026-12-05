@@ -69,15 +69,15 @@ pub fn site_tabs(id: &str) -> impl Iterator<Item = &'static Tab> + '_ {
 }
 
 pub const TABS: [Tab; 15] = [
-    // The Overview, the front page: is everything OK? Vitals first, fleet-bench's KPIs against
-    // their targets, then Money (`cards::money_card`); the headline cards of each section follow it
-    // (`cards::SECTION`).
+    // The Overview, the front page: is everything OK? The agents' and ops' headline cards
+    // (`cards::overview`), each opening its tab on its own site's host; the vitals, fleet-bench's
+    // KPIs against their targets, are one line under the Agents heading.
     Tab {
         id: "kblab",
         site: "kblab",
         title: "Overview",
         question: "Is everything OK?",
-        sections: &["vitals", "money"],
+        sections: &["agents", "vitals", "ops"],
         inner: &[],
     },
     // The work site's page: every action that waits on the human. Is everything OK is the Overview.
@@ -450,12 +450,14 @@ pub const TABS: [Tab; 15] = [
             "tests",
             "quarantine",
             "jobs",
+            "providers",
         ],
         // What is red and its fixes moved to Alerts (MOVED). Runners keeps the `ci` section id
         // (the CI head), so `#ci`, `#infra/ci` and `hub --tab ci` still land on it; then the
         // jobs waiting for a runner and the local Unity gate's failures. Runs is every run of 30
         // days (`hub_core::builds`), Pipelines each repo's workflows (`hub_core::pipelines`),
         // Tests the declared test workflows' suites (`hub_core::junit`) and the quarantine.
+        // Providers is the third-party services we depend on (`hub_core::providers`).
         inner: &[
             Inner {
                 id: "machines",
@@ -486,6 +488,11 @@ pub const TABS: [Tab; 15] = [
                 id: "jobs",
                 title: "Jobs",
                 sections: &["jobs"],
+            },
+            Inner {
+                id: "providers",
+                title: "Providers",
+                sections: &["providers"],
             },
         ],
     },
