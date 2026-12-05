@@ -36,6 +36,23 @@ bats_require_minimum_version 1.5.0
   assert_output --partial 'uncaused_close_share 0.25 (max 0.02)'
 }
 
+@test "chain: doctor_fail reads the nightly doctor from the synced fleet store by default, never a host's own state (ar-6518)" {
+  chain_fixture
+  # project-index runs on the fleet lease holder only, and the chain counts are shared: a host-local
+  # doctor.last froze on the host off the lease, and its stale FAIL reached the holder's probe
+  export HOME="$SANDBOX/home"; unset BENCH_DOCTOR_LAST
+  mkdir -p "$HOME/.agent/bench" "$HOME/.local/state/agentctl/project-index"
+  printf 'FAIL  briefs: 1 open items have no row\n' > "$HOME/.local/state/agentctl/project-index/doctor.last"
+  printf 'PASS  map is valid JSON\n' > "$HOME/.agent/bench/doctor.last"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_success
+  rm -f "$FLEET_BENCH_DIR/chain.0.counts"
+  printf 'FAIL  line 4: an epic belongs on the human sheet\n' >> "$HOME/.agent/bench/doctor.last"
+  run "$SUBJECT" chain --check --kpi doctor_fail
+  assert_failure 1
+  assert_output 'doctor_fail 1 (max 0)'
+}
+
 @test "chain --kpi: trips on its own KPI only, reads one count an hour, and refuses a key outside the chain" {
   chain_fixture
   printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
