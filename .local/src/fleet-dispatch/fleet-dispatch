@@ -183,6 +183,7 @@ esac
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip sends an agent row to inbox-plan (skip_exits)
 : "${DISPATCH_HUMAN_RULES:=needs-person release prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet or improvements.md (skip_exits)
+: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
@@ -196,6 +197,9 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$HERE/../lib/fmt.sh"   # JQ_EPOCH: IN_FORCE_JQ and kick_lag read a stamp with its offset
 # shellcheck source=../lib/judge.sh
 . "$HERE/../lib/judge.sh"
+# shellcheck source=../lib/capabilities.sh
+. "$HERE/../lib/capabilities.sh"   # capability_keys: the person a human-rule skip names (capability_names)
+: "${DISPATCH_CAPABILITIES_DOC:=$HERE/../src/docs/capabilities.md}"
 # shellcheck source=../lib/human-ask.sh
 . "$HERE/../lib/human-ask.sh"   # HUMAN_ASK_JQ: human_ask, fresh_ask, human_urgent_item, human_plan_item
 # shellcheck source=../lib/fleet-state-doc.sh
@@ -255,6 +259,7 @@ LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
 VERDICTS="$DIR/verdicts.jsonl"
+APPROVED_HELD="$DIR/approved-held.tsv"   # take_approved_rows: each answered human row it holds or promote refuses, and why, so a reason is said once
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)

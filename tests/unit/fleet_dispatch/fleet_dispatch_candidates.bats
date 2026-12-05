@@ -626,7 +626,7 @@ ptask game --agent tag --add plan gx-5
 ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
   # a bare design skip goes on the human sheet, a #low needs-person one to improvements.md, each without
   # its #worker/ tag, and each agent row is dropped naming where it went
-  grep -qxF 'notes --profile bnb ptask game add row gx-2 #tier/1 (agent row gx-2) --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game add row gx-2 #tier/1 (agent row gx-2) --detail capability: physical --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb improve game --why dispatch skipped it (needs-person): r -- row gx-3 #low #tier/1' "$NOTES_FIXTURE/calls.log"
   grep -q 'id:gx-2 dropped: on the game sheet: dispatch skipped it (design)' "$NOTES_FIXTURE/rows.game.agent"
   grep -q 'id:gx-3 dropped: kept in game improvements.md' "$NOTES_FIXTURE/rows.game.agent"
@@ -865,7 +865,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_output --partial 'plan	game	gp-5	design'
   skip_exits
   # a person's rule files its sheet row at the level it had
-  grep -qxF "notes --profile bnb ptask game add row gp-3 #high #tier/1 (agent row gp-3) --origin fleet-dispatch" "$NOTES_FIXTURE/calls.log" ||
+  grep -qxF "notes --profile bnb ptask game add row gp-3 #high #tier/1 (agent row gp-3) --detail capability: physical --origin fleet-dispatch" "$NOTES_FIXTURE/calls.log" ||
     fail "gp-3 not kept: $(grep 'gp-3' "$NOTES_FIXTURE/calls.log")"
   # NEGATIVE CONTROL: no held row files a sheet row, drops its agent row or reaches improvements.md
   run grep -E 'ptask game add row gp-[1256]|drop gp-[1256]|improve game.*gp-[1256]' "$NOTES_FIXTURE/calls.log"
@@ -1237,7 +1237,7 @@ exits: sheet 1'
   row game agent gx-8 "- [ ] row gx-8 #after/gx-3 $T <!-- id:gx-8 -->"
   board_row game agent gx-8 '["after/gx-3"]' '[]'
   skip_exits
-  grep -qxF 'notes --profile bnb ptask game add row gx-3 #low #tier/1 (agent row gx-3) --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game add row gx-3 #low #tier/1 (agent row gx-3) --detail capability: physical --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
   grep -q 'id:gx-3 dropped: on the game sheet' "$NOTES_FIXTURE/rows.game.agent"
   run grep -c 'improve game' "$NOTES_FIXTURE/calls.log"
   assert_output 0

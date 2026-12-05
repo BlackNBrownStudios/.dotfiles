@@ -9,13 +9,13 @@
 # verdict held runner-score red for 24h. A row the calls could not judge gets an `error` verdict
 # saying why: the call failed, the reply named no rule of the policy, or both calls left it out.
 judge() {
-  local cands="$1" verdicts cid rc missing rules
+  local cands="$1" verdicts cid rc missing rules caps
   [ -n "$cands" ] || return 0
   # Over the cap, each project's best-ranked row (RANK_JQ) in turn, then each one's second, and so
   # on: in rank order alone the cap re-judged the same agent-runtime rows and never reached notes-cockpit.
   # Within a round a cleanup row goes first, and rank already puts it first in its project; ahead of
   # the rounds it took every slot from a project with no cleanup (review of #1222).
-  rules=$(policy_rules)
+  rules=$(policy_rules) caps=$(capability_names)
   cands=$(jq -sc --argjson max "$DISPATCH_JUDGE_MAX" "$RANK_JQ"'
       rank | to_entries | group_by(.value.project)
       | map(to_entries | map({round: .key, i: .value.key, row: .value.value})) | flatten
@@ -25,7 +25,7 @@ judge() {
     { JUDGE_WHY="no readable schema with a verdicts array at $DISPATCH_SCHEMA"; say "$JUDGE_WHY"; return 1; }
   mkdir -p "$DIR"
   cid=$(judge_call_id)
-  judge_ask "$cands" "$cid" "$rules"; rc=$?
+  judge_ask "$cands" "$cid" "$rules" "$caps"; rc=$?
   # A budget stop is no verdict on any row, so it leaves no error line and they are judged again.
   if [ "$rc" = "$EX_BUDGET" ]; then touch "$VERDICTS"; say "judge $JUDGE_WHY"; return "$rc"; fi
   # A pass that could not judge must not read as "no row qualifies".
@@ -40,7 +40,7 @@ judge() {
   [ -n "$missing" ] || return 0
   say "judge: the reply left out $(wc -l <<<"$missing") row(s), asking again for them"
   cid=$(judge_call_id)
-  judge_ask "$missing" "$cid" "$rules"; rc=$?
+  judge_ask "$missing" "$cid" "$rules" "$caps"; rc=$?
   # A retry stopped at its budget leaves no error line either; the pass names the stop (settle).
   if [ "$rc" = "$EX_BUDGET" ]; then JUDGE_WHY="the retry for $(wc -l <<<"$missing") left-out row(s) $JUDGE_WHY"; say "judge: $JUDGE_WHY"; return "$rc"; fi
   if [ "$rc" != 0 ]; then
@@ -51,8 +51,9 @@ judge() {
   verdict_errors "$(judge_missing "$missing" "$JUDGE_VERDICTS")" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
 }
 
-# judge_ask <rows> <call id> <policy rule ids> -- one model call for <rows>; on success sets
-# JUDGE_VERDICTS to the reply's verdict lines for <rows> (a rule the policy lacks is an `error` line;
+# judge_ask <rows> <call id> <policy rule ids> <capability names> -- one model call for <rows>; on success sets
+# JUDGE_VERDICTS to the reply's verdict lines for <rows> (a rule the policy lacks is an `error` line, a
+# capability not among the names is recorded empty;
 # a verdict on a row not asked is dropped, so a retry cannot re-record one judged already), else
 # JUDGE_WHY to why and returns the call's code (EX_BUDGET for a budget stop). JUDGE_REPLY is the
 # reply's head, for the log line of a reply with no verdicts.
@@ -80,10 +81,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   # Claude Code checks the reply against this schema and hands a short one back to the model in
   # the same call, so a dropped row is usually answered there; judge asks once more for the rest.
   if [ -n "$DISPATCH_SCHEMA" ]; then
-    # The rule is held to the policy's ids too: "(stage)" (now stage-limit), copied with the policy's parentheses, was
-    # an error verdict on 2026-11-14 that kept runner-score red for a day.
-    jq --argjson n "$n" --argjson rules "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
-        | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end' "$DISPATCH_SCHEMA" > "$wd/schema.json" ||
+    judge_schema "$n" "$3" "$4" > "$wd/schema.json" ||
       { rm -rf -- "$wd"; JUDGE_WHY="could not read the schema at $DISPATCH_SCHEMA"; return 1; }
     schema=(--schema "$wd/schema.json")
   fi
@@ -96,19 +94,36 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   if [ "$rc" != 0 ]; then JUDGE_WHY="call failed (exit $rc)${err:+: $err}"; return "$rc"; fi
   # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
   JUDGE_VERDICTS=$(jq -c '.verdicts[]?' <<<"$out" 2>/dev/null |
-    jq -c --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" --arg call "$2" --argjson rules "$3" \
+    jq -c --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" --arg call "$2" --argjson rules "$3" --argjson caps "$4" \
       --argjson c "$(jq -sc 'map({k: ([.project, .lane, .key] | tostring), line, dsig})' <<<"$1")" '
       select(type == "object"
         and (.project | type) == "string" and (.lane | type) == "string"
         and (.key | type) == "string" and (.verdict == "dispatch" or .verdict == "skip"))
       | ([.project, .lane, .key] | tostring) as $k | select(any($c[]; .k == $k))
-      | {project, lane, key, tier, size, area, clear, agent_only, verdict, rule, reason, at: $at,
+      | {project, lane, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $cap | if any($caps[]; . == $cap) then $cap else "" end), verdict, rule, reason, at: $at,
          policy: $sig, line: ([$c[] | select(.k == $k) | .line] | first),
          dsig: ([$c[] | select(.k == $k) | .dsig] | first), judge_call: $call}
       | . as $v | if any($rules[]; . == $v.rule) then $v
         else {project, lane, key, verdict: "error", reason: "rule \(.rule // "" | tojson) is not in the policy",
               at, policy, line, judge_call} end')
   [ -n "$JUDGE_VERDICTS" ] || { JUDGE_WHY="the reply had no verdicts"; JUDGE_REPLY=${out:0:200}; }
+}
+
+# judge_schema <n> <policy rule ids> <capability names> -> the conf's schema held to <n> verdicts, each `rule`
+# one of the policy's ids and each `capability` one of the names. The rule enum: "(stage)" (now stage-limit),
+# copied with the policy's parentheses, was an error verdict on 2026-11-14 that kept runner-score red for a day.
+judge_schema() {
+  jq --argjson n "$1" --argjson rules "$2" --argjson caps "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
+    | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end
+    | if .properties.verdicts.items.properties.capability then .properties.verdicts.items.properties.capability += {enum: $caps} else . end' "$DISPATCH_SCHEMA"
+}
+
+# capability_names -> the JSON array a verdict's `capability` is one of: empty (no person), each key of the
+# human-only table of capabilities.md, and each decision class of DISPATCH_HUMAN_CLASSES. A doc that cannot
+# be read leaves the classes, so the judge can still name a person.
+capability_names() {
+  # shellcheck disable=SC2086 # the classes are a word list
+  printf '%s\n' "$(capability_keys "$DISPATCH_CAPABILITIES_DOC")" $DISPATCH_HUMAN_CLASSES | jq -Rsc '[""] + (split("\n") | map(select(length > 0)) | unique)'
 }
 
 # judge_missing <rows> <verdicts> -> each of <rows> no verdict line names.
@@ -240,8 +255,9 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #    reading that plan, still skips by such a rule is held (below): a second plan would not help. One
 #    still skipped `too-big` takes the human exit instead, its plan lines as the sheet row's details: an
 #    L row nobody splits is a decision for the human, never a silent hold (ar-7215).
-#  - human (DISPATCH_HUMAN_RULES): a rule names a person only when the judge also set agent_only false;
-#    a skip it marked agent_only true takes the plan exit instead, then is held. An #urgent, #high,
+#  - human (DISPATCH_HUMAN_RULES): a rule names a person only when the judge also set agent_only false
+#    and named the person's part in `capability` (skip_exit_pick); any other such skip takes the plan
+#    exit instead, then is held. An #urgent, #high,
 #    #normal, bare or #requested row a person is needed for is filed on the human sheet
 #    (file_row human), a #low one kept in improvements.md (`notes improve`) unless an open row gates
 #    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
@@ -249,8 +265,8 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #    An open item's unlinked story row (its `item: <slug>` names an item with no row, story_exit) takes
 #    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563); a link
 #    that fails takes the human exit after all, so no row sits on the board with no exit.
-#  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule the
-#    judge marked agent_only true) never reaches the human sheet or improvements.md. It stays on the
+#  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule whose
+#    verdict names no person) never reaches the human sheet or improvements.md. It stays on the
 #    agent board with its exit recorded as `hold`, so a pass does not take it again; a text edit or a new
 #    policy judges it afresh (ar-5968: "rows do not come in aggressively", 2026-11-25).
 #  - waits: gated #after/<row> on the first open row its verdict's reason, else its text, names (its
@@ -374,7 +390,7 @@ skip_exits() {
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
-          mapfile -t det < <(spent_plan_lines "$rule" "$planned" "$board" "$p" "$id")
+          mapfile -t det < <(sheet_detail_lines "$rule" "$planned" "$board" "$p" "$id" "$d")
           where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)" "${det[@]}")
           case "$where" in "not filed"*) continue ;; esac
         else
@@ -448,9 +464,11 @@ story_link() {
   fi
 }
 
-# spent_plan_lines <rule> <planned> <board json> <project> <id> -> the row's detail lines (its plan), one a
-# line, for the sheet row of a too-big skip whose plan is spent (ar-7215); nothing for any other exit.
-spent_plan_lines() {
+# sheet_detail_lines <rule> <planned> <board json> <project> <id> <verdict json> -> the sheet row's detail
+# lines, one a line: for a human rule, `capability: <name>`, the person's part the verdict names, so the row says
+# why it is the human's; for a too-big skip whose plan is spent, the row's plan (ar-7215).
+sheet_detail_lines() {
+  [[ " $DISPATCH_HUMAN_RULES " != *" $1 "* ]] || jq -r '.capability // "" | select(. != "") | "capability: \(.)"' <<<"$6"
   [ "$1" = too-big ] && [ "$2" = true ] || return 0
   jq -r --arg p "$4" --arg id "$5" '.rows[]? | select(.project == $p and .id == $id) | .details[]?' <<<"$3"
 }
@@ -458,9 +476,11 @@ spent_plan_lines() {
 # skip_exit_pick <ids array name> <rule> <id> <body> <verdict json> <planned> <dsig> <line> -> "<exit> TAB <gate>"
 # for the exit a skip takes, or nothing when it takes none this pass. A waits skip gates on what it names
 # when that is safe, else takes the plan exit; a plan rule takes it; a human rule is a person only when the
-# judge also set agent_only false (agent_only true is its word that none is needed), so it takes the plan
-# exit instead. A plan exit already spent on the row is `hold`: a second plan would not help, and the row
-# stays on the agent board. A too-big row is the exception: still L after its plan, it takes the human exit.
+# judge also set agent_only false and named the person's part in `capability` (a capabilities.md key or a
+# decision class, capability_names), else it takes the plan exit: on 2026-12-03, 214 of the 422 human sheet
+# rows were agent rows a human rule had moved there (plan id-like-to-go-fluffy-pelican). A plan exit already
+# spent on the row is `hold`: a second plan would not help, and the row stays on the agent board. A too-big
+# row is the exception: still L after its plan, it takes the human exit.
 skip_exit_pick() {
   [ "$(jq -r '.lane' <<<"$5")" != human ] || { printf 'hold\t\n'; return; }
   local -n _ids=$1
@@ -473,7 +493,8 @@ skip_exit_pick() {
   elif [[ " $DISPATCH_PLAN_RULES " == *" $rule "* ]]; then e=plan
   elif [ "$rule" = kind ] || [ "$rule" = human-merge ]; then e=human
   elif [[ " $DISPATCH_HUMAN_RULES " == *" $rule "* ]]; then
-    if [ "$(jq -r '.agent_only // false' <<<"$d")" = true ]; then e=plan; else e=human; fi
+    # a verdict recorded before the capability field (no key at all) keeps the old route until it is judged again
+    if jq -e '.agent_only != true and ((.capability // "") != "" or (has("capability") | not))' <<<"$d" >/dev/null; then e=human; else e=plan; fi
   fi
   [ -n "$e" ] || return 0
   if [ "$e" = plan ] && [ "$planned" = true ]; then

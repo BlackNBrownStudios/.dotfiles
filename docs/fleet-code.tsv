@@ -505,7 +505,6 @@ agent-ask	human_said	.local/src/agent-ask/lib/judge.sh
 agent-ask	held_credential	.local/src/agent-ask/lib/judge.sh
 agent-ask	post_settle	.local/src/agent-ask/lib/judge.sh
 agent-ask	route_knowledge	.local/src/agent-ask/lib/judge.sh
-agent-ask	human_only_keys	.local/src/agent-ask/lib/judge.sh
 agent-ask	capability_unkeyed	.local/src/agent-ask/lib/judge.sh
 agent-ask	route_physical	.local/src/agent-ask/lib/judge.sh
 agent-ask	ask_shape	.local/src/agent-ask/lib/judge.sh
@@ -739,6 +738,9 @@ fleet-dispatch	all_open	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	cmd_covered	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	judge	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_ask	.local/src/fleet-dispatch/lib/verdicts.sh
+fleet-dispatch	judge_schema	.local/src/fleet-dispatch/lib/verdicts.sh
+fleet-dispatch	capability_names	.local/src/fleet-dispatch/lib/verdicts.sh
+fleet-dispatch	sheet_detail_lines	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_missing	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	size_back	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	verdict_errors	.local/src/fleet-dispatch/lib/verdicts.sh
@@ -1178,6 +1180,7 @@ fleet-dispatch	promote_held	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_promote	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_pull_after	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	pull_closed_after	.local/src/fleet-dispatch/lib/fill.sh
+fleet-dispatch	take_approved_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	cmd_fill	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	t3_rows	.local/src/fleet-dispatch/lib/fill.sh
 fleet-dispatch	t3_ready	.local/src/fleet-dispatch/lib/fill.sh

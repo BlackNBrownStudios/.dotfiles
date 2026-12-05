@@ -20,6 +20,7 @@
           "area",
           "clear",
           "agent_only",
+          "capability",
           "verdict",
           "rule"
         ],
@@ -62,6 +63,10 @@
           },
           "agent_only": {
             "type": "boolean"
+          },
+          "capability": {
+            "type": "string",
+            "description": "What needs the person on a human-rule skip: a capabilities.md human-only key or a decision class; empty otherwise"
           },
           "verdict": {
             "type": "string",
