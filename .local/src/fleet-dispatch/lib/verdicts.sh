@@ -246,6 +246,8 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #    (file_row human), a #low one kept in improvements.md (`notes improve`) unless an open row gates
 #    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
 #    so no worker takes it there; then the agent row is dropped with a --why naming where it went.
+#    An open item's unlinked story row (its `item: <slug>` names an item with no row, story_exit) takes
+#    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563).
 #  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule the
 #    judge marked agent_only true) never reaches the human sheet or improvements.md. It stays on the
 #    agent board with its exit recorded as `hold`, so a pass does not take it again; a text edit or a new
@@ -346,7 +348,7 @@ skip_exits() {
     e=$(skip_exit_pick ids "$rule" "$id" "$body" "$d" "$planned" "$dsig" "$line")
     [ -n "$e" ] || continue
     gate=${e#*$'\t'}; e=${e%%$'\t'*}
-    [ "$e" != human ] || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
+    [ "$e" != human ] || e=$(story_exit "$p" "$id" "$board") || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
     if [ "$e" = plan ] && [ "$room" -le 0 ]; then
       [ -z "$dry" ] || { printf 'plan-wait\t%s\t%s\t%s\n' "$p" "$id" "$rule"; n[plan-wait]=$(( ${n[plan-wait]:-0} + 1 )); }
       continue
@@ -356,9 +358,7 @@ skip_exits() {
       n[$e]=$(( ${n[$e]:-0} + 1 )); [ "$e" != plan ] || room=$(( room - 1 ))
       continue
     fi
-    if [ "$e" != hold ]; then
-      [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
-    fi
+    [ "$e" = hold ] || [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
     why=$(exit_why "$rule" "$planned" "$d")
     case "$e" in
       plan)
@@ -369,6 +369,7 @@ skip_exits() {
         np "$prof" ptask "$p" --agent tag --add "$gate" "$id" >/dev/null 2>&1 || { say "skip_exits: could not gate $p $id #$gate"; continue; }
         e=$gate ;;
       hold) EXITS_HELD=$(( EXITS_HELD + 1 )) ;;
+      link) story_link "$prof" "$p" "$id" "$board"; continue ;;
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
@@ -417,6 +418,33 @@ exit_why() {
   elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "dispatch skipped it (too-big): inbox-plan planned it and it is still too big for one session, so split it, cut it to S or M, or drop it"
   elif [ "$1" = human-merge ]; then echo "dispatch never starts it: $r"
   else echo "dispatch skipped it ($1): $r"; fi
+}
+
+# story_slug <project> <row id> <board json> -> the queue item the row's last `item: <slug>` line names (file_story
+# writes it last), when that item is open and has no row of its own; nothing, and exit 1, otherwise.
+story_slug() {
+  local s
+  s=$(jq -r --arg p "$1" --arg id "$2" 'last(.rows[]? | select(.project == $p and .id == $id) | .details[]?
+    | select(startswith("item: ")) | ltrimstr("item: ")) // empty' <<<"$3")
+  [ -n "$s" ] && agent-queue show "$s" --json 2>/dev/null </dev/null | jq -e '.state != "done" and ((.row // "") == "")' >/dev/null && echo "$s"
+}
+
+# story_exit <project> <row id> <board json> -> `link`, exit 0, for an agent row a human rule skips that is an
+# open item's unlinked story row (story_slug), else exit 1. Its human exit would drop the row and leave the item
+# with no row, which the nightly briefs check counts as a FAIL (doctor_fail): three plan phases whose rows a hand
+# outbox drain filed unlinked went to the sheet that way on 2026-12-02 (ar-7563). skip_exits links it instead.
+story_exit() { story_slug "$@" >/dev/null && echo link; }
+
+# story_link <profile> <project> <row id> <board json> -- link the row to its item (agent-queue link starts it, so
+# no pass judges it again) and log it; a link that fails is said, takes no exit, and is tried on the next pass.
+story_link() {
+  local s out
+  s=$(story_slug "$2" "$3" "$4") || return 0
+  if out=$(agent-queue link "$s" "$2:$3" "profile=$1" 2>&1 </dev/null); then
+    logline "skip_exits: $2 agent row $3 is the story row of queue item $s, so it is linked to it, not moved off the board"
+  else
+    say "skip_exits: $2 agent row $3 names queue item $s, which has no row, but would not link (${out##*$'\n'}), so it stays for the next pass"
+  fi
 }
 
 # spent_plan_lines <rule> <planned> <board json> <project> <id> -> the row's detail lines (its plan), one a

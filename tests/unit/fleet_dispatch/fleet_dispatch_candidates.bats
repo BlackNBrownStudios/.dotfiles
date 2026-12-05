@@ -681,6 +681,30 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_failure
 }
 
+@test "skip_exits: an open item's unlinked story row is linked to it and started, not moved off the board (ar-7563)" {
+  exits_fixture
+  # 2026-12-02: a hand outbox drain filed three plan phases' rows unlinked, each with an `item:` line; their
+  # needs-person exit sent them to the human sheet and left each item with no row (the doctor briefs FAIL).
+  row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
+  board_row game agent gx-8 '[]' '["why: triage-off", "item: game-phase-2"]'
+  skipv gx-8 needs-person
+  agent-queue add --project game --slug game-phase-2 "phase 2" >/dev/null
+  [ -z "$(agent-queue show game-phase-2 --json | jq -r '.row // empty')" ] || agent-queue set game-phase-2 row= >/dev/null
+  run skip_exits --dry-run
+  assert_success
+  assert_line 'link	game	gx-8	needs-person'
+  assert_line 'exits: gate 2 improve 1 link 1 plan 2 sheet 1'
+  skip_exits
+  assert_equal "$(agent-queue show game-phase-2 --json | jq -r .row)" game:gx-8
+  grep -q '^gx-8	- \[/\] row gx-8' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  run grep -E 'ptask game add row gx-8|improve game .*gx-8|gx-8 dropped' "$NOTES_FIXTURE/calls.log" "$NOTES_FIXTURE/rows.game.agent"
+  assert_failure
+  # negative control: the other skips take their exits as before
+  assert_equal "$EXITS_TAKEN" 6
+  grep -q 'id:gx-3 dropped: kept in game improvements.md' "$NOTES_FIXTURE/rows.game.agent"
+  assert_equal "$(jq -r 'select(.key == "gx-8" and .exit) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
+}
+
 @test "skip_exits and picks: a triage red row's unclear skip takes no plan exit and still picks; a plain row's takes the plan exit (ar-5240)" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
