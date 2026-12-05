@@ -269,7 +269,7 @@ def pr_writes(shared):
 
 def sync_opts(argv):
     """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None}
-    plus pr_writes's writes, else None after printing the usage error."""
+    plus what pr_writes returns, else None after printing the usage error."""
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return None
