@@ -259,6 +259,29 @@ OUT
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
 }
 
+# 2026-12-01 to 12-05: .dotfiles-private flipped to Forgejo, and its GitHub-era pr: Kblack0610/.dotfiles-private#1488
+# was read as Forgejo PR 1488, so reap logged "could not read PR" and the item sat in running (ar-7566).
+@test "reap: a ref that names the GitHub remote of a Forgejo checkout is read with gh, and one naming its Forgejo remote from Forgejo" {
+  fj_item merged success
+  git -C "$SANDBOX/repos/game" remote add github https://github.com/O/game.git
+  agent-queue set fix-crash pr=O/game#12 >/dev/null
+  printf 'CLOSED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
+  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"; cat "$NOTES_FIXTURE/pr.state"'
+  run cmd_reap
+  assert_output --partial 'failed queue item fix-crash (PR O/game#12 closed unmerged)'
+  [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "Forgejo asked for a GitHub ref"
+  grep -q '^gh pr view 12 -R O/game ' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for O/game"
+  # the same checkout under forge-failover lands on GitHub; a ref naming its Forgejo remote still reads Forgejo
+  rm -rf "$SANDBOX/repos/game/.forgejo"
+  git -C "$SANDBOX/repos/game" remote set-url forgejo https://git.example.test/f/game.git
+  started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'
+  agent-queue set fix-two pr=f/game#12 lane=agent >/dev/null
+  run cmd_reap
+  grep -qx 'https://git.example.test/api/v1/repos/f/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked for a Forgejo ref"
+  run grep -c '^gh pr view 12 -R f/game' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "reap: a Forgejo PR on a host not listed is never asked (no token leaves) and the item is left; a bare pr: needs its Item stamp" {
   fj_item merged success
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap

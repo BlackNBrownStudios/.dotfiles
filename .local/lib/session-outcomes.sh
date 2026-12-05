@@ -616,11 +616,11 @@ so_forgejo_statuses() {
 # "could not read" on every pass for two days (270 lines, 2026-11-08 to 11-10), and agent-queue's pr:
 # holds spent 5,241 failed REST calls on 2026-11-14. There <fields> is fixed: <jq> sees only what
 # so_forgejo_pr gives, plus statusCheckRollup when <fields> names it (else the status read is skipped).
-# The PR is the number on the checkout's own Forgejo remote: the ref names the GitHub mirror, whose
-# owner may differ. Else gh reads the repo the ref names, or a bare number from the checkout.
+# The forge is so_ref_forgejo's: the one the ref names, else the one the checkout lands on. On Forgejo the
+# PR is the number on that Forgejo remote; else gh reads the repo the ref names, or a bare number from the checkout.
 so_pr_view() {
   local n=${1##*#} repo pr ci rc=0
-  repo=$(so_forgejo_repo "$2") || rc=$?
+  repo=$(so_ref_forgejo "$1" "$2") || rc=$?
   if [ "$rc" -eq 2 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
@@ -631,6 +631,28 @@ so_pr_view() {
   elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
   else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
   fi
+}
+
+# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh).
+# A ref is the owner/repo of its PR's URL, case and all, so a remote of <checkout> whose URL names exactly
+# that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
+# Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
+# logged "could not read PR" and the item sat in running from 2026-12-01 (ar-7566); forge-failover is the
+# same in reverse. Only a remote on a so_forgejo_hosts host or github.com names a forge, so no token
+# goes to a host not listed. A ref no such remote names exactly, or one remotes on both forges name (a
+# mirror with the same owner, case and all), and a bare number are read where the checkout lands (so_forgejo_repo).
+so_ref_forgejo() {
+  local name url r fj='' gh=''
+  if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
+    for name in $(git -C "$2" remote 2>/dev/null); do
+      url=$(git -C "$2" remote get-url "$name" 2>/dev/null) && [ "$(url_repo "$url")" = "${1%#*}" ] || continue
+      if r=$(so_forgejo_remote "$2" "$name"); then fj=${r#* }
+      elif [ "$(url_host "$url")" = github.com ]; then gh=1; fi
+    done
+    if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
+    [ -n "$fj" ] || [ -z "$gh" ] || return 1
+  fi
+  so_forgejo_repo "$2"
 }
 
 # so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
