@@ -158,7 +158,7 @@ upsert_lock_drop() { [ -z "${UPSERT_LOCK_FD:-}" ] || exec {UPSERT_LOCK_FD}>&-; U
 
 # upsert_report <rows> [more]: the one line and the outcome after board_upsert; NOOP when it wrote
 # nothing, FAILED and status 1 when a row's write failed (UPSERT_FAILED). A failure is the last line,
-# since fleet-dispatch's triage_pass names a failed triage by its last line (ar-5583).
+# since fleet-dispatch's triage_snap names a failed triage by its last line (ar-5583).
 upsert_report() {
   local did="$UPSERT_ADDED added, $UPSERT_EDITED refreshed"
   [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
@@ -549,7 +549,7 @@ triage_ask_held() {
   return 1
 }
 
-# triage_pass <dry> <causes> -> one pass. It reads each source once into its own locals (ar-7459:
+# triage_snap <dry> <causes> -> one pass. It reads each source once into its own locals (ar-7459:
 # reading them twice cost about 12s a pass), which triage_hold_rows, triage_retire and log_lines read
 # through bash's dynamic scope while triage_act runs: TRIAGE_BOARD (the agent board rows prefixed
 # "--agent", then the sheet's prefixed "-"; TRIAGE_BOARD_READ 0 when the board is unreadable),
@@ -558,8 +558,9 @@ triage_ask_held() {
 # (TRIAGE_LOG_READ 0 when runs.jsonl is unreadable). The board is read only when triage_retire will
 # run, and before the queue: a row dispatch starts between the two reads then shows its item, so
 # row_in_hand never reads a just-started row as one no item holds.
-triage_pass() {
-  local TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_T TRIAGE_ITEMS TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_LINES TRIAGE_LOG_READ=1 sheet
+triage_snap() {
+  local TRIAGE_BOARD TRIAGE_BOARD_READ TRIAGE_T TRIAGE_ITEMS TRIAGE_ITEMS_READ TRIAGE_HOLDS TRIAGE_HOLDS_READ TRIAGE_LOG_LINES TRIAGE_LOG_READ sheet
+  TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_READ=1
   TRIAGE_GONE=$(triage_reset_gone "$1")
   if [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
     TRIAGE_BOARD_READ=1
@@ -576,7 +577,7 @@ triage_pass() {
 }
 
 # triage_hold_rows -> a row per red that counts against a cleanup merge, naming each merge, from
-# triage_pass's holds: none when the queue was unreadable, and the ones read when a repo's runs were not
+# triage_snap's holds: none when the queue was unreadable, and the ones read when a repo's runs were not
 triage_hold_rows() {
   [ "${TRIAGE_ITEMS_READ:-}" = 1 ] && [ -n "${TRIAGE_HOLDS:-}" ] || return 0
   jq -r "$JQ_LIB"'(.merges | map("\(.slug) (PR \(.n) at \(.sha[0:8]))") | join(", ")) as $m
@@ -613,7 +614,7 @@ row_in_hand() {
 # could not be read, every unit row when systemctl cannot list the failed units, every alert row unless the alert watch is read (alerts_readable), and a ci- hold whose
 # merge has left the REDS_DAYS window hold_reds reads. A row
 # that fails to close is said and tried again next pass: retiring never stops new reds being filed.
-# Reads triage_pass's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
+# Reads triage_snap's snapshot, and takes the pass's row keys (the cut -f1 of every row it built,
 # its hold rows among them) rather than building them again. Leaves the count in TRIAGE_RETIRED.
 triage_retire() {
   local dry=$1 scope t=$TRIAGE_T items=$TRIAGE_ITEMS live slugs title raw key recent logs_read=$TRIAGE_LOG_READ runner units_read=1 alerts_read n
@@ -699,10 +700,10 @@ cmd_triage() {
       ;;
     *) say "usage: fleet-triage triage [--dry-run|--causes|--coverage|--route <key>...|--backs <cause> <before epoch> [<watch>]]"; return 2 ;;
   esac
-  triage_pass "$dry" "$causes"
+  triage_snap "$dry" "$causes"
 }
 
-# triage_act <dry> <causes> -> builds the pass's rows from triage_pass's reads, then lists them (dry),
+# triage_act <dry> <causes> -> builds the pass's rows from triage_snap's reads, then lists them (dry),
 # prints their causes, or files, queues and retires them.
 triage_act() {
   local dry=$1 causes=$2 rows keys filed q h gone did extra key route tags

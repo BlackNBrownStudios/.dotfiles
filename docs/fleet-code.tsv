@@ -1641,7 +1641,7 @@ fleet-bench	triage_spent_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_held_write	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_coverage	.local/src/fleet-bench/lib/routes.sh
 fleet-bench	triage_owned_closed	.local/src/fleet-bench/lib/routes.sh
-fleet-bench	triage_pass	.local/src/fleet-triage/lib/triage.sh
+fleet-bench	triage_snap	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	triage_hold_rows	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	alerts_readable	.local/src/fleet-triage/lib/triage.sh
 fleet-bench	row_in_hand	.local/src/fleet-triage/lib/triage.sh
