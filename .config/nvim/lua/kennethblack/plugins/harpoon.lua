@@ -44,17 +44,25 @@ return {
 
         -- Keys in the quick menu only: X closes the menu (which saves its lines) and then clears,
         -- so the save cannot land over the clear; J/K move the row under the cursor, saved on close.
+        -- ? lists these plus harpoon's own menu keys, so the help is read from the maps themselves.
+        local menu_keys = {
+            { "X", function()
+                harpoon.ui:toggle_quick_menu()
+                clear()
+            end, "clear the list" },
+            { "J", "<cmd>silent! move .+1<CR>", "move row down" },
+            { "K", "<cmd>silent! move .-2<CR>", "move row up" },
+        }
+        local help = { "<CR>  open the file", "dd    remove the row", "q     save and close" }
+        for _, k in ipairs(menu_keys) do table.insert(help, ("%-5s %s"):format(k[1], k[3])) end
         harpoon:extend({
             UI_CREATE = function(cx)
-                local function map(lhs, rhs, desc)
-                    vim.keymap.set("n", lhs, rhs, { buffer = cx.bufnr, silent = true, desc = desc })
+                for _, k in ipairs(menu_keys) do
+                    vim.keymap.set("n", k[1], k[2], { buffer = cx.bufnr, silent = true, desc = "Harpoon menu: " .. k[3] })
                 end
-                map("X", function()
-                    harpoon.ui:toggle_quick_menu()
-                    clear()
-                end, "Harpoon menu: clear the list")
-                map("J", "<cmd>silent! move .+1<CR>", "Harpoon menu: move row down")
-                map("K", "<cmd>silent! move .-2<CR>", "Harpoon menu: move row up")
+                vim.keymap.set("n", "?", function()
+                    vim.notify(table.concat(help, "\n"), vim.log.levels.INFO, { title = "harpoon menu" })
+                end, { buffer = cx.bufnr, silent = true, desc = "Harpoon menu: list the menu keys" })
             end,
         })
         vim.keymap.set("n", "<leader>a", function() harpoon:list():add() end, { desc = "Harpoon: add file" })
