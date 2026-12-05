@@ -679,7 +679,7 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
     // The old words land there.
     assert_eq!(
         resolve("kblab").unwrap().sections,
-        ["agents", "vitals", "ops"]
+        ["work", "agents", "vitals", "ops"]
     );
     for (tab, old) in [
         ("home", "vitals"),

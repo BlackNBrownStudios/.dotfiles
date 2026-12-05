@@ -1,6 +1,6 @@
 //! The Overview tab, the first page of the first site (`hub_core::layout::SITES`): is everything
-//! OK. The vitals, fleet-bench's KPIs against their targets (they were Home's until 2026-12-02),
-//! then the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's cards are.
+//! OK. Work's, the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's
+//! cards are, with the vitals, fleet-bench's KPIs against their targets, under AGENTS as on the web.
 //! The vitals read is Prometheus's, the one Infra and Home's cards already hold.
 
 use hub_core::cards::Card;
@@ -12,10 +12,29 @@ use ratatui::text::{Line, Span};
 use crate::fit::clip_line;
 use crate::fmt::Palette;
 
-/// The Overview as lines: the vitals, or why there are none (Prometheus unread or silent), then
-/// each section of `cards` (`hub_core::cards::overview`) with its heading; a section with no card says so.
+/// The Overview as lines: each section of `cards` (`hub_core::cards::overview`) with its heading,
+/// the vitals or why there are none (Prometheus unread or silent) under AGENTS; a section with no
+/// card says so.
 pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = match infra {
+    let mut out = vec![];
+    for s in hub_core::cards::overview(cards) {
+        out.push(Line::raw(""));
+        out.push(Line::styled(s.title.to_uppercase(), p.head()));
+        if s.site == "agents" {
+            out.extend(vitals_or_why(infra, p, w));
+        }
+        if s.cards.is_empty() {
+            out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
+        } else {
+            out.extend(crate::hometab::cards(&s.cards, p, w));
+        }
+    }
+    out
+}
+
+/// The vitals, or the one line saying why there are none.
+fn vitals_or_why(infra: Option<&Infra>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    match infra {
         None => vec![Line::styled("Reading Prometheus...", p.dim())],
         Some(i) => match hub_core::vitals::read(i) {
             Some(v) => vitals(&v, p, w),
@@ -27,17 +46,7 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
                 p.warn(),
             )],
         },
-    };
-    for s in hub_core::cards::overview(cards) {
-        out.push(Line::raw(""));
-        out.push(Line::styled(s.title.to_uppercase(), p.head()));
-        if s.cards.is_empty() {
-            out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
-        } else {
-            out.extend(crate::hometab::cards(&s.cards, p, w));
-        }
     }
-    out
 }
 
 /// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row
@@ -151,32 +160,42 @@ mod tests {
     fn no_prometheus_read_says_so_never_an_all_clear() {
         let p = Palette { no_color: true };
         let none = |l: Vec<Line<'static>>| l.iter().map(plain).collect::<Vec<_>>().join("\n");
-        assert!(none(page(None, vec![], p, 80)).starts_with("Reading Prometheus...\n"));
+        assert!(none(page(None, vec![], p, 80)).contains("\nAGENTS\nReading Prometheus...\n"));
         let down = Infra {
             error: Some("timed out".into()),
             ..Default::default()
         };
         assert!(none(page(Some(&down), vec![], p, 80))
-            .starts_with("VITALS    not read: Prometheus timed out"));
+            .contains("\nAGENTS\nVITALS    not read: Prometheus timed out"));
     }
 
     #[test]
-    fn the_sections_follow_the_vitals_agents_then_ops_and_no_money() {
+    fn the_sections_are_work_agents_then_ops_and_no_money() {
         let p = Palette { no_color: true };
-        let text = page(None, hub_core::cards::grid(&Default::default()), p, 100)
+        let mut cards = vec![hub_core::cards::needs(&Default::default(), 0)];
+        cards.extend(hub_core::cards::grid(&Default::default()));
+        let text = page(None, cards, p, 100)
             .iter()
             .map(plain)
             .collect::<Vec<_>>()
             .join("\n");
-        let (a, o) = (text.find("AGENTS").unwrap(), text.find("OPS").unwrap());
-        assert!(a < o, "{text}");
+        let (w, a, o) = (
+            text.find("WORK").unwrap(),
+            text.find("AGENTS").unwrap(),
+            text.find("OPS").unwrap(),
+        );
+        assert!(w < a && a < o, "{text}");
+        let vitals = text.find("Reading Prometheus").unwrap();
         assert!(
-            text[a..o].contains("SESSIONS") && text[o..].contains("ALERTS"),
-            "{text}"
+            a < vitals && vitals < o,
+            "the vitals sit under AGENTS: {text}"
         );
         assert!(
-            !text.contains("MONEY") && !text.contains("NEEDS YOU"),
+            text[w..a].contains("NEEDS YOU")
+                && text[a..o].contains("SESSIONS")
+                && text[o..].contains("ALERTS"),
             "{text}"
         );
+        assert!(!text.contains("MONEY"), "{text}");
     }
 }
