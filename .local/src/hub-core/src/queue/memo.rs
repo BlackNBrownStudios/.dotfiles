@@ -129,13 +129,15 @@ impl<T> Slot<T> {
         Ok(v)
     }
 
-    /// What a read started by `get_or_lapsed` found: kept under `key` when it is `Ok`, dropped when
-    /// it failed, so the next caller reads it and shows that error. Either only while the kept
-    /// value is still the one read under `was`, so it never replaces a newer read.
-    pub(super) fn replace(&self, was: &Key, key: Key, read: Result<T, String>) {
+    /// What a read started by `get_or_lapsed` under `key` found: kept when it is `Ok`, dropped
+    /// when it failed, so the next caller reads it and shows that error. Either only while the
+    /// kept value is still under `key`, so it never replaces a read a changed key made.
+    pub(super) fn replace(&self, key: &Key, read: Result<T, String>) {
         let mut kept = self.kept.lock().unwrap_or_else(|e| e.into_inner());
-        if kept.as_ref().is_some_and(|(k, _, _)| k == was) {
-            *kept = read.ok().map(|v| (key, Instant::now(), Arc::new(v)));
+        if kept.as_ref().is_some_and(|(k, _, _)| k == key) {
+            *kept = read
+                .ok()
+                .map(|v| (key.clone(), Instant::now(), Arc::new(v)));
         }
     }
 }
@@ -158,6 +160,7 @@ pub struct Memo {
     past: Arc<Slot<Vec<Item>>>,
     stats: Slot<Stats>,
     /// The background read of `past` last started, which a test joins (`Memo::settle`).
+    #[cfg(test)]
     refresh: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
 
@@ -172,6 +175,7 @@ impl Memo {
             today: Slot::new(),
             past: Arc::new(Slot::new()),
             stats: Slot::new(),
+            #[cfg(test)]
             refresh: Mutex::new(None),
         }
     }
@@ -196,11 +200,6 @@ impl Memo {
         })
     }
 
-    /// The store's items: `stamp` over this memo's store.
-    fn store(&self, active: bool, from: &str, until: Option<&str>) -> Option<Stamp> {
-        stamp(&self.store, active, from, until)
-    }
-
     /// The board sheets: <root>/<project>/<lane>/<sheet>, and <lane>/versions/<sheet>.
     fn boards(&self) -> Option<Stamp> {
         let mut boards = Stamp::default();
@@ -214,7 +213,7 @@ impl Memo {
     fn today_key(&self) -> Option<Key> {
         let since = days_ago(0);
         Some(Key {
-            store: self.store(true, &since, None)?,
+            store: stamp(&self.store, true, &since, None)?,
             boards: self.boards()?,
             since,
         })
@@ -269,20 +268,20 @@ impl Memo {
         )
     }
 
-    /// Read `past` on the background runner's own thread into its slot, unless a caller read it
-    /// again meanwhile (`Slot::replace`). False when the memo has no background runner.
-    fn refresh_past(&self, was: &Key) -> bool {
+    /// Read `past` under `key`, the one just made, on the background runner's own thread into
+    /// its slot, unless a changed key read it meanwhile (`Slot::replace`). A day that changes
+    /// during the read is a miss next time, as in `Slot::get`. False when the memo has no
+    /// background runner.
+    fn refresh_past(&self, key: &Key) -> bool {
         let Some(runner) = self.background.clone() else {
             return false;
         };
-        let (slot, store, was) = (Arc::clone(&self.past), self.store.clone(), was.clone());
-        let read = std::thread::spawn(move || {
-            if let Some(key) = past_key(&store) {
-                let read = read_past(&*runner, Some(&key));
-                slot.replace(&was, key, read);
-            }
-        });
-        *self.refresh.lock().unwrap_or_else(|e| e.into_inner()) = Some(read);
+        let (slot, key) = (Arc::clone(&self.past), key.clone());
+        let _read = std::thread::spawn(move || slot.replace(&key, read_past(&*runner, Some(&key))));
+        #[cfg(test)]
+        {
+            *self.refresh.lock().unwrap_or_else(|e| e.into_inner()) = Some(_read);
+        }
         true
     }
 

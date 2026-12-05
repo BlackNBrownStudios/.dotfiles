@@ -992,9 +992,9 @@ cmd_ended() {
     [inputs | fromjson? | select(type == "object" and .session_id and (.updated | type) == "number" and .updated >= $since)]
     | group_by(.session_id) | map(max_by(.updated)) | .[]' > "$work/reg.jsonl" || return 1
   # Only the outcome rows of a session this can list: one in the registry window, or one whose
-  # newest row is in it (so_latest_since).
+  # newest row is in it (so_latest with a SINCE).
   jq -r '.session_id' "$work/reg.jsonl" > "$work/reg.ids" || return 1
-  so_latest_since "$OUT" "$since" "$work/reg.ids" > "$work/latest.jsonl" || return 1
+  so_latest "$OUT" "$since" "$work/reg.ids" > "$work/latest.jsonl" || return 1
   # One grep over every transcript, its first entrypoint each (-m1 per file; -o can print two from
   # that line, so awk keeps the first). A missing transcript, or one with no entrypoint, is not
   # headless: grep exits nonzero for it, which must not fail the listing.

@@ -934,39 +934,27 @@ so_session_links() {
   [ "${PIPESTATUS[0]}" -le 1 ]
 }
 
-# so_latest OUT_DIR - the newest observation of every session, one JSON line each.
-# Prints nothing (and succeeds) when no outcome has been written yet.
-so_latest() {
-  local out="$1"
-  compgen -G "$out/*/*.jsonl" >/dev/null || return 0
-  cat "$out"/*/*.jsonl | jq -cn '
-    [inputs] | group_by(.session_id)
-    | map(max_by([.observed, .updated])) | .[]'
+# so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line
+# each: the one ranking every so_latest reader shares.
+so_newest() {
+  jq -cn '[inputs] | group_by(.session_id) | map(max_by([.observed, .updated])) | .[]'
 }
 
-# so_latest_of OUT PREFIX - so_latest for the sessions whose id starts with PREFIX alone: grep picks
-# their lines before jq parses anything, so one card reads its own rows, not the whole store (20 ms
-# against 1 s on 29 MB, 2026-11-13). A line naming the prefix only in a nested field gets through
-# grep; the caller's select on .session_id drops it.
-so_latest_of() {
-  local out="$1" p="$2"
-  [[ "$p" =~ ^[0-9A-Za-z-]+$ ]] || return 1
-  compgen -G "$out/*/*.jsonl" >/dev/null || return 0
-  cat "$out"/*/*.jsonl | { grep -E "\"session_id\": *\"$p" || :; } | jq -cn '
-    [inputs] | group_by(.session_id)
-    | map(max_by([.observed, .updated])) | .[]'
-}
-
-# so_latest_since OUT SINCE IDS_FILE - so_latest for the sessions with a row updated at or after
-# SINCE (epoch seconds) and those IDS_FILE names, one id a line: every row of each, so its newest is
-# the one so_latest picks. A session left out has every row older, so a reader that keeps only
+# so_latest OUT_DIR [SINCE IDS_FILE] - the newest observation of every session, one JSON line each.
+# Prints nothing (and succeeds) when no outcome has been written yet. With SINCE (epoch seconds),
+# only the sessions with a row updated at or after it and those IDS_FILE names, one id a line:
+# every row of each, so its newest is the one the full read picks, and a reader that keeps only
 # rows updated since SINCE loses nothing. One awk reads the store twice before jq parses anything
 # (agentctl-session-outcomes ended, which the Sessions table runs on each refresh: 0.6 s against
-# 2.4 s for so_latest on 90 MB at load 10, ar-7554). A row with no updated_epoch number counts as
-# new, and a row is kept for any session_id it names, so the guess only ever keeps too much.
-so_latest_since() {
-  local out="$1" since="$2" ids="$3"
+# 2.4 s for the full read of 90 MB at load 10, ar-7554). A row with no updated_epoch number counts
+# as new, and a row is kept for any session_id it names, so the guess only ever keeps too much.
+so_latest() {
+  local out="$1" since="${2:-}" ids="${3:-/dev/null}"
   compgen -G "$out/*/*.jsonl" >/dev/null || return 0
+  if [ -z "$since" ]; then
+    cat "$out"/*/*.jsonl | so_newest
+    return
+  fi
   # shellcheck disable=SC2016 # awk's own fields
   LC_ALL=C awk -v since="$since" '
     function sids(line,   p, n, s) {
@@ -988,9 +976,18 @@ so_latest_since() {
     pass == 0 { want[$0] = 1; next }
     pass == 1 { e = newest($0); if (e < 0 || e >= since) { n = sids($0); for (i = 1; i <= n; i++) want[id[i]] = 1 }; next }
     { n = sids($0); for (i = 1; i <= n; i++) if (id[i] in want) { print; next } }
-  ' pass=0 "$ids" pass=1 "$out"/*/*.jsonl pass=2 "$out"/*/*.jsonl | jq -cn '
-    [inputs] | group_by(.session_id)
-    | map(max_by([.observed, .updated])) | .[]'
+  ' pass=0 "$ids" pass=1 "$out"/*/*.jsonl pass=2 "$out"/*/*.jsonl | so_newest
+}
+
+# so_latest_of OUT PREFIX - so_latest for the sessions whose id starts with PREFIX alone: grep picks
+# their lines before jq parses anything, so one card reads its own rows, not the whole store (20 ms
+# against 1 s on 29 MB, 2026-11-13). A line naming the prefix only in a nested field gets through
+# grep; the caller's select on .session_id drops it.
+so_latest_of() {
+  local out="$1" p="$2"
+  [[ "$p" =~ ^[0-9A-Za-z-]+$ ]] || return 1
+  compgen -G "$out/*/*.jsonl" >/dev/null || return 0
+  cat "$out"/*/*.jsonl | { grep -E "\"session_id\": *\"$p" || :; } | so_newest
 }
 
 # so_friction_def - the ONE ranking every reader uses: a sort key for "look at this

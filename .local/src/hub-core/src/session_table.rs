@@ -383,9 +383,21 @@ fn ended_since(out: &str, since: i64) -> Vec<Ended> {
         .collect()
 }
 
-/// Read the feed. A source that fails leaves its part empty and says so in `errors`.
+/// Read the feed: the queue and `ended` side by side on a runner that allows it (`Runner::shared`),
+/// as agent-web reads them. A source that fails leaves its part empty and says so in `errors`.
 pub fn feed(runner: &dyn Runner, registry: &Path) -> Feed {
-    feed_from(registry, queue::list(runner, "all"), ended(runner))
+    let (items, ended) = match runner.shared() {
+        Some(r) => std::thread::scope(|s| {
+            let ended = s.spawn(|| ended(r));
+            let items = queue::list(r, "all");
+            let ended = ended
+                .join()
+                .unwrap_or_else(|_| Err("agentctl-session-outcomes ended: panicked".into()));
+            (items, ended)
+        }),
+        None => (queue::list(runner, "all"), ended(runner)),
+    };
+    feed_from(registry, items, ended)
 }
 
 /// The sessions that ended since local midnight (`agentctl-session-outcomes ended`), a read
