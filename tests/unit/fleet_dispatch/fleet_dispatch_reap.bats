@@ -548,7 +548,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
 }
 
-# died <slug> [<note>]: the item closed failed with reap_gone's note (or <note>).
+# died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).
 died() {
   agent-queue move "$1" done --status failed >/dev/null
   agent-queue set "$1" "note=${2:-session game-agent-3 ended before it closed the item}" >/dev/null

@@ -7,10 +7,9 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # reconcile_epics -- queue one verify item for each open epic whose every leaf has landed (epic-landed.jq,
 # the reading fleet-bench's landed_unverified counts): its session gathers proof of the outcome and closes the epic
 # on it (epic_verify_task), asking the human only when the proof is their word. Nothing else closes a
-# landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a slug
-# the queue ever held is never queued again: a verify that found gaps or was returned by hand waits for a
-# human or for the gap rows to land, which raises the count and queues the next check. One the cap bumped
-# unrun, or whose session died, is queued again (see the loop). A profile with board
+# landed epic (lifecycle.md, "Merged is not done"). Its slug carries the epic's done count, so a check
+# that found gaps waits for the gap rows to land, which raises the count and queues the next one; which
+# held slugs stay spent is the loop's comment. A profile with board
 # automation off gets none. Admission never holds its add (`from: auto:epics`, agent-queue admit),
 # however deep the queue: one item per landed epic. Its story row carries `#of/<epic>` (--epic), so
 # the item links the epic it checks; notes reads a `check(epics)` row as no leaf (epics::is_epic_check),
@@ -33,11 +32,11 @@ reconcile_epics() {
   [ -n "$landed" ] || return 0
   while IFS=$'\x1f' read -r prof project id done_ title; do
     slug="verify-$id-$done_"; try=1
-    # One lookup per try of a landed epic, active or done: the whole queue is seconds to read every pass.
-    # An item the cap bumped unrun (make_room: returned, "made room for ...") is queued again under its
-    # slug, linking its open row; make_room bumps only for an urgent, red or after-pull add, and this high
+    # A slug the queue ever held is spent, with two exceptions. One lookup per try of a landed epic, active
+    # or done: the whole queue is seconds to read every pass. An item the cap bumped unrun (make_room:
+    # returned, "made room for ...") is queued again under its slug, linking its open row; make_room bumps only for an urgent, red or after-pull add, and this high
     # add bumps nothing, so no ping-pong. One whose session ended with no PR (the head of its note is
-    # reap_gone's REAP_DIED_NOTE; an older run's, under `was:`, is not this one's) found
+    # settle_item's REAP_DIED_NOTE; an older run's, under `was:`, is not this one's) found
     # nothing, so it gets DISPATCH_FIX_TRIES runs as a board row does, each under its own slug
     # (verify-<epic>-<done>-t<N>), so the count needs no history read (ar-7592: two such epics sat in
     # landed_unverified). A hand return, any other close, an active item, or a show that answers but
