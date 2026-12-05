@@ -86,13 +86,19 @@ parked_partial() {
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.fix_tries // ""), (.partial_parked // "")] | join("|")')" "queued|||"
 }
 
-# ar-7559: agent-land's wait_handoff hands a partial off to review awaiting its final PR (end_reason handoff, awaiting:).
-@test "reap: a partial handed off awaiting its open PR waits on the checks, then gets a lander" {
-  # NEGATIVE CONTROL: without partial_awaits this first pass requeued it for its final landing while the checks ran.
+# handed_off_partial -- ar-7559: fix-crash merged one PR as a partial, and agent-land's wait_handoff handed it off to
+# review awaiting its last PR o/game#12 (end_reason handoff, awaiting:); its head is on the trunk.
+handed_off_partial() {
   pr_item OPEN
   agent-queue set fix-crash partial=yes >/dev/null
-  agent-queue move fix-crash review --end handoff --if running >/dev/null
-  agent-queue set fix-crash awaiting=o/game#12 >/dev/null
+  mkdir -p "$HOME/.claude/plans"
+  echo 'agent-land 12 --item fix-crash' > "$HOME/.claude/plans/fix-crash-land.md"
+  agent-queue handoff fix-crash --note "$HOME/.claude/plans/fix-crash-land.md" --dir "$SANDBOX/repos/game" --await o/game#12 >/dev/null
+}
+
+@test "reap: a partial handed off awaiting its open PR waits on the checks, then gets a lander" {
+  # NEGATIVE CONTROL: without partial_awaits this first pass requeued it for its final landing while the checks ran.
+  handed_off_partial
   printf 'OPEN - %s PENDING\n' "$H1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_success
@@ -108,10 +114,7 @@ parked_partial() {
 
 @test "reap: a partial handed off awaiting a PR no longer open goes back for its final landing, not a stuck row" {
   # NEGATIVE CONTROL (review of ar-7559): parked on the awaited PR whatever its state, this filed chore(land) at once.
-  pr_item OPEN
-  agent-queue set fix-crash partial=yes >/dev/null
-  agent-queue move fix-crash review --end handoff --if running >/dev/null
-  agent-queue set fix-crash awaiting=o/game#12 >/dev/null
+  handed_off_partial
   printf 'CLOSED - %s FAIL\n' "$H1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_success
