@@ -986,6 +986,11 @@ nrun() {
   "$AQ" set base pr= >/dev/null
   "$AQ" move base done --status ok >/dev/null
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|base=Org/game#7"
+  # An author closed cancelled stays a dead hold, review PR open or not.
+  "$AQ" add --project level --slug gone --running "b" >/dev/null
+  AGENT_CALLER_FAKE='{"kind":"dispatch"}' AGENT_QUEUE_START=0 CLAUDE_CODE_ENTRYPOINT= "$AQ" add --project level --slug validate-gone --after gone --pr Org/game#7 --tags validate --from auto:validate "review PR 7" >/dev/null
+  "$AQ" move gone done --status cancelled >/dev/null
+  assert_equal "$("$AQ" show validate-gone --json | jq -r '"\(.hold // "" | test("dead"))|\(.stacked_on // "")"')" "true|"
   # NEGATIVE CONTROL: once the review PR is no longer open, nothing stacks it.
   echo MERGED > "$SANDBOX/pr-7"; rm -rf "$AGENT_QUEUE_PR_CACHE"
   assert_equal "$("$AQ" show validate-base --json | jq -r '"\(.hold // "")|\(.stacked_on // "")"')" "|"
