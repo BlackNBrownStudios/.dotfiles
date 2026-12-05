@@ -1432,6 +1432,9 @@ fleet-bench	prio_origins	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	prio_defaults	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	row_last	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_grace	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_firsts	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphan_sight	.local/src/fleet-bench/lib/chain.sh
+fleet-bench	orphans_held	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	stores_behind	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphans_unless_behind	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	orphan_started_rows	.local/src/fleet-bench/lib/chain.sh

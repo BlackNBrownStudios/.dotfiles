@@ -569,40 +569,41 @@ LIB
   # a started row no active item names
   jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
-  # its item closed inside the orphan pass's DISPATCH_REAP_GRACE still owns it: agent-land closes the row in a
-  # second write after the move to done (ar-6517: hc-116, done 17:07:00, row closed 17:07:09); past the grace,
-  # or with no grace in the conf (the strict count), it counts
-  g5_done() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
-    item g5 done high board:game:g-5 "{\"status\":\"${2:-ok}\",\"finished\":\"$(date -u -d "@$((T0 - $1))" +%FT%TZ)\"}" >> "$DONE"; }
+  # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
+  # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
+  # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
+  # that each carved out one window). With no grace in the conf it is the strict count, as above.
+  g5() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
   printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  g5_done 30
+  rm -f "$seen"; g5
   run "$SUBJECT" chain --check
   assert_success
-  # a cancelled one too: reap's settle_row hands its row back on its next pass
-  restore; g5_done 30 cancelled
-  run "$SUBJECT" chain --check
+  assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
+  BENCH_NOW=$((T0 + 300)) run "$SUBJECT" chain --check
   assert_success
-  restore; g5_done 900
-  check 'board_orphan_started 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"; g5_done 30
-  check 'board_orphan_started 1 (max 0)'
-  # a row started inside the grace (the ingest record's newest started event) is not one yet: promote starts a row before
-  # its agent-queue add, which admission may refuse and un-start it (ar-6517: ar-6517 started 04:23:14, refused and
-  # un-started 04:23:17); started past the grace, or with no grace in the conf, it counts
-  g5_started() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
-    printf '{"ts":"%s","action":"started","from":"game","lane":"agent","id":"g-5"}\n' "$(date -d "@$((T0 - $1))" -Iseconds)" > "$BENCH_INGEST"; }
-  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  g5_started 5
-  run "$SUBJECT" chain --check
-  assert_success
-  restore; g5_started 900
-  check 'board_orphan_started 1 (max 0)'
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'board_orphan_started 1 (max 0)'
   # the table names the row it counts, so the watch's next fixer reads it, not a bare count
-  g5_started 900
-  run "$SUBJECT" chain
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" chain
   assert_line 'board_orphan_started: game:g-5'
+  # a count that reads it owned drops the sighting, so an orphan read after that starts over
   restore
-  rm -f "$BENCH_DISPATCH_CONF"; g5_started 5
+  BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
+  assert_success
+  assert_equal "$(cat "$seen")" $((T0 + 700))
+  g5
+  BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
+  assert_success
+  # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
+  # under it, the sighting holds (negative control)
+  printf '%s\ngame:g-5\t%s\n' $((T0 - 7200)) $((T0 - 7200)) > "$seen"
+  run "$SUBJECT" chain --check
+  assert_success
+  printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
+  check 'board_orphan_started 1 (max 0)'
+  rm -f "$BENCH_DISPATCH_CONF"; g5
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
