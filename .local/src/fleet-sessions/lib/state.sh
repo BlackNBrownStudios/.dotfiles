@@ -494,12 +494,8 @@ close_report() {
   [ "$(jq -r .close.verdict <<<"$1")" = now ]
 }
 
-# holder_state_file -> where the lease holder's rows for this worker land (worker_state_push), beside the
-# state document.
-holder_state_file() { echo "$(dirname "$STATE_FILE")/holder-state.json"; }
-
 # on_worker: another machine holds the fleet lease (fleet-lease held exit 1) and this one is a fleet
-# worker: the lease holder has pushed it a state file, or the roster lists it. Its own pass reads no PR
+# worker: the lease holder has pushed it the state document (`written_by` set), or the roster lists it. Its own pass reads no PR
 # store and no run ledger, so a row it builds is blind and close --self would never approve. With no
 # holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
 # must not leave the usual holder waiting on a push nobody sends.
@@ -507,12 +503,12 @@ on_worker() {
   local rc=0
   "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || return 1
-  [ -e "$(holder_state_file)" ] && return 0
+  jq -e '.written_by // empty' "$STATE_FILE" >/dev/null 2>&1 && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }
 
 # close_self_held: close --self on a worker, answered from the lease holder's row for this session
-# (holder_state_file, pushed each minute) through the one close chain, with this session as self. A
+# (the state document worker_state_push writes here each minute) through the one close chain, with this session as self. A
 # file older than FLEET_STATE_STALE_SECS, or none, or no row for this session yet, is a wait: a stale
 # row is not this session's state. The row can be that old, so what the checkout holds now (dirty
 # files, files off the default branch) is read here, where it is, and added as the blockers the row
@@ -521,7 +517,7 @@ on_worker() {
 # transcript and start for it.
 close_self_held() {
   local f doc age row cwd dirty=0 ahead=0 tx started wake
-  f="$(holder_state_file)"
+  f=$STATE_FILE
   doc="$(jq -c . "$f" 2>/dev/null)" && [ -n "$doc" ] \
     || { echo "after: the lease holder has sent no state to this worker yet ($f); ask again in a minute"; return 1; }
   age=$(( $(date +%s) - $(jq -r '.generated_epoch // 0' <<<"$doc") ))
@@ -622,23 +618,33 @@ held_item_now() {
                      | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 
-# worker_state_push <state document>: on the lease holder, each fleet worker with a session in the document gets
-# its own rows (and when the pass started) as holder-state.json beside its state document, over the one ssh
-# path, so close --self there answers from the holder's reads (close_self_held). A worker that does not answer
-# keeps its last file, which ages out.
+# worker_state_push <state document>: on the lease holder, every fleet worker this pass reached (the roster less
+# `silent`) gets the whole document as its own state.json, over the one ssh path: its rows lose their "<host>@"
+# prefix and host, the holder's rows gain them, `host` names the worker and `written_by` the holder. A worker's
+# own pass is blind (on_worker), so this is how its views (tmx pick, the hub Sessions tab, list_view) and
+# close --self (close_self_held) read the fleet. A worker that does not answer keeps its last file, which ages out.
 worker_state_push() {
   lease_held || return 0
   local h pids=()
-  fleet_hosts >/dev/null 2>&1
   while IFS= read -r h; do
-    [ -n "$h" ] || continue
-    jq -c --arg h "$h" '{generated_epoch, host: $h, sessions: [.sessions[] | select(.host == $h)]}' "$1" \
+    [ -n "$h" ] && [ "$h" != "$FLEET_HOST" ] || continue
+    worker_view "$h" "$1" \
       | FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'd=${XDG_STATE_HOME:-$HOME/.local/state}/fleet
-        mkdir -p "$d" && cat > "$d/holder-state.json.tmp" && mv -f "$d/holder-state.json.tmp" "$d/holder-state.json"' >/dev/null 2>&1 &
+        mkdir -p "$d" && cat > "$d/state.json.tmp" && mv -f "$d/state.json.tmp" "$d/state.json" && rm -f "$d/holder-state.json"' >/dev/null 2>&1 &
     pids+=("$!")
-  done < <(jq -r '[.sessions[].host // empty] | unique[]' "$1")
+  done < <(fleet_hosts 2>/dev/null | jq -r --slurpfile d "$1" '.name | select(IN($d[0].silent[]?.host) | not)')
   [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}"
   return 0
+}
+
+# worker_view <worker> <state document> -> the document as that worker reads it (worker_state_push).
+worker_view() {
+  jq -c --arg h "$1" --arg me "${FLEET_HOST:-}" '
+    .written_by = (.host // $me) | .host = $h
+    | .sessions |= map(
+        if .host == $h then .host = null | .target |= ltrimstr($h + "@")
+        elif .host == null then .host = $me | .target = ($me + "@" + .target)
+        else . end)' "$2"
 }
 
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
@@ -889,16 +895,16 @@ sessions_prom() {
 }
 
 # list_view: the bare table (a row per session, grouped by bucket) from the state document, the one
-# every view reads, so it costs no pass. On a worker the document is the lease holder's push, this
-# host's sessions only. Its age is the first line; one older than FLEET_STATE_STALE_SECS, or none, exits 1
+# every view reads, so it costs no pass. On a worker the document is the lease holder's push
+# (worker_state_push). Its age is the first line; one older than FLEET_STATE_STALE_SECS, or none, exits 1
 # naming --fresh (a full pass) and the timer, and never runs a pass of its own.
 list_view() {
   local f=$STATE_FILE where="" epoch age
   local fix="run \`fleet-sessions --fresh\` or check fleet-state.timer"
   if on_worker; then
     # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
-    f="$(holder_state_file)"; where=" (the lease holder's rows for this host only)"
-    fix="the lease holder pushes this host's rows each minute: ask again shortly, or check fleet-state.timer on the lease holder"
+    where=" (pushed by the lease holder)"
+    fix="the lease holder pushes this document each minute: ask again shortly, or check fleet-state.timer on the lease holder"
   fi
   [ -r "$f" ] || { echo "fleet-sessions: no state document at $f: $fix" >&2; return 1; }
   epoch="$(jq -r '.generated_epoch // empty' "$f" 2>/dev/null)"

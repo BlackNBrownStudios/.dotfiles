@@ -714,7 +714,7 @@ SH
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   # The holder's row for this session: working, nothing left. The session closes itself, so the
   # worker step does not keep it (the shepherd cannot type into its pane, but it needs no one to).
@@ -795,7 +795,7 @@ SH
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   # This worker's store polled before the merge; its refresh reads PR #11 MERGED (after_sync_).
   forgejo_stale_fixture
@@ -835,7 +835,7 @@ SH
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   # This worker's refreshed store reads the branch's PR #11 MERGED (after_sync_); the holder's store never listed it.
   forgejo_stale_fixture
@@ -890,7 +890,7 @@ SH
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   holder_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
 
@@ -912,25 +912,35 @@ SH
   assert_line --index 0 --partial "keep: land it: 1 file(s) not on the default branch here since the lease holder last read"
 }
 
-@test "the lease holder pushes each worker its own rows, and no one else (ar-3356)" {
+@test "the lease holder pushes each worker the whole document from its side, as its state.json" {
   rm -f "$SANDBOX/lease-held"
   export FLEET_HOST=state FLEET_STATE_FILE="$SANDBOX/holder/state.json" XDG_STATE_HOME="$SANDBOX/worker-state"
-  mkdir -p "$SANDBOX/holder"
+  mkdir -p "$SANDBOX/holder" "$XDG_STATE_HOME/fleet"
   worker_ssh
-  jq -nc '{generated_epoch: 1000, sessions: [
+  : > "$XDG_STATE_HOME/fleet/holder-state.json"
+  jq -nc '{generated_epoch: 1000, host: "state", silent: [], sessions: [
     {session_id: "a", host: "razer-laptop", target: "razer-laptop@lab/a:1"},
-    {session_id: "b", host: null, target: "lab/b:1"}]}' > "$FLEET_STATE_FILE"
+    {session_id: "b", host: null, target: "hub/b:3"},
+    {session_id: "c", host: "asus", target: "asus@lab/c:1"}]}' > "$FLEET_STATE_FILE"
   # Not the holder: nothing leaves.
   worker_state_push "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
   : > "$SANDBOX/lease-held"
   worker_state_push "$FLEET_STATE_FILE"
-  local got="$XDG_STATE_HOME/fleet/holder-state.json"
-  assert_equal "$(jq -c '[.generated_epoch, .host, [.sessions[].session_id]]' "$got")" '[1000,"razer-laptop",["a"]]'
+  local got="$XDG_STATE_HOME/fleet/state.json"
+  # The worker's rows are local there, the holder's carry its name, a third machine's are as they were.
+  assert_equal "$(jq -c '[.generated_epoch, .host, .written_by, [.sessions[] | [.session_id, .host, .target]]]' "$got")" \
+    '[1000,"razer-laptop","state",[["a",null,"lab/a:1"],["b","state","state@hub/b:3"],["c","asus","asus@lab/c:1"]]]'
   [ ! -e "$got.tmp" ]
+  [ ! -e "$XDG_STATE_HOME/fleet/holder-state.json" ]
+  # A worker the pass could not read gets nothing.
+  rm -f "$SANDBOX/ssh.log"
+  jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+  worker_state_push "$FLEET_STATE_FILE"
+  [ ! -e "$SANDBOX/ssh.log" ]
   # A worker that does not answer is left as it was, and the pass goes on.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
-  jq -c '.generated_epoch = 2000' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+  jq -c '.generated_epoch = 2000 | .silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
   run worker_state_push "$FLEET_STATE_FILE"
   assert_success
   assert_equal "$(jq -r .generated_epoch "$got")" 1000
@@ -1057,16 +1067,15 @@ SH
   [ -z "$output" ]
 }
 
-@test "bare fleet-sessions on a worker reads the lease holder's pushed rows, not the old local document" {
+@test "bare fleet-sessions on a worker reads the document the lease holder pushed" {
   bats_require_minimum_version 1.5.0
   export FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
   rm -f "$SANDBOX/lease-held"
-  list_doc 5000 > "$FLEET_STATE_FILE"
-  list_doc 30 | jq '.sessions |= map(select(.target == "lab/w2:1")) | .main = []' > "$SANDBOX/state/holder-state.json"
+  list_doc 30 | jq '.sessions |= map(select(.target == "lab/w2:1")) | .main = [] | .written_by = "cachyos"' > "$FLEET_STATE_FILE"
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions"
   assert_success
-  assert_line --index 0 --regexp "^state document 0m old \(the lease holder's rows for this host only\)"
+  assert_line --index 0 --regexp "^state document 0m old \(pushed by the lease holder\)"
   assert_line --index 1 WORKING
   [ "${#lines[@]}" = 3 ]
 }
@@ -1078,7 +1087,7 @@ SH
   rm -f "$SANDBOX/lease-held"
   export FLEET_HOST=razer-laptop
   worker_ssh
-  # no holder-state.json, but on the roster: a worker, told to wait for the holder and not to run --fresh
+  # no pushed document, but on the roster: a worker, told to wait for the holder and not to run --fresh
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions"
   assert_failure 1
   [[ "$stderr" == *"no state document"*"lease holder"* ]]
