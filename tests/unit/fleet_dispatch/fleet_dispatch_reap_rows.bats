@@ -514,6 +514,32 @@ rerun_item() {
   assert_output --partial 'gm-36 (game, #after/hm-35: '
 }
 
+@test "reap follows a dead #after/ gate through each dup close to the copy the dropped row's drop names (ar-5747)" {
+  project game beta "$SANDBOX/repos/game"
+  # gm-50 was folded into gm-51, folded into gm-52, which dispatch dropped to the sheet as hm-52 (apo-181 on ucp-4157, 2026-12-04)
+  row game human gm-50 "- [x] feat(game): store upload (agent row gm-49) <!-- id:gm-50 dup:gm-51 -->"
+  row game agent gm-51 "- [x] feat(game): store upload again $T <!-- id:gm-51 dup:gm-52 -->"
+  row game agent gm-52 "- [x] feat(game): store upload, final $T <!-- id:gm-52 dropped: on the game sheet as hm-52: dispatch skipped it (too-big) -->"
+  row game human hm-52 "- [ ] feat(game): store upload, final (agent row gm-52) <!-- id:hm-52 -->"
+  row game agent gm-53 "- [ ] feat(game): store page $T #after/gm-50 <!-- id:gm-53 -->"
+  # NEGATIVE CONTROL: a dup cycle that never reaches a drop moves nothing and still ends
+  row game agent gm-60 "- [x] feat(game): loop a $T <!-- id:gm-60 dup:gm-61 -->"
+  row game agent gm-61 "- [x] feat(game): loop b $T <!-- id:gm-61 dup:gm-60 -->"
+  row game agent gm-62 "- [ ] feat(game): waits on the loop $T #after/gm-60 <!-- id:gm-62 -->"
+  # NEGATIVE CONTROL: folded into a row that was dropped with no copy: nowhere to follow
+  row game agent gm-70 "- [x] feat(game): folded away $T <!-- id:gm-70 dup:gm-71 -->"
+  row game agent gm-71 "- [x] feat(game): dropped for good $T <!-- id:gm-71 dropped: moved: improvements.md -->"
+  row game agent gm-72 "- [ ] feat(game): waits on the fold $T #after/gm-70 <!-- id:gm-72 -->"
+  run follow_moved_gates
+  assert_success
+  local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  # NEGATIVE CONTROL: before ar-5747 the copy was read from gm-50's own marker, which names none, so this stayed #after/gm-50
+  grep -q '^- \[ \] feat(game): store page .*#after/hm-52 <!-- id:gm-53 -->' <<<"$agent"
+  grep -q 'moved game row gm-53 from #after/gm-50 to #after/hm-52: row gm-50 (folded into gm-52) went there' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q '^- \[ \] feat(game): waits on the loop .*#after/gm-60 <!-- id:gm-62 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on the fold .*#after/gm-70 <!-- id:gm-72 -->' <<<"$agent"
+}
+
 @test "file_row says the new row's id, which skip_exits writes into the drop that follow_moved_gates reads (ar-4825)" {
   np() { printf -- '- [ ] feat(game): pin bump (agent row gm-20) <!-- id:hm-20 -->\n'; }
   run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"

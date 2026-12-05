@@ -253,6 +253,8 @@ case "${args[0]}" in
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
             marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
+            # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
+            dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
       done | jq -sc "{rows: map(select(.state != \"done\")), done: map(select(.state == \"done\")), $of}" |
         # $F/later.version names a release past the open one (v2.0.0): its open rows answer only --id, as the real feed lists the open release alone

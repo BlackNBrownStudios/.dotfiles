@@ -305,17 +305,31 @@ settle_answered_gates() {
 # queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
 # four agent rows waited on the dropped originals (ar-5747).
 follow_moved_gates() {
-  local board prof p lane id t g old to c dead_json copy_json
-  local -a lf adds ids=()
-  local -A COPY=()
+  local board prof p lane id t g old to c end dead_json copy_json more
+  local -a lf adds ids=() want=()
+  local -A COPY=() DUP=() SEEN=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   for g in "${!GATE_ST[@]}"; do
-    [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && ids+=(--id "${g#after/}")
+    [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && want+=("${g#after/}")
   done
-  [ ${#ids[@]} -gt 0 ] || return 0
-  dead_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
+  [ ${#want[@]} -gt 0 ] || return 0
+  # A row dup-closed into one later dropped reads dead through that row (agent-queue gate, rows_state), so
+  # its copy is named in that row's drop: each dup close is read too, until every id is read (a cycle ends
+  # it). Why: apo-181 waited on ucp-4157, folded into ucp-4232, dropped to the sheet as ucp-4240 (ar-5747).
+  dead_json='{"rows": []}'
+  while [ ${#want[@]} -gt 0 ]; do
+    ids=()
+    for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
+    more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
+    dead_json=$(jq -c --argjson m "$more" '.rows += ($m.rows // [])' <<<"$dead_json") || return 0
+    want=()
+    while IFS=$'\t' read -r old to; do
+      DUP[$old]=$to
+      [ -n "${SEEN[$to]:-}" ] || { SEEN[$to]=1; want+=("$to"); }
+    done < <(jq -r '.rows[]? | select(.id != null and (.dup // "") != "") | [.id, .dup] | @tsv' <<<"$more")
+  done
   ids=()
   while IFS=$'\t' read -r old to; do
     COPY[$old]=$to
@@ -330,11 +344,12 @@ follow_moved_gates() {
   while IFS=$'\x1f' read -r prof p lane id t; do
     for g in $t; do
       [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
-      old=${g#after/}
-      to=$(jq -r --arg c "${COPY[$old]:-}" --arg self "$id" '($c | split(" ")) as $cs | [.rows[]?
+      old=${g#after/} end=${g#after/}
+      for c in "${!DUP[@]}"; do [ -n "${DUP[$end]:-}" ] || break; end=${DUP[$end]}; done
+      to=$(jq -r --arg c "${COPY[$end]:-}" --arg self "$id" '($c | split(" ")) as $cs | [.rows[]?
         | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
         | unique | join(" ")' <<<"$copy_json")
-      [ -n "$to" ] || [ -n "${COPY[$old]:-}" ] || to=$(jq -r --arg m "(agent row $old)" --arg self "$id" 'first(.rows[]?
+      [ -n "$to" ] || [ -n "${COPY[$end]:-}" ] || to=$(jq -r --arg m "(agent row $end)" --arg self "$id" 'first(.rows[]?
         | select(.lane == "human" and .state == "open" and .id != null and .id != $self
             and ((.raw // "") | contains($m)))) | .id' <<<"$board")
       [ -n "$to" ] || continue
@@ -342,7 +357,7 @@ follow_moved_gates() {
       [ "$lane" != agent ] || lf=(--agent)
       for c in $to; do adds+=(--add "after/$c"); done
       if np "$prof" ptask "$p" "${lf[@]}" tag --remove "$g" "${adds[@]}" "$id" </dev/null >/dev/null 2>&1; then
-        logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old went there"
+        logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old$([ "$end" = "$old" ] || echo " (folded into $end)") went there"
       else
         say "follow_moved_gates: could not retag $p row $id from #$g to #after/${to// / #after/}"
       fi
