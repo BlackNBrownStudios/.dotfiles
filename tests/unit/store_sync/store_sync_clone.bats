@@ -232,6 +232,8 @@ SH
   for m in a b; do
     printf 'due %s\n' $m > "$SANDBOX/$m/shepherd/.due"; printf '{"could_start":"%s"}\n' $m > "$SANDBOX/$m/dispatch/headroom.json"
     printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"
+    printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.0.counts"
+    printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.1796.counts"
   done
   run on a
   assert_success
@@ -250,6 +252,8 @@ SH
   assert_equal "$(show "$ORIGIN" shepherd/.due)" 'due a'
   assert_equal "$(show "$ORIGIN" dispatch/headroom.json)" '{"could_start":"a"}'
   assert_equal "$(show "$ORIGIN" bench/findings.last)" a
+  assert_equal "$(show "$ORIGIN" bench/chain.0.counts)" $'1\nk=a'
+  assert_equal "$(show "$ORIGIN" bench/chain.1796.counts)" $'1\nk=a'
   assert_equal "$(show "$ORIGIN" shepherd/0bb7fbc0)" 'id: a'
   run git -C "$SANDBOX/b" status --porcelain
   assert_output ''
