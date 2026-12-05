@@ -1,0 +1,143 @@
+#!/usr/bin/env bats
+# agent-land lib/core.sh: die, fail and the land_failed record, aq_retry, land_item_json, net_error and net_retry, and the usage exit.
+# Each case sources the lib into the test and stubs what the function calls (agent-queue on PATH, chain_event as a function); the setup is in common.bash beside it.
+# shard-seconds: 6 (an estimate, never measured)
+
+load 'common'
+
+# core: the lib in this shell, with the entry's knobs at test values and chain_event logging its args.
+core() {
+  # shellcheck source=../../../.local/src/agent-land/lib/core.sh
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  QUEUE_BUSY=75 QUEUE_TRIES=3 CHECKS_NET_TRIES=2 CHECKS_POLL=0
+  chain_event() { printf '%s\n' "$*" >>"$BATS_TEST_TMPDIR/chain.log"; }
+}
+
+# flunk <why>: fails the test. The lib's own fail shadows bats-assert's once core has run.
+flunk() { printf '%s\n' "$*" >&2; return 1; }
+
+# queue_seq <rc>...: agent-queue exits with each rc in turn (the last repeats), printing out:<n> and err:<n> on each call.
+queue_seq() {
+  printf '%s\n' "$@" >"$BATS_TEST_TMPDIR/aq.seq"
+  rm -f "$SANDBOX/bin/agent-queue"   # never write through a link the sandbox made
+  cat >"$SANDBOX/bin/agent-queue" <<STUB
+#!/usr/bin/env bash
+q="$BATS_TEST_TMPDIR/aq.seq"; n=\$(( \$(cat "$BATS_TEST_TMPDIR/aq.n" 2>/dev/null || echo 0) + 1 )); echo "\$n" >"$BATS_TEST_TMPDIR/aq.n"
+rc=\$(sed -n "\${n}p" "\$q"); [ -n "\$rc" ] || rc=\$(tail -1 "\$q")
+echo "out:\$n"; echo "err:\$n" >&2
+exit "\$rc"
+STUB
+  chmod +x "$SANDBOX/bin/agent-queue"
+}
+
+@test "core die and usage: die says agent-land: <why> and exits 2; --help prints the header and an unknown flag dies" {
+  core
+  run --separate-stderr die 'no PR given'
+  assert_failure 2
+  assert_equal "$stderr" 'agent-land: no PR given'
+  run --separate-stderr "$LAND" --help
+  assert_failure 2
+  assert_equal "${stderr_lines[0]}" 'agent-land - land a gated PR and record it in one call, so a green gate costs no model call.'
+  run --separate-stderr "$LAND" 42 --bogus
+  assert_failure 2
+  assert_equal "$stderr" 'agent-land: unknown flag: --bogus'
+}
+
+@test "core fail: names the step, records land-failed, and once merged says only the record is left and how to finish it" {
+  core
+  project=game pr=42 item=ship
+  run --separate-stderr fail checks 'red: lint'
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: checks failed: red: lint'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game #42 --item ship --pr  --why checks: red: lint'
+  rm "$BATS_TEST_TMPDIR/chain.log"
+  # Merged: the hint names the re-run with the repo and item, and the record says merged.
+  pr_landed=1 merged=1 repo=o/r pr_ref=o/r#42
+  run --separate-stderr fail record 'agent-queue move: lock busy'
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: record failed: agent-queue move: lock busy; #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game o/r#42 --item ship --pr o/r#42 --why merged, but record: agent-queue move: lock busy; #42 is merged and only its record is left: re-run agent-land 42 --repo o/r --item ship to finish it'
+}
+
+@test "core land_failed: a dry run and the refusals (repo, match, head, review, outage) record nothing; any other step does" {
+  core
+  project=game pr=42 item=ship
+  for step in repo match head review outage; do
+    land_failed "$step" x
+  done
+  dry=1 land_failed checks x
+  [ ! -e "$BATS_TEST_TMPDIR/chain.log" ] || flunk "recorded: $(cat "$BATS_TEST_TMPDIR/chain.log")"
+  # Negative control: the same call on a step that began to land records it.
+  dry=0 land_failed merge 'not mergeable'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/chain.log")" 'land land-failed game #42 --item ship --pr  --why merge: not mergeable'
+}
+
+@test "core aq_retry: retries a busy queue up to QUEUE_TRIES, passes stdout through, and shows only the last try's stderr" {
+  core
+  queue_seq 75 75 0
+  run --separate-stderr aq_retry show ship
+  assert_success
+  assert_equal "$output" $'out:1\nout:2\nout:3'
+  assert_equal "$stderr" 'err:3'
+  # Busy every time: QUEUE_TRIES calls, then the busy code.
+  rm "$BATS_TEST_TMPDIR/aq.n"; queue_seq 75
+  run --separate-stderr aq_retry show ship
+  assert_failure 75
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/aq.n")" 3
+  # Any other failure is not retried.
+  rm "$BATS_TEST_TMPDIR/aq.n"; queue_seq 1 0
+  run --separate-stderr aq_retry show ship
+  assert_failure 1
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/aq.n")" 1
+  assert_equal "$stderr" 'err:1'
+}
+
+@test "core land_item_json: the item's JSON alone on stdout, a warning on stderr; a failed show fails the item step with its last line" {
+  core
+  item=ship project=game pr=42
+  rm -f "$SANDBOX/bin/agent-queue"
+  cat >"$SANDBOX/bin/agent-queue" <<'STUB'
+#!/usr/bin/env bash
+echo 'agent-queue: plan phase moved' >&2
+echo '{"slug":"ship","state":"running"}'
+STUB
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run --separate-stderr land_item_json
+  assert_success
+  assert_equal "$(jq -r .slug <<<"$output")" ship
+  assert_equal "$stderr" 'agent-queue: plan phase moved'
+  rm -f "$SANDBOX/bin/agent-queue"
+  printf '#!/usr/bin/env bash\necho first >&2\necho "agent-queue: no item ship" >&2\nexit 1\n' >"$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  run --separate-stderr land_item_json
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: item failed: agent-queue show: agent-queue: no item ship'
+  assert_equal "$output" ''
+}
+
+@test "core net_error: a reset, refusal, timeout or 5xx on the last line is a network error; a 4xx or one on an earlier line is not" {
+  core
+  for e in 'read: connection reset by peer' 'dial tcp: Connection refused' 'i/o timeout' 'net/http: TLS handshake timeout' \
+    'context deadline exceeded' 'unexpected EOF' 'gh: Server Error (HTTP 500)' 'HTTP 502' 'HTTP 503' 'HTTP 504' \
+    'forgejo: the proxy in front of Forgejo refused the call'; do
+    net_error "first line"$'\n'"$e" || flunk "not a network error: $e"
+  done
+  for e in 'gh: Not Found (HTTP 404)' 'API rate limit exceeded (HTTP 403)' 'HTTP 5000' ''; do
+    ! net_error "$e" || flunk "read as a network error: $e"
+  done
+  ! net_error $'HTTP 502\nno checks reported on the branch' || flunk 'an earlier line counted'
+}
+
+@test "core net_retry: says each retry up to CHECKS_NET_TRIES, then fails the checks step with the last line" {
+  core
+  project=game pr=42 item=ship net=0
+  run net_retry 'HTTP 502'
+  assert_success
+  assert_output 'checks: lost the connection to the API (1 of 2 retries), reading again'
+  net_retry 'HTTP 502' >/dev/null
+  net_retry 'HTTP 502' >/dev/null
+  assert_equal "$net" 2
+  run --separate-stderr net_retry $'x\nHTTP 504'
+  assert_failure 1
+  assert_equal "$stderr" 'agent-land: checks failed: lost the connection to the API 3 times: HTTP 504'
+}
