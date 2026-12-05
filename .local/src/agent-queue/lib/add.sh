@@ -568,7 +568,8 @@ add_item_text() {
   [ -n "$tags" ] && printf 'tags: %s\n' "$tags"
   [ -n "$after" ] && printf 'after: %s\n' "$after"
   [ -n "${overlap-}" ] && printf 'overlaps: %s\n' "$overlap"
-  [ -n "$pr" ] && printf 'pr: %s\n' "$pr"
+  # A validate item owns no PR: its --pr is the one it reviews (review_pr:, which hold_for stacks it on).
+  [ -n "$pr" ] && if [[ " $tags " == *" validate "* ]]; then printf 'review_pr: %s\n' "$pr"; else printf 'pr: %s\n' "$pr"; fi
   [ -n "${AQ_ITEM_PLAN:-}" ] && printf 'plan: %s\nphases: %s\n' "$AQ_ITEM_PLAN" "$AQ_ITEM_PHASES"
   [ -n "${AQ_ITEM_PLAN:-}" ] && [ -n "${AQ_ITEM_PHASE_KEYS:-}" ] && printf 'phase_keys: %s\n' "$AQ_ITEM_PHASE_KEYS"
   printf 'from: %s\nagent: %s\nqueued: %s\n' "$from" "$agent" "$now"

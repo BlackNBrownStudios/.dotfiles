@@ -57,6 +57,49 @@ load 'common'
   refute_output --partial 'un-started'
 }
 
+# ar-7645: the human cancelled the Fable phase ("CANCLE IT NOW"); reap un-started its row and the judge
+# dispatched it again within the hour.
+@test "a board item cancelled on the human's words drops its row with them, recorded nothing, and is never judged again" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  # The record agent-queue's cancel_why writes for cancel --quote (an answered ask reads "(ask <id>)").
+  agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_output --partial "dropped game: gm-1 (queue item gm-1 cancelled: no fable (the human: 'CANCLE IT NOW'))"
+  grep -qF -- "- [x] fix crash on load" "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
+  grep -qF -- "dropped: no fable (the human: 'CANCLE IT NOW')" "$NOTES_FIXTURE/rows.game.human" || fail "drop lost the why"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
+  run cmd_reap
+  refute_output --partial 'dropped'
+}
+
+@test "an answered ask drops the row too, but a return that names an ask, or an ask mentioned mid-why, hands it back" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  # A return carrying an ask (end_reason returned) whose row stayed started only handed the row back.
+  agent-queue cancel gm-1 --why "parked (ask a1)"
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
+  sed -i '/^status: /a end_reason: returned' "$f"
+  run cmd_reap
+  assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled, returned)'
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "returned row not un-started"
+  # An ask named mid-why is no record of the human's answer: cancel_why ends with it.
+  sed -i -e '/^end_reason: returned/d' -e 's/^cancel_why: .*/cancel_why: superseded, see (ask a1) later/' "$f"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.human"
+  run cmd_reap
+  refute_output --partial 'dropped'
+  # The record of a cancel on an answered ask drops it.
+  sed -i -e 's/^cancel_why: .*/cancel_why: dead chain (ask a1)/' "$f"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.human"
+  run cmd_reap
+  assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: dead chain (ask a1))'
+  grep -qF -- 'dropped: dead chain (ask a1)' "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
+}
+
 @test "a board item that ends on a usage limit hands its row back with no verdict, so the row is not held" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill

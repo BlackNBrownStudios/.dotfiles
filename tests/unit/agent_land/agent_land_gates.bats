@@ -238,6 +238,8 @@ EOF
   run agent-queue show validate-crit-01234567 --json
   assert_success
   assert_equal "$(jq -r '"\(.state) \(.tags) \(.after) \(.from) \(.priority)"' <<<"$output")" 'queued validate crit auto:validate high'
+  # It records the PR it reviews, which dispatch cuts its worktree from, and owns none (ar-7583).
+  assert_equal "$(jq -r '"\(.review_pr)|\(.pr // "")"' <<<"$output")" 'o/r#42|'
   assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit')" 1
   run agent-queue show crit --json
   assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'running validate-crit-01234567'
