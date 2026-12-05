@@ -2,12 +2,6 @@
 # The brief of a validate item, which cmd_validate files for agent-land: a second agent's review of one PR
 # head. Sourced by fleet-dispatch, whose plan_phase_list validate_task reads.
 
-# fj_pr_read <host/owner/repo> <N> -> the command that prints a Forgejo PR's title, body, state, head and base
-# branches, and that its token goes in on stdin. validate_read and land_brief both name it.
-fj_pr_read() {
-  printf '%s' "\`printf 'header = \"Authorization: token %s\"\\n' \"\$(forgejo-token)\" | curl -s -K - https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 | jq '{title, body, state, head: .head.ref, sha: .head.sha, base: .base.ref}'\`; the token goes in on curl's stdin, never its argv"
-}
-
 # validate_read <author slug> <owner/repo#N> <head> [<forgejo host/owner/repo>] -> steps 1 and 2 of a validate
 # brief: how to reach the PR's head and read it. A Forgejo PR is read with git and its API, since gh reads the
 # GitHub mirror, whose same number is another PR (validate-ar-6542-8475223e failed .dotfiles-private#5 so).
