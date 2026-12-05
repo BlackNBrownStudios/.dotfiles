@@ -510,3 +510,48 @@ fn with_triage_off_a_verify_pass_files_its_own_gap_under_its_epic_and_the_gate_h
         "{board}"
     );
 }
+
+#[test]
+fn with_triage_off_fleet_dispatch_files_a_landed_epics_verify_row_and_the_gate_holds_the_rest() {
+    let h = Home::new("gate-verify-check");
+    h.gate();
+    ok(&h.run(&[
+        "ptask",
+        "demo",
+        "add",
+        "epic(ui): the pause menu feels instant",
+    ]));
+    let verify = "check(epics): verify dm-1 the pause menu feels instant #high #of/dm-1";
+    let dispatch = [("AGENTCTL_NAME", "fleet-dispatch"), TRIAGE_OFF];
+    // reconcile_epics' story row passes the gate (ar-7586): refused, no gated epic got a verify.
+    ok(&add_as(&h, &dispatch, &[], verify));
+    assert!(h.board().contains("verify dm-1"), "{}", h.board());
+    // NEGATIVE CONTROLS: the same row from a session and from another runner, and dispatch's
+    // verify row of one epic under another.
+    for (env, row) in [
+        (
+            vec![HAND, TRIAGE_OFF],
+            "check(epics): verify dm-1 the pause menu opens fast #high #of/dm-1",
+        ),
+        (
+            vec![("AGENTCTL_NAME", "fleet-bench"), TRIAGE_OFF],
+            "check(epics): verify dm-1 the pause menu closes fast #high #of/dm-1",
+        ),
+        (
+            dispatch.to_vec(),
+            "check(epics): verify dm-2 the pause menu redraws fast #high #of/dm-1",
+        ),
+    ] {
+        let o = add_as(&h, &env, &[], row);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{row}: {err}");
+        assert!(err.contains("evidenced fault"), "{err}");
+    }
+    let board = h.board();
+    assert!(
+        !board.contains("opens fast")
+            && !board.contains("closes fast")
+            && !board.contains("redraws"),
+        "{board}"
+    );
+}

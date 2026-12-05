@@ -15,7 +15,8 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # the item links the epic it checks; notes reads a `check(epics)` row as no leaf (epics::is_epic_check),
 # so it neither holds the epic open nor raises the done count that would key a second verify.
 # The board's daily intake cap does hold that story row (agent-queue story_owed, #3975), and then nothing
-# is queued: the pass logs the held epics by reason once, and the next pass tries again.
+# is queued: the pass logs the held epics by reason once, and the next pass tries again. A gated board's
+# evidence gate admits the row from this runner alone (notes-gate-verify-check, ar-7586).
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
   local board lib landed prof project id done_ title slug out rc it why r
