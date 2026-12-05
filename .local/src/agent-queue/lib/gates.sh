@@ -119,14 +119,23 @@ add_stacks() {
 # work in a dead hold; <item file> names it for the stack check alone.
 # gate: aq-hold-for
 hold_for() {
-  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames
+  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames review=""
   local -a afters
   HOLD="" HOLD_DEAD="" HOLD_STACK=""
+  # A validate item stacks on the PR it reviews (review_pr:, which cmd_validate's add --pr writes) while that
+  # PR is open, its author live or closed ok: stack_pr reads the author's own PRs, which miss it once the
+  # author closed on another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on
+  # unity-core-playground#3750 after ar-7557 closed on home-config#2045, was cut in dotfiles (ar-7583).
+  [ -z "$dep" ] || [[ " $tags " != *" validate "* ]] || review="$(fm_get "$dep" review_pr)"
   # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
   # since it never releases.
   read -ra afters <<<"$after"
   for s in "${afters[@]}"; do
     after_status "$s"
+    if [ -n "$review" ] && { [ "$AST" = ok ] || [ -z "$AST" ]; }; then
+      memo "pr:$review" pr_state "$review"
+      [ "$MEMO_V" != OPEN ] || { HOLD_STACK="$HOLD_STACK${HOLD_STACK:+ }$s=$review"; continue; }
+    fi
     case "$AST" in
       ok) ;;
       "") stack_pr "$s"
