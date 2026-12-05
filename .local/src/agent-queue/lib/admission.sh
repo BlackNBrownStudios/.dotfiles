@@ -44,7 +44,8 @@ admission_held() {
 
 # room_victims <rank> [<n>] [pulls] -> the runnable items a return may take to make room, last-ranked first, one slug a line,
 # at most <n> (empty: all): none ranked above <rank> (prio_rank, 0 takes any); with `pulls`, only the board's own pulls
-# (from board:), so a trim never undoes an add the cap exempts (trainee, canary, auto:*, a land step's item:). Never chosen: a held item (it takes no room), urgent or red
+# (from board:), so neither a trim nor make_room undoes an add the cap exempts (trainee, canary, auto:*, a land step's item:).
+# Why: 2026-12-05 22:53Z red ConvergenceDrift adds returned the after-merge applies that clear them (ar-6394). Never chosen: a held item (it takes no room), urgent or red
 # work, the human's (human_work), an item with no row to return to, one with a PR, pushed work or a handoff (open_pr:, pr:,
 # salvage:, handoff:; the return drops them, ar-6119), a chain's head, a plan's phase (plan_phase_item): its phases go in
 # past the cap (a --plan, a phase pull), and a returned one waits on its row behind dispatch's fill, which stops at the
@@ -71,7 +72,7 @@ room_victims() {
 # make_room <priority> <tags> <slug> -> at the cap, an urgent or `red` add, or the pull of a row whose
 # #after/ an ok close just cleared (AGENT_QUEUE_PULL=after from dispatch, fleet-dispatch pull-after: held, that row
 # waited for a pass, and a pass then never took the backlog tier, retired by ar-4626; 2026-11-20, chain-after-stuck), returns
-# the last-ranked runnable item room_victims allows to its board row (cmd_return: lossless, the row is un-started and
+# the last-ranked runnable board pull room_victims allows to its board row (cmd_return: lossless, the row is un-started and
 # dispatch promotes it again), so the add goes in under the cap. Only exactly at the cap: over it, one return still leaves
 # the count at or over the cap and admit holds the add anyway (2026-11-20: ptc-q3-bulk-lift returned ar-2860 with 65
 # runnable against a cap of 50, ar-4026); dispatch's trim brings an over-cap queue back to it each pass (cmd_trim).
@@ -92,7 +93,7 @@ make_room() {
   ( cause_owner "$2" ) >/dev/null 2>&1 || return 0
   [ -n "${repeat:-}" ] || [ -z "$(finished_ok "$3" "${slug_from_text:+$text}" "${from:-}")" ] || return 0
   now="$(admission_now "$cap")" && read -r r l <<<"$now" && [[ "$r" =~ ^[0-9]+$ ]] && [ "$r" -eq "$l" ] || return 0
-  victim="$(room_victims "$pr" 1)" || return 0
+  victim="$(room_victims "$pr" 1 pulls)" || return 0
   [ -n "$victim" ] || return 0
   # Returned once it is no longer active, its row un-started or not (cmd_return says which).
   ( AQ_RETURN_QUEUED=1 cmd_return "$victim" --why "made room for $1 $3: the queue is at its cap of $l" ) >&2

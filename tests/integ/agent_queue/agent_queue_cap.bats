@@ -116,6 +116,7 @@ second line of the brief
   legacy tail "after: head" --project game --from shepherd --priority low "chain tail"
   "$AQ" add --project game --from shepherd --priority low --slug b "b" >/dev/null
   for s in a req head b; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  pulled a req head b
   # tail, held on head, waits uncounted: five can start.
   export AGENT_QUEUE_CAP=5
   : > "$NOTES_FIXTURE/calls.log"
@@ -147,6 +148,7 @@ a"
   "$AQ" add --project game --from shepherd --slug a "a" >/dev/null
   "$AQ" add --project game --from shepherd --priority low --slug b "b" >/dev/null
   for s in a b; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  pulled a b
   export AGENT_QUEUE_CAP=2
   # Negative control: the same row from dispatch's pass is held, and nothing is returned.
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the doors"
@@ -181,6 +183,7 @@ a"
 Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   legacy p3 "plan: $SANDBOX/plan.md" --project game --from shepherd --priority low "feat(game): P3"
   for s in p2 p3 b; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  pulled p2 p3 b
   export AGENT_QUEUE_CAP=3
   AGENT_QUEUE_PULL=after AGENT_CALLER_FAKE='{"kind":"dispatch"}' run "$AQ" add --project game --priority low --from board:game:gm-9 --slug gm-9 "feat(game): the hinges"
   assert_success
@@ -208,6 +211,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   legacy sv "salvage: agent-7-261125-101500" --project game --from shepherd --priority low "salvaged"
   legacy ho "handoff: pushed to the branch, the tests are next" --project game --from shepherd --priority low "handed off"
   for s in a op rp sv ho; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  pulled a op rp sv ho
   export AGENT_QUEUE_CAP=5
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority low --tags red --slug r1 "red one"
   assert_success
@@ -227,6 +231,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   legacy n "tags: at:23:59" --project game --from shepherd --priority low "tonight"
   "$AQ" set m row=game:gm-m >/dev/null
   "$AQ" set n row=game:gm-n >/dev/null
+  pulled m n
   export AGENT_QUEUE_CAP=2
   # h and m can start; n, held to a time, waits uncounted, so it is no room to make though it ranks last.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u1 "urgent one"
@@ -235,6 +240,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   [ -n "$(item queued n)" ]
   AGENT_QUEUE_CAP=0 "$AQ" add --project game --from shepherd --priority low --slug c "c" >/dev/null
   "$AQ" set c row=game:gm-c >/dev/null
+  pulled c
   # A retry of a queued urgent add dies on the duplicate and returns nothing first.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u1 "urgent one"
   assert_failure
@@ -248,6 +254,26 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   assert_output "m"
 }
 
+@test "at the cap a red add returns only a board pull, never a land step's after-merge item the cap exempts, though it ranks last" {
+  # 2026-12-05 22:53Z (ar-6394): red ConvergenceDrift adds returned after-merge-928dc4d-2076 and two more
+  # applies to their rows, the very applies that clear that alert.
+  "$AQ" add --project game --from shepherd --priority normal --slug b "b" >/dev/null
+  "$AQ" add --project game --from shepherd --priority low --slug am "chore(after-merge): apply ansible at master" >/dev/null
+  for s in b am; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  pulled b
+  sed -i 's/^from: shepherd$/from: item:gm-1/' "$(item queued am)"
+  export AGENT_QUEUE_CAP=2
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority high --tags red --slug r1 "red one"
+  assert_success
+  assert_output --partial "returned b to its board row to make room for high r1 under the cap of 2"
+  # Negative control: am, the last-ranked item, is all that is left to return, and it stays; the next red is held.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority high --tags red --slug r2 "red two"
+  assert_failure 5
+  refute_output --partial "returned am"
+  run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
+  assert_output "am,r1"
+}
+
 @test "an urgent add over the cap returns nothing, since one return leaves it held; exactly at the cap it returns one" {
   # 2026-11-20 (ar-4026): urgent ptc-q3-bulk-lift returned ar-2860 with 65 runnable items against a cap
   # of 50. Admission then refused the add anyway (64 >= 50), so the return achieved nothing.
@@ -255,6 +281,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   "$AQ" add --project game --from shepherd --priority low --slug b "b" >/dev/null
   "$AQ" add --project game --from shepherd --priority low --slug c "c" >/dev/null
   for s in a b c; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
+  pulled a b c
   export AGENT_QUEUE_CAP=2
   # 3 queued against a cap of 2: one return would leave 2, still at the cap, so nothing goes back.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority urgent --slug u1 "urgent one"
@@ -633,7 +660,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   "$AQ" add --project game --priority low --slug h "the human's" >/dev/null
   for s in a b c k r p h; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
   # a, b, c, r and p are the board's pulls; k is a canary, an add the cap exempts, which a trim never undoes.
-  for s in a b c r p; do sed -i "s/^from: shepherd\$/from: board:game:gm-$s/" "$(item queued "$s")"; done
+  pulled a b c r p
   sed -i 's/^from: shepherd$/from: canary/' "$(item queued k)"
   export AGENT_QUEUE_CAP=5
   run "$AQ" trim
