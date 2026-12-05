@@ -3,7 +3,7 @@
 # Active profile is resolved in this order:
 #   1. `--profile <name>` flag
 #   2. $NOTES_PROFILE
-#   3. [hostname_map] lookup on the short hostname (`hostname -s`)
+#   3. [hostname_map] lookup on the short hostname (`uname -n` up to the first dot)
 #   4. default_profile
 #
 # Paths under a profile are relative to that profile's `root` (── absolute paths
@@ -47,7 +47,7 @@ default_profile = "personal"
 
 [hostname_map]
 # Map a machine's short hostname to a profile so corporate boxes auto-root into
-# the right directory. Find the name with `hostname -s`, then uncomment + set.
+# the right directory. Find the name with `uname -n` (up to the first dot), then uncomment + set.
 # The GLOBAL default stays "personal" (journal); only corporate boxes opt in here
 # so a stray default never reroutes the personal master into the corp dir.
 # <corp-machine-hostname> = "AcmeCorp"
