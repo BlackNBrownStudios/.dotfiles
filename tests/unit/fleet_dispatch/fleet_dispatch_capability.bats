@@ -34,6 +34,10 @@ exits: plan 2 sheet 1'
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
   assert_line 'plan	game	gc-2	needs-person'
+  # a verdict recorded before the field existed (no capability key) keeps the old route until it is judged again
+  jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run skip_exits --dry-run
+  assert_line 'sheet	game	gc-2	needs-person'
   # the sheet row says which step is the person's
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   skip_exits
@@ -123,9 +127,10 @@ approved_fixture() {
   verdict game human gh-1 dispatch S 1 porch
   verdict game human gh-6 skip
   verdict game human gh-7 failed
-  # gh-7's failure holds at once (hold: true, as promote records a cause a retry cannot change), so it is in force
+  # gh-7's failure holds at once (hold: true, as promote records a cause a retry cannot change), so it is in force;
+  # like promote_refused's, it carries no line
   jq -c 'if .key == "gh-6" then .rule = "needs-person" | .agent_only = false | .capability = "physical"
-    elif .key == "gh-7" then .hold = true else . end' \
+    elif .key == "gh-7" then .hold = true | del(.line) else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   # a busy area waits: nothing is taken while an active item holds game/porch
   queue_areas() { echo Game/Porch; }
@@ -135,6 +140,11 @@ approved_fixture() {
   [ -z "$(agent-queue list --state queued --json)" ] || fail "a row was taken on a busy area"
   assert_output --partial 'human row gh-6 stays on the sheet: the judge names capability: physical'
   assert_output --partial 'human row gh-7 stays on the sheet: its last session failed'
+  # a pass a full queue stops before the held rows keeps what was said of them
+  local qh; qh=$(declare -f queue_headroom)
+  queue_headroom() { echo 0; }
+  run take_approved_rows
+  eval "$qh"
   unset -f queue_areas
   GATES_LOADED=''; load_gates
   run take_approved_rows

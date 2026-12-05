@@ -669,13 +669,13 @@ pull_closed_after() {
 # item carries the row's tier (item_tier, as a `tier<N>` tag), so a tier-3 row lands behind the red-fix gate.
 # A row naming a DISPATCH_T3_SKIP word stays with the human, whose merge it is (human-merge), and so does a row
 # of a project before dev or off (exits_eligible), as its agent rows would. A held or refused row is said once
-# a reason (APPROVED_HELD), not every pass. At most queue_headroom rows a pass; the pass's own start takes them.
+# a reason (APPROVED_HELD), not every pass, and keeps its entry on a pass a full queue stops before it. At most queue_headroom rows a pass; the pass's own start takes them.
 # On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on their sheet (plan
 # id-like-to-go-fluffy-pelican).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
   local PROMOTED board elig room id tags c g gs ok err rc n=0 rows v keys games busy d raw pj t area why k w
-  local -A was=() now=()
+  local -A was=() now=() reached=() live=()
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
   rows=$(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
@@ -685,6 +685,7 @@ take_approved_rows() {
     | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, lane, key: .id, raw: (.raw // .text // ""), text: (.raw // .text // "")} | tojson)"' <<<"$board")
   [ -n "$rows" ] || { rm -f "$APPROVED_HELD"; return 0; }
   room=$(queue_headroom); err=$(mktemp) || return 0
+  while IFS= read -r k; do live[$k]=1; done < <(cut -f3 <<<"$rows" | jq -r '"\(.project)/\(.key)"')
   [ -r "$APPROVED_HELD" ] && while IFS=$'\t' read -r k w; do [ -z "$k" ] || was[$k]=$w; done <"$APPROVED_HELD"
   v=$(latest_verdicts | jq -c 'select(.lane == "human")')
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
@@ -692,7 +693,7 @@ take_approved_rows() {
   busy=$'\n'$(queue_areas | tr '[:upper:]' '[:lower:]')$'\n'
   while IFS=$'\t' read -r -u 3 id tags c; do
     [ "$n" -lt "$room" ] || break
-    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c")
+    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); reached[$pj/$id]=1
     ! re_icase "${raw%%<!--*}" "$DISPATCH_T3_SKIP" || continue
     gs='' ok=''
     for g in $tags; do
@@ -700,8 +701,9 @@ take_approved_rows() {
       gs+=" $g"; [[ $g != ask/?*/?* ]] || ok=1
     done
     [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] || continue
-    # the row's latest verdict, while it holds for the row's text
-    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
+    # the row's latest verdict, while it holds for the row's text; a `failed` one whatever the text, as judged_keys
+    # holds it: promote_refused, settle and reconcile record it with no line
+    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and (.verdict == "failed" or .line == $l))' <<<"$v" | tail -n 1)
     why=$(jq -r --argjson keys "$keys" 'if .verdict == "failed" then "its last session failed"
       elif .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
         then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
@@ -723,6 +725,8 @@ take_approved_rows() {
     fi
   done 3<<<"$rows"
   rm -f "$err"
+  # a row still open that a full queue kept this pass from reaching keeps what was said of it
+  for k in "${!was[@]}"; do [ -n "${reached[$k]+x}" ] || [ -z "${live[$k]+x}" ] || now[$k]=${was[$k]}; done
   mkdir -p "$DIR"
   for k in "${!now[@]}"; do printf '%s\t%s\n' "$k" "${now[$k]}"; done >"$APPROVED_HELD"
 }

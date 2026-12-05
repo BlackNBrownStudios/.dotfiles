@@ -493,7 +493,8 @@ skip_exit_pick() {
   elif [[ " $DISPATCH_PLAN_RULES " == *" $rule "* ]]; then e=plan
   elif [ "$rule" = kind ] || [ "$rule" = human-merge ]; then e=human
   elif [[ " $DISPATCH_HUMAN_RULES " == *" $rule "* ]]; then
-    if jq -e '.agent_only != true and (.capability // "") != ""' <<<"$d" >/dev/null; then e=human; else e=plan; fi
+    # a verdict recorded before the capability field (no key at all) keeps the old route until it is judged again
+    if jq -e '.agent_only != true and ((.capability // "") != "" or (has("capability") | not))' <<<"$d" >/dev/null; then e=human; else e=plan; fi
   fi
   [ -n "$e" ] || return 0
   if [ "$e" = plan ] && [ "$planned" = true ]; then
