@@ -979,7 +979,6 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     let opt = |v: &Option<String>| v.as_ref().map(|s| join(s));
     let summaries = join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
-    let log_file = state_dir.join("journal.log");
 
     // Scheduled (one-shot future dates) and its recurring sibling. Both optional so
     // configs predating the fields keep working: scheduled falls back to a `scheduled.md`
@@ -1111,8 +1110,8 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         captures: join(&rp.captures),
         tag_scan,
         search_dirs,
+        log_file: state_dir.join("journal.log"),
         state_dir,
-        log_file,
         intake_ledger: intake_ledger_dir(),
     })
 }
