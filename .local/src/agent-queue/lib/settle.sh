@@ -32,9 +32,25 @@ cmd_cancel() {
   f="$(find_item "$slug")"; [ -n "$f" ] || { cancel_record_only "$slug" "$why" "$by"; return; }
   cancel_guard "$f" "$ask" "$quote"
   why="$(cancel_why "$why" "$ask" "$quote")"
+  # The human's words (an answered ask, a quote) ended the work, not this run: its board row is dropped with
+  # them, as return --drop does. Left started, reap's settle_row un-started it and the judge dispatched it
+  # again: ar-7645, the Fable phase the human cancelled with "CANCLE IT NOW", started an hour later.
+  local row="" prof="" lane=""
+  [ -z "$ask$quote" ] || { row="$(item_row "$f")" prof="$(fm_get "$f" profile)" lane="$(fm_get "$f" lane)"; }
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" ""
+  # notes writes the row and may call agent-queue: the lock goes first (return_chain, ar-3025).
   unlock
   front_sync "$slug"
+  drop_cancelled_row "$slug" "$row" "$prof" "$lane" "$why"
+}
+
+# drop_cancelled_row <slug> <board>:<id> <profile> <lane> <why> -- the board row of an item cancelled on the
+# human's words (cancel or move --status cancelled with --ask, cancel --quote), dropped undelivered with
+# the why. No row: nothing. A row notes will not drop is said, exit 1. The caller has let the queue lock go.
+drop_cancelled_row() {
+  [ -n "$2" ] || return 0
+  unstart_row "$2" "$3" "$4" "$5" ||
+    { echo "agent-queue: $1 is cancelled, but its board row ${2#*:} on ${2%%:*} was not dropped: $UNSTART_HINT" >&2; return 1; }
 }
 
 # cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session

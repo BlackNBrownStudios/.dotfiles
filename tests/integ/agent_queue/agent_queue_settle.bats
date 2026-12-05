@@ -500,9 +500,13 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-mkt-17.md)"
   [ "$(field "$f" cancel_why)" = "dead chain (ask h1)" ]
   [ "$(field "$f" cancelled_by)" = sess-9 ]
+  "$AQ" set mkt-18 row=game:gm-18 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move mkt-18 done --status cancelled --why "dead chain" --ask h1
   assert_success
   [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-mkt-18.md)" cancel_why)" = "dead chain (ask h1)" ]
+  # The human's answer drops the row with it (ar-7645).
+  assert_called "ptask game --agent drop gm-18 --why dead chain (ask h1)"
   # A session's own answer is no ruling, even on an ask naming the item.
   ask a1 answered drop agent
   echo "question: drop mkt-19? it waits on mkt-16, which you cancelled" >> "$AGENT_ASK_ROOT/game/a1.md"
@@ -518,8 +522,12 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   # Negative controls: other work cancels from a session with a reason, and --ask is cancel's alone.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel chore --why "dup" --ask nope
   assert_failure; assert_output --partial "no such ask"
+  "$AQ" set chore row=game:gm-30 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel chore --why "dup"
   assert_success
+  # A cancel with no word of the human's leaves the row to reap, which judges it again (settle_row).
+  assert_not_called "drop gm-30"
   run "$AQ" move mkt-20 done --status failed --ask h1
   assert_failure; assert_output --partial "--ask record a cancel"
   # The human at a terminal is never held.
@@ -561,8 +569,13 @@ EOF
   assert_output 0
   # The human's words, misspelt as typed: the item goes, and names the words and the session.
   echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
+  "$AQ" set p4 row=game:gm-4 >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "NO CANCLE IT NOW"
   assert_success
+  # Its row is dropped with the words, never left started for reap to hand back (ar-7645).
+  assert_called "ptask game --agent drop gm-4 --why no fable (the human: 'NO CANCLE IT NOW')"
+  assert_not_called " unstart "
   f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-p4.md)"
   [ "$(field "$f" status)" = cancelled ]
   [ "$(field "$f" cancel_why)" = "no fable (the human: 'NO CANCLE IT NOW')" ]
