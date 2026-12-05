@@ -260,7 +260,8 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   "$AQ" add --project game --from shepherd --priority normal --slug b "b" >/dev/null
   "$AQ" add --project game --from shepherd --priority low --slug am "chore(after-merge): apply ansible at master" >/dev/null
   for s in b am; do "$AQ" set "$s" row="game:gm-$s" >/dev/null; done
-  pulled b
+  # b is the board's pull, am a land step's add (inline, not `pulled`, so the test runs on the base: tests/fail-before.sh).
+  sed -i 's/^from: shepherd$/from: board:game:gm-b/' "$(item queued b)"
   sed -i 's/^from: shepherd$/from: item:gm-1/' "$(item queued am)"
   export AGENT_QUEUE_CAP=2
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" add --project game --priority high --tags red --slug r1 "red one"
