@@ -434,7 +434,7 @@ case "$1" in log) echo run-9 ;; classify)
   done
   # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
   jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
-  DISPATCH_KINDS="$SANDBOX/kinds.json" KINDS_LOADED=0
+  DISPATCH_KINDS="$SANDBOX/kinds.json"
   run trainee_why "$(agent-queue show t-perf --json)" gotrain
   assert_success
   run trainee_why "$(agent-queue show t-check --json)" gotrain
