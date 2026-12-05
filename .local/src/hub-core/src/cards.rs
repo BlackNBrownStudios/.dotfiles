@@ -1382,8 +1382,8 @@ pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
         .filter(move |c| section(c) == Some(site))
 }
 
-/// The Overview's sections, in page order: each site's headline cards, every card opening its tab
-/// on its own host (asked 2026-12-05: Agents and Ops, then Work's Needs you, Board and Projects).
+/// The Overview's sections, in page order: Work, Agents, Ops, each its site's headline cards, every
+/// card opening its tab on its own host.
 pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
 
 /// One Overview section: its site id from `layout::SITES`, its title, and its cards.
