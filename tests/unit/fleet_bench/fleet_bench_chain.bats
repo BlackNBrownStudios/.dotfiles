@@ -579,7 +579,7 @@ LIB
   rm -f "$seen"; g5
   run "$SUBJECT" chain --check
   assert_success
-  assert_equal "$(cat "$seen")" "$(printf 'game:g-5\t%s' "$T0")"
+  assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
   BENCH_NOW=$((T0 + 300)) run "$SUBJECT" chain --check
   assert_success
   BENCH_NOW=$((T0 + 600)) run "$SUBJECT" chain --check
@@ -592,11 +592,18 @@ LIB
   restore
   BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
   assert_success
-  [ ! -s "$seen" ] || fail "an owned row kept its sighting: $(cat "$seen")"
+  assert_equal "$(cat "$seen")" $((T0 + 700))
   g5
   BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
   assert_success
-  rm -f "$BENCH_DISPATCH_CONF"
+  # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
+  # under it, the sighting holds (negative control)
+  printf '%s\ngame:g-5\t%s\n' $((T0 - 7200)) $((T0 - 7200)) > "$seen"
+  run "$SUBJECT" chain --check
+  assert_success
+  printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
+  check 'board_orphan_started 1 (max 0)'
+  rm -f "$BENCH_DISPATCH_CONF"; g5
   check 'board_orphan_started 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,

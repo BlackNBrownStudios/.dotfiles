@@ -226,31 +226,45 @@ ORPHAN_STARTED_JQ='
     map(select(.lane == "agent" and .state == "doing" and (row_owned($items + $gated) | not)));'
 
 # orphan_firsts <now> <rows json array> -> {"<project>:<id>": <first sighting>} for each row: the sighting
-# $DIR/chain.orphans.tsv holds for it, else <now>. That file is the KPI's own first sightings, one "<row>\t<epoch>" a line.
+# $DIR/chain.orphans.tsv holds for it, else <now>. That file is the KPI's own first sightings: the epoch of the count that
+# wrote it, then one "<row>\t<epoch>" a line. A file written CHAIN_ORPHAN_GAP_S or more before <now> holds none, since
+# the counts between say nothing of whether a row stayed an orphan.
 orphan_firsts() {
-  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson rows "$2" '
-    (reduce (inputs | split("\t") | select(length == 2 and (.[1] | test("^[0-9]+$")))) as [$r, $f] ({}; .[$r] = ($f | tonumber))) as $seen
+  { cat "$DIR/chain.orphans.tsv" 2>/dev/null || :; } | jq -Rn --argjson t "$1" --argjson gap "$CHAIN_ORPHAN_GAP_S" --argjson rows "$2" '
+    [inputs] as $l | ($l[0] // "" | tonumber? // 0) as $at
+    | (if $t - $at >= $gap then {} else reduce ($l[1:][] | split("\t") | select(length == 2 and (.[1] | test("^[0-9]+$"))))
+        as [$r, $f] ({}; .[$r] = ($f | tonumber)) end) as $seen
     | reduce $rows[] as $r ({}; .[$r] = ([$seen[$r] // $t, $t] | min))'
+}
+
+# orphan_sight <now> <rows json array> -> orphan_firsts, with $DIR/chain.orphans.tsv rewritten to hold just these rows,
+# under its own lock (chain_snapshot holds chain.lock across its count), so two counts at once do not lose a sighting
+orphan_sight() {
+  local t=$1 rows=$2 firsts tmp
+  mkdir -p "$DIR" || return 1
+  {
+    ! command -v flock >/dev/null || flock -w "$CHAIN_LOCK_WAIT_S" 9 || return 1
+    firsts=$(orphan_firsts "$t" "$rows") && tmp=$(mktemp "$DIR/chain.orphans.XXXXXX") || return 1
+    { echo "$t"; jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$firsts"; } >"$tmp" && mv -f "$tmp" "$DIR/chain.orphans.tsv" \
+      || { rm -f "$tmp"; return 1; }
+    printf '%s' "$firsts"
+  } 9>"$DIR/chain.orphans.lock"
 }
 
 # orphans_held <now>: chain_links' lines through, with board_orphan_started's rows (a JSON array) turned into the count
 # of those seen orphaned on every count for orphan_grace or longer, the orphan pass's own first-sighting rule
-# (unstart_orphans). Each count rewrites $DIR/chain.orphans.tsv with the rows it sees, so a row that stops being one drops
-# out. The KPI joins the queue and the board, each written and synced on its own, so one read can catch a row between
-# two writes (a close after its item's move to done, a start before its add, a gated owner missing from one read of a
-# board a sync is rewriting); each such window got its own grace (ar-6517, 8 fixes) and the next one tripped the watch
-# again, while an orphan the reap would act on stays one. A state it cannot write reads ?.
+# (unstart_orphans; orphan_sight keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
+# and the board, each written and synced on its own, so one read can catch a row between two writes (a close after its
+# item's move to done, a start before its add, a gated owner missing from one read of a board a sync is rewriting); each
+# such window got its own grace (ar-6517, 8 fixes) and the next one tripped the watch again, while an orphan the reap
+# would act on stays one. Sightings it cannot keep read ?.
 orphans_held() {
-  local t=$1 links rows firsts n='?' tmp
+  local t=$1 links rows firsts n='?'
   links=$(cat)
   rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
   if [ -n "$rows" ]; then
-    if firsts=$(orphan_firsts "$t" "$rows") && mkdir -p "$DIR" && tmp=$(mktemp "$DIR/chain.orphans.XXXXXX") \
-        && jq -r 'to_entries[] | "\(.key)\t\(.value)"' <<<"$firsts" >"$tmp" && mv -f "$tmp" "$DIR/chain.orphans.tsv"; then
-      n=$(jq --argjson t "$t" --argjson g "$(orphan_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
-    else
-      [ -z "${tmp:-}" ] || rm -f "$tmp"
-    fi
+    firsts=$(orphan_sight "$t" "$rows") \
+      && n=$(jq --argjson t "$t" --argjson g "$(orphan_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
     links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
   fi
   printf '%s\n' "$links"
