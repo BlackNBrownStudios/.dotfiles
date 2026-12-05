@@ -235,7 +235,6 @@ from schedules_sync.config import (
 from schedules_sync.forgejo import forgejo_jobs
 from schedules_sync.ledger import (
     direct_jobs,
-    feed_gap,
     gap_runs,
     import_feed,
     job_key,
@@ -251,6 +250,21 @@ from schedules_sync.ledger import (
 from schedules_sync.nightly import oldest_open, pending, quarantine_pass, repo_failed, run_tags, runs, sync_repo, work
 from schedules_sync.prs import prs, prune_prs, prune_sync, sync_prs, sync_prs_cmd
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
+
+
+def sync_opts(argv):
+    """The pass's options from `[sync [--fill-since <ISO>]]` -> {"fill_since": datetime or None}, else None
+    after printing the usage error."""
+    if argv and argv[0] != "sync":
+        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
+        return None
+    try:
+        if argv[1:] and (len(argv) != 3 or argv[1] != "--fill-since"):
+            raise ValueError
+        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None}
+    except ValueError:
+        print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ>]", file=sys.stderr)
+        return None
 
 
 def main(argv):
@@ -302,18 +316,9 @@ def main(argv):
         rc, out = run_tags(argv[1:])
         print(out, file=sys.stdout if rc == 0 else sys.stderr)
         return rc
-    if argv and argv[0] != "sync":
-        print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
+    opts = sync_opts(argv)  # None once it printed why: an unknown verb, or a bad option of sync
+    if opts is None:
         return 2
-    fill_since = None
-    if argv[1:]:
-        try:
-            if len(argv) != 3 or argv[1] != "--fill-since":
-                raise ValueError
-            fill_since = parse_iso(argv[2])
-        except ValueError:
-            print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ>]", file=sys.stderr)
-            return 2
     try:
         classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
     except ValueError as e:  # the helper's ClassRules
@@ -367,9 +372,7 @@ def main(argv):
                                                          tasks, jlast, [0, fj_share], t)
                 jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
             elif forge == "github":
-                # A gap older than the feed's window first, so the feed's newer state of a run wins.
-                gap = feed_gap(entry, exporter, t, fill_since)
-                got = (gap_runs(repo, *gap) if gap else []) + fed_runs.get(repo.lower(), [])
+                got = gap_runs(repo, entry, exporter, t, opts["fill_since"]) + fed_runs.get(repo.lower(), [])
                 got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
                 rows.extend(gh_row(repo, r) for r in got)
                 seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs

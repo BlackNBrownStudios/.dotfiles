@@ -202,7 +202,14 @@ def feed_gap(entry, exporter, t, fill_since=None):
     return (since, edge + OVERLAP) if since and since < edge else None
 
 
-def gap_runs(repo, since, until):
+def gap_runs(repo, entry, exporter, t, fill_since=None):
+    """The runs of `repo`'s feed gap (feed_gap), else []. The pass puts them before the feed's own, so the
+    feed's newer state of a run wins."""
+    gap = feed_gap(entry, exporter, t, fill_since)
+    return created_runs(repo, *gap) if gap else []
+
+
+def created_runs(repo, since, until):
     """A GitHub repo's runs created in [since, until], from actions/runs?created=: the one read of a
     feed gap. GitHub serves at most 1,000 runs of one filtered list (LIST_PAGES pages of 100), so a
     range that fills them is halved and each half read again, down to GAP_MIN_SLICE."""
