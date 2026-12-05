@@ -572,6 +572,7 @@ triage_snap() {
   TRIAGE_T=$(now)
   TRIAGE_ITEMS=$(reds_items "$TRIAGE_T") || TRIAGE_ITEMS_READ=0
   [ "$TRIAGE_ITEMS_READ" = 0 ] || TRIAGE_HOLDS=$(hold_reds "$TRIAGE_T" "$TRIAGE_ITEMS") || TRIAGE_HOLDS_READ=0
+  # shellcheck disable=SC2034  # log_lines (fleet-bench lib/reds.sh) answers from it
   TRIAGE_LOG_LINES=$(TRIAGE_LOG_READ='' log_lines) || TRIAGE_LOG_READ=0
   triage_act "$1" "$2"
 }
