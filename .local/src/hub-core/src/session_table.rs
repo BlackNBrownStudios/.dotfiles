@@ -1180,7 +1180,8 @@ mod tests {
 
     #[test]
     fn outcomes_that_fail_leave_the_queue_rows_and_say_why() {
-        struct R;
+        /// Offering itself as `Runner::shared` when `.0`, so `feed` reads both on two threads.
+        struct R(bool);
         impl Runner for R {
             fn run(&self, argv: &[String]) -> Result<String, String> {
                 if argv[0] == "agent-queue" {
@@ -1189,10 +1190,15 @@ mod tests {
                     Err("exit 1".into())
                 }
             }
+            fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+                self.0.then_some(self as &(dyn Runner + Sync))
+            }
         }
-        let f = super::feed(&R, Path::new("/nonexistent"));
-        assert_eq!(rows(&[], &vocab(), &f, &[]).len(), 1);
-        assert_eq!(f.errors, ["session outcomes: exit 1"]);
+        for shared in [false, true] {
+            let f = super::feed(&R(shared), Path::new("/nonexistent"));
+            assert_eq!(rows(&[], &vocab(), &f, &[]).len(), 1, "shared: {shared}");
+            assert_eq!(f.errors, ["session outcomes: exit 1"], "shared: {shared}");
+        }
     }
 
     #[test]

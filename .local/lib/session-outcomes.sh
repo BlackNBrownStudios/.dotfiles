@@ -947,7 +947,8 @@ so_newest() {
 # rows updated since SINCE loses nothing. One awk reads the store twice before jq parses anything
 # (agentctl-session-outcomes ended, which the Sessions table runs on each refresh: 0.6 s against
 # 2.4 s for the full read of 90 MB at load 10, ar-7554). A row with no updated_epoch number counts
-# as new, and a row is kept for any session_id it names, so the guess only ever keeps too much.
+# as new, and a row is kept for any session_id it names, so the guess only ever keeps too much: a
+# session neither named nor new may come back with some of its rows, all older than SINCE.
 so_latest() {
   local out="$1" since="${2:-}" ids="${3:-/dev/null}"
   compgen -G "$out/*/*.jsonl" >/dev/null || return 0

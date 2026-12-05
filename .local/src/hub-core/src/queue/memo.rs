@@ -17,7 +17,8 @@ pub const MEMO_SECS: u64 = 60;
 /// their key leaves out: a board sheet moves every few seconds, and with the past days a list
 /// was 3870 items and 8.5 s at load 13, against 390 items and 6 s for today's (ar-7288). Once
 /// it lapses with the days unchanged, the kept days answer while a read on its own thread
-/// replaces them (`Memo::past`): a list waited 6.7 s on that read for the clock alone (ar-7554).
+/// replaces them (`Memo::past`), so the bound is this plus that one read; a failed one drops
+/// them. A list waited 6.7 s on that read for the clock alone (ar-7554).
 // mechanism: a cache bound on how stale a finished item's joined size reads, no operator choice
 pub const PAST_SECS: u64 = 600;
 
@@ -153,8 +154,9 @@ pub struct Memo {
     ttl: Duration,
     /// How long `past` stands before it is read again: `PAST_SECS`, or the TTL when longer.
     pub(super) past_ttl: Duration,
-    /// The runner that reads `past` again on its own thread once only `past_ttl` lapsed. None (a
-    /// test's memo unless it sets one): the caller waits on that read.
+    /// The runner that reads `past` again on its own thread once only `past_ttl` lapsed: `System`
+    /// for `Memo::system`, whatever runner the caller passed, since that is the only memo a real
+    /// store has. None (a test's memo unless it sets one): the caller waits on that read.
     pub(super) background: Option<Arc<dyn Runner + Send + Sync>>,
     today: Slot<Vec<Item>>,
     past: Arc<Slot<Vec<Item>>>,
