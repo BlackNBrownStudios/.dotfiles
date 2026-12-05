@@ -1843,11 +1843,11 @@ fleet-sessions	explain	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_view	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_self	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_report	.local/src/fleet-sessions/lib/state.sh
-fleet-sessions	holder_state_file	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	on_worker	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	close_self_held	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	held_pr_now	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	worker_state_push	.local/src/fleet-sessions/lib/state.sh
+fleet-sessions	worker_view	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	json_rows	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	overdue_of	.local/src/fleet-sessions/lib/state.sh
 fleet-sessions	write_state	.local/src/fleet-sessions/lib/state.sh
