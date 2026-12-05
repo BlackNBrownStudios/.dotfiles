@@ -193,12 +193,12 @@ apply_merge_drivers() {
     grep -vxF "$a" "$attrs" > "$attrs.new"; mv -f "$attrs.new" "$attrs"
     g config --unset merge.close.driver
   fi
-  # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a
-  # handover makes two holders in a row, and both copies met in a text merge (razer-laptop held the lease
-  # 09:55-10:10 on 2026-11-19 while cachyos-x8664-main was away; its 10:15 sync stopped on bench/findings.last,
-  # dispatch/headroom.json, dispatch/idle; any host's chain probe rewrites bench/chain.*.counts, ar-7590). This file
-  # outranks the tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, and its
-  # hand-written standing orders to a text merge. A missing line is appended, so a new one only ever goes last.
+  # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover
+  # makes two holders in a row, and both copies met in a text merge (razer-laptop held the lease 09:55-10:10 on
+  # 2026-11-19 while cachyos-x8664-main was away; its 10:15 sync stopped on bench/findings.last, dispatch/headroom.json,
+  # dispatch/idle). bench/chain.*.counts is no singleton (any host's chain probe writes it) but a cache, so the holder's
+  # count serves (ar-7590). This file outranks the tracked one and the last match wins, so the shepherd logs go back to
+  # union after `shepherd/*`, and its hand-written standing orders to a text merge. A missing line is appended at the end.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease'

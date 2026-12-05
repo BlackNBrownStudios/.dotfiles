@@ -27,6 +27,7 @@ setup() {
   printf '{"could_start":0}\n' > "$seed/dispatch/headroom.json"
   printf '0\n' > "$seed/bench/findings.last"
   printf '0\nk=0\n' > "$seed/bench/chain.0.counts"
+  printf '0\nk=0\n' > "$seed/bench/chain.1796.counts"
   printf 'id: 0\n' > "$seed/shepherd/0bb7fbc0"
   printf '## pass 0\n' > "$seed/shepherd/log.md"
   printf 'state: open\n' > "$seed/queue/item.md"
