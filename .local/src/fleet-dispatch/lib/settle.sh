@@ -442,23 +442,28 @@ settle_row() {
 }
 
 # human_cancel_drop <item json> <profile> <project> <key> [--agent] -- an item cancelled on the human's words
-# (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why writes them as "(ask <id>)" and "(the
-# human: '...')") ended the work, not a run: its row is dropped with that why, no failure recorded, so it is
-# never judged again. Returns 1, doing nothing, for any other end; a drop notes refuses is logged and left
-# started for the next pass. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started
-# here and dispatched again within the hour.
+# (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the why with "(ask <id>)" or
+# "(the human: '...')") ended the work, not a run: its row is dropped with that why, no failure recorded, so
+# it is never judged again. A return (end_reason returned, which may carry an ask too) only handed the row
+# back, so it and any other end return 1, doing nothing. A drop notes refuses leaves the row started and is
+# reported once by reap_stuck; the next pass tries again. ar-7645: the Fable phase the human cancelled
+# ("CANCLE IT NOW") was un-started here and dispatched again within the hour.
 human_cancel_drop() {
-  local it=$1 prof=$2 project=$3 key=$4 why
+  local it=$1 prof=$2 project=$3 key=$4 why slug err
   shift 4
-  why=$(jq -r 'select(.status == "cancelled") | .cancel_why // ""' <<<"$it")
-  grep -qE "\((ask [A-Za-z0-9_-]+|the human: ')" <<<"$why" || return 1
-  if ! np "$prof" ptask "$project" "$@" drop "$key" --why "$why" >/dev/null 2>&1; then
-    logline "settled queue item $(jq -r .slug <<<"$it"): $project row $key not dropped (notes refused); the next reap tries again"
+  why=$(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned") | .cancel_why // ""' <<<"$it")
+  grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why" || return 1
+  slug=$(jq -r .slug <<<"$it")
+  if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
+    err=$(grep -m1 . <<<"$err"); err=${err#error: }
+    reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $slug: dropping $project row $key the human cancelled failed: ${err:-notes gave no reason}" \
+      "chore(board): dispatch cannot drop $project row $key the human cancelled; run notes ptask $project drop $key --why '<why>' to see why, then fix the row or drop it"
     return 0
   fi
-  logline "settled queue item $(jq -r .slug <<<"$it"): $project row dropped on the human's cancel: $key"
-  settle_event "$project" "row dropped: the human cancelled it" --item "$(jq -r .slug <<<"$it")" --id "$key"
-  echo "dropped $project: $key (queue item $(jq -r .slug <<<"$it") cancelled: $why)"
+  reap_unstuck "$slug"
+  logline "settled queue item $slug: $project row dropped on the human's cancel: $key"
+  settle_event "$project" "row dropped: the human cancelled it" --item "$slug" --id "$key"
+  echo "dropped $project: $key (queue item $slug cancelled: $why)"
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
