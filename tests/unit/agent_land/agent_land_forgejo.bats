@@ -353,6 +353,7 @@ STUB
   printf 'https://forgejo.example/o/r.git\n' >"$NOTES_FIXTURE/origin.url"
   run "$LAND" 42 --item ship2
   assert_success
+  [ -e "$NOTES_FIXTURE/fetch.env" ] || fail "the Forgejo landing ran no fetch"
   run grep -c insteadOf "$NOTES_FIXTURE/fetch.env"
   assert_output 0
 }
