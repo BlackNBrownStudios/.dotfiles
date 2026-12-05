@@ -266,7 +266,7 @@ pub struct Said {
 /// past its bound or an amber line.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Head {
-    /// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d).`
+    /// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d): dropped (32).`
     pub text: String,
     pub tone: Level,
     /// The state or link it names, which starts open.
@@ -630,8 +630,27 @@ fn head(text: String, tone: Level, key: &str) -> Head {
     }
 }
 
-/// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d).`
-fn past_line(label: &str, count: Option<&str>, s: &Step) -> String {
+/// Why a step past its bound is there, as the snapshot's headline says it (fleet-bench
+/// `lib/chain.sh`): dispatch's hold, else its first reason, `dropped (32)`. A runnable item is not
+/// held, so it is no reason.
+fn first_reason(key: &str, s: &Step) -> Option<String> {
+    let held = s.held.clone().filter(|_| key == "dispatch");
+    held.or_else(|| {
+        let r = s.why.iter().find(|r| r.reason != "runnable")?;
+        Some(format!("{} ({})", r.reason, r.n))
+    })
+}
+
+/// The head's sentence, its first reason after a colon: `Bottleneck: inbox, 3 items: dropped (32).`
+fn bottleneck(parts: &str, reason: Option<String>) -> String {
+    match reason {
+        Some(r) => format!("Bottleneck: {parts}: {r}."),
+        None => format!("Bottleneck: {parts}."),
+    }
+}
+
+/// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d): dropped (32).`
+fn past_line(key: &str, label: &str, count: Option<&str>, s: &Step) -> String {
     let dur = agent_core::fmt::age_min;
     let mut parts = vec![label.to_string()];
     // `items`: the state is any of the six, and running's count is not a wait.
@@ -644,11 +663,11 @@ fn past_line(label: &str, count: Option<&str>, s: &Step) -> String {
         )),
         _ => parts.push("past its bound".to_string()),
     }
-    format!("Bottleneck: {}.", parts.join(", "))
+    bottleneck(&parts.join(", "), first_reason(key, s))
 }
 
 /// A link's own claim on the head: held is red, paused or past its bound amber.
-fn link_rank(l: &Link, score: f64) -> Option<Ranked> {
+fn link_rank(l: &Link, s: Option<&Step>, score: f64) -> Option<Ranked> {
     let stop = l.stop.as_deref().unwrap_or_default().trim_end_matches('.');
     let (rank, order, text, tone) = match l.state {
         LinkState::Held => (
@@ -666,7 +685,10 @@ fn link_rank(l: &Link, score: f64) -> Option<Ranked> {
         _ if l.hot => (
             1,
             score,
-            format!("Bottleneck: {}, past its bound.", l.label),
+            bottleneck(
+                &format!("{}, past its bound", l.label),
+                s.and_then(|s| first_reason(&l.key, s)),
+            ),
             Level::Warn,
         ),
         _ => return None,
@@ -681,7 +703,7 @@ fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
         return Some((2, 5.0, head(text, Level::Bad, &n.key)));
     }
     let s = p.and_then(|p| p.step(&n.key)).filter(|_| n.hot)?;
-    let text = past_line(&n.label, n.count.as_deref(), s);
+    let text = past_line(&n.key, &n.label, n.count.as_deref(), s);
     Some((1, score, head(text, Level::Warn, &n.key)))
 }
 
@@ -713,7 +735,7 @@ fn worst(nodes: &[Node], links: &[Link], parts: &[Ranked], p: Option<&Pipeline>)
     };
     let mut all: Vec<Ranked> = vec![];
     for l in links {
-        all.extend(link_rank(l, score(&l.key)));
+        all.extend(link_rank(l, p.and_then(|p| p.step(&l.key)), score(&l.key)));
         all.extend(said_ranks(&l.key, &l.label, &l.said));
     }
     for n in nodes {
@@ -857,7 +879,7 @@ impl Ctx<'_> {
                 n.subs.push(Sub { text, to, hot });
             }
             if let (true, Some(s)) = (hot, s) {
-                let text = past_line(&st.label, None, s);
+                let text = past_line(&st.id, &st.label, None, s);
                 parts.push((1, s.score.unwrap_or(0.0), head(text, Level::Warn, &n.key)));
             }
             let (pn, pr) = problems(s);

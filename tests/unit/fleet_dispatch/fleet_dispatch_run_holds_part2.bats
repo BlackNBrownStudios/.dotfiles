@@ -160,6 +160,45 @@ load 'fleet_dispatch_run_holds'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
 }
 
+# 2026-12-03 to 12-05, razer-laptop holding the lease placed 211 of 580 starts on the workstation, its roomiest
+# worker. The workstation goes last whatever host holds the lease (ar-7609); the test above is the negative control:
+# a worker that is not the workstation still takes a plain item ahead of this machine.
+@test "the workstation as a worker goes last: a plain item starts here while this machine has room (ar-7609)" {
+  project game beta "$SANDBOX/repos/game"   # no board row: the queue item is the only one
+  WORKER_LOCAL=1 worker '2.0 16 1 50'
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+  assert_not_called 'wt new --host'
+}
+
+@test "the workstation as a worker takes a plain item when this machine's pace holds it (ar-7609)" {
+  project game beta "$SANDBOX/repos/game"
+  stub fleet-assess '[ "$1" = --watch-probe ] && exit 1; [ "$1" = --github ] && echo "github: 4000/5000 REST calls left, resets 13:00"; exit 0'
+  WORKER_LOCAL=1 worker '2.0 16 1 50'
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+}
+
+@test "an item this machine cannot run goes to the workstation ahead of here: no checkout here, or its cluster login (ar-7609)" {
+  project game beta "$SANDBOX/repos/game"
+  WORKER_MAX_LIVE=4 WORKER_LOCAL=1 worker '2.0 16 1 50'
+  export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
+  agent-queue add --project game --slug fix-cl --priority high --tags needs:cluster "Fix the cluster job" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-cl"
+  unset FLEET_LEASE_TOOLS_HOLDER
+  rm -rf "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu"
+}
+
 @test "unpark of preempted sessions draws on the wake budget: 3 a settle window, the rest wait for a later pass" {
   mkdir -p "$PARKED_DIR"
   local i
