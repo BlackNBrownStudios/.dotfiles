@@ -139,7 +139,7 @@ review_stack() {
 hold_for() {
   local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames
   local -a afters
-  HOLD="" HOLD_DEAD="" HOLD_STACK=""; [[ " $tags " != *" validate "* ]] || HOLD_STACK="$(review_stack "$dep" "$tags" "$after")"
+  HOLD="" HOLD_DEAD="" HOLD_STACK="$(review_stack "$dep" "$tags" "$after")"
   # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
   # since it never releases. A validate item stacked on the PR it reviews (review_stack) waits on none.
   read -ra afters <<<"$after"; [ -z "$HOLD_STACK" ] || afters=()
