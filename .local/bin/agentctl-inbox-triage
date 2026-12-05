@@ -133,10 +133,11 @@ declare -A ROW_WAS=()   # row id -> the session line it was filed from, its firs
 REWROTE=0; MOVED=0; DROPPED=0; RAISED=0; CLOSED_DONE=0; REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; VERDICT=keep; VDEST=""; VPRIO=""
 OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; HELD=0; HELD_WHY=""; CAP_ROOMS=""; declare -gA CAP_TAKEN=()   # -g: global when sourced from a function (tests/unit/inbox_triage_hold.bats)
 FLAG=""; RECORD=""; OUTBOX=""; APPLY=0; ONLY_HASHES=""; INTAKE_REST=""; CHANGE_H=""; CHANGE_J=""; JSON=0
-# The runners hold stops the fleet's oneshots (agentctl@.service); this persistent watcher honours it
-# itself. Its file's directory is watched, so a release wakes the sweep.
-RUNNERS_HOLD_FILE="${AGENT_HOLD_DIR:-$HOME/.agent/holds}/runners"
-HOLD_WAKE=""   # epoch the runners hold's until ends it, which no save announces
+# The runners holds stop the fleet's oneshots (agentctl@.service); this persistent watcher honours them
+# itself. Their directory is watched, so a release wakes the sweep.
+# shellcheck source=../lib/runners-hold.sh
+. "$LIB/runners-hold.sh"   # runners_held, RUNNERS_HELD, RUNNERS_HOLD_DIR
+HOLD_WAKE=""   # epoch the held runners hold's until ends it, which no save announces
 SAY_PREFIX='inbox-triage'; . "$HERE/../lib/say.sh"   # say
 
 # One model answer line -> n, action, id, line, project, lane, plan (1 or empty), why, epic, own,
@@ -338,14 +339,14 @@ sweep() {
   FILED=0; KEPT=0; FAILED=0; ROUTED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; DEFERRED='[]'; LINES_DROPPED=0; IMPROVED=0; HELD=0
   HOLD_WAKE=""
   if [ "$WATCH" = 1 ]; then
-    # Only check's exit 1 is the hold; a check that could not run is said, and the sweep goes on.
+    # Only check's exit 1 is a hold; a check that could not run is said, and the sweep goes on.
     local held=0 until
-    "$HERE/agent-hold" check runners --no-caller >/dev/null 2>&1 || held=$?
-    [ "$held" -le 1 ] || say "agent-hold check runners failed (exit $held); the sweep runs"
-    if [ "$held" = 1 ]; then
-      until=$(sed -n 's/^until: //p' "$RUNNERS_HOLD_FILE" 2>/dev/null)
+    runners_held >/dev/null || held=$?   # a failed check names itself on stderr
+    [ "$held" != 2 ] || say "a runners hold check failed; the sweep runs"
+    if [ "$held" = 0 ]; then
+      until=$(sed -n 's/^until: //p' "$RUNNERS_HOLD_DIR/$RUNNERS_HELD" 2>/dev/null)
       [ -z "$until" ] || HOLD_WAKE=$(date -d "$until" +%s 2>/dev/null) || HOLD_WAKE=""
-      say "the runners hold is set; the sweep waits for its release${HOLD_WAKE:+ or its until}"; return 0
+      say "the $RUNNERS_HELD hold is set; the sweep waits for its release${HOLD_WAKE:+ or its until}"; return 0
     fi
   fi
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
@@ -408,9 +409,10 @@ answer_ask() {
 }
 
 # The directories whose saves wake a sweep: the outbox's, each project's (its human sheet holds
-# the inbox; agent boards have none), and the holds directory, for the runners hold going away.
+# the inbox; agent boards have none), and the holds directory, for a runners hold going away.
 watch_dirs() {
-  { dirname "$OUTBOX"; dirname "$RUNNERS_HOLD_FILE"
+  mkdir -p "$RUNNERS_HOLD_DIR"
+  { dirname "$OUTBOX"; printf '%s\n' "$RUNNERS_HOLD_DIR"
     notes board --json 2>/dev/null | jq -r '.projects[].dir'
   } | while IFS= read -r d; do [ -d "$d" ] && printf '%s\n' "$d"; done | sort -u
 }
@@ -447,7 +449,7 @@ watch() {
     dirs="$(watch_dirs)"
     mapfile -t d <<<"$dirs"
     exec {fd}< <(exec inotifywait -m -q -e close_write,moved_to,delete --format '%w%f' \
-      --include '/(README\.md|outbox\.md|runners)$' "${d[@]}")
+      --include '/(README\.md|outbox\.md|runners(\.[^/]*)?)$' "${d[@]}")
     pid=$!
     watch_sweep
     got=0

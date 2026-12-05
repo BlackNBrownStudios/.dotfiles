@@ -12,8 +12,8 @@
 #                                   --kind: load (the default) is the fleet pacing itself, which
 #                                   the shepherd lifts once the machine reads CLEAR; resource is
 #                                   anything else (bad RAM, a maintenance pause), released by hand
-#                                   (the default for dispatch and runners, the hold that stops every machine's
-#                                   oneshot runners: agentctl@.service). A re-set writes the kind, scope,
+#                                   (the default for dispatch, runners, the hold that stops every machine's
+#                                   oneshot runners, and runners.<host>, one machine's: agentctl@.service). A re-set writes the kind, scope,
 #                                   roster and reason afresh, drops the grants and keeps since;
 #                                   a hold by: human is re-set only --by human. --until (any time
 #                                   date -d reads, at most 24h ahead) ends the hold on its own:
@@ -134,11 +134,11 @@ hold_locked() { ( command -v flock >/dev/null 2>&1 && flock 9; "$@" ) 9>>"$HOLD_
 # shellcheck source=../lib/dispatch-wake.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dispatch-wake.sh"
 
-# default_kind <resource> -> the kind a set with no --kind gets: resource for dispatch and runners,
+# default_kind <resource> -> the kind a set with no --kind gets: resource for dispatch and the runners holds,
 # which stop a workflow and are never load, so a hand set is not lifted when the machine reads CLEAR
 # and does not drop fleet-assess's trip line (fleet-thermal paged high 36 times in 8 hours on one),
 # load for the rest.
-default_kind() { case "$1" in dispatch | runners) printf resource ;; *) printf load ;; esac; }
+default_kind() { case "$1" in dispatch | runners | runners.*) printf resource ;; *) printf load ;; esac; }
 
 # hold_kind <file> -> load, resource or claim; a hold set before kinds existed gets its default.
 hold_kind() { local k; k="$(field "$1" kind)"; printf '%s' "${k:-$(default_kind "${1##*/}")}"; }

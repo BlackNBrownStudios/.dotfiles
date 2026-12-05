@@ -961,7 +961,7 @@ reap_jobs() {
       case "$word" in WORKED | NOOP) st=ok ;; *) st=failed ;; esac
       job_close "$slug" "$st" "runner $name ended $word" running "$name"
     elif past_reap_grace "$started" && ! job_unit_live "$name"; then
-      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (the runners hold, the stop switch) or the unit failed; agentctl status $name" running "$name"
+      job_close "$slug" failed "runner $name left no run record $DISPATCH_REAP_GRACE s after the start: its start was skipped (a runners hold) or the unit failed; agentctl status $name" running "$name"
     fi
   done < <(agent-queue list --json --state active 2>/dev/null | jq -c 'select(.state == "running" and .mode == "job")')
   return 0

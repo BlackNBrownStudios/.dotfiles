@@ -170,7 +170,7 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   # No machine known to hold the lease is a fault: maybe no machine runs the lane.
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'error'
-  # The lease held here and the runners hold free: the gate failed, and the detail counts the skips.
+  # The lease held here and the runners holds free: the gate failed, and the detail counts the skips.
   : > "$AGENTCTL_STATE_DIR/alpha/lease_skip"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'skipped on the lease holder (1 in a row)'
@@ -180,7 +180,7 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_equal "$(field detail)" 'held: runners'
 }
 
-@test "skip_streak counts skips on the lease holder with the runners hold free; a start, the hold or another holder ends it" {
+@test "skip_streak counts skips on the lease holder with the runners holds free; a start, the hold or another holder ends it" {
   local sf="$AGENTCTL_STATE_DIR/alpha/skip_streak" i
   for i in 1 2 3; do SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop; done
   assert_equal "$(cat "$sf")" 3

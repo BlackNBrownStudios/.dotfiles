@@ -11,6 +11,7 @@ setup() {
   SNAP="$REPO_ROOT/.local/bin/session-snapshot"
   export AGENT_HOLD_DIR="$HOME/.agent/holds" AGENT_MAINTENANCE="$HOME/.agent/maintenance"
   export SESSION_SNAPSHOT_LOCK="$SANDBOX/snapshot.lock"
+  H="runners.$(uname -n | cut -d. -f1)"   # this machine's runners hold, the one down sets
   CALLS="$SANDBOX/calls.log"
   stub agent-hold "exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
   stub fleet-dispatch '[ "$1" != restore ] || { echo "restore: handed 2 conversation(s) on 1 lost record(s) to fleet-restore.service"; [ -z "${RESTORE_FAILS:-}" ]; }'
@@ -30,11 +31,12 @@ held() { "$REPO_ROOT/.local/bin/agent-hold" list | grep -q "^$1"$'\t'; }
   run "$SNAP" down "kernel upgrade"
   assert_success
   held dispatch || fail "dispatch not held"
-  held runners || fail "runners not held"
+  held "$H" || fail "runners not held"
+  ! held runners || fail "down stopped every machine's runners, not this one's"
   grep -q '^fleet-dispatch record' "$CALLS" || fail "no final pane record"
   run cat "$AGENT_MAINTENANCE"
   assert_line 'reason: kernel upgrade'
-  assert_line 'set: dispatch-hold runners-hold'
+  assert_line "set: dispatch-hold $H-hold"
 }
 
 @test "up hands the reopens to the walk before it releases, then clears the marker and pages once" {
@@ -44,10 +46,10 @@ held() { "$REPO_ROOT/.local/bin/agent-hold" list | grep -q "^$1"$'\t'; }
   assert_success
   run grep -nE '^(fleet-dispatch restore|agent-hold release)' "$CALLS"
   assert_line --index 0 --partial 'fleet-dispatch restore --defer'
-  assert_line --index 1 --partial 'agent-hold release runners'
+  assert_line --index 1 --partial "agent-hold release $H"
   assert_line --index 2 --partial 'agent-hold release dispatch'
   ! held dispatch || fail "dispatch still held"
-  ! held runners || fail "runners still held"
+  ! held "$H" || fail "runners still held"
   [ ! -e "$AGENT_MAINTENANCE" ] || fail "marker left behind"
   run grep -c '^agent-notify -p low -t back up after: planned reboot restore: handed 2 conversation(s) .*Reopened now: 0' "$CALLS"
   assert_output 1
@@ -66,7 +68,7 @@ esac'
   run timeout 60 "$SNAP" up
   assert_success
   ! held dispatch || fail "dispatch still held"
-  ! held runners || fail "runners still held"
+  ! held "$H" || fail "runners still held"
   [ ! -e "$AGENT_MAINTENANCE" ] || fail "marker left behind"
   grep -q '^agent-notify -p low .*handed 23 conversation(s).*Reopened now: 0; what is still to reopen: session-snapshot status' "$CALLS" ||
     fail "the page does not say the reopens are still to come"
@@ -74,20 +76,20 @@ esac'
 
 @test "holds that were already up stay up after up" {
   "$REPO_ROOT/.local/bin/agent-hold" set dispatch --by human --until "+12 hours" "hot hour" >/dev/null
-  "$REPO_ROOT/.local/bin/agent-hold" set runners --by human --until "+12 hours" "hot hour" >/dev/null
+  "$REPO_ROOT/.local/bin/agent-hold" set "$H" --by human --until "+12 hours" "hot hour" >/dev/null
   "$SNAP" down
   run cat "$AGENT_MAINTENANCE"
   assert_line 'set: '
   "$SNAP" up
   held dispatch || fail "the human's hold was lifted"
-  held runners || fail "the human's runners hold was lifted"
+  held "$H" || fail "the human's runners hold was lifted"
 }
 
 @test "a failed reopen still undoes both holds, and pages at normal" {
   "$SNAP" down
   RESTORE_FAILS=1 run "$SNAP" up
   assert_failure 1
-  ! held runners || fail "a failed reopen kept the runners held"
+  ! held "$H" || fail "a failed reopen kept the runners held"
   ! held dispatch || fail "a failed reopen kept dispatch held"
   grep -q '^agent-notify -p normal .*fleet-dispatch restore' "$CALLS" || fail "no normal page naming the retry"
 }
@@ -105,20 +107,20 @@ esac'
 
 @test "a lever that refuses on up stays on the marker and pages high" {
   "$SNAP" down
-  stub agent-hold "[ \"\$*\" != 'release runners' ] || exit 1; exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
+  stub agent-hold "[ \"\$*\" != 'release $H' ] || exit 1; exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
   run "$SNAP" up
   assert_failure 1
   run cat "$AGENT_MAINTENANCE"
-  assert_line 'set: runners-hold'
-  grep -q '^agent-notify -p high .*Still set: runners-hold' "$CALLS" || fail "no high page naming what is still set"
+  assert_line "set: $H-hold"
+  grep -q "^agent-notify -p high .*Still set: $H-hold" "$CALLS" || fail "no high page naming what is still set"
   ! held dispatch || fail "the lever that did not refuse was left set"
 }
 
 @test "a failed runners hold on down lifts the dispatch hold it took and writes no marker" {
-  stub agent-hold "[ \"\$1 \$2\" != 'set runners' ] || exit 1; exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
+  stub agent-hold "[ \"\$1 \$2\" != 'set $H' ] || exit 1; exec \"$REPO_ROOT/.local/bin/agent-hold\" \"\$@\""
   run "$SNAP" down
   assert_failure 1
-  assert_output --partial 'down: agent-hold set runners failed; nothing left set'
+  assert_output --partial "down: agent-hold set $H failed; nothing left set"
   [ ! -e "$AGENT_MAINTENANCE" ] || fail "marker written after a failed hold"
   ! held dispatch || fail "the hold was left up"
 }
@@ -134,7 +136,7 @@ esac'
   assert_failure 75
   assert_output --partial 'still holds'
   ! held dispatch || fail "dispatch held without the lock"
-  ! held runners || fail "runners held without the lock"
+  ! held "$H" || fail "runners held without the lock"
   [ ! -e "$AGENT_MAINTENANCE" ] || fail "marker written without the lock"
 }
 
@@ -170,7 +172,7 @@ esac'
   run "$SNAP" down --dry-run
   assert_success
   assert_output --partial 'would hold dispatch'
-  [ ! -e "$AGENT_MAINTENANCE" ] && ! held runners && ! held dispatch || fail "dry run changed state"
+  [ ! -e "$AGENT_MAINTENANCE" ] && ! held "$H" && ! held dispatch || fail "dry run changed state"
   run "$SNAP" status
   assert_success
   "$SNAP" down

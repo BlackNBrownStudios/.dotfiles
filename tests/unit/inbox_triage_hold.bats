@@ -79,7 +79,7 @@ setup() {
 
 # The watcher is persistent, so agentctl@.service's hold check never stops it: it reads the runners hold
 # itself. A hold's until announces nothing, so the wait ends there; a hold with no until waits on its release.
-@test "a watched sweep waits while the runners hold stands, waking at its until; free, it sweeps (negative control)" {
+@test "a watched sweep waits while a runners hold stands, waking at its until; free, it sweeps (negative control)" {
   pass() { echo ran >>"$LOG/pass"; }
   flag_state() { :; }
   WATCH=1 DRY=1 WAIT=0
@@ -93,6 +93,10 @@ setup() {
   [ ! -e "$LOG/pass" ] || fail "swept under the runners hold"
   assert_equal "$WAIT" 0
   sandbox_release_runners
+  "$REPO_ROOT/.local/bin/agent-hold" set "$RUNNERS_HOLD_HOST" --by test "reboot" >/dev/null
+  watch_sweep
+  [ ! -e "$LOG/pass" ] || fail "swept under this machine's runners hold"
+  "$REPO_ROOT/.local/bin/agent-hold" release "$RUNNERS_HOLD_HOST" >/dev/null
   watch_sweep
   [ -e "$LOG/pass" ] || fail "no sweep with the hold free"
 }

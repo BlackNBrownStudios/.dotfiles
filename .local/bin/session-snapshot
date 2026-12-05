@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # session-snapshot - spin the fleet down for a planned reboot or upgrade, and back up after it.
 #
-#   session-snapshot down [--dry-run] ["<reason>"]   hold dispatch and the runners, write the marker
+#   session-snapshot down [--dry-run] ["<reason>"]   hold dispatch and this machine's runners, write the marker
 #   session-snapshot up [--dry-run]                  hand the reopens to the restore walk, undo what down set, clear the marker
 #   session-snapshot status                          the marker and what it holds, and what is still to reopen; rc 1 while down
 #
@@ -24,8 +24,12 @@ SAY_PREFIX='session-snapshot'
 # shellcheck source=../lib/say.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/say.sh"
 field() { sed -n "/^$1: /{s///p;q;}" "$MARKER" 2>/dev/null; }
-# The holds down sets, in order: dispatch first, so no session starts while the runners stop.
-LEVERS=(dispatch runners)
+# shellcheck source=../lib/runners-hold.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/runners-hold.sh"
+# The holds down sets, in order: dispatch first, so no session starts while the runners stop. The
+# runners hold is this machine's (runners.<host>): a reboot here leaves the other machines running,
+# and the fleet lease moves the singletons to one of them.
+LEVERS=(dispatch "$RUNNERS_HOLD_HOST")
 # held <resource>: a hold on it is in force.
 held() { agent-hold list 2>/dev/null | awk -F'\t' -v r="$1" '$1 == r { found = 1 } END { exit !found }'; }
 PANES="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/panes"

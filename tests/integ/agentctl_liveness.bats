@@ -86,6 +86,10 @@ outcome() {
   run "$AGENTCTL_BIN" liveness
   assert_failure
   assert_output --partial 'alpha: timer fired'
+  # This machine's hold (session-snapshot's, before a reboot) excuses it the same way.
+  "$REPO_ROOT/.local/bin/agent-hold" set "runners.$(uname -n | cut -d. -f1)" --by test "reboot" >/dev/null
+  run "$AGENTCTL_BIN" liveness
+  assert_success
 }
 
 @test "after the runners hold is released a skipped fire is forgiven for a day, then the missed run is a fault" {
@@ -248,7 +252,7 @@ outcome() {
   assert_line --index 1 'still starting (CRITICAL=yes): beta'
 }
 
-@test "only an EFFECT=none runner can be CRITICAL: the runners hold must stop model work" {
+@test "only an EFFECT=none runner can be CRITICAL: the runners holds must stop model work" {
   for effect in draft shadow acts; do
     runner beta 'SCHEDULE=hourly' 'CRITICAL=yes' "EFFECT=$effect"
     run "$AGENTCTL_BIN" liveness
@@ -286,7 +290,7 @@ outcome() {
   refute_output --partial 'alpha:'
 }
 
-@test "on the lease holder with the runners hold free, LIVENESS_SKIP_STREAK skipped starts in a row are a fault; fewer, the hold or another holder are not" {
+@test "on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK skipped starts in a row are a fault; fewer, the hold or another holder are not" {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   show agentctl@alpha.service Result exec-condition
   outcome alpha WORKED 90000
@@ -298,7 +302,7 @@ outcome() {
   skips 3
   run "$AGENTCTL_BIN" liveness
   assert_failure
-  assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder with the runners hold free'
+  assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder with the runners holds free'
   assert_output --partial 'alpha.stderr.log'
   # A count left from before a run that was not a skip reads nothing.
   show agentctl@alpha.service Result success

@@ -294,7 +294,7 @@ STUB
   [ "${#lines[@]}" -eq 2 ]
 }
 
-@test "a hold is load unless --kind says resource (dispatch defaults to resource), and list --kind filters (ar-2605)" {
+@test "a hold is load unless --kind says resource (dispatch and the runners holds default to resource), and list --kind filters (ar-2605)" {
   "$HOLD" set unity --by c "96 C"
   "$HOLD" set deskslim-1-ram --by d --kind resource "bad RAM; release after memtest"
   "$HOLD" set dispatch --by g "maintenance"
@@ -321,6 +321,16 @@ STUB
   # a re-set writes the kind it is given, so a load hold on a resource once held for RAM is load
   "$HOLD" set deskslim-1-ram --by d "hot"
   run "$HOLD" show deskslim-1-ram
+  assert_line 'kind: load'
+  # the runners holds stop a workflow, like dispatch: resource with no --kind; a look-alike name is load
+  "$HOLD" set runners --by g "maintenance"
+  "$HOLD" set runners.box --by g "reboot"
+  "$HOLD" set runnersx --by g "hot"
+  run "$HOLD" show runners
+  assert_line 'kind: resource'
+  run "$HOLD" show runners.box
+  assert_line 'kind: resource'
+  run "$HOLD" show runnersx
   assert_line 'kind: load'
   run "$HOLD" set x --kind heat "why"
   assert_failure 2
