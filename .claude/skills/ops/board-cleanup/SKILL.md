@@ -41,5 +41,6 @@ Not for a raw pile of new wants (`process-requests`), which rows dispatch runs n
 
 - Hand-edit a board file: every write goes through `notes ptask`, so the chain event log and git history stay true.
 - Drop a row for being old or unclear. The human decides stale; the pass lists it.
+- Answer the human's "drop it" or "stop bringing it up" with words alone. In that turn run `notes ptask <p> drop --why "human <date>: <their words>" <id>` (`--agent` for an agent-lane row) and `agent-ask cancel <id> "<why>"` on any ask that filed it. Why: a chat promise ends with the session, so the next one lists the row again (hc-1510, raised again after the human closed it on 2026-11-30).
 - Close a `doing` row: it is a live queue item. A parent's open children are settled by `--children` (step 5), never left behind.
 - Queue quick wins by hand while `fleet-bench room` reads full.
