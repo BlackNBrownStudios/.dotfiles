@@ -105,8 +105,22 @@ origin_store_name() {
 }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
-# says Forgejo is the repo's canonical forge (home-config), whether or not failover is on.
-forge_marked() { [ -n "$1" ] && { [ -f "$1/.forgejo/workflows/mirror-to-github.yaml" ] || [ -f "$1/.forgejo/workflows/mirror-to-github.yml" ]; }; }
+# says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
+# working tree, or on a fetched default branch of a non-GitHub remote, since a branch cut from a
+# GitHub copy the mirror has not reached lacks it (gungan-speak#16, hc-1694). forge-guard.py's
+# canonical() is the same rule.
+forge_marked() {
+  local markers=(.forgejo/workflows/mirror-to-github.yaml .forgejo/workflows/mirror-to-github.yml) rn ref
+  [ -n "$1" ] || return 1
+  [ -f "$1/${markers[0]}" ] || [ -f "$1/${markers[1]}" ] && return 0
+  for rn in $(git -C "$1" remote 2>/dev/null); do
+    host_is_github "$(url_host "$(git -C "$1" remote get-url --push "$rn" 2>/dev/null)")" && continue
+    for ref in $(git -C "$1" for-each-ref --format='%(refname)' "refs/remotes/$rn/HEAD" "refs/remotes/$rn/main" "refs/remotes/$rn/master" 2>/dev/null); do
+      [ -n "$(git -C "$1" ls-tree --name-only "$ref" -- "${markers[@]}" 2>/dev/null)" ] && return 0
+    done
+  done
+  return 1
+}
 
 # forge_repo_name <checkout> -> the repo's name on its GitHub mirror (the key of its failover state):
 # the last path part of the first remote on github.com, else the name of the main checkout's directory,

@@ -120,6 +120,19 @@ stale_clone() {
   denied
   run at "$T/gungan-speak-p8" 'git push -u forgejo HEAD'
   allowed
+  # forge-failover on (keyed by the GitHub name) lands it on GitHub again.
+  mkdir -p "$T/state" && touch "$T/state/gungan-speak"
+  run env FORGE_STATE_DIR="$T/state" bash -c "jq -nc '{tool_name:\"Bash\", cwd:\"$T/gungan-speak-p8\", tool_input:{command:\"git push origin HEAD\"}}' | python3 '$GUARD'"
+  allowed
+}
+
+@test "a remote's HEAD ref alone carries the marker, cited by its ref" {
+  stale_clone "$T/gs" Kblack0610/gs kblack0610/gs
+  g -C "$T/gs" update-ref refs/remotes/forgejo/HEAD refs/remotes/forgejo/master
+  g -C "$T/gs" update-ref -d refs/remotes/forgejo/master
+  run at "$T/gs" 'git push origin HEAD'
+  denied
+  assert_output --partial 'forgejo/HEAD:.forgejo/workflows/mirror-to-github.yaml'
 }
 
 @test "a fetched Forgejo branch without the marker leaves a GitHub-CI repo alone" {

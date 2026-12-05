@@ -241,3 +241,27 @@ checkout_fixture() {
   run forge_repo_name "$LINKED"
   assert_output clone
 }
+
+@test "forge_marked: the working tree's marker, or a fetched Forgejo branch's; never a GitHub remote's (hc-1694)" {
+  local r="$BATS_TEST_TMPDIR/fm" gm=(git -c user.name=t -c user.email=t@t -c init.defaultBranch=master)
+  "${gm[@]}" init -q "$r"
+  git -C "$r" remote add origin https://github.com/o/r.git
+  git -C "$r" remote add forgejo https://forgejo.example/o/r.git
+  "${gm[@]}" -C "$r" commit -q --allow-empty -m pre
+  git -C "$r" update-ref refs/remotes/origin/master HEAD
+  run forge_marked "$r"
+  assert_failure
+  mkdir -p "$r/.forgejo/workflows" && touch "$r/.forgejo/workflows/mirror-to-github.yaml"
+  "${gm[@]}" -C "$r" add -A && "${gm[@]}" -C "$r" commit -q -m flip
+  run forge_marked "$r"
+  assert_success
+  git -C "$r" update-ref refs/remotes/origin/master HEAD
+  "${gm[@]}" -C "$r" reset -q --hard HEAD~1
+  run forge_marked "$r"
+  assert_failure
+  git -C "$r" update-ref refs/remotes/forgejo/master origin/master
+  run forge_marked "$r"
+  assert_success
+  run forge_marked ""
+  assert_failure
+}

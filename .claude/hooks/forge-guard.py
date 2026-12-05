@@ -18,14 +18,16 @@ Denied in such a checkout: `gh pr create`, `gh pr merge`, and `git push` to a gi
 (an ssh Host alias is resolved with `ssh -G`). The checkout is the one each segment runs in: the
 payload cwd, moved by `cd`/`pushd` earlier in the command (a subshell's cd stays in it), then
 `git -C <dir>`; for `gh -R <owner>/<repo>`, GH_REPO or a PR URL, the clone project-map.json `paths`
-lists under that repo name or under the project whose `trackers` entry names that slug.
+lists under the project whose `trackers` entry names that slug, else under that repo name. `bash -c`
+and `eval` payloads and backticks are checked as code. Not covered: `gh api` writes other than a
+merge (below), `--git-dir`, and an unresolvable cd target ($(...)), which allow. Fail-open: any error
+allows the command.
 
-A checkout counts when its working tree commits the marker, or when a fetched branch of one of its
-non-GitHub remotes does. 2026-11-30: gungan-speak GitHub PR 16 was opened from a branch cut off the
-GitHub copy, which the mirror had not reached since the flip, so its tree had no marker; and
-`gh pr create -R Kblack0610/gungan-speak` found no clone, since the map lists it as `gungan` (hc-1694). `bash -c` and `eval` payloads and backticks are checked as code. Not
-covered: `gh api` writes other than a merge (below), `--git-dir`, and an unresolvable cd target
-($(...)), which allow. Fail-open: any error allows the command.
+A checkout counts when its working tree commits the marker, or a fetched default branch of one of its
+non-GitHub remotes does (origin-repo.sh forge_marked is the same rule). 2026-11-30: gungan-speak
+GitHub PR 16 came from a branch cut off the GitHub copy, which the mirror had not reached since the
+flip, so its tree had no marker; and `gh pr create -R Kblack0610/gungan-speak` found no clone, since
+the map lists it as `gungan` (hc-1694).
 
 Anywhere else, `gh pr merge` is denied too, naming `agent-land`: a GitHub PR lands through
 agent-land, the one writer of a queue item's pr:, so the work ledger can credit it. 2026-11-09: of
@@ -175,13 +177,17 @@ def remote_marker(top):
     """"<ref>:<marker>" when a fetched default branch of a non-GitHub remote commits the marker. The
     working tree can lack it: a branch cut from a GitHub copy the mirror has not reached."""
     for rn in git(top, "remote").split():
-        if is_github(git(top, "remote", "get-url", "--push", rn)):
-            continue
         heads = ["refs/remotes/%s/%s" % (rn, b) for b in ("HEAD", "main", "master")]
-        for ref in git(top, "for-each-ref", "--format=%(refname:short)", *heads).split():
+        refs = git(top, "for-each-ref", "--format=%(refname)", *heads).split()
+        try:
+            if not refs or is_github(git(top, "remote", "get-url", "--push", rn)):
+                continue
+        except (OSError, subprocess.SubprocessError):
+            continue  # an ssh alias ssh -G cannot answer: the other remotes still decide
+        for ref in refs:
             found = git(top, "ls-tree", "--name-only", ref, "--", *MARKERS).split()
             if found:
-                return "%s:%s" % (ref, found[0])
+                return "%s:%s" % (ref.removeprefix("refs/remotes/"), found[0])
     return None
 
 
@@ -236,10 +242,9 @@ def clone_for(slug):
         keys = {k for k, t in trackers.items() if isinstance(t, dict) and owner_repo in (str(t.get("github")).lower(), str(t.get("forgejo")).lower())}
     except (OSError, ValueError, AttributeError):
         return None
-    for p, n in paths.items():
-        if n.lower() == name or n in keys or os.path.basename(p.rstrip("/")).lower() == name:
-            return os.path.expanduser(p)
-    return None
+    by_slug = [p for p, n in paths.items() if n in keys]
+    by_name = [p for p, n in paths.items() if n.lower() == name or os.path.basename(p.rstrip("/")).lower() == name]
+    return os.path.expanduser((by_slug or by_name)[0]) if by_slug or by_name else None
 
 
 def push_target(top, args):
