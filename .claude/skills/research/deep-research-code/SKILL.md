@@ -80,7 +80,7 @@ Dense, factual - it's data for an orchestrator, not a user message:
 - Never present a doc/CHANGELOG claim as confirmed. The verdict column is the point.
 
 ## Output
-Save a report (default `~/.agent/research/{YYYY-MM-DD}_code-{slug}.md`) and print a tight summary. In plan mode the plan file is the one writable file: write the full report there, then copy it to the report path on the first turn after plan mode ends. Never end a run with the report only in chat; if the path is taken, add `-2`. Structure:
+Save a report (default `~/.agent/research/{YYYY-MM-DD}_code-{slug}.md`) and print a tight summary. Plan mode and a taken path follow `deep-research` Output (`~/.claude/skills/deep-research/SKILL.md`). Structure:
 ```
 # Code Research: {question}   ({YYYY-MM-DD}, depth={depth})
 ## Answer <- conclusion / recommendation first

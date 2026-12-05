@@ -289,6 +289,70 @@ $HOME/.agent/anchors/beta.md"
   assert_output --partial '0 pair(s)'
 }
 
+@test "--file on a worktree copy reads it in place of its main-checkout twin" {
+  # The corpus is the main checkout, and agents edit in worktrees: before ar-6519 a
+  # worktree path matched no corpus file and the edit-time guard read 0 pairs.
+  mkdir -p "$HOME/repo/skills/x"
+  cp "$HOME/.claude/skills/x/SKILL.md" "$HOME/repo/skills/x/SKILL.md"
+  git -C "$HOME/repo" init -q
+  git -C "$HOME/repo" add -A
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt"
+  export CLAUDE_SKILLS="$HOME/repo/skills"
+  run "$DRIFT" --dups --json
+  files=$(jq -r .files <<< "$output")
+  printf '%s\n' "$RULE" >> "$HOME/wt/skills/x/SKILL.md"
+  run "$DRIFT" --dups --file "$HOME/wt/skills/x/SKILL.md" --json
+  assert_failure 1
+  # its own copy of the lesson's line and the global rule it restates; never a pair with its twin
+  run jq -r '"\(.files) \(.pairs)", ([.items[] | .a.home, .b.home] | sort | unique | join(" ")), ([.items[] | .a.file, .b.file] | map(select(contains("/repo/"))) | length)' <<< "$output"
+  assert_output "$files 2
+global lessons skill
+0"
+  # negative control: the main copy, without the restated rule, has only the lesson pair
+  run "$DRIFT" --dups --file "$HOME/repo/skills/x/SKILL.md" --json
+  run jq -r .pairs <<< "$output"
+  assert_output '1'
+  # a skill new in the worktree has no twin and is read beside the corpus
+  mkdir -p "$HOME/wt/skills/y"
+  printf -- '---\nname: y\n---\n%s\n' "$RULE" > "$HOME/wt/skills/y/SKILL.md"
+  run "$DRIFT" --dups --file "$HOME/wt/skills/y/SKILL.md"
+  assert_failure 1
+  assert_output --partial 'winner: global'
+}
+
+@test "--file outside the corpus and outside any worktree of it has no pairs" {
+  mkdir -p "$HOME/loose" "$HOME/other/skills/z"
+  printf '%s\n' "$RULE" > "$HOME/loose/SKILL.md"
+  run "$DRIFT" --dups --file "$HOME/loose/SKILL.md"
+  assert_success
+  assert_output --partial '0 pair(s)'
+  # a worktree of a repo the corpus does not read stays out too
+  printf '%s\n' "$RULE" > "$HOME/other/skills/z/SKILL.md"
+  git -C "$HOME/other" init -q
+  git -C "$HOME/other" add -A
+  git -C "$HOME/other" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/other" worktree add -q "$HOME/other-wt"
+  run "$DRIFT" --dups --file "$HOME/other-wt/skills/z/SKILL.md"
+  assert_success
+  assert_output --partial '0 pair(s)'
+}
+
+@test "--file on a worktree copy of the global file keeps it the global home" {
+  mkdir -p "$HOME/repo"
+  printf '# global\n%s\n' "$RULE" > "$HOME/repo/global.md"
+  git -C "$HOME/repo" init -q
+  git -C "$HOME/repo" add -A
+  git -C "$HOME/repo" -c user.name=t -c user.email=t@t commit -qm init
+  git -C "$HOME/repo" worktree add -q "$HOME/wt"
+  export CLAUDE_MD="$HOME/repo/global.md" DRIFT_DOCS="$HOME/repo/global.md
+$HOME/.agent/lessons/p.md"
+  printf '# lessons\n%s\n' "$RULE" > "$HOME/.agent/lessons/p.md"
+  run "$DRIFT" --dups --file "$HOME/wt/global.md"
+  assert_failure 1
+  assert_output --partial 'winner: global'
+}
+
 @test "--check and --file do not combine; an unknown flag is refused" {
   run "$DRIFT" --dups --check --file "$CLAUDE_MD"
   assert_failure 2
