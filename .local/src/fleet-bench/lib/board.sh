@@ -26,7 +26,7 @@ cmd_board() {
   now_json=$(board_json "$oldest") || { say "board: the count failed"; return 1; }
   if [ "$json" = 1 ]; then printf '%s\n' "$now_json"
   elif [ -n "$vs" ]; then board_vs "$vs" "$now_json"
-  else board_text "$oldest" <<<"$now_json"
+  else board_table "$oldest" <<<"$now_json"
   fi
 }
 
@@ -105,9 +105,9 @@ board_vs() {
       | "| \($x) | \([$b.boards[] | select(.board == $x) | .rows][0] // 0) | \([$a.boards[] | select(.board == $x) | .rows][0] // 0) |")'
 }
 
-# board_text <oldest> -> the report on stdin as text: the fleet lines, one table row per board and the total,
+# board_table <oldest> -> the report on stdin as text: the fleet lines, one table row per board and the total,
 # then the oldest rows per board.
-board_text() {
+board_table() {
   jq -r --argjson oldest "$1" '
     def d: if . == null then "?" else tostring end;
     def cells: "\(.rows) | \(.doing) | \(.doing_stale | d) | \(.urgent) | \(.high) | \(.normal) | \(.low) | \(.untriaged) | \(.no_detail) | \(.no_brief) | \(.no_points) | \(.no_epic) | \(.over_14d) | \(.over_30d)";

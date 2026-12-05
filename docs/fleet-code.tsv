@@ -466,7 +466,7 @@ agent-ask	reopen_sessions	.local/src/agent-ask/lib/deliver.sh
 agent-ask	answer_item	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_reopen	.local/src/agent-ask/lib/deliver.sh
 agent-ask	deliver_to_session	.local/src/agent-ask/lib/deliver.sh
-agent-ask	board_text	.local/src/agent-ask/lib/deliver.sh
+agent-ask	board_table	.local/src/agent-ask/lib/deliver.sh
 agent-ask	file_board_row	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_resumable	.local/src/agent-ask/lib/deliver.sh
 agent-ask	cmd_mark_resumed	.local/src/agent-ask/lib/deliver.sh
@@ -1509,7 +1509,7 @@ fleet-bench	cmd_board	.local/src/fleet-bench/lib/board.sh
 fleet-bench	board_reads	.local/src/fleet-bench/lib/board.sh
 fleet-bench	board_json	.local/src/fleet-bench/lib/board.sh
 fleet-bench	board_vs	.local/src/fleet-bench/lib/board.sh
-fleet-bench	board_text	.local/src/fleet-bench/lib/board.sh
+fleet-bench	board_table	.local/src/fleet-bench/lib/board.sh
 fleet-bench	churn_rows	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_churn	.local/src/fleet-bench/lib/kpi.sh
