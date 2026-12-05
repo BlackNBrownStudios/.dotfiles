@@ -259,7 +259,7 @@ from schedules_sync.prs import prs, prune_prs, prune_sync, sync_prs, sync_prs_cm
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
 
 
-def pr_store(shared):
+def pr_writes(shared):
     """-> the pass's PR store writes, {"prune_prs", "sync_prs"}: the real ones on the fleet lease holder's
     pass, else (`sync --local`) ones that write nothing, fail nothing and so wake nothing (ar-7618)."""
     if shared:
@@ -269,16 +269,16 @@ def pr_store(shared):
 
 def sync_opts(argv):
     """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None}
-    plus pr_store's writes, else None after printing the usage error."""
+    plus pr_writes's writes, else None after printing the usage error."""
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return None
     try:
         if argv[1:] == ["--local"]:
-            return {"fill_since": None, **pr_store(False)}
+            return {"fill_since": None, **pr_writes(False)}
         if argv[1:] and (len(argv) != 3 or argv[1] != "--fill-since"):
             raise ValueError
-        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None, **pr_store(True)}
+        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None, **pr_writes(True)}
     except ValueError:
         print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ> | --local]", file=sys.stderr)
         return None
