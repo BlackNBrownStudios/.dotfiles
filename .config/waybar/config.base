@@ -226,7 +226,7 @@
         "tooltip": true
     },
     // The work chain: one chip per stage, each the node of `hub bar --json` .chain (hub-core chain.rs)
-    // that chain.sh lays out, from the retained summary/bar. The six share one broker read a tick.
+    // that chain.sh lays out, from the retained summary/bar. The chain chips share one broker read a tick.
     // 30s: the publisher resends the document every minute.
     // In: inbox lines per project and the oldest. Click opens the hub on Daily (the Outbox), right-click Projects.
     "custom/chain-inbox": {

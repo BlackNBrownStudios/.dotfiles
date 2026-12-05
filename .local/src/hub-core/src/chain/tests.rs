@@ -220,7 +220,7 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
     assert_eq!(run.rows.iter().filter(|r| r.contains("parked")).count(), 0);
     assert!(run.rows.iter().any(|r| r.starts_with("dotfiles a, ")));
     let ci = node(&c, "review");
-    assert!(ci.rows[0].starts_with("PR #13 FAIL"), "{:?}", ci.rows);
+    assert!(ci.rows[0].starts_with("PR #13 fail"), "{:?}", ci.rows);
     assert!(ci.rows[1].starts_with("PR #12 pass"), "{:?}", ci.rows);
     // The dropdown's table: one cell row per list row, lined up under the head.
     assert_eq!(run.table.len(), 3);
@@ -232,7 +232,7 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
         );
     }
     assert_eq!(ci.head, ["PR", "CI", "PROJECT", "TASK"]);
-    assert_eq!(ci.table[0], ["#13", "FAIL", "dotfiles", "c"]);
+    assert_eq!(ci.table[0], ["#13", "fail", "dotfiles", "c"]);
 }
 
 #[test]
@@ -251,7 +251,7 @@ fn a_running_row_names_its_sessions_pr_and_checks_stuck_first_then_red() {
     // Negative control: a session with no PR has an empty PR cell, not a dash.
     assert_eq!(run.table[2], ["dotfiles", "working", "", "", "opus", "a"]);
     assert!(
-        run.rows.iter().any(|r| r.contains("c, PR #13 fail, opus")),
+        run.rows.iter().any(|r| r.ends_with("c, opus, PR #13 fail")),
         "{:?}",
         run.rows
     );
