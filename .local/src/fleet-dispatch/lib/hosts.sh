@@ -348,6 +348,13 @@ place_host() {
   echo "$best"
 }
 
+# place_ahead <item json> -> the worker the item goes to ahead of this machine: one whose fleet_first names
+# its class, else the roomiest other worker (place_host), else the workstation when this machine cannot
+# run the item (here_runs). pick_item tries this machine's own room next, and the workstation last.
+place_ahead() {
+  place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
+}
+
 # stuck_on <worker> -> how many of its Claude items, started over DISPATCH_REAP_GRACE ago, have no
 # transcript there for any session id they record. Claude writes <id>.jsonl on its first turn, so one
 # with none never got past its start: on 2026-11-18, 27 sat on razer-laptop's first-run screen and

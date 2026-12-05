@@ -280,9 +280,7 @@ pick_item() {
     host='' why='' uwait=0 cause='run units' kind=units
     # With no fleet worker the gate read this machine's pace, except the trainee floor's (TRAINEE_GATE),
     # so a trainee start reads it here either way.
-    if host=$(place_host "$it" first); then :
-    elif host=$(place_host "$it"); then :
-    elif ! here_runs "$it" && host=$(place_host "$it" last); then :   # only the workstation can run it
+    if host=$(place_ahead "$it"); then :
     elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
       host=''   # no worker but the workstation takes it, or each is full or held: it starts here
     elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
