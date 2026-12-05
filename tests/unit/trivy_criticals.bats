@@ -165,6 +165,14 @@ unreadable: 1 workloads on home-k3s have no current Trivy report, so the count i
   assert_success
 }
 
+@test "a digest-pinned image counts under its plain tag, once beside the same tag unpinned" {
+  reports "$(report app/a app/a:1.0 "$(vuln CVE-1 CRITICAL 1.1)")" "$(report app/a 1.0 "$(vuln CVE-1 CRITICAL 1.1)")"
+  run "$REPO_ROOT/.local/bin/trivy-criticals"
+  assert_success
+  assert_output '   1 fixable  ghcr.io/app/a:1.0
+Fixable critical CVEs on home-k3s: 1 in 1 images; 0 more have no fix'
+}
+
 @test "a short count already above the bound trips, exit 1, not unreadable" {
   workloads "$(workload ReplicaSet ns web 1 app ghcr.io/app/web:1)" "$(workload ReplicaSet ns api 1 app ghcr.io/app/api:1)"
   reports "$(owned "$(OWNER='ReplicaSet ns web' report app/web 1 "$(vuln CVE-1 CRITICAL 1.1)" "$(vuln CVE-2 CRITICAL 2)")")"
