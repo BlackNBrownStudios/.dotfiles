@@ -113,6 +113,7 @@ forge_marked() {
   local markers=(.forgejo/workflows/mirror-to-github.yaml .forgejo/workflows/mirror-to-github.yml) rn ref
   [ -n "$1" ] || return 1
   [ -f "$1/${markers[0]}" ] || [ -f "$1/${markers[1]}" ] && return 0
+  [ -d "$1" ] || return 1
   for rn in $(git -C "$1" remote 2>/dev/null); do
     host_is_github "$(url_host "$(git -C "$1" remote get-url --push "$rn" 2>/dev/null)")" && continue
     for ref in $(git -C "$1" for-each-ref --format='%(refname)' "refs/remotes/$rn/HEAD" "refs/remotes/$rn/main" "refs/remotes/$rn/master" 2>/dev/null); do
