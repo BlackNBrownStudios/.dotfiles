@@ -280,15 +280,15 @@ here_runs() {
 # the claude-acct sources file names other hosts (host=, `claude-acct source-host`), where its login is. Nothing for
 # claude, an item that stays here by design, or a source this machine reads. razer-laptop has the agy and codex
 # binaries but neither login, so its kit alone cannot tell (ar-7623).
-# A pass asks claude-acct once a source (HERE_SRC_HOME), as pick_item reads every queued item each start.
-declare -gA HERE_SRC_HOME=()
+# A pass asks claude-acct once a source (here_src_home), as pick_item reads every queued item each start.
+declare -gA here_src_home=()
 here_harness_why() {
   local agent src home
   agent=$(host_agent "$1")
   [ -n "$agent" ] && [ "$agent" != claude ] || return 0
   src=$(harness_source "$agent"); [ -n "$src" ] || return 0
-  [ -n "${HERE_SRC_HOME[$src]+set}" ] || HERE_SRC_HOME[$src]=$(claude-acct source-host "$src" 2>/dev/null)
-  home=${HERE_SRC_HOME[$src]}
+  [ -n "${here_src_home[$src]+set}" ] || here_src_home[$src]=$(claude-acct source-host "$src" 2>/dev/null)
+  home=${here_src_home[$src]}
   [ -z "$home" ] || echo "$agent spends $src, whose login is on $home (host= in the claude-acct sources file)"
 }
 
