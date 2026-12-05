@@ -463,7 +463,7 @@ trainee_section() {
 by_dims() {
   local d out="" w ws
   IFS=, read -ra ws <<<"$1"
-  [ "${#ws[@]}" -gt 0 ] || return 1
+  [ -n "${ws[*]}" ] || return 1
   for w in "${ws[@]}"; do case "$w" in class | role | lane) ;; *) return 1 ;; esac; done
   [ "$(printf '%s\n' "${ws[@]}" | sort | uniq -d | wc -l)" = 0 ] || return 1
   for d in class role lane; do case ",$1," in *,"$d",*) out="${out:+$out,}$d" ;; esac; done
