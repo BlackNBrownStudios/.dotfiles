@@ -174,10 +174,17 @@ TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?(rbw|codex|s
 # fleet lease on razer-laptop, binks-search-quota and pmp-mercury-preview-auth (`kubectl exec`),
 # home-k3s-kubeconfig-cert (`kubectl config view --raw`) and home-k3s-trivy-criticals (its helper lists
 # statefulsets and daemonsets) all read TRIP with the cluster fine (ar-7612). Such a probe needs the
-# tools holder's admin kubeconfig. One kubectl call runs to the first command boundary, like GH_API_CALL.
-KUBE_ADMIN_CALL = re.compile(r"\bkubectl\b[^|;&\n]*?\s(exec|config\s+view\b[^|;&\n]*?\s--raw)(?=$|[\s;|&)'\"])")
-# A helper in this bin dir that needs the tools holder says so in its header, on a line of its own:
-# `# lease: tools - <why>`. A probe that names it (bare, or by any path) then needs the lease too.
+# tools holder's admin kubeconfig. One kubectl call runs to the first command boundary, like GH_API_CALL;
+# `exec` as the value of -n/--namespace/-l is a name, not the verb. The check is partial on purpose: it
+# names the calls that tripped, and a Forbidden read it misses (a secret, `cp`, a kubectl in a variable)
+# still needs `lease: tools` by hand.
+KUBE_ADMIN_CALL = re.compile(
+    r"\bkubectl\b[^|;&\n]*?(?<!\s-n)(?<!--namespace)(?<!\s-l)\s(exec|config\s+view\b[^|;&\n]*?\s--raw)(?=$|[\s=;|&)'\"])"
+)
+# A helper in this bin dir that needs the tools holder says so in its first 60 lines, on a line of its
+# own: `# lease: tools - <why>`. A probe that names it (bare, or by any path) then needs the lease too.
+# Like TOOLS_CALL it matches the word anywhere, an argument too; an over-match only asks for a lease
+# line. A private helper or a wrapper around a marked one is not seen and takes the lease by hand.
 BIN_DIR = os.path.dirname(os.path.realpath(__file__))
 TOOLS_HELPER_MARK = re.compile(r"^#\s*lease:\s*tools\b", re.M)
 CMD_WORD = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s;|&)`}'\"])")
