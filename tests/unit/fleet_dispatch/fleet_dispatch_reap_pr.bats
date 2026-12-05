@@ -282,6 +282,21 @@ OUT
   assert_output 0
 }
 
+@test "reap: a ref remotes on both forges name, or one no remote names in its exact case, is read where the checkout lands" {
+  fj_item merged success
+  git -C "$SANDBOX/repos/game" remote add github https://github.com/o/game.git
+  run cmd_reap
+  assert_output --partial 'closed game: fix crash (queue item fix-crash, PR o/game#12 merged)'
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked"
+  rm -f "$NOTES_FIXTURE/fj.urls"
+  started_item fix-two lab:game-agent-2 run '' 'board:game:fix crash'
+  agent-queue set fix-two pr=O/Game#12 lane=agent >/dev/null
+  run cmd_reap
+  grep -qx 'https://git.example.test/api/v1/repos/o/game/pulls/12' "$NOTES_FIXTURE/fj.urls" || fail "Forgejo not asked for a case-blind ref"
+  run grep -c '^gh pr view' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "reap: a Forgejo PR on a host not listed is never asked (no token leaves) and the item is left; a bare pr: needs its Item stamp" {
   fj_item merged success
   SO_FORGEJO_HOSTS=git.other.test run cmd_reap

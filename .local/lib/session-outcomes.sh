@@ -638,17 +638,20 @@ so_pr_view() {
 # that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
 # Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
 # logged "could not read PR" and the item sat in running from 2026-12-01 (ar-7566); forge-failover is the
-# same in reverse. Only a remote on a so_forgejo_hosts host or github.com names a forge, so no token
-# goes to a host not listed. A ref no such remote names exactly, or one remotes on both forges name (a
-# mirror with the same owner, case and all), and a bare number are read where the checkout lands (so_forgejo_repo).
+# same in reverse. Only a remote on a so_forgejo_hosts host or a GitHub host (host_is_github) names a
+# forge, so no token goes to a host not listed. Case is the forge's mark (Kblack0610 on GitHub, kblack0610
+# on Forgejo), so the match is exact: a case-blind one names both remotes. A ref no such remote names
+# exactly, or one remotes on both forges name, and a bare number are read where the checkout lands (so_forgejo_repo).
 so_ref_forgejo() {
-  local name url r fj='' gh=''
+  local url host hosts fj='' gh=''
   if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
-    for name in $(git -C "$2" remote 2>/dev/null); do
-      url=$(git -C "$2" remote get-url "$name" 2>/dev/null) && [ "$(url_repo "$url")" = "${1%#*}" ] || continue
-      if r=$(so_forgejo_remote "$2" "$name"); then fj=${r#* }
-      elif [ "$(url_host "$url")" = github.com ]; then gh=1; fi
-    done
+    hosts=" $(so_forgejo_hosts) "
+    while read -r _ url; do
+      [ "$(url_repo "$url")" = "${1%#*}" ] || continue
+      host=$(url_host "$url")
+      if [ -n "$host" ] && [[ "$hosts" == *" $host "* ]]; then fj="$host/${1%#*}"
+      elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
+    done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
     if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
     [ -n "$fj" ] || [ -z "$gh" ] || return 1
   fi
