@@ -1262,9 +1262,11 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 # (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091, merged by ar-2940's landing,
 # and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
 # CAUSE_JQ: the cause's items ($c, its " cause:<id> " tag) and of those its tries ($trip, or "" for
-# the whole window), shared so cause_slugs names exactly what cause_tries counts.
+# the whole window), shared so cause_slugs names exactly what cause_tries counts; closed_ok, of tries, is one
+# that closed ok, an alert or owned route's owner for the trip (cause_tries) and why its row stays closed (triage_filed).
 CAUSE_JQ='def cause_items: [.[] | select((" " + (.tags // "") + " ") | contains($c))];
-def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];'
+def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];
+def closed_ok: any(.[]; .state == "done" and .status == "ok");'
 
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming

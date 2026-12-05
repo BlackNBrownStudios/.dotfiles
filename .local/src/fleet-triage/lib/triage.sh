@@ -222,14 +222,16 @@ log_recent() {
 }
 
 # triage_filed <rows> -> the rows for the agent board: every one triage_queues, and an unrouted or
-# script row. Any other alert, owned or human red takes no agent row: dispatch would read an open one as work.
+# script row; triage_queues takes a tripped watch on an alert or owned route, so it has a row its item works. Any
+# other alert, owned or human red takes no agent row: dispatch would read an open one as work.
 # An alert route's cause whose recorded ask stands (triage_ask_stands) takes none either, so its closed row is
 # not reopened: the ask owns the trip, as it does in triage_promote. A row still open is the item's that
 # recorded the ask, closed when it lands. An unreadable queue reads as no ask, so the row is filed.
 # Why: source-pace's row reopened on a trip after ask dQF5Hu and was started by hand (ar-6100, 2026-11-30).
 # An owned route's cause with an item closed ok this trip (read from the trip, trip_items) takes none either:
-# that close is the trip's owner (cause_tries) and the owner row does the work. Why: mkt-costs-stale's row
-# was reopened 16 minutes after each ok close and dispatch started it again, until mkt-27 (ar-6326, 2026-12-05).
+# that close is the trip's owner (cause_tries) and the owner row does the work; a row still open is that item's,
+# closed with it. Why: mkt-costs-stale's row was reopened 16 minutes after each ok close and dispatch started
+# it again, until mkt-27 (ar-6326, 2026-12-05).
 triage_filed() {
   local line key route cause items='' looked=0 ask standing=' ' trip citems
   while IFS= read -r line; do
@@ -239,7 +241,7 @@ triage_filed() {
       [ "$looked" = 1 ] || { looked=1; items=$(triage_items </dev/null); }
       trip=$(watch_trip "$key")
       if citems=$(trip_items "$items" "$trip" </dev/null) && jq -e --arg c " cause:$cause " --arg trip "$trip" \
-          "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | any(.[]; .state == "done" and .status == "ok")' <<<"$citems" >/dev/null 2>&1; then
+          "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | closed_ok' <<<"$citems" >/dev/null 2>&1; then
         say "triage: $cause (${key:0:60}) closed ok this trip, ${route#owned:} owns it: no row" >&2
         continue
       fi
@@ -322,7 +324,7 @@ cause_tries() {
     cause_items | trip_tries as $tries
     | if any(.[]; .state != "done"
                 or ((.merged // "") != "" and (settles >= $now or after_verdict)))
-         or ($owned and any($tries[]; .state == "done" and .status == "ok"))
+         or ($owned and ($tries | closed_ok))
       then -1 else ($tries | length) end' <<<"$1"
 }
 
