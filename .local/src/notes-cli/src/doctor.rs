@@ -77,9 +77,19 @@ pub fn projects() -> Result<i32> {
     Ok(0)
 }
 
+/// The first line: the profile, how it resolved, and whether board automation (the sweep,
+/// propose, migrate-rows, dispatch) may touch its sheets, which `automation = false` stops.
+fn header(p: &Profile, automation: bool) -> String {
+    let flag = if automation { "on" } else { "off" };
+    format!(
+        "notes doctor — profile '{}' ({}), automation {flag}",
+        p.name, p.source
+    )
+}
+
 pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
     let mut r = Report::new();
-    println!("notes doctor — profile '{}' ({})\n", p.name, p.source);
+    println!("{}\n", header(p, crate::config::automation(&p.name)));
 
     // 1. Vault root + key directories
     if p.root.is_dir() {
@@ -98,14 +108,6 @@ pub fn run(p: &Profile, log: &Logger) -> Result<i32> {
     // The schedule, not its pre-merge `scheduled.md` ancestor: that file was folded into
     // `schedule.md` and renamed aside, so checking it reported a healthy vault as broken.
     file_check(&mut r, "schedule", &p.schedule);
-    // Board automation (sweep, propose, migrate-rows, dispatch) skips a profile set off, so a
-    // reader checking that flag needs it here, not only in the TOML.
-    let automation = if crate::config::automation(&p.name) {
-        "on"
-    } else {
-        "off (board automation leaves this profile's sheets alone)"
-    };
-    r.add(Status::Pass, "automation", automation);
 
     // Captures backlog — pending captures awaiting triage; warn if any are stale
     let (pending, stale) = crate::inbox::backlog_counts(p);
@@ -591,6 +593,15 @@ mod tests {
 
         let today = NaiveDate::from_ymd_opt(2026, 12, 1).unwrap();
         assert_eq!(summarize_gaps(&p, today), vec!["2026-11-20".to_string()]);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn header_names_the_automation_flag() {
+        let root = vault("header");
+        let p = profile(&root);
+        assert!(header(&p, false).ends_with(", automation off"));
+        assert!(header(&p, true).ends_with(", automation on"));
         let _ = fs::remove_dir_all(&root);
     }
 
