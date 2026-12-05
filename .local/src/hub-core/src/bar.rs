@@ -176,9 +176,9 @@ pub struct BarHost {
     /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
-    /// The one line the dropdown prints under the machine: why it takes no session, when it last
-    /// booted, the alerts firing with its name, its 7-day failure rate. None when the snapshot has
-    /// nothing to say of it, or is stale or unread.
+    /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
+    /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
+    /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
     pub note: Option<String>,
 }
 
@@ -443,6 +443,7 @@ fn chain_of(
         &crate::chain::Feeds {
             queue,
             sessions: &bar.sessions,
+            hosts: &bar.hosts,
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -920,8 +921,9 @@ mod tests {
         );
     }
 
-    #[test]
-    fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
+    /// The bar over three workstation sessions, two on razer-laptop (one stuck) and a slots snapshot
+    /// written `slots_age` seconds ago naming razer-laptop and hp-victus.
+    fn machines_bar(slots_age: i64) -> Bar {
         let on = |t: &str, bucket: &str, host: Option<&str>, model: &str| {
             let mut s = sess(t, bucket, 1, "");
             s["model"] = json!(model);
@@ -941,18 +943,20 @@ mod tests {
         st["host"] = json!("workstation");
         let slots = json!([{"name": "razer-laptop", "max_live": 7, "free": 1},
             {"name": "hp-victus", "max_live": 2, "free": 2}]);
-        let run = |w| {
-            build(
-                &st,
-                Ok(vec![]),
-                Ok(Stats::default()),
-                Ok(Candidates::default()),
-                w,
-                &reads(),
-                NOW,
-            )
-        };
-        let bar = run(Ok(workers_at(slots.clone(), 60)));
+        build(
+            &st,
+            Ok(vec![]),
+            Ok(Stats::default()),
+            Ok(Candidates::default()),
+            Ok(workers_at(slots, slots_age)),
+            &reads(),
+            NOW,
+        )
+    }
+
+    #[test]
+    fn each_machine_counts_its_sessions_by_space_and_model_with_a_workers_slots() {
+        let bar = machines_bar(60);
         let names: Vec<&str> = bar.hosts.iter().map(|h| h.name.as_str()).collect();
         assert_eq!(
             names,
@@ -986,7 +990,7 @@ mod tests {
         );
         assert!(bar.errors.is_empty(), "{:?}", bar.errors);
         // Negative control: a stale snapshot drops every slot and says so; the live counts stay.
-        let old = run(Ok(workers_at(slots, 2 * SNAPSHOT_STALE_SECS)));
+        let old = machines_bar(2 * SNAPSHOT_STALE_SECS);
         assert!(old
             .hosts
             .iter()
@@ -1002,6 +1006,32 @@ mod tests {
                 .any(|e| e.contains("workers' slots are not shown")),
             "{:?}",
             old.errors
+        );
+    }
+
+    #[test]
+    fn the_running_chips_machine_lines_are_the_hosts_figures_one_per_machine() {
+        let lines = |b: &Bar| {
+            b.chain
+                .nodes
+                .iter()
+                .find(|n| n.key == "running")
+                .expect("a running node")
+                .summary
+                .clone()
+        };
+        assert_eq!(
+            lines(&machines_bar(60)),
+            [
+                "workstation 3 sessions on lab 2, hub 1 (opus 2, sonnet 1)",
+                "razer-laptop 2 sessions, 1 stuck, 1 free (opus 1, sonnet 1)",
+                "hp-victus 0 sessions, 2 free",
+            ]
+        );
+        // Negative control: with no slots read, a worker's line names its spaces, never a free count.
+        assert_eq!(
+            lines(&machines_bar(2 * SNAPSHOT_STALE_SECS))[1],
+            "razer-laptop 2 sessions, 1 stuck on lab 2 (opus 1, sonnet 1)"
         );
     }
 
