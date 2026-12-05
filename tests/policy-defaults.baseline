@@ -668,7 +668,6 @@
 .local/src/hub-core/src/session_actions.rs STOP_WAIT_SECS
 .local/src/hub-core/src/session_page.rs COUNTED
 .local/src/hub-core/src/session_table.rs ENDED_DAYS
-.local/src/hub-core/src/settings_live.rs PAUSE_OLD_SECS
 .local/src/hub-core/src/settings_live.rs REASON_MAX
 .local/src/hub-core/src/settings_live/tests.rs NOW
 .local/src/hub-core/src/sheet_view.rs NEXT_MAX

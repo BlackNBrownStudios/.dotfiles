@@ -4,7 +4,7 @@
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
 //! the registry groups. Intake: today's counts, the intake and queue caps and each project's intake
 //! and inbox. Projects: each project's dispatch, share and focus. Apps: a pointer, agent-web only.
-//! Switches: the fleet pause, the machine mode and the holds. Watches: the Sentinel watches.
+//! Switches: each stage's switch, the machine mode and the holds (the `runners` hold stops the runners). Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
@@ -47,12 +47,7 @@ fn failed_read(r: &Read, on: &str) -> bool {
     match on {
         "intake" => r.page.error.is_some() || r.page.intake.error.is_some(),
         "projects" => r.page.projects.error.is_some(),
-        "switches" => {
-            l.stages.error.is_some()
-                || l.pause.error.is_some()
-                || l.mode.error.is_some()
-                || l.holds.error.is_some()
-        }
+        "switches" => l.stages.error.is_some() || l.mode.error.is_some() || l.holds.error.is_some(),
         "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
     }
@@ -357,32 +352,6 @@ fn failed(why: &str, p: Palette, w: usize) -> Line<'static> {
     clip_line(Line::styled(why.to_string(), p.bad()), w)
 }
 
-/// The fleet pause: since when and why, or running.
-fn pause_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    if let Some(e) = &l.pause.error {
-        out.push(failed(e, p, w));
-    } else if l.pause.paused {
-        let why = l.pause.reason.text();
-        out.push(clip_line(
-            Line::styled(
-                format!(
-                    "paused since {}{}: no runner starts a session",
-                    l.pause.since,
-                    if why.is_empty() {
-                        String::new()
-                    } else {
-                        format!(" ({why})")
-                    }
-                ),
-                hue(l.pause.level, p),
-            ),
-            w,
-        ));
-    } else {
-        out.push(clip_line(Line::raw("running"), w));
-    }
-}
-
 /// The machine mode, and what the clock wants when it was set by hand.
 fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.mode.error {
@@ -548,13 +517,10 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     }
 }
 
-/// Switches: each stage's switch, the fleet pause, the machine mode and the holds. Read-only here.
+/// Switches: each stage's switch, the machine mode and the holds. Read-only here.
 fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![heading(format!("STAGES  {}", l.stages.rows.len()), p, w)];
     stages_lines(l, p, w, &mut out);
-    out.push(Line::raw(""));
-    out.push(heading("FLEET PAUSE".into(), p, w));
-    pause_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
     out.push(heading("MACHINE MODE".into(), p, w));
     mode_lines(l, p, w, &mut out);
@@ -562,7 +528,7 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
     holds_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
-    out.extend(hint("Change these in agent-web's Settings, or with agent-hold (a stage's hold), agentctl pause and machine-mode.", p, w));
+    out.extend(hint("Change these in agent-web's Settings, or with agent-hold (a stage's hold, or runners to stop every runner) and machine-mode.", p, w));
     out
 }
 
@@ -733,7 +699,7 @@ mod tests {
         assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
         // the other inner tabs' parts are not drawn
         assert!(!s.contains("QUEUE") && !s.contains("bnb/shape-city"), "{s}");
-        assert!(!s.contains("FLEET PAUSE") && !s.contains("WATCHES"), "{s}");
+        assert!(!s.contains("MACHINE MODE") && !s.contains("WATCHES"), "{s}");
     }
 
     #[test]
@@ -812,7 +778,7 @@ mod tests {
         );
     }
     fn live() -> Live {
-        use hub_core::settings_live::{HoldRow, Holds, Mode, Pause, Quarantine, WatchRow, Watches};
+        use hub_core::settings_live::{HoldRow, Holds, Mode, Quarantine, WatchRow, Watches};
         let holds = Holds {
             rows: vec![HoldRow {
                 resource: "dispatch".into(),
@@ -829,13 +795,6 @@ mod tests {
         Live {
             stages: hub_core::stage_switch::Stages::of(Ok(agent_core::stages::fixture()), &holds),
             holds,
-            pause: Pause {
-                paused: true,
-                since: "Mon 30 Nov 07:00".into(),
-                reason: Shown::note("rebooting"),
-                level: "warn",
-                ..Pause::default()
-            },
             mode: Mode {
                 mode: "quiet".into(),
                 level: "low".into(),
@@ -868,16 +827,12 @@ mod tests {
     }
 
     #[test]
-    fn switches_show_the_pause_the_mode_and_the_holds_and_watches_the_watches() {
+    fn switches_show_the_mode_and_the_holds_and_watches_the_watches() {
         let r = Read {
             page: page(),
             live: live(),
         };
         let s = text(&lines(Some(&r), "switches", Palette::default(), 120));
-        assert!(
-            s.contains("paused since Mon 30 Nov 07:00 (rebooting)"),
-            "{s}"
-        );
         assert!(s.contains("quiet (low), set by hand"), "{s}");
         assert!(s.contains("the clock wants full"), "{s}");
         assert!(s.contains("HOLDS  1") && s.contains("deploy window"), "{s}");
@@ -895,14 +850,17 @@ mod tests {
             "{s}"
         );
         assert!(s.contains("waits on the vendor"), "{s}");
-        assert!(!s.contains("FLEET PAUSE"), "{s}");
-        // Negative control: a fleet that runs, with nothing held, says so.
+        assert!(!s.contains("MACHINE MODE"), "{s}");
+        // Negative control: a fleet with nothing held says so.
         let r = Read {
             page: page(),
             live: Live::default(),
         };
         let s = text(&lines(Some(&r), "switches", Palette::default(), 120));
-        assert!(s.contains("running") && s.contains("none held"), "{s}");
+        assert!(
+            s.contains("none held") && !s.contains("deploy window"),
+            "{s}"
+        );
     }
 
     #[test]
@@ -915,7 +873,7 @@ mod tests {
             live: live(),
         };
         let s = text(&lines(Some(&r), "switches", Palette::default(), 120));
-        assert!(s.contains("FLEET PAUSE") && !s.contains("boom"), "{s}");
+        assert!(s.contains("MACHINE MODE") && !s.contains("boom"), "{s}");
         assert!(failed_read(&r, "fleet") && !failed_read(&r, "switches"));
         let s = text(&lines(Some(&r), "projects", Palette::default(), 120));
         assert!(s.contains("bnb/shape-city"), "{s}");

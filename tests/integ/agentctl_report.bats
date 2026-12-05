@@ -159,7 +159,7 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   assert_output --partial 'exit=2'
 }
 
-@test "--lifecycle stop on a skipped start says whether the pause or the fleet lease skipped it" {
+@test "--lifecycle stop on a skipped start says whether the runners hold or the fleet lease skipped it" {
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: b holds the fleet lease until 10:00 (on origin)' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'idle'
   assert_equal "$(field detail)" 'b holds the fleet lease until 10:00 (on origin)'
@@ -170,17 +170,17 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   # No machine known to hold the lease is a fault: maybe no machine runs the lane.
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'error'
-  # The lease held here and no pause: the gate failed, and the detail counts the skips.
+  # The lease held here and the runners holds free: the gate failed, and the detail counts the skips.
   : > "$AGENTCTL_STATE_DIR/alpha/lease_skip"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'skipped on the lease holder (1 in a row)'
   [ ! -e "$AGENTCTL_STATE_DIR/alpha/lease_skip" ]
-  : > "$AGENTCTL_STATE_DIR/PAUSED"
+  sandbox_hold_runners
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
-  assert_equal "$(field detail)" 'paused'
+  assert_equal "$(field detail)" 'held: runners'
 }
 
-@test "skip_streak counts skips on the lease holder with no pause; a start, a pause or another holder ends it" {
+@test "skip_streak counts skips on the lease holder with the runners holds free; a start, the hold or another holder ends it" {
   local sf="$AGENTCTL_STATE_DIR/alpha/skip_streak" i
   for i in 1 2 3; do SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop; done
   assert_equal "$(cat "$sf")" 3
@@ -191,25 +191,15 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   [ ! -e "$sf" ]
   SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
-  : > "$AGENTCTL_STATE_DIR/PAUSED"
+  sandbox_hold_runners
   SERVICE_RESULT=exec-condition "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   [ ! -e "$sf" ]
   # Negative control: a runner switched off is skipped by its own check, not a failed gate.
-  rm "$AGENTCTL_STATE_DIR/PAUSED"
+  sandbox_release_runners
   printf 'NAME=alpha\nENABLED=no\n' > "$AGENTCTL_CONF_DIR/alpha.conf"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   [ ! -e "$sf" ]
   assert_equal "$(field detail)" 'a start condition skipped it'
-}
-
-@test "pause and resume each leave one timestamped line in pause.log; a resume with no pause leaves none" {
-  "$AGENTCTL_BIN" resume
-  [ ! -e "$AGENTCTL_STATE_DIR/pause.log" ]
-  "$AGENTCTL_BIN" pause hot box
-  "$AGENTCTL_BIN" resume
-  run cat "$AGENTCTL_STATE_DIR/pause.log"
-  assert_line --index 0 --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ pause hot box$'
-  assert_line --index 1 --regexp '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[^ ]+ resume$'
 }
 
 @test "--lifecycle stop preserves what the runner last said it was doing" {
@@ -402,7 +392,7 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   assert_equal "$(jq -c .out "$AGENTCTL_STATE_DIR/runs.jsonl")" '[0,13]'
 }
 
-@test "a paused skip writes no ledger line" {
+@test "a skipped start writes no ledger line" {
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name probe --lifecycle stop
   assert_success
   [ ! -e "$AGENTCTL_STATE_DIR/runs.jsonl" ]

@@ -16,7 +16,6 @@ fn paths(root: &Path) -> Paths {
     }
     Paths {
         holds: root.join("holds"),
-        pause: root.join("PAUSED"),
         watches: root.join("watches"),
         state: root.join("state"),
         stages: root.join("flow.json"),
@@ -134,26 +133,6 @@ fn an_unreadable_hold_store_is_the_sections_error_not_an_empty_list() {
     let h = holds_of(&p, NOW);
     assert!(h.error.is_some());
     assert!(h.rows.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_pause_reads_its_stamp_and_reason_and_ages_to_a_warning() {
-    let root = scratch("pause");
-    let p = paths(&root);
-    assert!(!pause_of(&p, NOW).paused, "no flag is no pause");
-    std::fs::write(&p.pause, "2027-01-15T07:00:00+00:00 deploy window\n").unwrap();
-    let t = crate::fleet::ts("2027-01-15T07:00:00+00:00").unwrap();
-    let fresh = pause_of(&p, t + 60);
-    assert!(fresh.paused);
-    assert_eq!(fresh.reason.text(), "deploy window");
-    assert_eq!(fresh.level, "ok");
-    assert_eq!(pause_of(&p, t + PAUSE_OLD_SECS).level, "warn");
-    // A flag whose stamp does not read is shown paused and flagged, never hidden.
-    std::fs::write(&p.pause, "garbage\n").unwrap();
-    let odd = pause_of(&p, NOW);
-    assert!(odd.paused);
-    assert_eq!(odd.level, "warn");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -430,16 +409,6 @@ fn a_release_names_a_hold_in_force_and_never_a_claim() {
     assert!(rel("nothing").unwrap_err().contains("not held"));
     // A name that is a flag is not a hold, so it never reaches agent-hold.
     assert!(rel("--force").is_err());
-}
-
-#[test]
-fn a_pause_reason_goes_after_the_dashes_so_a_dash_is_not_a_flag() {
-    let a = pause_argv(&PauseReq {
-        reason: "--help".into(),
-    })
-    .unwrap();
-    assert_eq!(a, ["agentctl", "pause", "--", "--help"]);
-    assert_eq!(resume_argv(), ["agentctl", "resume"]);
 }
 
 #[test]
