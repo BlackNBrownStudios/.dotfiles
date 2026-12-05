@@ -1508,6 +1508,11 @@ fleet-bench	kpi_past	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	inflow_events	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_inflow	.local/src/fleet-bench/lib/kpi.sh
+fleet-bench	cmd_board	.local/src/fleet-bench/lib/board.sh
+fleet-bench	board_reads	.local/src/fleet-bench/lib/board.sh
+fleet-bench	board_json	.local/src/fleet-bench/lib/board.sh
+fleet-bench	board_vs	.local/src/fleet-bench/lib/board.sh
+fleet-bench	board_table	.local/src/fleet-bench/lib/board.sh
 fleet-bench	churn_rows	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	churn_kpi	.local/src/fleet-bench/lib/kpi.sh
 fleet-bench	cmd_churn	.local/src/fleet-bench/lib/kpi.sh

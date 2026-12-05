@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Waybar module: the health chip (custom/health), every system at a glance. The bar is the heart
 # alone, in the overall colour; the hover's first row is one dot per system, worst first, beside
-# the counts, then one row per system with what is down or warning named on it. The hover's rows are cc:watch_state items, or the failing
+# the counts, then one row per system with what is down or warning named on it, a warn under a DOWN
+# system in amber. The hover's rows are cc:watch_state items, or the failing
 # cc:component_status rows for a system no watch explains. Each tripped watch is a line of its own,
 # `<watch>: <reason>`, the reason being what hub-core's alerts model holds for it
 # (`hub alerts --reasons --json`, the watch's last probe line); this script never reads the watch
@@ -34,13 +35,13 @@ q='{__name__=~"cc:(overall_status|domain_status|watch_state|component_status)"}'
 q+=' or ({__name__=~"mqtt_figures_health_domains_(down|warn|up)", topic=~"agents_.+_summary_cards"} and on (topic) cc:agents_topic_live)'
 raw="$(prom_q "$q")" || waybar_unknown "$ICON" "$title" "cannot read $PROM_URL"
 
-# level<TAB>domain<TAB>w or c<TAB>names: a system's tripped watches (`_` words, joined by US), else
-# its failing components on one comma line. Worst first then by name.
+# level<TAB>domain<TAB>w or c<TAB>names: a system's tripped watches (`<level>:<_ words>`, joined by US),
+# else its failing components on one comma line. Worst first then by name.
 rows="$(jq -r '
   [.data.result[] | .metric + {v: (.value[1] | tonumber | floor)}] as $s
   | [$s[] | select(.__name__ == "cc:domain_status")] | sort_by(-.v, .domain)[]
   | . as $d
-  | ([$s[] | select(.__name__ == "cc:watch_state" and .domain == $d.domain)] | sort_by(-.v, .item) | map(.item)) as $items
+  | ([$s[] | select(.__name__ == "cc:watch_state" and .domain == $d.domain)] | sort_by(-.v, .item) | map("\(.v):\(.item)")) as $items
   | (if $items == [] then ["c", ([$s[] | select(.__name__ == "cc:component_status" and .domain == $d.domain and .v > 0) | .component] | map(gsub("_"; " ")) | join(", "))]
      else ["w", ($items | join("\u001f"))] end) as $why
   | [$d.v, $d.domain, $why[0], $why[1]] | @tsv' <<< "$raw")"
@@ -79,15 +80,22 @@ while IFS=$'\t' read -r level domain kind names; do
   line="$(printf "%-${width}s  " "$(pango_esc "$domain")")$(paint "${LEVEL_COLOUR[$level]}" "${WORD[$level]}")"
   pad="$(printf '%*s' $((6 - ${#WORD[$level]})) '')"
   indent="$(printf '%*s' $((width + 8)) '')"
-  texts=()
+  texts=() levels=()
   if [ "$kind" = w ]; then
     IFS=$'\x1f' read -r -a list <<< "$names"
-    for name in "${list[@]}"; do texts+=("${name//_/ }: $(reason_of "$name")"); done
+    for entry in "${list[@]}"; do
+      name="${entry#*:}" own="${entry%%:*}"
+      texts+=("${name//_/ }: $(reason_of "$name")") levels+=("$own")
+    done
   elif [ -n "$names" ]; then
     texts=("$names")
   fi
+  # A watch below its system's level (a warn under a DOWN) is painted in its own colour, so a red
+  # system's warn-only watches do not read as more reds.
   for i in "${!texts[@]}"; do
-    if ((i == 0)); then line+="$pad$(pango_esc "${texts[i]}")"; else line+=$'\n'"$indent$(pango_esc "${texts[i]}")"; fi
+    t="$(pango_esc "${texts[i]}")"
+    (( ${levels[i]:-$level} >= level )) || t="$(paint "${LEVEL_COLOUR[${levels[i]}]}" "$t")"
+    if ((i == 0)); then line+="$pad$t"; else line+=$'\n'"$indent$t"; fi
   done
   body+="$line"$'\n'
 done <<< "$rows"

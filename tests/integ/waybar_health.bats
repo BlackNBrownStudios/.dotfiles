@@ -97,6 +97,15 @@ pulse() { printf "<span color='%s'>%s</span>" "$1" "$ICON"; }
   assert_line --index 5 "agents  <span color='$G'>up</span></tt>"
 }
 
+@test "a warn watch under a DOWN system is painted amber, so it does not read as another red" {
+  feed o=2 d:ci=2 w:ci:playground_nightly=2 w:ci:pool_wait=1
+  reasons playground_nightly='nightly red 2d' pool_wait='p90 wait 41m'
+  run "$MODULE"
+  run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
+  assert_line --index 1 "<tt>ci  <span color='$R'>DOWN</span>  playground nightly: nightly red 2d"
+  assert_line --index 2 "          <span color='$Y'>pool wait: p90 wait 41m</span></tt>"
+}
+
 @test "a watch with nothing past its status header says no reason recorded, the reason pango-escaped" {
   feed o=1 d:queue=1 w:queue:heal_flapping=1 w:queue:stale_rows=1
   reasons stale_rows='1 < 2 rows & more' heal_flapping=''
