@@ -85,8 +85,8 @@ TEST_KINDS = (
 )
 
 
-def run_git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+def run_git(*args, stdin=None):
+    r = subprocess.run(["git", *args], input=stdin, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise RuntimeError("git %s: %s" % (" ".join(args), r.stderr.strip()))
     return r.stdout
@@ -96,6 +96,28 @@ def show(rev, path):
     """The file at rev, or None when rev has no such file."""
     r = subprocess.run(["git", "show", "%s:%s" % (rev, path)], capture_output=True, text=True, errors="replace")
     return r.stdout if r.returncode == 0 else None
+
+
+def prefetch(mb, head):
+    """Fetch every blob the diff from mb to head reads, in one round trip. The CI checkout is
+    blob:none, and there each `git show` fetched its blob alone: a PR touching about 480 test files
+    ran past the job's 5 minutes (unity-core-playground#3706). A full clone has no promisor remote,
+    so this does nothing."""
+    promisors = subprocess.run(["git", "config", "--get-regexp", r"^remote\..*\.promisor$", "true"],
+                               capture_output=True, text=True).stdout.split()
+    if not promisors:
+        return
+    remote = promisors[0][len("remote."):-len(".promisor")]
+    fields = run_git("diff", "--raw", "--no-renames", "--no-abbrev", "-z", mb, head).split("\0")
+    oids = set()
+    for meta in fields[0::2]:
+        if meta.startswith(":"):
+            old_mode, new_mode, old, new = meta[1:].split()[:4]
+            oids |= {o for m, o in ((old_mode, old), (new_mode, new)) if m != "160000" and o.strip("0")}  # 160000: a submodule's commit
+    if oids:
+        run_git("-c", "fetch.negotiationAlgorithm=noop", "fetch", remote, "--no-tags",
+                "--no-write-fetch-head", "--recurse-submodules=no", "--filter=blob:none", "--stdin",
+                stdin="\n".join(sorted(oids)) + "\n")
 
 
 def parse_list(text):
@@ -186,6 +208,7 @@ def ratchet(mode, removed, added):
 
 def holds(mb, head, rules):
     """Every reason the change from mb to head loosens a gate."""
+    prefetch(mb, head)
     rules = list(rules)
     for implicit in (LIST,) + CALLERS:
         if show(mb, implicit) is not None:
