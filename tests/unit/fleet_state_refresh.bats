@@ -12,7 +12,7 @@ setup() {
   F="$BATS_TEST_TMPDIR/state.json"
   # The start: it logs itself, then stamps the document with the next epoch in $BATS_TEST_TMPDIR/epochs
   # (one a line, consumed in order); none left is a tick that wrote nothing.
-  START="$BATS_TEST_TMPDIR/start"
+  START="$BATS_TEST_TMPDIR/a start"   # a path with a space, as the ui sandbox has: the override is taken whole
   printf '%s\n' '#!/usr/bin/env bash' 'd=${BATS_TEST_TMPDIR}; echo start >> "$d/starts"' \
     'e=$(head -n 1 "$d/epochs" 2>/dev/null); sed -i 1d "$d/epochs" 2>/dev/null' \
     '[ -n "$e" ] || exit 0' 'jq -n --argjson e "$e" "{generated_epoch: \$e, sessions: []}" > "$F"' > "$START"

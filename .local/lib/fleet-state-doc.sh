@@ -28,7 +28,7 @@ fleet_state_rows() {
 }
 
 # state_refresh <file> [since epoch]: have the one writer refresh the document, then check it. It starts
-# fleet-state.service (FLEET_STATE_REFRESH is the command, for a test), a start that joins a tick already
+# fleet-state.service (FLEET_STATE_REFRESH is one executable run in its place, for a test; its path may hold spaces), a start that joins a tick already
 # running instead of a second pass beside it, and fails, saying why on stderr, when the document is then
 # missing or older than state_stale_secs. With since, a document generated before it (a joined tick that
 # began before the caller acted) gets one more start, and still before it fails. generated_epoch is whole
@@ -37,7 +37,8 @@ fleet_state_rows() {
 # Why: the shepherd's own `--write` passes ran beside the minute tick at about 50 s of CPU each (ar-7540).
 state_refresh() {
   local f=$1 since=${2:-0} max epoch try cmd
-  read -ra cmd <<<"${FLEET_STATE_REFRESH:-systemctl --user start fleet-state.service}"
+  cmd=(systemctl --user start fleet-state.service)
+  [ -z "${FLEET_STATE_REFRESH:-}" ] || cmd=("$FLEET_STATE_REFRESH")
   max="$(state_stale_secs)"
   for try in 1 2; do
     "${cmd[@]}" || echo "state_refresh: ${cmd[*]} failed (start $try)" >&2
