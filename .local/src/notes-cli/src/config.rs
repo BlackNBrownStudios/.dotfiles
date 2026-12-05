@@ -769,17 +769,32 @@ pub(crate) fn detect_hostname() -> String {
             return h;
         }
     }
-    if let Ok(out) = std::process::Command::new("hostname").arg("-s").output() {
-        if out.status.success() {
-            let s = String::from_utf8_lossy(&out.stdout).trim().to_string();
-            if !s.is_empty() {
-                return s;
-            }
-        }
+    system_hostname()
+}
+
+/// The kernel's hostname, cut at the first dot like `hostname -s`. Read by gethostname(2), not
+/// the `hostname` binary: razer-laptop has none and no $HOSTNAME outside zsh, so it wrote no
+/// intake ledger (ar-7608).
+#[cfg(unix)]
+fn system_hostname() -> String {
+    let mut buf = [0u8; 256];
+    // SAFETY: gethostname writes at most `buf.len()` bytes into a buffer this function owns.
+    if unsafe { libc::gethostname(buf.as_mut_ptr().cast(), buf.len()) } != 0 {
+        return String::new();
     }
-    std::env::var("HOSTNAME")
-        .or_else(|_| std::env::var("HOST"))
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    short_hostname(&String::from_utf8_lossy(&buf[..end]))
+}
+
+#[cfg(not(unix))]
+fn system_hostname() -> String {
+    std::env::var("COMPUTERNAME")
+        .map(|h| short_hostname(&h))
         .unwrap_or_default()
+}
+
+fn short_hostname(h: &str) -> String {
+    h.trim().split('.').next().unwrap_or_default().to_string()
 }
 
 /// `$NOTES_CONFIG`, expanded, when set and not empty.

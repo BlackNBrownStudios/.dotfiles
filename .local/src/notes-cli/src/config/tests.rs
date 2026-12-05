@@ -99,6 +99,16 @@ fn profile_pick_hostname_map() {
     std::env::remove_var("NOTES_HOSTNAME");
 }
 
+#[test]
+fn system_hostname_reads_the_kernel_with_no_binary_or_env() {
+    // ar-7608: a host with no `hostname` binary and no $HOSTNAME still names itself.
+    let h = system_hostname();
+    assert!(!h.is_empty());
+    assert!(!h.contains('.'));
+    assert_eq!(short_hostname("razer-laptop.lan\n"), "razer-laptop");
+    assert_eq!(short_hostname("hp-victus"), "hp-victus");
+}
+
 // The personal fleet lists no work profile; the work machine lists its own and no other
 // job's; no registry hides nothing. The rule itself: project-map's visibility fixture.
 #[test]
