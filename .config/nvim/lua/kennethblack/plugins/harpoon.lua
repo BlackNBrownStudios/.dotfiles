@@ -44,7 +44,7 @@ return {
 
         -- Keys in the quick menu only: X closes the menu (which saves its lines) and then clears,
         -- so the save cannot land over the clear; J/K move the row under the cursor, saved on close.
-        -- ? lists these plus harpoon's own menu keys, so the help is read from the maps themselves.
+        -- ? lists them: the X/J/K rows come from menu_keys, the rest are harpoon's and vim's own keys.
         local menu_keys = {
             { "X", function()
                 harpoon.ui:toggle_quick_menu()
@@ -53,7 +53,7 @@ return {
             { "J", "<cmd>silent! move .+1<CR>", "move row down" },
             { "K", "<cmd>silent! move .-2<CR>", "move row up" },
         }
-        local help = { "<CR>  open the file", "dd    remove the row", "q     save and close" }
+        local help = { "<CR>  open the file", "dd    remove the row", "q/Esc save and close (save_on_toggle)" }
         for _, k in ipairs(menu_keys) do table.insert(help, ("%-5s %s"):format(k[1], k[3])) end
         harpoon:extend({
             UI_CREATE = function(cx)
