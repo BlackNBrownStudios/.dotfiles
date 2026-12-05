@@ -17,8 +17,7 @@ item_watch() {
 # watch_quarantine <watch>: prints "<owner> <until>" and returns 0 while a quarantine on the watch is in force (`watch-companion-loop quarantined` lists only those: name, until, owner, why). Its owner took the red on, so a PR that fixed a side fault does not say the red is gone, and the owner or the quarantine's lapse ends it. 1 when none, when the owner is `-`, and when the loop cannot say, so the probe's red stands. It reads no `.covers` file: a red beyond the quarantined one is the rollup's and triage's to count red and file its own item, and this close is only the item whose own red is the quarantined one.
 watch_quarantine() {
   local list line
-  # Read the whole list before matching: an awk that exits on its match SIGPIPEs the loop's later lines, and under
-  # the callers' pipefail (agent-queue, agent-land) that 141 hid every quarantine but the last line's (ar-7557).
+  # Read the whole list before matching: an awk that exits on its match SIGPIPEs the loop's later lines, and under the callers' pipefail (agent-queue, agent-land) that 141 hid every quarantine but the last line's (ar-7557).
   list=$(watch-companion-loop quarantined 2>/dev/null) || return 1
   line=$(awk -F'\t' -v w="$1" '$1 == w && $3 != "" && $3 != "-" { print $3, $2; exit }' <<<"$list")
   [ -n "$line" ] || return 1

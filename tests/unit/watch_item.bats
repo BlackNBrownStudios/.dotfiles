@@ -1,6 +1,5 @@
 #!/usr/bin/env bats
-# lib/watch-item.sh: watch_quarantine reads `watch-companion-loop quarantined` (stubbed here) the way its callers
-# run it, under pipefail, so a quarantine anywhere in a long list is found (ar-7557).
+# lib/watch-item.sh: watch_quarantine reads `watch-companion-loop quarantined` (stubbed here) the way its callers run it, under pipefail, so a quarantine anywhere in a long list is found (ar-7557).
 
 setup() {
   load '../vendor/bats-support/load'
@@ -11,8 +10,9 @@ setup() {
   cat >"$BATS_TEST_TMPDIR/bin/watch-companion-loop" <<'EOF'
 #!/usr/bin/env bash
 [ "$1" = quarantined ] || exit 2
-cat "$QUARANTINED"
-exit "${QUARANTINED_RC:-0}"
+[ "${QUARANTINED_RC:-0}" = 0 ] || { cat "$QUARANTINED"; exit "$QUARANTINED_RC"; }
+# exec, so a reader that stops early SIGPIPEs the stub itself, as it does the real loop, and pipefail sees the 141
+exec cat "$QUARANTINED"
 EOF
   chmod +x "$BATS_TEST_TMPDIR/bin/watch-companion-loop"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH" QUARANTINED="$BATS_TEST_TMPDIR/quarantined"
