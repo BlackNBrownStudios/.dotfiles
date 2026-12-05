@@ -445,6 +445,8 @@ if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]
   echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
 fi
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
+# tenure: held's answer plus, on the holder, the since-fleet a test wrote, as the real one prints it
+[ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-fleet" 2>/dev/null
 exit "${FLEET_LEASE_STUB_RC:-0}"
 EOF
   chmod +x "$SANDBOX/bin/fleet-lease"

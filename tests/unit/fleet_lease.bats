@@ -216,6 +216,28 @@ EOS
   assert_output --partial "not a peer clone"
 }
 
+@test "tenure answers as held and, on the holder, prints the epoch its tenure began (ar-4272)" {
+  on a fleet-dispatch 2>/dev/null
+  on b fleet-dispatch 2>/dev/null || :
+  run on a tenure
+  assert_success
+  assert_output "$T0"
+  run on a tenure --lane fleet-dispatch
+  assert_output "$T0"
+  run -1 on b tenure
+  assert_output --partial "a holds the fleet lease until"
+  # an every-node lane is held everywhere, with no tenure to print
+  printf 'KIND=oneshot\nSCOPE=every-node\n' > "$AGENTCTL_CONF_DIR/each.conf"
+  run on b tenure --lane each
+  assert_success
+  assert_output ''
+  # an unread record is held's 0 with no epoch, never a guess
+  rm "$SANDBOX/a/.sync/since-fleet"
+  run on a tenure
+  assert_success
+  assert_output ''
+}
+
 @test "holder prints the live holder's name alone from the local record, on every machine, and 2 with none" {
   run -2 on a holder
   assert_output ''

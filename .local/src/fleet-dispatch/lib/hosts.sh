@@ -446,12 +446,11 @@ host_fails() {
               + (if ($t | todate) > $since then {since: $t} else {} end))} end)' 2>/dev/null || echo '{}'
 }
 
-# lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease's since-fleet), when it
-# holds the lease; nothing otherwise, or when the file is unread, so the holder's rate is null, never a guess.
+# lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease tenure), when it
+# holds the lease; nothing otherwise, or when its record is unread, so the holder's rate is null, never a guess.
 lease_tenure() {
   local t
-  fleet-lease held >/dev/null 2>&1 || return 0
-  read -r t 2>/dev/null < "$LEASE_SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
+  t=$(fleet-lease tenure 2>/dev/null) && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
   return 0
 }
 
