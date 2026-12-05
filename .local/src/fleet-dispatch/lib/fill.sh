@@ -107,6 +107,9 @@ row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
 # board -> queue but the cap). The run verb calls it after the pass, under its lock, just before the judge (main).
 top_up_fill() {
   local want qroom lw
+  # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
+  # walk this pass would find the same rows (each promoted one's area is busy now), about 20s for none (ar-7459).
+  if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   lw=$(low_water); want=$(( lw - $(queue_depth) )); qroom=$(queue_headroom)
   [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
@@ -128,7 +131,8 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). A full project share leaves no row out: it holds starts, never the queue.
+# (floor_row). A full project share leaves no row out: it holds starts, never the queue. FILL_DRAINED is
+# set when a real fill with no floor took every pick day_picks offered, which top_up_fill reads.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
   [[ " ${2:-} " != *" cleanup "* ]] || CLEANUP_ONLY=1
@@ -139,14 +143,15 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 FILLED_PROJECTS='' FLOOR_SHORT=''
+  FILLED=0 FILLED_PROJECTS='' FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells
   [ "${2:-}" = gated ] || judge_once || return 1
-  picked=$(day_picks 999)
+  local offered
+  picked=$(day_picks 999); offered=$(grep -c . <<<"$picked" || true)
   if [ -n "${3:-}" ]; then
     local committed rest
     committed=$(jq -c 'select(.gated == true)' <<<"$picked"); committed=$(head -n "$3" <<<"$committed")
@@ -155,6 +160,7 @@ fill_day() {
   else
     picked=$(head -n "$1" <<<"$picked")
   fi
+  [ -n "${2:-}" ] || [ "$DRY" = 1 ] || [ "$(grep -c . <<<"$picked" || true)" -lt "$offered" ] || FILL_DRAINED=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
     FILLED=$(( FILLED + 1 )); FILLED_PROJECTS+="$(jq -r '.project // ""' <<<"$c") "

@@ -406,15 +406,17 @@ cmd_idle_cap() {
 # the load cap. The human reads it before raising DISPATCH_PER_PASS or a pace target; nothing
 # here raises a limit.
 cmd_headroom() {
-  local live hand slots load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend
+  local runs live hand slots load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend
   # One room read for the away target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
-  live=$(live_units)
-  floor_live=$(live_runs | grep -c . || true)
+  # One read of the live runs for the units, the floor and the workers: each read asks every session's tmux (about 6s, ar-7459).
+  runs=$(live_runs)
+  live=$(units_on '' <<<"$runs")
+  floor_live=$(grep -c . <<<"$runs" || true)
   # The gate's machine pace lifts while a worker is open, so read the workers as a pass does (after
   # a pass, its own reading stands).
-  [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$(live_runs)"
+  [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
   slots=$(( TARGET - live ))
