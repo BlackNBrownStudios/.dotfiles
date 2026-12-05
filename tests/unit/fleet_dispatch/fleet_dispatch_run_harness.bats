@@ -221,10 +221,10 @@ case "$1" in log) echo run-9 ;; classify)
   refute_output --partial 'started queue item tag-cl on razer-laptop'
   [ -n "$(qitem queued tag-cl)" ] || fail "the needs:cluster item left the queue: $output"
   # The wait names the cause.
-  assert_output --partial 'it needs the cluster login (needs:cluster), which only this machine has'
+  assert_output --partial 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   # A hand start on the worker is refused with the reason, and the item stays queued.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item tag-cl --host razer-laptop
-  assert_output --partial 'tag-cl needs the cluster login (needs:cluster), which only this machine has'
+  assert_output --partial 'tag-cl stays queued: it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   [ -n "$(qitem queued tag-cl)" ] || fail "the refused hand start moved the item: $output"
   # Negative control: the same item without the tag is placed on the worker.
   agent-queue set tag-cl tags="size/s" >/dev/null
@@ -241,6 +241,26 @@ case "$1" in log) echo run-9 ;; classify)
   export DISPATCH_CLUSTER_PROJECTS=home-config
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item res-cl on razer-laptop'
+}
+
+# 2026-12-05: razer-laptop held the fleet lease with only the fleet-read kubeconfig and started a needs:cluster after-deploy item (ar-7584).
+@test "needs:cluster where another machine holds the tools lease: it waits while no holder is known, a start here is refused, and a pass places it on the holder" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug tag-cl --tags needs:cluster --priority urgent "Read the freqtrade jobs" >/dev/null
+  export FLEET_LEASE_TOOLS_HOLDER=none
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item tag-cl'
+  [ -n "$(qitem queued tag-cl)" ] || fail "the needs:cluster item left the queue with no tools lease holder: $output"
+  assert_output --partial 'no machine is known to hold the tools lease'
+  export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item tag-cl
+  assert_output --partial 'tag-cl stays queued: it needs the cluster login (needs:cluster), which only razer-laptop, the tools lease holder, has'
+  [ -n "$(qitem queued tag-cl)" ] || fail "the refused start here moved the item: $output"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item tag-cl on razer-laptop'
 }
 
 @test "fleet_harnesses: an older fleet-dispatch on the worker, or a name that is no harness name, leaves the worker reachable and says why" {

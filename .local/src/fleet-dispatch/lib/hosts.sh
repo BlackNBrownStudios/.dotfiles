@@ -239,9 +239,9 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
-# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item
-# (cluster_login_item; agent-land's after-merge and after-deploy applies carry it: lwG1vz, TFs3Mt and
-# hc-1300 ran on razer-laptop, which has no ansible, age key or fleet ssh), a thread it resumes here, or
+# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item when
+# this machine holds the cluster login or no machine is known to (cluster_login_host; host_takers names
+# only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
@@ -249,7 +249,7 @@ remote_open() {
 host_agent() {
   local agent
   ! is_red "$1" || return 0
-  ! cluster_login_item "$1" || return 0
+  if cluster_login_item "$1"; then local login; login=$(cluster_login_host) && [ -n "$login" ] || return 0; fi
   agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
   [ -n "$agent" ] || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
@@ -277,20 +277,22 @@ host_lacks_clone() {
 # starts here waits for this machine) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
+# A needs:cluster item has one taker at most: the worker that holds the tools lease (cluster_login_host).
 host_takers() {
-  local dir classes=null agent name need
+  local dir classes=null agent name need only=
   if [ "${2:-}" = first ]; then
     classes=$(jq -c --arg tr "${TRAINEE_PASS:-0}" "$CANARY_JQ"'[if canary_item then "canary" else empty end, if $tr == "1" then "trainee" else empty end]' <<<"$1")
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
+  ! cluster_login_item "$1" || only=$(cluster_login_host)
   dir=$(repo_dir "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
     echo "$name"
-  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n)
+  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" --arg o "$only" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n) | select($o == "" or .name == $o)
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
 
