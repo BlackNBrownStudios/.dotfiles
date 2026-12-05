@@ -105,3 +105,17 @@ parked_partial() {
   assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${H1:0:12}, try 1 of 2)"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .partial] | join("|")')" "queued|land|yes"
 }
+
+@test "reap: a partial handed off awaiting a PR no longer open goes back for its final landing, not a stuck row" {
+  # NEGATIVE CONTROL (review of ar-7559): parked on the awaited PR whatever its state, this filed chore(land) at once.
+  pr_item OPEN
+  agent-queue set fix-crash partial=yes >/dev/null
+  agent-queue move fix-crash review --end handoff --if running >/dev/null
+  agent-queue set fix-crash awaiting=o/game#12 >/dev/null
+  printf 'CLOSED - %s FAIL\n' "$H1" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.partial_parked // "")] | join("|")')" "queued|"
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+}

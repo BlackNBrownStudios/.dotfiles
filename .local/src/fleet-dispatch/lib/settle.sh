@@ -560,9 +560,12 @@ settle_partial() {
     cleared=$(after_cleared_since "$it" "$since") || cleared=''
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
+  # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
+  [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! partial_awaits "$it" ||
+    ! partial_own_open_pr "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
-    ! partial_owned "$it" && ! partial_awaits "$it"; }; then
+    ! partial_owned "$it"; }; then
     set_end
     # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
     # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
@@ -598,7 +601,8 @@ partial_own_open_pr() {
 # partial_awaits <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
 # wait_handoff: end_reason handoff, awaiting: that PR), so it is parked on that PR as partial_own_open_pr parks one: a
 # requeue would start a session only to wait on the same checks. agent-queue refused that handoff for a partial, and
-# bar-231's session waited 14h on unity-core-playground#3683 (ar-7559). end_reason goes when a run starts.
+# bar-231's session waited 14h on unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once
+# parked partial_owned holds it; a PR no longer open gets the run's usual requeue or park.
 partial_awaits() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
