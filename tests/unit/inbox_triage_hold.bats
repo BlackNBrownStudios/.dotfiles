@@ -77,6 +77,13 @@ setup() {
   return 0
 }
 
+# Sourced under the script's set -u, so a state path its libs read and it no longer sets is an unbound exit.
+@test "the triage cache and intake records resolve under the agentctl state dir" {
+  run triage_cache backlog scratch
+  assert_success
+  assert_output "$(proof_state_dir)/inbox-triage/backlog-scratch.jsonl"
+}
+
 # The watcher is persistent, so agentctl@.service's hold check never stops it: it reads the runners hold
 # itself. A hold's until announces nothing, so the wait ends there; a hold with no until waits on its release.
 @test "a watched sweep waits while a runners hold stands, waking at its until; free, it sweeps (negative control)" {

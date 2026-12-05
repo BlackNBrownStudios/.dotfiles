@@ -133,6 +133,7 @@ declare -A ROW_WAS=()   # row id -> the session line it was filed from, its firs
 REWROTE=0; MOVED=0; DROPPED=0; RAISED=0; CLOSED_DONE=0; REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; VERDICT=keep; VDEST=""; VPRIO=""
 OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; HELD=0; HELD_WHY=""; CAP_ROOMS=""; declare -gA CAP_TAKEN=()   # -g: global when sourced from a function (tests/unit/inbox_triage_hold.bats)
 FLAG=""; RECORD=""; OUTBOX=""; APPLY=0; ONLY_HASHES=""; INTAKE_REST=""; CHANGE_H=""; CHANGE_J=""; JSON=0
+INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live under it
 # The runners holds stop the fleet's oneshots (agentctl@.service); this persistent watcher honours them
 # itself. Their directory is watched, so a release wakes the sweep.
 # shellcheck source=../lib/runners-hold.sh
