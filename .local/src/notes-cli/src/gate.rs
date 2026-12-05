@@ -264,15 +264,15 @@ fn admitted<'a>(events: impl IntoIterator<Item = &'a Event>, project: &str) -> u
 const LEDGER_KEEP_DAYS: i64 = 8; // mechanism: covers notes ingest cap's week plus a day of zone skew
 
 /// This host's ledger dir under `p.intake_ledger`: its short hostname. Only this host writes in it,
-/// so the agent store's sync merges each host's files with no conflict.
-fn ledger_dir(p: &Profile) -> std::path::PathBuf {
+/// so the agent store's sync merges each host's files with no conflict; a host with no name gets
+/// none, since two of them sharing one dir would conflict in the sync.
+fn ledger_dir(p: &Profile) -> Option<std::path::PathBuf> {
     static HOST: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     let host = HOST.get_or_init(|| {
         let h = crate::config::detect_hostname();
-        let h = h.split('.').next().filter(|h| !h.is_empty());
-        h.unwrap_or("unknown").to_string()
+        h.split('.').next().unwrap_or_default().to_string()
     });
-    p.intake_ledger.join(host)
+    (!host.is_empty()).then(|| p.intake_ledger.join(host))
 }
 
 /// Append `e` to this host's intake ledger, `<host>/<local day>.jsonl`, when it is an agent row
@@ -285,7 +285,10 @@ pub(crate) fn ledger_note(p: &Profile, e: &Event) {
     if e.lane != "agent" || e.action == CAPPED || board_of(e).is_empty() {
         return;
     }
-    let dir = ledger_dir(p);
+    let Some(dir) = ledger_dir(p) else {
+        eprintln!("intake ledger not written: this host has no hostname");
+        return;
+    };
     let today = chrono::Local::now().date_naive();
     let path = dir.join(format!("{today}.jsonl"));
     let new_day = !path.exists();
@@ -905,7 +908,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("gate-ledger-keep-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let p = crate::config::test_profile(dir.to_str().unwrap());
-        let mine = ledger_dir(&p);
+        let mine = ledger_dir(&p).unwrap();
         std::fs::create_dir_all(&mine).unwrap();
         let today = chrono::Local::now().date_naive();
         let day = |back: i64| format!("{}.jsonl", today - chrono::Duration::days(back));
