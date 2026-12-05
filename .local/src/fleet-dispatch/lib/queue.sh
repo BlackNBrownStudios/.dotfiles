@@ -253,12 +253,14 @@ pick_holds() {
 # PICK_NOTE names the items ahead of PICKED that the project share cap held (share_why), so the start's
 # activity.log line shows the hold firing, or that the cap let PICKED go (its share_door reads let-go). The cap never lets go onto
 # this machine's units while an item it does not hold waits on them (uheld).
-# The place is the roomiest worker that takes the item (place_host), whatever this machine's own room:
-# the workstation runs the human's sessions and the work only it can do, so it takes a start only when no worker
-# can (every one full, held or unplaced) or the item stays here (a red, a stacked item, a codex resume, needs:cluster
-# while this machine holds the tools lease; host_takers), and then while it fits in UNITS_FREE and, when there are fleet workers to
-# go to, its own pace is open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker
-# whose fleet_first names its class ahead of any other worker (place_host first).
+# The place is the roomiest worker that takes the item (place_host), whatever this machine's own room, and the
+# workstation goes last whatever host holds the lease: it runs the human's sessions and the work only it can do.
+# Holding the lease it takes a start here only when no worker can (every one full, held or unplaced) or the item
+# stays here (a red, a stacked item, a codex resume, needs:cluster while this machine holds the tools lease;
+# host_takers); with another peer holding it, the workstation is that peer's worker, placed only when neither
+# another worker nor the holder can, or the holder cannot run the item (here_runs: no checkout or cluster login here; place_host last, ar-7609). A start here needs the item to fit in UNITS_FREE
+# and, when there are fleet workers to go to, this machine's own pace open (machine_why). The worker's place is in
+# PLACE_HOST. A canary item goes to a worker whose fleet_first names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
 # floor's, so PICK_WHY says so and names the gate (FLOOR_GATE) the rest of the queue waits on: on
 # 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
@@ -280,8 +282,10 @@ pick_item() {
     # so a trainee start reads it here either way.
     if host=$(place_host "$it" first); then :
     elif host=$(place_host "$it"); then :
+    elif ! here_runs "$it" && host=$(place_host "$it" last); then :   # only the workstation can run it
     elif [ "$need" -le "$free" ] && { { [ ${#HOST_PROBE[@]} -eq 0 ] && [ "${TRAINEE_PASS:-0}" = 0 ]; } || { [ "$mread" = 1 ] || { mwhy=$(machine_why); mread=1; }; [ -z "$mwhy" ]; }; }; then
-      host=''   # no worker takes it, or each is full or held: it starts here
+      host=''   # no worker but the workstation takes it, or each is full or held: it starts here
+    elif host=$(place_host "$it" last); then :   # the workstation, a worker while another peer holds the lease, goes last
     elif [ "$need" -gt "$free" ]; then uwait=1; why="$([ "$need" -gt 1 ] && echo heavy || echo light) needs $need run units, $free free"
       ! cluster_login_item "$it" || why+=", and $(cluster_login_why "$it" -)"
     elif cwhy=$(cluster_login_why "$it" -) && [ -n "$cwhy" ]; then why="$mwhy, and $cwhy"; mhit=$(( mhit + 1 )) cause='machine pace' kind=machine
