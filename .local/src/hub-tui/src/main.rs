@@ -256,7 +256,7 @@ fn main() {
         }
         println!(
             "{}",
-            serde_json::to_string(&hub_core::bar::gather()).unwrap_or_default()
+            serde_json::to_string(&hub_core::bar::document()).unwrap_or_default()
         );
         return;
     }

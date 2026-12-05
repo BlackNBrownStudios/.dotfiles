@@ -2,7 +2,8 @@
 //! sessions worst first, the items ready to start in agent-queue's order, the top cleared board
 //! candidates, the drain and each machine's share of the sessions. One document, `hub bar --json`, so the chips only lay it out
 //! (dashboards.md rule 8); `agent-mqtt-publish` sends it retained as `agents/<host>/summary/bar`
-//! from the lease holder, the one host whose state files are current. `chain` is the six-stage
+//! from the lease holder, the one host whose state files are current, and on any other machine
+//! `hub bar --json` prints that sent document (`document`). `chain` is the six-stage
 //! work chain (`chain::Chain`, built on the Flow tab's Rail): the one count of each stage the bar chips,
 //! tmux and the phone read. The machine counts stay on Prometheus: nothing here restates them.
 
@@ -595,6 +596,128 @@ pub fn gather() -> Bar {
     )
 }
 
+/// What `hub bar --json` prints. Only the fleet lease holder's state files are current, so a machine
+/// another one holds the lease for prints the holder's own document, the one its agent-mqtt-publish
+/// sends retained on `agents/<host>/summary/bar`. The holder, or a machine that knows no holder,
+/// builds it here (`gather`).
+pub fn document() -> Value {
+    use crate::session_actions::System;
+    document_with(&System, broker(), gather, chrono::Utc::now().timestamp())
+}
+
+/// `document` over a runner, the broker `host:port` (Err: why none) and the local build.
+fn document_with(
+    run: &dyn crate::session_actions::Runner,
+    broker: Result<String, String>,
+    local: impl FnOnce() -> Bar,
+    now: i64,
+) -> Value {
+    // fleet-lease held: 0 this machine holds it, 1 another does, 2 none known.
+    let held = run.output(&crate::session_actions::argv(&["fleet-lease", "held"]));
+    if !matches!(held, Ok((1, _))) {
+        return serde_json::to_value(local()).unwrap_or_default();
+    }
+    match broker.and_then(|b| holder_bar(run, &b)) {
+        Ok(mut doc) => {
+            let age = now - doc["as_of"].as_i64().unwrap_or(0);
+            if age > FLEET_STATE_STALE_SECS {
+                let late = format!(
+                    "lease holder's bar: the newest summary/bar was sent {} ago",
+                    agent_core::fmt::age(age)
+                );
+                if let Some(errors) = doc["errors"].as_array_mut() {
+                    errors.insert(0, Value::String(late));
+                }
+            }
+            doc
+        }
+        Err(e) => {
+            let mut bar = local();
+            bar.errors.insert(0, format!("lease holder's bar: {e}"));
+            serde_json::to_value(bar).unwrap_or_default()
+        }
+    }
+}
+
+/// The newest retained `agents/+/summary/bar` on the broker `host:port`. Only the lease holder sends
+/// it, but a former holder switched off keeps its retained copy, so the newest `as_of` wins (chain.sh
+/// reads it the same way).
+fn holder_bar(run: &dyn crate::session_actions::Runner, broker: &str) -> Result<Value, String> {
+    let (host, port) = broker.rsplit_once(':').unwrap_or((broker, "1883"));
+    // --retained-only ends the read once the retained copies arrive; -W bounds the listen, and
+    // timeout a broker that never answers the connect.
+    let argv = crate::session_actions::argv(&[
+        "timeout",
+        "5",
+        "mosquitto_sub",
+        "-h",
+        host,
+        "-p",
+        port,
+        "-v",
+        "-t",
+        "agents/+/summary/bar",
+        "--retained-only",
+        "-W",
+        "2",
+    ]);
+    let (_, out) = run.output(&argv)?;
+    newest_bar(&out).ok_or_else(|| format!("no summary/bar on {host}:{port}"))
+}
+
+/// The bar document with the newest `as_of` among `mosquitto_sub -v` lines (`<topic> <payload>`).
+fn newest_bar(lines: &str) -> Option<Value> {
+    lines
+        .lines()
+        .filter_map(|l| {
+            let (topic, body) = l.split_once(' ')?;
+            let host = topic
+                .strip_prefix("agents/")?
+                .strip_suffix("/summary/bar")?;
+            if host.is_empty() || host.contains('/') {
+                return None;
+            }
+            let doc: Value = serde_json::from_str(body).ok()?;
+            (doc["as_of"].is_i64() && doc["errors"].is_array()).then_some(doc)
+        })
+        .max_by_key(|d| d["as_of"].as_i64())
+}
+
+/// The broker as `host:port`: `AGENT_MQTT_HOST`/`AGENT_MQTT_PORT`, else the lines of
+/// `$AGENT_MQTT_CONF` (default `${XDG_CONFIG_HOME:-~/.config}/agent-mqtt.env`), as chain.sh reads it.
+fn broker() -> Result<String, String> {
+    let conf = std::env::var_os("AGENT_MQTT_CONF")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::env::var_os("XDG_CONFIG_HOME")
+                .map(std::path::PathBuf::from)
+                .unwrap_or_else(|| agent_core::session::home().join(".config"))
+                .join("agent-mqtt.env")
+        });
+    let text = std::fs::read_to_string(&conf).unwrap_or_default();
+    broker_of(
+        std::env::var("AGENT_MQTT_HOST").ok(),
+        std::env::var("AGENT_MQTT_PORT").ok(),
+        &text,
+    )
+    .ok_or_else(|| format!("no broker: set AGENT_MQTT_HOST in {}", conf.display()))
+}
+
+/// `host:port` from the env values, else from the conf text's `KEY=value` lines; port 1883 by default.
+fn broker_of(host: Option<String>, port: Option<String>, conf: &str) -> Option<String> {
+    let line = |k: &str| {
+        conf.lines()
+            .find_map(|l| l.strip_prefix(k)?.strip_prefix('='))
+            .map(|v| v.trim().to_string())
+    };
+    let set = |v: Option<String>| v.filter(|v| !v.is_empty());
+    let host = set(host).or_else(|| set(line("AGENT_MQTT_HOST")))?;
+    let port = set(port)
+        .or_else(|| set(line("AGENT_MQTT_PORT")))
+        .unwrap_or_else(|| "1883".into());
+    Some(format!("{host}:{port}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1112,5 +1235,160 @@ mod tests {
         ] {
             assert!(v.get(k).is_some(), "missing {k}");
         }
+    }
+
+    /// A runner that answers `fleet-lease held` with an exit code and mosquitto_sub with retained
+    /// lines (Err: it could not run), and records each command.
+    struct Lease {
+        held: i32,
+        sub: Result<String, String>,
+        ran: std::cell::RefCell<Vec<String>>,
+    }
+    impl crate::session_actions::Runner for Lease {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.output(argv).map(|(_, o)| o)
+        }
+        fn output(&self, argv: &[String]) -> Result<(i32, String), String> {
+            let cmd = argv.join(" ");
+            self.ran.borrow_mut().push(cmd.clone());
+            match cmd.as_str() {
+                "fleet-lease held" => Ok((self.held, String::new())),
+                c if c.starts_with(
+                    "timeout 5 mosquitto_sub -h broker.test -p 1883 -v -t agents/+/summary/bar",
+                ) =>
+                {
+                    self.sub.clone().map(|o| (27, o))
+                }
+                other => panic!("unexpected command: {other}"),
+            }
+        }
+    }
+
+    fn lease(held: i32, sub: Result<&str, &str>) -> Lease {
+        Lease {
+            held,
+            sub: sub.map(str::to_string).map_err(str::to_string),
+            ran: Default::default(),
+        }
+    }
+
+    /// The local build, marked so a test can tell it from a holder's document.
+    fn here() -> Bar {
+        Bar {
+            as_of: NOW,
+            errors: vec!["built here".into()],
+            ..Bar::default()
+        }
+    }
+
+    fn sent(host: &str, as_of: i64, hosts: &[&str]) -> String {
+        let hosts: Vec<Value> = hosts
+            .iter()
+            .map(|h| json!({"name": h, "live": 1}))
+            .collect();
+        format!(
+            "agents/{host}/summary/bar {}",
+            json!({"as_of": as_of, "hosts": hosts, "sessions": [], "errors": []})
+        )
+    }
+
+    #[test]
+    fn a_machine_another_holds_the_lease_for_prints_the_holders_newest_bar() {
+        // ar-7610: the workstation printed hosts [] from its own 3-day-old state files.
+        let lines = [
+            sent(
+                "razer_laptop",
+                NOW - 60,
+                &["razer-laptop", "cachyos-x8664-main", "hp-victus"],
+            ),
+            // A former holder's retained copy, days old: never the one printed.
+            sent("hp_victus", NOW - 86_400 * 3, &["cachyos-x8664-main"]),
+            "agents/x/summary/cards {\"as_of\": 1}".to_string(),
+            "agents/y/summary/bar not json".to_string(),
+        ]
+        .join("\n");
+        let run = lease(1, Ok(lines.as_str()));
+        let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
+        let names: Vec<&str> = doc["hosts"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|h| h["name"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["razer-laptop", "cachyos-x8664-main", "hp-victus"]);
+        assert_eq!(doc["errors"], json!([]));
+    }
+
+    #[test]
+    fn the_holder_and_a_machine_that_knows_no_holder_build_the_bar_here() {
+        for held in [0, 2] {
+            let run = lease(held, Err("never read"));
+            let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
+            assert_eq!(doc["errors"], json!(["built here"]), "held exit {held}");
+            assert_eq!(run.ran.borrow().as_slice(), ["fleet-lease held"]);
+        }
+    }
+
+    #[test]
+    fn an_old_holder_bar_says_how_old_and_an_unread_one_falls_to_the_local_build_named() {
+        let run = lease(
+            1,
+            Ok(sent("razer_laptop", NOW - 3600, &["razer-laptop"]).as_str()),
+        );
+        let doc = document_with(&run, Ok("broker.test:1883".into()), here, NOW);
+        assert_eq!(doc["hosts"][0]["name"], "razer-laptop");
+        assert_eq!(
+            doc["errors"][0],
+            "lease holder's bar: the newest summary/bar was sent 1h ago"
+        );
+
+        // Negative controls: no retained bar, mosquitto_sub not runnable, no broker configured.
+        for (sub, broker, why) in [
+            (
+                Ok(""),
+                Ok("broker.test:1883"),
+                "no summary/bar on broker.test:1883",
+            ),
+            (
+                Err("timeout: mosquitto_sub: No such file"),
+                Ok("broker.test:1883"),
+                "timeout: mosquitto_sub: No such file",
+            ),
+            (
+                Ok(""),
+                Err("no broker: set AGENT_MQTT_HOST in /x"),
+                "no broker: set AGENT_MQTT_HOST in /x",
+            ),
+        ] {
+            let run = lease(1, sub);
+            let doc = document_with(
+                &run,
+                broker.map(str::to_string).map_err(str::to_string),
+                here,
+                NOW,
+            );
+            assert_eq!(
+                doc["errors"],
+                json!([format!("lease holder's bar: {why}"), "built here"])
+            );
+        }
+    }
+
+    #[test]
+    fn the_broker_is_the_env_else_the_conf_lines_with_port_1883_by_default() {
+        let conf = "# agent mqtt\nAGENT_MQTT_HOST=mosquitto.test\nAGENT_MQTT_PORT=31883\n";
+        assert_eq!(
+            broker_of(None, None, conf).as_deref(),
+            Some("mosquitto.test:31883")
+        );
+        assert_eq!(
+            broker_of(Some("env.test".into()), None, conf).as_deref(),
+            Some("env.test:31883")
+        );
+        assert_eq!(
+            broker_of(None, None, "AGENT_MQTT_HOST=m.test\n").as_deref(),
+            Some("m.test:1883")
+        );
+        assert_eq!(broker_of(Some(String::new()), None, "").as_deref(), None);
     }
 }
