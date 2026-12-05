@@ -375,11 +375,21 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     })
 }
 
+/// What a closed or paused board still takes, and where a refused row goes: a row the human asked
+/// for in this session files with `--want human` (any human channel passes, `asked`); a session's own
+/// follow-up waits in its improve list.
+fn still_takes(project: &str) -> String {
+    format!(
+        "takes only the person's own words and work already on the board: a row the human asked for in this session files with `--want human`; keep a follow-up of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
+    )
+}
+
 /// Why a paused board (`#intake/paused`, `notes projects --intake`) takes no new agent row: the cap
 /// at 0 for this one board, with the way back named.
 fn paused_why(project: &str) -> String {
     format!(
-        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+        "{project} is paused for intake (#intake/paused on its project page; reopen it with `notes projects --intake {project} --set open` or on the Projects tab): it {}",
+        still_takes(project)
     )
 }
 
@@ -388,7 +398,8 @@ fn paused_why(project: &str) -> String {
 fn closed_why(project: &str, hold: &str) -> String {
     let hold = hold.strip_prefix("held: ").unwrap_or(hold);
     format!(
-        "intake is closed for every board (the intake hold, {hold}; reopen it with `agent-hold release intake` or on the Settings tab, Switches): {project} takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+        "intake is closed for every board (the intake hold, {hold}; reopen it with `agent-hold release intake` or on the Settings tab, Switches): {project} {}",
+        still_takes(project)
     )
 }
 
