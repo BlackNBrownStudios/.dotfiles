@@ -69,7 +69,7 @@ bats_require_minimum_version 1.5.0
   [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "uncaused_close_share counted again under a watermark it ignores"
   # NEGATIVE CONTROL: each CHAIN_FIX_KEYS KPI reads its own count, never one taken without its watermark
   local k
-  for k in ledger_coverage untracked_merged_prs wants_unstamped reds_unfixed; do
+  for k in ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed; do
     rm -f "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts"
     SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi "$k"
     [ "$status" -le 2 ] || fail "$k: exit $status: $output"
@@ -669,6 +669,15 @@ LIB
   open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
+  # an item finished before the watch's fix watermark is the fixed red's, not a new lost close (ar-6521: ar-5591,
+  # reopened on razer-laptop before reopen stamped, re-tripped the watch when the lease moved to the workstation)
+  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:01Z +%s) run "$SUBJECT" chain --check
+  assert_success
+  # NEGATIVE CONTROL: one finished at or after the watermark still counts
+  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:00Z +%s) run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'merged_open_rows 1 (max 0)'
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
@@ -857,7 +866,7 @@ LIB
   readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
   assert_equal "$readers" "bottleneck_check_stalled chain_links chain_snapshot reds_counts wants_stats "
   # the list the test above walks is the one chain_snapshot reads
-  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs wants_unstamped reds_unfixed"
+  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"
 }
 
 @test "chain: SENTINEL_SINCE starts the merged-PR links at a watch's fix, and a PR merged after the fix still trips (negative control)" {
