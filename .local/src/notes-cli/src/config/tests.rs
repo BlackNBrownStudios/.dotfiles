@@ -105,6 +105,11 @@ fn system_hostname_reads_the_kernel_with_no_binary_or_env() {
     let h = system_hostname();
     assert!(!h.is_empty());
     assert!(!h.contains('.'));
+    #[cfg(target_os = "linux")]
+    assert_eq!(
+        h,
+        short_hostname(&std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap())
+    );
     assert_eq!(short_hostname("razer-laptop.lan\n"), "razer-laptop");
     assert_eq!(short_hostname("hp-victus"), "hp-victus");
 }

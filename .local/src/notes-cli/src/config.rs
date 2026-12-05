@@ -789,7 +789,7 @@ fn system_hostname() -> String {
 #[cfg(not(unix))]
 fn system_hostname() -> String {
     std::env::var("COMPUTERNAME")
-        .map(|h| short_hostname(&h))
+        .map(|h| short_hostname(&h.to_lowercase()))
         .unwrap_or_default()
 }
 
