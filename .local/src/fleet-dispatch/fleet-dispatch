@@ -399,11 +399,13 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
 # type its `rank` within a priority, the `label` why names, the `entry` skill a session starts on,
 # its autonomy `rung` (build, propose, human), its `exit` (pr, doc+ask, proof), `enabled`, and
 # `cleanup`: true when a row of that kind in a
-# DISPATCH_CLEANUP_PROJECTS project is cleanup, or an ERE its body must match too (cleanup_row). A
+# DISPATCH_CLEANUP_PROJECTS project is cleanup, or an ERE its body must match too (cleanup_row);
+# `trainee`: false when a trainee's worktree sandbox cannot do a row of it, true by default unless the
+# kind is `human_only` (KIND_TRAINEE, trainee_why). A
 # kind that is off never dispatches a row: the `release` kind is off, since no row starts a cut
 # (ucp-2709 P15). A row with no type, or one the registry lacks, ranks 1, is not cleanup, dispatches
 # and starts /one-shot; with no registry every kind does.
-declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=()
+declare -gA KIND_RANK=() KIND_LABEL=() KIND_ENTRY=() KIND_ON=() KIND_EXIT=() KIND_CLEANUP=() KIND_TRAINEE=()
 KINDS_LOADED=0
 
 # row_kind <text> -> the row's type, from the grammar's one home (`notes row parse`); nothing for a

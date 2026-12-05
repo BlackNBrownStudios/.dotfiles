@@ -419,6 +419,28 @@ case "$1" in log) echo run-9 ;; classify)
   assert_failure; assert_output 'it is 3 points, and a trainee takes 1 at most'
 }
 
+# 2026-12-04/05: nim:nemotron's perf and ci rows needed a runner's CPU or a host's load its worktree sandbox
+# cannot read, and the batch review sent them back; perf, ci and check landed 1 of 11 trainee tries (ar-7625).
+@test "trainee: a perf, ci or human-only check row is refused by its kind (kinds.json trainee); a fix row of the same size is taken" {
+  trainee_ready
+  for k in fix perf ci check; do
+    agent-queue add --project game --slug "t-$k" --priority low --tags tier1 "$k(menu): the save title is slow #pts/1" >/dev/null
+  done
+  run trainee_why "$(agent-queue show t-fix --json)" gotrain
+  assert_success
+  for k in perf ci check; do
+    run trainee_why "$(agent-queue show "t-$k" --json)" gotrain
+    assert_failure; assert_output "its kind $k is one no trainee takes (kinds.json trainee, or human_only)"
+  done
+  # Negative control: with no trainee field, perf is taken again, and check stays refused as human_only.
+  jq 'del(.perf.trainee)' "$DISPATCH_KINDS" > "$SANDBOX/kinds.json"
+  DISPATCH_KINDS="$SANDBOX/kinds.json" KINDS_LOADED=0
+  run trainee_why "$(agent-queue show t-perf --json)" gotrain
+  assert_success
+  run trainee_why "$(agent-queue show t-check --json)" gotrain
+  assert_failure; assert_output "its kind check is one no trainee takes (kinds.json trainee, or human_only)"
+}
+
 # 2026-12-02: inbox-size is off since 2026-11-29, so 218 of 231 rows filed since carry a #size/ tag alone, and the pool read 0 of 129 (ar-7427).
 @test "trainee: a row with no points is taken by its size band when the lane's sizes name it; with no sizes, or another band, it is refused" {
   trainee_ready
