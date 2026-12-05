@@ -530,6 +530,13 @@ rerun_item() {
   row game agent gm-70 "- [x] feat(game): folded away $T <!-- id:gm-70 dup:gm-71 -->"
   row game agent gm-71 "- [x] feat(game): dropped for good $T <!-- id:gm-71 dropped: moved: improvements.md -->"
   row game agent gm-72 "- [ ] feat(game): waits on the fold $T #after/gm-70 <!-- id:gm-72 -->"
+  # a row with its own sheet copy is followed there first, though it was also folded into a drop with no copy
+  row game agent gm-80 "- [x] feat(game): tagged builds $T <!-- id:gm-80 dup:gm-71 -->"
+  row game human hm-80 "- [ ] feat(game): tagged builds (agent row gm-80) <!-- id:hm-80 -->"
+  row game agent gm-81 "- [ ] feat(game): waits on tagged builds $T #after/gm-80 <!-- id:gm-81 -->"
+  # each control's gate reads dead, so the move code runs on it
+  run agent-queue gate after/gm-50 after/gm-60 after/gm-70 after/gm-80
+  assert_equal "$(grep -c '^dead ' <<<"$output")" 4
   run follow_moved_gates
   assert_success
   local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
@@ -538,6 +545,8 @@ rerun_item() {
   grep -q 'moved game row gm-53 from #after/gm-50 to #after/hm-52: row gm-50 (folded into gm-52) went there' "$FLEET_DISPATCH_DIR/log.md"
   grep -q '^- \[ \] feat(game): waits on the loop .*#after/gm-60 <!-- id:gm-62 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on the fold .*#after/gm-70 <!-- id:gm-72 -->' <<<"$agent"
+  grep -q '^- \[ \] feat(game): waits on tagged builds .*#after/hm-80 <!-- id:gm-81 -->' <<<"$agent"
+  grep -q 'moved game row gm-81 from #after/gm-80 to #after/hm-80: row gm-80 went there' "$FLEET_DISPATCH_DIR/log.md"
 }
 
 @test "file_row says the new row's id, which skip_exits writes into the drop that follow_moved_gates reads (ar-4825)" {
