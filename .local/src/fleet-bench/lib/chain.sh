@@ -323,7 +323,7 @@ chain_links() {
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
+     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
@@ -351,6 +351,7 @@ chain_links() {
         else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
           | $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
+            | select($f == null or $f >= $fix)
             | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or (([$reopens[.] // 0, ($open[.] | reopened_at)] | max) <= $f
                   and ($open[.].requested != true

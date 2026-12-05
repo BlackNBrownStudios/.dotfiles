@@ -469,7 +469,7 @@ BENCH_RECORD_TAIL=5000   # lines of the dispatch record pipeline_json reads: mor
 CHAIN_SNAPSHOT_MAX_S=3300            # how old a chain count `chain --kpi` reuses: under the chain-<key> watches' 1h interval
 CHAIN_LOCK_WAIT_S=${CHAIN_LOCK_WAIT_S:-600}   # how long a `chain --kpi` probe waits on another probe's count before it reads unreadable
 CHAIN_ORPHAN_GAP_S=$(( 2 * CHAIN_SNAPSHOT_MAX_S ))   # a board_orphan_started sighting written this long before a count restarts there (orphan_firsts)
-CHAIN_FIX_KEYS="ledger_coverage untracked_merged_prs wants_unstamped reds_unfixed"   # the chain KPIs whose count reads FIX_SINCE: only these get a chain count per watermark (chain_snapshot); a new FIX_SINCE reader fails fleet_bench_chain.bats until it is named here
+CHAIN_FIX_KEYS="ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"   # the chain KPIs whose count reads FIX_SINCE: only these get a chain count per watermark (chain_snapshot); a new FIX_SINCE reader fails fleet_bench_chain.bats until it is named here
 # A Sentinel probe's fix watermark (SENTINEL_SINCE, set by watch-companion-loop resolve), an epoch, 0 for
 # none. The CHAIN_FIX_KEYS chain KPIs and bottleneck --check stalled count from the later of their
 # window start and this, so a watch's fixed red stops counting the
@@ -890,6 +890,8 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # So is a #requested row with a child done on or after the item's finish day (the feed's done rows, of/<id>, no dup):
 # the landing's close went to its children, and notes keeps a #requested parent open past them on its own work
 # (has_own_work). Any other parent closes with its last child, so one still open still counts.
+# An item finished before the watch's fix watermark (FIX_SINCE) is that fixed red's, not a new lost close: without it
+# each fix's residue stayed counted until the window aged it out, and re-tripped the watch when the lease moved host.
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.
