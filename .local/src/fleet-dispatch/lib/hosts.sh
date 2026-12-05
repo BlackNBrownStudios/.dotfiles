@@ -418,8 +418,9 @@ host_alerts() {
 
 # host_fails [<holder> <tenure epoch>] -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that
 # ended on each worker in the last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how
-# many of those outcomes were `failed`. The lease holder's own sessions carry no host:, and one the last holder started
-# is no more this one's, so <holder> gets the hostless ones started since its tenure began (lease_tenure); with a tenure
+# many of those outcomes were `failed`. The lease holder's own sessions carry no host: (or its own name, which settle
+# reads as none), and one the last holder started is no more this one's, so <holder> gets those started since its tenure
+# began (lease_tenure), compared as epochs since a start may carry fractional seconds; with a tenure
 # shorter than the window its entry carries `since`, that epoch, which the bar's line names in place of the window.
 # {} when agent-queue does not answer, never a failure: the snapshot is then written without it.
 host_fails() {
@@ -428,11 +429,11 @@ host_fails() {
   agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" --arg me "${1:-}" --arg ten "${2:-}" '
     def rate: {failed: (map(select(.outcome == "failed")) | length), total: length};
     map(select((.outcome // "") != "cancelled" and (.finished // "") >= $since))
-    | (map(select((.host // "") != "")) | group_by(.host) | map({key: .[0].host, value: rate}) | from_entries)
+    | (map(select((.host // "") != "" and .host != $me)) | group_by(.host) | map({key: .[0].host, value: rate}) | from_entries)
       + (($ten | tonumber? // null) as $t | if $me == "" or $t == null then {} else
-          ($t | todate) as $from
-          | {($me): (map(select((.host // "") == "" and (.started // "") >= $from)) | rate
-              + (if $from > $since then {since: $t} else {} end))} end)' 2>/dev/null || echo '{}'
+          {($me): (map(select((.host // "" | . == "" or . == $me)
+                     and ((.started // "" | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $t))) | rate
+              + (if ($t | todate) > $since then {since: $t} else {} end))} end)' 2>/dev/null || echo '{}'
 }
 
 # lease_tenure -> the epoch this machine's tenure of the fleet lease began (fleet-lease's since-fleet), when it
@@ -464,14 +465,16 @@ holder_row() {
 # JSON array in HOSTS_SNAP, beside the candidates snapshot: hub-core's bar reads each machine's max_live and free
 # slots from it (hub_core::bar, its `hosts`), so no view runs ssh. After the pass, from the probe it and headroom
 # hold: a worker neither probed has a null free.
-# Written whole or not at all: rows that do not build leave the last one, whose age the bar names.
+# Written whole or not at all: worker rows that do not build leave the last one, whose age the bar names. A holder row
+# that does not build is left out and said, so it never holds back the workers' rows.
 hosts_write() {
-  local rows fails
+  local rows fails own
   fleet_hosts >/dev/null
   mkdir -p "${HOSTS_SNAP%/*}"
   fails=$(host_fails "$FLEET_HOST" "$(lease_tenure)")
   jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
-  if rows=$(host_rows '' "$fails" && holder_row "$fails") && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
+  own=$(holder_row "$fails") || { own=''; say "hosts snapshot: this machine's own row did not build, so it is left out"; }
+  if rows=$(host_rows '' "$fails") && rows+=${own:+$'\n'$own} && jq -cs . <<<"$rows" > "$HOSTS_SNAP.$$" 2>/dev/null; then mv -f "$HOSTS_SNAP.$$" "$HOSTS_SNAP"; return 0; fi
   rm -f "$HOSTS_SNAP.$$"; say "hosts snapshot: the rows did not build, the last one is left as it was"; return 1
 }
 

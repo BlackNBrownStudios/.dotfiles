@@ -468,8 +468,10 @@ done_on() {
   local ten; ten=$(date -u -d '2 days ago' +%s)
   echo "$ten" > "$HOME/.agent/.sync/since-fleet"
   local s d="$AGENT_QUEUE_DIR/done/$(date -u +%F)"
-  done_on h1 '' failed; done_on h2 '' landed; done_on h0 '' failed; done_on w1 razer-laptop failed
+  # h3 names the holder as its host (settle reads that as none) and starts with fractional seconds: both count.
+  done_on h1 '' failed; done_on h2 '' landed; done_on h3 state failed; done_on h0 '' failed; done_on w1 razer-laptop failed
   for s in h1 h2; do printf 'started: %s\n' "$(date -u -d '1 day ago' +%FT%TZ)" >> "$d/20261202-000000-$s.md"; done
+  printf 'started: %s\n' "$(date -u -d "@$ten" +%FT%T).250Z" >> "$d/20261202-000000-h3.md"
   printf 'started: %s\n' "$(date -u -d '3 days ago' +%FT%TZ)" >> "$d/20261202-000000-h0.md"
   snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -478,7 +480,7 @@ done_on() {
   assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
   assert_equal "$(jq -c '.[1] | [.holder, .max_live, .free, .why]' "$snap")" "$(jq -c '[true, .max_live, ([.slots_free, 0] | max), (.held // "")]' "$hr")"
   jq -e '.[1].boot | type == "number"' "$snap" >/dev/null || fail "the holder's boot is not a number: $(cat "$snap")"
-  assert_equal "$(jq -c '.[1].fails' "$snap")" "{\"failed\":1,\"total\":2,\"since\":$ten}"
+  assert_equal "$(jq -c '.[1].fails' "$snap")" "{\"failed\":2,\"total\":3,\"since\":$ten}"
   assert_equal "$(jq -c '.[0].fails' "$snap")" '{"failed":1,"total":1}'
   # No tenure on record: the holder's rate is null, never the whole window guessed as its own.
   rm "$HOME/.agent/.sync/since-fleet"
