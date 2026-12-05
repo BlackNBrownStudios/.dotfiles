@@ -84,6 +84,28 @@ send() {
   assert_line --index 0 "<b>Running</b>  27, 2 stuck"
 }
 
+@test "the Running hover opens with hub-core's Machines lines, one per machine, before the table" {
+  local n
+  n="$(mknode running R '"20"' "" ok "" 0 'ready to close 2' 'dotfiles a, opus' | jq -c '.summary = [
+    "cachyos-x8664-main 19 sessions, 16 free (opus 18, sonnet 1)", "razer-laptop 1 session, 48 free (<x> & y 1)"]
+    | .head = ["PROJECT", "TASK"] | .table = [["dotfiles", "a"]] | .table_at = 1')"
+  send main 99940 '[]' "$n"
+  run "$MODULE" running
+  run tip
+  assert_line --index 0 "<b>Running</b>  20"
+  assert_line --index 1 "cachyos-x8664-main 19 sessions, 16 free (opus 18, sonnet 1)"
+  assert_line --index 2 "razer-laptop 1 session, 48 free (&lt;x&gt; &amp; y 1)"
+  assert_line --index 3 "ready to close 2"
+  assert_line --index 4 "<tt><b>PROJECT   TASK</b>"
+  # Negative control: a node with no summary has no machine line and no extra blank.
+  send main 99941 '[]' "$(mknode done Done '"10"' "" ok "" 0 'ar-1 the chain doc')"
+  rm -f "$CHAIN_CACHE"
+  run "$MODULE" done
+  run tip
+  assert_line --index 1 "ar-1 the chain doc"
+  refute_output --partial "sessions"
+}
+
 @test "an unread count is a red -, never 0" {
   send main 99940 '["gh pr list: <rate> limited & slow"]' "$(mknode review CI null "" bad "gh could not be read" 0)"
   run "$MODULE" review

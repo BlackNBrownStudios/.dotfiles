@@ -9,7 +9,8 @@
 # stopped or unread, plain otherwise; a count over 999 is shortened (1.4k), and a sub-count of
 # stuck runs shows as xN. A count hub-core could not read is `-`, never 0. No document, or one
 # older than LATE_SECS, reads `?` in amber with why (rule 6).
-# Hover: the stage and its count, why when not ok, the node's rows (worst first, at most 8, then
+# Hover: the stage and its count, why when not ok, the node's summary lines (the Running node's one
+# line per machine, from hub-core's `.hosts` figures), the node's rows (worst first, at most 8, then
 # +N more) with its list as a column table under hub-core's head, and what hub-core could not read.
 #
 # Usage: chain.sh <state>    a flow.json state id with a chip (inbox queued running done). The
@@ -99,7 +100,7 @@ not_read() {
 ((now - at > LATE_SECS)) && not_read "summary/bar is $(((now - at) / 60))m old: is agent-mqtt-publish running on the lease holder?"
 
 # The node and what is around it, a line each on the unit separator (it is not IFS whitespace, so
-# an empty field keeps its place): node, row, err.
+# an empty field keeps its place): node, sum, row, err.
 JQ='
 def clean: tostring | gsub("[\n\t\u001f]"; " ") | gsub("[^ -~]"; "?");
 def fit($n): if length > $n then .[:([$n - 3, 0] | max)] + "..." else . end;
@@ -108,6 +109,7 @@ def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
 | (if $n then
     (["node", $n.chip, $n.label, ($n.count // ""), ($n.sub // ""), $n.tone, ($n.why // "" | clean | fit($w - 1)),
       ($n.more // 0 | tostring)] | join("\u001f")),
+    ($n.summary // [] | .[] | "sum\u001f" + (clean | fit($w - 2) | esc)),
     # The list rows hub-core sent as cells line up in columns under its head (one tab block); the
     # lead and the Rail lines stay prose. The last column takes what the width leaves.
     ($n.table // [] | map(map(clean))) as $t
@@ -123,10 +125,11 @@ def esc: gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
         else $n.rows[$i] | "row\u001f" + (clean | fit($w - 2) | esc) end)
   else empty end),
   ((.chain.error // empty), .errors[]? | "err\u001f" + (clean | fit($w - 14)))'
-node='' rows=() errs=()
+node='' sums=() rows=() errs=()
 while IFS=$'\x1f' read -r kind a b c d e f g; do
   case "$kind" in
     node) node=1 chip="$a" label="$b" count="$c" sub="$d" tone="$e" why="$f" more="$g" ;;
+    sum) sums+=("$a") ;;
     row) rows+=("$a") ;;
     tab) rows+=($'\x02'"$a") ;;
     err) errs+=("$a") ;;
@@ -147,10 +150,17 @@ text="$(paint "$(label_colour)" "$(pango_esc "$chip")") $shown"
 
 tip="<b>$(pango_esc "${label^}")</b>  $(pango_esc "$count")${sub:+, $(pango_esc "$sub")}"
 ((lv > 0)) && [ -n "$why" ] && tip+=$'\n'"$(paint "${LEVEL_COLOUR[$lv]}" "$(pango_esc "${why^}.")")"
-# The rows, as many as the channel's line cap leaves: the hover is the head's lines, a blank, the
-# rows, +N more and the errors. A stale document never gets here (not_read above), so no as-of line.
+# The summary and the rows, as many as the channel's line cap leaves: the hover is the head's lines,
+# a blank and the summary lines, a blank, the rows, +N more and the errors. A stale document never
+# gets here (not_read above), so no as-of line.
 nl="${tip//[!$'\n']/}"
 room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]}))
+if ((${#sums[@]} > 0 && room > 1)); then
+  tip+=$'\n'
+  for l in "${sums[@]:0:room-1}"; do tip+=$'\n'"$l"; done
+  nl="${tip//[!$'\n']/}"
+  room=$((LINES - (${#nl} + 1) - 1 - 1 - ${#errs[@]}))
+fi
 ((room < 0)) && room=0
 nrows=${#rows[@]}
 ((nrows > 0)) && tip+=$'\n'

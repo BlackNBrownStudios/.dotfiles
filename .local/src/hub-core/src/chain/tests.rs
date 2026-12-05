@@ -31,6 +31,7 @@ fn chain_with(
         &Feeds {
             queue: q,
             sessions: &[],
+            hosts: &[],
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -162,6 +163,7 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
         &Feeds {
             queue: &q,
             sessions: &[],
+            hosts: &[],
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -205,6 +207,7 @@ fn chain_with_sessions() -> Chain {
         &Feeds {
             queue: &q,
             sessions: &sessions,
+            hosts: &[],
             ready: &ready,
             candidates: &[],
             merged: None,
@@ -258,6 +261,48 @@ fn a_running_row_names_its_sessions_pr_and_checks_stuck_first_then_red() {
 }
 
 #[test]
+fn only_the_running_node_sums_up_the_machines_and_the_strip_has_none() {
+    let c = chain_with_sessions();
+    // chain_with_sessions sends no machines: no line is made up from the sessions.
+    assert!(c.nodes.iter().all(|n| n.summary.is_empty()));
+    let host = BarHost {
+        name: "razer-laptop".into(),
+        live: 1,
+        models: vec![Count {
+            name: "opus".into(),
+            n: 1,
+        }],
+        free: Some(14),
+        ..BarHost::default()
+    };
+    let (q, st, ready) = (queue(), stages(), Ready::default());
+    let read = Ok(Some(pipe(0.5)));
+    let hosts = [host];
+    let c = Chain::build(
+        &rail(&q, &read, &st),
+        &st,
+        &Feeds {
+            queue: &q,
+            sessions: &[],
+            hosts: &hosts,
+            ready: &ready,
+            candidates: &[],
+            merged: None,
+            now: NOW,
+        },
+    );
+    assert_eq!(
+        node(&c, "running").summary,
+        ["razer-laptop 1 session, 14 free (opus 1)"]
+    );
+    assert!(c
+        .nodes
+        .iter()
+        .filter(|n| n.key != "running")
+        .all(|n| n.summary.is_empty()));
+}
+
+#[test]
 fn a_registry_that_cannot_be_read_gives_no_node_and_says_why() {
     let st = Stages::of(Err("flow.json: not found".into()), &Holds::default());
     let c = chain_of(&queue(), &Ok(None), &st);
@@ -301,6 +346,7 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
         &Feeds {
             queue: &q,
             sessions: &[],
+            hosts: &[],
             ready: &ready,
             candidates: &[],
             merged: None,

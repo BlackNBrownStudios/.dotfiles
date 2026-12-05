@@ -176,9 +176,9 @@ pub struct BarHost {
     /// for a machine that is neither, or while the snapshot is stale or unread (named in `errors`).
     pub max_live: Option<i64>,
     pub free: Option<i64>,
-    /// The one line the dropdown prints under the machine: why it takes no session, when it last
-    /// booted, the alerts firing with its name, its 7-day failure rate. None when the snapshot has
-    /// nothing to say of it, or is stale or unread.
+    /// Why it takes no session, when it last booted, the alerts firing with its name, its 7-day
+    /// failure rate: in `--json` only, since the Running chip's Machines line is one line per machine
+    /// (`chain::machine_line`). None when the snapshot has nothing to say of it, or is stale or unread.
     pub note: Option<String>,
 }
 
@@ -443,6 +443,7 @@ fn chain_of(
         &crate::chain::Feeds {
             queue,
             sessions: &bar.sessions,
+            hosts: &bar.hosts,
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -985,8 +986,31 @@ mod tests {
             bar.sessions.len()
         );
         assert!(bar.errors.is_empty(), "{:?}", bar.errors);
+        // The Running chip's Machines lines are these figures, one line per machine in this order.
+        let lines = |b: &Bar| {
+            b.chain
+                .nodes
+                .iter()
+                .find(|n| n.key == "running")
+                .expect("a running node")
+                .summary
+                .clone()
+        };
+        assert_eq!(
+            lines(&bar),
+            [
+                "workstation 3 sessions on lab 2, hub 1 (opus 2, sonnet 1)",
+                "razer-laptop 2 sessions, 1 stuck, 1 free (opus 1, sonnet 1)",
+                "hp-victus 0 sessions, 2 free",
+            ]
+        );
         // Negative control: a stale snapshot drops every slot and says so; the live counts stay.
         let old = run(Ok(workers_at(slots, 2 * SNAPSHOT_STALE_SECS)));
+        assert_eq!(
+            lines(&old)[1],
+            "razer-laptop 2 sessions, 1 stuck on lab 2 (opus 1, sonnet 1)",
+            "with no slots read, a worker's line names its spaces, never a free count"
+        );
         assert!(old
             .hosts
             .iter()
