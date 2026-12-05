@@ -426,6 +426,7 @@ settle_row() {
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ "$line" == '- [/]'* ]] || return 0
   ! row_newer_item "$it" || return 0
+  ! human_cancel_drop "$it" "$prof" "$project" "$key" "${flag[@]}" || return 0
   np "$prof" ptask "$project" "${flag[@]}" unstart "$key" >/dev/null 2>&1
   end=$(jq -r '.end_reason // ""' <<<"$it")
   # A returned run whose row carries the gate the return put on it handed the row back on purpose; one
@@ -438,6 +439,31 @@ settle_row() {
   logline "settled queue item $1: $project $lane row un-started: $key"
   settle_event "$project" "row un-started: item ended $(jq -r .status <<<"$it")" --item "$1" --id "$key"
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"
+}
+
+# human_cancel_drop <item json> <profile> <project> <key> [--agent] -- an item cancelled on the human's words
+# (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the why with "(ask <id>)" or
+# "(the human: '...')") ended the work, not a run: its row is dropped with that why, no failure recorded, so
+# it is never judged again. A return (end_reason returned, which may carry an ask too) only handed the row
+# back, so it and any other end return 1, doing nothing. A drop notes refuses leaves the row started and is
+# reported once by reap_stuck; the next pass tries again. ar-7645: the Fable phase the human cancelled
+# ("CANCLE IT NOW") was un-started here and dispatched again within the hour.
+human_cancel_drop() {
+  local it=$1 prof=$2 project=$3 key=$4 why slug err
+  shift 4
+  why=$(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned") | .cancel_why // ""' <<<"$it")
+  grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why" || return 1
+  slug=$(jq -r .slug <<<"$it")
+  if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
+    err=$(grep -m1 . <<<"$err"); err=${err#error: }
+    reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $slug: dropping $project row $key the human cancelled failed: ${err:-notes gave no reason}" \
+      "chore(board): dispatch cannot drop $project row $key the human cancelled; run notes ptask $project drop $key --why '<why>' to see why, then fix the row or drop it"
+    return 0
+  fi
+  reap_unstuck "$slug"
+  logline "settled queue item $slug: $project row dropped on the human's cancel: $key"
+  settle_event "$project" "row dropped: the human cancelled it" --item "$slug" --id "$key"
+  echo "dropped $project: $key (queue item $slug cancelled: $why)"
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
