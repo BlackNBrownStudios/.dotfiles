@@ -259,18 +259,26 @@ from schedules_sync.prs import prs, prune_prs, prune_sync, sync_prs, sync_prs_cm
 from schedules_sync.workflows import forgejo_rows, gh_row, has_prs, read_prev, read_repos, repo_list, run_classes
 
 
+def pr_store(shared):
+    """-> the pass's PR store writes, {"prune_prs", "sync_prs"}: the real ones on the fleet lease holder's
+    pass, else (`sync --local`) ones that write nothing, fail nothing and so wake nothing (ar-7618)."""
+    if shared:
+        return {"prune_prs": prune_prs, "sync_prs": sync_prs}
+    return {"prune_prs": lambda *a, **k: None, "sync_prs": lambda *a, **k: None}
+
+
 def sync_opts(argv):
-    """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None,
-    "local": bool}, else None after printing the usage error."""
+    """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None}
+    plus pr_store's writes, else None after printing the usage error."""
     if argv and argv[0] != "sync":
         print(f"schedules-sync: unknown verb {argv[0]} (sync, repos, pending, runs, work, jobs, job-log, prs, sync-prs, run-tags, --help)", file=sys.stderr)
         return None
     try:
         if argv[1:] == ["--local"]:
-            return {"fill_since": None, "local": True}
+            return {"fill_since": None, **pr_store(False)}
         if argv[1:] and (len(argv) != 3 or argv[1] != "--fill-since"):
             raise ValueError
-        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None, "local": False}
+        return {"fill_since": parse_iso(argv[2]) if argv[1:] else None, **pr_store(True)}
     except ValueError:
         print("usage: schedules-sync sync [--fill-since <YYYY-MM-DDTHH:MM:SSZ> | --local]", file=sys.stderr)
         return None
@@ -351,9 +359,7 @@ def main(argv):
         print(f"schedules-sync: no repo list: {e}", file=sys.stderr)
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         return 1
-    shared = not opts["local"]  # the PR store and its wakes: the fleet lease holder's pass alone writes them
-    if shared:
-        prune_prs(repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
+    opts["prune_prs"](repos, t)  # before the loop: a pass the service timeout cuts still drops a retired repo
     if prune_sync(sync, repos):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
     budget = [0, BACKFILL_CALLS]
@@ -361,8 +367,7 @@ def main(argv):
     opened = oldest_open(last)
     for forge, repo, base, host in repos:
         if forge == PRS_ONLY:  # the PR store alone: no runs, schedules or quarantine
-            if shared:
-                bad += bool(sync_prs("github", repo, None, t))
+            bad += bool(opts["sync_prs"]("github", repo, None, t))
             continue
         rows = []
         # Case-blind, as sync_prs is: a list that respells a repo (kblack0610 -> Kblack0610) folds
@@ -418,7 +423,7 @@ def main(argv):
         n, torn = write_ledger(last, n, torn, repo_run_costs(classes, last, rows, forge, repo, jlast), t, rewrite=redo), False
         redo = False
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
-        if shared and has_prs(forge, repo) and sync_prs(forge, repo, host, t, finished=finished):
+        if has_prs(forge, repo) and opts["sync_prs"](forge, repo, host, t, finished=finished):
             bad += 1
     write_json(STATE, {"generated_at": iso(t), "repos": out})
     quarantine_pass(repos, last, t)
