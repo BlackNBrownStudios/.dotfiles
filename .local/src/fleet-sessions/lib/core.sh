@@ -70,6 +70,38 @@ fetch_once() {
   [ -f "$key" ] || { git -C "$1" fetch -q "$(canonical_remote "$1")" 2>/dev/null; : > "$key"; }
 }
 
+# prof <step> <command...>: run the command; with FLEET_SESSIONS_PROFILE=<file>, append "<step>\t<wall ms>\t<cpu ms>"
+# to that file, cpu being this shell's and its reaped children's user plus sys (the times builtin, so no fork
+# measures it). Off, it costs one test. A whole pass sums per step with:
+#   awk -F'\t' '{n[$1]++; w[$1]+=$2; c[$1]+=$3} END {for (s in n) printf "%-12s %4d %8.1f %8.1f\n", s, n[s], w[s]/1000, c[s]/1000}' <file> | sort -k4nr
+# Why: the pass cost 66.7 s of CPU a minute (ar-6797) and nothing said which step spent it (ar-7540).
+prof() {
+  local __pstep=$1 __pw0 __pc0 __pc1 __prc=0
+  shift
+  [ -n "${FLEET_SESSIONS_PROFILE:-}" ] || { "$@"; return; }
+  __pw0=${EPOCHREALTIME//[!0-9]/}
+  prof_cpu __pc0
+  "$@" || __prc=$?
+  prof_cpu __pc1
+  printf '%s\t%s\t%s\n' "$__pstep" $(( (${EPOCHREALTIME//[!0-9]/} - __pw0) / 1000 )) $(( __pc1 - __pc0 )) >> "$FLEET_SESSIONS_PROFILE"
+  return "$__prc"
+}
+
+# prof_cpu <var>: set <var> to this shell's user and sys plus its reaped children's, in ms. A builtin and a
+# file, never a $(...): a forked shell's `times` reads that fork's own, near zero.
+prof_cpu() {
+  local -n __pms=$1
+  local f="${CACHE:-${TMPDIR:-/tmp}}/.prof_times.$BASHPID" x m s a b c d
+  times > "$f"
+  { read -r a b; read -r c d; } < "$f"
+  rm -f "$f"
+  __pms=0
+  for x in "$a" "$b" "$c" "$d"; do
+    m=${x%%m*} s=${x#*m}; s=${s%s}
+    __pms=$(( __pms + 10#$m * 60000 + 10#${s//[!0-9]/} ))
+  done
+}
+
 # holds: the sibling fleet-shepherd's lease check, by path, so a test runs this checkout's.
 holds() { "$SESSIONS_BIN/fleet-shepherd" holds; }
 

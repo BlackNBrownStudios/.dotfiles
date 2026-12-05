@@ -428,9 +428,9 @@ collect() {
   local panel items qjson qrow qitems off qheld qhand PENDING_ASKS restored qlive="" qblind=
   local -a qline=() qvalid=()
   local -A qidx=()
-  collect_sources
+  prof sources collect_sources
   PENDING_ASKS="$(pending_asks)" || { unreadable agent-ask; echo "*" >> "$CACHE/blind"; }
-  { [ -n "$panel" ] && printf '%s\n' "$panel"; parked_lines "$panel"; remote_panel_lines; } | while IFS= read -r line; do
+  { [ -n "$panel" ] && printf '%s\n' "$panel"; prof parked parked_lines "$panel"; prof remote remote_panel_lines; } | while IFS= read -r line; do
     [ -n "$line" ] || continue
     # close --self reads one row: the others' git, gh and transcript reads cost a minute (54 rows).
     [ -z "${CLOSE_SELF:-}" ] || [[ "$line" == *"$CLOSE_SELF"* ]] || continue
@@ -438,49 +438,49 @@ collect() {
     local target pane status plan sid cwd since ctx planf tsess idle bidle asks ownask hv bucket fact edited \
           pdone ptotal pnext phases fin started age oid askids blk transcript prs \
           work jobs human parked compactions topic doing said gate test ojob acct mdl harn pq names landed live cpid host cwin shown mman dlive detached wwait
-    collect_fields
-    collect_waits
+    prof fields collect_fields
+    prof waits collect_waits
     local solo item
-    collect_asks
+    prof asks collect_asks
     # The row's queue item (item_of's one join), with the board row it came from and who started it (`by`);
     # islugs keeps every item running here (own:a,b), the JSON's item.also.
     local islug=- islugs=- irel=- irow=- iby=- carried=-
-    collect_item
+    prof item collect_item
     local sjob=- chain="$(chain_hold "$qrow" "$islugs" "$irel")"; { [ "$status" = shell ] || [ -n "$dlive" ]; } && sjob="$ojob"
     # gd is the clone repo-wide reads go through: the cwd here, this machine's clone of a worker's repo
     # (worker_clone), - when there is none. whead is a worker's HEAD, for activity_line.
     local gd="$cwd" whead=- wmain worigin
     local xr=- xpr xci xoid
-    collect_git
+    prof git collect_git
     local plist pcopy="" plj merged=""
-    collect_plan
+    prof plan collect_plan
     local dsp=- n=0 e=0 prun=- pwq=- mine="$(own_slugs "$item")"
-    collect_plan_items
+    prof plan_items collect_plan_items
     # mh is this repo's main health for the row's main_red (RED, OK, UNKNOWN; - outside git).
     local red=- mh=- mwfs
-    collect_main
+    prof main collect_main
     # ACTIVITY: CI is read on a branch off the default one, at its PR head, else at HEAD.
     local act act_dir=- dbase
-    collect_activity
+    prof activity collect_activity
     # What an open PR waits on (pr_wait), and the item the bucket reads (handed_item); only a landing-slot wait carries the slot's wait, depth and critical path.
     local wait_on="" land_wait="" bitem; bitem="$(handed_item "$item" "$irel" "$state" "$qrow" "$gd" "$xr" "$pr" "$dirty" "$inpr" "$ojob" "$sid" "${target%%/*}:$tsess")"
     # A session waiting its landing turn carries how long its gate has waited and how deep its repo's
     # landing queue is, so the shepherd names a multi-hour wait on its own line (ar-2525).
     local qwait=- qdepth=- qrepo=- qpr=-
-    collect_wait
+    prof wait collect_wait
     # The transcript can be 40 MB, so it is read only for an idle session, or the one asking about itself (wake_facts).
     local cron=- wake=-
     local stopped="" stopat=""
     local elsewhere=""
-    collect_bucket
-    collect_fact
-    collect_emit
+    prof bucket collect_bucket
+    prof fact collect_fact
+    prof emit collect_emit
     [ ! -f "$CACHE/blind_row" ] || echo "$sid" >> "$CACHE/blind"
   done
   [ -z "${CLOSE_SELF:-}" ] || return 0
-  main_rows
-  checkout_rows "$off"
-  shared_rows
+  prof main_rows main_rows
+  prof checkout_rows checkout_rows "$off"
+  prof shared_rows shared_rows
 }
 
 # nightly_item_owners -> "<repo slug>\t<session>" per running nightly-green-* or nightly-fix-* item

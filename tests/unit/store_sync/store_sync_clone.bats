@@ -283,6 +283,26 @@ SH
   assert_line 'pass b'
 }
 
+# ar-7628: a quarantine is one record in the store that every machine reads. A session on a worker renews
+# it while the lease holder's Sentinel pass ends it (emptied, never deleted, so an edit never meets a delete).
+@test "a quarantine renewed on a worker while the lease holder ended it merges, the holder's end winning (ar-7628)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/quarantine"
+  printf '100 ar-1 50 waits\n' > "$SANDBOX/a/quarantine/w.quarantine"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" quarantine/w.quarantine)" '100 ar-1 50 waits'
+  LEASE_RC=1 on b >/dev/null
+  printf '200 ar-1 50 waits\n' > "$SANDBOX/b/quarantine/w.quarantine"
+  : > "$SANDBOX/a/quarantine/w.quarantine"
+  LEASE_RC=1 on b --now >/dev/null
+  run on a --now
+  assert_success
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" quarantine/w.quarantine)" ''
+}
+
 @test "a derived anchor keeps the other machine's hand edits, even beside the auto block both rewrote" {
   peer a; peer b
   sed -i -e 's/^- d1$/- d1\n- d2/' -e 's/^hand$/hand\nhand a/' -e 's/^gen 0$/gen a/' "$SANDBOX/a/anchors/p.md"

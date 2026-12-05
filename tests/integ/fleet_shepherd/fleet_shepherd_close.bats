@@ -35,8 +35,8 @@ wrow() { crow "$1" "$2" keep "$(jq -c -n --arg s "$1" --argjson x "${3:-{\}}" \
 @test "check types /wind-down auto into a DONE or CLOSE session on a close-now verdict, /wind-down quiet into a CHAT one, then refreshes the document" {
   doc "[$(crow 1 DONE now), $(crow 2 CHAT now), $(crow 3 NEEDS now '{"own_asks":1}')]"
   STUB_PANE="$IDLE" "$SH" check >/dev/null || true
-  # Typed, it writes the document again, so cmd_due reads those rows as close_sent.
-  [ "$(grep -c -- '--write' "$HOME/sessions.calls")" = 2 ]
+  # Typed, it refreshes the document again, so cmd_due reads those rows as close_sent.
+  [ "$(wc -l < "$HOME/refresh.calls")" = 2 ]
   run typed
   assert_line 'send --wait 0 --pane lab/%1 /wind-down auto'
   assert_line 'send --wait 0 --pane lab/%2 /wind-down quiet'
@@ -281,10 +281,13 @@ nudged_ago() {
 @test "check closes the window of a nudged session whose verdict is still now, then refreshes the document, and pages only a close that fails" {
   nudged_ago 30 1 2 3
   # The refresh drops a closed session's row, as the real collect does once its window is gone.
-  stub fleet-sessions 'echo "$*" >> "$HOME/sessions.calls"
-[ "$1" = --write ] && [ -s "$HOME/wind-down.calls" ] || exit 0
-jq --rawfile c "$HOME/wind-down.calls" ".sessions |= map(select(.pane as \$p | \$c | contains(\"--pane \(\$p) \") | not))" \
-  "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"'
+  cat > "$HOME/refresh.hook" <<'HOOK'
+#!/usr/bin/env bash
+[ -s "$HOME/wind-down.calls" ] || exit 0
+jq --rawfile c "$HOME/wind-down.calls" '.sessions |= map(select(.pane as $p | $c | contains("--pane \($p) ") | not))' \
+  "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+HOOK
+  chmod +x "$HOME/refresh.hook"
   row1="$(crow 1 DONE now '{"nudged":true,"close_sent":true,"escalated":true,"idle_min":2000}')"
   doc "[$row1, $(crow 2 CHAT now '{"nudged":true,"close_sent":true,"idle_min":2000}'),
        $(crow 3 LANDED now '{"nudged":true,"close_sent":true,"next_phase":"P2","idle_min":2000}')]"
@@ -295,7 +298,7 @@ jq --rawfile c "$HOME/wind-down.calls" ".sessions |= map(select(.pane as \$p | \
   # Open plan phases hold no window: reap files them once it is gone.
   assert_line 'close --server lab --pane %3 --sid 3'
   grep -q 'close: lab/1:1: closed its window, still due 60m after its close was typed (DONE f-1)' "$FLEET_SHEPHERD_DIR/log.md"
-  [ "$(grep -c -- '--write' "$HOME/sessions.calls")" = 2 ]
+  [ "$(wc -l < "$HOME/refresh.calls")" = 2 ]
   [ -z "$(typed)" ]
   # Negative control: a close that fails (a protected window) is logged and paged once per fact.
   run grep -q 'its window will not close' "$HOME/pages"; assert_failure

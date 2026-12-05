@@ -246,6 +246,19 @@ session_live() {
   [ $? -ne 1 ]
 }
 
+# no_inherit <command> [args...] -- run it with every descriptor past stderr closed. For a child that can outlive
+# this process, a tmux server above all: a server keeps the descriptors it was born with for its whole life, so one
+# that `wt new` started under the start lock (fd 7; a pass also holds .lock and .beside) held that lock until it died,
+# and every later start and kick waited DISPATCH_START_WAIT and failed (razer-laptop, 2026-12-05). store-sync's
+# --bg fork closes its descriptors the same way. ssh needs none: it closes them itself, so a ControlPersist master
+# holds no lock. <command> is an executable on PATH, never a function: the subshell execs it.
+no_inherit() {
+  (
+    for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    exec "$@"
+  )
+}
+
 # on_host <host> <command> [args...] -- run it on that fleet worker, or here when <host> is empty.
 on_host() {
   local h="$1"; shift
