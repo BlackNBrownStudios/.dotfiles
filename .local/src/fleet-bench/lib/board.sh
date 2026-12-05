@@ -57,13 +57,15 @@ board_reads() {
 }
 
 # board_json <oldest> -> the report as one JSON object, from the files board_reads wrote: {date, room, chain,
-# queue_active, doctor, total, boards}, each board its counts, doctor findings and <oldest> oldest rows.
+# queue_active, doctor, total, boards}, each board its counts, doctor findings and <oldest> oldest rows. A row's
+# age is whole calendar days from its since to today's local date, so it reads the same in every TZ.
 board_json() {
   local c=$BENCH_READ_CACHE
   jq -n --argjson t "$(now)" --argjson oldest "$1" --slurpfile f "$c/board.feed" --slurpfile i "$c/board.items" \
     --slurpfile g "$c/board.gated" --slurpfile dr "$c/board.doctor" --slurpfile room "$c/board.room" --slurpfile chain "$c/board.chain" \
     "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
-    def age($t): if (.since // "" | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) then (($t - (.since + "T12:00:00Z" | fromdateiso8601)) / 86400 | floor) else null end;
+    def day: . + "T00:00:00Z" | fromdateiso8601;
+    def age($t): if (.since // "" | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")) then ((($t | strflocaltime("%Y-%m-%d") | day) - (.since | day)) / 86400 | floor) else null end;
     def brief: (.details // []) as $x | ($x | any(test("^goal:"))) and ($x | any(test("^check:")));
     def count(f): map(select(f)) | length;
     ($i[0]) as $items | ($dr[0]) as $doc

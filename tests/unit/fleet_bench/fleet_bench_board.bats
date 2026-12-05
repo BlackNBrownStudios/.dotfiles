@@ -6,8 +6,9 @@ load common
 # board_fixture <details of g-2>: one board feed whose rows each sit in a known category; the argument is
 # g-2's details as a JSON array, so a test can move one row out of "no detail" and see the count follow
 board_fixture() {
-  local d3 d20 d40
-  d3=$(date -d "@$((T0 - 3 * 86400))" +%F); d20=$(date -d "@$((T0 - 20 * 86400))" +%F); d40=$(date -d "@$((T0 - 40 * 86400))" +%F)
+  local d3 d20 d40 today
+  today=$(date -d "@$T0" +%F)
+  d3=$(date -d "$today - 3 days" +%F); d20=$(date -d "$today - 20 days" +%F); d40=$(date -d "$today - 40 days" +%F)
   jq -c --argjson g2 "$1" '.rows = [
     {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-1", priority: "urgent", untriaged: false, points: 3, parent: "g-100",
      details: ["goal: x", "check: y"], since: "'"$d3"'", text: "fix(a): newest #pts/3"},
