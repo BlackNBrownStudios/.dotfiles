@@ -253,14 +253,16 @@ pick_holds() {
 # PICK_NOTE names the items ahead of PICKED that the project share cap held (share_why), so the start's
 # activity.log line shows the hold firing, or that the cap let PICKED go (its share_door reads let-go). The cap never lets go onto
 # this machine's units while an item it does not hold waits on them (uheld).
-# The place is the roomiest worker that takes the item (place_host), whatever this machine's own room, and the
-# workstation goes last whatever host holds the lease: it runs the human's sessions and the work only it can do.
-# Holding the lease it takes a start here only when no worker can (every one full, held or unplaced) or the item
-# stays here (a red, a stacked item, a codex resume, needs:cluster while this machine holds the tools lease;
-# host_takers); with another peer holding it, the workstation is that peer's worker, placed only when neither
-# another worker nor the holder can, or the holder cannot run the item (here_runs: no checkout or cluster login here; place_host last, ar-7609). A start here needs the item to fit in UNITS_FREE
-# and, when there are fleet workers to go to, this machine's own pace open (machine_why). The worker's place is in
-# PLACE_HOST. A canary item goes to a worker whose fleet_first names its class ahead of any other worker (place_host first).
+# The place is the roomiest worker other than the workstation that takes the item (place_ahead), whatever
+# this machine's own room. The workstation runs the human's sessions and the work only it can do, so it goes last:
+# - Holding the lease, it starts an item here only when no worker can (every one full, held or unplaced) or the
+#   item stays here (a red, a stacked item, a codex resume, needs:cluster while it holds the tools lease; host_takers).
+# - With another peer holding the lease, it is that peer's worker, named only by `place_host last`: after the other
+#   workers and the holder's own room, or ahead of the holder for an item the holder cannot run (here_runs: no
+#   checkout or cluster login there). ar-7609.
+# A start here needs the item to fit in UNITS_FREE and, when there are fleet workers to go to, this machine's own
+# pace open (machine_why). The worker's place is in PLACE_HOST. A canary item goes to a worker whose fleet_first
+# names its class ahead of any other worker (place_host first).
 # PICK_FULL is 1 when units alone held them all. On a floor pass the items are only the
 # floor's, so PICK_WHY says so and names the gate (FLOOR_GATE) the rest of the queue waits on: on
 # 2026-11-07 "starved pool:unity ... every queue item waits" stood for 2 unity items of an idle
