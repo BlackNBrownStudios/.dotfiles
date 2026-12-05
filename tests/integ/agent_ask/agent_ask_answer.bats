@@ -491,9 +491,12 @@ relay_fixture() { # <kind> <text> <shown>
   # A session a shared blocker attached to the task ask goes back with it (join_blocker's line).
   printf 'claude_session: sid-10\n' >> "$(ask_file "$task")"
   waiting_item joined sid-10
+  # Named by the item itself: its ask: field, or the ask: tag a requeue --ask hold kept when reap parked it (ar-7309).
+  waiting_item fielded sid-11; "$AQ" set fielded ask="$id" >/dev/null
+  waiting_item swept sid-12; "$AQ" set swept "tags=ask:$id" >/dev/null
   "$AGENT_ASK" answer "$id" go 2>/dev/null; "$AGENT_ASK" answer "$task" left 2>/dev/null
   "$AGENT_ASK" deliver --all 2>/dev/null
-  for s in asker:"$id" named:"$task" joined:"$task"; do
+  for s in asker:"$id" named:"$task" joined:"$task" fielded:"$id" swept:"$id"; do
     run "$AQ" show "${s%%:*}" --json
     assert_equal "${s%%:*} $(jq -r .state <<<"$output")" "${s%%:*} queued"
     [[ " $(jq -r .tags <<<"$output") " == *" ask:${s#*:} "* ]] || fail "${s%%:*} went back without the ask:${s#*:} tag its brief reads the decision from"
