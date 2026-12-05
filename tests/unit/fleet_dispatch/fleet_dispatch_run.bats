@@ -79,6 +79,11 @@ load 'run'
 @test "run's wt new, which may start the tmux server, inherits neither the pass lock nor the start lock" {
   game_ready
   stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  # Negative control: the probe sees a pass lock its caller passes down.
+  mkdir -p "$FLEET_DISPATCH_DIR"; exec 9>"$FLEET_DISPATCH_DIR/.lock"
+  wt >/dev/null; exec 9>&-
+  grep -q '/\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
+  rm "$NOTES_FIXTURE/wt.fds"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started game-agent-1'
