@@ -651,6 +651,37 @@ OUT
   assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 444444444444, try 1 of 2)'
 }
 
+# ar-6518: the lander of .dotfiles-private#194, a Forgejo PR, was told `gh pr view 194 -R`, which read the GitHub mirror's #194, merged in October.
+@test "a land, fix-ci or continue brief reads, checks out and closes a Forgejo PR through Forgejo, never gh" {
+  fj_item open success
+  agent-queue set fix-crash "land_tries=1 $OID" "fix_tries=1 $OID" pr_owner=land >/dev/null
+  local it; it=$(agent-queue show fix-crash --json)
+  run land_brief "$it" claude
+  assert_output --partial 'it is on Forgejo (git.example.test/o/game), not GitHub'
+  assert_output --partial '| curl -s -K - https://git.example.test/api/v1/repos/o/game/pulls/12'
+  assert_output --partial 'git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>'
+  assert_output --partial 'POST https://git.example.test/api/v1/repos/o/game/issues/12/comments'
+  assert_output --partial 'PATCH https://git.example.test/api/v1/repos/o/game/pulls/12 with {"state": "closed"}, never deleting the branch'
+  assert_output --partial 'agent-land 12 --repo o/game --item fix-crash'
+  refute_output --partial 'gh pr '
+  run fix_ci_brief "$it" claude
+  assert_output --partial 'never a new one: it is on Forgejo (git.example.test/o/game)'
+  refute_output --partial 'gh pr '
+  run pr_line "$it"
+  assert_output --partial 'check out its head branch (it is on Forgejo (git.example.test/o/game)'
+  refute_output --partial 'gh pr '
+  # NEGATIVE CONTROL: the same ref with no Forgejo remote is a GitHub PR, read with gh.
+  git -C "$SANDBOX/repos/game" remote remove forgejo
+  run land_brief "$it" claude
+  assert_output --partial 'gh pr view 12 -R o/game, its diff and checks'
+  assert_output --partial 'gh pr checkout 12 -R o/game;'
+  refute_output --partial 'Forgejo'
+  run fix_ci_brief "$it" claude
+  assert_output --partial 'never a new one: gh pr checkout 12 -R o/game here (when git'
+  run pr_line "$it"
+  assert_output --partial 'check out its head branch (gh pr checkout 12 -R o/game)'
+}
+
 # ar-3741: a PR in conflict with its base runs no checks, so it read NONE and sat in review with no owner.
 @test "reap: takeover: a PR in conflict with its base gets a lander told to merge the base in, whatever its checks read" {
   local h1=1111111111111111111111111111111111111111

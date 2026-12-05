@@ -116,6 +116,31 @@ in_repo_dir() {
 # pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
 pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
 
+# pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
+# on the ref's checkout), else nothing. A brief that names gh for it reads the GitHub mirror, whose same number is
+# another PR (ar-6518). A ref no mapped checkout carries has no remote to tell its forge by, so it reads as GitHub.
+pr_fj() {
+  local dir fj
+  [[ "$2" == */*#* ]] || return 0
+  dir=$(pr_repo_dir "$2" "$(jq -r '.project // ""' <<<"$1")")
+  [ -n "$dir" ] && fj=$(so_ref_forgejo "$2" "$dir" 2>/dev/null) && printf '%s\n' "$fj" || true
+}
+
+# The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
+# its stdin, never its argv, where ps shows it.
+# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base.
+fj_pr_read() {
+  printf '%s' "\`printf 'header = \"Authorization: token %s\"\\n' \"\$(forgejo-token)\" | curl -s -K - https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 | jq '{title, body, state, head: .head.ref, sha: .head.sha, base: .base.ref}'\`; the token goes in on curl's stdin, never its argv"
+}
+# fj_pr_checkout <fj> <N> -> how to check out its head branch to push to.
+fj_pr_checkout() {
+  printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
+}
+# fj_pr_close <fj> <N> -> how to comment on it and close it.
+fj_pr_close() {
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, then PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}"
+}
+
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
 # steps go under their own stage of the registry (flow.json): promote_event, settle_event.
