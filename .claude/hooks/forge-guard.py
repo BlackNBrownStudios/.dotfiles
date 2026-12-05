@@ -18,7 +18,12 @@ Denied in such a checkout: `gh pr create`, `gh pr merge`, and `git push` to a gi
 (an ssh Host alias is resolved with `ssh -G`). The checkout is the one each segment runs in: the
 payload cwd, moved by `cd`/`pushd` earlier in the command (a subshell's cd stays in it), then
 `git -C <dir>`; for `gh -R <owner>/<repo>`, GH_REPO or a PR URL, the clone project-map.json `paths`
-lists under that repo name. `bash -c` and `eval` payloads and backticks are checked as code. Not
+lists under that repo name or under the project whose `trackers` entry names that slug.
+
+A checkout counts when its working tree commits the marker, or when a fetched branch of one of its
+non-GitHub remotes does. 2026-11-30: gungan-speak GitHub PR 16 was opened from a branch cut off the
+GitHub copy, which the mirror had not reached since the flip, so its tree had no marker; and
+`gh pr create -R Kblack0610/gungan-speak` found no clone, since the map lists it as `gungan` (hc-1694). `bash -c` and `eval` payloads and backticks are checked as code. Not
 covered: `gh api` writes other than a merge (below), `--git-dir`, and an unresolvable cd target
 ($(...)), which allow. Fail-open: any error allows the command.
 
@@ -166,16 +171,32 @@ def failover_on(top):
     return os.path.isfile(os.path.join(state, name))
 
 
+def remote_marker(top):
+    """"<ref>:<marker>" when a fetched default branch of a non-GitHub remote commits the marker. The
+    working tree can lack it: a branch cut from a GitHub copy the mirror has not reached."""
+    for rn in git(top, "remote").split():
+        if is_github(git(top, "remote", "get-url", "--push", rn)):
+            continue
+        heads = ["refs/remotes/%s/%s" % (rn, b) for b in ("HEAD", "main", "master")]
+        for ref in git(top, "for-each-ref", "--format=%(refname:short)", *heads).split():
+            found = git(top, "ls-tree", "--name-only", ref, "--", *MARKERS).split()
+            if found:
+                return "%s:%s" % (ref, found[0])
+    return None
+
+
 def canonical(d):
     """(toplevel, marker) when directory d is inside a Forgejo-canonical checkout, else None. A repo in
     failover is not canonical: it lands on GitHub."""
     if not d or not os.path.isdir(d):
         return None
     top = git(d, "rev-parse", "--show-toplevel")
-    for m in MARKERS:
-        if top and os.path.isfile(os.path.join(top, m)):
-            return None if failover_on(top) else (top, m)
-    return None
+    if not top:
+        return None
+    marker = next((m for m in MARKERS if os.path.isfile(os.path.join(top, m))), None) or remote_marker(top)
+    if not marker or failover_on(top):
+        return None
+    return top, marker
 
 
 def host(url):
@@ -201,16 +222,22 @@ def forgejo_remote(top):
 
 
 def clone_for(slug):
-    """The local clone project-map.json lists under the repo name in <owner>/<repo>."""
-    name = slug.rstrip("/").split("/")[-1].removesuffix(".git")
+    """The local clone project-map.json lists under the repo name in <owner>/<repo>, or under the
+    project whose `trackers` entry names <owner>/<repo> as its github or forgejo slug (gungan-speak is
+    the project `gungan`)."""
+    owner_repo = "/".join(slug.rstrip("/").removesuffix(".git").split("/")[-2:]).lower()
+    name = owner_repo.split("/")[-1]
     path = os.environ.get("PROJECT_MAP_FILE") or os.path.expanduser("~/.config/shared-hooks/project-map.json")
     try:
         with open(path) as f:
-            paths = json.load(f).get("paths") or {}
+            data = json.load(f)
+        paths = data.get("paths") or {}
+        trackers = data.get("trackers") or {}
+        keys = {k for k, t in trackers.items() if isinstance(t, dict) and owner_repo in (str(t.get("github")).lower(), str(t.get("forgejo")).lower())}
     except (OSError, ValueError, AttributeError):
         return None
     for p, n in paths.items():
-        if n == name or os.path.basename(p.rstrip("/")) == name:
+        if n.lower() == name or n in keys or os.path.basename(p.rstrip("/")).lower() == name:
             return os.path.expanduser(p)
     return None
 
