@@ -292,7 +292,12 @@ queue_section() {
 # landed_rate is landed over landed_n, the items a harness could have landed (landed, no_pr, failed);
 # an unrated item (a cause outside the model, a check or doc that opened no PR) is in done only, and a canary (the canary profile's item_match, run_mode_is) in canary alone. A run model-lane voided
 # (voids.jsonl, `model-lane void`) is left out of runs, rated and redo; it still names its item's lane.
-# by is a comma list of class and lane. lane is the model-lane lane the item's run logged under (the
+# by is a comma list of class, role and lane. role is the system a session outcome row carries (`system`:
+# the `(area)` of the item's board row, fix(ci) -> ci, stamped by agentctl-session-outcomes), else the role
+# model-lane logged on the item's run (`model-lane log --role`: a subagent's agent type, a runner's conf);
+# _unscoped is an item with neither, never a role guessed from its title. With role, redo counts the
+# runs that carry that role, so a run logged before the field reads _unscoped.
+# lane is the model-lane lane the item's run logged under (the
 # run its lane_run= names; unrouted when it has none), so a lane's trial candidate is scored on its
 # own lane's landings; with lane alone, redo counts the runs of that lane. This is the evidence a
 # lane graduates or demotes on.
@@ -314,7 +319,7 @@ models_json() {
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) \
      --slurpfile sa <(source_attr "$1" | jq -c '.sessions') "$JQ_LIB$rt"'
     def ratio($a; $b): if $b > 0 then ($a / $b * 100 | round / 100) else null end;
-    ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln
+    ($by | split(",")) as $bys | ($bys | index("class") != null) as $cl | ($bys | index("lane") != null) as $ln | ($bys | index("role") != null) as $rl
     | ($runs | INDEX(.id)) as $rix | ($voids | INDEX(.id)) as $vix
     | ($ci | INDEX(itemkey)) as $cix | ($sa[0] // {}) as $sp |
     def metered: (.gateway_cost_usd // "") != "";
@@ -335,36 +340,36 @@ models_json() {
             | group_by(.key) | map({key: .[0].key, usd: (map(.value) | add)}) | max_by(.usd) | .key)
           // ([$rows[] | .models // [] | .[] | select(startswith("<") | not)] | group_by(.) | max_by(length) | .[0]);
       ($items | map(. + {m: ((((.model | strings | select(length > 0)) // spent_most) | if . then alias else . end) // "unrecorded"), h: run_type,
-               c: (if $cl then cls else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $every
+               c: (if $cl then cls else null end), ro: (if $rl then item_role($o; $rix) else null end), l: (if $ln then $rix[.lane_run // ""].lane // "unrouted" else null end)})) as $every
     | ($every | map(select(finished_since($qday)))) as $all | ($every | map(select(finished_since($eday) and landed and (canary | not)))) as $elanded
     | ($all | map(select(.outcome != "cancelled"))) as $done
     | ($all | map(select(.outcome == "cancelled" and .end_reason == "returned"))) as $ret
     | ($runs | map(select(($vix[.id] | not) and (.ts | epoch) >= $since)
-        | . + {h: run_type, ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted")})) as $rs
+        | . + {h: run_type, ran: (.ran | if . then alias else . end), lane: (.lane // "unrouted"), r: (.role // "_unscoped")})) as $rs
     # $firsts: the first rated run of each item on any pair (eval lane left out), so an item a trainee had
     # rejected is a miss for the trainee pair and no first success for the claude run that landed it.
     | ($rs | map(select(.outcome and .lane != "eval")) | group_by(.item // .id) | map(min_by(.ts))) as $firsts
-    | ([($done + $ret)[] | {m, h, c, l}] + (if $cl then [] else [$rs[] | {m: .ran, h, c: null, l: (if $ln then .lane else null end)}] end) | unique_by([.m, .h, .c, .l])) as $pairs
-    | {days: $days, escape_days: $edays, models: ($pairs | map(. as {m: $m, h: $h, c: $c, l: $l}
-        | ($done | map(select(.m == $m and .h == $h and .c == $c and .l == $l))) as $ia
+    | ([($done + $ret)[] | {m, h, c, ro, l}] + (if $cl then [] else [$rs[] | {m: .ran, h, c: null, ro: (if $rl then .r else null end), l: (if $ln then .lane else null end)}] end) | unique_by([.m, .h, .c, .ro, .l])) as $pairs
+    | {days: $days, escape_days: $edays, models: ($pairs | map(. as {m: $m, h: $h, c: $c, ro: $ro, l: $l}
+        | ($done | map(select(.m == $m and .h == $h and .c == $c and .ro == $ro and .l == $l))) as $ia
         | ($ia | map(select(canary | not))) as $it
         | ($ia | map(select(canary)) | length) as $canaries
         | ($it | map(select(landed)) | length) as $landed
         | ($ia | map({landed: landed, canary: canary, source: (if metered then "gateway" elif any(own($h)[]; $o[.].cost_usd != null) then "list" else null end)})) as $priced_items
-        | ($rs | map(select(($cl | not) and .ran == $m and .h == $h and (($ln | not) or .lane == $l)))) as $r
+        | ($rs | map(select(($cl | not) and .ran == $m and .h == $h and (($rl | not) or .r == $ro) and (($ln | not) or .lane == $l)))) as $r
         | ($r | map(select(.outcome)) | length) as $rated
         | ($r | map(select(.outcome == "redo")) | length) as $redo
-        | ($firsts | map(select(($cl | not) and .ran == $m and .h == $h and (($ln | not) or .lane == $l)))) as $first
+        | ($firsts | map(select(($cl | not) and .ran == $m and .h == $h and (($rl | not) or .r == $ro) and (($ln | not) or .lane == $l)))) as $first
         | ($first | map(select(.outcome == "ok")) | length) as $first_ok
         | cost_of($ia; $h) as $cost
         | ($priced_items | map(.source // empty) | unique) as $src
         | ($priced_items | map(select(.landed and .source and (.canary | not))) | length) as $priced
         | ($it | map(select(landed))) as $li
-        | ($elanded | map(select(.m == $m and .h == $h and .c == $c and .l == $l) | escape($o) | select(.seen)) | escaped_cells) as $esc
+        | ($elanded | map(select(.m == $m and .h == $h and .c == $c and .ro == $ro and .l == $l) | escape($o) | select(.seen)) | escaped_cells) as $esc
         | [$li | map(prkeys[]) | unique[] | $cix[.] // empty] as $cr
         | ($li | map(own($h)[]) | unique | map($sp[.].points // empty)) as $pt
         | ($li | map(select(any(own($h)[]; $sp[.].points != null))) | length) as $pointed
-        | ($ret | map(select(.m == $m and .h == $h and .c == $c and .l == $l and (canary | not))) | length) as $returned
+        | ($ret | map(select(.m == $m and .h == $h and .c == $c and .ro == $ro and .l == $l and (canary | not))) | length) as $returned
         | ($it | map(select(.outcome == "no-pr")) | length) as $no_pr
         | ($it | map(select(.outcome == "failed")) | length) as $failed
         | ($landed + $no_pr + $failed) as $ln_n
@@ -382,12 +387,12 @@ models_json() {
            points: (if $pointed > 0 then ($pt | add | round2) else null end),
            points_per_pr: (if $pointed > 0 then ($pt | add / $pointed | round2) else null end)}
           + $esc + (if $cl then {class: $c, runs: null, approved: null, rated: null, redo: null, redo_rate: null} else {} end)
-          + (if $ln then {lane: $l} else {} end)))}'
+          + (if $rl then {role: $ro} else {} end) + (if $ln then {lane: $l} else {} end)))}'
 }
 
 # models_section <now> [by]: the models table, in the scorecard; by (a comma list) splits each pairing
 # by class, the task class stamped on its sessions' outcome rows (kind/size, from the item's roadmap
-# row), and by lane, the model-lane lane its run logged under
+# row), by role, the system of that row, and by lane, the model-lane lane its run logged under
 models_section() {
   local j by="${2:-}" cols="" lead=""
   echo "## Models"
@@ -399,6 +404,11 @@ models_section() {
     echo "Class is kind/size of the item's roadmap row, stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`; unclassed is an item none of whose sessions carries one (a row written before the stamp, or no row). Redo is model-lane's and has no class, so it is left out."
     echo
     cols="Class | "; lead='\(.class) | ' ;;
+  esac
+  case ",$by," in *,role,*)
+    echo "Role is the system the item's board row is scoped to (\`fix(ci)\` is ci), stamped on its sessions' outcome rows by \`agentctl-session-outcomes\`, else the role \`model-lane log --role\` recorded on its run (a subagent's agent type, a runner's conf); _unscoped is an item with neither. Redo counts the runs logged with that role, so a run logged before the field reads _unscoped."
+    echo
+    cols="${cols}Role | "; lead="${lead}"'\(.role) | ' ;;
   esac
   case ",$by," in *,lane,*)
     echo "Lane is the model-lane lane the item's run logged under (the run its \`lane_run=\` names); unrouted is an item that started with none."
@@ -417,7 +427,7 @@ models_section() {
   echo "| $hdr |"
   echo "|$(sed 's/[^|][^|]*/---/g' <<<"$hdr")|"
   jq -r "$JQ_LIB"'def d: if . == null then "-" else tostring end;
-    .models | sort_by(.class, .lane, -.done)[]
+    .models | sort_by(.class, .role, .lane, -.done)[]
     | "| '"$lead"'\(.model) | \(.run_type) | \(.done) | \(.canary) | \(.returned) | \(.landed) | \(.no_pr) | \(.unrated) | \(ci_cell(.landed_rate; .landed_ci; .landed_n)) | \(.failed) | '"$redo_c"'\(ci_cell(.first_attempt_rate; .first_attempt_ci; .first_attempt_n)) | \(ci_cell(.escaped_rate; .escaped_ci; .escaped_n)) | \(if .cost_usd == null then "-" else "$\(.cost_usd)" end) | \(if .cost_per_pr == null then "-" else "$\(.cost_per_pr)" end) | \(.source) | \(if .ci_red_per_pr == null then "-" else "\(.ci_red_per_pr) (n \(.ci_prs))" end) | \(ci_cell(.first_pass_share; .first_pass_ci; .first_pass_n)) | \(.points | d) | \(.points_per_pr | d) |"' <<<"$j"
 }
 
@@ -447,17 +457,25 @@ trainee_section() {
     | "| \(.run_type):\(.model) | \(.runs) | \(.approved) | \(.redo) | \(.landed) | \(.fix_none) | \(.fix_small) |"' <<<"$j"
 }
 
+# by_dims LIST: a --by comma list of class, role and lane in any order, each at most once, as the one
+# order the table's columns take (class,role,lane); rc 1 on an empty list, an unknown word or a repeat.
+by_dims() {
+  local d out="" w
+  [ -n "$1" ] || return 1
+  for w in ${1//,/ }; do case "$w" in class | role | lane) ;; *) return 1 ;; esac; done
+  [ "$(tr ',' '\n' <<<"$1" | sort | uniq -d | wc -l)" = 0 ] || return 1
+  for d in class role lane; do case ",$1," in *,"$d",*) out="${out:+$out,}$d" ;; esac; done
+  printf '%s\n' "$out"
+}
+
 cmd_models() {
   local j by="" json=0
   while [ $# -gt 0 ]; do
     case "$1" in
       --json) json=1; shift ;;
-      --by) case "${2:-}" in
-              class | lane) by=$2 ;;
-              class,lane | lane,class) by=class,lane ;;
-              *) say "models: --by takes class, lane or class,lane"; return 2 ;;
-            esac; shift 2 ;;
-      *) say "usage: fleet-bench models [--by class,lane] [--json]"; return 2 ;;
+      --by) by=$(by_dims "${2:-}") || { say "models: --by takes class, role, lane or a comma list of them, each once"; return 2; }
+            shift 2 ;;
+      *) say "usage: fleet-bench models [--by class,role,lane] [--json]"; return 2 ;;
     esac
   done
   j=$(models_json "$(now)" "$by") || { say "the queue, the outcomes or the run-type profiles are unreadable"; return 1; }
