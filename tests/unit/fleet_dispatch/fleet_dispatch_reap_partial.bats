@@ -85,3 +85,23 @@ parked_partial() {
   # NEGATIVE CONTROL: without partial_unpark this read "queued|fix|1 <head>|o/game#12".
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, (.pr_owner // ""), (.fix_tries // ""), (.partial_parked // "")] | join("|")')" "queued|||"
 }
+
+# ar-7559: agent-land's wait_handoff hands a partial off to review awaiting its final PR (end_reason handoff, awaiting:).
+@test "reap: a partial handed off awaiting its open PR waits on the checks, then gets a lander" {
+  # NEGATIVE CONTROL: without partial_awaits this first pass requeued it for its final landing while the checks ran.
+  pr_item OPEN
+  agent-queue set fix-crash partial=yes >/dev/null
+  agent-queue move fix-crash review --end handoff --if running >/dev/null
+  agent-queue set fix-crash awaiting=o/game#12 >/dev/null
+  printf 'OPEN - %s PENDING\n' "$H1" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  refute_output --partial 'requeued queue item fix-crash'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial_parked] | join("|")')" "review|o/game#12"
+  assert_not_called 'notes --profile bnb ptask game --agent add chore(land)'
+  printf 'OPEN - %s PASS\n' "$H1" > "$NOTES_FIXTURE/pr.state"
+  run cmd_reap
+  assert_success
+  assert_output --partial "land queue item fix-crash (PR o/game#12 green at ${H1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner, .partial] | join("|")')" "queued|land|yes"
+}

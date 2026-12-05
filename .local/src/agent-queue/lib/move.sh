@@ -361,7 +361,8 @@ cmd_requeue() {
 # ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole context. The item goes to
 # review with `pr:` set instead of queued, so no fresh session starts at once only to wait again: fleet-dispatch
 # own_parked_pr starts a lander on a green PR or a fix-ci session on a red one once its session is gone, and the next
-# brief reads the note (handoff_line). `awaiting:` records the PR for that brief.
+# brief reads the note (handoff_line). `awaiting:` records the PR for that brief. A partial item (one PR merged with
+# --partial) hands off the same way: reap's settle_partial parks it on that PR (partial_awaits) instead of requeueing it.
 cmd_handoff() {
   local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]"
   local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued
@@ -399,8 +400,6 @@ cmd_handoff() {
   n="$(fm_get "$f" handoffs)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
   [ "$n" -lt "$max" ] || die "$slug has handed off $n times (AGENT_HANDOFF_MAX $max): finish it in this session"
   [ -z "$(fm_get "$f" pr)" ] || sv=""
-  # A partial item (a first PR merged with --partial) is requeued by reap at once, whatever its checks: holding it in review for a PR is not possible.
-  [ -z "$await" ] || [ "$(fm_get "$f" partial)" != yes ] || die "$slug is a partial landing: reap requeues it without waiting for $await's checks, so it keeps waiting in this session"
   [ -z "$await" ] || { to=review; sv=""; }
   # The move first: one that is refused leaves the item as it was, its handoffs unspent.
   local AQ_LOCKED=1

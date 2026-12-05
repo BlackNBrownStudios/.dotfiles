@@ -596,13 +596,13 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_failure
   assert_output --partial 'a has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session'
   [ -n "$(item running a)" ]
-  # A partial item is requeued by reap whatever its checks, so it is not parked for a PR: refused, still running.
+  # A partial item hands off awaiting its PR too: reap parks it on that PR (settle_partial partial_awaits). It was
+  # refused, and bar-231's session waited 14h on its final landing's checks (ar-7559).
   "$AQ" add --project game --running --slug pt "pt" >/dev/null
   "$AQ" set pt partial=yes >/dev/null
   run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
-  assert_failure
-  assert_output --partial 'pt is a partial landing'
-  [ -n "$(item running pt)" ]
+  assert_success
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes"
   # A plain handoff afterwards forgets the wait.
   AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
   assert_success
