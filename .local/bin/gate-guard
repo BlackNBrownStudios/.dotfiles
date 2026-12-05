@@ -2,6 +2,7 @@
 """gate-guard - a pull request that loosens a gate waits for the human's label.
 
   gate-guard check [--hold] [--list FILE] [--labels A,B] BASE HEAD    run in the repo's checkout
+  gate-guard docs [--map FILE] [--body FILE] BASE HEAD     a mapped path changed with its doc, or says why not
   gate-guard label                                          the label's name
   gate-guard report [--days N] [--until DATE] [--repos FILE] [--json|--line|--file]   the gate changes merged lately (.local/lib/gate-report.py)
 
@@ -32,6 +33,14 @@ from $GITHUB_EVENT_PATH otherwise. Exit 0 pass (held but labelled passes too, wi
 held, 2 usage or a git failure. `report` is the weekly read of what merged (.local/lib/gate-report.py). The workflow is .github/workflows/gate-guard.yml; the plan is
 everything-should-wondrous-snail P3. Why: an agent could raise a baseline or drop a CI job in the
 same PR that needed it, and every merge gate trusted the PR it judged.
+
+`docs` fails a PR that changes a path the repo's `.github/doc-map` lists without changing the doc that
+line names, unless the PR body has a line `Docs: none, <why>`. The map is one `<glob> <doc>` a line, `#`
+starts a comment, `*` matches across `/`, and every matching line applies. It is read at the merge base,
+like the gate-files list, so a PR cannot unmap the path it changes; --map reads FILE instead. The body
+comes from --body FILE, else $GITHUB_EVENT_PATH. No map passes. Exit 0 pass, 1 a doc missing, 2 usage
+or a git failure. Why: every gate checked code and none checked its doc, so a change landed green while
+the doc that describes it went stale (plan ready-to-code-replicated-hartmanis, ar-7656).
 """
 import fnmatch
 import importlib.util
@@ -44,6 +53,8 @@ import sys
 
 LABEL = "gate-change"
 LIST = ".github/gate-files"
+DOC_MAP = ".github/doc-map"
+NO_DOCS = re.compile(r"^\s*Docs:\s*none,\s*\S", re.M)
 WORKFLOW_DIRS = (".github/workflows/", ".forgejo/workflows/")
 CALLERS = tuple(d + "gate-guard.yml" for d in WORKFLOW_DIRS)
 MODES = ("edit", "down", "up", "max")
@@ -365,12 +376,86 @@ def check_cmd(argv):
     return 1
 
 
+def parse_doc_map(text):
+    """[(glob, doc)] from a doc-map; a line with no doc is skipped."""
+    out = []
+    for raw in (text or "").splitlines():
+        parts = raw.split("#", 1)[0].split()
+        if len(parts) == 2:
+            out.append((parts[0], parts[1]))
+    return out
+
+
+def event_body():
+    p = os.environ.get("GITHUB_EVENT_PATH")
+    if not p or not os.path.isfile(p):
+        return ""
+    with open(p) as f:
+        return ((json.load(f).get("pull_request") or {}).get("body")) or ""
+
+
+def missing_docs(changed, pairs):
+    """[(path, doc)] for each changed path a map line names whose doc did not change."""
+    return [(path, doc) for path in sorted(changed) for glob, doc in pairs
+            if fnmatch.fnmatchcase(path, glob) and doc not in changed]
+
+
+def docs_cmd(argv):
+    map_file, body_file, pos, it = None, None, [], iter(argv)
+    for a in it:
+        if a == "--map":
+            map_file = next(it, None)
+        elif a == "--body":
+            body_file = next(it, None)
+        else:
+            pos.append(a)
+    if len(pos) != 2 or any(f is not None and not os.path.isfile(f) for f in (map_file, body_file)):
+        print(__doc__.split("\n\n")[1], file=sys.stderr)
+        return 2
+    base, head = pos
+    try:
+        mb = run_git("merge-base", base, head).strip()
+        if map_file:
+            with open(map_file) as f:
+                text = f.read()
+        else:
+            text = show(mb, DOC_MAP)
+        changed = set(run_git("diff", "--no-renames", "--name-only", "-z", mb, head).split("\0")) - {""}
+    except RuntimeError as e:
+        print("gate-guard: %s" % e, file=sys.stderr)
+        return 2
+    pairs = parse_doc_map(text)
+    if not pairs:
+        print("gate-guard: no %s at base %s, no doc to check" % (DOC_MAP, mb[:9]))
+        return 0
+    missing = missing_docs(changed, pairs)
+    if not missing:
+        print("gate-guard: every mapped path that changed changed its doc (%d map lines)" % len(pairs))
+        return 0
+    if body_file:
+        with open(body_file) as f:
+            body = f.read()
+    else:
+        body = event_body()
+    if NO_DOCS.search(body):
+        print("gate-guard: %d mapped path(s) changed without their doc; the PR body says why (%s)"
+              % (len(missing), NO_DOCS.search(body).group(0).strip()[:120]))
+        return 0
+    for path, doc in missing:
+        print("::error::gate-guard: %s changed, %s did not" % (path, doc))
+    # gate: ci-gate-guard-docs
+    print("gate-guard: update the doc, or add a line `Docs: none, <why>` to the PR body (%s maps each path to its doc)" % DOC_MAP)
+    return 1
+
+
 def main(argv):
     if argv[:1] == ["label"]:
         print(LABEL)
         return 0
     if argv[:1] == ["check"]:
         return check_cmd(argv[1:])
+    if argv[:1] == ["docs"]:
+        return docs_cmd(argv[1:])
     if argv[:1] == ["report"]:
         spec = importlib.util.spec_from_file_location(
             "gate_report", os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib", "gate-report.py"))

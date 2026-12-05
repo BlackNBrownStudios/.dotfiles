@@ -1,0 +1,16 @@
+# gate-guard docs: a PR that changes a path on the left changes the doc on the right too, or its body has a
+# line `Docs: none, <why>`. One `<glob> <doc>` a line; `*` matches across `/`; every matching line applies.
+# Read at the merge base, so a new line binds the next PR. Rules: .local/bin/gate-guard. List only a doc
+# that describes the path's behavior; PIPELINES.md, QUEUE.md and skills have their own checks.
+# The intake gate: its doors, cap and holds are the intake rows of the settings doc.
+.local/src/notes-cli/src/gate.rs .local/src/docs/settings.md
+# The settings registry and its readers.
+.local/lib/settings.sh .local/src/docs/settings.md
+.local/bin/settings .local/src/docs/settings.md
+# A stage's hold is its one switch (settings.md, Stage switches).
+.local/lib/stage-hold.sh .local/src/docs/settings.md
+# The priority words, their ranks and their reader.
+.config/priority/priorities.json .local/src/docs/priority.md
+.local/lib/priority.sh .local/src/docs/priority.md
+# gate-guard's own rules are summed up in ci.md, Gate correctness.
+.local/bin/gate-guard .local/src/docs/ci.md
