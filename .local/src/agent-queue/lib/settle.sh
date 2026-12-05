@@ -23,8 +23,11 @@ cmd_cancel() {
       *) die "usage: agent-queue cancel <slug> [--why <text>] [--ask <id> | --quote <words>]" ;;
     esac
   done
+  [ -z "$ask" ] || [ -z "$quote" ] || die "cancel takes --ask or --quote, not both"
   cancel_check "$why"
   by="$(cancel_who)"
+  # Before the lock: said scans the session transcript, which must not hold every other writer.
+  [ -z "$quote" ] || quote_check "$slug" "$quote"
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || { cancel_record_only "$slug" "$why" "$by"; return; }
   cancel_guard "$f" "$ask" "$quote"
@@ -707,24 +710,46 @@ cancel_guard() {
   # gate: aq-cancel-guard
   [ -n "$(cancel_who)" ] || return 0
   human_work "$(fm_get "$1" from)" "$(fm_get "$1" tags)" || return 0
-  # --quote: the human said cancel in the session that runs this, so their words are the decision and no
-  # ask stands between them and it. The words must ask for a cancel (AQ_CANCEL_WORD) and be ones
-  # agent-ask said finds typed in this attended session in the last hour; which item they mean is the
-  # session's reading, as it is for agent-ask answer --quote. 2026-12-05: the human said "cancel it now"
-  # three times and each needed an ask posted first that named the full slug (ar-7651).
-  if [ -n "${3:-}" ]; then
-    grep -qiE "$AQ_CANCEL_WORD" <<<"$3" \
-      || die "$slug: --quote '$3' does not say cancel or drop: quote the human's words that ask for it"
-    local said
-    said="$("$AQ_ASK" said --since "@$(( $(date +%s) - AQ_HUMAN_QUOTE_SECS ))" "$3" 2>&1)" \
-      || die "$slug: --quote is not the human's words in this session in the last hour: ${said:-agent-ask said failed}"
-    return 0
-  fi
-  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab"
+  # --quote, checked by quote_check before the lock: the human's own words are the decision. One quote
+  # cancels one item (quote_claim), so a loop cannot spend one "cancel" on every item the human asked for.
+  if [ -n "${3:-}" ]; then quote_claim "$slug" "$3"; return 0; fi
+  die "$slug is work the human asked for: a session or script cancels it only with --ask <id>, an ask naming it that the human or the judge answered cancel or drop (agent-ask post --options 'drop|keep'), cancel --quote '<the human's words>' that say cancel in this session, or the human cancels it from a terminal or the Queue tab"
 }
 
-# cancel_why <why> <ask> [quote] -> the reason with the ask or the human's words that settled it, so the item names the decision.
-cancel_why() { local q="${3:+(the human: '$3')}"; printf '%s' "$1${2:+${1:+ }(ask $2)}${q:+${1:+ }$q}"; }
+# quote_check <slug> <quote> -> die unless the quote is the human's words asking for a cancel: two words or
+# more, a cancel word (AQ_CANCEL_WORD, misspellings included), no not, don't, never or keep, and agent-ask
+# said finds them typed in this attended session in the last hour. Its proof is the words, not their
+# meaning: which item they are about is the session's reading, as it is for agent-ask answer --quote.
+# 2026-12-05: the human said "cancel it now" three times and each needed an ask posted first that
+# named the full slug (ar-7651).
+quote_check() {
+  local said
+  [ "$(wc -w <<<"$2")" -ge 2 ] || die "$1: --quote '$2' is one word: quote the human's sentence that asks for the cancel"
+  grep -qiE "$AQ_CANCEL_WORD" <<<"$2" || die "$1: --quote '$2' does not say cancel or drop: quote the human's words that ask for it"
+  ! grep -qiE "$AQ_CANCEL_NOT" <<<"$2" || die "$1: --quote '$2' says not, don't, never or keep: that is no ask to cancel"
+  said="$("$AQ_ASK" said --since "@$(( $(date +%s) - AQ_HUMAN_QUOTE_SECS ))" "$2" 2>&1)" \
+    || die "$1: --quote is not the human's words in this session in the last hour: ${said:-agent-ask said failed}"
+}
+
+# quote_claim <slug> <quote> -> die when this session's quote already cancelled another item; else record it
+# in $AQ_DIR/quote-cancels.tsv (session, quote, slug). The caller holds the lock.
+quote_claim() {
+  local led="$AQ_DIR/quote-cancels.tsv" who used
+  who="$(cancel_who)"
+  used="$(awk -F'\t' -v w="$who" -v q="$2" -v s="$1" '$1 == w && $2 == q && $3 != s { print $3; exit }' "$led" 2>/dev/null)"
+  [ -z "$used" ] || die "$1: --quote '$2' already cancelled $used: one quote cancels one item, so quote the words that name this one"
+  printf '%s\t%s\t%s\n' "$who" "$2" "$1" >> "$led"
+}
+
+# cancel_why <why> <ask> [quote] -> the reason with the ask or the human's words that settled it, one space
+# between parts, so the item names the decision.
+cancel_why() {
+  local parts=()
+  [ -z "$1" ] || parts+=("$1")
+  [ -z "$2" ] || parts+=("(ask $2)")
+  [ -z "${3:-}" ] || parts+=("(the human: '$3')")
+  printf '%s' "${parts[*]}"
+}
 
 # cancel_stamp <file> <why> -> cancelled_by: and cancel_why: on the item, the one record of a cancel.
 cancel_stamp() {

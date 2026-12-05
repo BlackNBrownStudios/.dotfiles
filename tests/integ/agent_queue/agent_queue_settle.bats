@@ -549,8 +549,15 @@ EOF
   echo 'keep it' > "$SANDBOX/said"
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "keep it"
   assert_failure; assert_output --partial "does not say cancel or drop"
+  # A negation, one word, or an ask beside the quote: refused, the transcript never read.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "do not cancel it"
+  assert_failure; assert_output --partial "says not, don't, never or keep"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "cancel"
+  assert_failure; assert_output --partial "is one word"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --ask a1 --quote "cancel it"
+  assert_failure; assert_output --partial "--ask or --quote, not both"
   [ -n "$(item queued p4)" ]
-  run grep -c 'keep it' "$SANDBOX/said.log"
+  run grep -cE 'keep it|not cancel' "$SANDBOX/said.log"
   assert_output 0
   # The human's words, misspelt as typed: the item goes, and names the words and the session.
   echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
@@ -563,6 +570,10 @@ EOF
   # The transcript was read for the untyped words and the typed ones, never for "keep it".
   run grep -c '^said --since @' "$SANDBOX/said.log"
   assert_output 2
+  # One quote cancels one item: the same words from the same session do not take p5 too.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p5 --why "no fable" --quote "NO CANCLE IT NOW"
+  assert_failure; assert_output --partial "already cancelled p4"
+  [ -n "$(item queued p5)" ]
   # Negative control: with neither --ask nor --quote the guard still holds.
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p5 --why "dup"
   assert_failure; assert_output --partial "p5 is work the human asked for"

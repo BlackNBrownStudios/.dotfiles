@@ -51,7 +51,8 @@
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
 #       board row, from a session or script only with --ask <id>, an answered ask naming the item; the ask joins cancel_why:
 #       cancel also takes --quote '<the human's words>' instead: words typed in this attended session in the last hour
-#       (agent-ask said) that say cancel or drop, misspelt or not; the words join cancel_why: (ar-7651)
+#       (agent-ask said) that say cancel or drop, misspelt or not, and not not, don't, never or keep; one quote cancels
+#       one item (quote-cancels.tsv), and the words join cancel_why: (ar-7651)
 #       cancel of an item whose after: closed dead also records cancel_cause: (that item's own cause, else who closed it and why)
 #       cancel of a slug with no file but still active in the chain record closes it in the record
 #       bump to urgent never lifts an after: hold; it names the hold and the `set <slug> after=` that does
@@ -260,6 +261,8 @@ AQ_HUMAN_QUOTE_SECS=3600
 # misspellings typed in a hurry (cancle, ccancle, cnacle). 2026-12-05: the human typed 'yes ccancle it' and
 # then 'CANCLE IT NOW', and both read as no answer.
 AQ_CANCEL_WORD='(^|[^a-z])(c+a*n+a*c+[a-z]*l[a-z]*|drop(ped|s)?)([^a-z]|$)'
+# Words in a quote that say the human did not ask for the cancel (quote_check).
+AQ_CANCEL_NOT="(^|[^a-z])(not|don'?t|never|keep)([^a-z]|\$)"
 # The answers that cancel the human's work (cancel_guard): an ask's option of this name, answered with it.
 AQ_CANCEL_ANSWERS='cancel|drop'
 # waiting: its session needs the human (a plan, a dialog, an ask). review: its session ended or
