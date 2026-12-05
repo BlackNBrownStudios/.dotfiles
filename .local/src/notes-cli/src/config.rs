@@ -718,6 +718,9 @@ pub struct Profile {
     pub search_dirs: Vec<PathBuf>,
     pub state_dir: PathBuf,
     pub log_file: PathBuf,
+    /// The daily cap's per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
+    /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows.
+    pub intake_ledger: PathBuf,
 }
 
 impl Profile {
@@ -760,7 +763,7 @@ fn expand(s: &str) -> PathBuf {
     }
 }
 
-fn detect_hostname() -> String {
+pub(crate) fn detect_hostname() -> String {
     if let Ok(h) = std::env::var("NOTES_HOSTNAME") {
         if !h.is_empty() {
             return h;
@@ -976,7 +979,6 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     let opt = |v: &Option<String>| v.as_ref().map(|s| join(s));
     let summaries = join(&rp.summaries);
     let state_dir = home().join(".local/state/notes");
-    let log_file = state_dir.join("journal.log");
 
     // Scheduled (one-shot future dates) and its recurring sibling. Both optional so
     // configs predating the fields keep working: scheduled falls back to a `scheduled.md`
@@ -1108,9 +1110,18 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
         captures: join(&rp.captures),
         tag_scan,
         search_dirs,
+        log_file: state_dir.join("journal.log"),
         state_dir,
-        log_file,
+        intake_ledger: intake_ledger_dir(),
     })
+}
+
+/// The daily cap's per-host ledger dir: `intake` in the agent store (`$AGENT_STORE_DIR`, else `~/.agent`).
+fn intake_ledger_dir() -> PathBuf {
+    std::env::var_os("AGENT_STORE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home().join(".agent"))
+        .join("intake")
 }
 
 /// Every profile NAME this machine lists, sorted. Cross-profile aggregation
@@ -1363,6 +1374,7 @@ pub(crate) fn test_profile(root: &str) -> Profile {
         search_dirs: Vec::new(),
         state_dir: r.join(".state"),
         log_file: r.join(".state/journal.log"),
+        intake_ledger: r.join(".state/intake"),
     }
 }
 

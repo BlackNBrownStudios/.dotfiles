@@ -58,8 +58,8 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state, never the bulk logs.
-    NOW_PATHS=(queue asks presence lease-ready)
+    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger), never the bulk logs.
+    NOW_PATHS=(queue asks presence lease-ready intake)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
   notes)
