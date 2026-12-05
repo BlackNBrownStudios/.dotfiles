@@ -237,8 +237,8 @@ np() {
 # session_live <session> <server> [host] -- rc 1 only on evidence the tmux session is gone: tmux
 # says so, or its fleet worker left the roster, so nothing could ever answer for it (reap then reads
 # its PR). A worker that does not answer, or fails some other way, cannot tell, and cannot-tell is
-# live: every reader counts its units and reap leaves it be. A worker session room_snapshot asked is
-# answered from SESSION_SNAP, so the counts of one room ask it once.
+# live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
+# answered from its SESSION_SNAP, so the counts of one room ask it once.
 declare -gA SESSION_SNAP=()
 session_live() {
   [ -n "${3:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
