@@ -567,17 +567,19 @@ rerun_item() {
 }
 
 @test "file_row files a repo with no sheet on the board its map entry names (ar-7565)" {
-  # NEGATIVE CONTROL: filed under its own name, notes exited 1 ("no current project named
-  # 'dotfiles-private'") and reap's rows for its PRs never filed.
+  # NEGATIVE CONTROL: without project_board, it files on dotfiles-private, which has no sheet.
   local m='{"trackers":{},"paths":{}}'; [ ! -f "$DISPATCH_PROJECT_MAP" ] || m=$(cat "$DISPATCH_PROJECT_MAP")
   jq '.trackers["dotfiles-private"] = {board: "agent-runtime"}' <<<"$m" > "$DISPATCH_PROJECT_MAP"
   np() { echo "np $*" >> "$NOTES_FIXTURE/calls.log"; printf -- '- [ ] chore(review): stuck <!-- id:ar-9 -->\n'; }
   run file_row agent '{"project": "dotfiles-private"}' "chore(review): stuck"
   assert_output 'on the agent-runtime board as ar-9'
   assert_called "np  ptask agent-runtime --agent add chore(review): stuck --origin fleet-dispatch --why runtime-fault"
-  # a project the map names no board for keeps its own name
-  run file_row agent '{"project": "game"}' "chore(review): stuck"
-  assert_output 'on the game board as ar-9'
+  # a project the map does not list keeps its own name
+  run file_row agent '{"project": "unlisted"}' "chore(review): stuck"
+  assert_output 'on the unlisted board as ar-9'
+  # an item from a board row files on that row's board, whatever its project maps to
+  run file_row agent '{"project": "dotfiles-private", "row": "home-config:hc-1"}' "chore(review): stuck"
+  assert_output 'on the home-config board as ar-9'
 }
 
 @test "reap settle: a cancelled ask on a row whose done item's PR merged closes the row on merge proof, with no hold and no new ask" {

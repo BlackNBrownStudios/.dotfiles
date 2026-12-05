@@ -216,8 +216,8 @@ reap_close_ok() {
 }
 
 # file_row <human|agent> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
-# the agent board) of the board the item came from, else of the board its project files on (project_board:
-# a repo with no sheet names one, dotfiles-private -> agent-runtime; its own name drew notes exit 1, ar-7565), with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
+# the agent board) of the board the item came from, else of the board project_board names for its
+# project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
 # reads from the drop reason skip_exits writes). Each caller's stamp files a row once; from the
 # fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
 # notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
