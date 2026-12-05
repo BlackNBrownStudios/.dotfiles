@@ -175,9 +175,9 @@ fn rows_are_capped_at_eight_and_the_rest_counted() {
     assert_eq!(n.rows[0], "high dotfiles: task 0");
 }
 
-#[test]
-fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
-    let s = |bucket: &str, pr: Option<&str>, ci: &str, task: &str| BarSession {
+/// A dotfiles session on opus in `bucket`, with its PR and check state.
+fn sess(bucket: &str, pr: Option<&str>, ci: &str, task: &str) -> BarSession {
+    BarSession {
         bucket: bucket.into(),
         project: "dotfiles".into(),
         task: task.into(),
@@ -185,16 +185,21 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
         ci: ci.into(),
         runs_on: "opus".into(),
         ..BarSession::default()
-    };
+    }
+}
+
+/// The chain over the test queue with these sessions: one working, one stuck on a green PR, one
+/// working on a red PR, one parked.
+fn chain_with_sessions() -> Chain {
     let sessions = [
-        s("WORKING", None, "none", "a"),
-        s("STALLED", Some("12"), "pass", "b"),
-        s("WORKING", Some("13"), "fail", "c"),
-        s("PARKED", None, "none", "parked"),
+        sess("WORKING", None, "none", "a"),
+        sess("STALLED", Some("12"), "pass", "b"),
+        sess("WORKING", Some("13"), "FAIL", "c"),
+        sess("PARKED", None, "none", "parked"),
     ];
     let (q, st, ready) = (queue(), stages(), Ready::default());
     let read = Ok(Some(pipe(0.5)));
-    let c = Chain::build(
+    Chain::build(
         &rail(&q, &read, &st),
         &st,
         &Feeds {
@@ -205,30 +210,19 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
             merged: None,
             now: NOW,
         },
-    );
+    )
+}
+
+#[test]
+fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
+    let c = chain_with_sessions();
     let run = node(&c, "running");
     assert_eq!(run.rows.iter().filter(|r| r.contains("parked")).count(), 0);
     assert!(run.rows.iter().any(|r| r.starts_with("dotfiles a, ")));
-    assert!(
-        run.rows.iter().any(|r| r.contains("c, PR #13 fail, opus")),
-        "{:?}",
-        run.rows
-    );
     let ci = node(&c, "review");
-    assert!(ci.rows[0].starts_with("PR #13 fail"), "{:?}", ci.rows);
+    assert!(ci.rows[0].starts_with("PR #13 FAIL"), "{:?}", ci.rows);
     assert!(ci.rows[1].starts_with("PR #12 pass"), "{:?}", ci.rows);
-    // The dropdown's table: one cell row per list row, stuck first, lined up under the head.
-    // Its PR column carries each session's check state, a red PR's session right after the stuck.
-    assert_eq!(run.head, ["PROJECT", "STATE", "PR", "IDLE", "ON", "TASK"]);
-    assert_eq!(
-        run.table[0],
-        ["dotfiles", "stuck", "#12 pass", "", "opus", "b"]
-    );
-    assert_eq!(
-        run.table[1],
-        ["dotfiles", "working", "#13 fail", "", "opus", "c"]
-    );
-    assert_eq!(run.table[2], ["dotfiles", "working", "", "", "opus", "a"]);
+    // The dropdown's table: one cell row per list row, lined up under the head.
     assert_eq!(run.table.len(), 3);
     for (i, cells) in run.table.iter().enumerate() {
         let row = &run.rows[run.table_at + i];
@@ -238,7 +232,29 @@ fn the_session_and_ci_rows_hold_only_their_own_sessions_worst_first() {
         );
     }
     assert_eq!(ci.head, ["PR", "CI", "PROJECT", "TASK"]);
-    assert_eq!(ci.table[0], ["#13", "fail", "dotfiles", "c"]);
+    assert_eq!(ci.table[0], ["#13", "FAIL", "dotfiles", "c"]);
+}
+
+#[test]
+fn a_running_row_names_its_sessions_pr_and_checks_stuck_first_then_red() {
+    let c = chain_with_sessions();
+    let run = node(&c, "running");
+    assert_eq!(run.head, ["PROJECT", "STATE", "PR", "IDLE", "ON", "TASK"]);
+    assert_eq!(
+        run.table[0],
+        ["dotfiles", "stuck", "#12 pass", "", "opus", "b"]
+    );
+    assert_eq!(
+        run.table[1],
+        ["dotfiles", "working", "#13 fail", "", "opus", "c"]
+    );
+    // Negative control: a session with no PR has an empty PR cell, not a dash.
+    assert_eq!(run.table[2], ["dotfiles", "working", "", "", "opus", "a"]);
+    assert!(
+        run.rows.iter().any(|r| r.contains("c, PR #13 fail, opus")),
+        "{:?}",
+        run.rows
+    );
 }
 
 #[test]
