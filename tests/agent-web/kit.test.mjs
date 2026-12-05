@@ -1,9 +1,9 @@
-// web-kit's renderers (.local/src/web-kit/kb-ui.js) and their CSS (ui.css), run from
+// web-kit's renderers (.local/src/web-kit/kb-ui.js), their CSS (ui.css) and its primitives (components.css), run from
 // tests/unit/agent_web_queue.bats: the markup every kblab site draws a record list, an error
 // block, a fold and a clamped cell with, and the contract between that markup and ui.css.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readFileSync, readdirSync } from "node:fs";
 import vm from "node:vm";
 
 const kitDir = new URL("../../.local/src/web-kit/", import.meta.url);
@@ -28,7 +28,7 @@ test("clamp2, clamp1 and rec2 escape the full text into the title and keep the c
 
 test("errPanel and fold escape their text and carry their options", () => {
   assert.equal(errPanel("a <b>"), '<div class="err">a &lt;b&gt;</div>');
-  assert.equal(errPanel("x", { card: true, tag: "span", id: "m", cls: "msg" }), '<span class="msg card err" id="m">x</span>');
+  assert.equal(errPanel("x", { card: true, tag: "span", id: "m", cls: "msg" }), '<span class="msg kb-card err" id="m">x</span>');
   assert.equal(fold("cfold", "Why", "<p>x</p>", { k: "a b", open: true }), '<details class="cfold" data-k="a b" open><summary>Why</summary><p>x</p></details>');
   assert.equal(esc("<&'\">"), "&lt;&amp;&#39;&quot;&gt;");
 });
@@ -73,4 +73,34 @@ test("the dialog is a bottom sheet at the phone width ui.js names, with 16px fie
   assert.match(block, /dialog\.kb-dlg \{[^}]*width: 100vw;[^}]*margin: auto 0 0;/, "full width, at the bottom");
   assert.match(block, /input(?::not\(\[type=checkbox\]\))?, \.kb-dlg-b select, \.kb-dlg-b textarea \{[^}]*font-size: var\(--fs-lg\)/, "16px, or iOS zooms on focus");
   assert.match(read("tokens.css"), /--fs-lg: 16px;/, "--fs-lg is the 16px the phone fields need");
+});
+
+// components.css: the primitives every site draws (README.md, Components), and agent-web on them.
+const awDir = new URL("../../.local/src/agent-web/", import.meta.url);
+const PRIMITIVES = ["kb-card", "kb-tiles", "kb-tile", "kb-badge"];
+
+test("components.css defines each primitive and its tones from tokens.css alone, with a phone block", () => {
+  const css = read("components.css");
+  for (const c of PRIMITIVES) assert.match(css, new RegExp(`(^|\\n)\\.${c} \\{`), `no components.css rule for .${c}`);
+  for (const t of ["ok", "warn", "bad"]) assert.match(css, new RegExp(`\\.kb-tile\\[data-tone=${t}\\]`), `no kb-tile tone ${t}`);
+  assert.equal(css.match(/#[0-9a-f]{3,8}\b|rgba?\(|font-family:(?!\s*var\()/gi), null, "use tokens.css values (ui.md rule 1)");
+  const phone = readFileSync(new URL("static/ui.js", awDir), "utf8").match(/PHONE_WIDTH = "\(max-width: (\d+)px\)"/)[1];
+  assert.match(css, new RegExp(`@media \\(max-width: ${phone}px\\) \\{[^}]*\\.kb-card \\{`), "the card's phone layout sits at the width ui.js names (ui.md rule 14)");
+});
+
+test("agent-web loads components.css and draws the kit's names, never its own copies", () => {
+  assert.match(readFileSync(new URL("src/index.html", awDir), "utf8"), /ui\.css[^\n]*\n<link rel="stylesheet" href="\/static\/components\.css[^\n]*\n<link rel="stylesheet" href="\/static\/app\.css/,
+    "components.css loads after ui.css and before app.css, so a site's own rule wins");
+  const app = readFileSync(new URL("static/app.css", awDir), "utf8");
+  // NEGATIVE CONTROL: the old names were agent-web's own copies; a selector for one is a second definition.
+  assert.equal(app.match(/(?<![\w-])\.(card|tiles|tile|badge)(?![\w-])/g), null, "app.css styles the old names");
+  for (const c of PRIMITIVES) assert.doesNotMatch(app, new RegExp(`(^|\\n)\\.${c} \\{`), `app.css redefines .${c}; it belongs to components.css`);
+  const dir = new URL("static/", awDir);
+  for (const f of readdirSync(dir).filter((n) => n.endsWith(".js"))) {
+    const src = readFileSync(new URL(f, dir), "utf8").replace(/^\s*\/\/.*$/gm, "");
+    const old = [...src.matchAll(/class=\\?"([^"\\]*)/g)].flatMap((m) => m[1].split(/\s+/)).filter((c) => /^(card|tiles|tile|badge)$/.test(c));
+    // A class list passed as an argument or a default (fold("card rd"), cls = "card muted").
+    const passed = [...src.matchAll(/["'`]((?:card|tiles|tile|badge)(?: [a-z][\w-]*)*)["'`]/g)].map((m) => m[1]);
+    assert.deepEqual([...old, ...passed], [], `${f} draws ${[...old, ...passed].join(", ")}; use the kit's kb- names`);
+  }
 });

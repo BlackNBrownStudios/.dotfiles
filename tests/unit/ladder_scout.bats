@@ -37,6 +37,8 @@ E
   cat > "$LADDER_SCOUT_NOTES" <<'E'
 #!/usr/bin/env bash
 printf '%s\n' "$*" >> "$BATS_TEST_TMPDIR/notes.log"
+[[ "$1" == improve ]] && exit "${FAKE_IMPROVE_RC:-0}"
+[[ -z "${FAKE_NOTES_ERR:-}" ]] || echo "$FAKE_NOTES_ERR" >&2
 exit "${FAKE_NOTES_RC:-4}"
 E
   chmod +x "$LADDER_SCOUT_ACCT" "$LADDER_SCOUT_MODEL_LANE" "$LADDER_SCOUT_NOTES"
@@ -161,14 +163,6 @@ E
   assert_output --partial "held to the next run"
 }
 
-@test "notes exit 5 (a hand run's shortlist) files nothing and does not fail the run" {
-  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
-  FAKE_NOTES_RC=5 run --separate-stderr "$SCOUT"
-  assert_success
-  [[ "$stderr" == *"shortlist"* ]] || fail "$stderr"
-  [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
-}
-
 @test "under agentctl each pass declares its outcome: NOOP when quiet, WORKED when it files, FAILED when a source is unread; -n declares none" {
   export AGENTCTL_NAME=ladder-scout
   out="$AGENTCTL_STATE_DIR/ladder-scout/last-outcome"
@@ -188,4 +182,50 @@ E
   [ "$(cat "$out")" = FAILED ] || fail "unread pass: $(cat "$out")"
   run tail -n 1 "$AGENTCTL_STATE_DIR/ladder-scout/activity.log"
   assert_output --partial 'why: nim catalog unread'
+}
+
+# The notes-cli gate.rs wording of each exit 6 (2026-12-03, reproduced by hand on the live board).
+GATE_ERR="agent-runtime takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask (QUEUE.md \"Admission\"), and it names no reason: ... so nothing was added"
+CAP_ERR="agent-runtime has taken its 10 new agent rows for today (12 so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): ..."
+
+@test "a row the intake gate refuses (notes exit 6) is kept as an improvement, stamped, and the pass is WORKED (ar-4272)" {
+  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  export AGENTCTL_NAME=ladder-scout
+  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$GATE_ERR" run "$SCOUT"
+  assert_success
+  assert_output --partial "kept as an improvement (the intake gate takes no gap row): feat(model-lane): onboard nim gpt-oss-120b"
+  run grep -c '^improve agent-runtime .* -- feat(model-lane): onboard nim gpt-oss-120b as a trainee candidate #ladder-scout$' "$BATS_TEST_TMPDIR/notes.log"
+  assert_output 1
+  run grep -c '^nim:free-gpt-oss (gpt-oss-120b)' "$LADDER_SCOUT_STATE/filed.tsv"
+  assert_output 1
+  [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = WORKED ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
+  # an improvement notes will not keep still fails the pass
+  rm -f "$LADDER_SCOUT_STATE/filed.tsv"
+  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$GATE_ERR" FAKE_IMPROVE_RC=3 run "$SCOUT"
+  assert_failure 1
+  assert_output --partial "could not keep the improvement for nim:free-gpt-oss (gpt-oss-120b) (notes improve exit 3)"
+  [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = FAILED ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
+  [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
+}
+
+@test "a row the daily cap holds (notes exit 6) is no failure and is not stamped, so the next run files it (ar-4272)" {
+  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  export AGENTCTL_NAME=ladder-scout
+  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="$CAP_ERR" run "$SCOUT"
+  assert_success
+  assert_output --partial "held by the board's intake (daily cap, pause or hold), filed again next run"
+  refute_output --partial "kept as an improvement"
+  [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
+  [ "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")" = NOOP ] || fail "$(cat "$AGENTCTL_STATE_DIR/ladder-scout/last-outcome")"
+  run "$SCOUT"
+  assert_success
+  assert_output --partial "row: feat(model-lane): onboard nim gpt-oss-120b"
+}
+
+@test "an exit 6 that names neither the gate nor the intake fails the pass" {
+  echo 'free-gpt-oss (gpt-oss-120b)' >> "$BATS_TEST_TMPDIR/catalog.nim"
+  FAKE_NOTES_RC=6 FAKE_NOTES_ERR="something new" run "$SCOUT"
+  assert_failure 1
+  assert_output --partial "notes exit 6: something new"
+  [ ! -s "$LADDER_SCOUT_STATE/filed.tsv" ]
 }

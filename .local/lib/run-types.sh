@@ -12,7 +12,7 @@
 # each enum field holds a value the schema lists, every item_match parses as a jq filter, no harness is
 # claimed by two profiles, and exactly one profile is the default. Else one line a problem, rc 1.
 run_types_check() {
-  local out
+  local out k m
   [ -r "$DISPATCH_RUN_TYPES" ] || { echo "run-types: no profile file at $DISPATCH_RUN_TYPES" >&2; return 1; }
   out=$(jq -r '
     (.schema.fields // []) as $f | (.schema // {}) as $s | (.run_types // {}) as $t
@@ -53,9 +53,8 @@ run_types_check() {
       ([$t[] | select(type == "object" and (.harnesses | type) == "array") | .harnesses[]] | group_by(.) | map(select(length > 1) | "harness \(.[0]) is in two profiles")[]),
       (([$t[] | select(type == "object" and .default == true)] | length) as $n | if $n != 1 then "\($n) default profiles, want 1" else empty end)
   ' "$DISPATCH_RUN_TYPES" 2>&1) || { echo "run-types: $DISPATCH_RUN_TYPES is not valid JSON" >&2; return 1; }
-  # A filter that does not compile is a profile that matches nothing, so it is checked here, not at use.
-  # The text is compiled in the position a reader will give it, inside parentheses.
-  local k m
+  m=$(run_types_models_errors); [ -z "$m" ] || out+=${out:+$'\n'}$m
+  # A filter that does not compile is a profile that matches nothing, so it is checked here, not at use. The text is compiled in the position a reader will give it, inside parentheses.
   for k in $(jq -r '.run_types | keys[]' "$DISPATCH_RUN_TYPES" 2>/dev/null); do
     m=$(jq -r --arg k "$k" '.run_types[$k].process_match // "" | strings' "$DISPATCH_RUN_TYPES" 2>/dev/null)
     # pgrep reads process_match as an extended regex and exits 2 on a bad one, which a reader takes as cannot-tell.
@@ -65,6 +64,17 @@ run_types_check() {
     jq -n "($m) as \$x | 0" >/dev/null 2>&1 || out+=${out:+$'\n'}"$k: item_match is not a jq filter: $m"
   done
   [ -z "$out" ] || { printf '%s\n' "$out" | sed 's/^/run-types: /' >&2; return 1; }
+}
+
+# run_types_models_errors -> one line for each profile whose ready_probe.models is not null or {cmd: a non-empty argv,
+# unknown: a message}: the list command and message probe_models_why (fleet-dispatch lib/hosts.sh) runs (ar-7425).
+run_types_models_errors() {
+  jq -r '.run_types // {} | to_entries[] | .key as $k | (.value.ready_probe // null | objects | .models // null) as $mo
+    | if $mo == null then empty
+      elif ($mo | type) != "object" then "\($k): ready_probe.models is not null or an object"
+      elif ($mo.cmd | type) != "array" or ($mo.cmd | length) == 0 or ($mo.cmd | map(type != "string") | any) then "\($k): ready_probe.models.cmd is not a non-empty argv"
+      elif ($mo.unknown | type) != "string" or $mo.unknown == "" then "\($k): ready_probe.models.unknown is not a message"
+      else empty end' "$DISPATCH_RUN_TYPES" 2>/dev/null
 }
 
 # run_types_ok -> rc 0 when the file passed run_types_check in this process and has not changed since. A reader

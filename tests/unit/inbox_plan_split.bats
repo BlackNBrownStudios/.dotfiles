@@ -1,6 +1,7 @@
 #!/usr/bin/env bats
-# agentctl-inbox-plan plan_row: no plan leaves a row at size l (ar-7214). Dry-run, a stub model,
-# no notes binary: the refusal is the script's own, so this runs where the integ cases skip.
+# agentctl-inbox-plan plan_row: no plan leaves a row at size l (ar-7214), and the model's own "needs
+# info" is a decline, not a failed pass (ar-7443). Dry-run, a stub model, no notes binary: the
+# refusal is the script's own, so this runs where the integ cases skip.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -23,7 +24,7 @@ plan() {
     . "$1"
     refused() { echo "REFUSED: $2"; FAILED=$((FAILED + 1)); }
     DRY=1 TYPES="feat fix docs"
-    plan_row "$2" "$3"' _ "$REPO_ROOT/.local/bin/agentctl-inbox-plan" "$ROW" "$BOARD"
+    plan_row "$2" "$3"; echo "rc=$? declined=$DECLINED"' _ "$REPO_ROOT/.local/bin/agentctl-inbox-plan" "$ROW" "$BOARD"
 }
 
 @test "a size l plan with no split, one split row, blank split rows or no size is refused" {
@@ -49,4 +50,14 @@ plan() {
   plan '{"goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
   assert_output --partial 'would plan'
   refute_output --partial 'REFUSED'
+}
+
+@test "the model's needs info is a decline, rc 3, and a plan with no goal is a failed row, rc 1 (ar-7443)" {
+  # 2026-12-02: three needs-info refusals set rc=1 and failed the unit, though nothing broke.
+  plan '{"goal": "", "checks": [], "refuse": "no fault named"}'
+  assert_output --partial 'REFUSED: needs info: no fault named'
+  assert_output --partial 'rc=3 declined=1'
+  plan '{"approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
+  assert_output --partial 'REFUSED: the plan had no goal'
+  assert_output --partial 'rc=1 declined=0'
 }

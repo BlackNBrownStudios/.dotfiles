@@ -208,10 +208,19 @@ cmd_record_end() {
 # refusal, a limit, a cut, a timeout) is queued again with that end, filed unrated, so a later run scores the task.
 # Once: an item already queued again (first_started) closes ok on a second such end, whose score row reads not run, so
 # a task that always times out holds no slot for ever. A run with no score row stays open.
+# --no-start <output>: `fleet-bench canary start` failed (a dirty tree, no base commit), so no run began; the
+# item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
+# canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok
+  local slug=${1:-} it end first cause='' verdict st=ok why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
+  if [ "${2:-}" = --no-start ]; then
+    why=$(tr -s '\n' ' ' <<<"${3:-}" | sed 's/^ *//; s/ *$//' | cut -c1-200)
+    agent-queue move "$slug" done --status cancelled --why "canary start failed: ${why:-it printed nothing}" >/dev/null || return
+    say "canary-close: $slug's canary start failed, so it closes cancelled: ${why:-it printed nothing}"
+    return 0
+  fi
   IFS=$'\t' read -r end first < <(jq -r '[.end_reason // "-", .first_started // "-"] | @tsv' <<<"$it")
   run_types_ok || return 1
   if run_type_item_outside_end "$it" "$end" && [ "$first" = - ]; then
@@ -354,7 +363,7 @@ rollup_events() {
 # a second pair joins the row the first pair opened. Each cause filed or joined is stamped in $DIR/rollup.tsv
 # (cause TAB UTC time; a stamp older than the window is dropped), so the next night counts only newer events.
 # fleet-dispatch is a runner, so the row waits in the outbox (exit 4, said as filed) until inbox-triage files
-# it; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
+# it, or notes files it at once while inbox-triage is off; it goes through the queue and review like any other row, and nothing here patches anything. nightly-measure runs it, so each pass declares its
 # outcome (rollup_done): WORKED when it filed or joined a row, NOOP when no cause cleared the bar or the
 # board's daily cap held every row, FAILED. A row the cap holds (notes exit 6, EXIT_GATED) is not stamped,
 # so the next night files it again, as fleet-bench's triage does.
@@ -629,7 +638,8 @@ item_rollout() {
 # for at most the cap's headroom (queue_headroom), as the sprint and ask top-ups do: a canary the share
 # holds is not in `have`, but the cap counts it (queue-over-cap, ar-3659). Skipped in a dry run, at 0,
 # while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included, and at the
-# cap; a failure is said once, never the end of the pass.
+# cap; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
+# its ISO week for DISPATCH_CANARY_IDLE_MIN (canary_idle).
 canary_top_up() {
   local live have want qroom max out rc=0 note='' FLOOR_WHY
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
@@ -640,6 +650,7 @@ canary_top_up() {
   live=$(live_canaries | grep -c . || true)
   want=$(( DISPATCH_CANARY_KEEP - have - live ))
   [ "$want" -gt 0 ] || return 0
+  canary_idle && return 0
   floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
   qroom=$(queue_headroom)
   [ "$qroom" -gt 0 ] || { say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted): none queued, the queue is at its cap"; return 0; }
@@ -651,4 +662,21 @@ canary_top_up() {
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
+  # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
+  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary_idle).
+  if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"
+  elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
+}
+
+# canary_idle -> rc 0 while the last canary top-up queued nothing, in this ISO week, under
+# DISPATCH_CANARY_IDLE_MIN ago ($DIR/canary-idle: "<week> <epoch>"). Every lane it skipped waits on a
+# source's room, a provider hold, a spent monthly quota or a lane with no source, and its week's set
+# queued already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
+# cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about 20s
+# (ar-7459). A new week asks at once, since its set is not queued yet, and so does the pass after
+# canary_return sends a canary back to its lane.
+canary_idle() {
+  local week at
+  read -r week at <"$DIR/canary-idle" 2>/dev/null || return 1
+  [ "$week" = "$(date +%Gw%V)" ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt $(( DISPATCH_CANARY_IDLE_MIN * 60 )) ]
 }

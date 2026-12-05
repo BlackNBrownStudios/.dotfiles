@@ -736,9 +736,35 @@ struct Totals {
     epic_open: usize,
     epic_backlog: usize,
     sprint: crate::window::Sprint,
+    /// `agent` and `human` per profile (org), by the same rules, in feed order: the Projects
+    /// dropdown's per-org split.
+    profiles: Vec<ProfileTotal>,
+}
+
+/// One profile's share of [`Totals`]' `agent` and `human`.
+#[derive(Debug, Default, serde::Serialize, PartialEq)]
+struct ProfileTotal {
+    profile: String,
+    agent: usize,
+    human: usize,
 }
 
 impl Totals {
+    /// The profile's entry, added in feed order the first time it is seen.
+    fn profile(&mut self, name: &str) -> &mut ProfileTotal {
+        let i = match self.profiles.iter().position(|p| p.profile == name) {
+            Some(i) => i,
+            None => {
+                self.profiles.push(ProfileTotal {
+                    profile: name.to_string(),
+                    ..ProfileTotal::default()
+                });
+                self.profiles.len() - 1
+            }
+        };
+        &mut self.profiles[i]
+    }
+
     /// The totals in [`tiers`]'s words.
     fn tiers(&self) -> String {
         tiers(self.sprint, self.agent, (self.epic_open, self.epic_backlog))
@@ -751,6 +777,9 @@ impl Totals {
             agent: rows.iter().filter(|r| r.on_agent_board()).count(),
             ..Totals::default()
         };
+        for r in rows.iter().filter(|r| r.on_agent_board()) {
+            t.profile(&r.profile).agent += 1;
+        }
         for s in projects
             .iter()
             .filter(|p| p.runs_sprints)
@@ -765,7 +794,10 @@ impl Totals {
             // A row held to a future `#at/` date is no open work until that date, on any lane: it
             // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
-                "human" => t.human += 1,
+                "human" => {
+                    t.human += 1;
+                    t.profile(&r.profile).human += 1;
+                }
                 "agent" => {}
                 "playtest" => t.playtest += 1,
                 _ => continue,

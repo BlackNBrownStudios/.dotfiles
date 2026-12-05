@@ -283,6 +283,57 @@ settle_answered_gates() {
   return 0
 }
 
+# dead_rows <id>... -> one `notes board --json --id` object of these rows and of each row their dup closes
+# lead to, read until every id of a chain was read (a cycle ends it); rc 1 when a read fails. A row
+# dup-closed into one later dropped reads dead through that row (agent-queue gate, rows_state), so its
+# copy is named in that row's drop (moved_copy). Why: apo-181 waited on ucp-4157, folded into ucp-4232,
+# dropped to the sheet as ucp-4240, and its gate stayed dead (ar-5747).
+dead_rows() {
+  local json='{"rows": []}' more c
+  local -a want=("$@") ids
+  local -A SEEN=()
+  while [ ${#want[@]} -gt 0 ]; do
+    ids=()
+    for c in "${want[@]}"; do SEEN[$c]=1 ids+=(--id "$c"); done
+    more=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
+    json=$(jq -c --argjson m "$more" '.rows += ($m.rows // [])' <<<"$json") || return 1
+    want=()
+    for c in $(jq -r '.rows[]? | .dup // empty' <<<"$more"); do
+      [ -n "${SEEN[$c]:-}" ] || { SEEN[$c]=1; want+=("$c"); }
+    done
+  done
+  printf '%s\n' "$json"
+}
+
+# dup_chain <dead_rows json> <id> -> <id>, then each row its dup closes lead to, one a line, up to the
+# first that repeats.
+dup_chain() {
+  jq -r --arg id "$2" 'def hop($i; $seen): $i, ((first(.rows[] | select(.id == $i) | .dup // empty) // null) as $d
+    | if $d == null or ($d | IN($seen[])) then empty else hop($d; $seen + [$d]) end); hop($id; [$id])' <<<"$1"
+}
+
+# moved_copy <dead row id> <gated row id> -> sets end and to (follow_moved_gates' locals, read with its COPY,
+# copy_json, board and dead_json): end is the first row of the dead row's dup chain (dup_chain), from that
+# row itself, whose drop names a copy or that an open human row names "(agent row <end>)", and to the open
+# rows its work went to; to is empty when no row of the chain names one or every copy its drop names closed.
+moved_copy() {
+  local n
+  to='' end=$1
+  for n in $(dup_chain "$dead_json" "$1"); do
+    end=$n
+    if [ -n "${COPY[$n]:-}" ]; then
+      to=$(jq -r --arg c "${COPY[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
+        | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
+        | unique | join(" ")' <<<"$copy_json")
+      return 0
+    fi
+    to=$(jq -r --arg m "(agent row $n)" --arg self "$2" 'first(.rows[]?
+      | select(.lane == "human" and .state == "open" and .id != null and .id != $self
+          and ((.raw // "") | contains($m)))) | .id' <<<"$board")
+    [ -z "$to" ] || return 0
+  done
+}
+
 # follow_moved_gates -- each open agent- or human-lane row gated #after/<id> on a row that reads dead
 # (dropped, or gone from the board) follows that row to where its work went: the open human-sheet row,
 # of any profile and on any project's sheet, whose text says "(agent row <id>)", which skip_exits files
@@ -298,24 +349,25 @@ settle_answered_gates() {
 # open or in-progress row it names, so the row waits on each part. A named copy of either kind is
 # followed in any lane and while doing, since that is where its work is; a row that is itself one of
 # the named parts follows none, so split siblings never wait on each other. A row dropped before its
-# drop named the copy is found by the open board's text.
+# drop named the copy is found by the open board's text. A dead row dup-closed into another is read
+# through its dup closes (dead_rows), each row of the chain in turn, itself first (moved_copy).
 # A dead gate with no such row, or whose copies have all closed (whatever their marker), or that moved
 # to a file ("moved: improvements.md"), stays for dead_holds and a person. Why: on 2026-11-22 ucp-2693
 # and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
 # queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
 # four agent rows waited on the dropped originals (ar-5747).
 follow_moved_gates() {
-  local board prof p lane id t g old to c dead_json copy_json
-  local -a lf adds ids=()
+  local board prof p lane id t g old to c end dead_json copy_json
+  local -a lf adds ids=() want=()
   local -A COPY=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   for g in "${!GATE_ST[@]}"; do
-    [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && ids+=(--id "${g#after/}")
+    [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && want+=("${g#after/}")
   done
-  [ ${#ids[@]} -gt 0 ] || return 0
-  dead_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
+  [ ${#want[@]} -gt 0 ] || return 0
+  dead_json=$(dead_rows "${want[@]}") || return 0
   ids=()
   while IFS=$'\t' read -r old to; do
     COPY[$old]=$to
@@ -331,18 +383,13 @@ follow_moved_gates() {
     for g in $t; do
       [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       old=${g#after/}
-      to=$(jq -r --arg c "${COPY[$old]:-}" --arg self "$id" '($c | split(" ")) as $cs | [.rows[]?
-        | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
-        | unique | join(" ")' <<<"$copy_json")
-      [ -n "$to" ] || [ -n "${COPY[$old]:-}" ] || to=$(jq -r --arg m "(agent row $old)" --arg self "$id" 'first(.rows[]?
-        | select(.lane == "human" and .state == "open" and .id != null and .id != $self
-            and ((.raw // "") | contains($m)))) | .id' <<<"$board")
+      moved_copy "$old" "$id"
       [ -n "$to" ] || continue
       lf=() adds=()
       [ "$lane" != agent ] || lf=(--agent)
       for c in $to; do adds+=(--add "after/$c"); done
       if np "$prof" ptask "$p" "${lf[@]}" tag --remove "$g" "${adds[@]}" "$id" </dev/null >/dev/null 2>&1; then
-        logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old went there"
+        logline "moved $p row $id from #$g to #after/${to// / #after/}: row $old$([ "$end" = "$old" ] || echo " (folded into $end)") went there"
       else
         say "follow_moved_gates: could not retag $p row $id from #$g to #after/${to// / #after/}"
       fi
@@ -392,17 +439,17 @@ repose_ask() {
 }
 
 # reconcile_plans files at most DISPATCH_PLAN_RECONCILE_DAY phases a local day (plans_filed_today), the newest
-# approved plan first; a plan whose open phases would pass that is left for another day, whole, and a smaller one
+# approved plan first; a plan whose open phases would pass that is left for another day, whole (PLANS_HELD names it), and a smaller one
 # behind it may still fit, and one with more open phases than the whole budget files only by hand. Why: once the daily cap stopped holding a plan's phases (ar-6962), the 14:03 pass on
 # 2026-11-30 filed the backlog the cap had held, 53 phases from 24 plans, and the human switched it off (ar-7060).
 reconcile_plans() {
   [ "$DISPATCH_PLAN_RECONCILE" = 1 ] || return 0
-  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day
+  local orphans c plan project out rc board rows open loose n used start left=0 leftn=0 big=0 day held=
   local max=$DISPATCH_PLAN_RECONCILE_DAY
   day=$(date +%F)
-  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; return 0; }
+  [[ $max =~ ^[0-9]+$ ]] || { say "reconcile_plans: DISPATCH_PLAN_RECONCILE_DAY=$max is not a count of phases; filed nothing"; plan_held_write; return 0; }
   orphans=$(plans_orphaned) || return 0
-  [ -n "$orphans" ] || return 0
+  [ -n "$orphans" ] || { plan_held_write; return 0; }
   # Blind when the board cannot be read: every orphan would look uncarried and be filed twice.
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || return 0
   rows=$(plan_board_rows "$board") || return 0
@@ -414,7 +461,7 @@ reconcile_plans() {
     if [ -n "$loose" ]; then
       # plans_orphaned gives loose rows only to a plan with no open phase, so its add files one phase a row
       n=$(grep -c . <<<"$loose")
-      if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
+      if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
       plan_file_loose "$plan" "$project" "$loose" "$day"; continue
     fi
     plan_carried "$plan" "$rows" && continue
@@ -422,7 +469,7 @@ reconcile_plans() {
     # a plan with no open phase is here for its loose rows only, and plan_file_loose has done what it can
     [ -n "$open" ] || continue
     n=$(awk -F, '{ print NF }' <<<"$open")
-    if (( used + n > max )); then left=$((left + 1)) leftn=$((leftn + n)) big=$((big + (n > max))); continue; fi
+    if (( used + n > max )); then plan_held_mark "$plan" "$n" "$max" "$day"; continue; fi
     out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --from auto:plans 2>&1); rc=$?
     if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
       plan_filed_mark "$plan" "$open" "$n" "$day"
@@ -441,12 +488,29 @@ reconcile_plans() {
       say "could not file the phases of $plan: $out"
     fi
   done < <(jq -sc 'sort_by(-(.epoch // 0))[]' <<<"$orphans")
+  plan_held_write "$held"
   # Said on a pass that spent budget and on the day's first pass that leaves a plan, not on every pass,
   # which would say the same every 12 minutes.
   used=$(plans_filed_today "$day")
   [ "$left" -eq 0 ] && return 0
   [ "$used" -ne "$start" ] || ! grep -q "^- $day [0-9:]* plans left for another day: " "$LOG" 2>/dev/null || return 0
   logline "plans left for another day: $left ($leftn phases, $big of them more than a whole day's); reconcile_plans files at most $max phases a day (DISPATCH_PLAN_RECONCILE_DAY), $used filed today"
+}
+
+# plan_held_write [<lines>] -- PLANS_HELD rewritten to the plans this pass left (none when it left none, or filed nothing
+# for a bad DISPATCH_PLAN_RECONCILE_DAY), so a record names only what the last pass held; a pass blind to the board
+# keeps the last one
+plan_held_write() {
+  mkdir -p "$DIR" && printf '%s' "${1:-}" > "$PLANS_HELD.$$" && mv -f "$PLANS_HELD.$$" "$PLANS_HELD" && return 0
+  rm -f "$PLANS_HELD.$$"; say "reconcile_plans: could not write $PLANS_HELD"
+}
+
+# plan_held_mark <plan> <open phases> <max> <YYYY-MM-DD> -- a plan reconcile_plans leaves for another day: counted in its
+# caller's left, leftn and big, and its PLANS_HELD line ("<plan><TAB><day><TAB>day|big", big: more open phases than a
+# whole day's budget, which files only by hand) added to the caller's held, so plans_unqueued leaves it out (plan_held_today)
+plan_held_mark() {
+  left=$((left + 1)) leftn=$((leftn + $2)) big=$((big + ($2 > $3)))
+  held+="$1"$'\t'"$4"$'\t'"$( (($2 > $3)) && echo big || echo day)"$'\n'
 }
 
 # plan_filed_mark <plan> <open phases> <phases filed> <YYYY-MM-DD> -- add reconcile_plans' filing record (PLANS_FILED):
@@ -510,6 +574,6 @@ epic_verify_task() {
   echo "Verify epic $3 on $2: \"$4\". Every leaf has landed, so it waits on proof of its outcome, and a PR only proves a leaf landed."
   echo "Read what it promised: its row on the human sheet and its leaves, plans and PRs (notes$pf projects --roadmap $2 --json). Then see that outcome work live and keep the evidence: a run id, a URL, a screenshot path, a command and its output."
   echo "When it works, close the epic on that evidence: notes$pf ptask $2 done $3 --proof \"<evidence>\". An open check(...): verify $3 row on the human sheet is this same check: close it with the same proof."
-  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file), leave the epic open, and close this item with those gaps named as its proof: the rows triage files, once they land, queue the epic's next verify."
+  echo "When part of it does not work, send one follow-up per gap under the epic (notes$pf ptask $2 --agent add \"fix(<area>): <gap> #size/<s|m|l> #of/$3\", which goes to the outbox for inbox-triage to file, or onto the board while inbox-triage is off), leave the epic open, and close this item with those gaps named as its proof: the rows filed, once they land, queue the epic's next verify."
   echo "Only when no artifact can prove it (a look, a feel, a play only the human can judge) post one agent-ask naming what to try and what counts as yes, and once they answer yes close the epic with --proof \"human: <their words>\"."
 }

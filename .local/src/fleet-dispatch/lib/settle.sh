@@ -216,20 +216,28 @@ reap_close_ok() {
 }
 
 # file_row <human|agent> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
-# the agent board) of the board the item came from (a dotfiles item's row is on agent-runtime), else
-# its project's, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
+# the agent board) of the board the item came from, else of the board project_board names for its
+# project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
 # reads from the drop reason skip_exits writes). Each caller's stamp files a row once; from the
-# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage, and from a hand start it
-# is filed. Exit 3 is a twin already open. A refused row is said on stderr here, so no caller has to.
-# Each non-empty detail line goes under the row (--detail).
+# fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
+# notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
+# from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first
+# line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
+# Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
+# settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
+# board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
 file_row() {
-  local prof sheet row out re id='' rc=0 lane=() what=sheet det=() l
-  [ "$1" = human ] || lane=(--agent) what=board
+  local prof sheet row b out re id='' rc=0 lane=() why=() what=sheet det=() l ef err=''
+  [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
   for l in "${@:4}"; do [ -z "$l" ] || det+=(--detail "$l"); done
   IFS=$'\x1f' read -r prof sheet < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
   row=$(item_board_row "$2")
-  [ -z "$row" ] || IFS=$'\x1f' read -r prof sheet _ <<<"$row"
-  out=$(np "$prof" ptask "$sheet" "${lane[@]}" add "$3" "${det[@]}" --origin fleet-dispatch 2>/dev/null) || rc=$?
+  if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
+  else b=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_board "$sheet"); sheet=${b:-$sheet}
+  fi
+  ef=$(mktemp) || ef=/dev/null
+  out=$(np "$prof" ptask "$sheet" "${lane[@]}" add "$3" "${det[@]}" --origin fleet-dispatch "${why[@]}" 2>"$ef") || rc=$?
+  [ "$ef" = /dev/null ] || { IFS= read -r err < "$ef"; rm -f "$ef"; }
   out=${out%%$'\n'*}   # the new row is the first line notes prints; a detail line under it may carry another id
   re='<!-- id:([A-Za-z0-9_-]+)'
   [[ $out =~ $re ]] && id=${BASH_REMATCH[1]}
@@ -237,7 +245,7 @@ file_row() {
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
-    *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc): $3" ;;
+    *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
   esac
 }
 
@@ -507,12 +515,14 @@ after_cleared_since() {
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
 # review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
+# as it does at once for a run that handed off awaiting that PR's checks (partial_awaits),
 # else with its own note (PARTIAL_PARKED) and a row; "second" is read from
 # note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
 # (ucp-2350 sat in review from 2026-11-22 01:26 behind an after: item done at 09:12, ar-5322), or the rest of
 # its PRs merged (partial_rest_merged: ar-4985's .dotfiles#3343 merged 11-24 03:02, 76 minutes after it parked,
-# and it sat a week, ar-7078). A run that ends without the landing again parks for good. Like the two below,
+# and it sat a week, ar-7078). A run that ends without the landing again parks for good. The first requeue moves
+# with cause partial, so its run is filed unrated; the unpark's requeue rates the parked run. Like the two below,
 # it runs inside settle_item and reads its st and it, and its set_end and requeue_blocked.
 PARTIAL_REQUEUED='its final landing' PARTIAL_PARKED='ended again without its final landing'
 settle_partial() {
@@ -550,10 +560,17 @@ settle_partial() {
     cleared=$(after_cleared_since "$it" "$since") || cleared=''
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
+  # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
+  [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! partial_awaits "$it" ||
+    ! partial_own_open_pr "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
     ! partial_owned "$it"; }; then
-    [ -z "$cleared$merged" ] || partial_unpark "$1" "$it"; set_end; requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
+    set_end
+    # Its first requeue files the run unrated (cause partial, lib/end-reasons.sh), unless it has an end of its own
+    # (a rated one, timeout or stopped, stays rated); an unpark rates the parked run.
+    if [ -n "$cleared$merged" ]; then partial_unpark "$1" "$it"; elif [ -z "$why" ]; then end+=(--cause partial); fi
+    requeue_blocked "$1" "$2" "$PARTIAL_REQUEUED, after $(jq -r '.pr // "a PR"' <<<"$it") merged as a partial${cleared:+, now that $cleared closed}${merged:+, now that $merged merged}"
     [ -z "$cleared$merged" ] || reap_unstuck "$1"
     return 0
   fi
@@ -580,6 +597,13 @@ partial_own_open_pr() {
   partial_owned "$3" || agent-queue set "$1" "partial_parked=$(jq -r '.pr // ""' <<<"$3")" >/dev/null || return 0
   own_parked_pr "$1" "$2" "$3" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
 }
+
+# partial_awaits <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
+# wait_handoff: end_reason handoff, awaiting: that PR), so it is parked on that PR as partial_own_open_pr parks one: a
+# requeue would start a session only to wait on the same checks. agent-queue refused that handoff for a partial, and
+# bar-231's session waited 14h on unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once
+# parked partial_owned holds it; a PR no longer open gets the run's usual requeue or park.
+partial_awaits() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
 # parked on. A later --partial landing grows pr: (agent-land), and that stage gets its own one requeue.
@@ -854,7 +878,7 @@ settle_item() {
     done
     takeover_branch "$1" "$2" "$it" "$st" ${end[@]+"${end[@]}"} && return 0
     agent-queue move "$1" "done" --status failed ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
-    note_add "$1" "$it" "session $2 ended before it closed the item${why:+ (end_reason: $why)}"
+    note_add "$1" "$it" "session $2$REAP_DIED_NOTE${why:+ (end_reason: $why)}"
     logline "reaped $2: session gone, queue item $1 failed: no PR${why:+, end_reason $why}"
     echo "failed queue item $1 ($2 ended without closing it${why:+, end_reason $why})"
   fi

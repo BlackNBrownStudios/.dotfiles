@@ -81,6 +81,23 @@ setup() {
   [[ " $INSTALL_OPTIONAL_MODULES " == *" music "* ]]
 }
 
+# fleet-node install skips dev, and on a Mac the Brewfile is the base, so a hook tool listed only
+# under dev left the mac-mini's pre-push refusing every push (ar-7543). Debian has no kustomize package.
+@test "what the pre-push hooks need is in the base set of every OS that installs it, and the Brewfile" {
+  load_config
+  local os list
+  for os in DEBIAN ANDROID; do
+    list="PACKAGES_BASIC_$os"
+    [[ " ${!list} " == *" shellcheck "* ]] || { echo "$list: ${!list}"; return 1; }
+  done
+  for os in ARCH MAC; do
+    list="PACKAGES_BASIC_$os"
+    [[ " ${!list} " == *" shellcheck "* && " ${!list} " == *" kustomize "* ]] || { echo "$list: ${!list}"; return 1; }
+  done
+  grep -qx 'brew "shellcheck"' "$REPO_ROOT/.config/brewfile/Brewfile"
+  grep -qx 'brew "kustomize"' "$REPO_ROOT/.config/brewfile/Brewfile"
+}
+
 # setup_dotfiles_private under a throwaway HOME, with stow and deploy_skills stubbed. `load
 # sandbox` alone leaves HOME live, and this function pulls, configures and links under it.
 overlay_install() {
@@ -274,13 +291,14 @@ SH
   assert_equal "$(cat "$BATS_TEST_TMPDIR/curl-calls")" 3
 }
 
-# install_fleet_build_tools on a PATH of stubs and only the coreutils it calls, so a real pnpm or uv on
-# the runner cannot answer for it. npm plants pnpm under --prefix; curl serves an installer shaped like
-# astral's, which writes uv into UV_INSTALL_DIR and, unless UV_NO_MODIFY_PATH is set, edits ~/.bashrc.
+# install_fleet_build_tools on a PATH of stubs and only the coreutils it calls, so a real pnpm, uv or
+# kubectl on the runner cannot answer for it. npm plants pnpm under --prefix; curl serves an installer
+# shaped like astral's, which writes uv into UV_INSTALL_DIR and, unless UV_NO_MODIFY_PATH is set, edits
+# ~/.bashrc, and dl.k8s.io's three files: the stable version, a kubectl and that kubectl's sha256.
 build_tools_path() {
   local b="$BATS_TEST_TMPDIR/bin" t
   mkdir -p "$b" "$HOME/.local/bin"
-  for t in mkdir sleep cat chmod sh tail; do ln -sf "$(command -v "$t")" "$b/$t"; done
+  for t in mkdir sleep cat chmod sh tail sed uname sha256sum mv rm; do ln -sf "$(command -v "$t")" "$b/$t"; done
   cat > "$b/npm" <<'SH'
 #!/bin/sh
 echo "npm $*" >> "$BATS_TEST_TMPDIR/calls"
@@ -291,16 +309,23 @@ SH
 #!/bin/sh
 echo "curl $*" >> "$BATS_TEST_TMPDIR/calls"
 [ -z "$TOOLS_FAIL" ] || exit 22
-cat <<'INSTALLER'
+kubectl_body() { printf '#!/bin/sh\necho "Client Version: v1.31.0"\n'; }
+case "$*" in
+  *stable.txt) echo v1.31.0 ;;
+  *kubectl.sha256) set -- $(kubectl_body | sha256sum); echo "$1" ;;
+  *" -o "*kubectl) while [ "$1" != -o ]; do shift; done; kubectl_body > "$2" ;;
+  *) cat <<'INSTALLER'
 [ -n "$UV_NO_MODIFY_PATH" ] || echo 'export PATH=uv' >> "$HOME/.bashrc"
 printf '#!/bin/sh\necho uv 0.9.0\n' > "$UV_INSTALL_DIR/uv" && chmod +x "$UV_INSTALL_DIR/uv"
 INSTALLER
+  ;;
+esac
 SH
   chmod +x "$b/npm" "$b/curl"
   echo "$b"
 }
 
-@test "install_fleet_build_tools puts pnpm and uv in ~/.local/bin, leaves the rc files alone, and fails the step when neither installs (hc-746)" {
+@test "install_fleet_build_tools puts pnpm, uv and kubectl in ~/.local/bin, leaves the rc files alone, and fails the step when neither installs (hc-746)" {
   sandbox_init
   [ "$HOME" != "$(getent passwd "$(id -u)" | cut -d: -f6)" ]
   echo original > "$HOME/.bashrc"
@@ -311,6 +336,7 @@ SH
   assert_success
   assert_output --partial "pnpm installed (10.0.0)"
   assert_output --partial "uv installed (uv 0.9.0)"
+  assert_output --partial "kubectl installed (Client Version: v1.31.0)"
   grep -qx "npm install -g --prefix $HOME/.local pnpm" "$BATS_TEST_TMPDIR/calls"
   assert_equal "$(cat "$HOME/.bashrc")" original
   # Both there now: a second run installs nothing.
@@ -319,17 +345,20 @@ SH
   assert_success
   assert_output --partial "pnpm already installed"
   assert_output --partial "uv already installed"
+  assert_output --partial "kubectl already installed"
   [ ! -e "$BATS_TEST_TMPDIR/calls" ]
   # Negative control: downloads that keep failing are a failed step, three tries each.
-  rm "$HOME/.local/bin/pnpm" "$HOME/.local/bin/uv"
+  rm "$HOME/.local/bin/pnpm" "$HOME/.local/bin/uv" "$HOME/.local/bin/kubectl"
   TOOLS_FAIL=1 PATH="$b" run install_fleet_build_tools
   assert_failure
   assert_output --partial "pnpm install failed, try 2 of 3"
   assert_output --partial "pnpm install failed: npm error ETIMEDOUT"
   assert_output --partial "uv install failed"
+  assert_output --partial "kubectl install failed"
   refute_output --partial "installed ("
   assert_equal "$(grep -c '^npm' "$BATS_TEST_TMPDIR/calls")" 3
-  assert_equal "$(grep -c '^curl' "$BATS_TEST_TMPDIR/calls")" 3
+  assert_equal "$(grep -c '^curl .*astral' "$BATS_TEST_TMPDIR/calls")" 3
+  assert_equal "$(grep -c '^curl .*stable.txt' "$BATS_TEST_TMPDIR/calls")" 3
   # No npm at all: one named failure, no retries.
   rm "$b/npm" "$BATS_TEST_TMPDIR/calls"
   TOOLS_FAIL=1 PATH="$b" run install_fleet_build_tools

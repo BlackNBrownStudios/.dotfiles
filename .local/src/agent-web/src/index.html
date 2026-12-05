@@ -2,13 +2,14 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+{{site_meta}}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Agents</title>
 <link rel="preload" href="/static/inter.woff2?v={{v}}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/jetbrains-mono.woff2?v={{v}}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/tokens.css?v={{v}}">
 <link rel="stylesheet" href="/static/shell.css?v={{v}}">
 <link rel="stylesheet" href="/static/ui.css?v={{v}}">
+<link rel="stylesheet" href="/static/components.css?v={{v}}">
 <link rel="stylesheet" href="/static/app.css?v={{v}}">
 <script type="module" src="/static/kb-shell.js?v={{v}}"></script>
 </head>
@@ -16,12 +17,12 @@
 <kb-shell id="top">
   <span class="kb-menu-badge" id="menu-badge"></span>
   <span class="conn" id="conn" title="live updates"></span>
-  <h1 class="kb-brand">Agents</h1>
+  {{brand}}
   <span class="cchip live-off" id="live-off" role="status" hidden></span>
   <nav class="kb-nav" id="tabs" aria-label="Tabs">
 {{nav}}    <form class="kb-foot" method="post" action="/logout"><a class="foot-link" href="/widget/setup">Phone widget</a><button class="signout" title="Sign out">Sign out</button></form>
   </nav>
-</kb-shell>
+{{apps}}</kb-shell>
 <main id="main" class="kb-main">
   <aside id="side" aria-label="Sessions"></aside>
   <section id="detail">
@@ -49,7 +50,8 @@
       <div class="err" id="err"></div>
     </div>
   </section>
-  <section id="home" class="board"></section>
+  <section id="kblab" class="board"></section>
+  <section id="home" class="board" hidden></section>
   <section id="daily" class="board" hidden><nav id="d-nav" aria-label="Daily"></nav><div id="d-main"><div id="d-note"></div><div id="outbox" hidden></div></div></section>
   <section id="reports" class="board" hidden></section>
   <section id="flow" class="board" hidden></section>
@@ -83,6 +85,7 @@
 <script src="/static/waiting.js?v={{v}}"></script>
 <script src="/static/cards.js?v={{v}}"></script>
 <script src="/static/home.js?v={{v}}"></script>
+<script src="/static/overview.js?v={{v}}"></script>
 <script src="/static/outbox.js?v={{v}}"></script>
 <script src="/static/triage.js?v={{v}}"></script>
 <script src="/static/watch.js?v={{v}}"></script>

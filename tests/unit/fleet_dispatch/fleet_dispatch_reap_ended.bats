@@ -92,11 +92,15 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
 # ucp-162 merged its unity-core half on 2026-11-08, its session ended, and it sat in review for good.
 @test "reap: a partial merge whose session is gone goes back to the queue for its final landing, keeping its row and after items open" {
   pr_item MERGED
-  agent-queue set fix-crash "merged=$OID" partial=yes >/dev/null
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
+  agent-queue set fix-crash "merged=$OID" partial=yes lane_run=r-part >/dev/null
   legacy next "after: fix-crash" --project game 'next phase'
   run cmd_reap
   assert_success
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial)'
+  # Its PR merged and it goes back only for the other repo's landing: the run redid nothing (ar-7426, hc-1418).
+  # NEGATIVE CONTROL: with no cause this filed `model-lane outcome r-part redo --cause requeue`.
+  assert_called 'model-lane outcome r-part unrated --cause partial'
   it=$(agent-queue show fix-crash --json)
   assert_equal "$(jq -r '[.state, .partial, .merged] | join(" ")' <<<"$it")" "queued yes $OID"
   run item_brief "$it"
@@ -141,8 +145,12 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
   # Only an ok close releases an after: hold (hold_for): a cancelled one would return the item to its row.
   agent-queue move gate done --status ok >/dev/null
+  stub model-lane 'echo "model-lane $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"dispatch_model\":\"opus\"}"'
+  agent-queue set fix-crash lane_run=r-parked >/dev/null
   run cmd_reap
   assert_output --partial 'requeued queue item fix-crash (game-agent-1 ended: its final landing, after o/game#12 merged as a partial, now that gate closed)'
+  # The parked run ended without the final landing: its requeue stays rated.
+  assert_called 'model-lane outcome r-parked redo --cause requeue'
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .partial] | join(" ")')" 'queued yes'
   # That run also ends without the landing: it parks, and the closed gate does not send it back again.
   agent-queue move fix-crash running >/dev/null
@@ -296,7 +304,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   assert_output --partial 'agent row for queue item fix-crash (on the game board)'
   run cmd_reap
   refute_output --partial 'agent row'
-  assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read PR o/game#12.* (queue item fix-crash) #red #size/s' "$NOTES_FIXTURE/calls.log")" 1
+  assert_equal "$(grep -c 'ptask game --agent add chore(review): reap has not read PR o/game#12.* (queue item fix-crash) #red #size/s --origin fleet-dispatch --why runtime-fault$' "$NOTES_FIXTURE/calls.log")" 1
   assert_equal "$(grep -c 'agent-notify' "$NOTES_FIXTURE/calls.log")" 0
   # read again, it settles as usual
   printf 'OPEN - 1111111111111111111111111111111111111111 PENDING\n' > "$NOTES_FIXTURE/pr.state"
@@ -355,12 +363,13 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
 @test "reap: a stuck item whose agent board refuses the row says so on stderr, pages nobody, and files it once the board takes it" {
   pr_item OPEN
   : > "$NOTES_FIXTURE/pr.state"
-  touch "$NOTES_FIXTURE/refuse.game"
+  printf '6\ngame takes a session row only as an evidenced fault\n' > "$NOTES_FIXTURE/refuse.game"
   run cmd_reap
   printf '%s 0\n%s\n' "$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))" "$(sed -n 2p "$FLEET_DISPATCH_DIR/stuck/fix-crash")" > "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
-  assert_output --partial 'agent row for queue item fix-crash (not filed: the game board did not take the row (notes exit 1))'
-  assert_output --partial 'fleet-dispatch: the game board did not take the row (notes exit 1): chore(review): reap has not read PR o/game#12'
+  assert_output --partial 'agent row for queue item fix-crash (not filed: the game board did not take the row (notes exit 6))'
+  # notes' own reason rides on the line, since exit 6 is the gate or the daily cap and only it tells which (ar-7558)
+  assert_output --partial 'fleet-dispatch: the game board did not take the row (notes exit 6: game takes a session row only as an evidenced fault): chore(review): reap has not read PR o/game#12'
   # NEGATIVE CONTROL: a refused row is not marked filed, so the next pass tries again
   run cmd_reap
   assert_output --partial 'not filed: the game board did not take the row'

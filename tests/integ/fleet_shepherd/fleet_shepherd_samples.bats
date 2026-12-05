@@ -33,7 +33,7 @@ shared_doc() {
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
   list) cat "$HOME/aq.items" 2>/dev/null || true ;;
-  add) jq -nc --arg t "${*: -1}" "{slug: \"shared-red-footests\", priority: \"high\", task: \$t}" > "$HOME/aq.items"   # the item it files is live after
+  add) jq -nc --arg t "${*: -1}" "{project: \"unity-core-playground\", slug: \"shared-red-footests\", priority: \"high\", task: \$t}" > "$HOME/aq.items"   # the item it files is live after
        echo "queued shared-red-footests -> /q/x.md" ;;
 esac'
   shared_doc '["sid-1","sid-2"]'
@@ -46,7 +46,7 @@ esac'
   run grep '^add ' "$HOME/aq.calls"
   assert_output --partial '--project unity-core-playground'
   assert_output --partial '--slug shared-red-FooTests.Bar'
-  assert_output --partial 'scripts/test/quarantine.txt'
+  assert_output --partial 'config/ci/quarantine.txt'
   grep -q 'owned by queue item shared-red-footests' "$FLEET_SHEPHERD_DIR/log.md"
   # the same episode on the next check files nothing more
   "$SH" check >/dev/null
@@ -61,7 +61,7 @@ esac'
 
 @test "a shared red a live item already names is owned by that item, and one with no sessions in it is not due" {
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
-[ "$1" = list ] && printf "%s\n" "{\"slug\":\"other\",\"task\":\"fix the BarTests class\"}" "{\"slug\":\"nightly-fix-foo-ucp-9\",\"task\":\"fix FooTests.Bar on the nightly\"}"
+[ "$1" = list ] && printf "%s\n" "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"fix the BarTests class\"}" "{\"project\":\"unity-core-playground\",\"slug\":\"nightly-fix-foo-ucp-9\",\"task\":\"fix FooTests.Bar on the nightly\"}"
 exit 0'
   shared_doc '["sid-1"]'
   run checked
@@ -78,9 +78,9 @@ exit 0'
   # 2026-11-14: NetProtocolTests went to gate-spread-lumping, a low gate-spread item citing it as evidence
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
-  list) printf "%s\n" "{\"slug\":\"cls-only\",\"task\":\"fix FooTests on the nightly\"}" \
-          "{\"slug\":\"gate-spread\",\"priority\":\"low\",\"task\":\"the watch lumps FooTests.Bar per-branch reds\"}" \
-          "{\"slug\":\"longer\",\"task\":\"fix FooTests.BarBaz\"}" "{\"slug\":\"full-longer\",\"task\":\"P.Tests.FooTests.BarBaz red\"}" ;;
+  list) printf "%s\n" "{\"project\":\"unity-core-playground\",\"slug\":\"cls-only\",\"task\":\"fix FooTests on the nightly\"}" \
+          "{\"project\":\"unity-core-playground\",\"slug\":\"gate-spread\",\"priority\":\"low\",\"task\":\"the watch lumps FooTests.Bar per-branch reds\"}" \
+          "{\"project\":\"unity-core-playground\",\"slug\":\"longer\",\"task\":\"fix FooTests.BarBaz\"}" "{\"project\":\"unity-core-playground\",\"slug\":\"full-longer\",\"task\":\"P.Tests.FooTests.BarBaz red\"}" ;;
   add) echo "queued shared-red-footests -> /q/x.md" ;;
 esac'
   shared_doc '["sid-1"]'
@@ -104,16 +104,16 @@ case "$1" in
   add) echo "queued shared-red-footests -> /q/x.md" ;;
 esac'
   shared_doc '["sid-1"]'
-  shared_round '{"slug":"nightly-fix-foo-ucp-8","priority":"urgent","task":"fix(test): FooTests, 3 cases red; Bar red solo too"}'
+  shared_round '{"project":"unity-core-playground","slug":"nightly-fix-foo-ucp-8","priority":"urgent","task":"fix(test): FooTests, 3 cases red; Bar red solo too"}'
   assert_line --partial 'is owned by queue item nightly-fix-foo-ucp-8; tell sid-1'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
   # negative controls: a nightly-fix item naming the method under another class, and an item not nightly-fix naming both, own nothing
-  shared_round '{"slug":"nightly-fix-baz-ucp-7","priority":"urgent","task":"fix(test): BazTests, Bar red solo"}'
+  shared_round '{"project":"unity-core-playground","slug":"nightly-fix-baz-ucp-7","priority":"urgent","task":"fix(test): BazTests, Bar red solo"}'
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
-  shared_round '{"slug":"other","priority":"high","task":"FooTests, Bar red solo"}'
+  shared_round '{"project":"unity-core-playground","slug":"other","priority":"high","task":"FooTests, Bar red solo"}'
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
 }
 
@@ -129,32 +129,32 @@ esac'
     report: {tests: [{test: $t, ends: $e, row: "ucp-9"}]}}]}' > "$FLEET_SHEPHERD_QUARANTINE"; }
   shared_doc '["sid-1"]'
   quarantine 'P.Tests.FooTests.Bar("x")' 2999-01-01
-  shared_round '{"slug":"fix-foo","type":"fix","priority":"high","task":"fix the foo yard","row":"unity-core-playground:ucp-9"}'
+  shared_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","priority":"high","task":"fix the foo yard","row":"unity-core-playground:ucp-9"}'
   assert_line --partial 'is owned by queue item fix-foo; tell sid-1'
   # an item for the row that is no fix item is no owner, so the row is, and sessions merge main at once
-  shared_round '{"slug":"foo-epic","type":"feat","priority":"high","task":"the foo yard","row":"unity-core-playground:ucp-9"}'
+  shared_round '{"project":"unity-core-playground","slug":"foo-epic","type":"feat","priority":"high","task":"the foo yard","row":"unity-core-playground:ucp-9"}'
   assert_line 'nudge SHARED: P.Tests.FooTests.Bar("x") is quarantined on main under board row ucp-9; tell sid-1: do not gate again on it, merge main to take the quarantine; then: fleet-sessions mark shared-P_Tests "SHARED P.Tests.FooTests.Bar("x") @100"'
   grep -q 'owned by board row ucp-9 (quarantined on main)' "$FLEET_SHEPHERD_DIR/log.md"
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
   # an entry with no parameters covers every case
   quarantine 'P.Tests.FooTests.Bar' 2999-01-01
-  shared_round '{"slug":"other","task":"x"}'
+  shared_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is quarantined on main under board row ucp-9'
   # once its quarantine ends, the row is dropped and an owner is filed
   quarantine 'P.Tests.FooTests.Bar' 2000-01-01
-  STUB_ACTIVE='{"slug":"other","task":"x"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"other","task":"x"}' run checked
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
   grep -q 'no longer owned by board row ucp-9' "$FLEET_SHEPHERD_DIR/log.md"
   # negative controls: another case quarantined, a lane whose read failed, and no quarantine file own nothing
   quarantine 'P.Tests.FooTests.Bar("y")' 2999-01-01
-  shared_round '{"slug":"other","task":"x"}'
+  shared_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
   quarantine 'P.Tests.FooTests.Bar("x")' 2999-01-01 'quarantine.py report: ModuleNotFoundError'
-  shared_round '{"slug":"other","task":"x"}'
+  shared_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
   rm "$FLEET_SHEPHERD_QUARANTINE"
-  shared_round '{"slug":"other","task":"x"}'
+  shared_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
@@ -164,7 +164,7 @@ esac'
   # since #2419 only the board fills the queue: the shepherd's add exits 5 and prints its board row on stdout, and check logged "could not file an owner"
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
-  list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
+  list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
   add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
        echo "held shared-red-FooTests.Bar -> unity-core-playground:ucp-77"
        exit 5 ;;
@@ -183,7 +183,7 @@ esac'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
   # dispatch starts the row: the item made of it owns the episode
-  STUB_ACTIVE='{"slug":"ucp-77","priority":"high","task":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-77"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"ucp-77","priority":"high","task":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-77"}' run checked
   assert_line --partial 'is owned by queue item ucp-77; tell sid-1'
   grep -q 'owned by queue item ucp-77, started from board row ucp-77 on unity-core-playground' "$FLEET_SHEPHERD_DIR/log.md"
   # negative control: a row that closed with no item is no owner, so one is filed again
@@ -200,7 +200,7 @@ esac'
   # every branch waited on an item that never existed (unity-core-playground-agent-7 STALLED 5h, 2026-12-01)
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
-  list) echo "{\"slug\":\"other\",\"task\":\"x\"}" ;;
+  list) echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}" ;;
   add) echo "agent-queue: only the board fills the queue: an agent or a script files a board row and dispatch pulls it (QUEUE.md \"Admission\")" >&2
        echo "agent-queue: a session'"'"'s follow-up is no board row: it is in the outbox, and inbox-triage files it or joins its twin" >&2
        echo "inboxed shared-red-FooTests.Bar -> inbox"
@@ -231,7 +231,7 @@ class_doc() {
 class_stubs() {
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
-  list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
+  list) if [ -n "${STUB_ACTIVE:-}" ]; then printf "%s\n" "$STUB_ACTIVE"; else echo "{\"project\":\"unity-core-playground\",\"slug\":\"other\",\"task\":\"x\"}"; fi ;;
   add) t=""; while [ $# -gt 0 ]; do [ "$1" = --title ] && t="$2"; shift; done
        n=$(( $(grep -c "^add " "$HOME/aq.calls") + 70 ))
        jq --arg id "ucp-$n" --arg t "$t" ".rows += [{project: \"unity-core-playground\", id: \$id, profile: \"bnb\", lane: \"agent\", type: \"fix\", priority: \"high\", text: \$t}]" \
@@ -265,12 +265,12 @@ esac'
   run grep -c ' edit ' "$HOME/notes.calls"
   assert_output 1
   # dispatch starts the row: the item made of it, naming only Bar, keeps Qux's episode too
-  STUB_ACTIVE='{"slug":"ucp-71","type":"fix","state":"running","priority":"high","title":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-71"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"ucp-71","type":"fix","state":"running","priority":"high","title":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-71"}' run checked
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Qux is owned by queue item ucp-71'
   refute grep -q 'Qux is no longer owned' "$FLEET_SHEPHERD_DIR/log.md"
   # negative control: a method of another class gets its own owner
   class_doc 'P.Tests.FooTests.Bar("x")' 'P.Tests.FooTests.Qux' 'P.Tests.BazTests.Bar'
-  STUB_ACTIVE='{"slug":"ucp-71","type":"fix","state":"running","priority":"high","title":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-71"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"ucp-71","type":"fix","state":"running","priority":"high","title":"fix(test): FooTests.Bar red on several branches at once","row":"unity-core-playground:ucp-71"}' run checked
   assert_line --partial 'nudge SHARED: P.Tests.BazTests.Bar is owned by board row ucp-72 on unity-core-playground'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 2
@@ -284,7 +284,7 @@ esac'
   # class_round <active-json>: the red checked fresh against that queue
   class_round() { : > "$FLEET_SHEPHERD_DIR/.shared"; : > "$HOME/aq.calls"; : > "$HOME/notes.calls"; STUB_ACTIVE="$1" run checked; }
   # a queued item is retasked: its brief and its row get the evidence
-  class_round '{"slug":"fix-foo","type":"fix","state":"queued","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
+  class_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","state":"queued","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item fix-foo'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
@@ -292,13 +292,13 @@ esac'
   assert_output --partial 'Also red on several branches at once'
   assert_output --partial 'P.Tests.FooTests.Bar("x") red on 3 branches in 2h: a, b, c'
   # a started item already has its brief: the evidence goes on its row
-  class_round '{"slug":"fix-foo","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
+  class_round '{"project":"unity-core-playground","slug":"fix-foo","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests tier gate fails on main","task":"the gate brief","row":"unity-core-playground:ucp-5"}'
   assert_line --partial 'is owned by queue item fix-foo'
   refute grep -q '^retask' "$HOME/aq.calls"
   run cat "$HOME/notes.calls"
   assert_output --partial '--agent edit ucp-5 --detail Also red on several branches at once'
   # an open fix row no live item works owns it as a row
-  class_round '{"slug":"other","task":"x"}'
+  class_round '{"project":"unity-core-playground","slug":"other","task":"x"}'
   assert_line --partial 'is owned by board row ucp-5 on unity-core-playground'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
@@ -306,14 +306,36 @@ esac'
   # citing the class only in its brief, an item that is no fix, and one naming a longer class own nothing,
   # so one owner is filed
   echo '{"rows":[{"project":"unity-core-playground","id":"ucp-6","profile":"bnb","lane":"human","type":"fix","priority":"high","text":"fix(tests): FooTests tier gate"}]}' > "$HOME/board.json"
-  class_round "$(printf '%s\n' '{"slug":"low","type":"fix","state":"queued","priority":"low","title":"fix(tests): FooTests flake"}' \
-    '{"slug":"brief","type":"fix","state":"queued","priority":"high","title":"fix(ci): PR 9 is red","task":"see FooTests"}' \
-    '{"slug":"check","type":"check","state":"queued","priority":"high","title":"check(tests): FooTests runs slow"}' \
-    '{"slug":"longer","type":"fix","state":"queued","priority":"high","title":"fix(tests): FooTestsMore red"}')"
+  class_round "$(printf '%s\n' '{"project":"unity-core-playground","slug":"low","type":"fix","state":"queued","priority":"low","title":"fix(tests): FooTests flake"}' \
+    '{"project":"unity-core-playground","slug":"brief","type":"fix","state":"queued","priority":"high","title":"fix(ci): PR 9 is red","task":"see FooTests"}' \
+    '{"project":"unity-core-playground","slug":"check","type":"check","state":"queued","priority":"high","title":"check(tests): FooTests runs slow"}' \
+    '{"project":"unity-core-playground","slug":"longer","type":"fix","state":"queued","priority":"high","title":"fix(tests): FooTestsMore red"}')"
   assert_line --partial 'is owned by board row ucp-71 on unity-core-playground'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
   refute grep -q '^retask' "$HOME/aq.calls"
+}
+
+@test "an item whose title names a tool, or of another project, owns no shared red by name or class, so one owner is filed (ar-7454)" {
+  # 2026-12-03: a NetProtocolTests red went to ucp-4209, "fix(ci): merge-main.sh exit-4 NetProtocolTests run tests
+  # nothing", whose title named the class; this queue's own item, naming the test in its brief, matched it too
+  class_stubs
+  echo '{"rows":[{"project":"unity-core-playground","id":"ucp-5","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(ci): gate-line.py drops FooTests results"}]}' > "$HOME/board.json"
+  class_doc 'P.Tests.FooTests.Bar("x")'
+  export STUB_ACTIVE="$(printf '%s\n' \
+    '{"project":"unity-core-playground","slug":"tool","type":"fix","state":"queued","priority":"high","title":"fix(ci): merge-main.sh exit-4 FooTests run tests nothing","task":"P.Tests.FooTests.Bar red on 3 branches"}' \
+    '{"project":"agent-runtime","slug":"ar-1","type":"fix","state":"queued","priority":"high","title":"fix(fleet-shepherd): FooTests owner","task":"P.Tests.FooTests.Bar went to the wrong owner"}')"
+  run checked
+  assert_success
+  assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by board row ucp-71 on unity-core-playground'
+  run grep -c '^add ' "$HOME/aq.calls"
+  assert_output 1
+  refute grep -q '^retask' "$HOME/aq.calls"
+  refute grep -q ' edit ucp-5 ' "$HOME/notes.calls"
+  # negative control: an item titled by the test's cause, in its project, owns it
+  : > "$FLEET_SHEPHERD_DIR/.shared"
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"cause","type":"fix","state":"running","priority":"high","title":"fix(tests): FooTests exit-4 runs nothing","task":"x"}' run checked
+  assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item cause'
 }
 
 @test "a red folded into the item that owns its sibling method outright stays there, appended once (ar-5285)" {
@@ -321,7 +343,7 @@ esac'
   # sibling route the fold took, or it drops Qux each sample and appends it again
   class_stubs
   echo '{"rows":[{"project":"unity-core-playground","id":"ucp-8","profile":"bnb","lane":"agent","type":"fix","priority":"high","text":"fix(gameplay): court flake"}]}' > "$HOME/board.json"
-  export STUB_ACTIVE='{"slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"red on FooTests.Bar","row":"unity-core-playground:ucp-8"}'
+  export STUB_ACTIVE='{"project":"unity-core-playground","slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"red on FooTests.Bar","row":"unity-core-playground:ucp-8"}'
   class_doc 'P.Tests.FooTests.Bar("x")' 'P.Tests.FooTests.Qux'
   run checked
   assert_line --partial 'nudge SHARED: P.Tests.FooTests.Bar("x") is owned by queue item court'
@@ -335,7 +357,7 @@ esac'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
   # negative control: once the item stops naming Bar, it owns neither, and one owner is filed for the class
-  STUB_ACTIVE='{"slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"x","row":"unity-core-playground:ucp-8"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"court","type":"fix","state":"running","priority":"high","title":"fix(gameplay): court flake","task":"x","row":"unity-core-playground:ucp-8"}' run checked
   grep -q 'Qux is no longer owned by queue item court' "$FLEET_SHEPHERD_DIR/log.md"
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 1
@@ -351,7 +373,7 @@ esac'
   printf '%s\t%s\n' 'SHARED P.Tests.FooTests.Bar("x") @100' fix-red-trains 'SHARED Gone.Test @50' old-item > "$FLEET_SHEPHERD_DIR/.shared"
   shared_doc '["sid-1"]'
   # while it is live and names the test, it keeps the episode and nothing is filed
-  STUB_ACTIVE='{"slug":"fix-red-trains","priority":"urgent","task":"red on FooTests.Bar"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"fix-red-trains","priority":"urgent","task":"red on FooTests.Bar"}' run checked
   assert_line --partial 'is owned by queue item fix-red-trains; tell sid-1'
   run grep -c '^add ' "$HOME/aq.calls"
   assert_output 0
@@ -359,7 +381,7 @@ esac'
   run grep -c 'Gone.Test' "$FLEET_SHEPHERD_DIR/.shared"
   assert_output 0
   # it landed: no longer active, so the line names the item check files instead
-  STUB_ACTIVE='{"slug":"unrelated","task":"x"}' run checked
+  STUB_ACTIVE='{"project":"unity-core-playground","slug":"unrelated","task":"x"}' run checked
   assert_line --partial 'is owned by queue item shared-red-footests; tell sid-1'
   refute_output --partial fix-red-trains
   run grep -c '^add ' "$HOME/aq.calls"
@@ -382,7 +404,7 @@ esac'
   # slugs are cut to 40 characters, so two long test names can share one; a low item is no owner either
   stub agent-queue 'echo "$*" >> "$HOME/aq.calls"
 case "$1" in
-  list) echo "{\"slug\":\"shared-red-footests-bar\",\"priority\":\"low\",\"task\":\"P.Tests.FooTests.Bar red\"}" ;;
+  list) echo "{\"project\":\"unity-core-playground\",\"slug\":\"shared-red-footests-bar\",\"priority\":\"low\",\"task\":\"P.Tests.FooTests.Bar red\"}" ;;
   add) echo "agent-queue: already in the queue: shared-red-footests-bar" >&2; exit 1 ;;
 esac'
   shared_doc '["sid-1"]'

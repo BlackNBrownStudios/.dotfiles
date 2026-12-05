@@ -6,7 +6,7 @@
 // session starts on its conversation; its Details page (sessions.js) is read only when asked for.
 const KEYS = [["1","1"],["2","2"],["3","3"],["Enter","Enter"],["Esc","Escape"],["Up","Up"],["Down","Down"],["Tab","Tab"],["S-Tab","BTab"]];
 
-const st = { agents: [], sel: null, view: "transcript", start: null, end: null, tab: "home", page: "", parked: [], views: {} };
+const st = { agents: [], sel: null, view: "transcript", start: null, end: null, tab: "kblab", page: "", parked: [], views: {} };
 // The board tabs (static/*.js) register here: { show(), onEvent(ev) }, and `inner(id)` for a tab whose
 // inner tabs read their own data (innerGo).
 const TABS = {};
@@ -158,7 +158,7 @@ function renderPin() {
   el.dataset.key = key;
   el.innerHTML = sessionCard(a, true);
 }
-$("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".card"); if (c) answerCard(c, e); });
+$("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".kb-card"); if (c) answerCard(c, e); });
 $("ask-pin").addEventListener("keydown", (e) => answerOnEnter(e));
 
 function select(a) {
@@ -319,7 +319,8 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["home", "daily", "reports", "log", "flow", "sessions", "projects", "releases", "alerts", "infra", "schedules", "costs", "stack", "settings"];
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "flow", "sessions", "log", "costs", "stack", "settings", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
@@ -341,17 +342,25 @@ const MOVED = {
   "costs/pace": ["settings", "settings"],
   "settings/settings-intake": ["settings", "set-intake"],
   "settings/settings-projects": ["settings", "set-projects"],
-  "settings/settings-apps": ["settings", "set-apps"],
-  "home/running": ["flow", "running"],
-  "queue/table": ["flow", "needs"],
-  "queue/waiting": ["flow", "needs"],
-  "queue/review": ["flow", "pr"],
-  "queue/queued": ["flow", "next"],
+  "settings/settings-apps": ["releases", "flags"],
+  "home/running": ["flow", "state", "s=running"],
+  "queue/table": ["flow", "state"],
+  "queue/waiting": ["home", "needs"],
+  "queue/review": ["flow", "state", "s=on%20a%20PR"],
+  "queue/queued": ["flow", "state", "s=ready"],
   "queue/done": ["log", "work"],
+  "flow/needs": ["home", "needs"],
+  "flow/stuck": ["flow", "state", "s=stuck"],
+  "flow/running": ["flow", "state", "s=running"],
+  "flow/pr": ["flow", "state", "s=on%20a%20PR"],
+  "flow/next": ["flow", "state", "s=ready"],
+  "home/vitals": ["kblab", "vitals"],
+  "settings/apps": ["releases", "flags"],
+  "settings/set-apps": ["releases", "flags"],
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["models","Models",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["intake","Intake",["set-intake"]],["projects","Projects",["set-projects"]],["apps","Apps",["set-apps"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["models","Models",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["intake","Intake",["set-intake"]],["projects","Projects",["set-projects"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-queued","p-sprint-past"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
@@ -413,7 +422,25 @@ function innerRoute(r) {
   if (bare) return { ...r, arg: pages[bare], page: bare + "/" + r.arg };
   return { ...r, arg: RECORD_ARGS.includes(r.tab) ? r.arg : "" };
 }
-const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || TAB_NAMES[0]);
+// The host's site (the page's `kb-site` meta, assets.rs `index_for`): `site` is its id, `origins`
+// every site's origin. None when there is no site list, and every tab then shows on this host.
+const SITE = (() => {
+  try { return JSON.parse(document.querySelector('meta[name="kb-site"]')?.content || "null"); } catch (e) { return null; }
+})();
+// The tab a bare address opens: the first of this site's tabs.
+const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.site)) || TAB_NAMES[0];
+const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
+// Another site's tab goes to the host that has it, the address as typed (that host's own router
+// resolves a retired name or a moved section). Returns false when this host serves the tab, or the
+// other site's origin is unknown, so a tab never has nowhere to open. A tab whose origin is this
+// page's own is served here too: leaving for it would reload this page forever (ar-7550).
+function leaveFor(tab, replace, hash = location.hash) {
+  const to = SITE && SITE.origins && SITE.origins[TAB_SITE[tab]];
+  if (!to || TAB_SITE[tab] === SITE.site || to === location.origin) return false;
+  const url = to + "/" + hash;
+  if (replace) location.replace(url); else location.assign(url);
+  return true;
+}
 // The open tab's section anchors. Ids repeat across boards (Queue and Costs both have
 // sec-table) and a hidden board keeps its HTML, so a lookup stays on the board that shows.
 const tabAnchors = () => [...($(st.tab)?.querySelectorAll('[id^="sec-"]') || [])];
@@ -459,6 +486,12 @@ function seekSection() {
 // (`#daily/status/inbox`) or the project a `#p:` link opens (`#projects/notes-cockpit`).
 // The retired `#outbox` is Daily's outbox (`#daily/outbox`); `#focus/<note>` is `#daily/<note>`.
 // After a `?` is the tab's own view state, so a view can be linked (`#sessions/runners?rs=failed`).
+// The link's own query, then each `key=value` of the moved name's view whose key it lacks.
+function movedQuery(query, view = "") {
+  const has = new URLSearchParams(query);
+  const add = view.split("&").filter((kv) => kv && !has.has(kv.split("=")[0]));
+  return [query, ...add].filter(Boolean).join("&");
+}
 function route(hash) {
   const [h, q = ""] = String(hash || "").replace(/^#/, "").split(/\?(.*)/s);
   let query = q;
@@ -468,9 +501,10 @@ function route(hash) {
   try { arg = decodeURIComponent(arg); } catch (e) { /* keep it as typed */ }
   if (name === "outbox" && !arg) arg = "outbox";
   // A section that left its tab keeps the query as written: it is that section's view, not the
-  // retired tab's table (`#fleet/tokens?q=x` is Costs' q).
+  // retired tab's table (`#fleet/tokens?q=x` is Costs' q). Its chip or search is added under any
+  // key the link does not set (`#flow/pr?q=x` is on a PR, searched).
   const moved = MOVED[name + "/" + arg.toLowerCase()];
-  if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: query || moved[2] || "", section: moved[1] });
+  if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: movedQuery(query, moved[2]), section: moved[1] });
   const old = Object.hasOwn(RETIRED_TAB_PAGES, name) ? RETIRED_TAB_PAGES[name] : null;
   if (old && query) {
     // The retired tab's table keeps its view under the prefix it has on its new tab.
@@ -572,6 +606,8 @@ function setTab(t, arg, query, page) {
   // A record open on it (a session's id) brings back the inner tab holding it.
   if (INNER_TABS[t]) lastInner[t] = !st.arg || INNER_TABS[t].tabs.some((x) => x[0] === st.arg) ? st.arg : innerOf(t, st.arg)[0];
   st.views[t] = query ?? st.views[t] ?? "";
+  // A button or link that opens another site's tab without a hash change goes to that host.
+  if (leaveFor(t, false, urlFrag())) return;
   // The open tab carries aria-current; web-kit's <kb-shell> marks it and names it on the bar.
   for (const n of TAB_NAMES) {
     if (t === n) $("tab-" + n).setAttribute("aria-current", "page");
@@ -584,13 +620,16 @@ function setTab(t, arg, query, page) {
   drawnCheck();
   showUrl();
 }
-function showUrl() {
+function urlFrag() {
   const t = st.tab, q = st.views[t];
   // A page's id is one segment whatever it holds: `#infra/machines/<id>`.
   const at = st.page ? st.page.indexOf("/") : -1;
   const segs = st.page ? [st.page.slice(0, at), st.page.slice(at + 1)] : st.arg ? st.arg.split("/") : [];
-  const frag = (segs.length ? "#" + t + "/" + segs.map(encodeURIComponent).join("/") : "#" + t) + (q ? "?" + q : "");
-  try { history.replaceState(null, "", t === TAB_NAMES[0] && !st.arg && !q ? location.pathname : frag); } catch (e) { /* not fatal */ }
+  return (segs.length ? "#" + t + "/" + segs.map(encodeURIComponent).join("/") : "#" + t) + (q ? "?" + q : "");
+}
+function showUrl() {
+  const t = st.tab, q = st.views[t];
+  try { history.replaceState(null, "", t === HOME_TAB && !st.arg && !q ? location.pathname : urlFrag()); } catch (e) { /* not fatal */ }
 }
 // The open tab's view state changed: the URL follows it without a history entry.
 function setQuery(q) {
@@ -696,6 +735,7 @@ function connect() {
 // Back and Forward, and every in-app link, change the fragment; show what it names.
 window.addEventListener("hashchange", () => {
   const r = route(location.hash);
+  if (leaveFor(r.tab, false)) return;
   if (r.section) st.section = r.section;
   if (r.tab !== st.tab || r.arg !== st.arg || (r.page || "") !== st.page || r.query !== (st.views[r.tab] ?? "")) setTab(r.tab, r.arg, r.query, r.page);
 });
@@ -703,6 +743,7 @@ window.addEventListener("hashchange", () => {
 // Every script has run by now (they sit at the end of <body>), so every tab is registered.
 document.addEventListener("DOMContentLoaded", () => {
   const r = route(location.hash);
+  if (leaveFor(r.tab, true)) return;
   if (RETIRED_TABS[r.name]) st.section = r.name;
   if (r.section) st.section = r.section;
   setTab(r.tab, r.arg, r.query, r.page);

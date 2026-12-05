@@ -207,6 +207,16 @@ fn done_item(slug: &str, project: &str, finished: i64) -> Item {
     }
 }
 
+/// The chain beside a queue, as the caller of `build` gives it: the fixture registry and a snapshot that reads.
+fn chain_of(q: Option<&Queue>) -> Option<crate::chain::Chain> {
+    q.map(|q| {
+        let st = crate::flow::tests::stages();
+        let read = Ok(Some(crate::flow::tests::pipe(0.5)));
+        let rail = crate::flow::Rail::build(Some(q), Some(&read), &st, Some(312), NOW);
+        crate::chain::Chain::strip(&rail, &st, q, NOW)
+    })
+}
+
 fn phone(state: &Value, q: Option<&Queue>, inf: Option<&Infra>) -> Phone {
     let h = home::build(Some(state), q, None, inf, NOW);
     build(
@@ -217,6 +227,7 @@ fn phone(state: &Value, q: Option<&Queue>, inf: Option<&Infra>) -> Phone {
             infra: inf,
             projects: None,
             merged: Some(merged(85)),
+            chain: chain_of(q).as_ref(),
             now: NOW,
         },
     )
@@ -307,6 +318,8 @@ fn disagree(
             .map_or("?", |x| x.value.as_str())
     };
     let head = |h: &str| texts(p, h).first().cloned().unwrap_or_default();
+    // The chain line is the Home head's, not the Queue card's: its Done count is the Done card's.
+    bad.extend(chain_miss(&head("queue"), part("done", "Shipped")));
     let mut says = |what: &str, got: String, want: String| {
         // The figures lead the head; what may follow is more text, never more digits, so
         // "of 2" does not pass for "of 20".
@@ -327,15 +340,6 @@ fn disagree(
             format!("Needs you: {} ({})", n.big, split.join(", ")),
         );
     }
-    says(
-        "queue",
-        head("queue"),
-        format!(
-            "Queue: {} running, {} on deck",
-            part("queue", "Running"),
-            part("queue", "On deck")
-        ),
-    );
     let checks = part("done", "Checks");
     says(
         "done",
@@ -371,6 +375,24 @@ fn read_costs() -> crate::costs::Costs {
     costs.fleet_cost.cash = "$403".into();
     costs.fleet_cost.burn = "$800".into();
     costs
+}
+
+/// The queue head must be the chain line, whose last node is Done (by its `plain()` word: the
+/// fixture's icon chip reads as its label) and whose count is the Done card's shipped.
+fn chain_miss(chain: &str, shipped: &str) -> Option<String> {
+    let done = format!("Done today {shipped}");
+    (!chain.starts_with("Chain: ") || !chain.ends_with(&done))
+        .then(|| format!("phone queue: {chain:?}, the Done card says {done:?}"))
+}
+
+/// The fixture reaches the figures the phone shares: shipped counts the stray project's item, and
+/// on deck is the runnable count, not every queued item.
+fn fixture_reaches(figs: &std::collections::BTreeMap<String, i64>) {
+    assert_eq!((figs["done_headline"], figs["done_prs_merged"]), (2, 3));
+    assert_eq!(figs["done_shipped"], 2);
+    assert_eq!(figs["done_checks"], 1);
+    assert_eq!(figs["queue_on_deck"], 1);
+    assert!(figs["needs_headline"] > 0);
 }
 
 /// Every card figure from one fixture, on every surface that shows it: the card (the hub and
@@ -440,13 +462,13 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         queue: Some(Ok(&q)),
         merged: Some(&prs),
         now: NOW,
-        pipeline: None,
         alerts: Some(Ok(&alerts)),
         infra: Some(Ok(&inf)),
         costs: Some(Ok(&costs)),
         releases: Some(Ok(&releases)),
         schedules: Some(Ok(&schedules)),
         projects: Some(Ok(&projects)),
+        ..Default::default()
     }));
     assert_eq!(
         cards.iter().map(|c| c.tab).collect::<Vec<_>>(),
@@ -463,17 +485,12 @@ fn every_card_figure_reads_the_same_on_every_surface() {
             infra: Some(&inf),
             projects: Some(&projects),
             merged: Some(prs.clone()),
+            chain: chain_of(Some(&q)).as_ref(),
             now: NOW,
         },
     );
     assert_eq!(disagree(&cards, &doc, &figs, &p), Vec::<String>::new());
-    assert_eq!((figs["done_headline"], figs["done_prs_merged"]), (2, 3));
-    // The fixture reaches the figures the phone shares: shipped counts the stray project's
-    // item, and on deck is the runnable count, not every queued item.
-    assert_eq!(figs["done_shipped"], 2);
-    assert_eq!(figs["done_checks"], 1);
-    assert_eq!(figs["queue_on_deck"], 1);
-    assert!(figs["needs_headline"] > 0);
+    fixture_reaches(&figs);
 
     // Negative controls: a surface that counts a figure itself fails the check.
     let mut d = doc.clone();
@@ -585,7 +602,7 @@ fn the_heuristics_are_counted_and_keep_their_baselines() {
 }
 
 #[test]
-fn the_queue_says_on_deck_and_how_long_the_oldest_waited() {
+fn the_queue_line_is_the_chain_and_says_how_long_the_oldest_waited() {
     let mut q = queue_of(vec![
         (State::Running, "r1"),
         (State::Queued, "q1"),
@@ -608,7 +625,7 @@ fn the_queue_says_on_deck_and_how_long_the_oldest_waited() {
     assert_eq!(
         texts(&p, "queue"),
         [
-            "Queue: 1 running, 1 on deck",
+            "Chain: Inbox 4 Board 312 Up next 2 Running 1 On a PR 0 Done today 0",
             "oldest waited 37h, $6.54 per PR (28d $7.00)",
         ]
     );
@@ -668,6 +685,7 @@ fn done_names_the_busiest_projects_and_folds_the_rest() {
             infra: None,
             projects: None,
             merged: None,
+            chain: chain_of(Some(&q)).as_ref(),
             now: NOW,
         },
     );
@@ -711,6 +729,7 @@ fn done_is_absent_when_neither_source_could_be_read() {
             infra: None,
             projects: None,
             merged: None,
+            chain: None,
             now: NOW,
         },
     );
@@ -774,7 +793,7 @@ fn an_all_green_fleet_is_one_line_a_section() {
             "unity-core-playground 57 PRs",
             "dotfiles 28 PRs",
             "Agents: 2 working",
-            "Queue: 1 running, 0 queued",
+            "Chain: Inbox 4 Board 312 Up next 0 Running 1 On a PR 0 Done today 0",
             "CI: 6 running, 1/1 up",
         ]
     );
@@ -924,6 +943,7 @@ fn build_carries_the_projects_rows_last() {
             infra: None,
             projects: Some(&p),
             merged: None,
+            chain: None,
             now: NOW,
         },
     );
@@ -1003,7 +1023,10 @@ fn the_done_card_and_the_done_section_are_one_count() {
         now: NOW,
         ..Default::default()
     });
-    let c = &grid[0];
+    let c = grid
+        .iter()
+        .find(|c| c.tab == "done")
+        .expect("the Done today card");
     assert_eq!(
         (c.tab, c.big.as_str(), c.unit.as_str(), c.level),
         ("done", "2", "shipped", Level::Ok)

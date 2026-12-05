@@ -203,20 +203,47 @@ wt_nothing_only_here() {
   return 0
 }
 
+# wt_fetch <main> <secs> <fetch-arg>... -- one fetch in <main> over the host's own credentials, killed
+# after <secs> (0: no bound, as `timeout` reads it). A fetch that lost a ref-lock race ("cannot lock ref
+# ... is at X but expected Y": another fetch in the same repo, a session's own or a second wt, moved
+# the ref while this one ran) runs once more, which reads the new value and fetches the rest
+# (ar-3220). On a failure it prints git's cause, its first fatal: or error: line (else its last line:
+# a refused key, a 401, no route, a timeout), and returns 1, so the caller's warning tells an auth
+# fault from a network one. A fetch that succeeds passes any warning git printed on to stderr.
+wt_fetch() {
+  local main="$1" secs="$2" err rc
+  shift 2
+  for _ in 1 2; do
+    rc=0
+    err=$(host_creds timeout "$secs" git -C "$main" fetch "$@" --quiet 2>&1 >/dev/null) || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      [ -z "$err" ] || printf '%s\n' "$err" >&2
+      return 0
+    fi
+    case "$err" in *'cannot lock ref'*'but expected'*) ;; *) break ;; esac
+  done
+  if [ "$rc" -eq 124 ]; then
+    echo "timed out after ${secs}s"
+  else
+    printf '%s\n' "$err" | awk '/^(fatal|error):/ && f == "" { f = $0 } NF { l = $0 } END { print (f != "" ? f : l) }'
+  fi
+  return 1
+}
+
 # wt_fetch_pruned <main>... -- fetch every remote of each repo with --prune, at most once per run:
 # each repo tried goes on WT_FETCHED_REPOS, each that fetched cleanly on WT_PRUNED_REPOS (both
 # exported, so the $(...) subshells the reap policy runs in see them). A repo whose fetch fails
 # stays off the second list, so its trees are judged without the remote-branch rule: offline only
 # ever keeps a tree, and the fetch is not retried for every tree of that repo.
 wt_fetch_pruned() {
-  local main
+  local main cause
   for main in "$@"; do
     printf '%s\n' "${WT_FETCHED_REPOS-}" | grep -qxF "$main" && continue
     WT_FETCHED_REPOS="${WT_FETCHED_REPOS:+$WT_FETCHED_REPOS$'\n'}$main"
-    if timeout "${WT_FETCH_TIMEOUT:-120}" git -C "$main" fetch --all --prune --quiet >/dev/null 2>&1; then
+    if cause=$(wt_fetch "$main" "${WT_FETCH_TIMEOUT:-120}" --all --prune); then
       WT_PRUNED_REPOS="${WT_PRUNED_REPOS:+$WT_PRUNED_REPOS$'\n'}$main"
     else
-      panel_warn "fetch --prune failed in $main; its pushed-branch trees stay held this run"
+      panel_warn "fetch --prune failed in $main${cause:+ ($cause)}; its pushed-branch trees stay held this run"
     fi
   done
   export WT_FETCHED_REPOS WT_PRUNED_REPOS
@@ -289,9 +316,6 @@ wt_heal_submodule_urls() {
     git -C "$1" submodule sync --quiet -- "$sub" >&2 || panel_warn "could not restore the URL of $sub"
   done < <(wt_submodule_list "$1")
 }
-
-# wt_gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
-wt_gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
 
 # wt_empty_submodules <path> -- the submodules git was asked to fill (a URL in the config) that
 # have no checkout in <path>. A module with no index was cloned but never checked out: the

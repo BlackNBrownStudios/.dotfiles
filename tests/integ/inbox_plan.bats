@@ -273,6 +273,24 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "asked the model again"
 }
 
+@test "a plan the model refuses as needs info is recorded and BLOCKED, not FAILED, and not asked for again (ar-7443)" {
+  # 2026-12-02: three rows refused as needs info failed the unit (exit 1), though nothing broke.
+  sheet '- [ ] fix(gameplay): bot routing #size/m #plan <!-- id:sc-1 -->\n'
+  answer '{"goal": "", "checks": [], "refuse": "no fault named"}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 1'
+  assert_equal "$(cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome")" BLOCKED
+  grep -q 'outcome=BLOCKED .*why: scratch: needs info: no fault named$' "$HOME/.local/state/agentctl/inbox-plan/activity.log"
+  run cat "$SHEET"
+  assert_output --partial '#plan'
+  run record
+  assert_output --regexp '"action":"refused".*needs info: no fault named'
+  run "$PLAN"
+  assert_success
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "asked the model again"
+}
+
 @test "a failed model call keeps its stderr in the log and its first words in the outcome" {
   sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n'
   printf '#!/usr/bin/env bash\necho "harness: claude exited 1" >&2\nexit 1\n' >"$SANDBOX/bin/model-stub"
@@ -604,6 +622,20 @@ hold_stubs() {
   # A hand backfill writes no outcome for the runner.
   log="$HOME/.local/state/agentctl/inbox-plan/activity.log"
   [ ! -e "$log" ] || ! grep -q 'outcome=' "$log" || fail "a backfill reported the runner's outcome"
+}
+
+@test "--backfill also briefs a row aimed at a later release, which doctor counts and the feed holds in later" {
+  export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}'
+  mkdir -p "$PROJ/scratch/agent"
+  printf '# scratch agent board\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] fix(ui): aimed later #low #v0.2.0 <!-- id:sc-1 -->\n' >"$PROJ/scratch/agent/README.md"
+  notes board --json | jq -e '[.rows[] | select(.id == "sc-1")] | length == 0' >/dev/null || fail "sc-1 is in the open version's rows"
+  answer '{"goal": "the menu draws once a frame", "checks": ["one"]}'
+  run "$PLAN" --backfill
+  assert_success
+  assert_output --partial 'briefed 1, refused 0'
+  run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
+  assert_output --partial '  goal: the menu draws once a frame'
+  assert_output --partial '  check: one'
 }
 
 @test "--backfill: a row the model cannot brief is refused as needs info and not asked again" {

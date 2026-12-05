@@ -128,7 +128,7 @@ wt_repo_of_name() {
 # slot mid-add. A tree already at <path> on <b> is left as it is; anything else there, or a
 # live session under the name, is another session's slot now, and is refused.
 cmd_revive() {
-  local path='' branch='' name main repo n def base lock remote
+  local path='' branch='' name main repo n def base lock remote cause
   while [ $# -gt 0 ]; do
     case "$1" in
     --branch) branch="${2:-}"; shift 2 || panel_die "--branch needs a value" ;;
@@ -164,7 +164,7 @@ cmd_revive() {
   # shellcheck disable=SC2064 # expand $lock now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$lock")" EXIT
   remote=$(wt_trunk_remote "$main")
-  git -C "$main" fetch "$remote" --quiet || panel_warn "fetch failed; reviving off the local refs"
+  cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
   # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the
   # add: wt's own hold comes off and prune drops it. Another tool's lock stays, and the add fails.
   local held
@@ -176,16 +176,16 @@ cmd_revive() {
   [ "$branch" != "$def" ] || branch=''
   mkdir -p "$WT_ROOT" || panel_die "cannot create $WT_ROOT"
   if [ -n "$branch" ] && git -C "$main" show-ref --verify --quiet "refs/heads/$branch"; then
-    git -C "$main" worktree add --quiet "$path" "$branch" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet "$path" "$branch" >&2 || panel_die "git worktree add failed: $path"
   elif [ -n "$branch" ] && git -C "$main" show-ref --verify --quiet "refs/remotes/$remote/$branch"; then
-    git -C "$main" worktree add --quiet "$path" -b "$branch" "$remote/$branch" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "$remote/$branch" >&2 || panel_die "git worktree add failed: $path"
   elif [ -n "$branch" ] && git -C "$main" show-ref --verify --quiet "refs/remotes/origin/$branch"; then
-    git -C "$main" worktree add --quiet "$path" -b "$branch" "origin/$branch" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "origin/$branch" >&2 || panel_die "git worktree add failed: $path"
   else
     base=$(wt_base_ref "$main" "$def") || panel_die "no $def in $main to branch from"
     n="${name#"$repo"-}"
     branch=$(wt_branch_name "$main" "${n#agent-}")
-    git -C "$main" worktree add --quiet "$path" -b "$branch" "$base" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet "$path" -b "$branch" "$base" >&2 || panel_die "git worktree add failed: $path"
   fi
   wt_heal_submodule_urls "$path"
   wt_hold "$path"

@@ -116,8 +116,8 @@ fn waiting(rows: &[&str]) -> HashSet<String> {
 }
 
 /// Which of `rows`, in sheet order, a release window commits at `budget` (a weight,
-/// `window::record`): the [`pinned`] rows whatever they weigh, then the `#requested` rows and
-/// then the others, each in sheet order while its weight fits what is left, and at least `floor`
+/// `window::record`): the [`pinned`] rows whatever they weigh, then the `#requested` and fault
+/// rows ([`rank::Rank::called_for`]) and then the others, each in sheet order while its weight fits what is left, and at least `floor`
 /// of those whatever they weigh. A row aimed later than `open` takes no slot.
 pub(crate) fn fit(
     rows: &[&str],
@@ -126,7 +126,7 @@ pub(crate) fn fit(
     today: NaiveDate,
     open: Option<V>,
 ) -> Vec<bool> {
-    let asked = |i: usize| rank::of(rows[i], today).req == 0;
+    let asked = |i: usize| rank::of(rows[i], today).called_for();
     let pins = pins(rows, today);
     let weight = |i: usize| projects::size_weight(rows[i]);
     let pinned_weight: u32 = (0..rows.len()).filter(|&i| pins[i]).map(weight).sum();

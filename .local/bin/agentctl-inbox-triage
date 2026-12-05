@@ -9,7 +9,7 @@
 # A pass starts by splitting lists (`notes outbox split`, `notes ptask <p> split`): two or more checkboxes under a line become one line per ask.
 # A `#ask` or `#investigate` outbox line is a question (a quick answer, a longer look): one read-only call answers it into today's notes inbox and the
 # line leaves the outbox (`notes outbox answer`), so it is never a row.
-# `#p:` outbox lines naming a project exactly, `<id>: <words>` answers and typed inbox lines need no model; the rest of a sweep goes to ONE model
+# `#p:` outbox lines naming a project exactly, the person's outbox lines naming asks of one project (moved to it), `<id>: <words>` answers and typed inbox lines need no model; the rest of a sweep goes to ONE model
 # call (the conf's MODEL; it also gets a `#p:` word that names no project, as a hint), which only proposes rows, a dup, a skip, and whether to plan first.
 # A session line (`#agent ... #from/<by>`, a session's own follow-up) never takes the typed path: the model call also gets
 # the open rows closest to it (`notes ptask <p> --agent similar`) and answers file, dup or skip; a skip drops the line
@@ -277,7 +277,7 @@ pass() {
     elif [ "$mrc" != 0 ]; then rc=1; fi
   done < <(jq -j --argjson seen "$seen" --arg only "$ONLY" ".[] | select(.project and (\$only == \"\" or .project == \$only))
     | {from: \"outbox\", raw, text, project} | $fresh | .project, \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
-
+  asks_out "$seen" "$missed" "$asked" "$fresh" || rc=1   # a line naming asks of one project (lib/ask.sh)
   read_board || return 1
   board="$(managed_board <<<"$BOARD")"
   off="$(inbox_off)" || return 1

@@ -408,7 +408,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
     );
     assert_eq!(
         ids(&h.board()),
-        ["dm-2", "dm-1"],
+        ["dm-1", "dm-2"], // the fix dm-1 ranks above the same-priority feat dm-2 (hc-1703)
         "the refused add wrote nothing"
     );
 }
@@ -1323,6 +1323,10 @@ fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
 
 /// A session the human opened: `CLAUDE_CODE_SESSION_ID` with no queue item or runner.
 const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
+
+/// inbox-triage switched off (the agentctl stub's answer, `support/caller.rs`): an automated
+/// writer files its own row through the gate and the cap instead of waiting in the outbox.
+const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 
 /// [`add_as`] on the human lane, where an epic lives.
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {

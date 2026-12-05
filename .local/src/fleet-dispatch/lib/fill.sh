@@ -23,7 +23,7 @@ candidates_drop() {
 picks() {
   local cands="$1" room="$2"
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
-  jq -sc --argjson room "$room" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
+  jq -sc --argjson room "$room" --argjson triage_queued "$(triage_queued_json "$cands")" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
     --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -102,11 +102,14 @@ day_picks() {
 row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
 
 # top_up_fill -- after every pass, top the queue up to the low water from the board (under the queue cap), whatever
-# held the pass's starts: the dispatch hold, a closed gate, a full pace target or a finding stops starts only. Only
+# held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
 # the promote hold, a board behind origin (fill_day) and the cap stop it (the human, 2026-12-01: nothing stops
 # board -> queue but the cap). The run verb calls it after the pass, under its lock, just before the judge (main).
 top_up_fill() {
   local want qroom lw
+  # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
+  # walk this pass would find the same rows (each promoted one's area is busy now), about 20s for none (ar-7459).
+  if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
   lw=$(low_water); want=$(( lw - $(queue_depth) )); qroom=$(queue_headroom)
   [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
@@ -128,7 +131,8 @@ fill_promote_held() {
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
-# (floor_row). Neither a full project share nor a firing finding leaves a row out: each holds starts, never the queue.
+# (floor_row). A full project share leaves no row out: it holds starts, never the queue. FILL_DRAINED is
+# set when a real fill with no floor took every pick day_picks offered, which top_up_fill reads.
 fill_day() {
   local picked c tags pl CLEANUP_ONLY=${CLEANUP_ONLY:-} REQUESTED_ONLY=${REQUESTED_ONLY:-}
   [[ " ${2:-} " != *" cleanup "* ]] || CLEANUP_ONLY=1
@@ -139,14 +143,16 @@ fill_day() {
   [[ " ${2:-} " != *" sprint "* ]] || SPRINT_ONLY=1
   local ASK_ONLY=${ASK_ONLY:-}
   [[ " ${2:-} " != *" ask "* ]] || ASK_ONLY=1
-  FILLED=0 FILLED_PROJECTS='' FLOOR_SHORT=''
+  local filled_projects=''
+  FILLED=0 FLOOR_SHORT='' FILL_DRAINED=''
   # The promote hold stops a fill; then a real fill wants its board up to origin, but not the `ask` floor (promote reads its gates).
   FILL_HELD=$(fill_promote_held) || [ "$DRY" = 1 ] || [[ " ${2:-} " == *" ask "* ]] || board_fresh || FILL_HELD="this store could not be brought up to origin, so no row is promoted from a board that may be behind"
   [ -z "$FILL_HELD" ] || { say "fill: $FILL_HELD"; return 0; }
   # Committed rows alone want no judge: a gated row is never judged (unjudged_rows).
   load_pool_idle   # once, before the judge's and the picks' subshells
   [ "${2:-}" = gated ] || judge_once || return 1
-  picked=$(day_picks 999)
+  local offered
+  picked=$(day_picks 999); offered=$(grep -c . <<<"$picked" || true)
   if [ -n "${3:-}" ]; then
     local committed rest
     committed=$(jq -c 'select(.gated == true)' <<<"$picked"); committed=$(head -n "$3" <<<"$committed")
@@ -155,9 +161,10 @@ fill_day() {
   else
     picked=$(head -n "$1" <<<"$picked")
   fi
+  [ -n "${2:-}" ] || [ "$DRY" = 1 ] || [ "$(grep -c . <<<"$picked" || true)" -lt "$offered" ] || FILL_DRAINED=1
   while IFS= read -r c; do
     [ -n "$c" ] || continue
-    FILLED=$(( FILLED + 1 )); FILLED_PROJECTS+="$(jq -r '.project // ""' <<<"$c") "
+    FILLED=$(( FILLED + 1 )); filled_projects+="$(jq -r '.project // ""' <<<"$c") "
     if [ "$DRY" = 1 ]; then echo "would queue: $(jq -r '"\(.project) (\(.stage)) \(.lane), \(.worker), \(.area), \(.priority): \(.key) [\(.why // "")]"' <<<"$c")"
     else
       tags=$(jq -r '[if .cleanup == 0 then "cleanup" else empty end, if .tier then "tier\(.tier)" else empty end] | join(" ")' <<<"$c")
@@ -167,7 +174,7 @@ fill_day() {
       promote "$c" "$tags" "$(row_task "$c")"
     fi
   done <<<"$picked"
-  { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall   # the main fill or a project floor: say what a project floor lacks
+  { [ -z "${2:-}" ] || [ -n "${FLOOR_PROJECTS:-}" ]; } && floor_shortfall "$filled_projects"   # the main fill or a project floor: say what a project floor lacks
   return 0
 }
 
@@ -192,7 +199,7 @@ project_gaps() {
     | select(.min_live > $n) | "\(.min_live - $n) \($ps | join(" "))" end' <<<"$active" 2>/dev/null || true
 }
 
-# floor_shortfall -- at the end of fill_day: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
+# floor_shortfall <filled projects> -- at the end of fill_day, given the projects of the rows it promoted: for each class of project_gaps (`<gap> <project>...`, a class's gap counted
 # over all its projects) still under its min_live after this fill, say and log one line per project naming the shortfall
 # and why that project's open rows could not fill it (ar-6532: trader sat at 0 of min_live 2 for days, and no pass
 # said why). The reasons are counted from the last pass's candidates snapshot ($CANDIDATES, `suggest`'s `blocked`;
@@ -202,7 +209,7 @@ floor_shortfall() {
   local pgaps; pgaps=$(project_gaps); [ -n "$pgaps" ] || return 0
   local gap ps p have short why line log_tail
   while read -r gap ps; do
-    have=$(for p in $ps; do tr ' ' '\n' <<<"${FILLED_PROJECTS:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
+    have=$(for p in $ps; do tr ' ' '\n' <<<"${1:-}" | grep -cxF -- "$p" || true; done | awk '{ n += $1 } END { print n + 0 }')
     short=$gap; [ "$DRY" != 1 ] || short=$(( gap - have ))   # a real pass queued what it promoted, so project_gaps is already net of it
     [ "$short" -gt 0 ] || continue
     for p in $ps; do
@@ -772,7 +779,7 @@ t3_rows() {
 # A `gated` row needs no verdict, as in picks: only a `failed` one (its session died) holds it.
 t3_ready() {
   [ -n "$1" ] || return 0
-  jq -sc --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
+  jq -sc --argjson triage_queued "$(triage_queued_json "$1")" --argjson prules "$(policy_rules)" --argjson games "$(game_areas <<<"$1")" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | .[] | select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
     | if $c.gated == true then select($d == null or $d.verdict != "failed") | . + {area: row_area($d; $games)}

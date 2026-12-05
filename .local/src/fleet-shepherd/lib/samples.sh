@@ -474,7 +474,7 @@ shared_quarantine() {
 
 # shared_owners <test>: what owns it, from the items in $active and the entries in $quarantine.
 shared_owners() {
-  jq -rn --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_class <test>: the class a test method is in, parameters off; empty unless the name is
@@ -487,7 +487,7 @@ shared_class() {
 
 # shared_class_owners <class>: the live items that own a red in that class (SHARED_CLASS_JQ).
 shared_class_owners() {
-  jq -rn --arg c "$1" "$SHARED_CLASS_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg c "$1" "$SHARED_CLASS_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_sibling_owners <class> [<fact>]: the owners on record for the other live episodes of that
@@ -639,7 +639,7 @@ shared_sample() {
       fi
       out="$(agent-queue add --priority high --from shepherd --project "$FLEET_SHARED_RED_PROJECT" --tags '#size/s' \
         --slug "shared-red-$cm" --repeat --title "fix(test): $cm red on several branches at once" \
-        "$reason. One test red on several branches at once is a shared cause, not any one branch's work, and every branch gates again into it until it is owned. You own it: reproduce $test on a clean origin/main first. If it fails there, land a quarantine line for it in scripts/test/quarantine.txt (an expiry and this item's board row, docs/operations/ci.md rule 5) through a normal gate, then fix the cause and remove the line. If it passes on main, it is the branches' shared base (a pin, an asset): name it on the agent board and close this item." 2>&1)"
+        "$reason. One test red on several branches at once is a shared cause, not any one branch's work, and every branch gates again into it until it is owned. You own it: reproduce $test on a clean origin/main first. If it fails there, land a quarantine line for it in config/ci/quarantine.txt (an expiry and this item's board row, docs/operations/ci.md rule 5) through a normal gate, then fix the cause and remove the line. If it passes on main, it is the branches' shared base (a pin, an asset): name it on the agent board and close this item." 2>&1)"
       # A queued add prints `<state> <slug> -> <item file>`; a board-only one (agent-queue overflow_row)
       # `held <slug> -> <board>:<id>`, and that row owns the test until dispatch starts it. An `inboxed <slug>
       # -> inbox` add filed its row to the outbox and queued nothing, so it owns nothing: read as an item, it

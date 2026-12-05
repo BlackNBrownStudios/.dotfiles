@@ -215,7 +215,7 @@
     {
       "id": "notes-gate-epic",
       "layer": "notes-cli",
-      "who": "a hand session",
+      "who": "a session filing its own row while inbox-triage is off",
       "trigger": "a row that is an epic",
       "skips": "gate",
       "reason": "epics are made once and reviewed by system",
@@ -225,7 +225,7 @@
     {
       "id": "notes-gate-health",
       "layer": "notes-cli",
-      "who": "a hand session",
+      "who": "a session filing its own row while inbox-triage is off",
       "trigger": "health work as `notes improve --check` judges it",
       "skips": "gate",
       "reason": "notes improve refuses it with exit 3, so the board is its only home",
@@ -235,7 +235,7 @@
     {
       "id": "notes-gate-why",
       "layer": "notes-cli",
-      "who": "a hand session or inbox-triage",
+      "who": "a session filing its own row while inbox-triage is off, or inbox-triage",
       "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent or high (not requested, not quick-fault), or sot",
       "skips": "gate",
       "reason": "an evidenced fault or source-of-truth work (the human's scope, delightful-leaf P4)",
@@ -263,10 +263,20 @@
       "active": true
     },
     {
+      "id": "notes-gate-verify-check",
+      "layer": "notes-cli",
+      "who": "fleet-dispatch (AGENTCTL_NAME=fleet-dispatch), filing its own row while inbox-triage is off",
+      "trigger": "a check(epics): verify <epic> row that is #of/<that epic>: the story row of the verify item reconcile_epics queues",
+      "skips": "gate",
+      "reason": "a landed epic needs its verify to close, and the daily cap still holds the row (ask TCxbia keep-cap); refused at the gate, landed_unverified only grew (ar-7586)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "notes-gate-hand-tool",
       "layer": "notes-cli",
-      "who": "a hand session's own tool: a plan's phases or agent-queue's story row",
-      "trigger": "a vouched --origin plan or agent-queue from a hand session, or inbox-triage filing an outbox line that carries #origin/plan or #origin/agent-queue",
+      "who": "a plan's phases or agent-queue's story row, by its carried origin on any writer path",
+      "trigger": "a vouched --origin plan or agent-queue filed while inbox-triage is off, or inbox-triage filing an outbox line that carries #origin/plan or #origin/agent-queue",
       "skips": "gate",
       "reason": "the plan or item was admitted as a whole; its rows are that work, not new work",
       "owner": "human",
@@ -329,26 +339,6 @@
       "trigger": "--dup: the row joins an open one",
       "skips": "cap-count",
       "reason": "it files no new row",
-      "owner": "human",
-      "active": true
-    },
-    {
-      "id": "notes-similar-person",
-      "layer": "notes-cli",
-      "who": "the human at a terminal",
-      "trigger": "a writer with no claude ancestor, queue item or runner",
-      "skips": "similar-rows",
-      "reason": "the person knows their own board",
-      "owner": "human",
-      "active": true
-    },
-    {
-      "id": "notes-similar-hand-tool",
-      "layer": "notes-cli",
-      "who": "a hand session's own tool: a plan's phases or agent-queue's story row",
-      "trigger": "a vouched --origin plan or agent-queue from a hand session",
-      "skips": "similar-rows",
-      "reason": "a plan was checked as a whole; a story row is the item's own copy",
       "owner": "human",
       "active": true
     },

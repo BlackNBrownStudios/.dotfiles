@@ -53,7 +53,7 @@ q=.; a=("$@")
 for i in "${!a[@]}"; do [ "${a[$i]}" = --jq ] && q="${a[$((i + 1))]}"; done
 case "$*" in
   "workflow run"*) echo "$*" >> "$FX/dispatched"; echo https://github.com/acme/game/actions/runs/99; exit 0 ;;
-  *contents/.github/ci-budgets.json*) [ -e "$FX/budgets" ] || exit 1; cat "$FX/budgets"; exit 0 ;;
+  *contents/config/ci/ci-budgets.json*) [ -e "$FX/budgets" ] || exit 1; cat "$FX/budgets"; exit 0 ;;
   # The version's tag, then $FX/gametags (a JSON array of the cut's game refs, v1.2.10 too).
   *matching-refs/tags/*) [ -e "$FX/norefs" ] && exit 1; [ "$(cat "$FX/tag")" = 1 ] && j="$(jq -c '[{ref: "refs/tags/v1.2.0"}] + .' "$FX/gametags" 2>/dev/null || echo '[{"ref":"refs/tags/v1.2.0"}]')" || j='[]' ;;
   # GitHub answers 404 for a commit the repo does not have ($FX/nocommit).
@@ -199,6 +199,17 @@ board() {
   [ ! -e "$F/dispatched" ]
 }
 
+@test "stats past the 128 KiB one-argument limit still hold an unverified epic's early cut (ar-7445)" {
+  jq -c '. + [range(3000) | {profile: "p", name: "pad\(.)", epics: [{id: "pad-\(.)", verified: true}]}]' "$F/stats.json" > "$F/stats.big"
+  mv "$F/stats.big" "$F/stats.json"
+  [ "$(wc -c < "$F/stats.json")" -gt 131072 ]
+  board - g-1:done g-9:done
+  RELEASE_CUT_NOW=2026-11-19T08:00 run "$BIN"
+  refute_output --partial 'Argument list too long'
+  assert_output --partial 'epic(s) g-9 closed without proof of the outcome; cuts at 2026-11-20T22:00'
+  [ ! -e "$F/dispatched" ]
+}
+
 @test "before its time with open rows it is not ready and names them (negative control: nothing dispatched)" {
   board - g-1:open g-2:done
   RELEASE_CUT_NOW=2026-11-20T21:59 run "$BIN"
@@ -271,10 +282,10 @@ board() {
   run "$BIN" --dry-run
   assert_success
   assert_output --partial 'would dispatch cut.yml on acme/game: version=1.2.0 sha=ccc, then wait ?s on it'
-  assert_output --partial '; no cut.yml budget in acme/game .github/ci-budgets.json'
+  assert_output --partial '; no cut.yml budget in acme/game config/ci/ci-budgets.json'
   run "$BIN"
   assert_failure
-  assert_output --partial 'has no cut.yml budget in .github/ci-budgets.json on main'
+  assert_output --partial 'has no cut.yml budget in config/ci/ci-budgets.json on main'
   grep -qF -- '-d release-cut:nobudget-game@v1.2.0' "$F/paged"
   [ ! -e "$F/dispatched" ]
   # NEGATIVE CONTROL: the row back and a STEP_TIMEOUT the wait fits, it dispatches.
@@ -383,6 +394,15 @@ board() {
   run "$BIN"
   assert_failure
   assert_output --partial 'FAILED notes projects --stats --json gave no stats'
+  [ ! -e "$F/dispatched" ]
+}
+
+@test "stats jq cannot read (an entry that is not an object) fail that project's cut instead of reading as no unverified epic (ar-7445)" {
+  echo '[5]' > "$F/stats.json"
+  board - g-1:done g-9:done
+  RELEASE_CUT_NOW=2026-11-19T08:00 run "$BIN"
+  assert_failure
+  assert_output --partial "FAILED game v1.2.0: cannot read its epics' proof from the stats, so no early cut"
   [ ! -e "$F/dispatched" ]
 }
 

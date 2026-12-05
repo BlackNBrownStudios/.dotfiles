@@ -355,6 +355,8 @@ esac; exit 0'
   run grep -c -- "--plan $SANDBOX/orphan.md " "$NOTES_FIXTURE/aq-adds"
   assert_output 0
   grep -q "plans left for another day: 1 (2 phases, 0 of them more than a whole day's); reconcile_plans files at most 4 phases a day (DISPATCH_PLAN_RECONCILE_DAY), 4 filed today" "$FLEET_DISPATCH_DIR/log.md"
+  # the plan it left is named for fleet-bench's plans_unqueued, which leaves it out (plan_held_today, ar-6523)
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'day
   # the same day, the next pass: the budget is spent, nothing filed and nothing said again
   DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
   assert_equal "$(adds)" 2
@@ -365,6 +367,8 @@ esac; exit 0'
   DISPATCH_PLAN_RECONCILE_DAY=4 run reconcile_plans
   assert_equal "$(adds)" 3
   grep -qxF "$SANDBOX/orphan.md"$'\t'"2,3"$'\t'"2"$'\t'"$(date +%F)" "$FLEET_DISPATCH_DIR/plans-filed"
+  # NEGATIVE CONTROL: filed, it is no longer held; each pass rewrites the record
+  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
 }
 
 @test "reconcile_plans files nothing when DISPATCH_PLAN_RECONCILE_DAY is 0 or not a count, and says so once a day (ar-7060)" {
@@ -374,12 +378,16 @@ esac; exit 0'
   assert_equal "$(adds)" 0
   # a pass that files nothing still says so, once a day, naming the plan no whole day fits
   grep -q "plans left for another day: 1 (2 phases, 1 of them more than a whole day's); reconcile_plans files at most 0 phases a day" "$FLEET_DISPATCH_DIR/log.md"
+  # more phases than a whole day's: held as big, which files only by hand
+  assert_equal "$(cat "$FLEET_DISPATCH_DIR/plans-held")" "$SANDBOX/orphan.md"$'\t'"$(date +%F)"$'\t'big
   DISPATCH_PLAN_RECONCILE_DAY=0 run reconcile_plans
   assert_equal "$(grep -c 'plans left for another day' "$FLEET_DISPATCH_DIR/log.md")" 1
   DISPATCH_PLAN_RECONCILE_DAY=lots run reconcile_plans
   assert_success
   assert_output --partial 'DISPATCH_PLAN_RECONCILE_DAY=lots is not a count of phases'
   assert_equal "$(adds)" 0
+  # a pass that files nothing for a bad budget holds nothing either, so the record clears (ar-6523)
+  [ -e "$FLEET_DISPATCH_DIR/plans-held" ] && [ ! -s "$FLEET_DISPATCH_DIR/plans-held" ]
   # NEGATIVE CONTROL: a budget that fits the plan files it
   DISPATCH_PLAN_RECONCILE_DAY=2 run reconcile_plans
   assert_equal "$(adds)" 1
@@ -538,6 +546,44 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   reconcile_epics
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
+}
+
+# died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).
+died() {
+  agent-queue move "$1" done --status failed >/dev/null
+  agent-queue set "$1" "note=${2:-session game-agent-3 ended before it closed the item}" >/dev/null
+}
+
+@test "reap queues an epic's verify again when its session died, DISPATCH_FIX_TRIES runs in all (ar-7592)" {
+  project game beta "$SANDBOX/repos/game"
+  jq '.trackers.game += {code: "gm", lab: "bnb"}' "$DISPATCH_PROJECT_MAP" >"$SANDBOX/map.new" && mv "$SANDBOX/map.new" "$DISPATCH_PROJECT_MAP"
+  epics_fixture '[{"name": "game", "profile": "bnb", "epics": [
+      {"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 3},
+      {"id": "gm-6", "title": "lobby", "system": "ui", "open": 0, "done": 2}]}]'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug | sort | paste -sd,)" 'verify-gm-5-3,verify-gm-6-2'
+  # gm-5's session died: its next try has its own slug; gm-6 failed for another reason and stays spent
+  # (negative control), as does a died note that is only an older run's (`was:`)
+  died verify-gm-5-3 'session game-agent-3 ended before it closed the item (end_reason: stopped)'
+  died verify-gm-6-2 'PR o/r#1 closed unmerged; session game-agent-4 ended; was: session game-agent-4 ended before it closed the item'
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  run agent-queue show verify-gm-6-2-t2 --json
+  assert_failure
+  assert_equal "$(jq -r '[.title, .from] | join("|")' <<<"$(agent-queue show verify-gm-5-3-t2 --json)")" 'check(epics): verify gm-5 ranked matches|auto:epics'
+  # the same pass again adds nothing: the try is queued
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  # a try the cap bumped unrun is queued again under its own slug, not counted as a run
+  agent-queue return verify-gm-5-3-t2 --why 'made room for high x: the queue is at its cap of 30' >/dev/null
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t2'
+  # DISPATCH_FIX_TRIES (2) runs died: the slug is spent until the done count moves
+  died verify-gm-5-3-t2
+  reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" ''
+  DISPATCH_FIX_TRIES=3 reconcile_epics
+  assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-3-t3'
 }
 
 @test "reap: a game with a playtest.md files no playtest row, the lane is retired (ar-7223)" {

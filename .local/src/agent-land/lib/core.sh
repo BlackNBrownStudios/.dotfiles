@@ -14,10 +14,11 @@ die() {
 
 # land_failed STEP CAUSE: a landing that stopped goes on the record, where the pipeline line's done
 # node reads it. A dry run lands nothing, and a wrong checkout or an unfinished PR body never began
-# to land, like a refusal (die). Once merged only the bookkeeping failed, and the cause says so.
+# to land, like a refusal (die), and nor did a --outage gate refusal (outage), retried by design once an
+# incident or a quiet time lets it pass; a red outage run is outage-run. Once merged only the bookkeeping failed, and the cause says so.
 land_failed() {
   [ "${dry:-0}" = 1 ] && return 0
-  case "$1" in repo | match | head | review) return 0 ;; esac
+  case "$1" in repo | match | head | review | outage) return 0 ;; esac
   chain_event land land-failed "${project:-}" "${pr_ref:-#${pr:-}}" --item "${item:-}" --pr "${pr_ref:-}" --why "${merged:+merged, but }$1: $2"
 }
 

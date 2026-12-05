@@ -83,16 +83,16 @@ function tblTiles(t, extra = "") {
   const shown = t.states.filter((c, i) => i || c.name !== "all");
   const tiles = shown.map((c) => {
     const on = c === t.states[0] ? !t.state : c.name === t.state;
-    const cls = `tile${on ? " on" : ""}${c.n ? "" : " zero"}${c.tone ? ` t-${c.tone}` : ""}`;
-    return `<button class="${cls}" data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
+    const cls = `kb-tile${on ? " on" : ""}${c.n ? "" : " zero"}`;
+    return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
-  return tiles || extra ? `<div class="tiles stiles">${tiles}${extra}</div>` : "";
+  return tiles || extra ? `<div class="kb-tiles stiles">${tiles}${extra}</div>` : "";
 }
 
 // A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
 // the chip and the search in force by name, with a button that clears both back to every row
 // (the `all` chip where the table has one), so an empty view is never a dead end.
-function tblEmpty(t, none, cls = "card muted") {
+function tblEmpty(t, none, cls = "kb-card muted") {
   if (!t.total) return `<div class="${cls}">${esc(none)}</div>`;
   const chip = t.state || t.states?.[0]?.name || "", q = (t.q || "").trim();
   const all = t.states?.some((c) => c.name === "all") ? "all" : "";

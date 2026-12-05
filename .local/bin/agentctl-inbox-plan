@@ -10,19 +10,21 @@
 # an approach, checks, a size and a split. Every write is the CLI's: `ptask edit --exact` takes
 # #plan off and adds the plan as detail lines, `ptask tag` puts the row under the epic the plan
 # names (reparent_args), `ptask add` adds each split row. A refusal is in
-# the ingest record, so later passes skip the row until its words change. `--kick` starts this
+# the ingest record, so later passes skip the row until its words change; the model's own "needs
+# info" refusal leaves the pass BLOCKED, not FAILED (ar-7443), a malformed plan fails it. `--kick` starts this
 # runner's unit, without waiting, when a row waits and its budget has room for the call; the inbox
 # sweep and fleet-dispatch's skip_exits call it after they tag rows. How it all fits: notes-cli
 # README, "Intake".
 #
 # --backfill briefs instead (notes-cli README, "The brief"): it takes the open agent rows the board
-# feed marks `unbriefed` (no #plan; those are the planner's), board by board, and writes only the
-# brief's missing keys, never the row's words, size, split or parent. --max caps the pass's model
-# calls (default INBOX_PLAN_MAX). A row the model cannot brief from its words, details and code is
-# refused as "needs info", never given an invented check, and later passes skip it until its words
-# or detail lines change. A doing row is left alone: the session working it owns its brief. A hand
-# run in a window the human opened (README, "Proving the intake runners"): it reports no outcome for
-# the runner, and a needs-info refusal does not fail it.
+# feed marks `unbriefed`, those aimed at a later release included (no #plan; those are the
+# planner's), board by board, and writes only the brief's missing keys, never the row's words,
+# size, split or parent. --max caps the pass's model calls (default INBOX_PLAN_MAX). A row the
+# model cannot brief from its words, details and code is refused as "needs info", never given an
+# invented check, and later passes skip it until its words or detail lines change. A doing row is
+# left alone: the session working it owns its brief. A hand run in a window the human opened
+# (README, "Proving the intake runners"): it reports no outcome for the runner, and a needs-info
+# refusal does not fail it.
 #
 # A row the person asked for (#requested) is theirs to review: unless it carries #go, it is held
 # instead, `fleet-dispatch start --mode plan` opening a plan-mode session that writes a phased plan
@@ -61,7 +63,7 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
-DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""
+DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""
 SAY_PREFIX='inbox-plan'
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
@@ -80,13 +82,16 @@ WAITING_JQ='[.rows[] | select(.state == "open" and .id != null and (.text | test
 DETAILS_SIG='def sig: "\((.details // []) | length)/\((.details // []) | join("\n") | length)";'
 # --backfill: the open agent rows with no brief (the feed's `unbriefed`, doctor's `no brief` test;
 # not doing, a session owns that one) the record has not refused with these details, and no #plan
-# row (the planner's own), board by board, oldest first.
+# row (the planner's own), board by board, oldest first. The feed's `later` rows too (read_board
+# --later): doctor counts a row aimed at a later release, and it is dispatched once that opens.
+# Each board's open-version rows come first, so --max spends its calls on the rows dispatch can
+# take now.
 # shellcheck disable=SC2016 # jq source, not shell
-BACKFILL_JQ="$DETAILS_SIG"'[.rows[] | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
+BACKFILL_JQ="$DETAILS_SIG"'[((.rows[] | .aimed_later = false), (.later[]? | .aimed_later = true)) | select(.state == "open" and .lane == "agent" and .id != null and .unbriefed == true)
   | select(.text | test("(^| )#plan( |$)"; "i") | not)
   | select($only == "" or .project == $only)
   | select($seen[.project + "\t" + .text + "\t" + sig] | not)
-  | .hold = false] | sort_by(.project, .since // "") | .[]'
+  | .hold = false] | sort_by(.project, .aimed_later, .since // "") | .[]'
 
 # The open plan items of requested rows, each a session that waits on the person or is building
 # what they approved: what INBOX_PLAN_REVIEW_MAX counts.
@@ -96,7 +101,9 @@ REVIEWS_JQ='[.[] | select(.mode == "plan" and ((.tags // "") | test("(^| )#?requ
 # seen: the record's refused rows, by project and words. A refusal for an #of/ in --text was this
 # script's fault, not the row's (it typed the plan's epic there before reparent_args), so it holds
 # no row, and the rows it refused are planned again. A backfill reads only its own refusals, keyed
-# on the details signature as well, so a row given more detail lines is briefed again.
+# on the details signature as well, so a row given more detail lines is briefed again. main hands it
+# to jq on stdin, never as an argument: past 128 KiB (MAX_ARG_STRLEN) jq never ran, so no row was
+# picked (ar-7449, as release-cut's stats in ar-7445).
 seen() {
   [ -s "$RECORD" ] || { echo '{}'; return; }
   jq -cn --argjson bf "$BACKFILL" '[inputs | select(.action == "refused") | (.why // "") as $w
@@ -107,6 +114,7 @@ seen() {
 }
 
 # refused <project> <why> <text> [<details sig>]: a backfill's refusal names the row's details.
+# FAILED is the summary's "refused" count, never the verdict: rc and DECLINED decide that.
 refused() {
   local why="$2"
   [ -z "${4:-}" ] || why="backfill: $2 (details $4)"
@@ -115,6 +123,17 @@ refused() {
   FAILED=$((FAILED + 1))
   [ "$DRY" = 1 ] || notes ingest record --action refused --from "$1" --why "$why" -- "$3" >/dev/null \
     || say "$1: not recorded as refused: $3"
+}
+
+# brief_refused <project> <text> <details sig>: record plan_brief's BRIEF_FAULT as a refusal. 3 for
+# one that is not a failed pass: any backfill refusal (a row to drop or ask about), or the model's own
+# "needs info" in a plan pass, which goes to the drop review and leaves the pass BLOCKED (ar-7443).
+# 1 for a malformed plan (no goal, no check): that pass failed.
+brief_refused() {
+  refused "$1" "$BRIEF_FAULT" "$2" "$3"
+  [ "$BACKFILL" = 1 ] && return 3
+  [ -n "$BRIEF_DECLINED" ] || return 1
+  DECLINED=$((DECLINED + 1)); return 3
 }
 
 # add_splits <project> <id> <lane> <split row>...: add each split row under <id>, then write the
@@ -175,9 +194,9 @@ split_fault() {
 # the row lacks (edit --detail appends, so a key it has would be written twice).
 plan_brief() {
   local row="$1" ans="$2" no has="" goal
-  BRIEF_FAULT=""
+  BRIEF_FAULT="" BRIEF_DECLINED=""
   no="$(jq -r '.refuse // "" | tostring' <<<"$ans" | clean 160)"
-  [ -z "$no" ] || { BRIEF_FAULT="needs info: $no"; return 1; }
+  [ -z "$no" ] || { BRIEF_FAULT="needs info: $no"; BRIEF_DECLINED=1; return 1; }
   [ "$BACKFILL" = 1 ] && has=" $(jq -r '[.details[]? | capture("^(?<k>goal|check|ctx|out|approach|src): ").k] | unique | join(" ")' <<<"$row") "
   if [[ "$has" != *" goal "* ]]; then
     goal="$(jq -r '.goal // "" | tostring' <<<"$ans" | clean 200)"
@@ -265,8 +284,7 @@ plan_row() {
 
   local size new d r why
   local -a dets=() rows=()
-  # A backfill's refusal is a row to drop or ask about, not a failed pass: 3.
-  plan_brief "$row" "$ans" || { refused "$p" "$BRIEF_FAULT" "$text" "$sig"; [ "$BACKFILL" = 1 ] && return 3; return 1; }
+  plan_brief "$row" "$ans" || { brief_refused "$p" "$text" "$sig"; return; }
   [ "$BACKFILL" = 1 ] && { brief_row "$p" "$id" "$lane" "$raw" "$text"; return; }
   mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
@@ -354,7 +372,7 @@ hold_row() {
   HELD=$((HELD + 1))
 }
 
-# parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL and INBOX_PLAN_MAX; returns 2 on a
+# parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL (and FEED) and INBOX_PLAN_MAX; returns 2 on a
 # bad one, and 1 after --help, which main ends the run on with 0.
 parse_args() {
   while [ $# -gt 0 ]; do
@@ -362,7 +380,7 @@ parse_args() {
       --dry-run) DRY=1; shift ;;
       --project) ONLY="${2:-}"; [ $# -ge 2 ] || { say "--project takes a name"; return 2; }; shift 2 ;;
       --kick) KICK=1; shift ;;
-      --backfill) BACKFILL=1; shift ;;
+      --backfill) BACKFILL=1; FEED=--later; shift ;;
       --max) MAX="${2:-}"; [ $# -ge 2 ] || { say "--max takes a number"; return 2; }; shift 2 ;;
       -h|--help) sed -n '2,5p' "$0"; return 1 ;;
       *) say "unknown argument: $1"; return 2 ;;
@@ -379,14 +397,14 @@ main() {
   local dir board rows rc=0 r row summary verdict open slots=0 tries=0 holds=0 blind='' want=''
   dir="$(notes config 2>/dev/null | sed -n 's/^state  *//p')"
   [ -n "$dir" ] && RECORD="$dir/ingest.jsonl"
-  if ! read_board; then
+  if ! read_board ${FEED:+"$FEED"}; then
     [ "$KICK$DRY$BACKFILL" != 000 ] || proof_report "$NAME" FAILED
     return 1
   fi
   board="$BOARD"
   local pick="$WAITING_JQ"
   [ "$BACKFILL" = 1 ] && pick="$BACKFILL_JQ"
-  rows="$(jq -c --arg only "$ONLY" --argjson seen "$(seen)" "$pick" <<<"$board")"
+  rows="$( { seen; printf '%s\n' "$board"; } | jq -cn --arg only "$ONLY" 'input as $seen | input | '"$pick")"
   if grep -q '"hold":true' <<<"$rows"; then
     if open="$(agent-queue list --json --state active 2>/dev/null | jq -s "$REVIEWS_JQ" 2>/dev/null)" && [ -n "$open" ]; then
       slots=$((INBOX_PLAN_REVIEW_MAX - open))

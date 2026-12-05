@@ -99,27 +99,26 @@ pub(super) fn note_refused(writer: &Writer, inbox: bool) {
     if let Some(o) = &writer.refused {
         let then = if inbox {
             "the row goes to the outbox"
+        } else if writer.self_files() {
+            "the row is filed under triage's gate and cap (inbox-triage is off)"
         } else {
-            "the session checks the row itself"
+            "the row is filed with no origin"
         };
         eprintln!("--origin {o} is neither this runner's AGENTCTL_NAME nor the script that ran notes, so {then}");
     }
 }
 
-/// What `ptask add` exits with when a hand session's add has a shortlist entry it has not named
-/// in `--checked`: no row was written, and the shortlist is on stdout.
-pub const EXIT_SHORTLIST: i32 = 5;
-
-/// The `why` of a row a hand session filed after its own [`self_check`].
-pub(super) const SELF_CHECK: &str = "self-check";
+/// The `why` of a row a writer filed itself while inbox-triage was off ([`Writer::self_files`]).
+pub(super) const TRIAGE_OFF: &str = "triage-off";
 
 /// How many rows the shortlist shows, as many as triage shows its model.
 pub(super) const SHORTLIST_TOP: usize = 5;
 
 /// A feature epic, `epic(<system>): <outcome>`, names one of the project's systems
 /// (`project-stage-check <p> --list`, the check `epic_new` ran in bash). A standing epic
-/// (`... to standard`) is the system's to file and passes here; [`self_check`] refuses it a hand
-/// session. With no systems command (the second pass of [`add_via`]) there is nothing to check.
+/// (`... to standard`) is the system's to file and passes here; [`session_grammar`] refuses it a
+/// session. With no systems command (the second pass of [`intake::file`]) there is nothing to
+/// check.
 pub(super) fn refuse_unknown_system(text: &str, canon: &str, systems: Option<&str>) -> Result<()> {
     let line = format!("- [ ] {text}");
     let Some(bin) = systems.filter(|_| crate::epics::is_epic(&line) && !standing_title(&line))
@@ -150,18 +149,11 @@ pub(super) fn standing_title(line: &str) -> bool {
         .ends_with(" to standard")
 }
 
-/// Triage's checks, run by a hand session on its own add before it writes; the twin refusals and
-/// [`projects::row_findings`] ran already. The row, unless it is an epic, carries a priority (triage's priority rubric, `~/.config/inbox-triage/rules/priority.md`
-/// judges which), a hand session files no standing epic, and every open row on either lane that
-/// [`similar`] lists for it is one the session named in `checked`. Ok(the ids shown) to write;
-/// Err([`EXIT_SHORTLIST`]) with the shortlist printed when one is not named.
-pub(super) fn self_check(
-    p: &Profile,
-    name: &str,
-    text: &str,
-    row: &str,
-    checked: &[String],
-) -> Result<std::result::Result<Vec<String>, i32>> {
+/// Triage's grammar for a session's own row ([`Writer::held_to_grammar`]), beside the board's
+/// [`projects::row_findings`]: the row, unless it is an epic, carries a priority (triage's
+/// priority rubric, `~/.config/inbox-triage/rules/priority.md`, judges which), and it is no
+/// standing epic, which notes files itself.
+pub(super) fn session_grammar(row: &str) -> Result<()> {
     // An epic carries none: it ranks as its most urgent open row (`projects::row_findings` refuses one).
     if md::task_priority(row).is_none() && !crate::epics::is_epic(row) {
         bail!("a row from a session carries #urgent, #high, #normal or #low, judged by triage's priority rubric (~/.config/inbox-triage/rules/priority.md), so nothing was added");
@@ -169,30 +161,7 @@ pub(super) fn self_check(
     if crate::epics::is_epic(row) && standing_title(row) {
         bail!("a standing epic (`<system> to standard`) is filed by notes and project-stage-check, never by a session, so nothing was added");
     }
-    let lanes = both_lanes(p, name)?;
-    let plans = epic_plans(p, name, row, &lanes)?;
-    let hits = shortlist(&lanes, &plans, text);
-    let mut shown: Vec<String> = Vec::new();
-    for id in hits.iter().filter_map(|h| h.id.clone()) {
-        if !shown.contains(&id) {
-            shown.push(id);
-        }
-    }
-    let missing: Vec<&String> = shown.iter().filter(|id| !checked.contains(id)).collect();
-    if missing.is_empty() {
-        return Ok(Ok(shown));
-    }
-    let what = if crate::epics::is_epic(row) {
-        "the open rows, epics and live plans most like it"
-    } else {
-        "similar open rows"
-    };
-    eprintln!(
-        "{what} on {name}: read each, then join the one that is this work, or rerun with --checked {} when none is",
-        shown.join(",")
-    );
-    print_hits(&hits);
-    Ok(Err(EXIT_SHORTLIST))
+    Ok(())
 }
 
 /// Each lane's sheet text, human first (empty with no sheet): what [`shortlist`] reads.
@@ -264,7 +233,7 @@ impl Kind {
 }
 
 /// One shortlist entry: its [`share`] with the text, what it is, the lane of its row (a plan's:
-/// its epic's), the id a session names on `--checked` (a plan's: its epic's) and its text.
+/// its epic's), its row's id (a plan's: its epic's) and its text.
 pub(super) struct Hit {
     pub(super) pct: usize,
     pub(super) kind: Kind,
@@ -285,7 +254,7 @@ impl Hit {
     }
 }
 
-/// The shortlist a hand session's add of `text` is checked against, from each lane's sheet text:
+/// The shortlist `ptask similar --epic` prints for `text`, from each lane's sheet text:
 /// the [`SHORTLIST_TOP`] open rows of both lanes most like it, best first. An epic gets slots of
 /// its own after them, which rows cannot crowd out: the [`EPIC_SHORTLIST_TOP`] open epics most
 /// like it that the rows did not list, then as many of `plans` that serve an open epic, ranked by
@@ -352,7 +321,7 @@ pub(super) fn shortlist(
     hits
 }
 
-/// The shortlist as `add` prints it on exit 5: `id<TAB>percent<TAB>lane<TAB>text`, `-` for a row
+/// The shortlist as `ptask similar --epic` prints it: `id<TAB>percent<TAB>lane<TAB>text`, `-` for a row
 /// with no id yet.
 pub(super) fn print_hits(hits: &[Hit]) {
     for h in hits {
@@ -528,8 +497,8 @@ pub(super) fn similar_where<'a>(
 /// `notes ptask <name> similar <text> [--top N] [--json]`: the open rows closest to `text`, TSV
 /// `id<TAB>percent<TAB>row text` (`-` for a row with no id yet), or one JSON array of
 /// `{id, percent, text, kind, lane}`. Reads only: the triager shows a model these few rows, not
-/// the board. With `epic` it is the [`shortlist`] `add` checks a hand session's row against, on
-/// both lanes whatever `lane` is, printed as `add` prints it ([`print_hits`]): for an epic, the
+/// the board. With `epic` it is the [`shortlist`], on both lanes whatever `lane` is, printed by
+/// [`print_hits`]: for an epic, the
 /// open epics and live plans most like it too, which plan-standard.sh holds an `epic: new` to.
 /// The arguments of `ptask similar`.
 #[derive(clap::Args)]

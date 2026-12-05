@@ -306,7 +306,7 @@ cmd_adopt_prs() {
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
-    # admit's own line, since its exits are not the cap's alone: 5 is also a similar-rows shortlist, 6 any
+    # admit's own line, since its exits are not the cap's alone: 5 is also a board-only add, 6 any
     # board refusal. Only a full queue stops the pass; any other refusal is this PR's.
     if [ "$rc" -ne 0 ] && grep -q 'held by admission' <<<"$out"; then logline "adopt-prs: the queue cap held $slug ($ref); the next probe tries again"; break; fi
     [ "$rc" -eq 0 ] || { say "adopt-prs: could not queue $slug for $ref: ${out##*$'\n'}"; continue; }

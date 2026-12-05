@@ -114,10 +114,8 @@ setup() {
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  # This machine's MemAvailable for its free share (local_share): 90% free unless a test is about it.
-  export DISPATCH_PROC_MEMINFO="$SANDBOX/meminfo"
-  printf 'MemTotal: 1000 kB\nMemAvailable: 900 kB\n' > "$DISPATCH_PROC_MEMINFO"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
+  export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
   export DISPATCH_PER_PASS=1   # one start a pass unless a test is about it; the shipped default, 0, is no cap
@@ -255,6 +253,8 @@ case "${args[0]}" in
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
             marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
+            # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
+            dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
       done | jq -sc "{rows: map(select(.state != \"done\")), done: map(select(.state == \"done\")), $of}" |
         # $F/later.version names a release past the open one (v2.0.0): its open rows answer only --id, as the real feed lists the open release alone
@@ -268,7 +268,9 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"   # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the daily cap)
+    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
+    # and, on its second line, the reason notes says on stderr
+    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
     [ -f "$f" ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
@@ -490,26 +492,21 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
-# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
-# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
-landing_rows() {
-  local p="$1"; shift
-  fleet_state 0
-  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
-    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+# cluster_red <projects>: those projects are cluster work and the k3s cluster reads red, so their items wait
+# (the hold scoped to a project).
+cluster_red() {
+  export DISPATCH_CLUSTER_PROJECTS="$1"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
 }
 
-# held_game_app_row: a game queue item the game repo's deep landing queue holds (the one hold scoped to a
-# repo), and an app board row it does not
+# held_game_app_row: a game queue item a red cluster holds, and an app board row it does not
 held_game_app_row() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   verdict app human 'fix app crash' dispatch
-  export DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  cluster_red game
 }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
@@ -991,6 +988,7 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
+# WORKER_LOCAL=1 makes it the workstation (ansible_connection: local), a worker while this machine holds the lease.
 # A test writes the dirs the worker has no checkout of, one a line, to $NOTES_FIXTURE/ssh.missing: the probe's "missing" section.
 worker() {
   export FLEET_INVENTORY="$SANDBOX/inventory.yml"
@@ -1005,6 +1003,7 @@ all:
         razer-laptop:
           ansible_host: 192.0.2.26
           ansible_user: kb
+          ${WORKER_LOCAL:+ansible_connection: local}
     fleet_workers:
       vars:
         fleet_max_live: ${WORKER_MAX_LIVE:-1}

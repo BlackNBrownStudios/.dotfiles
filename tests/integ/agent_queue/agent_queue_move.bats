@@ -164,7 +164,7 @@ load 'common'
 @test "requeue --hold of a hand-queued item with no board row files no row and waits in queued/ (ar-4237)" {
   story_notes
   export AGENT_HOLD_DIR="$SANDBOX/holds"
-  # The row write is refused at add (a shortlist, a failed notes), so the item starts with none.
+  # The row write is refused at add (a failed notes), so the item starts with none.
   echo 1 > "$NOTES_FIXTURE/story.rc"; echo "notes failed" > "$NOTES_FIXTURE/story.out"
   "$AQ" add --project level --running --slug hand "feat(menu): fill the store forms" >/dev/null 2>&1
   rm "$NOTES_FIXTURE/story.rc"
@@ -484,12 +484,14 @@ notes --profile bnb ptask game --agent run gm-9"
   "$AQ" move red queued --cause fix-ci --end limit >/dev/null
   run tail -n 1 "$NOTES_FIXTURE/calls.log"
   assert_output 'model-lane outcome r-red2 unrated --cause limit'
-  # A trainee's no-diff run that said why (already-fixed, blocked) files unrated: no model's miss.
-  for s in afx blk; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; "$AQ" set "$s" "lane_run=r-$s" >/dev/null; done
+  # A trainee's no-diff run that said why (already-fixed, blocked) files unrated: no model's miss. So does a
+  # partial's first requeue for its final landing: its PR merged (settle_partial, ar-7426).
+  for s in afx blk prt; do "$AQ" add --project game --running --slug "$s" "$s" >/dev/null; "$AQ" set "$s" "lane_run=r-$s" >/dev/null; done
   "$AQ" move afx queued --cause already-fixed >/dev/null
   "$AQ" move blk queued --cause blocked >/dev/null
-  run grep -E '^model-lane outcome r-(afx|blk) ' "$NOTES_FIXTURE/calls.log"
-  assert_output $'model-lane outcome r-afx unrated --cause already-fixed\nmodel-lane outcome r-blk unrated --cause blocked'
+  "$AQ" move prt queued --cause partial >/dev/null
+  run grep -E '^model-lane outcome r-(afx|blk|prt) ' "$NOTES_FIXTURE/calls.log"
+  assert_output $'model-lane outcome r-afx unrated --cause already-fixed\nmodel-lane outcome r-blk unrated --cause blocked\nmodel-lane outcome r-prt unrated --cause partial'
 }
 
 @test "handoff passes a running item to a fresh session: its pushed branch as salvage, its note, an unrated end; refused while its work is not pushed (ar-2777)" {
@@ -578,13 +580,13 @@ notes --profile bnb ptask game --agent run gm-9"
   assert_failure
   assert_output --partial 'a has handed off 2 times (AGENT_HANDOFF_MAX 2): finish it in this session'
   [ -n "$(item running a)" ]
-  # A partial item is requeued by reap whatever its checks, so it is not parked for a PR: refused, still running.
+  # A partial item hands off awaiting its PR too: reap parks it on that PR (settle_partial partial_awaits). It was
+  # refused, and bar-231's session waited 14h on its final landing's checks (ar-7559).
   "$AQ" add --project game --running --slug pt "pt" >/dev/null
   "$AQ" set pt partial=yes >/dev/null
   run "$AQ" handoff pt --note "$NOTE" --dir "$WT" --await o/game#13
-  assert_failure
-  assert_output --partial 'pt is a partial landing'
-  [ -n "$(item running pt)" ]
+  assert_success
+  assert_equal "$(jq -r '[.state, .end_reason, .awaiting, .partial] | join("|")' <<<"$("$AQ" show pt --json)")" "review|handoff|o/game#13|yes"
   # A plain handoff afterwards forgets the wait.
   AGENT_HANDOFF_MAX=9 run "$AQ" handoff a --note "$NOTE" --dir "$WT"
   assert_success

@@ -10,7 +10,7 @@
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
 #   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's exit, and move the #after/ gates on a row sent to the sheet (skip_exits; each run pass does); --dry-run lists them
 #   fleet-dispatch stale [--dry-run] ask about, or keep in improvements.md and drop when #low, each agent row a skip has held DISPATCH_STALE_DAYS days (ask_stale_skips; each run pass does); --dry-run lists them
-#   fleet-dispatch drain [--dry-run] send each row dispatch judged and holds (skip, exit hold) back to intake: dropped `moved: inbox`, its text in the outbox for inbox-triage, a line of drain.tsv each (cmd_drain; by hand or an item, after the judge and `exits`: no pass runs it)
+#   fleet-dispatch drain [--dry-run] send each row dispatch judged and holds (skip, exit hold) back to intake: dropped `moved: inbox`, its text in the outbox for inbox-triage, a line of drain.tsv each (cmd_drain; by hand or an item, after the judge and `exits`: no pass runs it; nothing while inbox-triage is off)
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
@@ -57,7 +57,7 @@
 #   fleet-dispatch item-end H SID...   why the H run that claimed those ids ended, from this machine's record (a dispatcher asks the worker it ran on)
 #   fleet-dispatch backfill-end [DAYS]   give every item that closed failed in the last DAYS (30) with no end_reason the one its harness's record says
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
-#   fleet-dispatch canary-close SLUG     the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), or queued again once when its run ended outside the model (timeout, provider)
+#   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
 #   (run, kick, reap, start, fill, promote, pull-after, exits and drain do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their queue-item events into this chain record (worker_records); page when a world's server died
@@ -143,12 +143,12 @@ DISPATCH_CONF_KEYS=(
   DISPATCH_ROLLUP_DAYS DISPATCH_ROLLUP_MIN DISPATCH_ROLLUP_BOARD
   DISPATCH_ROLLUP_TAGS DISPATCH_PROVIDER_HOLD_MIN
   DISPATCH_SPRINT_FLOOR DISPATCH_RUN_FLOOR DISPATCH_STARVED_MIN
-  DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_FINDING_FRESH_MIN DISPATCH_JUDGE_MAX
+  DISPATCH_IDLE_CAP_PCT DISPATCH_FLAP_MOVES DISPATCH_JUDGE_MAX
   DISPATCH_DETAIL_CHARS DISPATCH_PLAN_BACKLOG DISPATCH_EXIT_MAX DISPATCH_STALE_DAYS DISPATCH_STALE_MAX DISPATCH_START_WAIT
   DISPATCH_REAP_GRACE DISPATCH_REAP_CONFIRM DISPATCH_HOST_DEAD DISPATCH_PREEMPT
   DISPATCH_CLEANUP_PROJECTS
   DISPATCH_ASK_FRESH_H DISPATCH_PREEMPT_REST DISPATCH_PLAN_RECONCILE DISPATCH_PLAN_RECONCILE_DAY
-  DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP DISPATCH_LANDING_QUEUE_MAX
+  DISPATCH_EPIC_VERIFY DISPATCH_LANE_FLOOR DISPATCH_CANARY_KEEP
   DISPATCH_REGATE_HOURS
 )
 # EX_CONFIG and EX_TEMPFAIL: dispatch_conf_load below exits with the first, so this loads before it.
@@ -165,10 +165,10 @@ esac
 : "${FLEET_STATE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs cpu_busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
-: "${DISPATCH_PROC_MEMINFO:=/proc/meminfo}"   # the MemAvailable this machine's free share reads (mem_avail_pct)
 : "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
+: "${DISPATCH_CANARY_IDLE_MIN:=60}"   # mechanism: how long a canary top-up that queued nothing holds in its week (canary_idle), a cache bound; 0 asks every pass (the tests)
 . "${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}/../lib/dotfiles-repos.sh"
 : "${DISPATCH_TRAINEE_REPOS:=$PUB}"   # the checkouts a trainee may work in, space-separated: its provider is a free one that sees the row and the repo, so public repos only (trainee_public_why)
 : "${PLANNED_REBOOT_WINDOW_S:=1800}"   # a lost server this soon after a planned reboot's boot does not page (planned_reboot)
@@ -202,6 +202,8 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
 . "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
+# shellcheck source=../lib/triage-routes.sh
+. "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
 WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's key, either shape, for ROW_JQ's triage_red
 # shellcheck source=../src/agent-run/lib/sandbox.sh
@@ -228,6 +230,8 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "$HERE/../lib/end-reasons.sh"
 # shellcheck source=../lib/claude-end.sh
 . "$HERE/../lib/claude-end.sh"
+# shellcheck source=../lib/claude-transcript.sh
+. "$HERE/../lib/claude-transcript.sh"   # session_transcript: last_mode reads a resumed run's transcript on any account
 # The priority table reads with jq and stops the caller when it cannot; a worker verb ranks no row, and the
 # fleet-agent image's ssh session has no jq on PATH (the smoke's `kit` read empty), so only a dispatching pass loads it.
 # shellcheck source=../lib/priority.sh
@@ -273,6 +277,8 @@ MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench'
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted ~/.agent
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
+ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
+: "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
 TRAINEE_DIR="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee"   # <slug>.patch and <slug>.base: the diff a trainee run left and its base, which a batch review applies (cmd_trainee_review, trainee_batch_start)
 TRAINEE_DRY="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/trainee-dry"   # <harness> TAB <epoch> a line: since when each trainee harness with a slot has found no queued or board row it takes (trainee_floor_start), which starved reads
 PROVIDER_ENDS="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/provider-ends.tsv"   # <slug>@<last session id> TAB <source> TAB <hold until epoch, 0 for a run that did not end on the provider>: each recent ended run provider_hold_scan classified, so a run's end is read once
@@ -309,10 +315,10 @@ NO_ROUTE=()   # this pass's "<slug> (<why>)" for items no source with room could
 # (`sprint` 0, row_sprint), its committed rows before the open version's rows it did not commit (`uncommitted`
 # 1, UNCOMMITTED, row_sprint_set), then cleanup of an AI system (cleanup_row), then, while
 # any row's repo gates on an idle pool (`pool_idle`, load_pool_idle), the head of the feed rank (frank's
-# millions: due bucket, priority, #requested, notes-cli Rank::key) and then such a row (pool_term, a
+# millions: due bucket, priority, fault, #requested, notes-cli Rank::key) and then such a row (pool_term, a
 # tie-breaker below every human rank and above age; with no pool idle it orders nothing), then the row's
 # feed rank (`frank`, the `rank` of
-# `notes board --json`: due date, priority, #requested, then oldest, notes-cli src/rank.rs, so the
+# `notes board --json`: due date, priority, a fix row first, #requested, then oldest, notes-cli src/rank.rs, so the
 # order within a project is the board's own and dispatch derives none of it; a row the feed does not
 # rank goes after every ranked one), then worker order, then its kind (kinds.json `rank`: a bug
 # first), then stage.
@@ -425,12 +431,17 @@ def plan_tagged: any(.tags[]?; . == "plan");
 # defines its scope and the expect line of its watch its done state, so it is never unclear (policy.md
 # `clear`): an `unclear` skip of one takes no plan exit and picks reads past it (ar-5240).
 def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(alert\\): ") or test('"$WATCH_KEY_JQ"');
-# triage_queued: a triage red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh), whose one
-# promoter is triage_promote: it tags the item `red watch cause:<id>`, counts its tries, and on an owned: or
-# alert route queues nothing once one closed ok this trip. No fill takes one, since an untagged item is
-# invisible to all of that, and every close reopened the row for the fill to queue again (playground-gate-budget,
-# owned:hc-182, filled twice on 2026-11-30 after triage read its cause owned, ar-6096).
-def triage_queued: triage_red and .project == $ENV.KPI_BOARD;
+# triage_queued: a red row on the board fleet-triage files on (KPI_BOARD, lib/board-keys.sh) whose one promoter is
+# triage_promote: a watch or alert row (triage_red), or a keyed row whose route queues it (the jq named arg
+# triage_queued, from triage_queued_json; a call without it reads none). triage_promote tags the item
+# `red cause:<id>`, counts its tries, queues nothing while another item holds the cause, and on an owned: or alert
+# route nothing once one closed ok this trip. No fill takes one, since an untagged item is invisible to all of
+# that, and every close reopened the row for the fill to queue again (playground-gate-budget, owned:hc-182, filled
+# twice on 2026-11-30 after triage read its cause owned, ar-6096; the agentctl@release-window.service unit row,
+# refilled on 2026-12-03 while the nightly red ar-5746 held its cause, ar-7445). A keyed row no route queues (an
+# unrouted runner red, a lesson guard) the fill may take.
+def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
+  or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
 # the one writer of its lane, so no exit here moves or drops it (skip_exits, ask_stale_skips; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
@@ -450,6 +461,14 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
   | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'
+
+# triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
+# rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
+# route (lib/triage-routes.sh). An unreadable route table routes none, so the fill takes them as before ar-7445.
+triage_queued_json() {
+  jq -r "$ROW_JQ"'select(.project == $ENV.KPI_BOARD and bench_keyed and (triage_red | not))
+    | (.raw // .text // "") | sub("^- \\[.\\] "; "")' <<<"$1" | triage_queued_rows | jq -Rsc 'split("\n") | map(select(length > 0))'
+}
 
 # SPRINT_ROW["<project>\t<id>"]: the open rows of each open sprint, from the board feed's `sprints` (a queued
 # sprint has not started), read by load_sprints from the one board read load_extras makes, or on first use:
@@ -533,8 +552,7 @@ declare -gA REAP_HOST=()
 # harnesses.json `source`) is `canary` and passes, as a trainee start does: it spends no Claude session,
 # and held, the week's set never ran while the fleet sat over its share (ask GDUmQQ, ar-4554); it still
 # counts in n and total. A `sprint` item of a project whose open sprint has slots ($s.slotted, SPRINT_SLOTS)
-# is `sprint slots` and passes: its slots hold it instead (sprint_slots_why). `share_passes` (share_exempt names a door) is the test held_return also applies
-# to an item a finding holds.
+# is `sprint slots` and passes: its slots hold it instead (sprint_slots_why). `share_passes` is true when share_exempt names a door.
 # The one canary predicate: `from: canary`, the field `fleet-triage canary queue` sets and agent-queue's OUTCOME_JQ reads (847 of 847
 # items agree with the tag it also writes, 2026-11-29). is_canary, share_canary, canary_top_up, live_canaries and host_takers use it.
 # shellcheck disable=SC2016
@@ -646,9 +664,13 @@ DIRECT_GUARDED='^(\.github|\.forgejo|\.githooks|\.husky)/'
 # user unit: it gets the service manager's ssh agent, which an ssh exec lacks, and it waits on the
 # sync lock behind a run already under way, where `systemctl start` would join that run and its
 # older fetch. The check, not either exit code, is the verdict: store-sync exits 0 on a SKIP or a
-# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS
-# (the pull on the worker, ssh's own ConnectTimeout the link), so a slow remote holds a pass about
-# two minutes at most.
+# BACKUP that left origin without the write. Each of the two syncs is bounded by WORKER_PULL_SECS,
+# its wait on the sync lock included (the pull on the worker, ssh's own ConnectTimeout the link), so
+# a slow remote holds a pass about two minutes at most; a full sync took 8 to 16s on the busy fleet
+# home (2026-12-02).
+# The push here is a full sync, never `--now`: a --now that finds another waiting on the lock leaves
+# its write to that one and exits at once, so the worker pulled before the running move reached
+# origin, and its session moved the stale queued copy to review (cachyos-x8664-main, 2026-12-02, ar-3439).
 WORKER_PULL_SECS=60
 
 # --- the pane record: what a world's server held, and the one way to reopen it --------------
@@ -708,9 +730,9 @@ FLOOR_SHUT=10
 # into its place), whether its store is in a merge conflict with origin (.sync/conflict: a session
 # there cannot push its queue writes), whether ~/.notes is a clone there (without it every notes and
 # board command fails and git-sync-notes.service fails CHDIR: razer-laptop, 2026-11-19, ar-3784), its CPU temperature from
-# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), and after a "kit" line its
+# its own cpu-temp.sh read_tctl ("-" with no sensor or no lib), its last boot (/proc/stat btime, "-" when unread; the hosts snapshot's boot), and after a "kit" line its
 # `fleet-dispatch kit` (claude, codex, opencode, srt), so a worker with no claude still takes an item
-# on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|->", or "unreachable",
+# on a harness it has: HOST_PROBE[<name>] is "<load> <cores> <ready 0|1> <mem %> <conflict 0|1> <notes 0|1> <tctl C|-> <boot epoch|->", or "unreachable",
 # and HOST_KIT[<name>] the kit, empty from an older fleet-dispatch there (no kit verb). HOST_MAX[<name>] is its fleet_max_live and HOST_FREE[<name>] that less the run units its live sessions hold,
 # and start_items takes each start there off it; HOST_RUNS is the runs that count, the given ones,
 # each gateway run on a worker (live_runs --gateway) and each hand start (live_hand; one here names no worker). After the kit, a "missing" line lists each roster repo (fleet_repos, fleet_repos_extra, passed as
@@ -769,6 +791,7 @@ REPOSED="$DIR/reposed"
 # gets one `takes <row>` phase line a row, appended to its checklist, and a second agent-queue add --plan files them
 # (plan_file_loose); a row so taken is no longer loose, so no later pass files it (read-1-file-ctrl-o-jiggly-quasar P3).
 PLANS_FILED="$DIR/plans-filed"
+PLANS_HELD="$DIR/plans-held"   # the plans the day's last reconcile_plans pass left for another day (plan_held_mark)
 
 # shellcheck source=../src/fleet-dispatch/epics.sh
 . "$HERE/../src/fleet-dispatch/epics.sh"   # reconcile_epics: a verify item per landed epic

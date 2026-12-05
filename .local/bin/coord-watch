@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # coord-watch - the event stream a /coordinate session waits on: one line per chain event
-# (~/.local/state/notes/ingest.jsonl) on a row, item or PR the session still tracks.
+# (~/.local/state/notes/ingest.jsonl) or synced queue move (store-sync's pulled.jsonl) on a row, item
+# or PR the session still tracks.
 #
 #   coord-watch --until <plan.md> [--from <writer>]...   print the first events, then exit 0 (exit 3: no open line, 4: the record ended first)
 #   coord-watch <plan.md> [--from <writer>]...   follow the record, one line per event (exit 3: no open line)
@@ -14,11 +15,19 @@
 # each --from. The session's own writes and bookkeeping actions drop, and so does a child row's
 # progress under a tracked item (CHILD_PROGRESS); every other action passes, so an unlisted failure
 # still reaches the coordinator.
+# Sources: this machine's chain record, which holds only what ran here (the fleet lease holder also
+# imports its workers' lines), and store-sync's pull feed: one item-added, -moved or -claimed line per queue
+# item a pull brought into a new state, so a close on any peer of the store reaches a coordinator on
+# any other (2026-12-03: hc-1467 closed on razer-laptop at 11:06 and the workstation's coordinator
+# slept until 16:45, ar-7518). On the lease holder a worker's close can arrive by both; the pull's
+# line comes within one store-sync of the close.
 # A cursor (the ts of the last event read) makes each re-arm replay what landed while unarmed.
 # Follow mode also writes session-<CLAUDE_CODE_SESSION_ID>.pid (its pid and the plan) while it runs.
 set -euo pipefail
 
 : "${COORD_WATCH_LOG:=$HOME/.local/state/notes/ingest.jsonl}"
+# store-sync feed_pulled writes it, local to this machine (the store's untracked .sync/).
+: "${COORD_WATCH_PULLED:=${AGENT_STORE_DIR:-$HOME/.agent}/.sync/pulled.jsonl}"
 : "${COORD_WATCH_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/coord-watch}"
 # Lines re-read on each arm before the cursor filter: about two weeks of the record's usual rate.
 REPLAY_LINES=20000
@@ -48,7 +57,7 @@ filter() {
   # printed: each match already printed. A prune replaces the record and `tail -F` re-reads it
   # whole, so a match seen again is a replay. A set, not a newest ts: two writers can append out
   # of ts order, and a newest-ts skip would drop the later-written one.
-  local writers=("") since="" cursor="" batch="" deadline="" left tracked kind ts out any=
+  local writers=("") since="" cursor="" batch="" deadline="" left tracked kind ts out any="" last
   local -A printed=()
   [ -n "${AGENT_QUEUE_ITEM:-}" ] && writers+=("$AGENT_QUEUE_ITEM")
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] && writers+=("${CLAUDE_CODE_SESSION_ID:0:8}")
@@ -98,15 +107,15 @@ filter() {
              "| \($text[0:160])"] | join(" ") | gsub("[\n\u001f]"; " "))
       end'; }
   while :; do
-    # --batch: the first match starts the window; reading stops at its end, so the cursor stays
-    # on the last event read and a re-arm replays whatever came after.
+    # --batch: the first match starts the window; reading stops at its end, so the cursor stays on the
+    # newest event read (forward only: tail -F gives the record, then the older feed) and a re-arm replays the rest.
     if [ -n "$deadline" ]; then
       left=$((deadline - EPOCHSECONDS))
       [ "$left" -gt 0 ] && IFS=$'\x1f' read -r -t "$left" kind ts out || break
     else
       IFS=$'\x1f' read -r kind ts out || break
     fi
-    [ -n "$cursor" ] && [ -n "$ts" ] && printf '%s\n' "$ts" > "$cursor"
+    if [ -n "$cursor" ] && [[ "$ts" > "${last:-$since}" ]]; then last=$ts; printf '%s\n' "$ts" > "$cursor"; fi
     [ "$kind" = E ] || continue
     if [ -n "$ts" ]; then
       [ -n "${printed["$ts $out"]+x}" ] && continue
@@ -150,7 +159,7 @@ case "${1:-}" in
     # A board that cannot be read refuses nothing: an unverified id is not a known-bad one.
     unknown="$(grep -E '^[a-z0-9]+(-[a-z0-9]+)+$' <<<"$open" | grep '[0-9]' || true)"
     if [ -n "$unknown" ]; then
-      seen="$(grep -ohF -f <(sed 's/.*/"&"/' <<<"$unknown") "$COORD_WATCH_LOG" 2>/dev/null | tr -d '"' | sort -u || true)"
+      seen="$(grep -ohF -f <(sed 's/.*/"&"/' <<<"$unknown") "$COORD_WATCH_LOG" "$COORD_WATCH_PULLED" 2>/dev/null | tr -d '"' | sort -u || true)"
       unknown="$(grep -vxF -f <(printf '%s\n' "$seen") <<<"$unknown" || true)"
     fi
     if [ -n "$unknown" ]; then
@@ -180,8 +189,9 @@ case "${1:-}" in
     # The filter runs in the background so a TERM (TaskStop, a Monitor's expiry) ends this script at
     # once: bash defers a trap while a foreground command runs, and a script left alive would keep
     # the mark of a watch nobody reads. tail is a process substitution, not a pipe, because a wait
-    # on a pipeline waits for all of it, and tail -F on a quiet record never ends.
-    exec 5< <(tail -n "$REPLAY_LINES" -F "$COORD_WATCH_LOG" 2>/dev/null)
+    # on a pipeline waits for all of it, and tail -F on a quiet record never ends. One tail follows both
+    # sources (-q: no file headers), and -F waits for a pull feed that no sync has written yet.
+    exec 5< <(tail -q -n "$REPLAY_LINES" -F "$COORD_WATCH_LOG" "$COORD_WATCH_PULLED" 2>/dev/null)
     tailpid=$!
     filter "$plan" "$@" --since "$since" --cursor "$cursor" ${until:+--batch "$COORD_WATCH_BATCH_S"} <&5 5<&- &
     trap 'kill "$tailpid" $(jobs -p) 2>/dev/null; exit 143' TERM INT HUP

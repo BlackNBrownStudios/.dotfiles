@@ -410,6 +410,126 @@ pub fn drop_line(p: &Profile, log: &Logger, raw: &str, why: Option<&str>) -> Res
     Ok(0)
 }
 
+/// An automated line `notes outbox file` files: the project it names, the lane (`#agent` is the
+/// agent board), its row text with the routing tags off, its `#want/` channel and carried origin.
+struct Waiting {
+    project: String,
+    lane: crate::agent_sheet::Lane,
+    text: String,
+    want: Option<String>,
+    origin: Option<&'static str>,
+    from: Option<String>,
+}
+
+/// The routing tags an automated line carries that are no part of its row: `#from/<writer>`,
+/// `#want/<channel>`, `#origin/<name>` (`project_tasks::inbox_followup` wrote them).
+const ROUTING: [&str; 3] = ["from/", "want/", "origin/"];
+
+/// `l` as an automated line: one that names its project (`#p:`) and its writer (`#from/`) or the
+/// agent board (`#agent`), is no question (`#ask`, `#investigate`), and whose text is a typed row.
+/// None for any other line, the human's own words among them: those stay for the person.
+fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
+    let project = md::project_tag(&l.raw)?;
+    let tags = md::find_hashtags_cased(&l.text);
+    let tag = |prefix: &str| {
+        tags.iter()
+            .find_map(|t| t.strip_prefix(prefix).map(str::to_string))
+    };
+    let agent = md::agent_tag(&l.text);
+    if md::look_tag(&l.raw).is_some() || (tag("from/").is_none() && !agent) {
+        return None;
+    }
+    let mut text = md::without_agent_tag(&md::without_project_tag(&l.text));
+    for t in tags
+        .iter()
+        .filter(|t| ROUTING.iter().any(|r| t.starts_with(r)))
+    {
+        text = md::drop_tag(&text, &format!("#{t}"));
+    }
+    let text = text.trim().to_string();
+    projects::is_typed(&text).then(|| Waiting {
+        project: project_map::canonical(&project),
+        lane: if agent {
+            crate::agent_sheet::Lane::Agent
+        } else {
+            crate::agent_sheet::Lane::Human
+        },
+        want: tag("want/"),
+        from: tag("from/"),
+        origin: project_tasks::carried_origin(&l.text),
+        text,
+    })
+}
+
+/// `notes outbox file [--dry-run]`: while inbox-triage is off (`stages::triage_off`), file each
+/// automated line waiting in the outbox on its board through `ptask add`'s own path
+/// (`project_tasks::intake::file`, gated and capped as `Writer::self_files` says), and drop the line once
+/// its row is on the board or joined an open twin. A line the gate or the daily cap refuses (exit
+/// 6), or the add refuses, stays, its reason on stderr; the human's own words always stay. While
+/// triage is on the outbox is its own, so this refuses. A dry run prints each line it would file.
+pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
+    if !crate::stages::triage_off() {
+        bail!("inbox-triage is on, so the outbox is its to file: `notes outbox file` runs only while `agentctl enabled inbox-triage` exits 1");
+    }
+    file_lines(p, log, dry, Some(project_tasks::QUEUE_BIN))
+}
+
+/// [`file_waiting`] once triage reads off, `queue` the agent-queue its rows ask for overlapping
+/// live work (`project_tasks::overlap`): a test calls it directly, with none.
+pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&str>) -> Result<i32> {
+    let (mut filed, mut joined, mut left) = (0, 0, 0);
+    for l in lines(p)? {
+        let Some(w) = waiting(&l) else {
+            continue;
+        };
+        if dry {
+            println!("file\t{}\t{}\t{}", w.project, w.lane.name(), w.text);
+            filed += 1;
+            continue;
+        }
+        // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
+        let _sheet = project_tasks::lock(p)?;
+        let rc = project_tasks::intake::file(
+            p,
+            log,
+            &w.project,
+            &w.text,
+            &l.details,
+            None,
+            w.want.as_deref(),
+            w.lane,
+            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue),
+            Some(crate::standing::SYSTEMS_BIN),
+        );
+        let why = match rc {
+            Ok(0) => "filed on its board: inbox-triage is off",
+            Ok(3) => "joined its open twin: inbox-triage is off",
+            Ok(rc) => {
+                eprintln!("left (exit {rc}): {}", l.raw);
+                left += 1;
+                continue;
+            }
+            Err(e) => {
+                eprintln!("left ({e}): {}", l.raw);
+                left += 1;
+                continue;
+            }
+        };
+        drop_line(p, log, &l.raw, Some(why))?;
+        if why.starts_with("filed") {
+            filed += 1;
+        } else {
+            joined += 1;
+        }
+    }
+    if dry {
+        println!("outbox file: {filed} line(s) to file");
+    } else {
+        println!("outbox file: filed {filed}, joined {joined} to an open twin, left {left}");
+    }
+    Ok(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

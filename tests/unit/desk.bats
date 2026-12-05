@@ -71,7 +71,7 @@ on_waybar() { mkdir -p "$(dirname "$STATE")" && echo "bar=waybar-classic" > "$ST
 
 @test "signal reads each chip's number from config.base and the pin config" {
   on_waybar
-  run "$DESK" signal custom/gungan custom/passthrough custom/machines custom/ci
+  run "$DESK" signal custom/gungan custom/passthrough custom/machines custom/chain-review
   assert_success
   run cat "$FX/calls.log"
   assert_output $'pkill -RTMIN+9 -x waybar\npkill -RTMIN+10 -x waybar\npkill -RTMIN+11 -x waybar'
@@ -186,7 +186,7 @@ on_waybar() { mkdir -p "$(dirname "$STATE")" && echo "bar=waybar-classic" > "$ST
 @test "signal under noctalia sends each number once over the plugin IPC, no pkill" {
   printf '#!/usr/bin/env bash\necho "noctalia $*" >> "$FX/calls.log"\n' > "$SANDBOX/bin/noctalia" && chmod +x "$SANDBOX/bin/noctalia"
   mkdir -p "$(dirname "$STATE")" && echo "bar=noctalia" > "$STATE"
-  run "$DESK" signal custom/gungan custom/ci custom/passthrough custom/gungan
+  run "$DESK" signal custom/gungan custom/chain-review custom/passthrough custom/gungan
   assert_success
   run cat "$FX/calls.log"
   assert_output $'noctalia msg plugin dotfiles/chips:chip all refresh 9\nnoctalia msg plugin dotfiles/chips:chip all refresh 10\nnoctalia msg plugin dotfiles/chips:chip all refresh 11'
@@ -442,6 +442,22 @@ print(*bad, sep="\n")
 sys.exit(1 if bad else 0)
 ' "$REPO_ROOT/.config/noctalia/config.toml"
   assert_success
+}
+
+@test "noctalia's work pod is waybar's group/status: the heart, Providers, Needs, then the chain in flow order" {
+  # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
+  # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
+  waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
+  chain="custom/health custom/providers custom/needs custom/chain-inbox custom/projects$(printf ' custom/chain-%s' queued running review done)"
+  run python3 -c '
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+work = next(g for g in c["bar"]["default"]["capsule_group"] if g["id"] == "work")
+print(*(c["widget"][w]["module"] for w in work["members"]))
+' "$REPO_ROOT/.config/noctalia/config.toml"
+  assert_success
+  assert_equal "$output" "$chain"
+  assert_equal "$(echo $waybar_ids)" "$chain"
 }
 
 @test "notify show sends the replace hint and keeps the server id; drop closes it once" {

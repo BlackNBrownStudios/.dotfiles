@@ -16,9 +16,10 @@
 # It replaced the weekly propose-only skill-refine runner: six reports (2026-09-28 to 11-02) while
 # skill DEADPATH rose from 25 to 31 showed that a report nobody applies fixes nothing.
 #
-# Verdict: WORKED when it filed a pass, NOOP when there was no drift or every drifted area's pass is
-# still open, FAILED when a count could not be taken, an add failed, or an area's open pass has sat
-# unstarted (on the board, or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
+# Verdict: WORKED when it filed a pass. NOOP when there was no drift, every drifted area's pass is
+# still open, or the board's intake gate refused the pass (the human's policy, no fault). FAILED when
+# a count could not be taken, an add failed, or an area's open pass has sat unstarted (on the board,
+# or queued) past DOCS_CLEANUP_STARVED_DAYS; the other areas are filed first.
 set -uo pipefail
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/agent-proof.sh" || { echo "agentctl-docs-cleanup: agent-proof.sh not found; cannot publish an outcome" >&2; exit 1; }
@@ -37,8 +38,6 @@ INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/docs-cleanup}"
 LESSONS="${DOCS_CLEANUP_LESSONS:-$HOME/.agent/lessons}"
 # Tools by path beside this script, so a worktree run counts with the worktree's copy.
 HERE="$(dirname "$(readlink -f "$0")")"
-# shellcheck source=../lib/dotfiles-repos.sh
-. "$HERE/../lib/dotfiles-repos.sh"
 DRIFT="$HERE/skill-drift"
 stamp="$(date +%Y%m%d)"
 dir="$INBOX/$stamp"
@@ -64,18 +63,35 @@ fi
 # --check exits 1 over the dup_pairs_max baseline in kpi-thresholds and still prints the JSON; with no
 # such row it exits 2 with no JSON, so a lost baseline reads FAILED, never "no drift".
 snap dups --dups --check --json
-# The copy stock of each repo in copy-stock-repos (default: the two dotfiles checkouts) against
-# copy-stock-baseline: `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one,
-# not drift a pass fixes. A scan that cannot
-# run (exit 2: a baseline not deployed yet, a missing checkout; 124: the timeout) is no reason to skip the pass:
+# The copy stock of each repo in copy-stock-repos (`<name> <url>` lines) against copy-stock-baseline:
+# `over` lines are the copy_stock_over KPI and `<repo>_fn_over_cap` lines the fn_over_cap one, not drift a pass fixes.
+# It reads the tip of each remote's default branch, fetched into a shallow bare mirror per repo, never a
+# workstation checkout: those sat hundreds of commits behind (unity-core 374, asset-library 232), and one
+# that was deleted (ebay-lister) failed every night's scan (ar-7544). A scan that cannot run (a failed fetch,
+# an empty list, exit 2 such as a baseline not deployed yet, 124 the timeout) is no reason to skip the pass:
 # it leaves no stock.txt, so the KPI reads ?, and the error stays in stock.err. (dup_pairs is counted live, not from dups.json.)
 STOCK_REPOS="${COPY_STOCK_REPOS:-$HOME/.config/agentctl/copy-stock-repos}"
-stock_dirs=
-[ -r "$STOCK_REPOS" ] && stock_dirs="$(sed -e 's/#.*//' -e 's/^[[:space:]]*//' -e 's/[[:space:]]*$//' -e "s#^~/#$HOME/#" "$STOCK_REPOS" | grep .)"
-[ -n "$stock_dirs" ] || stock_dirs="$PUB
-$PRIV"
-mapfile -t stock_args <<<"$stock_dirs"
-timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check "${stock_args[@]}" > "$dir/stock.txt" 2>"$dir/stock.err"
+STOCK_MIRRORS="${COPY_STOCK_MIRRORS:-$HOME/.cache/agentctl/copy-stock}"
+STOCK_REF=refs/stock/tip
+stock_scan() {
+    local name url m mirrors=()
+    [ -r "$STOCK_REPOS" ] || { echo "no $STOCK_REPOS"; return 2; }
+    while read -r name url _; do
+        [ -n "$name" ] || continue
+        [ -n "$url" ] || { echo "copy-stock-repos: $name has no url"; return 2; }
+        # The mirror's dir name is the repo's key prefix in the baseline (shape-grow repo_name: `-` reads `_`).
+        m="$STOCK_MIRRORS/$name.git"
+        [ -d "$m" ] || git init -q --bare "$m" || return 2
+        # mechanism: a hang guard on one fetch (each takes 1-11 s, 2026-12-04), so 12 repos stay under 40 min; no operator choice.
+        GIT_TERMINAL_PROMPT=0 timeout 180 \
+            git -C "$m" fetch -q --depth 1 --no-tags "$url" "+HEAD:$STOCK_REF" \
+            || { echo "copy-stock: fetch of $name ($url) failed"; return 2; }
+        mirrors+=("$m")
+    done < <(sed -e 's/#.*//' "$STOCK_REPOS")
+    [ ${#mirrors[@]} -gt 0 ] || { echo "$STOCK_REPOS names no repo"; return 2; }
+    timeout "${COPY_STOCK_TIMEOUT:-900}" "$HERE/shape-grow" --stock --check --ref "$STOCK_REF" "${mirrors[@]}" > "$dir/stock.txt"
+}
+stock_scan > "$dir/stock.err" 2>&1
 [ $? -le 1 ] || rm -f "$dir/stock.txt"
 # A chain whose target is still in the file is archived by script (the corrector stays, its marker goes),
 # so the chains below are the ones a session has to read: a dangling marker.
@@ -165,9 +181,9 @@ esac
 # The skill is the one this runner's conf names, so a rename is one edit in the conf.
 skill="$(agentctl skill "$NAME" 2>/dev/null)" && [ -n "$skill" ] || fail "no SKILL= in the $NAME conf (agentctl skill $NAME)"
 # What each area came to: filed (a new pass), open (a pass still waiting or working), held (the
-# board's daily cap refused its row, so the next night files it again) or bad (a starved pass or a
+# board's daily cap refused its row, so the next night files it again), gated (the board's intake gate refused it: policy, no fault) or bad (a starved pass or a
 # failed add). A bad area does not stop the others, and the night reads FAILED.
-filed=() open=() held=() bad=()
+filed=() open=() held=() gated=() bad=()
 for a in $AREAS; do
     [ -n "${said[$a]:-}" ] || continue
     slug="$SLUG-$a"
@@ -228,11 +244,16 @@ for a in $AREAS; do
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;
-        # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"); only the cap,
-        # whose refusal names the setting intake.daily_cap (notes-cli gate.rs), clears overnight, so only it is
-        # held and filed again next night, as the rollup does (#3686). A gate refusal stays bad.
+        # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"), each matched on its
+        # notes-cli gate.rs wording. The cap names the setting intake.daily_cap: the pass is held and filed
+        # again next night, and a cap full for STARVED_DAYS in a row reads FAILED (#3686). The gate says the
+        # board takes a session's row only as an evidenced fault: that is the human's standing policy since
+        # 11-29 ("docs-cleanup passes included"), which a pass with no #why/ reason can never clear, so it
+        # is no fault of this runner (ar-5131: FAILED every night since the outbox door closed). Such a night
+        # is NOOP and the drift stays in the baseline and the KPIs. Any other exit 6 text is unknown: bad.
         6) if grep -qF intake.daily_cap <<<"$out"; then held+=("$slug held by the board's daily cap, filed again next night")
-           else bad+=("the board's intake gate refused pass $slug"); fi ;;
+           elif grep -qF "takes a session's row only as an evidenced fault" <<<"$out"; then gated+=("$slug refused by the board's intake gate, not filed")
+           else bad+=("the board refused pass $slug with an exit 6 that names neither the cap nor the intake gate"); fi ;;
         *) bad+=("could not file pass $slug") ;;
     esac
 done
@@ -252,11 +273,12 @@ if [ "${#held[@]}" -gt 0 ] && [ "$DRY" != 1 ]; then
     held_s="$(cat "$HELDF")"
     [ $(( $(date +%s) - held_s )) -lt $(( STARVED_DAYS * 86400 )) ] ||
         bad+=("passes held by the board's daily cap every night since $(date -d "@$held_s" +%F)")
-elif [ "$DRY" != 1 ]; then rm -f "$HELDF"; fi
+elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 # A FAILED night still names the passes it filed or held, which the verdict would otherwise hide.
-[ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")} ($summary)"
+[ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")}${gated[0]:+; also $(join "${gated[@]}")} ($summary)"
 [ "$DRY" != 1 ] || exit 0
 [ "${#held[@]}" = 0 ] || printf 'docs-cleanup: %s\n' "${held[@]}"
-if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" "${held[@]}") ($summary)"
-elif [ "${#held[@]}" -gt 0 ]; then report NOOP "$(join "${held[@]}" "${open[@]}") ($summary)"
+[ "${#gated[@]}" = 0 ] || printf 'docs-cleanup: %s\n' "${gated[@]}"
+if [ "${#filed[@]}" -gt 0 ]; then report WORKED "$(join "${filed[@]}" ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"}) ($summary)"
+elif [ "${#held[@]}" -gt 0 ] || [ "${#gated[@]}" -gt 0 ]; then report NOOP "$(join ${held[@]+"${held[@]}"} ${gated[@]+"${gated[@]}"} ${open[@]+"${open[@]}"}) ($summary)"
 else report NOOP "passes still open: $(join "${open[@]}") ($summary)"; fi

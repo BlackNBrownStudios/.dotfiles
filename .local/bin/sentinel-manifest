@@ -37,7 +37,10 @@ Verbs
                  endpoint in expect_cmd, and an aggregation on a Prometheus
                  query it reads by `.result[0]`, and for a standing watch
                  its own triage-routes line (the `fleet-triage triage
-                 --coverage` answer; skipped on a host with no routes file).
+                 --coverage` answer; skipped on a host with no routes file),
+                 and `lease: tools` on a command watch whose kubectl
+                 names an admin context the fleet lanes lack (skipped on
+                 a host with no tools-contexts file).
                  This is a LINT, deliberately not part of plain
                  `validate`: the loop runs `validate` on every pass and sends a
                  manifest that fails it to ERROR *and notifies*, so promoting a
@@ -68,6 +71,13 @@ Verbs
 `metadata.system` uses). `validate --strict` requires it and checks the ids; plain `validate` checks only
 its shape, for the same reason it never checks `flows:` names. `fleet-triage triage` reads it to name the
 skills of that system in a tripped watch's red item.
+
+`lease: tools` runs a command probe on the `tools` fleet-lease holder over the fleet ssh path. Plain
+`validate` requires it of an expect_cmd that runs rbw, codex or sops, since the `fleet` holder Sentinel
+runs on may have none of them (ar-7446), and of one that runs `kubectl exec`, `kubectl config view
+--raw` or a helper whose header has a `# lease: tools` line (trivy-criticals), which the fleet lanes'
+scoped kubeconfig cannot serve (ar-7612). `validate --strict` also requires it of a kubectl call that
+names an admin context other than home-k3s, read from `~/.config/fleet/tools-contexts` (ar-7447).
 
 `row: <type>(<area>)` is optional: `fleet-triage triage` then files the watch's red as a
 `<type>(<area>): <name> flipped red <day>` row, one a trip, in place of `check(watch)`.
@@ -150,6 +160,34 @@ DURATION = re.compile(r"^[0-9]+[smhd]?$")
 # exactly what a mis-read `expect_cmd: >-` degrades into, and why four watches
 # reported OK for weeks. Syntax-checking alone does NOT catch it; this does.
 LEADING_REDIRECT = re.compile(r"^\s*[|<>]")
+
+# A command probe that runs rbw, codex or sops reads what only the `tools` lease holder has (rbw
+# unlocked, the Codex login, the sops age key). Sentinel runs on the `fleet` holder, which can be a
+# machine without them, so such a probe says `lease: tools` and runs there. Without it, razer-laptop
+# took `fleet` on 2026-12-02 and codex-auth paged "login refused" for a login it never had (ar-7446).
+# It matches the word anywhere one can start, an argument too (`grep -q codex`): a command-position
+# match would miss `timeout 60 /usr/bin/codex exec`, codex-auth's own form, and an over-match only
+# asks for a lease line.
+TOOLS_CALL = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?(rbw|codex|sops)(?=$|[\s;|&)`}'\"])")
+# Sentinel's units read home-k3s with the fleet lanes' scoped kubeconfig (lib/fleet-kubeconfig.sh): its
+# account cannot exec into a pod, list every workload kind, or hand over a client certificate. With the
+# fleet lease on razer-laptop, binks-search-quota and pmp-mercury-preview-auth (`kubectl exec`),
+# home-k3s-kubeconfig-cert (`kubectl config view --raw`) and home-k3s-trivy-criticals (its helper lists
+# statefulsets and daemonsets) all read TRIP with the cluster fine (ar-7612). Such a probe needs the
+# tools holder's admin kubeconfig. One kubectl call runs to the first command boundary, like GH_API_CALL;
+# `exec` as the value of -n/--namespace/-l is a name, not the verb. The check is partial on purpose: it
+# names the calls that tripped, and a Forbidden read it misses (a secret, `cp`, a kubectl in a variable)
+# still needs `lease: tools` by hand.
+KUBE_ADMIN_CALL = re.compile(
+    r"\bkubectl\b[^|;&\n]*?(?<!\s-n)(?<!--namespace)(?<!\s-l)\s(exec|config\s+view\b[^|;&\n]*?\s--raw)(?=$|[\s=;|&)'\"])"
+)
+# A helper in this bin dir that needs the tools holder says so in its first 60 lines, on a line of its
+# own: `# lease: tools - <why>`. A probe that names it (bare, or by any path) then needs the lease too.
+# Like TOOLS_CALL it matches the word anywhere, an argument too; an over-match only asks for a lease
+# line. A private helper or a wrapper around a marked one is not seen and takes the lease by hand.
+BIN_DIR = os.path.dirname(os.path.realpath(__file__))
+TOOLS_HELPER_MARK = re.compile(r"^#\s*lease:\s*tools\b", re.M)
+CMD_WORD = re.compile(r"(?:^|[\s;|&(`{'\"!=])(?:[^\s;|&(`{'\"]*/)?([A-Za-z0-9][A-Za-z0-9._-]*)(?=$|[\s;|&)`}'\"])")
 
 # A `gh api` read of a GitHub list endpoint returns one page (30 items) unless it
 # passes --paginate. unity-runners-online read page 1 of 54 org runners, found only
@@ -706,6 +744,74 @@ def prom_series_errors(doc):
     ]
 
 
+def tools_helper(name):
+    """True when BIN_DIR/<name> is a helper whose header carries TOOLS_HELPER_MARK."""
+    path = os.path.join(BIN_DIR, name)
+    if not os.path.isfile(path):
+        return False
+    try:
+        with open(path, errors="replace") as fh:
+            head = "".join(fh.readline() for _ in range(60))
+    except OSError:
+        return False
+    return bool(TOOLS_HELPER_MARK.search(head))
+
+
+def tools_lease_errors(doc):
+    """A command probe needs `lease: tools` when it runs rbw, codex or sops (TOOLS_CALL), a kubectl call the
+    scoped fleet kubeconfig cannot make (KUBE_ADMIN_CALL), or a helper marked TOOLS_HELPER_MARK."""
+    if scalar(doc.get("probe")) != "command" or scalar(doc.get("lease")) == "tools":
+        return []
+    cmd = scalar(doc.get("expect_cmd"))
+    tools = {m.group(1) for m in TOOLS_CALL.finditer(cmd)}
+    tools |= {"kubectl exec" if m.group(1) == "exec" else "kubectl config view --raw" for m in KUBE_ADMIN_CALL.finditer(cmd)}
+    tools |= {w for w in {m.group(1) for m in CMD_WORD.finditer(cmd)} if tools_helper(w)}
+    return [
+        f"expect_cmd runs {', '.join(sorted(tools))}, which only the tools lease holder has; "
+        "add 'lease: tools' so it probes there, not on whichever machine holds fleet"
+    ] if tools else []
+
+
+# A literal context: kubectl/k9s --context, helm --kube-context, kubectl config use-context. A name read
+# from a variable or inside a helper is not seen; such a helper carries TOOLS_HELPER_MARK, or the watch
+# writes `lease: tools` by hand.
+KUBE_CONTEXT = re.compile(r"(?:--(?:kube-)?context[\s=]+|\buse-context\s+)['\"]?([A-Za-z0-9._-]+)")
+# The context the fleet lanes' scoped kubeconfig carries on every peer (lib/fleet-kubeconfig.sh). Its
+# read-only grants still cannot exec or read secrets, which this lint does not judge.
+FLEET_CONTEXTS = tuple(os.environ.get("SENTINEL_FLEET_CONTEXTS", "home-k3s").split())
+
+
+def lease_errors(doc):
+    """--strict only: a probe that names an admin context the fleet lanes lack runs on the tools holder.
+
+    Sentinel is a `fleet` lane, and its units read only the scoped home-k3s kubeconfig, so a probe of
+    another context in tools-contexts (the admin ones only the `tools` lease holder has) reads blind
+    wherever the fleet lease sits. pmp-user-type-invariant read TRIP for 13 days on razer-laptop with
+    prod clean (ar-7447). A host with no tools-contexts file (a CI box) cannot tell, so it is skipped.
+    """
+    listed = os.environ.get("FLEET_TOOLS_CONTEXTS_FILE") or os.path.expanduser("~/.config/fleet/tools-contexts")
+    try:
+        with open(listed) as fh:
+            admin = {ln.strip() for ln in fh if ln.strip() and not ln.lstrip().startswith("#")}
+    except OSError:
+        return []
+    admin -= set(FLEET_CONTEXTS)
+    probe = scalar(doc.get("probe"))
+    if probe == "kubectl":
+        ctx = scalar(doc.get("target")).split("/", 1)[0]
+        if ctx in admin:
+            return [f"a kubectl probe of the context {ctx!r} runs where the fleet lease sits, which lacks it; "
+                    "write it as a command probe with `lease: tools` (rollout: `kubectl --context <ctx> -n <ns> rollout status <deploy> --timeout=60s`)"]
+        return []
+    if probe != "command" or scalar(doc.get("lease")) == "tools":
+        return []
+    return [
+        f"expect_cmd names the kubectl context {ctx!r}, which only the tools lease holder has ({listed}); "
+        "add `lease: tools`, or the probe reads blind wherever the fleet lease sits"
+        for ctx in sorted({m.group(1) for m in KUBE_CONTEXT.finditer(scalar(doc.get("expect_cmd")))} & admin)
+    ]
+
+
 def cmd_validate(path, strict=False):
     try:
         doc = load(path)
@@ -717,7 +823,7 @@ def cmd_validate(path, strict=False):
     if strict:
         errors.extend(legibility_errors(doc))
         errors.extend(expiry_errors(path, doc) + fault_errors(path, doc) + route_errors(path))
-        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors):
+        for check in (row_errors, pagination_errors, prom_series_errors, flows_name_errors, lease_errors):
             errors.extend(check(doc))
         if not system_shape_errors(doc):
             errors.extend(system_name_errors(doc))
@@ -728,7 +834,7 @@ def cmd_validate(path, strict=False):
         if isinstance(value, dict):
             errors.append(f"key {key!r} is a nested mapping; the schema is flat")
 
-    errors.extend(flows_shape_errors(doc))
+    errors.extend(flows_shape_errors(doc) + tools_lease_errors(doc))
     errors.extend(system_shape_errors(doc))
     errors.extend(bookkeeping_errors(doc))
 

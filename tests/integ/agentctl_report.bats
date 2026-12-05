@@ -163,12 +163,18 @@ field() { awk -F= -v k="$1" '$1 == k { sub(/^[^=]*=/, ""); print; exit }' "$STAT
   FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_OUT='fleet-lease: b holds the fleet lease until 10:00 (on origin)' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'idle'
   assert_equal "$(field detail)" 'b holds the fleet lease until 10:00 (on origin)'
+  # The fire was the holder's run: liveness here reads lease_skip, and a start here ends it.
+  assert_equal "$(cat "$AGENTCTL_STATE_DIR/alpha/lease_skip")" 'b holds the fleet lease until 10:00 (on origin)'
+  "$AGENTCTL_BIN" report --name alpha --lifecycle start
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/lease_skip" ]
   # No machine known to hold the lease is a fault: maybe no machine runs the lane.
   FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status' SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field state)" 'error'
   # The lease held here and no pause: the gate failed, and the detail counts the skips.
+  : > "$AGENTCTL_STATE_DIR/alpha/lease_skip"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'skipped on the lease holder (1 in a row)'
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/lease_skip" ]
   : > "$AGENTCTL_STATE_DIR/PAUSED"
   SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
   assert_equal "$(field detail)" 'paused'
@@ -433,6 +439,19 @@ line() { sed -n "${1}p" "$AGENTCTL_STATE_DIR/runs.jsonl"; }
   [ -f "$SANDBOX/publisher-ran" ]
   [ $((SECONDS - t0)) -lt 10 ]
   assert_equal "$(field state)" 'idle'
+}
+
+# A skipped start mirrors only its own runner: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541). A run's stop still publishes the whole diff.
+@test "a skipped start publishes only that runner's entity; a run's stop publishes the whole diff (ar-7541)" {
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "%s/publish.args"\n' "$SANDBOX" \
+    > "$SANDBOX/bin/agent-mqtt-publish"
+  chmod +x "$SANDBOX/bin/agent-mqtt-publish"
+  FLEET_LEASE_STUB_RC=1 SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  SERVICE_RESULT=success run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  assert_equal "$(cat "$SANDBOX/publish.args")" $'--quiet --runner alpha\n--quiet'
 }
 
 # The start report publishes in the background: ExecStartPost's 15s timeout is shared with the

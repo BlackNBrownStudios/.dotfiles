@@ -12,7 +12,6 @@ setup() {
   export PATH="$BIN:$PATH" # the runner unit declares ~/.local/bin on PATH; the script no longer does
   mkdir -p "$BIN" "$HOME/.local/lib" "$HOME/.agent/lessons"
   cp "$BATS_TEST_DIRNAME/../../.local/bin/agentctl-docs-cleanup" "$BATS_TEST_DIRNAME/../../.local/bin/lessons" "$BATS_TEST_DIRNAME/../../.local/bin/docs-renamed-paths" "$BIN/"
-  cp "$BATS_TEST_DIRNAME/../../.local/lib/dotfiles-repos.sh" "$HOME/.local/lib/"
   # shape-grow --stock is a stub: STOCK_OUT is its answer, STOCK_RC its exit; it records its arguments.
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" > "$HOME/stock.args"\n[ -z "${STOCK_OUT-}" ] || printf "%%s\\n" "$STOCK_OUT"\nexit "${STOCK_RC:-0}"\n' > "$BIN/shape-grow"
   printf 'proof_outcome() { printf "%%s\\n" "$2" >> "$BATS_TEST_TMPDIR/verdicts"; }\n' > "$HOME/.local/lib/agent-proof.sh" # each night's verdict, one a line
@@ -224,10 +223,28 @@ STUB
   [ ! -e "$AGENTCTL_INBOX/held" ] || fail "the held streak outlived a filed night"
 }
 
-@test "an intake gate refusal (exit 6 that is not the cap) still fails the night" {
-  GATE_REFUSAL='the agent-runtime board is gated' ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
+@test "an intake gate refusal (exit 6 that is not the cap) is a NOOP night naming the gate, no held streak (ar-5131)" {
+  GATE_REFUSAL="agent-runtime takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask" ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial "docs-cleanup-pass-docs refused by the board's intake gate, not filed"
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output NOOP
+  [ ! -s "$AGENTCTL_INBOX/row" ] || fail "a gated pass kept a row line"
+  [ ! -e "$AGENTCTL_INBOX/held" ] || fail "a gate refusal started the cap's held streak"
+}
+
+@test "negative control: an exit 6 naming neither the cap nor the gate still fails the night" {
+  GATE_REFUSAL='the board is on fire' ADD_RC=6 run "$BIN/agentctl-docs-cleanup"
   assert_failure 1
-  assert_output --partial "the board's intake gate refused pass docs-cleanup-pass-docs"
+  assert_output --partial "exit 6 that names neither the cap nor the intake gate"
+}
+
+@test "one area filed and one gate-refused is a WORKED night naming both" {
+  SKILLS_JSON='{"findings":[{"type":"NOCMD"}]}' GATE_REFUSAL="agent-runtime takes a session's row only as an evidenced fault" ADD_RC=5 ADD_RC_SKILLS=6 run "$BIN/agentctl-docs-cleanup"
+  assert_success
+  assert_output --partial "docs-cleanup-pass-skills refused by the board's intake gate, not filed"
+  run tail -n 1 "$BATS_TEST_TMPDIR/verdicts"
+  assert_output WORKED
 }
 
 @test "one area filed and one held by the cap is a WORKED night naming both" {

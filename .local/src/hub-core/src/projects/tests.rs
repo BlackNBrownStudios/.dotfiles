@@ -1242,12 +1242,24 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
         agent_queued: 20,
         epic_open: 3,
         epic_backlog: 9,
+        human: 5,
+        profiles: vec![crate::tasks::ProfileTotal {
+            profile: "bnb".into(),
+            agent: 75,
+            human: 5,
+        }],
         ..Default::default()
     }));
     assert_eq!(
         (p.board_open, p.board_running, p.board_queued),
         (Some(75), Some(10), Some(20))
     );
+    assert_eq!(
+        p.board_human,
+        Some(5),
+        "the human sheets' rows ride beside the agent board's"
+    );
+    assert_eq!(p.board_profiles[0].profile, "bnb");
     assert_eq!(
         (p.board_waiting, p.board_epics),
         (Some(45), Some(12)),
@@ -1265,4 +1277,5 @@ fn the_board_splits_into_running_queued_and_waiting_with_epics_apart() {
         ),
         (None, None, None, None, None)
     );
+    assert_eq!((p.board_human, p.board_profiles.len()), (None, 0));
 }

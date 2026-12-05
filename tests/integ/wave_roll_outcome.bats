@@ -50,6 +50,46 @@ setup() {
   assert_output --partial "(fatal: '$SANDBOX/missing.git' does not appear to be a git repository): comparing against local tags"
 }
 
+@test "the tag fetch reads the remote the repo lands on, not origin (ar-7456)" {
+  # razer-laptop's home-config has only its forge remote, `forgejo`: `fetch origin` failed every pass.
+  git -C "$REPO" remote add forgejo "$SANDBOX/origin.git"
+  # NEGATIVE CONTROL: with no forge rule naming it, the pass asks origin and is blind.
+  run "$WAVE_ROLL"
+  run cat "$OUTCOME"
+  assert_output STALLED
+  run cat "$AGENTCTL_INBOX/activity.log"
+  assert_output --partial "(fatal: 'origin' does not appear to be a git repository)"
+  # so_forge_remote names `forgejo` (the real rule needs a Forgejo host; the fixture remote is a path).
+  cat >> "$WAVE_ROLL_HOOKS" <<'HOOKS'
+project_release_lib() { . "$GIT_RELEASE_LIB" && so_forge_remote() { printf 'forgejo git.example.test/o/demoapp\n'; }; }
+HOOKS
+  run "$WAVE_ROLL"
+  assert_success
+  run cat "$OUTCOME"
+  assert_output NOOP
+}
+
+@test "the tag fetch carries a worker's Forgejo token for a listed host, and none without one (ar-7456)" {
+  # razer-laptop's tilecast fetch asked for a username: the worker's bot token never reached it.
+  git -C "$REPO" remote add origin "$SANDBOX/origin.git"
+  local real_git
+  real_git="$(command -v git)"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" fetch "*) env | grep "^GIT_CONFIG_" > "%s/fetch-env" ;; esac\nexec "%s" "$@"\n' \
+    "$SANDBOX" "$real_git" > "$SANDBOX/bin/git"
+  chmod +x "$SANDBOX/bin/git"
+  export SO_FORGEJO_HOSTS=git.example.test
+  # NEGATIVE CONTROL: no token file (the workstation), so the fetch keeps git's own helpers.
+  run "$WAVE_ROLL"
+  assert_success
+  run grep -c 'credential.https://git.example.test.helper' "$SANDBOX/fetch-env"
+  assert_output 0
+  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
+  run "$WAVE_ROLL"
+  assert_success
+  run grep -c 'credential.https://git.example.test.helper' "$SANDBOX/fetch-env"
+  assert_output 2
+}
+
 @test "--dry-run publishes nothing" {
   git -C "$REPO" remote add origin "$SANDBOX/origin.git"
   run "$WAVE_ROLL" --dry-run

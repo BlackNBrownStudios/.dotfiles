@@ -136,6 +136,8 @@ sandbox_tool_files() {
   # sandbox_detach_env ran first) and asks the host's `hub` when it is stale: a test with no hub-figure stub read the workstation's
   # live figure (agent_ask_judge.bats count --all printed 31, not ?). Point both inside the sandbox;
   # hub-figure test sets its own after sandbox_init, and a `hub` stub in $SANDBOX/bin is the one it asks.
+  # Its card figures come from agent-web, opened only with the widget key in XDG_CONFIG_HOME, the
+  # sandbox's, which holds none: they read ? unless a test writes a key and stubs curl.
   export HUB_FIGURE_CACHE="$SANDBOX/tmp/hub-figure.json" HUB_FIGURE_HUB="$SANDBOX/bin/hub"
 }
 
@@ -428,9 +430,15 @@ sandbox_init() {
   mkdir -p "$SANDBOX"/{home,tmp,bin,fixture}
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
+  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known);
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
+if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]; then
+  [ "$1" = holder ] || exit 1
+  [ "$FLEET_LEASE_TOOLS_HOLDER" != none ] || exit 2
+  echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
+fi
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
 exit "${FLEET_LEASE_STUB_RC:-0}"
 EOF

@@ -134,10 +134,10 @@ test("the table is the server's rows in its order, with the overview tiles and t
   const order = ["hub/b:1", "lab/x:1", "ucp-394"].map((k) => html.indexOf(`data-key="${k}"`));
   assert.ok(order.every((i) => i >= 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(html, /<button class="tile t-ok" data-ts="ended today" title="ended today"><span class="tl">ENDED TODAY<\/span><span class="tv">1<\/span>/);
+  assert.match(html, /<button class="kb-tile" data-tone="ok" data-ts="ended today" title="ended today"><span class="tl">ENDED TODAY<\/span><span class="tv">1<\/span>/);
   assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone");
-  assert.match(html, /<button class="tile on[^"]*" data-ts=""[^>]*><span class="tl">LIVE<\/span>/, "live, the opening view, is the lit first tile");
-  assert.match(html, /<button class="tile" data-ts="all"/, "the ended rows are one tile away, under all");
+  assert.match(html, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">LIVE<\/span>/, "live, the opening view, is the lit first tile");
+  assert.match(html, /<button class="kb-tile" data-ts="all"/, "the ended rows are one tile away, under all");
   assert.ok(html.indexOf("stiles") < html.indexOf("tqbar"), "the overview row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
   assert.match(html, /#12 open <b class="ci pass">PASS<\/b>/);
@@ -170,7 +170,7 @@ test("the overview has no spend tile (Costs owns it), and the tile in force clea
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /SPEND/);
-  assert.match(html, /<button class="tile on t-warn" data-ts="">/);
+  assert.match(html, /<button class="kb-tile on" data-tone="warn" data-ts="">/);
 });
 
 test("an opened session starts on its conversation, not its Details page", () => {
@@ -497,8 +497,8 @@ test("Log's Rundowns draw the page the server sent under its pager, every card s
   run('st.tab = "log"');
   ctx.renderLogRundowns();
   const h = boxes["log-rundowns"].innerHTML;
-  assert.equal((h.match(/<details class="card rd"/g) || []).length, 3, "every card the server sent");
-  assert.doesNotMatch(h, /<details class="card rd" open/, "the newest starts shut too (dashboards rule 4)");
+  assert.equal((h.match(/<details class="kb-card rd"/g) || []).length, 3, "every card the server sent");
+  assert.doesNotMatch(h, /<details class="kb-card rd" open/, "the newest starts shut too (dashboards rule 4)");
   assert.match(h, /33 newest/);
   assert.match(h, /data-tbl="rd"[\s\S]*class="tpager"[\s\S]*rows 31-33 of 33/);
   assert.doesNotMatch(h, /data-all|older</);

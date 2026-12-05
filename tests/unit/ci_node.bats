@@ -1,7 +1,8 @@
 #!/usr/bin/env bats
 # ci-node: a CI node is switched off for CI by its ci.<node>.ENABLED setting, and `apply` makes the
-# node's <domain>/ci-off NoSchedule taint follow it. kubectl is a stub over a nodes.json file that
-# keeps the taints, so each case asserts the cluster state a real run would leave.
+# node's <domain>/ci-off NoSchedule taint follow it, on the tools-lease holder only. kubectl is a stub
+# over a nodes.json file that keeps the taints, so each case asserts the cluster state a real run would
+# leave; fleet-lease is a stub that holds the tools lease unless a case says otherwise.
 
 bats_require_minimum_version 1.5.0
 
@@ -25,7 +26,9 @@ setup() {
 args=" \$* "
 echo "\$*" >> "$SANDBOX/kubectl.log"
 case "\$args" in
-  *" auth can-i "*) [ -e "$SANDBOX/nswarn" ] && echo "Warning: resource 'nodes' is not namespace scoped" >&2; [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
+  *" auth can-i "*) [ -e "$SANDBOX/badconfig" ] && { echo "error: error loading config file: yaml: line 3: mapping values are not allowed" >&2; exit 1; }
+    [ -e "$SANDBOX/othercontext" ] && { echo 'error: context "home-k3s" does not exist' >&2; exit 1; }
+    [ -e "$SANDBOX/nswarn" ] && echo "Warning: resource 'nodes' is not namespace scoped" >&2; [ -e "$SANDBOX/apidown" ] && { echo "Unable to connect to the server" >&2; exit 1; }; [ -e "$SANDBOX/noperm" ] && { echo no; exit 1; } || echo yes ;;
   *" get nodes "*) if [ -e "$SANDBOX/stale.json" ]; then cat "$SANDBOX/stale.json"; else cat "$NODES"; fi ;;
   *" taint node "*)
     set -- \${args##* taint node }
@@ -42,6 +45,19 @@ case "\$args" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/kubectl"
+  # fleet-lease held --lease tools: its exit code is in $SANDBOX/lease-rc (none: 0, this machine holds it)
+  export FLEET_LEASE_BIN="$SANDBOX/fleet-lease"
+  cat > "$FLEET_LEASE_BIN" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/fleet-lease.log"
+rc=\$(cat "$SANDBOX/lease-rc" 2>/dev/null || echo 0)
+case "\$rc" in
+  1) echo "fleet-lease: cachyos-x8664-main holds the tools lease until 10:14 (on origin)" ;;
+  2) echo "fleet-lease: no machine is known to hold the tools lease: fleet-lease status --lease tools" ;;
+esac
+exit "\$rc"
+EOF
+  chmod +x "$FLEET_LEASE_BIN"
 }
 
 # off_nodes -> the nodes that carry the ci-off taint now, sorted
@@ -117,13 +133,74 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_equal "$(off_nodes)" "deskslim-1"
 }
 
-@test "an account that cannot patch nodes skips and exits 0, touching nothing" {
-  touch "$SANDBOX/noperm"
+@test "apply asks the tools lease, not the fleet lease" {
+  run "$CN" apply
+  assert_success
+  run cat "$SANDBOX/fleet-lease.log"
+  assert_output "held --lease tools"
+}
+
+@test "a machine that does not hold the tools lease skips and exits 0, asking no API, though its login may patch nodes" {
+  echo 1 > "$SANDBOX/lease-rc"
   "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
   run "$CN" apply
   assert_success
-  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_output "ci-node: not applied here, this machine does not hold the tools lease (cachyos-x8664-main holds the tools lease until 10:14 (on origin)); the holder applies within 5 minutes of store-sync"
   assert_equal "$(off_nodes)" ""
+  assert [ ! -e "$SANDBOX/kubectl.log" ]
+}
+
+@test "a machine that cannot tell who holds the tools lease skips too" {
+  echo 2 > "$SANDBOX/lease-rc"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_success
+  assert_output "ci-node: not applied here, no tools-lease holder is known (no machine is known to hold the tools lease: fleet-lease status --lease tools); the setting applies once a machine holds it"
+  assert_equal "$(off_nodes)" ""
+}
+
+@test "off on a machine without the tools lease writes the setting and leaves the taint to the holder" {
+  echo 1 > "$SANDBOX/lease-rc"
+  run "$CN" off ms-a2
+  assert_success
+  assert_output --partial "not applied here, this machine does not hold the tools lease"
+  assert_equal "$("$REPO_ROOT/.local/bin/settings" get ci.ms-a2.ENABLED)" no
+  assert_equal "$(off_nodes)" ""
+  rm "$SANDBOX/lease-rc"
+  run "$CN" apply
+  assert_success
+  assert_equal "$(off_nodes)" "ms-a2"
+}
+
+@test "a lease that cannot be read at all (no fleet-lease) fails the run instead of skipping" {
+  FLEET_LEASE_BIN="$SANDBOX/no-such-fleet-lease" run --separate-stderr "$CN" apply
+  assert_failure
+  assert_output ""
+  [[ "$stderr" == *"no-such-fleet-lease"*"ci-node: cannot read the tools lease: fleet-lease held exited 127" ]]
+  assert [ ! -e "$SANDBOX/kubectl.log" ]
+}
+
+@test "on the tools holder, a login that cannot patch nodes fails loudly, touching nothing" {
+  touch "$SANDBOX/noperm"
+  "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
+  run "$CN" apply
+  assert_failure
+  assert_output "ci-node: this login cannot patch nodes on home-k3s, though this machine holds the tools lease"
+  assert_equal "$(off_nodes)" ""
+}
+
+@test "a kubeconfig whose contexts lack the cluster's fails loudly instead of skipping" {
+  touch "$SANDBOX/othercontext"
+  run "$CN" apply
+  assert_failure
+  assert_output --partial "cannot ask home-k3s whether this login may patch nodes"
+}
+
+@test "an unreadable kubeconfig fails loudly instead of skipping" {
+  touch "$SANDBOX/badconfig"
+  run "$CN" apply
+  assert_failure
+  assert_output --partial "ci-node: cannot ask home-k3s whether this login may patch nodes: error: error loading config file"
 }
 
 @test "a node with no ci taint is no CI node: its row is called stale and nothing is tainted" {
@@ -174,12 +251,12 @@ off_nodes() { jq -r '.items[] | select(any(.spec.taints[]?; .key == "example.tes
   assert_equal "$(off_nodes)" "ms-a2"
 }
 
-@test "a warning before a no is still a no: apply skips without an error" {
+@test "a warning before a no is still a no: the holder fails, naming the login" {
   touch "$SANDBOX/nswarn" "$SANDBOX/noperm"
   "$REPO_ROOT/.local/bin/settings" set ci.ms-a2.ENABLED no
   run "$CN" apply
-  assert_success
-  assert_output --partial "skipped, this account cannot patch nodes"
+  assert_failure
+  assert_output --partial "this login cannot patch nodes on home-k3s"
   assert_equal "$(off_nodes)" ""
 }
 

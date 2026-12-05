@@ -221,10 +221,10 @@ case "$1" in log) echo run-9 ;; classify)
   refute_output --partial 'started queue item tag-cl on razer-laptop'
   [ -n "$(qitem queued tag-cl)" ] || fail "the needs:cluster item left the queue: $output"
   # The wait names the cause.
-  assert_output --partial 'it needs the cluster login (needs:cluster), which only this machine has'
+  assert_output --partial 'it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   # A hand start on the worker is refused with the reason, and the item stays queued.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item tag-cl --host razer-laptop
-  assert_output --partial 'tag-cl needs the cluster login (needs:cluster), which only this machine has'
+  assert_output --partial 'tag-cl stays queued: it needs the cluster login (needs:cluster), which only this machine, the tools lease holder, has'
   [ -n "$(qitem queued tag-cl)" ] || fail "the refused hand start moved the item: $output"
   # Negative control: the same item without the tag is placed on the worker.
   agent-queue set tag-cl tags="size/s" >/dev/null
@@ -241,6 +241,26 @@ case "$1" in log) echo run-9 ;; classify)
   export DISPATCH_CLUSTER_PROJECTS=home-config
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item res-cl on razer-laptop'
+}
+
+# 2026-12-05: razer-laptop held the fleet lease with only the fleet-read kubeconfig and started a needs:cluster after-deploy item (ar-7584).
+@test "needs:cluster where another machine holds the tools lease: it waits while no holder is known, a start here is refused, and a pass places it on the holder" {
+  route_ready
+  acct main:ok
+  agent-queue move fix-menu done --status ok >/dev/null   # route_ready's claude item would take the worker's one session
+  worker '2.0 16 1 50' true '[]' '[]'
+  agent-queue add --project game --slug tag-cl --tags needs:cluster --priority urgent "Read the freqtrade jobs" >/dev/null
+  export FLEET_LEASE_TOOLS_HOLDER=none
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'started queue item tag-cl'
+  [ -n "$(qitem queued tag-cl)" ] || fail "the needs:cluster item left the queue with no tools lease holder: $output"
+  assert_output --partial 'no machine is known to hold the tools lease'
+  export FLEET_LEASE_TOOLS_HOLDER=razer-laptop
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item tag-cl
+  assert_output --partial 'tag-cl stays queued: it needs the cluster login (needs:cluster), which only razer-laptop, the tools lease holder, has'
+  [ -n "$(qitem queued tag-cl)" ] || fail "the refused start here moved the item: $output"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item tag-cl on razer-laptop'
 }
 
 @test "fleet_harnesses: an older fleet-dispatch on the worker, or a name that is no harness name, leaves the worker reachable and says why" {
@@ -397,6 +417,35 @@ case "$1" in log) echo run-9 ;; classify)
   echo '{"project":"game","id":"gm-9","points":3,"size":"m"}' > "$NOTES_FIXTURE/board.rows"
   run trainee_why "$(next_items --points | jq -c 'select(.slug == "t-row2")')" gotrain
   assert_failure; assert_output 'it is 3 points, and a trainee takes 1 at most'
+}
+
+# 2026-12-02: inbox-size is off since 2026-11-29, so 218 of 231 rows filed since carry a #size/ tag alone, and the pool read 0 of 129 (ar-7427).
+@test "trainee: a row with no points is taken by its size band when the lane's sizes name it; with no sizes, or another band, it is refused" {
+  trainee_ready
+  agent-queue add --project game --slug t-band --priority low --tags tier1 "Fix the save title #size/s" >/dev/null
+  agent-queue add --project game --slug t-band-m --priority low --tags tier1 "Fix the save footer #size/M" >/dev/null
+  # Negative control first: the lane names no sizes, so a band alone is no points.
+  run trainee_why "$(agent-queue show t-band --json)" gotrain
+  assert_failure; assert_output 'it carries no #pts/N'
+  export TRAINEE_LANE='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":2,"sizes":["s"],"reviewer":"opus","reviewer_model":"opus"}'
+  TRAINEE_CONF=''
+  run trainee_why "$(agent-queue show t-band --json)" gotrain
+  assert_success
+  # Another band is refused, and the refusal names the bands the lane takes.
+  run trainee_why "$(agent-queue show t-band-m --json)" gotrain
+  assert_failure; assert_output 'it carries no #pts/N, and no #size/ a trainee takes (s)'
+  # The board row's size now wins over the task's tag, as its points do.
+  agent-queue set t-band-m row=game:gm-8 >/dev/null
+  echo '{"project":"game","id":"gm-8","size":"s"}' > "$NOTES_FIXTURE/board.rows"
+  run trainee_why "$(next_items --points | jq -c 'select(.slug == "t-band-m")')" gotrain
+  assert_success
+  # Points, where a row has them, still decide: a 3-point row of band s is over the lane's 2.
+  agent-queue add --project game --slug t-band-3 --priority low --tags tier1 "Fix the save border #pts/3 #size/s" >/dev/null
+  run trainee_why "$(agent-queue show t-band-3 --json)" gotrain
+  assert_failure; assert_output 'it is 3 points, and a trainee takes 2 at most'
+  # The queued pick reads a band-only item too.
+  run trainee_queued_pick gotrain "$(agent-queue show t-band --json)"
+  assert_success; assert_equal "$(jq -r .slug <<<"$output")" t-band
 }
 
 @test "negative control: with no trainee lane a sandboxed harness refuses a one-point row, pinned or routed; with the lane it starts" {

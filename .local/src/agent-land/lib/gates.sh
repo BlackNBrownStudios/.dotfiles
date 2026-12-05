@@ -230,12 +230,13 @@ worked_item() {
 # review_verdict: --verdict pass|fail --note <text>, the second agent's verdict, run by the validate
 # item's session from its worktree at the head it reviewed. Refused from any other item or from a
 # session that worked the author item. It posts the REVIEW_CONTEXT status on HEAD ("<vslug>: <note>",
-# GitHub's 140 characters) and keeps the whole note on the validate item. A fail also sends the author
+# GitHub's 140 characters) and keeps the whole note on the validate item. When HEAD only merged <base>
+# into the reviewed head (covers), the status goes on the reviewed head, where validate_gate reads it. A fail also sends the author
 # item back to the queue with the findings and stops, the PR left open; a pass goes on to land, where
 # validate_gate reads the status back. skip-guard denies posting that status any other way.
 review_verdict() {
   [ -n "$verdict" ] || return 0
-  local vslug sha state desc out
+  local vslug vhead sha head state desc out
   vslug=$(jq -r '.validate // ""' <<<"$it")
   [ -n "$vslug" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$vslug" ] ||
     die "--verdict comes from the session of $item's validate item (${vslug:-none filed}), not ${AGENT_QUEUE_ITEM:-a session with no queue item}"
@@ -243,8 +244,16 @@ review_verdict() {
   [ -n "${CLAUDE_CODE_SESSION_ID:-}" ] || die "--verdict needs CLAUDE_CODE_SESSION_ID: the verdict must come from a session other than $item's"
   ! worked_item "$CLAUDE_CODE_SESSION_ID" >/dev/null ||
     die "session $CLAUDE_CODE_SESSION_ID also worked $item: the verdict must come from another agent"
-  sha=$(git rev-parse HEAD)
-  [[ "$sha" == "${vslug##*-}"* ]] || die "$vslug reviews ${vslug##*-}, but HEAD is ${sha:0:8}: review the head it names"
+  # A HEAD that only merged <base> into the reviewed head (this session's own catch-up push, before a
+  # timed-out re-run) keeps the verdict on the reviewed head, which validate_gate's covers carries to it (ucp-4257).
+  vhead=${vslug##*-} head=$(git rev-parse HEAD) sha=$head
+  if [[ "$head" != "$vhead"* ]]; then
+    sha=$(git rev-parse --verify -q "$vhead^{commit}") || die "$vslug names $vhead, a commit this checkout cannot read: fetch the PR, or review the head it names"
+    # covers counts commits outside $remote/$base, so a stale ref would read main's own as the PR's
+    out=$(git fetch -q "$remote" "$base" 2>&1) || die "could not fetch $remote/$base ($(lastline "$out")), so whether HEAD only merged it into $vhead is unknown; re-run"
+    covers "$vhead" || die "$vslug reviews $vhead, but HEAD is ${head:0:8}, which is more than a merge of $base into it: review the head it names"
+    echo "validate: HEAD ${head:0:8} only merged $base into $vhead, so the verdict goes on $vhead"
+  fi
   state=success; [ "$verdict" = pass ] || state=failure
   # GitHub keeps 140 characters of a description, and validate_gate matches its "<vslug>: " prefix.
   [ $((${#vslug} + 3)) -le 140 ] || die "$vslug is too long for the $REVIEW_CONTEXT status's 140-character description"
@@ -272,7 +281,7 @@ covers() {
 
 # shape_gate: shape-grow (its header holds the rules: no function or file over its cap grows, no copy is added). A
 # repo whose CI runs it (a GitHub or Forgejo workflow at HEAD names it; dotfiles: lint, under gate; home-config:
-# copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere it runs here, from
+# copies) gets its verdict from the checks pr_wait_checks reads, so it does not run here; elsewhere, and under --outage, it runs here, from
 # the merge-base, so what <base> changed since never reads as this PR's. Both accept a body line
 # "Dup: <row id> <name>..." as covering the copies it lists (a grown function, file or call has no escape since
 # ar-6688 P11), and only this script reads the boards: each such row must be open (`[ ]`) or started (`[/]`) on a lab sheet (a reader of its own:
@@ -288,7 +297,7 @@ shape_gate() {
     miss=$(tr ' ,' '\n\n' <<<"$names" | grep . | while read -r f; do grep -qwF -- "$f" <<<"$row" || echo "$f"; done)
     [ -z "$miss" ] || fail shape "$kind: $id does not name $(paste -sd' ' <<<"$miss"): the row that owes the fix names each one its line lists"
   done < <(tr -d '\r' <<<"$body" | sed -nE 's/^[[:space:]]*(Dup):[[:space:]]*([a-z]+-[0-9]+)([^a-z0-9-].*)?$/\1 \2 \3/p')
-  if git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
+  if [ "$outage" -eq 0 ] && git grep -qF shape-grow HEAD -- .github/workflows .forgejo/workflows 2>/dev/null; then
     echo "shape: CI runs shape-grow, so the checks carry its verdict"
     return 0
   fi
@@ -335,8 +344,7 @@ watch_gate() {
 
 # unlisted_repo <store key>: the merged PR's repo is in no `schedules-sync repos` list (sync-prs exit
 # 3). Says so with the fix, and files it on the outbox (notes exits 3 while a like row is open, so a
-# second landing there files nothing new; 5, a hand session's shortlist to read, files nothing and
-# prints the add to run by hand). Never fails the landing: the merge stands.
+# second landing there files nothing new). Never fails the landing: the merge stands.
 unlisted_repo() {
   local board=${AGENT_LAND_LEDGER_BOARD:-agent-runtime} out rc=0
   # The agent store (`.agent`) is not on the Forgejo host the exporter reads (its repo API and git
@@ -353,10 +361,12 @@ unlisted_repo() {
   case "$rc" in
     0 | 4) echo "prs: filed on the $board outbox" >&2 ;;
     3) echo "prs: a like row is already open on $board" >&2 ;;
-    5) echo "prs: not filed, notes wants its shortlist read first: notes ptask $board --agent add --why runtime-fault --checked <ids> '$row'" >&2 ;;
     *) echo "prs: could not file it on $board ($(lastline "$out"))" >&2 ;;
   esac
 }
+
+# FIRST_ITEM_JQ: a jq def, first_item, the slug on a PR body's first "Item:" line ("" with none), as own_item reads it.
+FIRST_ITEM_JQ='def first_item: ([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) // "";'
 
 # split_gate: settle_prior sees only the PRs an item records, and a full landing closes the item, which frees
 # every item held after: it. So before it, an open PR in any repo of this PR's owner whose body names the item
@@ -366,19 +376,105 @@ unlisted_repo() {
 # naming it, was open and unrecorded, freeing an after: hold early (2026-11-17, ar-2665). pr_open_naming
 # reads GitHub's search (a PR opened under a minute ago may not be indexed yet; on a spent GraphQL budget the
 # gh wrapper waits for its reset, ar-6683) and lists the owner's open Forgejo PRs, which GitHub cannot see.
+# Then plan_pr_gate, for an open PR the item's plan names with no "Item:" line.
 split_gate() {
   [ "$partial" -eq 0 ] && [[ "$pr_ref" == */*#* ]] || return 0
-  local hits open ref
+  local hits open
   # gate: al-split-gate
   hits=$(pr_open_naming "$item") ||
     die "split: the search for open PRs naming $item failed, nothing touched: $(lastline "$hits"); re-run"
-  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$([ -n "$fj" ] && echo fj || echo gh)" '.[]
-    | select(([(.body // "") | gsub("\r"; "") | split("\n")[] | select(startswith("Item:"))][0] // "" | capture("^Item: *(?<s>[^[:space:]]*)").s) == $s)
+  open=$(jq -r --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' .[]
+    | select(first_item == $s)
     | select(.forge != $f or (.repository.nameWithOwner + "#" + (.number | tostring) | ascii_downcase) != $me)
     | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$hits" 2>&1) ||
     die "split: reading the open-PR search for $item: $(lastline "$open")"
-  [ -n "$open" ] || return 0
-  ref=${open%%$'\n'*}
   # gate: al-split-gate
-  die "$(tr '\n' ' ' <<<"$open")is open and names $item, which a full landing would close: land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial), then $ref with the full flags (agent-land ${ref##*#} --repo ${ref%#*} --item $item); if $ref is not $item's work, drop its \"Item: $item\" line"
+  [ -z "$open" ] || split_refuse "$open" "names $item"
+  plan_pr_gate "$hits"
+}
+
+# split_refuse OPEN WHY: refuse a full landing while the PRs OPEN lists (one a line) are open, naming the way
+# out: this PR --partial, then the others, the last with the full flags.
+split_refuse() {
+  local ref=${1%%$'\n'*}
+  # gate: al-split-gate
+  die "$(tr '\n' ' ' <<<"$1")is open and $2, which a full landing would close: land #$pr --partial (agent-land $pr${repo:+ --repo $repo} --item $item --partial), then $ref with the full flags (agent-land ${ref##*#} --repo ${ref%#*} --item $item), any other listed first with --partial; if $ref is not $item's work, drop its \"Item: $item\" line or its mention in the plan"
+}
+
+# pr_forge: the forge this landing is on, as pr_open_naming tags its PRs (gh or fj).
+pr_forge() { if [ -n "$fj" ]; then echo fj; else echo gh; fi; }
+
+# plan_pr_gate HITS: the item's own plan (the session plan one-shot writes, $PLAN_STORE/_live/<item>.md, and a
+# --plan pointer stub) names the PRs its work spans, and one still open on either forge (pr_open_listed, read
+# only when the plan names one) refuses a full landing as an "Item:" line does, unless its body's first
+# "Item:" line names another item (that one is another item's work the plan only mentions). Only a ref
+# naming its repo counts (plan_pr_refs): a bare #N is ambiguous across the repos one item spans, and the
+# phase tick writes one from any repo. The multi-phase plan an item's plan: names is not read, since its
+# other phases' PRs are other items'. Why: hc-730 closed on public #3979, landed without --partial, while
+# Forgejo .dotfiles-private#1, which its plan named and whose body had no "Item:" line, was still open
+# (2026-11-30, ar-7466).
+plan_pr_gate() {
+  local own="$PLAN_STORE/_live/$item.md" files=() refs all open
+  [ ! -f "$own" ] || files+=("$own")
+  [ -z "${stub:-}" ] || [ "$(readlink -f "$stub")" = "$(readlink -f "$own")" ] || files+=("$stub")
+  [ "${#files[@]}" -gt 0 ] || return 0
+  refs=$(plan_pr_refs "${files[@]}")
+  [ -n "$refs" ] || return 0
+  all=$(pr_open_listed "$1") ||
+    die "split: listing open PRs for the refs ${files[*]} names failed, nothing touched: $(lastline "$all"); re-run"
+  open=$(jq -r --arg refs "$refs" --arg s "$item" --arg me "${pr_ref,,}" --arg f "$(pr_forge)" "$FIRST_ITEM_JQ"' ($refs | split("\n")) as $r | .[]
+    | (.repository.nameWithOwner | ascii_downcase) as $n | ($n + "#" + (.number | tostring)) as $full
+    | ($full | sub("^[^/]*/"; "")) as $short
+    | select(.forge != $f or $full != $me)
+    | select(first_item | . == "" or . == $s)
+    | select(any($r[]; . == $full or . == $short or "." + . == $short))
+    | .repository.nameWithOwner + "#" + (.number | tostring)' <<<"$all" 2>&1) ||
+    die "split: reading the open PRs ${files[*]} names: $(lastline "$open")"
+  # gate: al-split-gate
+  [ -z "$open" ] || split_refuse "$open" "named by the plan ${files[*]}, so $item's work is not all landed"
+}
+
+# plan_pr_refs FILE...: the PR refs the files name, lower case, one a line: owner/repo#N, repo#N
+# (also written "repo #N", which "home-config #1665" is) and a PR URL as owner/repo#N. A word before
+# " #N" that is no repo of the owner matches no open PR, so prose ("landed as #12") costs nothing.
+plan_pr_refs() {
+  sed -E 's|https?://[^/[:space:]]+/([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)/pulls?/([0-9]+)|\1#\2|g' "$@" |
+    grep -oE '(^|[^A-Za-z0-9_./-])([A-Za-z0-9_.-]+/)?[A-Za-z0-9_.-]+ ?#[0-9]+' |
+    sed -E 's/^[^A-Za-z0-9_.-]//; s/ #/#/' | tr '[:upper:]' '[:lower:]' | sort -u || true
+}
+
+# foreign_merge: a squash lands only the head's tree, so it drops every parent the head merged in. A
+# merge on the head's first-parent line whose first parent is on <base> and whose second is not is
+# another history merged onto the base (a Forgejo catch-up of the GitHub mirror's main), so it lands as
+# a merge commit, which keeps that parent: .dotfiles-private#3 was squashed and the mirror's push stayed
+# non-fast-forward (ar-7535). A merge-up of <base> (second parent on it) or a `git pull` of the PR's own
+# branch (first parent off it) still squashes. Only the first-parent line: a merge inside a side branch
+# is that branch's own history, which a squash is meant to fold. A second parent off <base> is checked
+# again after a fetch, so a base that moved on since catch_up's fetch never reads a merge-up as foreign.
+foreign_merge() {
+  local m merges fetched='' out
+  [ "$method" = --squash ] || return 0
+  merges=$(git rev-list --first-parent --merges "$remote/$base..HEAD" 2>&1) ||
+    fail merge "listing the head's merges on $remote/$base: $(lastline "$merges")"
+  for m in $merges; do
+    on_base "$m^1" || continue
+    on_base "$m^2" && continue
+    if [ -z "$fetched" ]; then
+      out=$(git fetch -q "$remote" 2>&1) || fail merge "fetching $remote before reading ${m:0:8}'s parents: $(lastline "$out")"
+      fetched=1
+      on_base "$m^2" && continue
+    fi
+    method=--merge
+    echo "merge: ${m:0:8} merges a history from outside $remote/$base onto it, so #$pr lands as a merge commit, which keeps that parent, not a squash"
+    return 0
+  done
+}
+
+# on_base REV: 0 when REV is on <remote>/<base>, 1 when not. A git error (a missing ref or object) fails
+# the merge step: read as either answer, it would pick the merge method from a fault.
+on_base() {
+  local rc=0 err
+  err=$(git merge-base --is-ancestor "$1" "$remote/$base" 2>&1) || rc=$?
+  [ "$rc" -le 1 ] || fail merge "reading whether $1 is on $remote/$base: $(lastline "$err")"
+  return "$rc"
 }

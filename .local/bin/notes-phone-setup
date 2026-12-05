@@ -19,12 +19,17 @@
 #
 # Non-interactive override (skips prompts):
 #   NOTES_REMOTE=https://<host>/kblack0610/.notes.git NOTES_TOKEN=<tok> ~/.dotfiles/.local/bin/notes-phone-setup
+#
+# Obsidian (or any other app) on the same notes: put the clone in shared storage, where
+# other apps can read it, and ~/.notes becomes a symlink to it, so sync is unchanged:
+#   NOTES_VAULT=~/storage/shared/Documents/notes ~/.dotfiles/.local/bin/notes-phone-setup
 
 set -uo pipefail
 
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 NOTES_DIR="${NOTES_DIR:-$HOME/.notes}"
+NOTES_VAULT="${NOTES_VAULT:-}"
 BIN="$HOME/.local/bin"
 GITUSER="${NOTES_GIT_USER:-kblack0610}"
 
@@ -119,8 +124,46 @@ case "$NOTES_REMOTE" in
         ;;
 esac
 
-# 5. Clone ~/.notes (idempotent).
-if [ -d "$NOTES_DIR/.git" ]; then
+# 5a. NOTES_VAULT: the clone lives in shared storage and ~/.notes links to it.
+vault_cloned=""
+if [ -n "$NOTES_VAULT" ]; then
+    [ -d "$HOME/storage/shared" ] || die "NOTES_VAULT needs shared storage: turn on All files access for Termux and re-run."
+    vault_real="$(realpath -m "$NOTES_VAULT")"
+    # Resolve only NOTES_DIR's parent: on a re-run NOTES_DIR is already the link to the vault.
+    [ "$vault_real" != "$(realpath -m "$(dirname "$NOTES_DIR")")/$(basename "$NOTES_DIR")" ] \
+        || die "NOTES_VAULT must be a folder other than $NOTES_DIR."
+    # Clone first, so a failed clone leaves the current ~/.notes untouched.
+    if [ ! -d "$vault_real/.git" ]; then
+        [ -z "$(ls -A "$vault_real" 2>/dev/null)" ] \
+            || die "$vault_real is not empty and not a notes clone; empty it or pick another NOTES_VAULT, then re-run."
+        say "Cloning notes into $vault_real..."
+        mkdir -p "$(dirname "$vault_real")"
+        git clone -q -c core.fileMode=false -c core.symlinks=false "$NOTES_REMOTE" "$vault_real" \
+            || die "clone failed (git's error above). A LAN-only host needs the home Wi-Fi; check the URL and token, then re-run."
+        vault_cloned=1
+    fi
+    if [ -d "$NOTES_DIR/.git" ] && [ ! -L "$NOTES_DIR" ]; then
+        # A clone from an earlier setup, in Termux private storage: retire it only when all of it is pushed.
+        [ -z "$(git -C "$NOTES_DIR" status --porcelain)" ] && [ -z "$(git -C "$NOTES_DIR" log --oneline --branches --not --remotes)" ] \
+            || die "$NOTES_DIR has changes not pushed yet. Run notes-sync, then re-run."
+        [ ! -e "$NOTES_DIR.app-private" ] || die "$NOTES_DIR.app-private already exists; delete it (or move it aside) and re-run."
+        mv "$NOTES_DIR" "$NOTES_DIR.app-private"
+        say "Moved the old clone to $NOTES_DIR.app-private; delete it once the new folder shows your notes."
+    fi
+    [ ! -e "$NOTES_DIR" ] || [ -L "$NOTES_DIR" ] || die "$NOTES_DIR exists and is not a git clone; move it aside and re-run."
+    # Shared storage has another owner and no exec bits or symlinks: without these, git refuses
+    # the repo as "dubious ownership" or reports every file as changed.
+    git config --global --get-all safe.directory 2>/dev/null | grep -qxF "$vault_real" \
+        || git config --global --add safe.directory "$vault_real"
+    git -C "$vault_real" config --replace-all core.fileMode false
+    git -C "$vault_real" config --replace-all core.symlinks false
+    ln -sfn "$vault_real" "$NOTES_DIR"
+fi
+
+# 5b. Clone ~/.notes (idempotent).
+if [ -n "$vault_cloned" ]; then
+    :
+elif [ -d "$NOTES_DIR/.git" ]; then
     say "~/.notes already present, pulling latest..."
     git -C "$NOTES_DIR" pull --rebase --autostash -q 2>/dev/null || warn "pull failed (offline, or a LAN-only host away from home?)"
 else
@@ -203,7 +246,7 @@ sv up crond >/dev/null 2>&1 || true
 cat <<EOF
 
 $(say "Done.")
-  Notes:    $NOTES_DIR
+  Notes:    $NOTES_DIR${NOTES_VAULT:+ -> $NOTES_VAULT (open this folder as a vault in Obsidian)}
   Launcher: $BIN/notes-mobile   (tap-target: ~/.shortcuts/notes)
 
 Last steps (once):

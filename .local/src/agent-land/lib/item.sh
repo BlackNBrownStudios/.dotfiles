@@ -304,7 +304,7 @@ link_task_row() {
 # improvements.md and no step ran (ar-5865). High, since main's change is only half applied until it runs. Never fails the landing:
 # the merge stands, and a step not added is said with the add to run by hand.
 deploy_steps() {
-  local text step slug project out rc steps=() repo=${pr_ref%#*}
+  local text step slug project steps=() repo=${pr_ref%#*}
   text=$(pr_view body .body 2>&1) || { echo "deploy: no After deploy: step read ($api pr view: $(lastline "$text")); re-run agent-land $pr to add them" >&2; return 0; }
   mapfile -t steps < <(tr -d '\r' <<<"$text" | awk '
     /^[[:space:]]*(```|~~~)/ { fence = !fence; next }
@@ -314,18 +314,12 @@ deploy_steps() {
   [ "${#steps[@]}" -gt 0 ] || return 0
   project=$(jq -r '.project // empty' <<<"$it")
   for step in "${steps[@]}"; do
-    rc=0
     # the repo last: agent-queue cuts a slug at 40 characters
     slug="after-deploy-$pr-$(printf '%s' "$step" | sha1sum | cut -c1-7)-${repo##*/}"
-    out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" \
-      "chore(deploy): $step (left by $pr_ref)"$'\n\n'"$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed." 2>&1) || rc=$?
-    case "$rc" in
-      0) echo "deploy: added $slug: $step" ;;
-      5) echo "deploy: $slug filed on the $project board, the queue takes it from there: $step" ;;
-      4) echo "deploy: $slug already ran: $step" ;;
-      *) if [[ "$out" == *"already in the queue"* ]]; then echo "deploy: $slug already queued: $step"
-         else echo "deploy: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(deploy): $step (left by $pr_ref)'" >&2; fi ;;
-    esac
+    # needs:cluster, as after_merge_add: a live step reaches this machine's services or applies with rbw, SOPS
+    # and the fleet ssh, which no worker has; hc-1300 ran an ansible apply on razer-laptop and failed (ar-7354).
+    merge_step_add deploy "$slug" needs:cluster "$step" "chore(deploy): $step (left by $pr_ref)" \
+      "$pr_ref (merge ${merged:0:12}) left this step for once its change is live: $step"$'\n'"Check the change is live first (a dotfiles merge: the main checkout is at or past the merge; a service: its rollout finished), then run it and prove what it changed."
   done
 }
 
@@ -409,17 +403,25 @@ after_merge_steps() {
 # after_merge_add <slug> <step> <task> <roles> <command>: adds one after-merge item, its task the step,
 # a "Roles:" line when it names roles, and a "Command:" line when role_targets gave the role one.
 after_merge_add() {
-  local slug=$1 step=$2 task="$3 $2" out rc=0
+  local slug=$1 step=$2 task="$3 $2"
   [ -z "$4" ] || task+=$'\n'"Roles: $4"
   [ -z "$5" ] || task+=$'\n'"Command: $5"$'\n'"($ROLE_TARGETS_FILE at ${merged:0:12} printed it; run it with --check --diff first, and again at the base's tip if site.yml or the inventory moved since)"
-  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$slug" --tags needs:cluster \
-    "chore(after-merge): $step (left by $pr_ref)"$'\n\n'"$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed." 2>&1) || rc=$?
+  merge_step_add after-merge "$slug" needs:cluster "$step" "chore(after-merge): $step (left by $pr_ref)" \
+    "$task"$'\n'"Run it at the base's tip when you start, so it carries every merge since, and prove what it changed."
+}
+
+# merge_step_add <label> <slug> <tags> <step> <title> <body>: one item a merge leaves behind (an After deploy:
+# step, an after-merge step, --outage's tests.yml run), added at high priority from the landed item to its
+# project ($project), and one "<label>:" line saying what became of it; one that is not added names the add to run.
+merge_step_add() {
+  local out rc=0
+  out=$(aq_retry add --project "$project" --priority high --from "item:$item" --slug "$2" --tags "$3" "$5"$'\n\n'"$6" 2>&1) || rc=$?
   case "$rc" in
-    0) echo "after-merge: added $slug: $step" ;;
-    5) echo "after-merge: $slug filed on the $project board, the queue takes it from there: $step" ;;
-    4) echo "after-merge: $slug already ran: $step" ;;
-    *) if [[ "$out" == *"already in the queue"* ]]; then echo "after-merge: $slug already queued: $step"
-       else echo "after-merge: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $slug 'chore(after-merge): $step (left by $pr_ref)'" >&2; fi ;;
+    0) echo "$1: added $2: $4" ;;
+    5) echo "$1: $2 filed on the $project board, the queue takes it from there: $4" ;;
+    4) echo "$1: $2 already ran: $4" ;;
+    *) if [[ "$out" == *"already in the queue"* ]]; then echo "$1: $2 already queued: $4"
+       else echo "$1: not added ($(lastline "$out")): agent-queue add --project $project --priority high --from item:$item --slug $2 --tags $3 '$5'" >&2; fi ;;
   esac
 }
 

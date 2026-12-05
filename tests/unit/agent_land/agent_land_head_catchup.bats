@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# agent-land: the head and catch-up steps: the PR head check, a base that moves on (merge-up, strictness, the picker), --admin and --merge-commit.
+# agent-land: the head and catch-up steps: the PR head check, a base that moves on (merge-up, strictness, the picker, turn-taking with another landing in flight), --admin and --merge-commit.
 # gh, git and notes are stubbed; every call lands in calls.log in order. The setup and fixtures are in common.bash beside it.
-# shard-seconds: 53 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
+# shard-seconds: 62 (split from the old agent_land.bats and agent_land_part2.bats, pro rata to their measured seconds)
 
 load 'common'
 
@@ -146,6 +146,76 @@ load 'common'
   assert_output 1
 }
 
+# no_merge_up: the head landed with no merge of the base and no push (dotfiles#3778 pushed three, ar-7348)
+no_merge_up() {
+  assert_success
+  assert_line 'landed #42'
+  refute_output --partial 'merging it up and re-checking'
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$\|^git merge -q --no-edit origin/main$' "$LOG"
+  assert_output 0
+}
+
+# A cancelled check (a ci-front label moved the pool run to a hosted one) and the newer run of its workflow, queued on the head
+SUPERSEDED='[{"name":"Checks","bucket":"cancel","workflow":"Checks","event":"pull_request","completedAt":"2026-11-27T18:00:00Z","link":"https://github.com/o/r/actions/runs/1/job/2"}]'
+QUEUED_RUN='[{"databaseId":3,"status":"queued","conclusion":"","workflowName":"Checks","event":"pull_request","createdAt":"2026-11-27T18:01:00Z","startedAt":""}]'
+
+@test "re-run after a checks timeout with the head's run pending, behind main by a clean move moved_misses_pick clears: no merge-up, no push, the green head lands behind it (ar-7348)" {
+  pick_fixture
+  printf '%s\n' unit/b.bats >"$PICKDIR/theirs.unit"
+  echo live >"$NOTES_FIXTURE/checks.live"
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  : >"$NOTES_FIXTURE/behind.seq"
+  printf '2\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_line "fetch: the head's own checks are pending or green; waiting on them before any merge of origin/main"
+  assert_line "fetch: origin/main moved on by 2 and none of it can affect a test the head's own run picked; landing that green head behind it (no strict checks on main)"
+  no_merge_up
+}
+
+@test "behind main before the checks with a cancelled check whose newer run is queued on the head: that run is waited on, nothing pushed, and the green head lands behind a move that picks its tests (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  echo "$QUEUED_RUN" >"$NOTES_FIXTURE/runs.open"
+  printf '2\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_line "fetch: the head's own run is still to come (Checks failed or cancelled, and a newer run of its workflow is open on the head); waiting on it before any merge of origin/main"
+  assert_line 'fetch: origin/main moved on by 2 during the checks; landing that green head behind it (no strict checks on main)'
+  no_merge_up
+}
+
+@test "behind main before the checks with no check listed yet but a run open on the head: waited on, nothing pushed (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo 1 >"$NOTES_FIXTURE/runs.queued"
+  printf '2\n' >"$NOTES_FIXTURE/behind"
+  run "$LAND" 42 --item ship
+  assert_line "fetch: the head's own run is still to come (no check listed yet, but a run is open on the head); waiting on it before any merge of origin/main"
+  no_merge_up
+}
+
+@test "behind main before the checks with two cancelled checks and a newer run for only one: merged up before the gate, as before (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  jq -c '. + [.[0] | .name = "gate guard" | .workflow = "gate guard"]' <<<"$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  echo "$QUEUED_RUN" >"$NOTES_FIXTURE/runs.open"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "waiting on it before any merge"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
+@test "behind main before the checks with a cancelled check and no newer run of its workflow on the head: merged up before the gate, as before (ar-7348)" {
+  touch "$NOTES_FIXTURE/base.ahead" "$NOTES_FIXTURE/head.single"
+  echo stale >"$NOTES_FIXTURE/checks.live"
+  echo "$SUPERSEDED" >"$NOTES_FIXTURE/checks.stale"
+  printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_success
+  refute_line --partial "waiting on it before any merge"
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+}
+
 @test "no strict checks, behind main before the checks and none of it can affect a picked test but it changes a file the head changes: merged up before the gate (ar-6492)" {
   pick_fixture
   printf '2\n0\n' >"$NOTES_FIXTURE/behind.seq"
@@ -205,7 +275,7 @@ load 'common'
   assert_success
   assert_line "fetch: the head's own checks are pending or green; waiting on them before any merge of origin/main"
   assert_line 'landed #42'
-  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
+  [ "$(grep -n 'pr checks 42 --watch' "$LOG" | head -1 | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | head -1 | cut -d: -f1)" ]
   second_wait
 }
 
@@ -217,7 +287,7 @@ load 'common'
   assert_success
   assert_line 'fetch: origin/main moved on by 3 during the checks on the merged-up head; landing that green head behind it (no strict checks on main)'
   assert_line 'landed #42'
-  run grep -c '^git merge -q --no-edit origin/main$' "$LOG"
+  run grep -c '^git merge -q --no-edit .*origin/main$' "$LOG"
   assert_output 0
 }
 
@@ -264,7 +334,7 @@ load 'common'
   assert_output 2
   # The merge, then submodule_follow from the pre-merge head (rev-parse's stub answer), then the push.
   local m d p
-  m=$(grep -n '^git merge -q --no-edit origin/main$' "$LOG" | cut -d: -f1)
+  m=$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | cut -d: -f1)
   d=$(grep -n '^git -C /nowhere diff --raw -z --no-abbrev --no-renames --diff-filter=M 0123456789abcdef HEAD$' "$LOG" | cut -d: -f1)
   p=$(grep -n '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG" | cut -d: -f1)
   [ "$m" -lt "$d" ] && [ "$d" -lt "$p" ]
@@ -323,7 +393,7 @@ load 'common'
   run "$LAND" 42 --item ship
   assert_line 'fetch: origin/main moved on by 1 during the checks; landing that green head behind it (no strict checks on main)'
   moved_again 0 1
-  run grep -c '^git merge -q --no-edit origin/main$' "$LOG"
+  run grep -c '^git merge -q --no-edit .*origin/main$' "$LOG"
   assert_output 0
 }
 
@@ -718,6 +788,62 @@ EOS
   assert_output 0
 }
 
+@test "a GitHub head that merges another history onto the base lands with --merge, not a squash (ar-7535)" {
+  printf 'cafe2222cafe2222\n' >"$NOTES_FIXTURE/merges"
+  : >"$NOTES_FIXTURE/off.base.cafe2222cafe2222^2"
+  run "$LAND" 42 --item ship
+  assert_success
+  assert_line --partial 'merge: cafe2222 merges a history from outside origin/main'
+  run grep -c 'pr merge 42 --merge --match-head-commit 0123456789abcdef' "$LOG"
+  assert_output 1
+}
+
+# foreign_fixture: real git, no stubs. A PR branch cut from main merges a mirror's main (its own root,
+# like GitHub's main before the catch-up), then main moves on and the branch merges it up, so the
+# catch-up merge sits under a merge-up. HEAD is that merge-up.
+foreign_fixture() {
+  export PATH="${PATH#"$SANDBOX/bin:"}"
+  export GIT_AUTHOR_NAME=t GIT_AUTHOR_EMAIL=t@example.com GIT_COMMITTER_NAME=t GIT_COMMITTER_EMAIL=t@example.com
+  local w="$SANDBOX/fwork"
+  git init -q --bare -b main "$SANDBOX/f.git"
+  git clone -q "$SANDBOX/f.git" "$w" 2>/dev/null
+  cd "$w"
+  git commit -q --allow-empty -m base && git push -q origin main
+  git checkout -q --orphan mirror && git commit -q --allow-empty -m mirror-work
+  git checkout -q -b pr origin/main
+  git merge -q --no-edit --allow-unrelated-histories mirror
+  CATCHUP=$(git rev-parse HEAD)
+  git checkout -q main && git commit -q --allow-empty -m moved && git push -q origin main
+  git checkout -q pr && git merge -q --no-edit origin/main
+}
+
+# land_method: the method foreign_merge picks on this checkout, from the shipped libs.
+land_method() {
+  . "$REPO_ROOT/.local/src/agent-land/lib/core.sh"
+  . "$REPO_ROOT/.local/src/agent-land/lib/gates.sh"
+  remote=origin base=main pr=42 method=--squash
+  foreign_merge
+  echo "method $method"
+}
+
+@test "foreign_merge, real git: a catch-up merge under a merge-up of main lands as a merge commit (ar-7535)" {
+  foreign_fixture
+  run land_method
+  assert_success
+  assert_line "merge: ${CATCHUP:0:8} merges a history from outside origin/main onto it, so #42 lands as a merge commit, which keeps that parent, not a squash"
+  assert_line 'method --merge'
+}
+
+@test "foreign_merge, real git: a PR's own commits merged up with main still squash (ar-7535)" {
+  foreign_fixture
+  git reset -q --hard origin/main~1
+  git commit -q --allow-empty -m own-work
+  git merge -q --no-edit origin/main
+  run land_method
+  assert_success
+  assert_output 'method --squash'
+}
+
 @test "--merge-commit --dry-run names the merge-commit method" {
   run "$LAND" 42 --item ship --merge-commit --dry-run
   assert_success
@@ -824,4 +950,158 @@ EOS
   assert_output 1
   run grep -c 'git push\|pr merge\|^notes' <(not_recorded)
   assert_output 0
+}
+
+# Turn-taking with another landing in flight on the base (ar-7346): #50 is an open PR whose checks are
+# pending. in_flight <answers>: open.seq gets #50 as the first <answers> reads of the open PRs, then none.
+IN_FLIGHT='[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[{"__typename":"CheckRun","status":"IN_PROGRESS"}]}]'
+in_flight() {
+  : >"$NOTES_FIXTURE/open.seq"
+  for _ in $(seq 1 "$1"); do printf '%s\n' "$IN_FLIGHT" >>"$NOTES_FIXTURE/open.seq"; done
+}
+# marked <rev>: <rev>'s commit is a merge-up catch_up pushed for a near overlap (LANDING_TRAILER)
+marked() { printf '%s\n' 'Merge origin/main into pr-x' '' 'Landing: agent-land' >"$NOTES_FIXTURE/msg.$1"; }
+strict_base() { echo '{"required_status_checks":{"strict":true}}' >"$NOTES_FIXTURE/protection.json"; }
+# no_turn_wait: nothing waited on another landing
+no_turn_wait() {
+  refute_output --partial 'lands first'
+  run grep -c '^sleep ' "$LOG"
+  assert_output 0
+}
+
+@test "strict base, behind after a green gate, another PR up to date with its checks pending: waits for it to land, then merges up once and lands (ar-7346)" {
+  fake_sleep
+  strict_base
+  in_flight 1
+  # before: current; after: 1 behind; after the wait #50 has landed, 2 behind; the merged-up head's run: current
+  printf '0\n1\n2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: #50, up to date with origin/main with its checks pending, lands first; waiting for it before this merge-up'
+  assert_line 'fetch: merged origin/main (2 behind) into the head and pushed it'
+  second_wait
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 1
+  run grep -c '^sleep 10$' "$LOG"
+  assert_output 1
+  [ "$(grep -n '^sleep 10$' "$LOG" | cut -d: -f1)" -lt "$(grep -n '^git merge -q --no-edit .*origin/main$' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "strict base, the PR with checks pending is itself behind the base: its run is stale already, so no wait, merged up (ar-7346)" {
+  fake_sleep
+  strict_base
+  in_flight 1
+  : >"$NOTES_FIXTURE/behind.5050505050505050"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: merged origin/main (1 behind) into the head and pushed it'
+  second_wait
+  no_turn_wait
+}
+
+@test "strict base, only this PR and a draft have checks pending: no wait (ar-7346)" {
+  fake_sleep
+  strict_base
+  printf '%s\n' '[{"number":42,"isDraft":false,"headRefOid":"0123456789abcdef","statusCheckRollup":[{"__typename":"CheckRun","status":"QUEUED"}]},{"number":51,"isDraft":true,"headRefOid":"5151515151515151","statusCheckRollup":[{"__typename":"StatusContext","state":"PENDING"}]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  second_wait
+  no_turn_wait
+}
+
+@test "strict base, an up-to-date PR pushed seconds ago with no check registered yet: in flight, waited for (ar-7346)" {
+  fake_sleep
+  strict_base
+  printf '%s\n' '[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n2\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: #50, up to date with origin/main with its checks pending, lands first; waiting for it before this merge-up'
+  second_wait
+  run grep -c '^git push -q origin HEAD:refs/heads/pr-42$' "$LOG"
+  assert_output 1
+}
+
+@test "strict base, an up-to-date PR whose only open status is EXPECTED (posted by nobody yet, maybe a person): no wait (ar-7346)" {
+  fake_sleep
+  strict_base
+  printf '%s\n' '[{"number":50,"isDraft":false,"headRefOid":"5050505050505050","statusCheckRollup":[{"__typename":"StatusContext","state":"EXPECTED"},{"__typename":"CheckRun","status":"COMPLETED"}]}]' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  second_wait
+  no_turn_wait
+}
+
+@test "no strict checks, an overlap merge-up carries the landing trailer, so other landers yield to its run (ar-7346)" {
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  own_lines_move
+  run "$LAND" 42 --item ship
+  moved_again 1 2
+  run grep -c '^git merge -q --no-edit -m Merge origin/main into pr-42 -m Landing: agent-land origin/main$' "$LOG"
+  assert_output 1
+}
+
+@test "no strict checks, the base moves on during the checks while a merged-up head sharing a file is in its run: waits for it, then lands behind the move with no merge-up (ar-7346)" {
+  fake_sleep
+  in_flight 1
+  marked 5050505050505050
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' .local/bin/fleet-dispatch docs/y.md >"$NOTES_FIXTURE/own.5050505050505050"
+  printf '%s\n' README.md >"$NOTES_FIXTURE/base.files"
+  printf '0\n1\n2\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: #50, a merged-up head in its checks that changes files this head changes (.local/bin/fleet-dispatch), lands first; waiting for it before this land'
+  assert_line 'fetch: origin/main moved on by 2 during the checks; landing that green head behind it (no strict checks on main)'
+  moved_again 0 1
+  run grep -c '^git merge -q' "$LOG"
+  assert_output 0
+  [ "$(grep -n '^sleep 10$' "$LOG" | cut -d: -f1)" -lt "$(grep -n 'gh pr merge 42' "$LOG" | cut -d: -f1)" ]
+}
+
+@test "no strict checks, this head is itself a marked merge-up and green: it lands without waiting on another marked run (#3511, ar-7346)" {
+  fake_sleep
+  in_flight 1
+  marked 5050505050505050
+  marked HEAD
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/own.5050505050505050"
+  printf '%s\n' README.md >"$NOTES_FIXTURE/base.files"
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  moved_again 0 1
+  no_turn_wait
+}
+
+@test "no strict checks, the run in flight is no marked merge-up: no wait (ar-7346)" {
+  fake_sleep
+  in_flight 1
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/own.5050505050505050"
+  printf '%s\n' README.md >"$NOTES_FIXTURE/base.files"
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  moved_again 0 1
+  no_turn_wait
+}
+
+@test "no strict checks, a marked run in flight that shares no file with this head: no wait (ar-7346)" {
+  fake_sleep
+  in_flight 1
+  marked 5050505050505050
+  printf '%s\n' .local/bin/fleet-dispatch >"$NOTES_FIXTURE/head.files"
+  printf '%s\n' .local/bin/agent-land >"$NOTES_FIXTURE/own.5050505050505050"
+  printf '%s\n' README.md >"$NOTES_FIXTURE/base.files"
+  printf '0\n1\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  moved_again 0 1
+  no_turn_wait
+}
+
+@test "the read of the open PRs fails: no wait, the landing goes on as before (ar-7346)" {
+  fake_sleep
+  strict_base
+  printf 'ERR\n' >"$NOTES_FIXTURE/open.seq"
+  printf '0\n1\n0\n' >"$NOTES_FIXTURE/behind.seq"
+  run "$LAND" 42 --item ship
+  assert_line 'fetch: merged origin/main (1 behind) into the head and pushed it'
+  second_wait
+  no_turn_wait
 }

@@ -27,13 +27,13 @@ const ctx = vm.createContext({
   URLSearchParams,
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/cards" ? cards() : path === "/api/home/chain" ? chain() : path.startsWith("/api/home") ? home() : path === "/api/briefing" ? { error: "off" } : []) }; },
 });
-// Every Home refresh also reads the cards (refreshCards), so a test's own fetch stub answers that
+// Every Home refresh also reads the cards (refreshCards) and the chain (refreshChain), so a test's own fetch stub answers that
 // read with the fixture cards and only has to stub the reads it is about.
 let fetchNow = ctx.fetch;
 Object.defineProperty(ctx, "fetch", { get: () => fetchNow, set: (f) => {
-  fetchNow = f.cards ? f : Object.assign((path, o) => (path === "/api/home/cards" ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => cards() }) : f(path, o)), { cards: true });
+  fetchNow = f.cards ? f : Object.assign((path, o) => (path === "/api/home/cards" || path === "/api/home/chain" ? Promise.resolve({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/home/chain" ? chain() : cards()) }) : f(path, o)), { cards: true });
 } });
 // In the page's own order: a script that calls another at load needs it loaded first.
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
@@ -92,7 +92,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   assert.ok(row, html);
   assert.ok(Math.abs(Date.parse(row[1]) / 1000 - (now() - 3900)) < 5, "the hover is the exact time");
   assert.match(html, /data-need="nightly:unity-core"><td class="n">2<\/td><td>Failing<\/td><td>-<\/td><td class="n">-<\/td><td class="wrap muted">-<\/td>/, "an empty cell says so");
-  assert.doesNotMatch(html, /class="card need/, "a card is only an opened row");
+  assert.doesNotMatch(html, /class="kb-card need/, "a card is only an opened row");
   assert.doesNotMatch(html, /ntally|nchip/);
 });
 
@@ -121,7 +121,7 @@ test("an opened ask or dialog is its answer card under its row; an opened red ni
     { kind: "nightly", need: "red", project: "unity-core", text: "PlayMode.Lobby red", id: "unity-core" },
   ];
   const html = draw(home({ needs }), [live("lab/w:1", "tool")], ["ask:a1", "session:lab/w:1", "nightly:unity-core"]);
-  assert.match(html, /<tr class="jr sel" data-need="ask:a1">.*<\/tr><tr class="wdet"><td colspan="6"><div class="card need k-ask" data-id="a1">.*data-a="yes"/s);
+  assert.match(html, /<tr class="jr sel" data-need="ask:a1">.*<\/tr><tr class="wdet"><td colspan="6"><div class="kb-card need k-ask" data-id="a1">.*data-a="yes"/s);
   assert.match(html, /data-need="session:lab\/w:1">.*<tr class="wdet">.*need k-perm" data-t="lab\/w:1".*data-k="1"/s, html);
   assert.match(html, /need k-red.*<span class="nkind">Failing<\/span><span>unity-core<\/span><span>nightly failed<\/span><\/div><div class="ntitle">PlayMode\.Lobby red/s, "the id that only repeats the project is not shown twice");
   const shut = draw(home({ needs }), [live("lab/w:1", "tool")]);
@@ -251,7 +251,7 @@ test("a reply being typed in an open card survives a refresh", () => {
   draw(home({ needs }), [], ["ask:a1"]);
   const fresh = { value: "", focus() { this.focused = true; } };
   const card = { dataset: { id: "a1" }, querySelector: () => fresh };
-  doc.activeElement = { value: "half a repl", closest: (sel) => (sel === "#home .card" ? card : null), matches: (sel) => sel === "[data-free]" };
+  doc.activeElement = { value: "half a repl", closest: (sel) => (sel === "#home .kb-card" ? card : null), matches: (sel) => sel === "[data-free]" };
   doc.querySelectorAll = () => [card];
   vm.runInContext("renderHome()", ctx);
   doc.activeElement = undefined;
@@ -306,38 +306,14 @@ test("Proposals is one row per stream with its count and ages; a click searches 
   assert.deepEqual(JSON.parse(JSON.stringify(views)), [{ q: "stream:=dream", s: "" }, { q: "", s: "" }]);
 });
 
-const vitals = (o = {}) => ({ head: "1 of 2 off target", line: "1 of 2 off target: Outcome", all_ok: false, rows: [
-  { question: "Cost", tone: "ok", parts: ["$12.54 per merged item"] },
-  { question: "Outcome", tone: "warn", parts: ["Oldest request 340h, limit 72h", "12 unverified, limit 0"] },
-], ...o });
-
-test("Vitals sits under the cards and above Needs you, a row per question, the off ones marked", () => {
-  const html = draw(home({ vitals: vitals() }));
-  assert.match(html, /<h2 class="sec warn" id="sec-vitals">Vitals<\/h2><div class="cline warn">1 of 2 off target<\/div>/);
-  assert.match(html, /<div class="cline vital"><b>Cost<\/b> \$12.54 per merged item<\/div>/);
-  assert.match(html, /<div class="cline vital warn"><b>Outcome<\/b> Oldest request 340h, limit 72h; 12 unverified, limit 0<\/div>/);
-  assert.ok(html.indexOf("kgrid") < html.indexOf("Vitals") && html.indexOf("Vitals") < html.indexOf("Needs you"), html);
-});
-
-test("an unread vital is dim, so it never looks like a healthy row", () => {
-  const rows = [{ question: "Cost", tone: "neutral", parts: ["? per merged item"] }];
-  assert.match(draw(home({ vitals: vitals({ rows }) })), /<div class="cline vital muted"><b>Cost<\/b> \? per merged item<\/div>/);
-});
-
-test("Vitals folds to its head when all are on target, and shows nothing until it is read", () => {
-  const html = draw(home({ vitals: vitals({ head: "2 of 2 on target", all_ok: true }) }));
-  assert.match(html, /<h2 class="sec" id="sec-vitals">Vitals<\/h2><div class="cline">2 of 2 on target<\/div>/);
-  assert.doesNotMatch(html, /cline vital/, "green is one line (dashboards rule 4)");
-  assert.doesNotMatch(draw(home({ vitals: null })), /Vitals/);
-  assert.match(draw(home({ vitals: vitals(), grafana: "https://g" })), /Vitals<\/h2><div class="cline warn">1 of 2 off target <a class="glink" href="https:\/\/g\/d\/kb-agents-overview"/, "the trend is one click away");
-});
-
 // Cards as hub_core::cards serializes them: a link is its href.
 const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }],
   parts: [{ label: "Working", value: "2", tone: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
 // The page's cards, read from hub-core (hub_core::cards::ORDER, Needs you first, without Main red: agent-web cards.rs PAGE_SKIPS).
 const TABS = [...readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8").match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => t !== "red");
 const cards = () => TABS.map((t) => card(t));
+const cnode = (key, label, count, extra) => ({ key, chip: label, label, count, sub: null, tone: "ok", why: null, rows: [], more: 0, to: { tab: "queue", state: key, section: "" }, ...extra });
+const chain = (nodes = [cnode("backlog", "Inbox", "3"), cnode("running", "Session", "5", { sub: "2 stuck", tone: "warn", why: "2 past the stall bound", rows: ["ar-1 stalled 41m"] }), cnode("done", "Done", "7")]) => ({ nodes, stale: false, as_of: null, error: null, line: "" });
 function drawCards(list, o = {}) {
   ctx.list = list;
   vm.runInContext("hst.cards = list; hst.cardsErr = null", ctx);
@@ -368,14 +344,12 @@ test("a card whose read failed says NO DATA and why, never an all-clear", () => 
   assert.doesNotMatch(html, /kbig ok/);
 });
 
-test("the cards lead Home ahead of Needs you, and Vitals sits in its own fold saying its state", () => {
+test("the cards lead Home ahead of Needs you, and Vitals is on the Overview, not here", () => {
   ctx.list = cards();
   vm.runInContext("hst.cards = list; hst.cardsErr = null", ctx);
-  const html = draw(home({ vitals: vitals() }));
+  const html = draw(home());
   assert.ok(html.indexOf('<div class="kgrid">') < html.indexOf('id="home-need-head"'), "the grid comes before Needs you");
-  assert.match(html, /<details class="pfold" data-pf="home-vitals"[^>]*><summary><span class="warn">Vitals: 1 of 2 off target<\/span><\/summary><h2 class="sec warn" id="sec-vitals">/);
-  assert.match(draw(home({ vitals: vitals({ head: "2 of 2 on target", all_ok: true }) })), /<summary><span class="muted">Vitals: 2 of 2 on target<\/span><\/summary>/);
-  assert.doesNotMatch(draw(home({ vitals: null })), /home-vitals/, "no vitals, no fold");
+  assert.doesNotMatch(draw(home({ vitals: { head: "1 of 2 off target", line: "", all_ok: false, rows: [] } })), /Vitals|home-vitals/, "Vitals moved to the kblab Overview");
   assert.doesNotMatch(html, /home-status/, "the cards are no longer folded");
 });
 
@@ -426,7 +400,7 @@ test("a Home read names the open Needs you rows, which the server keeps on the p
   vm.runInContext(`st.views.home = ""`, ctx);
 });
 
-test("a retired tab name lands on its new tab, and anything unknown on the landing tab, Home", () => {
+test("a retired tab name lands on its new tab, and anything unknown on the landing tab, the Overview", () => {
   const of = (n) => vm.runInContext(`tabOf(${JSON.stringify(n)})`, ctx);
   assert.equal(of("waiting"), "home");
   assert.equal(of("asks"), "home");
@@ -434,8 +408,8 @@ test("a retired tab name lands on its new tab, and anything unknown on the landi
   assert.equal(of("home"), "home");
   assert.equal(of("outbox"), "daily");
   assert.equal(of("focus"), "daily");
-  assert.equal(of(""), "home");
-  assert.equal(of("nope"), "home");
+  assert.equal(of(""), "kblab");
+  assert.equal(of("nope"), "kblab");
 });
 
 test("Proposals is one line when empty and follows Needs you", () => {
@@ -526,14 +500,14 @@ test("Since last night shows only what is not ok, links each row and folds the o
   assert.match(html, /<a href="#sessions">Sessions<\/a> <span class="cchip warn">warn<\/span> Sessions line <\/div>/, "a warn row has no fix");
   assert.equal(html.match(/data-fix=/g).length, 1);
   assert.match(html, /Infra, Nightly, Delivery, Costs ok/);
-  // A red one leads the sections after Needs you, ahead of Parked; the cards, Vitals and the Needs
+  // A red one leads the sections after Needs you, ahead of Parked; the cards and the Needs
   // you head stay above it, inside the first phone screen.
   ctx.list = cards();
   vm.runInContext("hst.cards = list; hst.cardsErr = null; st.parked = [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }]", ctx);
   drawNight(night({ rows: [area("Workers overnight", "bad")] }));
-  const red = draw(home({ vitals: vitals() }));
+  const red = draw(home());
   const at = (t) => red.indexOf(t);
-  assert.ok(at('<div class="kgrid">') > -1 && at('<div class="kgrid">') < at('data-pf="home-vitals"') && at('data-pf="home-vitals"') < at('id="home-need-head"'), "the cards, then Vitals, then Needs you");
+  assert.ok(at('<div class="kgrid">') > -1 && at('<div class="kgrid">') < at('id="home-need-head"'), "the cards, then Needs you");
   assert.ok(at('id="home-need-head"') < at('id="sec-night"') && at('id="sec-night"') < at("Parked <span"), "a red night comes after Needs you and before Parked");
   // Negative control: a night with no red area keeps its place, after Parked and before Proposals.
   const warn = drawNight(night({ rows: [area("Sessions", "warn")] }));
@@ -616,6 +590,8 @@ test("a search reads the Proposals section alone and lays it over the Home alrea
 });
 
 test("a failed section read falls back to the full Home read, which shows the error", async () => {
+  const tab = vm.runInContext("st.tab", ctx);
+  vm.runInContext(`st.tab = "home"`, ctx);
   const seen = [];
   const before = ctx.fetch;
   ctx.URLSearchParams = URLSearchParams;
@@ -629,7 +605,7 @@ test("a failed section read falls back to the full Home read, which shows the er
     draw(home({ proposals: [prop("a1")], proposals_table: table(1) }));
     seen.length = 0;
     await vm.runInContext(`refreshProposals()`, ctx);
-  } finally { ctx.fetch = before; delete ctx.URLSearchParams; }
+  } finally { ctx.fetch = before; delete ctx.URLSearchParams; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   assert.match(seen[0], /^\/api\/home\/proposals/);
   assert.ok(seen.includes("/api/home"), seen.join());
   assert.match(vm.runInContext("$('home').innerHTML", ctx), /not read: proposals/);
@@ -657,6 +633,8 @@ test("a slow full read that started before a search cannot put the older rows ba
 });
 
 test("after a failed proposals read the next search goes to the full read, so the recovery shows", async () => {
+  const tab = vm.runInContext("st.tab", ctx);
+  vm.runInContext(`st.tab = "home"`, ctx);
   const seen = [];
   const before = ctx.fetch;
   ctx.URLSearchParams = URLSearchParams;
@@ -669,7 +647,7 @@ test("after a failed proposals read the next search goes to the full read, so th
     draw(home({ proposals_failed: true, errors: ["agent-propose: boom, so no proposals are shown"] }));
     seen.length = 0;
     await vm.runInContext(`refreshProposals()`, ctx);
-  } finally { ctx.fetch = before; delete ctx.URLSearchParams; }
+  } finally { ctx.fetch = before; delete ctx.URLSearchParams; ctx.input = tab; vm.runInContext("st.tab = input", ctx); }
   assert.ok(!seen.some((p) => p.startsWith("/api/home/proposals")), seen.join());
   assert.equal(vm.runInContext("hst.data.proposals_failed", ctx), undefined);
   assert.doesNotMatch(vm.runInContext("$('home').innerHTML", ctx), /not read: proposals/);
@@ -842,4 +820,30 @@ test("a hold's and a budget stop's opened card carry the control their text name
   ctx.fetch = was;
   vm.runInContext("hst.act = {}", ctx);
   reads.length = 0;
+});
+
+test("Home's head strip draws the chain's nodes with their counts, links and the worst one's words", async () => {
+  const html = vm.runInContext(`hst.chain = input.chain; hst.chainErr = null; chainHtml(hst.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
+  assert.match(html, /<b>3<\/b> Inbox/);
+  assert.match(html, /class="cnode warn" data-chain="running"/);
+  assert.match(html, /<b>5<\/b> Session <span class="csub">\(2 stuck\)<\/span>/);
+  assert.match(html, /Session: 2 past the stall bound ar-1 stalled 41m/);
+  assert.match(html, /href="[^"]*\?s=running" class="cnode warn"/);
+});
+
+test("an unread node reads - and the strip says the chain could not be read, never 0", async () => {
+  const unread = chain([cnode("backlog", "Inbox", null, { tone: "bad", why: "not read" })]);
+  const html = vm.runInContext(`chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: unread } }));
+  assert.match(html, /<b>-<\/b> Inbox/);
+  assert.match(html, /Inbox: not read/);
+  const none = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(null)`, ctx);
+  assert.match(none, /chain: 500/);
+});
+
+test("a failed chain read keeps the last strip up and says it is the last read", async () => {
+  const html = vm.runInContext(`hst.chainErr = "chain: 500"; chainHtml(input.chain)`, Object.assign(ctx, { input: { chain: chain() } }));
+  assert.match(html, /<b>3<\/b> Inbox/);
+  assert.match(html, /chain: 500, showing the last read/);
+  const calm = vm.runInContext(`hst.chainErr = null; chainHtml(input.chain)`, ctx);
+  assert.ok(!calm.includes("showing the last read"));
 });

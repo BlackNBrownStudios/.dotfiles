@@ -15,7 +15,7 @@ const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 // The tabs a hash can name, current and retired (app.js TAB_NAMES and RETIRED_TABS), then `/`,
 // `?` or the closing quote: `"#queue?q="`, `` `#sessions/sessions/${id}` ``, `"#home"`. A selector
 // (`"#home .card"`) and a bare `"#" + tag` do not match.
-const TABS = "home|daily|reports|log|queue|sessions|projects|releases|alerts|infra|schedules|costs|stack|settings|waiting|asks|watch|shepherd|fleet|jobs|ci|machines|today|history|actions|outbox|focus|numbers|board";
+const TABS = "kblab|home|daily|reports|log|queue|sessions|projects|releases|alerts|infra|schedules|costs|stack|settings|waiting|asks|watch|shepherd|fleet|jobs|ci|machines|today|history|actions|outbox|focus|numbers|board";
 const LINK = new RegExp(`["'\`]#(?:${TABS})(?:[/?]|["'\`])`, "g");
 
 // file -> {n: lines building a link, by: why they stay}. P7 of the one-reader chain (board row
@@ -40,7 +40,7 @@ test("the sweep sees a built record link, and skips comments, selectors and tag 
     "const a = (n) => \"#sessions/runners/\" + n;",
     "// href=\"#queue/<slug>\" in a comment",
     "const b = `<a href=\"#home\">Home</a>`;",
-    "keepTyping(\"#home .card\", draw);",
+    "keepTyping(\"#home .kb-card\", draw);",
     "const c = (t) => \"#\" + t;",
     "const d = `#costs?by=model`;",
     "const e = `<a href=\"#queue\">Q</a><a href=\"#log/actions\">L</a>`;",

@@ -471,11 +471,11 @@ busy_line() {
 CAP_PROBE='set -o pipefail; units=$(systemctl --user list-units --no-legend --plain --state=active '"$(printf '"%s" ' "${AGENT_PANE_SCOPES[@]}")"'app-agentctl.slice "fleet-*.service" "agent-*.service" "claude-acct-*.service" schedules-sync.service store-sync.service | awk "{print \$1}") || exit 1; for u in $units; do printf "%s %s\n" "$u" "$(systemctl --user show "$u" -p EffectiveCPUs --value)"; done'
 
 # cap_units <cap host line> -> that host's CAP_PROBE lines; rc non-zero when it cannot be read.
-# This machine is the host named FLEET_HOST, or one the inventory reaches with ansible_connection local.
+# Only the host named FLEET_HOST is probed here; a row's `local` flag is the same on every machine, so it never means here.
 cap_units() {
-  local name dest port is_local
-  IFS=$'\t' read -r name dest port is_local < <(jq -r '[.name, .dest, .port, (.local // false)] | @tsv' <<<"$1")
-  if [ "$name" = "$FLEET_HOST" ] || [ "$is_local" = true ]; then
+  local name dest port
+  IFS=$'\t' read -r name dest port < <(jq -r '[.name, .dest, .port] | @tsv' <<<"$1")
+  if [ "$name" = "$FLEET_HOST" ]; then
     bash -c "$CAP_PROBE"
   else
     _fh_ssh "$dest" -p "$port" -- bash -c "$CAP_PROBE"

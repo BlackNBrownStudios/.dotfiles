@@ -109,6 +109,28 @@ repo_of() {
   assert_output git@git.example.lan:o/r.git
 }
 
+@test "so_forgejo_git_env: a worker's git answers a listed Forgejo host with the bot token, and never stores it" {
+  unset FORGEJO_TOKEN GIT_CONFIG_COUNT
+  # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
+  printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
+  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
+  # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
+  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'
+  assert_output n=unset
+  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=kept
+  SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env
+  run fill git.example.test
+  assert_success
+  assert_line password=worker-tok
+  run fill other.example.test # a host not listed never gets it
+  assert_failure
+  printf 'protocol=https\nhost=git.example.test\nusername=token\npassword=worker-tok\n\n' | git credential approve
+  [ ! -e "$SANDBOX/creds" ] || fail "the token was saved to the store"
+  assert_equal "$(git config user.name)" kept
+}
+
 @test "store_name: a GitHub host (or none) gives owner/repo, any other host host/owner/repo, lower-cased" {
   local h
   for h in github.com GitHub.com ssh.github.com github.com-work ''; do

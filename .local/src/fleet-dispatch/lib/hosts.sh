@@ -2,9 +2,10 @@
 # fleet-dispatch lib/hosts.sh: Fleet worker probing and placement, and the verbs a worker answers for the dispatcher (hosts, harness-ready, kit, harness-prep).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# ready_probe_why <ready_probe json> -> why that profile probe fails here, rc 1, or nothing: each tool on PATH, then the
-# probe command, bounded by its timeout (it runs inside every pass's ssh probe, and a login check that hangs would stall
-# it). The messages are the profile's own; `{rc}` in `failed` is the command's exit code.
+# ready_probe_why <ready_probe json> [harness] -> why that profile probe fails here, rc 1, or nothing: each tool on PATH,
+# then the probe command, bounded by its timeout (it runs inside every pass's ssh probe, and a login check that hangs
+# would stall it), then, given the harness, the probe's `models` check (probe_models_why). The messages are the
+# profile's own; `{rc}` in `failed` is the command's exit code.
 ready_probe_why() {
   local p="$1" t rc=0 cmd
   while read -r t; do
@@ -14,6 +15,33 @@ ready_probe_why() {
   timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 124 ] || { jq -r .no_answer <<<"$p"; return 1; }
   [ "$rc" -eq 0 ] || { jq -r --arg rc "$rc" '.failed | gsub("\\{rc\\}"; $rc)' <<<"$p"; return 1; }
+  [ -n "${2:-}" ] && [ "$(jq -r '.models // null | type' <<<"$p")" = object ] || return 0
+  probe_models_why "$p" "$2"
+}
+
+# probe_models_why <probe json> <harness> -> the probe's `models.unknown` message, rc 1, when its `models.cmd`
+# (bounded by the probe's timeout) lists no line for a model id the harness maps (harnesses.json `models`), or
+# nothing. A list that matches none of them says so with what the command printed, since that is more often a
+# sign-in prompt or a failed fetch than every model retired. Both sides are compared in one form (lowercased, each
+# run of other characters a dash), since agy lists "Gemini 4 Carbon (Medium)" for the id gemini-4-carbon-medium; an
+# id matches a line holding it between dashes or ends. A retired model then reads as one refused start with its
+# name, not a run per pass that agy refuses (ar-7425).
+probe_models_why() {
+  local p="$1" h="$2" cmd out rc=0 missing
+  mapfile -t cmd < <(jq -r '.models.cmd[]' <<<"$p")
+  out=$(timeout "$(jq -r .timeout <<<"$p")" "${cmd[@]}" 2>&1) || rc=$?
+  [ "$rc" -ne 124 ] || { echo "${cmd[*]} did not answer in $(jq -r .timeout <<<"$p")s"; return 1; }
+  [ "$rc" -eq 0 ] || { echo "${cmd[*]} failed here (rc $rc): $(head -c 200 <<<"$out")"; return 1; }
+  missing=$(jq -r --arg h "$h" --arg out "$out" '
+    def norm: ascii_downcase | gsub("[^a-z0-9]+"; "-") | ltrimstr("-") | rtrimstr("-");
+    [$out | split("\n")[] | norm | select(. != "")] as $listed
+    | [.harnesses[$h].models // {} | to_entries[] | .value | tostring] as $ids
+    | [$ids[] | . as $id | norm as $n | select([$listed[] | ("-" + . + "-") | contains("-" + $n + "-")] | any | not) | $id] | unique
+    | if length == 0 then empty elif length == ($ids | unique | length) then "NONE:" + join(", ") else join(", ") end' "$HARNESSES" 2>&1) ||
+    { echo "$HARNESSES: the model table for $h cannot be read: $missing"; return 1; }
+  [ "${missing#NONE:}" = "$missing" ] ||
+    { echo "${cmd[*]} lists none of the models $h maps (${missing#NONE:}): its list is empty or unreadable, or all of them are retired; it printed: $(head -c 200 <<<"$out" | tr '\n' ' ')"; return 1; }
+  [ -z "$missing" ] || { jq -r --arg m "$missing" --arg h "$h" '.models.unknown | gsub("\\{models\\}"; $m) | gsub("\\{harness\\}"; $h)' <<<"$p"; return 1; }
 }
 
 # harness_ready_why <harness> -> why this machine cannot run it as a fleet worker does, rc 1, or nothing.
@@ -30,7 +58,7 @@ harness_ready_why() {
   jq -e --arg h "$h" '.harnesses | has($h)' "$HARNESSES" >/dev/null 2>&1 || { echo "$HARNESSES has no $h"; return 1; }
   l=$(harness_launcher "$h")
   probe=$(run_type_ready_probe "$(harness_profiled "$h" || echo "$h")")
-  if [ -n "$probe" ] && [ "$(jq -r .sandboxed <<<"$probe")" = false ]; then ready_probe_why "$probe"; return; fi
+  if [ -n "$probe" ] && [ "$(jq -r .sandboxed <<<"$probe")" = false ]; then ready_probe_why "$probe" "$h"; return; fi
   [ -n "$probe" ] || run_types_ok || { echo "$DISPATCH_RUN_TYPES fails its check, so no run type's ready probe can be read"; return 1; }
   [ -n "$probe" ] || { [ "$l" = opencode ] && [ -n "$(jq -r --arg h "$h" '.harnesses[$h].config_dir // empty' "$HARNESSES")" ]; } ||
     { echo "it is neither codex, agy nor an opencode harness with a config_dir, and a worker runs only those"; return 1; }
@@ -39,7 +67,7 @@ harness_ready_why() {
   prof="$SANDBOX_DIR/$sbx.json"
   jq -e "$SANDBOX_SHAPE" "$prof" >/dev/null 2>&1 || { echo "its lane sandbox $prof is missing or not a valid profile"; return 1; }
   why=$(sandbox_srt_start_refusal "$prof"); [ -z "$why" ] || { echo "lane sandbox '$sbx' cannot hold $h: $why"; return 1; }
-  if [ -n "$probe" ]; then ready_probe_why "$probe"; return; fi
+  if [ -n "$probe" ]; then ready_probe_why "$probe" "$h"; return; fi
   cfg=$(jq -r --arg h "$h" '.harnesses[$h].config // "" | sub("^~"; env.HOME)' "$HARNESSES")
   [ -n "$cfg" ] && [ -r "$cfg" ] || { echo "its config ${cfg:-(none in the map)} is not readable"; return 1; }
   key=$(harness_key_file "$h"); [ -r "$key" ] || { echo "its key file $key is not readable"; return 1; }
@@ -141,7 +169,7 @@ probe_hosts() {
     HOST_MAX[$name]=$max
     HOST_FREE[$name]=$(( max - $(units_on "$name" <<<"$HOST_RUNS") ))
     # shellcheck disable=SC2016,SC2086 # the worker's shell expands these, not this one; listed splits into names
-    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
+    if out=$(fleet_host_run "$name" env FLEET_PROBE_REPOS="$repos" sh -c 'cut -d" " -f1 /proc/loadavg; nproc; command -v wt >/dev/null && test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0; awk '\''/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}'\'' /proc/meminfo; test -e "$HOME/.agent/.sync/conflict" && echo 1 || echo 0; test -e "$HOME/.notes/.git" && echo 1 || echo 0; bash -c ". $HOME/.local/lib/cpu-temp.sh && read_tctl" 2>/dev/null || echo -; awk '\''/^btime/ {print $2}'\'' /proc/stat 2>/dev/null || echo -; echo kit; fleet-dispatch kit 2>/dev/null || :; echo missing; for d in $FLEET_PROBE_REPOS; do test -e "$d/.git" || echo "$d"; done; [ $# -eq 0 ] || { echo harnesses; fleet-dispatch harness-ready "$@" 2>/dev/null || :; }' _ $listed 2>/dev/null); then
       HOST_PROBE[$name]=$(sed '/^kit$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_KIT[$name]=$(sed '1,/^kit$/d; /^missing$/,$d' <<<"$out" | tr '\n' ' ')
       HOST_MISSING[$name]=$(sed '1,/^missing$/d; /^harnesses$/,$d' <<<"$out")
@@ -185,7 +213,7 @@ host_why() {
   [ "${HOST_FREE[$1]}" -ge "$need" ] || { echo "$1 has ${HOST_FREE[$1]} of its fleet_max_live run units free, and a heavy item needs $need"; return; }
   # Read on each call, not once a pass with the probe: a store-sync-age call is about 10 ms.
   split=$(store_split_why); [ -z "$split" ] || { echo "$1: $split"; return; }
-  read -r load cores ready mem conflict notes tctl <<<"$p"
+  read -r load cores ready mem conflict notes tctl _ <<<"$p"
   [ "$ready" = 1 ] || { echo "$1 has no wt, or a store that is not a peer clone (store-sync join)"; return; }
   [ "${conflict:-0}" = 0 ] || { echo "$1: its store is in a merge conflict with origin (~/.agent/.sync/conflict), so a session's queue writes cannot reach origin: resolve it there (QUEUE.md, Troubleshooting)"; return; }
   # notes is empty only from a probe older than this field, which reads as having a clone.
@@ -211,8 +239,9 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
-# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item
-# (cluster_login_item), a thread it resumes here, or
+# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item when
+# this machine holds the cluster login or no machine is known to (cluster_login_host; host_takers names
+# only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
@@ -220,7 +249,7 @@ remote_open() {
 host_agent() {
   local agent
   ! is_red "$1" || return 0
-  ! cluster_login_item "$1" || return 0
+  if cluster_login_item "$1"; then local login; login=$(cluster_login_host) && [ -n "$login" ] || return 0; fi
   agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
   [ -n "$agent" ] || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
@@ -237,6 +266,26 @@ host_lacks_clone() {
   case $'\n'"${HOST_MISSING[$1]:-}"$'\n' in *$'\n'"$2"$'\n'*) return 0 ;; *) return 1 ;; esac
 }
 
+# here_runs <item json> -- this machine can start the item: it has the project's checkout, and for a
+# needs:cluster item it holds the tools lease (cluster_login_why). An item it cannot run goes to the
+# workstation before it is tried here (pick_item): with razer-laptop holding the lease, unity-core,
+# tilecast and audio are cloned only on the workstation, and the cluster login is only there.
+here_runs() {
+  local dir
+  dir=$(repo_dir "$(jq -r .project <<<"$1")")
+  [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ]
+}
+
+# here_clone_why <item json> -> why this machine cannot cut the item's worktree (no checkout at the repo its
+# project maps), or nothing; a project that maps none is start_fresh's to refuse. pick_holds reads it before a start here: razer-laptop
+# held the lease with no unity-core clone, and each pass no worker took a unity-core item it started one
+# there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
+here_clone_why() {
+  local p dir
+  p=$(jq -r .project <<<"$1"); dir=$(repo_dir "$p")
+  [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
+}
+
 # host_takers <item json> -> the roster's workers provisioned for this item, one name a line: an
 # item with no cloud route, heavy or light, plan or none (host_agent), in a repo the worker has cloned (fleet_repos,
 # fleet_repos_extra), on a harness the worker runs (host_runs: its kit, and past claude fleet_harnesses, probed ready),
@@ -248,57 +297,37 @@ host_lacks_clone() {
 # starts here waits for this machine) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
+# A needs:cluster item has one taker at most: the worker that holds the tools lease (cluster_login_host).
 host_takers() {
-  local dir classes=null agent name need
+  local dir classes=null agent name need only=
   if [ "${2:-}" = first ]; then
     classes=$(jq -c --arg tr "${TRAINEE_PASS:-0}" "$CANARY_JQ"'[if canary_item then "canary" else empty end, if $tr == "1" then "trainee" else empty end]' <<<"$1")
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
+  ! cluster_login_item "$1" || only=$(cluster_login_host)
   dir=$(repo_dir "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
     echo "$name"
-  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n)
+  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" --arg o "$only" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n) | select($o == "" or .name == $o)
     | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
 }
 
-# room_share <free units> <max units> <load> <cores> <mem avail %> [pending load] -> the free share of a
+# room_share <free units> <max units> <load> <cores> <mem avail %> -> the free share of a
 # host, a whole percent (rounded, so a float sum such as 24.99 reads 25): the least of its free units over its max, the pace's CPU headroom
 # (MAX_LOAD x cores less load) over that capacity, and its MemAvailable above the DISPATCH_HOST_MEM_MIN_PCT
 # floor over what the floor leaves. A host is as full as its fullest resource (least-loaded scheduling).
-# Memory -1 is a reading this host cannot give, so it does not count. One formula for this machine
-# (local_share) and every worker (host_share), so pick_item compares like with like.
+# Memory -1 is a reading this host cannot give, so it does not count. place_host ranks the workers by it.
 room_share() {
-  awk -v f="$1" -v x="$2" -v l="$3" -v c="$4" -v m="$5" -v p="${6:-0}" -v mx="$MAX_LOAD" -v mm="$DISPATCH_HOST_MEM_MIN_PCT" 'BEGIN {
+  awk -v f="$1" -v x="$2" -v l="$3" -v c="$4" -v m="$5" -v mx="$MAX_LOAD" -v mm="$DISPATCH_HOST_MEM_MIN_PCT" 'BEGIN {
     u = x > 0 ? f * 100 / x : 0
-    cap = c * mx; cpu = cap > 0 ? (cap - l - p) * 100 / cap : 0
+    cap = c * mx; cpu = cap > 0 ? (cap - l) * 100 / cap : 0
     s = u < cpu ? u : cpu
     if (m >= 0) { mem = (m - mm) * 100 / (100 - mm); if (mem < s) s = mem }
     printf "%.0f\n", s < 0 ? 0 : s }'
-}
-
-# mem_avail_pct -> this machine's MemAvailable as a whole percent of MemTotal, -1 when unread.
-mem_avail_pct() {
-  local out
-  out=$(awk '/^MemTotal:/ {t = $2} /^MemAvailable:/ {a = $2} END {print t ? int(a * 100 / t) : -1}' "$DISPATCH_PROC_MEMINFO" 2>/dev/null)
-  echo "${out:--1}"
-}
-
-# local_share -> this machine's free share (room_share): its LOCAL_FREE units of the pace TARGET, the pace load
-# and the starts still loading (pace_load, pending_load), and its MemAvailable. LOCAL_FREE is the pass's real
-# free count, set by pass_room and spent by each local start: UNITS_FREE is overridden to a made-up count on
-# a floor's start_items, so it cannot say how much room this machine has. A worker's own load has no
-# pending term (its probe is the only reading), so a worker just given starts reads emptier than it is
-# until its units, which each start spends, catch up.
-local_share() {
-  local cores load pend
-  cores=$(pace_cores)
-  read -r load _ < <(pace_load "$cores")
-  read -r _ pend < <(pending_load "$cores")
-  room_share "${LOCAL_FREE:-$TARGET}" "$TARGET" "$load" "$cores" "$(mem_avail_pct)" "$pend"
 }
 
 # host_share <name> -> that worker's free share (room_share), from the probe probe_hosts made.
@@ -308,20 +337,32 @@ host_share() {
   room_share "${HOST_FREE[$1]:-0}" "${HOST_MAX[$1]:-0}" "${load:-0}" "${cores:-1}" "${mem:--1}"
 }
 
-# place_host <item json> [first] [beat] -> the worker host_takers names that takes a session of the
+# place_host <item json> [first|last] -> the worker host_takers names that takes a session of the
 # item's run units (weight_units) now and has the most free room (host_share); the first in roster order
-# on a tie. With <beat>, a share, only a worker whose share is above it.
+# on a tie. The workstation (the roster row with `local`, its ansible_connection) is a worker only while
+# another peer holds the lease, and it goes last whatever host that is: only "last" names it, and
+# pick_item asks for it after this machine's own room. With razer-laptop holding the lease the
+# workstation was its roomiest worker and took 211 of 580 starts 12-03 to 12-05 (ar-7609).
 place_host() {
-  local name need share best='' top=-1
+  local name need share best='' top=-1 ws
   [ ${#HOST_PROBE[@]} -gt 0 ] || return 1
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  ws=$'\n'$(fleet_peer_rows | jq -r 'select(.local == true) | .name')$'\n'
   while IFS= read -r name; do
+    case $ws in *$'\n'"$name"$'\n'*) [ "${2:-}" = last ] || continue ;; *) [ "${2:-}" != last ] || continue ;; esac
     [ -n "${HOST_PROBE[$name]:-}" ] && [ -z "$(host_why "$name" "$need")" ] || continue
     share=$(host_share "$name")
     [ "$share" -gt "$top" ] && { best=$name top=$share; }
   done < <(host_takers "$1" "${2:-}")
-  [ -n "$best" ] && { [ -z "${3:-}" ] || [ "$top" -gt "$3" ]; } || return 1
+  [ -n "$best" ] || return 1
   echo "$best"
+}
+
+# place_ahead <item json> -> the worker the item goes to ahead of this machine: one whose fleet_first names
+# its class, else the roomiest other worker (place_host), else the workstation when this machine cannot
+# run the item (here_runs). pick_item tries this machine's own room next, and the workstation last.
+place_ahead() {
+  place_host "$1" first || place_host "$1" || { ! here_runs "$1" && place_host "$1" last; }
 }
 
 # stuck_on <worker> -> how many of its Claude items, started over DISPATCH_REAP_GRACE ago, have no
@@ -359,15 +400,41 @@ stuck_on() {
 # With no queue (none given, or agent-queue did not answer), stuck is null, never a guessed 0: stuck_on is one
 # ssh per worker, and no reader of the snapshot wants it. A row that does not build stops it, status 1.
 host_rows() {
-  local h name
+  local h name fails
+  fails=$(host_fails)
+  jq -e 'type == "object"' <<<"$fails" >/dev/null 2>&1 || fails='{}'
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
+      --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
       '{name, dest, place, max_live, free: ($f | tonumber? // null), stuck: ($s | tonumber? // null), probe: $p, kit: ($k | split(" ") | map(select(. != ""))), why: $w, repos,
-        harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != "")))}' <<<"$h" || return 1
+        harnesses: (.harnesses // []), harness_ready: ($hr | split(" ") | map(select(. != ""))), harness_why: $hw, missing: ($ms | split("\n") | map(select(. != ""))),
+        boot: (($p | split(" ")[7]? // "") | tonumber? // null), alerts: ($al | split("\n") | map(select(. != ""))), fails: ($fl[.name] // null)}' <<<"$h" || return 1
   done < <(fleet_peer_rows)
+}
+
+# host_alerts <name> -> the alerts firing with <name> as their label, one a line: the alertmanager-fleet watch's
+# evidence (ALERTS_WATCH under TRIAGE_WATCH_STATE) lists one `<alert> <label>` line for each, while the watch
+# reads TRIP. Nothing while it reads OK, whose file may still hold the last trip's lines, or when it is unread:
+# a bar line that names no alert is one that could not be read, and the bar says nothing more.
+host_alerts() {
+  local d="${TRIAGE_WATCH_STATE:-$HOME/.local/state/watch-companion}"
+  [ "$(cat "$d/$ALERTS_WATCH.state" 2>/dev/null)" = TRIP ] || return 0
+  awk -v h="$1" '$2 == h && $1 ~ /^[A-Za-z][A-Za-z0-9_]*$/ { print $1 }' "$d/$ALERTS_WATCH.out" 2>/dev/null | sort -u
+}
+
+# host_fails -> one JSON object, {"<worker>": {"failed": n, "total": n}}: the sessions that ended on each worker in the
+# last HOST_FAIL_DAYS days (a done item with a host:, none of them cancelled), and how many of those outcomes
+# were `failed`. This machine's own sessions carry no host:, so only a worker has a rate. {} when agent-queue
+# does not answer, never a failure: the snapshot is then written without it.
+host_fails() {
+  local since
+  since=$(date -u -d "$HOST_FAIL_DAYS days ago" +%FT%TZ)
+  agent-queue list --json --state done --since "${HOST_FAIL_DAYS}d" 2>/dev/null | jq -cs --arg since "$since" '
+    map(select((.host // "") != "" and (.outcome // "") != "cancelled" and (.finished // "") >= $since))
+    | group_by(.host) | map({key: .[0].host, value: {failed: (map(select(.outcome == "failed")) | length), total: length}}) | from_entries' 2>/dev/null || echo '{}'
 }
 
 # hosts_write -- the workers as `hosts --json` reads them, one JSON array in HOSTS_SNAP, beside the candidates

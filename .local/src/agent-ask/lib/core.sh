@@ -72,12 +72,8 @@ load_ask() {
   done < "$1"
 }
 
-# path of an ask id, searching every project dir; prints nothing if not found
-find_ask() {
-  local id="$1" f
-  f="$(find "$ASKS_ROOT" -mindepth 2 -maxdepth 2 -name "${id}.md" -print -quit 2>/dev/null)"
-  [ -n "$f" ] && printf '%s\n' "$f"
-}
+# path of an ask id, searching every project dir; prints nothing if not found (ask-store.sh)
+find_ask() { ask_file "$1"; }
 
 # queue_changed: the queue's one change signal. fleet-state.path watches this file, so a post,
 # answer or cancel refreshes the fleet state document (and the phone) within seconds, not at
@@ -132,10 +128,6 @@ ask_files() {
 
 # drop_arm <file>: the ask is not armed any more, and keeps no answer to assume.
 drop_arm() { drop_field "$1" assume_at assume_answer "${@:2}"; }
-
-# session_transcript <claude session>: its transcript file. Accounts share the transcripts, so
-# any copy will do.
-session_transcript() { ls "$HOME"/.claude*/projects/*/"$1".jsonl 2>/dev/null | awk 'NR==1'; }
 
 # session_resumable <session id>: claude --resume can open it, because it has a Claude
 # transcript. A headless run that owns an ask under another harness's id (a Codex thread) has

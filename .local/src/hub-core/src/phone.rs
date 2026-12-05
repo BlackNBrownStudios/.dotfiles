@@ -65,6 +65,9 @@ pub struct Inputs<'a> {
     pub projects: Option<&'a Projects>,
     /// The project of each PR merged today, from the day-log record (`merged_today`).
     pub merged: Option<Vec<String>>,
+    /// The work chain's six counts (`chain::Chain::live`): the Queue section's first line. None
+    /// reads "not read", never a made-up zero.
+    pub chain: Option<&'a crate::chain::Chain>,
     pub now: i64,
 }
 
@@ -333,18 +336,27 @@ fn done(i: &Inputs) -> Vec<Row> {
     out
 }
 
-/// "Queue: 14 running, 16 on deck", then one detail line: the oldest queued item's wait and
-/// what a PR costs, "oldest waited 37h, $4.24 per PR (28d $5.90)". What the queue delivered
-/// today is the Done section's. The cost stands without the queue.
+/// "Chain: Inbox 1448 Board 13 Up next 49 Running 27 On a PR 18 Done today 10", the six counts of the Home head
+/// (`chain::Chain`, no icon font on the phone), then one detail line: the oldest queued item's
+/// wait and what a PR costs, "oldest waited 37h, $4.24 per PR (28d $5.90)". What the queue
+/// delivered today is the Done section's. The cost stands without the queue.
 fn queue(i: &Inputs) -> Vec<Row> {
     let mut out = vec![];
     let mut said = vec![];
+    match i.chain {
+        Some(c) if !c.nodes.is_empty() => {
+            let level = if c.nodes.iter().any(|n| n.tone == crate::vocab::Level::Bad) {
+                Level::Warn
+            } else {
+                Level::Ok
+            };
+            out.push(row(level, "queue", format!("Chain: {}", c.joined(true))));
+        }
+        // A queue that was read with no chain beside it is a chain that could not be.
+        _ if i.queue.is_some() => out.push(row(Level::Nodata, "queue", "Chain: not read")),
+        _ => {}
+    }
     if let Some(q) = i.queue {
-        out.push(row(
-            Level::Ok,
-            "queue",
-            format!("Queue: {}", q.counts_line()),
-        ));
         let sitting = q.stats.as_ref().and_then(|s| s.sitting.as_ref());
         if let Some(o) = sitting.and_then(|s| s.oldest_runnable.first()) {
             said.push(format!("oldest waited {}", age(o.minutes * 60)));

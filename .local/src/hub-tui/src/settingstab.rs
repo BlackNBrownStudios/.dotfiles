@@ -34,12 +34,11 @@ pub fn read(runner: &dyn hub_core::session_actions::Runner) -> Read {
 /// the exit code is 1 when that part's read failed.
 pub fn print(section: Option<&str>, p: Palette, w: usize, out: &mut impl std::io::Write) -> i32 {
     let on = shown(section.unwrap_or_default());
-    // Apps is a pointer, so it reads nothing.
-    let r = (on != "apps").then(|| read(&hub_core::session_actions::System));
-    for l in lines(r.as_ref(), on, p, w) {
+    let r = read(&hub_core::session_actions::System);
+    for l in lines(Some(&r), on, p, w) {
         let _ = writeln!(out, "{}", crate::fit::plain(&l));
     }
-    i32::from(r.is_some_and(|r| failed_read(&r, on)))
+    i32::from(failed_read(&r, on))
 }
 
 /// Whether the read the inner tab `on` draws failed.
@@ -259,11 +258,6 @@ fn today(ik: &IntakeGroup, p: Palette, w: usize) -> Line<'static> {
 pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let on = shown(on);
     let mut out = vec![innertabs::strip(tab(), on, &[], p, w)];
-    if on == "apps" {
-        // Apps reads Forgejo and the cluster, which only agent-web does.
-        out.extend(hint("Apps (each app's Forgejo repo and cluster deploy) is drawn in agent-web's Settings only.", p, w));
-        return out;
-    }
     let Some(read) = read else {
         out.push(Line::styled("Reading the settings...", p.dim()));
         return out;
@@ -804,14 +798,6 @@ mod tests {
     }
 
     #[test]
-    fn apps_is_a_pointer_to_agent_web_drawn_before_any_read() {
-        let s = text(&lines(None, "apps", Palette::default(), 120));
-        assert!(s.lines().next().unwrap().contains("[Apps]"), "{s}");
-        assert!(s.contains("agent-web's Settings only"), "{s}");
-        assert!(!s.contains("Reading the settings"), "{s}");
-    }
-
-    #[test]
     fn an_unread_registry_says_so_and_a_failed_read_says_why() {
         let s = text(&lines(None, "", Palette::default(), 80));
         assert!(s.contains("Reading the settings"), "{s}");
@@ -943,7 +929,8 @@ mod tests {
     #[test]
     fn a_word_names_its_inner_tab_and_anything_else_is_fleet() {
         assert_eq!(shown("watches"), "watches");
-        assert_eq!(shown("set-apps"), "apps");
+        assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
+        assert_eq!(shown("apps"), "fleet");
         assert_eq!(shown(""), "fleet");
         assert_eq!(shown("nope"), "fleet");
     }

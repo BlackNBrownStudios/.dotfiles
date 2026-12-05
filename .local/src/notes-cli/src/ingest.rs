@@ -54,15 +54,15 @@ pub struct Event {
     /// The channel a human's want entered by (`--want`), on the write that stamped `#requested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub want: Option<String>,
-    /// For a row a hand session filed after its self-check (`why: self-check`): the shortlist ids it
-    /// was shown and named in `--checked` as other work.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checked: Vec<String>,
     /// For an `added` agent row: its writer, `ptask add --origin`, else the agentctl runner.
     /// [`ORIGIN_STORY`] is a story row, the board's copy of a queue item added already started,
     /// which `notes log --steps` leaves out of the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// For an `added` row: the live agent-queue item whose row it overlaps (`project_tasks::overlap`),
+    /// which the add holds a queued item after or flags on a running one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlaps: Option<String>,
     /// The agent-queue item the write belongs to or names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -219,24 +219,31 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
     }
 }
 
+/// Append `ev` to the JSONL file `path` as one line, making its directory, and return the file's size
+/// after. One write, so two sessions appending at once cannot interleave within a line.
+pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
+    f.write_all(format!("{line}\n").as_bytes())?;
+    Ok(f.metadata()?.len())
+}
+
 pub fn record(p: &Profile, ev: &Event) {
     let path = path(p);
     let res = (|| -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
-        // One write, so two sessions appending at once cannot interleave within a line.
-        f.write_all(format!("{line}\n").as_bytes())?;
-        if f.metadata()?.len() > MAX_BYTES {
+        if append(&path, ev)? > MAX_BYTES {
             prune(&path, PRUNE_TO_BYTES)?;
         }
         Ok(())
     })();
+    // The daily cap counts the fleet's new agent rows from every host's ledger, not this record.
+    crate::gate::ledger_note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());
     }

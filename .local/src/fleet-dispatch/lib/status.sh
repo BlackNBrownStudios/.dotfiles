@@ -20,7 +20,6 @@ held_clears() {
     "held"*) echo "Clears with agent-hold release dispatch" ;;
     "no account has room"*) echo "Clears when an account is back under its pace" ;;
     "account usage unreadable"*) echo "Clears when claude-acct reads usage again" ;;
-    "finding firing"*) echo "Clears when its finding stops firing" ;;
     "cluster"*) echo "Clears when fleet-shepherd infra reads the k3s cluster green" ;;
     "fleet-assess says HOLD"* | "load "* | "machine pace"*) echo "Clears when the machine's load falls" ;;
     "github budget"*) echo "Clears when the GitHub API budget refills" ;;
@@ -146,18 +145,7 @@ cmd_starved() {
   items=$(jq -cs --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
     | sort_by(.t) | .[] | . + {line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$queue") || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  # Each item names the firing finding that holds it (held_by, as pick_item reads it): the last pass's
-  # line names another item's start when the passes go past this one. On 11-22 an urgent item sat
-  # 100 min behind "starved pool:unity" while the probe showed only a run-floor start of another item (ar-3172).
-  if [ -n "$items" ]; then
-    local it fw lines='' FIRING fread=1
-    load_findings || fread=0
-    while IFS= read -r it; do
-      if [ "$fread" = 1 ]; then fw=$(finding_hold "$it"); fw=${fw:+, held by finding $fw}; else fw=', findings unreadable, which hold it'; fi
-      lines+="$(jq -r .line <<<"$it")$fw)"$'\n'
-    done <<<"$items"
-    items=${lines%$'\n'}
-  fi
+  [ -z "$items" ] || items=$(jq -r '.line + ")"' <<<"$items")
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
@@ -418,15 +406,14 @@ cmd_idle_cap() {
 # the load cap. The human reads it before raising DISPATCH_PER_PASS or a pace target; nothing
 # here raises a limit.
 cmd_headroom() {
-  local live hand slots load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend
+  local runs live hand slots load load1 busy cores runnable why could=0 floor_live red_live red_watch starts pend
   # One room read for the away target and the gate: headroom starts nothing, so it cannot go stale.
   local ACCT_ROWS; ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   pace_target
-  live=$(live_units)
-  floor_live=$(live_runs | grep -c . || true)
-  # The gate's machine pace lifts while a worker is open, so read the workers as a pass does (after
-  # a pass, its own reading stands).
-  [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$(live_runs)"
+  # One read of the live runs (each asks every session's tmux, about 6s, ar-7459) for the units, the floor and
+  # the workers: the gate's machine pace lifts while a worker is open, so read them as a pass does (after a pass, its own reading stands).
+  runs=$(live_runs); live=$(units_on '' <<<"$runs"); floor_live=$(grep -c . <<<"$runs" || true)
+  [ ${#HOST_PROBE[@]} -gt 0 ] || probe_hosts "$runs"
   red_live=$(live_reds | grep -c . || true) red_watch=$(watch_reds)
   hand=$(live_hand | grep -c . || true)
   slots=$(( TARGET - live ))

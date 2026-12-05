@@ -24,16 +24,19 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
-pub const SESSION_COOKIE: &str = "agent_web";
-pub const STATE_COOKIE: &str = "agent_web_state";
+/// Each cookie is `__Host-`: the browser keeps it to the one host that set it (no `Domain`, `Path=/`,
+/// `Secure`), so a session made on `ops.` is never sent to a sibling host, and a sibling cannot
+/// plant one. Every `*.<domain>` host is same-site, so SameSite alone would not keep them apart.
+pub const SESSION_COOKIE: &str = "__Host-agent_web";
+pub const STATE_COOKIE: &str = "__Host-agent_web_state";
 /// The page a Forgejo sign-in returns to, kept beside the state cookie for the same TTL.
-pub const NEXT_COOKIE: &str = "agent_web_next";
+pub const NEXT_COOKIE: &str = "__Host-agent_web_next";
 const NEXT_MAX: usize = 512;
 const SESSION_TTL_SECS: u64 = 90 * 24 * 3600;
 const STATE_TTL_SECS: u64 = 600;
 const DEFAULT_ALLOWED: &str = "kblack0610";
 
-fn config_dir() -> PathBuf {
+pub(crate) fn config_dir() -> PathBuf {
     let base = std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| agent_core::session::home().join(".config"));
@@ -52,8 +55,9 @@ pub fn random_hex(bytes: usize) -> Result<String> {
 }
 
 /// The home-screen widget's key (`widget.token` beside the sessions file, mode 600): it opens
-/// `/widget.json` and the two push routes and nothing else. Read on each request, so a rewrite rotates it
-/// and a delete revokes it with no restart. None when the file is missing or empty.
+/// `/widget.json` and the two push routes and nothing else. home-config's
+/// ansible writes the same one on every lease host; this server only reads it, on each request, so a
+/// change needs no restart. None when the file is missing or empty.
 pub fn widget_token() -> Option<String> {
     read_token(&widget_token_path())
 }
@@ -68,22 +72,17 @@ pub fn read_token(path: &std::path::Path) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-/// Writes a fresh key to `path` (`write_private`): the strength of `openssl rand -hex 24`.
-pub fn rotate_token(path: &std::path::Path) -> Result<()> {
-    write_private(path, random_hex(24)?.as_bytes())
-}
-
 /// Writes `bytes` to `path`, mode 600, creating its directory (700) when missing. A new file
 /// renamed over the old, so a reader sees the old content or the new, never half, and an old file
 /// with looser bits does not keep them.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().context("the path has no directory")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    // Its own temp name per write, so two writes at once (a double tap on New key) never share one.
+    // Its own temp name per write, so two writes at once never share one.
     let tmp = path.with_extension(format!("new.{}", random_hex(6)?));
     let wrote = fs::OpenOptions::new()
         .write(true)
@@ -198,6 +197,9 @@ pub struct OAuth {
     client_id: String,
     client_secret: String,
     forgejo: String,
+    /// `AGENT_WEB_BASE_URL`: the address the widget's taps open and the one base when there is no
+    /// site list. Under a list each request's own host builds its base (`sites`), and this one
+    /// stays the widget's.
     base: String,
     allowed: Vec<String>,
 }
@@ -261,28 +263,40 @@ impl OAuth {
         self.allowed.iter().any(|a| a.eq_ignore_ascii_case(login))
     }
 
-    fn redirect_uri(&self) -> String {
-        format!("{}/oauth/callback", self.base)
+    /// The callback of the site at `base`: each host has its own, all four registered on the one
+    /// Forgejo app.
+    fn redirect_uri(base: &str) -> String {
+        format!("{base}/oauth/callback")
     }
 
-    pub fn authorize_url(&self, state: &str) -> String {
+    /// The URL scheme of `AGENT_WEB_BASE_URL`, which every site's URL shares.
+    pub fn scheme(&self) -> &str {
+        if self.base.starts_with("http://") {
+            "http"
+        } else {
+            "https"
+        }
+    }
+
+    /// The Forgejo URL that starts a sign-in to the site served at `base`.
+    pub fn authorize_url(&self, base: &str, state: &str) -> String {
         format!(
             "{}/login/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&state={}",
             self.forgejo,
             pct_encode(&self.client_id),
-            pct_encode(&self.redirect_uri()),
+            pct_encode(&Self::redirect_uri(base)),
             pct_encode(state)
         )
     }
 
     /// Trade the authorization code for the signed-in user's Forgejo login name.
-    pub async fn login_for_code(&self, code: &str) -> Result<String> {
+    pub async fn login_for_code(&self, base: &str, code: &str) -> Result<String> {
         let body = format!(
             "client_id={}&client_secret={}&code={}&grant_type=authorization_code&redirect_uri={}",
             pct_encode(&self.client_id),
             pct_encode(&self.client_secret),
             pct_encode(code),
-            pct_encode(&self.redirect_uri())
+            pct_encode(&Self::redirect_uri(base))
         );
         let reply = curl(&format!(
             "url = \"{}/login/oauth/access_token\"\nheader = \"Accept: application/json\"\ndata = \"{body}\"\n",
@@ -405,6 +419,35 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_private_file_is_0600_in_a_0700_dir_and_a_looser_old_one_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let (dir, file) = (top.join("agent-web"), top.join("agent-web/f.json"));
+        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        write_private(&file, b"one").unwrap();
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&file, b"two").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        assert_eq!(mode(&file), 0o600);
+        let _ = fs::remove_dir_all(top);
+    }
+
+    #[test]
+    fn private_writes_at_once_all_succeed_and_leave_one_whole_file() {
+        let dir = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let file = dir.join("f.json");
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| write_private(&file, &[b'x'; 48]).unwrap());
+            }
+        });
+        assert_eq!(fs::read(&file).unwrap(), [b'x'; 48]);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn next_path_keeps_a_path_on_this_site_and_sends_anything_else_home() {
         for keep in ["/widget/setup", "/", "/?next=%2Fx&y=1", "/a-b_c.d~e+f"] {
             assert_eq!(next_path(Some(keep)), keep);
@@ -433,8 +476,8 @@ mod tests {
 
     #[test]
     fn the_next_cookie_holds_only_a_checked_path() {
-        assert!(next_cookie("/widget/setup").starts_with("agent_web_next=/widget/setup;"));
-        assert!(next_cookie("//evil.com").starts_with("agent_web_next=/;"));
+        assert!(next_cookie("/widget/setup").starts_with("__Host-agent_web_next=/widget/setup;"));
+        assert!(next_cookie("//evil.com").starts_with("__Host-agent_web_next=/;"));
     }
 
     fn oauth() -> OAuth {
@@ -458,10 +501,13 @@ mod tests {
     #[test]
     fn reads_one_cookie_by_exact_name() {
         assert_eq!(
-            cookie(Some("a=1; agent_web=tok; b=2"), SESSION_COOKIE),
+            cookie(Some("a=1; __Host-agent_web=tok; b=2"), SESSION_COOKIE),
             Some("tok")
         );
-        assert_eq!(cookie(Some("agent_web_state=x"), SESSION_COOKIE), None);
+        assert_eq!(
+            cookie(Some("__Host-agent_web_state=x"), SESSION_COOKIE),
+            None
+        );
         assert_eq!(cookie(None, SESSION_COOKIE), None);
     }
 
@@ -473,10 +519,14 @@ mod tests {
 
     #[test]
     fn authorize_url_carries_state_and_callback() {
-        let u = oauth().authorize_url("st8");
+        let u = oauth().authorize_url("https://agents.example", "st8");
         assert!(u.starts_with("https://git.example/login/oauth/authorize?client_id=id-1"));
         assert!(u.contains("redirect_uri=https%3A%2F%2Fagents.example%2Foauth%2Fcallback"));
         assert!(u.ends_with("&state=st8"));
+        // Each host's sign-in returns to that host.
+        let ops = oauth().authorize_url("https://ops.example", "st8");
+        assert!(ops.contains("redirect_uri=https%3A%2F%2Fops.example%2Foauth%2Fcallback"));
+        assert!(!ops.contains("agents.example"));
     }
 
     #[test]

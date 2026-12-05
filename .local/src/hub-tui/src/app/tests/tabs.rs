@@ -225,9 +225,9 @@ fn a_tab_request_switches_the_running_board() {
     a.forecast_read.busy = true;
     a.handle(Msg::Tab(Tab::Sessions, Some("fleet".into())));
     assert_eq!((a.tab, a.sessions_inner), (Tab::Sessions, "runners"));
-    a.handle(key('5'));
+    a.handle(key(Tab::Sessions.digit()));
     assert_eq!(a.tab, Tab::Sessions);
-    a.handle(key('3'));
+    a.handle(key(Tab::Log.digit()));
     assert_eq!(a.tab, Tab::Log);
 }
 
@@ -237,7 +237,7 @@ fn a_failed_watch_or_socket_is_on_screen_and_the_tick_reads_the_boards() {
     assert!(!screen(&mut a, 160, 6).contains("no file watch"));
     a.watch_failed = Some("inotify full".into());
     a.tab_failed = Some("path must be shorter than SUN_LEN".into());
-    let s = screen(&mut a, 240, 6);
+    let s = screen(&mut a, 264, 6);
     let bar = s.lines().next().unwrap();
     assert!(bar.contains("no file watch (inotify full)"), "{s}");
     assert!(
@@ -739,7 +739,7 @@ fn hub_tab_ci_lands_on_infras_ci_section() {
 #[test]
 fn printed_infra_shows_every_inner_tab_under_the_strip() {
     let mut a = infra_app();
-    a.handle(key('9'));
+    a.handle(Msg::Tab(Tab::Infra, None));
     a.infra_all = true;
     let s = screen(&mut a, 160, 400);
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
@@ -761,18 +761,39 @@ fn printed_infra_shows_every_inner_tab_under_the_strip() {
     }
 }
 
+/// Infra's inner-tab strip as it opens, on Machines.
+const INFRA_STRIP_TOP: &str =
+    "[Machines] Runners  Runs  Pipelines  Tests  Jobs  Providers   <- -> switch";
+
+#[test]
+fn infra_ends_on_providers_and_right_wraps_to_machines() {
+    let mut a = infra_app();
+    let (t, q) = crate::tabreq::parse("infra providers").unwrap();
+    a.handle(Msg::Tab(t, q));
+    assert_eq!(a.infra_inner, "providers");
+    let s = screen(&mut a, 160, 200);
+    assert!(
+        top(&s).starts_with(" Machines  Runners  Runs  Pipelines  Tests  Jobs [Providers]"),
+        "{s}"
+    );
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Right))));
+    assert_eq!(a.infra_inner, "machines");
+    a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
+    assert_eq!(a.infra_inner, "providers");
+}
+
 #[test]
 fn infra_leads_with_its_strip_and_left_right_switch() {
     let mut a = infra_app();
-    a.handle(key('9'));
+    a.handle(Msg::Tab(Tab::Infra, None));
     let s = screen(&mut a, 160, 200);
     let bar = s.lines().next().unwrap();
     assert!(
-        bar.contains("8 Alerts  9 Infra") && !bar.contains("Machines"),
+        bar.contains("Alerts  Infra") && !bar.contains("Machines"),
         "{s}"
     );
     assert!(
-        top(&s).starts_with("[Machines] Runners  Runs  Pipelines  Tests  Jobs   <- -> switch"),
+        top(&s).starts_with(INFRA_STRIP_TOP),
         "the strip is the first line: {s}"
     );
     // What is red is Alerts' now: no health, red now or fixes here.
@@ -815,9 +836,9 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
         s.contains("Enter opens the table") && !s.contains("JOB KINDS  all"),
         "{s}"
     );
-    // Right from the last wraps to the first, Left back again.
+    // Right from Jobs is Providers (the wrap: the test below); Left back again.
     a.handle(right());
-    assert_eq!(a.infra_inner, "machines");
+    assert_eq!(a.infra_inner, "providers");
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Left))));
     assert_eq!(a.infra_inner, "jobs");
     // An inner tab's own name opens it; a name that moved goes to its new tab.
@@ -848,7 +869,7 @@ fn infra_leads_with_its_strip_and_left_right_switch() {
 #[test]
 fn infra_table_keys_go_to_the_inner_tabs_table_and_c_passes_them_on() {
     let mut a = infra_app();
-    a.handle(key('9'));
+    a.handle(Msg::Tab(Tab::Infra, None));
     assert_eq!(a.infra_inner, "machines");
     a.handle(key('f'));
     assert_eq!(a.itab.views[0].view.state, "busy");
@@ -948,7 +969,7 @@ fn infra_body_fits_80_columns() {
 #[test]
 fn enter_opens_the_jobs_table_and_esc_comes_back() {
     let mut a = infra_app();
-    a.handle(key('9'));
+    a.handle(Msg::Tab(Tab::Infra, None));
     // On Machines and CI, Enter opens the selected row's record; on Jobs, the jobs table.
     a.infra_inner = "jobs";
     a.handle(Msg::Input(Event::Key(KeyEvent::from(KeyCode::Enter))));
@@ -1047,7 +1068,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .map(|s| s.content.as_ref())
         .collect();
     assert!(
-        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0 Schedules "),
+        bar.starts_with(" HUB  1  2  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules "),
         "{bar:?}"
     );
     let wide: String = a
@@ -1056,7 +1077,7 @@ fn a_narrow_tab_bar_keeps_every_digit_and_the_open_tab_s_title() {
         .iter()
         .map(|s| s.content.as_ref())
         .collect();
-    assert!(wide.contains(" 1 Home "), "{wide:?}");
+    assert!(wide.contains(" 2 Home "), "{wide:?}");
 }
 
 #[test]
@@ -1064,23 +1085,21 @@ fn number_keys_switch_pages_and_q_quits() {
     let mut a = app(Tab::Home);
     let key = |c| Msg::Input(Event::Key(KeyEvent::from(KeyCode::Char(c))));
     (a.alerts_read.busy, a.reds_read.busy) = (true, true);
-    a.handle(key('8'));
-    assert_eq!((a.tab, a.seek), (Tab::Alerts, None));
-    a.handle(key('9'));
-    assert_eq!((a.tab, a.seek), (Tab::Infra, None));
     a.reports_read.busy = true;
-    a.handle(key('2'));
-    assert_eq!(a.tab, Tab::Reports);
     a.handle(key('3'));
+    assert_eq!(a.tab, Tab::Reports);
+    a.handle(key('7'));
     assert_eq!(a.tab, Tab::Log);
-    a.schedules_read.busy = true;
+    a.polls.settings.read.busy = true;
     a.handle(key('0'));
-    assert_eq!(a.tab, Tab::Schedules, "0 opens the tenth tab");
-    // Costs is past the tenth: Tab reaches it and no digit does.
+    assert_eq!(a.tab, Tab::Settings, "0 opens the tenth tab");
+    // The ops tabs are past the tenth: Tab reaches them and no digit does.
     assert_eq!(
-        (Tab::Costs.digit(), Tab::by_digit('1')),
-        (' ', Some(Tab::Home))
+        (Tab::Alerts.digit(), Tab::by_digit('1')),
+        (' ', Some(Tab::Overview))
     );
+    a.handle(Msg::Tab(Tab::Alerts, None));
+    assert_eq!((a.tab, a.seek), (Tab::Alerts, None));
     a.handle(key('q'));
     assert!(a.quit);
 }

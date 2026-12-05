@@ -246,6 +246,9 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #    (file_row human), a #low one kept in improvements.md (`notes improve`) unless an open row gates
 #    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
 #    so no worker takes it there; then the agent row is dropped with a --why naming where it went.
+#    An open item's unlinked story row (its `item: <slug>` names an item with no row, story_exit) takes
+#    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563); a link
+#    that fails takes the human exit after all, so no row sits on the board with no exit.
 #  - hold: a row no person is needed for (a plan or waits skip with its plan made, other than too-big, or a human rule the
 #    judge marked agent_only true) never reaches the human sheet or improvements.md. It stays on the
 #    agent board with its exit recorded as `hold`, so a pass does not take it again; a text edit or a new
@@ -346,7 +349,7 @@ skip_exits() {
     e=$(skip_exit_pick ids "$rule" "$id" "$body" "$d" "$planned" "$dsig" "$line")
     [ -n "$e" ] || continue
     gate=${e#*$'\t'}; e=${e%%$'\t'*}
-    [ "$e" != human ] || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
+    [ "$e" != human ] || e=$(story_exit "$p" "$id" "$board") || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
     if [ "$e" = plan ] && [ "$room" -le 0 ]; then
       [ -z "$dry" ] || { printf 'plan-wait\t%s\t%s\t%s\n' "$p" "$id" "$rule"; n[plan-wait]=$(( ${n[plan-wait]:-0} + 1 )); }
       continue
@@ -356,9 +359,8 @@ skip_exits() {
       n[$e]=$(( ${n[$e]:-0} + 1 )); [ "$e" != plan ] || room=$(( room - 1 ))
       continue
     fi
-    if [ "$e" != hold ]; then
-      [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
-    fi
+    [ "$e" = hold ] || [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
+    [ "$e" != link ] || story_link "$prof" "$p" "$id" "$board" || e=$(human_exit "$prof" "$p" "$body" "$req" "${gated[$id]-}")
     why=$(exit_why "$rule" "$planned" "$d")
     case "$e" in
       plan)
@@ -417,6 +419,33 @@ exit_why() {
   elif [ "$1" = too-big ] && [ "$2" = true ]; then echo "dispatch skipped it (too-big): inbox-plan planned it and it is still too big for one session, so split it, cut it to S or M, or drop it"
   elif [ "$1" = human-merge ]; then echo "dispatch never starts it: $r"
   else echo "dispatch skipped it ($1): $r"; fi
+}
+
+# story_slug <project> <row id> <board json> -> the queue item the row's last `item: <slug>` line names (file_story
+# writes it last), when that item is open and has no row of its own; nothing, and exit 1, otherwise.
+story_slug() {
+  local s
+  s=$(jq -r --arg p "$1" --arg id "$2" 'last(.rows[]? | select(.project == $p and .id == $id) | .details[]?
+    | select(startswith("item: ")) | ltrimstr("item: ")) // empty' <<<"$3")
+  [ -n "$s" ] && agent-queue show "$s" --json 2>/dev/null </dev/null | jq -e '.state != "done" and ((.row // "") == "")' >/dev/null && echo "$s"
+}
+
+# story_exit <project> <row id> <board json> -> `link`, exit 0, for an agent row a human rule skips that is an
+# open item's unlinked story row (story_slug), else exit 1. Its human exit would drop the row and leave the item
+# with no row, which the nightly briefs check counts as a FAIL (doctor_fail): three plan phases whose rows a hand
+# outbox drain filed unlinked went to the sheet that way on 2026-12-02 (ar-7563). skip_exits links it instead.
+story_exit() { story_slug "$@" >/dev/null && echo link; }
+
+# story_link <profile> <project> <row id> <board json> -- link the row to its item (agent-queue link starts it, so
+# no pass judges it again) and log it; exit 1, said, when the item is no longer row-less or the link fails.
+story_link() {
+  local s out
+  s=$(story_slug "$2" "$3" "$4") || return 1
+  if out=$(agent-queue link "$s" "$2:$3" "profile=$1" 2>&1 </dev/null); then
+    logline "skip_exits: $2 agent row $3 is the story row of queue item $s, so it is linked to it, not moved off the board"
+  else
+    say "skip_exits: $2 agent row $3 names queue item $s, which has no row, but would not link (${out##*$'\n'}), so it takes its human exit"; return 1
+  fi
 }
 
 # spent_plan_lines <rule> <planned> <board json> <project> <id> -> the row's detail lines (its plan), one a
@@ -602,6 +631,15 @@ drain_rows() {
     | "\(.profile)\t\(.project)\t\(.lane)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\((.details // []) | map(gsub("[\t\n]"; " ")) | join(" | ") | if . == "" then "-" else . end)\t\((.tags_cased // .tags // []) | if length > 0 then join(" ") else "-" end)\t\(.raw)"' <<<"$1"
 }
 
+# triage_off -> true only when `agentctl enabled inbox-triage` exits 1 (off, or a malformed override): the
+# one switch notes also reads (its stages::triage_off) to file an automated row itself instead of in the
+# outbox. An agentctl that cannot run reads on, as in notes.
+triage_off() {
+  local rc=0
+  agentctl enabled inbox-triage >/dev/null 2>&1 || rc=$?
+  [ "$rc" = 1 ]
+}
+
 # cmd_drain [--dry-run] -- send each row dispatch has judged and holds back to intake: the board's own
 # reset, so a row nobody will start does not sit open on a lane (ar-7226). A row is drained when its latest
 # verdict still holds for its text and details, is a skip, and carries the exit `hold` (so `exits` has run:
@@ -618,6 +656,7 @@ drain_rows() {
 # not drained twice (a trailing ` (was <id>)` from an earlier drain is stripped first, as triage files the row back with it), and a `#requested` row is the person's own want: both stay where they are, so a row
 # triage files back and the judge skips again does not cycle. No pass runs it: a person or an item does, once the
 # judge's passes have held what they will. Rows still unjudged, picked, running or queued are left.
+# While inbox-triage is off (triage_off) nothing reads the outbox, so the drain moves no row (ar-7321).
 cmd_drain() {
   local tab=$'\t' key m g dry='' board rows prof p lane id raw line dsig dj body det tags moved=0 failed=0
   local -a flag
@@ -627,6 +666,7 @@ cmd_drain() {
     --dry-run) dry=1 ;;
     *) say "usage: fleet-dispatch drain [--dry-run]"; return 2 ;;
   esac
+  if triage_off; then say "drain: inbox-triage is off, so nothing reads the outbox and no row is drained"; return 0; fi
   load_gates
   [ -z "$GATES_FAILED" ] || { say "drain: $GATES_FAILED, so no row is drained"; return 1; }
   board=$(notes board --json 2>/dev/null) || { say "drain: notes board --json failed"; return 1; }
@@ -684,7 +724,7 @@ cmd_suggest() {
   load_gates; load_pool_idle
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
-  jq -sc --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
+  jq -sc --argjson triage_queued "$(triage_queued_json "$cands")" --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
     --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map(. as $c | $by[[.project, .lane, .key] | tostring] as $d

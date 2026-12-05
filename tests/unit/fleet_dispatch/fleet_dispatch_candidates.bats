@@ -681,6 +681,45 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_failure
 }
 
+@test "skip_exits: an open item's unlinked story row is linked to it and started, not moved off the board (ar-7563)" {
+  exits_fixture
+  # 2026-12-02: a hand outbox drain filed three plan phases' rows unlinked, each with an `item:` line; their
+  # needs-person exit sent them to the human sheet and left each item with no row (the doctor briefs FAIL).
+  row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
+  board_row game agent gx-8 '[]' '["why: triage-off", "item: game-phase-2"]'
+  skipv gx-8 needs-person
+  agent-queue add --project game --slug game-phase-2 "phase 2" >/dev/null
+  [ -z "$(agent-queue show game-phase-2 --json | jq -r '.row // empty')" ] || agent-queue set game-phase-2 row= >/dev/null
+  run skip_exits --dry-run
+  assert_success
+  assert_line 'link	game	gx-8	needs-person'
+  assert_line 'exits: gate 2 improve 1 link 1 plan 2 sheet 1'
+  skip_exits
+  assert_equal "$(agent-queue show game-phase-2 --json | jq -r .row)" game:gx-8
+  grep -q '^gx-8	- \[/\] row gx-8' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  run grep -E 'ptask game add row gx-8|improve game .*gx-8|gx-8 dropped' "$NOTES_FIXTURE/calls.log" "$NOTES_FIXTURE/rows.game.agent"
+  assert_failure
+  # the link is an exit on record, so no pass takes it again; negative control: the other skips take theirs as before
+  assert_equal "$EXITS_TAKEN" 7
+  assert_equal "$(jq -r 'select(.key == "gx-8" and .exit) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" link
+  grep -q 'id:gx-3 dropped: kept in game improvements.md' "$NOTES_FIXTURE/rows.game.agent"
+}
+
+@test "skip_exits: a story row whose link fails takes its human exit, so it does not sit on the board with none (ar-7563)" {
+  exits_fixture
+  row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
+  board_row game agent gx-8 '[]' '["item: game-phase-2"]'
+  skipv gx-8 needs-person
+  agent-queue add --project game --slug game-phase-2 "phase 2" >/dev/null
+  [ -z "$(agent-queue show game-phase-2 --json | jq -r '.row // empty')" ] || agent-queue set game-phase-2 row= >/dev/null
+  real=$(readlink -f "$SANDBOX/bin/agent-queue")
+  stub agent-queue "[ \"\$1\" != link ] || { echo 'agent-queue: the queue lock is busy' >&2; exit 1; }; exec '$real' \"\$@\""
+  run skip_exits
+  assert_output --partial 'would not link (agent-queue: the queue lock is busy), so it takes its human exit'
+  grep -q 'id:gx-8 dropped: on the game sheet: dispatch skipped it (needs-person)' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  assert_equal "$(jq -r 'select(.key == "gx-8" and .exit) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" sheet
+}
+
 @test "skip_exits and picks: a triage red row's unclear skip takes no plan exit and still picks; a plain row's takes the plan exit (ar-5240)" {
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   project game beta "$SANDBOX/repos/game"
@@ -740,6 +779,48 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   run t3_ready "$(all_open)"
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gr-3'
+}
+
+@test "picks and t3_ready leave a keyed KPI_BOARD row to triage_promote when its route queues it; an unrouted red or a lesson guard still picks (ar-7445)" {
+  echo '{"fleet": {"max_tier": 3}}' > "$DISPATCH_WORKERS"
+  project game beta "$SANDBOX/repos/game"
+  row game agent gf-1 "- [ ] fix(unit): agentctl@release-window.service failed: exit-code; fix with fleet-runners: read the unit journal $T <!-- id:gf-1 -->"
+  row game agent gf-2 "- [ ] fix(runner): release-window is STALLED: 2026-12-03 why: 1 failed $T <!-- id:gf-2 -->"
+  row game agent gf-3 "- [ ] fix(hold): liveness-x went red $T <!-- id:gf-3 -->"
+  row game agent gf-4 "- [ ] fix(logs): comms error 0123abcd: boom $T <!-- id:gf-4 -->"
+  row game agent gf-5 "- [ ] check(red): watch puck is red $T <!-- id:gf-5 -->"
+  row game agent gf-6 "- [ ] check(lesson): guard 0123abcd: lesson recurred $T <!-- id:gf-6 -->"
+  row game agent gf-7 "- [ ] fix(unit): agentctl@x.service failed: exit-code $T <!-- id:gf-7 -->"
+  row game agent gf-8 "- [ ] check(red): runner foo is red $T <!-- id:gf-8 -->"
+  row game agent gf-9 "- [ ] feat(x): plain work $T <!-- id:gf-9 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for i in 1 2 3 4 5 6 7 8 9; do board_row game agent "gf-$i" '[]' '[]'; done
+  # 2026-12-03: triage reopened the closed unit row while ar-5746 held its cause, and the fill queued it untagged
+  for i in 1 2 3 4 5 6 8 9; do verdict game agent "gf-$i" dispatch; done
+  verdict game agent gf-7 dispatch S 3
+  # the route table (lib/triage-routes.sh): an agent route for every keyed row but the runner red and the lesson guard
+  export TRIAGE_ROUTES="$SANDBOX/triage-routes"
+  printf '%s\tagent\t-\tfix it\t-\n' '^fix\((unit|runner|hold|logs)\): ' '^check\(red\): watch ' > "$TRIAGE_ROUTES"
+  export KPI_BOARD=game
+  run picks "$(all_open)" 9
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-6,gf-8,gf-9'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_output ''
+  # negative control: on a board triage does not file on, the fill is each row's only promoter
+  export KPI_BOARD=agent-runtime
+  run picks "$(all_open)" 9
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
+  run t3_ready "$(all_open)"
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'gf-7'
+  # an unreadable route table: triage_promote queues none of them, so the fill still may
+  export KPI_BOARD=game TRIAGE_ROUTES="$SANDBOX/no-such-routes"
+  run picks "$(all_open)" 9
+  assert_success
+  assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
 }
 
 @test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule is held on the agent board" {
@@ -1234,6 +1315,27 @@ exits: sheet 1'
   assert_output 'drain: 0'
   grep -qxF '#p:game feat(game): a human row #high (was gh-1)' "$NOTES_FIXTURE/outbox.log" || fail "$(cat "$NOTES_FIXTURE/outbox.log")"
   assert_equal "$(cut -f2-4 "$FLEET_DISPATCH_DIR/drain.tsv" | sort | paste -sd,)" 'game	agent	ga-1,game	human	gh-1,game	human	gh-2'
+}
+
+@test "drain: while inbox-triage is off nothing reads the outbox, so no row is drained; on, the same row is (ar-7321)" {
+  exits_fixture
+  row game agent ga-1 "- [ ] feat(game): a held agent row <!-- id:ga-1 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  board_row game agent ga-1 '[]' '[]'
+  verdict game agent ga-1 skip
+  jq -c 'if .key == "ga-1" then .rule = "unclear" | .exit = "hold" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  stub agentctl '[ "$*" = "enabled inbox-triage" ] && exit 1; exit 0'
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_drain
+  assert_success
+  assert_output 'fleet-dispatch: drain: inbox-triage is off, so nothing reads the outbox and no row is drained'
+  grep -q 'id:ga-1 -->$' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-1 moved while triage is off"
+  [ ! -s "$NOTES_FIXTURE/outbox.log" ] || fail "outbox written: $(cat "$NOTES_FIXTURE/outbox.log")"
+  # NEGATIVE CONTROL: an agentctl that cannot say (exit 2) reads on, and the same row drains.
+  stub agentctl 'exit 2'
+  run cmd_drain
+  assert_success
+  grep -q 'id:ga-1 dropped: moved: inbox' "$NOTES_FIXTURE/rows.game.agent" || fail "ga-1 not drained with triage on"
 }
 
 @test "drain: an outbox line that fails reopens the row and fails the drain (ar-7226)" {

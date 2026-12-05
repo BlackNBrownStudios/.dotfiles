@@ -197,14 +197,26 @@ impl App {
         }
     }
 
+    /// Home's keys: a query being typed, the proposals' record open, or the page's own.
+    fn home_hint(&self, tabs: &str) -> String {
+        if self.hv.typing() || self.prv.table.typing.is_some() {
+            return QUERY_HINT.into();
+        }
+        if self.prv.open {
+            return format!(
+                "a accept  d reject  Enter record  / query  f state  s sort  S asc/desc  x clear  Esc back  r refresh  {tabs} tabs  q quit"
+            );
+        }
+        format!(
+            "/ query  f state  s/S sort  x clear  F fix  {}{tabs} pages  j/k scroll  r refresh  o Grafana  q quit",
+            if open_rows(&self.proposals).is_empty() { "" } else { "Enter proposals  " }
+        )
+    }
+
     pub(super) fn hints(&self) -> String {
         let tabs = "0-9";
         let runs = self.infra_open == Some(Opened::Runs);
         match self.tab {
-            Tab::Home if self.hv.typing() || self.prv.table.typing.is_some() => QUERY_HINT.into(),
-            Tab::Home if self.prv.open => format!(
-                "a accept  d reject  Enter record  / query  f state  s sort  S asc/desc  x clear  Esc back  r refresh  {tabs} tabs  q quit"
-            ),
             Tab::Alerts if self.av.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Alerts if self.av.on() == "firing" => format!(
                 "<-/-> view  j/k move  Enter open  o fix PR  i its item  w ok watches  / query  f state  s sort  S asc/desc  x clear  r refresh  {tabs} tabs  q quit"
@@ -347,10 +359,8 @@ impl App {
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  / f s S x table  c cancel  +/- priority  C candidates  p promote  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects => self.projects_hint(),
-            Tab::Home => format!(
-                "/ query  f state  s/S sort  x clear  F fix  {}{tabs} pages  j/k scroll  r refresh  o Grafana  q quit",
-                if open_rows(&self.proposals).is_empty() { "" } else { "Enter proposals  " }
-            ),
+            Tab::Overview => format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit"),
+            Tab::Home => self.home_hint(tabs),
         }
     }
 
@@ -390,8 +400,8 @@ impl App {
     }
 
     /// Infra's sections needing a look, for the strip's counts: the CI lines `hub_core::ci`
-    /// judged red (a queued job no online runner can take) and a red run of the last day. The
-    /// TUI reads no tests run, so Tests carries no count here.
+    /// judged red (a queued job no online runner can take), a red run of the last day, and a
+    /// provider not known to be up. The TUI reads no tests run, so Tests carries no count here.
     pub(super) fn infra_flagged(&self, i: Option<&hub_core::infra::Infra>) -> Vec<&'static str> {
         let mut out = vec![];
         if i.is_some_and(|i| !i.ci.red.is_empty()) {
@@ -399,6 +409,15 @@ impl App {
         }
         if self.pipes.as_ref().is_some_and(|p| p.red > 0) {
             out.push("pipelines");
+        }
+        if self
+            .polls
+            .providers
+            .data
+            .as_ref()
+            .is_some_and(|p| !p.level().calm())
+        {
+            out.push("providers");
         }
         if self
             .builds
@@ -443,6 +462,10 @@ impl App {
         let now = jobs::now();
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
+            (Tab::Overview, _, i) => (
+                crate::overviewtab::page(i.as_ref(), self.polls.money.data.as_ref(), self.p, w),
+                vec![],
+            ),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows; Board has the tab's strip. Only
@@ -513,7 +536,19 @@ impl App {
             fixes: &self.fixes,
         };
         let grid = self.home_cards(i);
-        let l = hometab::page(&home, &grid, &self.hv, &night, self.p, now, w);
+        let chain = self
+            .queue
+            .as_ref()
+            .map(|q| hub_core::chain::Chain::strip(&self.rail(q, now), &self.line.stages, q, now));
+        let l = hometab::page(
+            &home,
+            (chain.as_ref(), &grid),
+            &self.hv,
+            &night,
+            self.p,
+            now,
+            w,
+        );
         (l, vec![])
     }
 
@@ -628,7 +663,12 @@ impl App {
             // Every operator-tunable value and where it came from (settingstab.rs, the same read
             // agent-web draws).
             (Tab::Settings, ..) => (
-                crate::settingstab::lines(self.settings.data.as_ref(), self.on.settings, self.p, w),
+                crate::settingstab::lines(
+                    self.polls.settings.data.as_ref(),
+                    self.on.settings,
+                    self.p,
+                    w,
+                ),
                 vec![],
             ),
             // Every dollar, cut eight ways (coststab.rs, the same board agent-web draws).
@@ -772,6 +812,12 @@ impl App {
                 }
             }
             secs.push(("pipelines", l));
+        }
+        if shown.contains(&"providers") {
+            secs.push((
+                "providers",
+                board::providers(self.polls.providers.data.as_ref(), self.p, w),
+            ));
         }
         if shown.contains(&"tests") {
             let mut tests = bv::tests_note(self.p, w);
@@ -1006,8 +1052,8 @@ impl App {
     /// when open (stacktab.rs; agent-web's Stack draws the same read).
     pub(super) fn draw_stack(&mut self, f: &mut Frame, area: Rect) {
         let w = area.width as usize;
-        let mut lines = vec![self.stv.strip(self.stack.data.as_ref(), self.p, w)];
-        let Some(s) = &self.stack.data else {
+        let mut lines = vec![self.stv.strip(self.polls.stack.data.as_ref(), self.p, w)];
+        let Some(s) = &self.polls.stack.data else {
             lines.push(Line::styled("Reading the stack...", self.p.dim()));
             f.render_widget(Paragraph::new(lines), area);
             return;
@@ -1049,22 +1095,15 @@ impl App {
         let w = area.width as usize;
         let flagged = releases::flagged(s);
         let strip = crate::innertabs::strip(releases::tab(), on, &flagged, self.p, w);
+        if on == "flags" {
+            let lines = releases::flags_page(strip, self.p, w);
+            f.render_widget(Paragraph::new(lines), area);
+            return;
+        }
         if on == "flow" {
-            let mut lines = vec![strip];
-            match &self.builds {
-                None => lines.push(Line::styled("Reading runs...", self.p.dim())),
-                Some(b) => {
-                    let now = jobs::now();
-                    let flow = self.rv.flow(b, s, now);
-                    lines.extend(releases::flow_lines(&flow, self.p, now, w));
-                }
-            }
-            let h = (area.height as usize).saturating_sub(1).max(1);
+            let (lines, h) =
+                releases_flow(&mut self.rv, self.builds.as_ref(), s, strip, self.p, area);
             self.page = h;
-            self.rv.flow_down = self.rv.flow_down.min(lines.len().saturating_sub(h + 1));
-            // The strip stays; the lines under it scroll.
-            let rest = lines.split_off(1).into_iter().skip(self.rv.flow_down);
-            lines.extend(rest);
             f.render_widget(Paragraph::new(lines), area);
             return;
         }
@@ -1234,4 +1273,31 @@ impl App {
             f.render_widget(Paragraph::new(lines), area);
         }
     }
+}
+
+/// Releases' Flow inner tab: the strip, then the lanes under it, scrolled by `flow_down`; with the
+/// page height the keys step by.
+fn releases_flow(
+    rv: &mut ReleasesView,
+    builds: Option<&Builds>,
+    s: &Releases,
+    strip: Line<'static>,
+    p: Palette,
+    area: Rect,
+) -> (Vec<Line<'static>>, usize) {
+    let mut lines = vec![strip];
+    match builds {
+        None => lines.push(Line::styled("Reading runs...", p.dim())),
+        Some(b) => {
+            let now = jobs::now();
+            let flow = rv.flow(b, s, now);
+            lines.extend(releases::flow_lines(&flow, p, now, area.width as usize));
+        }
+    }
+    let h = (area.height as usize).saturating_sub(1).max(1);
+    rv.flow_down = rv.flow_down.min(lines.len().saturating_sub(h + 1));
+    // The strip stays; the lines under it scroll.
+    let rest = lines.split_off(1).into_iter().skip(rv.flow_down);
+    lines.extend(rest);
+    (lines, h)
 }

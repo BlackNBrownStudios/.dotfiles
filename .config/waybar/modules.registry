@@ -10,13 +10,16 @@
 # `modules.sh gate <id>` and given a "signal" in config.base / config.pin-full (10, unless it owns one).
 
 needs|Needs you: what only you can do|custom/needs
-agents|Agent sessions by world|custom/ai-agents
-health|System health|custom/health
+inbox|Chain In: inbox lines per project|custom/chain-inbox
 projects|Projects: progress per project|custom/projects
-queue|Queue: whether agent work flows, and what to fix|custom/queue
+queue|Chain Q: up next and held|custom/chain-queued
+session|Chain sessions: working and stuck|custom/chain-running
+ci|Chain CI: agent PRs by check state|custom/chain-review
+done|Chain Done: shipped today|custom/chain-done
+health|System health|custom/health
+providers|Providers: third-party incidents|custom/providers
 fleet|Fleet health|custom/fleet
 load|CPU and load (fleet on hover)|custom/load
-ci|CI runners|custom/ci
 printer|3D printers|custom/printer
 caffeine|Caffeine: keep this machine awake|custom/caffeine
 mode|Machine mode|custom/machine-mode

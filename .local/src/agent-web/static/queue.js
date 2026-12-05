@@ -1,178 +1,159 @@
 "use strict";
-// The Flow tab: its rail (flow.js) and agent-queue's items as a section per state (/api/queue),
-// worst first: what needs you, what is stuck, what runs, what waits on a PR, what is up next. Each is the shared table
-// (table.js) with only the columns its state needs, sorted and paged on its own keys; hub-core
-// filters and sorts, and the durations are its `timing` minutes. A row opens in place with
-// everything the section cuts, with cancel and re-rank for an active one and a linked count of what
-// its session waits on you for (Home holds the cards). Finished work is Log's: the tab shows only
-// today's count, linked there. The page never writes the store itself; every change goes through
-// agent-queue, and the SSE `queue` event re-reads it. Design: ~/.config/agentctl/QUEUE.md.
-// Below the sections, the Candidates fold: the ranked board rows (/api/queue/candidates, hub-core
-// over fleet-dispatch's snapshot, `as of` its time) on the shared table under its own view keys
-// (cq, cs, csort, cdir), each with a Promote that is the board's Start.
-// It starts shut and its rows are read and drawn only while open (dashboards rule 10); its heading
-// counts from its own counts read (`?counts=1`), made once the table has painted, amber while an
-// urgent row is blocked and red with the read's error.
+// The Flow tab: its rail (flow.js), the picked entry's panel under it, and one table: agent-queue's
+// items in the state the rail picked (/api/queue `?s=`: up next, running or on a PR), on the shared
+// table (table.js) with only the columns that state needs. hub-core filters, sorts and pages, and
+// the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
+// rows amber. A row opens in place with everything the table cuts, with cancel and re-rank for an
+// active one and a linked count of what its session waits on you for (Home holds the cards). What
+// waits on the human is Home's and finished work Log's: their panels link there. The page never
+// writes the store itself; every change goes through agent-queue, and the SSE `queue` event
+// re-reads it. Design: ~/.config/agentctl/QUEUE.md.
+// The agent backlog's panel is the Candidates table instead: the ranked board rows
+// (/api/queue/candidates, hub-core over fleet-dispatch's snapshot, `as of` its time) under their
+// own view keys (cq, cs, csort, cdir, cpg), each with a Promote that is the board's Start. Its rows
+// are read only while that panel is picked (dashboards rule 10).
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.
 const FLOW_REFRESH_MS = 60e3;
 // The queue form's modes in the human's words; the option values stay what agent-queue takes.
 const Q_MODE = { oneshot: "Run to PR", plan: "Plan first" };
-// The sections, worst first (hub_core::queue::Section::ALL), each with its view keys' prefix
-// (`Section::pre`): the search is bare and shared, a section sorts and pages on `nxsort`, `nxdir`
-// and `nxpg`. assets.rs `queue_sections_are_the_layout` fails when this line drifts.
-const Q_PRE = {"needs":"nd","stuck":"sk","running":"rn","pr":"pr","next":"nx"};
-// A word that names a section of the tab (not an item): `#flow/stuck`, the flow strip, the candidates fold.
-const qIsSection = (w) => { const k = String(w).toLowerCase(); return Object.hasOwn(Q_PRE, k) || k === "flow" || k === "candidates"; };
-// Which folds are open, by data-k: a section (`sec:candidates`) or a task (`task:<slug>`).
-// Re-renders come with every event, so the page keeps what the human folded or opened. Candidates
-// (the board's rows, read on opening) and a task's details start shut.
-// sections: each {id, title, pre, items, table} the server sent; table: the one search bar over
-// them; needs: every item waiting on the human, whatever the view; done, checks: today's
-// finished count; sel: the opened row's slug and selRow its row when it is a finished one no
-// section holds. The read is the tab's own (refreshQueue): it also follows section links and reads the stats.
+// table: the one table's summary; items: its page of rows; state: the chip the server served
+// (`ready`, `running`, `on a PR`); all, stuck, stuckOn: the `[all N] [stuck M]` counts and whether
+// the stuck filter is on; needs: every item waiting on the human, whatever the view; sel: the
+// opened row's slug and selRow its row when it is a finished one the table does not hold. The read
+// is the tab's own (refreshQueue): it also follows an item's link.
 const qst = tblTab({
-  tab: "flow", id: "qt", el: "q-list", on: "flow", scroller: "flow", refresh: () => refreshQueue(), table: (t) => t.table,
+  tab: "flow", id: "qt", el: "q-list", on: "flow", scroller: "flow", refresh: () => refreshQueue(),
+  // The bar sorts (on a phone) by the picked state's own columns only.
+  table: (t) => t.table && { ...t.table, columns: qCols(t.table) },
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
-    sections: null, table: null, selRow: null, needs: 0, done: null, checks: 0, finishedAt: "", sel: "",
-    stats: null, projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
-    // candCounts: the Candidates heading's counts, read whether the fold is open or shut.
-    candCounts: null, candErr: null,
+    table: null, items: [], state: "", all: 0, stuck: 0, stuckOn: false, selRow: null, needs: 0, sel: "",
+    projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
     open: {},
   },
-  // A change of the search opens every section on its first page.
-  reset: () => qPages(),
-  head: (t) => qHead(t) + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow() + qDispatchBar(),
+  head: (t) => qHead() + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
   lead: () => qHead(),
-  // Candidates sit under the sections and are drawn only with the whole list.
-  body: () => qBody(),
+  // The picked panel holds the table, the Candidates instead, or no table at all.
+  wrap: (h) => qPanelBody(h),
+  body: qBody,
   draw: (html) => {
-    // Focus in the Candidates' bar: both tables repaint around it. Otherwise a redraw keeps a
+    // Focus in the Candidates' bar: their table repaints around it. Otherwise a redraw keeps a
     // reply half typed into an answer card.
-    if (qcd.repaint()) { qst.redraw(); paint($("qc-sum"), qCandSum()); return; }
-    abKeep(() => keepTyping("#flow .card", () => { $("q-list").innerHTML = html + qCandidates(); }));
+    if (qcd.repaint()) return;
+    abKeep(() => keepTyping("#flow .kb-card", () => { $("q-list").innerHTML = html; }));
   },
 });
 
-// Every section's rows, flat.
-const qAll = () => (qst.sections || []).flatMap((s) => s.items);
+// The tab's sections (hub_core::layout, assets.rs `the_flow_page_is_one_table_under_the_rail`):
+// a link to one (`#flow/state?s=running`, `#flow/candidates`) scrolls there, never names an item.
+const Q_SECS = ["flow", "state", "candidates"];
+// The states the one table lists, by their chip; an old `s=stuck` is running with its filter on.
+const Q_PICKS = ["ready", "running", "on a PR"];
+const qUrlState = () => {
+  const s = (new URLSearchParams(st.views.flow || "").get("s") || "").toLowerCase();
+  return s === "stuck" ? "running" : Q_PICKS.find((x) => x.toLowerCase() === s) || "";
+};
+// The chip a rail entry opens the table on, "" for one whose view is elsewhere (or the backlog's).
+const qChipOf = (e) => (e?.table?.tab === "flow" && e.table.section === "state" ? e.table.state : "");
 
-// The URL query with every section's page dropped: a new search starts each at its first.
-function qPages() {
-  const p = new URLSearchParams(st.views.flow || "");
-  for (const pre of Object.values(Q_PRE)) p.delete(pre + "pg");
-  setQuery(p.toString());
-}
-
-// The API's query: the bare search keys, and each section's own sort, direction and page.
+// The API's query: the view keys, the stuck filter and the item a link opened.
 function qParams() {
   const p = tblParams(st.views.flow), v = new URLSearchParams(st.views.flow || "");
-  for (const pre of Object.values(Q_PRE)) for (const k of ["sort", "dir", "pg"]) if (v.get(pre + k)) p.set(pre + k, v.get(pre + k));
+  if (v.get("stuck") === "1") p.set("stuck", "1");
   return p;
 }
 
-// A section's header, phone sort or pager pick: its own keys in the URL, then a read. The search bar
-// is the tab's (tblTab); an event from a block with a prefix is a section's.
-for (const ev of ["change", "click"]) $("flow").addEventListener(ev, (e) => {
-  const pre = tblOf(e);
-  if (st.tab !== "flow" || !Object.values(Q_PRE).includes(pre)) return;
-  const v = tblPatch(e);
-  if (!v) return;
-  if (e.type === "change" && tblDropdown(e.target)) e.target.blur?.();
-  setQuery(tblSet(st.views.flow, v, pre));
-  refreshQueue();
-});
-
-// The candidates are fleet-dispatch's snapshot. The counts (`?counts=1`) are read when the tab shows
-// (after its table), on the snapshot's own event and after a promote (which takes its row out of the
-// file); the rows the same, but only while the fold is open, and dropped when it shuts. The rows are
-// the shared table under their own view keys (cq, cs, csort, cdir, cpg): the server searches every
-// row and sends one page, with the pager under it.
-const CAND_K = "sec:candidates";
-const qCandOpen = () => qst.open[CAND_K] === true;
-const refreshCandCounts = coalesce(async () => {
-  try { qst.candCounts = await api("/api/queue/candidates?counts=1"); qst.candErr = null; } catch (e) { qst.candErr = e.message; }
-  if (st.tab === "flow") qCandPaint();
-});
+// The candidates are fleet-dispatch's snapshot, read while the backlog's panel is picked (on its
+// pick, on the snapshot's own event and after a promote, which takes its row out of the file) and
+// dropped when another is. The rows are the shared table under their own view keys (cq, cs, csort,
+// cdir, cpg): the server searches every row and sends one page, with the pager under it.
 const CAND_COLS = { rank: ["#", "n"], project: ["project"], key: ["key"], task: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: "/api/queue/candidates",
-  hint: "search, or project:dotfiles", state: { msg: "", promoting: null }, open: () => qst.open,
-  // Shut while the read ran: a shut fold holds no rows, so a reopen reads afresh.
-  got: (t) => { if (!qCandOpen()) t.data = null; },
+  hint: "search, or project:dotfiles", state: { msg: "", promoting: null },
+  // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
+  got: (t) => { if (!qCandShown()) t.data = null; },
   wrap: (h) => `<div data-tbl="c">${h}</div>`,
   head: (t) => qCandHead(t), body: (t) => qCandBody(t), render: () => qCandPaint(),
 });
-// candReading: a rows read is out, so the toggle a redraw fires on the open fold asks for none.
-let candReading = false;
-async function readCands() {
-  candReading = true;
-  try { await qcd.refresh(); } finally { candReading = false; }
-}
-// The snapshot changed (its event, a promote, a resync): the counts, and the rows when open.
-const refreshCandAll = () => { refreshCandCounts(); if (qCandOpen()) readCands(); };
 
 // The rail (flow.js) above the table: /api/flow is hub-core's `flow::Rail` over the live
 // queue and fleet-bench's snapshot. A queue event re-reads it with the table; the snapshot is a
 // file that pushes nothing, so the open tab also re-reads on a cadence. Each read waits for the
 // line to show: the tab open. The rail is the tab's header, never a fold, so a phone reads it too.
-// node: the entry picked (a state, an arrow, `loop:<id>` or `exit:<id>`).
-const qfl = { data: null, err: null, node: "" };
+// node: the entry the human picked whose view is not the table's chip (a link, the backlog, the
+// inbox, done), "" when they shut the panel, null when the table's state is the pick.
+const qfl = { data: null, err: null, node: null };
 const refreshFlow = coalesce(async () => {
   if (st.tab !== "flow") return;
   try { qfl.data = await api("/api/flow"); qfl.err = null; } catch (e) { qfl.err = e.message; }
-  if (st.tab === "flow") qst.render();
+  if (st.tab === "flow") { qSync(); qst.render(); }
 });
 const pollFlow = poll("flow", refreshFlow, FLOW_REFRESH_MS);
 
-const qStrip = () => qfl.data ? railHtml(qfl.data.line, qfl.node, qfl.data.grafana)
-  : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
+// The entry whose panel is open: the human's pick; else the state the URL names (or a linked
+// item's, which the server served); else the rail's `open`. "" when none is.
+function qPicked() {
+  const r = qfl.data?.line;
+  if (qfl.node !== null || !r) return qfl.node ?? "";
+  const chip = qUrlState() || (qst.sel && qst.state);
+  const byChip = chip && r.nodes.find((n) => qChipOf(n) === chip);
+  return byChip ? byChip.key : r.open || "";
+}
+const qPick = () => { const r = qfl.data?.line; return r ? railEntry(r, qPicked()) : null; };
+
+// The rail's own pick (its `open`) names a state of the table that the read did not serve: the URL
+// takes that chip and the table is read under it, once.
+function qSync() {
+  const want = qChipOf(qPick()?.[0]);
+  if (!want || !qst.table || want === qst.state) return;
+  // A read that already asked for it and got another state is the server's answer: asking again loops.
+  if (new URLSearchParams(st.views.flow || "").get("s") === want) return;
+  setQuery(tblSet(st.views.flow, { s: want, stuck: "" }));
+  refreshQueue();
+}
 
 const refreshQueue = coalesce(async () => {
-  // The window's one line, read beside the rows so a tick's answer waits for one read, not two;
-  // the list still shows when agent-queue stats fails.
-  const stats = api("/api/queue/stats").catch((e) => ({ line: `stats: ${e.message}` }));
   let d = null;
   try {
     const p = qParams();
+    // A section's link scrolls to it; Candidates' picks the backlog, whose panel they are.
+    if (st.tab === "flow" && Q_SECS.includes(st.arg.toLowerCase())) {
+      st.section = st.arg.toLowerCase(); st.arg = "";
+      if (st.section === "candidates") { qfl.node = "backlog"; st.section = "state"; }
+    }
     // A link to an item (`#flow/<slug>`) asks for the page that holds it (`sel`), a finished one too.
-    if (st.tab === "flow" && st.arg && !qIsSection(st.arg)) p.set("sel", st.arg);
+    if (st.tab === "flow" && st.arg) p.set("sel", st.arg);
     const q = p.toString();
     d = await api("/api/queue" + (q ? "?" + q : ""));
-    Object.assign(qst, { sections: d.sections, table: d.table, needs: d.needs_you, done: d.done_today, checks: d.checks_today, finishedAt: d.finished_at, err: null });
+    Object.assign(qst, { table: d.table, items: d.items, state: d.state, all: d.all, stuck: d.stuck, stuckOn: d.stuck_on, needs: d.needs_you, err: null });
     if (d.sel) qst.selRow = d.sel;
   } catch (e) { qst.err = e.message; }
-  // A section id (`#flow/stuck`) scrolls there; an old state id was already moved to its section by app.js MOVED.
-  if (st.tab === "flow" && st.arg) {
-    const arg = st.arg, key = arg.toLowerCase();
-    if (qIsSection(arg)) {
-      st.arg = ""; setQuery(st.views.flow); st.section = key;
-      // A link to Candidates opens the fold, and so reads it.
-      if (key === "candidates" && !qCandOpen()) { qst.open[CAND_K] = true; readCands(); }
-    } else if (qAll().some((i) => i.slug === arg) || qst.selRow?.slug === arg) {
-      // Any other arg is an item (`#flow/<slug>`, a Home row or a session page's link): it opens,
-      // and the URL names the page of its section, so the next read keeps it on screen.
-      const sec = (qst.sections || []).find((x) => x.items.some((i) => i.slug === arg)), pg = sec?.table.pager?.page;
-      st.arg = ""; qSelect(arg);
-      setQuery(sec ? tblSet(st.views.flow, { pg: pg > 1 ? String(pg) : "" }, sec.pre) : st.views.flow);
+  // Any arg is an item (`#flow/<slug>`, a Home row or a session page's link): it opens, and the URL
+  // names its state and page, so the next read keeps it on screen. One no read finds is searched
+  // for once on every row, and the read that answers opens it.
+  if (st.tab === "flow" && st.arg && d) {
+    const arg = st.arg, pg = d.table.pager?.page;
+    if (d.items.some((i) => i.slug === arg) || d.sel?.slug === arg) {
+      st.arg = ""; qSelect(arg); qfl.node = null;
+      setQuery(d.sel?.state === "done" ? st.views.flow : tblSet(st.views.flow, { s: d.state, pg: pg > 1 ? String(pg) : "" }));
     } else if (tblParams(st.views.flow).get("q") !== arg) {
-      // Not in this view: search for it once on every row (a done item too), and the read that answers opens it.
-      setQuery(tblSet(st.views.flow, { q: arg, s: "all" })); refreshQueue();
+      setQuery(tblSet(st.views.flow, { q: arg })); refreshQueue();
     } else st.arg = "";
   }
-  qst.stats = await stats;
+  // The rail may have answered first, before there was a table to set its chip on.
+  if (st.tab === "flow" && d && !st.arg) qSync();
   if (st.tab === "flow") renderQueue();
   renderQueueBadge();
-  if (st.tab === "flow") refreshFlow();
 });
 
 function renderQueueBadge() {
   const n = qst.needs;
-  $("queue-badge").innerHTML = n ? `<span class="badge">${n}</span>` : "";
+  $("queue-badge").innerHTML = n ? `<span class="kb-badge">${n}</span>` : "";
 }
 
 // This item's panes; hub-core `with_items` makes that join. An item that recorded its window has
@@ -217,23 +198,17 @@ function qMin(m) {
   return `${Math.floor(m / 1440)}d${Math.floor((m % 1440) / 60)}h`;
 }
 
-// Each section's columns: key -> [header, class]. The server's order holds (hub-core `COLUMNS`,
-// the title first), and a column a section leaves out is in the opened row and still filterable
+// Each state's columns: key -> [header, class]. The server's order holds (hub-core `COLUMNS`, the
+// title first), and a column a state leaves out is in the opened row and still searchable
 // (`kind:fix`, `from:human`). `#` is the start order of the ready items (`QueueRow::start`), so
-// sorting on it reads what starts next; `in` is the time in the state: waited, for or age.
+// sorting on it reads what starts next; `in` is the time in the state: waited, or age.
 const Q_COLS = {
-  needs: { title: ["title"], project: ["project"], in: ["waited", "n"], pr: ["pr"] },
-  stuck: { title: ["title"], project: ["project"], state: ["why"], in: ["for", "n"] },
-  running: { title: ["title"], project: ["project"], session: ["session"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
-  pr: { title: ["title"], project: ["project"], session: ["session"], in: ["age", "n"], pr: ["pr"], ci: ["ci"], hold: ["waiting on"] },
-  next: { "#": ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"] },
+  ready: { "#": ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"] },
+  running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
+  "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
 };
-
-// The state cell of a stuck row: the word hub-core gives it (`QueueRow::state_word`: stalled, no
-// session, PR red), amber, with the session's why on hover.
-function qState(i) {
-  return `<td class="warn"${i.state_why ? ` title="${esc(i.state_why)}"` : ""}>${esc(i.state_word)}</td>`;
-}
+// The table's columns the picked state draws.
+const qCols = (t) => t.columns.filter((c) => (Q_COLS[qst.state] || Q_COLS.ready)[c.key]);
 
 // The CI cell: fleet-sessions' word for the row's own session's PR, in hub-core's hue for it.
 const qCiCell = (i) => !i.ci ? `<td class="muted">-</td>` : `<td${["bad", "warn"].includes(i.ci_tone) ? ` class="${i.ci_tone}"` : ""}>${esc(i.ci)}</td>`;
@@ -252,73 +227,64 @@ function qHoldCell(i) {
   return `<td title="${esc(i.waits_for)}">${esc(i.waits_for)}</td>`;
 }
 
-// The one fact under a title: what a needs-you item needs, why a stuck one is, a running one's phase,
-// and nothing for the rest (the record cell's second line, ui.md rule 9: `rec2`; without one, a single line).
-function qSub(sec, i) {
-  if (sec === "needs") return i.waits_for || "";
-  if (sec === "stuck") return i.state_why || "";
-  if (sec === "running") { const p = qAgent(i)?.phases; return p ? `phase ${p.done}/${p.total}` : ""; }
+// The one fact under a title: why a stuck row is, else a running one's phase (the record cell's
+// second line, ui.md rule 9: `rec2`; without one, a single line).
+function qSub(i) {
+  if (i.stuck) return i.state_why || i.state_word || "";
+  if (i.state === "running") { const p = qAgent(i)?.phases; return p ? `phase ${p.done}/${p.total}` : ""; }
   return "";
 }
-function qTitleCell(sec, i) {
-  const title = shownFull(i.title) || i.slug, sub = qSub(sec, i);
+function qTitleCell(i) {
+  const title = shownFull(i.title) || i.slug, sub = qSub(i);
   const bt = `<span class="bt">${esc(title)}</span>`;
-  return ["needs", "stuck", "running"].includes(sec) ? rec2(bt, title, esc(sub), sub) : clamp1(bt, title);
+  return sub ? rec2(bt, title, esc(sub), sub) : clamp1(bt, title);
 }
 
 // One cell of a row, by the column's key.
-function qCell(key, sec, i, links) {
+function qCell(key, i, links) {
   const t = i.timing || {};
   switch (key) {
     case "#": return `<td class="n">${i.start ?? ""}</td>`;
-    case "title": return `<td class="btitle">${qTitleCell(sec, i)}</td>`;
+    case "title": return `<td class="btitle">${qTitleCell(i)}</td>`;
     case "project": return `<td>${tblLink(links.project, i.project)}</td>`;
     case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
-    case "state": return qState(i);
     case "hold": return qHoldCell(i);
     case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);
-    case "session": return `<td>${i.session_name ? tblLink(links.session, i.session_name) : "-"}</td>`;
     case "ci": return qCiCell(i);
     default: return `<td></td>`;
   }
 }
 
-// A row, and when it is the opened one its detail under it across every column.
-function qRow(sec, cols, t) {
+// A row, amber when stuck, and when it is the opened one its detail under it across every column.
+function qRow(cols, t) {
   return (i, n) => {
     const open = i.slug === qst.sel, links = tblLinks(t, n);
-    return `<tr class="qr${open ? " sel" : ""}" data-slug="${esc(i.slug)}">${cols.map((c) => qCell(c.key, sec, i, links)).join("")}</tr>` +
+    return `<tr class="qr${i.stuck ? " warn" : ""}${open ? " sel" : ""}" data-slug="${esc(i.slug)}">${cols.map((c) => qCell(c.key, i, links)).join("")}</tr>` +
       (open ? `<tr class="wdet"><td colspan="${cols.length}">${qDetail(i)}</td></tr>` : "");
   };
 }
 
-// One section: its head with the count (a section with no rows is its head and 0, no table), then
-// the shared table in its own scroll box, the page the server sent (`layout` queue/<id>), with its
-// pager under it. A block with a prefix is the section's own view (tblOf), apart from the search.
-function qSection(s) {
-  const t = s.table, rows = s.items, labels = Q_COLS[s.id];
-  const head = secHead(s.id, s.title, tblCount(t), (s.id === "needs" || s.id === "stuck") && t.total ? "warn" : null);
-  if (!rows.length) return head + (t.total ? `<div class="panel muted">No item matches.</div>` : "");
-  const cols = t.columns.filter((c) => labels[c.key]);
-  return head + `<div data-tbl="${esc(s.pre)}">${tblSort({ ...t, columns: cols })}<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}` +
-    `${rows.map(qRow(s.id, cols, t)).join("")}</table></div>${tblPager(t)}</div>`;
+// The rows of the picked state, the page the server sent (`layout` flow/state) in a scroll box,
+// with the pager under it (tblTab adds it). With none, what the view is, and Clear search when a
+// search emptied it.
+function qBody() {
+  const t = qst.table, labels = Q_COLS[qst.state] || Q_COLS.ready;
+  if (!qst.items.length) {
+    const q = (t.q || "").trim(), what = qst.stuckOn ? "Nothing stuck" : "No item";
+    return `<div class="kb-card muted">${esc(q ? `${what} matches "${q}".` : `${what} ${qst.state === "ready" ? "up next" : qst.state}.`)}` +
+      (q ? ` <button type="button" class="btn sm" data-tqc="">Clear search</button>` : "") + `</div>`;
+  }
+  return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}` +
+    `${qst.items.map(qRow(qCols(t), t)).join("")}</table></div>`;
 }
 
-// A finished item a link opened: no section holds it, so it is drawn alone with its detail.
+// A finished item a link opened: the table does not hold it, so it is drawn alone with its detail.
 function qOpened() {
   const i = qst.selRow;
-  if (!i || i.slug !== qst.sel || qAll().some((x) => x.slug === i.slug)) return "";
-  return secHead("", "Opened", null) + `<div class="panel">${qDetail(i)}</div>`;
-}
-
-// Today's finished work, a count linked to Log, which owns it (dashboards rule 2).
-const qDoneLine = () => (qst.done == null ? "" : `<div class="cline qdone">Done ${qst.done} shipped, ${qst.checks} checks today <a class="glink" href="${esc(qst.finishedAt)}">open in Log</a></div>`);
-
-// The sections in the server's order, then the finished count; the search and its facets reach every row.
-function qBody() {
-  return qOpened() + qst.sections.map(qSection).join("") + qDoneLine();
+  if (!i || i.slug !== qst.sel || qst.items.some((x) => x.slug === i.slug)) return "";
+  return `<div class="panel">${qDetail(i)}</div>`;
 }
 
 // What the item names, each to its page (hub-core Item::links): session, project, row, each PR and its CI runs.
@@ -341,7 +307,7 @@ function qDetail(i) {
       `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select>` +
       `<button class="btn sm quiet" data-cancel="${esc(i.slug)}">${i.state === "queued" ? "Cancel" : "Stop and cancel"}</button></div>`
     : "";
-  return `<div class="card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
+  return `<div class="kb-card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
     cardLine([esc(i.project), i.harness && `<span title="harness">${esc(i.harness)}</span>`, p ? `phase ${p.done}/${p.total}` : "", active ? etaText(p) : "", qPr(i), qCost(i), qProof(i)]) + qLinks(i) +
     (line ? `<div class="cline">${line}</div>` : "") +
     (i.note ? `<div class="qhold">${esc(i.note)}</div>` : "") +
@@ -380,8 +346,9 @@ async function readHist(slug) {
 }
 
 const Q_DLG = "q-new";
-// The page head: the queue's count and its one action, Add to queue, which opens the dialog.
-const qHead = (t) => pageHead("flow", "Flow", t && t.table ? tblCount(t.table) : null, dialogButton(Q_DLG, "Add to queue"));
+// The page head: no count (each state counts on the rail), and on the right the rail's age, its
+// graph and the one action, Add to queue, which opens the dialog.
+const qHead = () => pageHead("flow", "Flow", null, railAge(qfl.data?.line, qfl.data?.grafana) + dialogButton(Q_DLG, "Add to queue"));
 
 // The add dialog's fields, from the draft, so a close and reopen keeps what was typed.
 function qFields() {
@@ -421,21 +388,40 @@ function renderQueue() {
   qst.render();
 }
 
-// The rail under the page head, always open (dashboards rule 5: worst first): the snapshot's
-// headline when a step is stopped or past its bound, the rail with its Loops and Exits lines, and
-// the window as one line: what finished since it began, and the typical wait and time to a PR.
+// The rail under the page head, always open (dashboards rule 5: worst first): the one worst thing
+// on it in its tone (hub-core `Rail::head`), the rail, then the picked entry's panel head: its
+// label and count, its lines (flow.js `railPanel`), and its own controls. The table or the
+// Candidates follow it (`qPanelBody`).
 function qFlow() {
-  const r = qfl.data?.line, n = r?.nodes[r.worst];
-  // The snapshot's headline is the worst step and why, in one sentence; the node's own state is the
-  // fallback while the snapshot names none (no snapshot, or the step is only a problem).
-  const why = r?.headline || (n?.stopped ? `${n.label} stopped` : n?.hot ? `${n.label} past its bound` : "");
-  const line = qst.stats?.line;
-  return `<div id="sec-flow">` +
-    (why ? `<div class="cline ${n?.stopped ? "bad" : "warn"}">${esc(why)}</div>` : "") + qStrip() + (line ? `<div class="cline muted">${esc(line)}</div>` : "") + `</div>`;
+  const r = qfl.data?.line, h = r?.head;
+  const rail = r ? railHtml(r, qPicked()) : `<div class="flow muted">${qfl.err ? esc(qfl.err) : "reading"}</div>`;
+  return `<div>${h ? `<div class="cline ${toneClass(h.tone)}">${esc(h.text)}</div>` : ""}${rail}</div>` + qPanelHead();
 }
-// Under the rail, the dispatch verbs that act on every item at once. The flow verdict's lines are
-// the rail's, each under its node (flow.js `railSaid`).
-const qDispatchBar = () => `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>`;
+
+function qPanelHead() {
+  const p = qPick();
+  if (!p) return "";
+  const [e, isLink] = p, chip = qChipOf(e);
+  return `<div id="sec-state" class="spanel">${secHead("", e.label, e.count ?? "-", railTone(e), "h3")}${railPanel(e, isLink)}` +
+    (chip && chip !== "ready" ? qStuckChips() : "") +
+    (e.key === "dispatch" ? `<div class="cline">${actBar("dispatch", ["dispatch-reap", "dispatch-restore"], {}, refreshQueue)}</div>` : "") + `</div>`;
+}
+
+// Running and on a PR filter to their stuck rows: `[all N] [stuck M]`, the pick in the URL.
+function qStuckChips() {
+  const tile = (on, v, label, n) => `<button class="kb-tile${on ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qstuck="${v}" aria-pressed="${on}">` +
+    `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
+  return `<div class="kb-tiles stiles">${tile(!qst.stuckOn, "", "ALL", qst.all)}${tile(qst.stuckOn, "1", "STUCK", qst.stuck)}</div>`;
+}
+
+// Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the
+// Candidates for the backlog, a finished item a link opened, else nothing.
+function qPanelBody(h) {
+  const e = qPick()?.[0];
+  if (qChipOf(e)) return qOpened() + h;
+  if (e?.key === "backlog") return qOpened() + `<div id="qc-fold">${qCandFold()}</div>`;
+  return qOpened();
+}
 
 // One ranked row: rank, project, key, title, how it would start (hub-core's label) with its
 // Promote, why, and each reason nothing would start it.
@@ -464,33 +450,22 @@ function qCandHead(t) {
     `<div class="cline muted"><b>auto</b> ${d.auto}${d.as_of ? `, <b>as of</b> ${esc(d.as_of)}` : ""}</div>`;
 }
 
-// Open with its rows read, the count is the view's; otherwise the counts read's, with that read's
-// error under it, shut or open.
-function qCandSum() {
-  const v = qcd.data?.table, c = qst.candCounts, urgent = (qcd.data || c)?.urgent_blocked;
-  return secHead("", "Candidates", v ? tblCount(v) : c ? c.total : null, qst.candErr || qcd.err ? "bad" : urgent ? "warn" : null) +
-    (qst.candErr ? `<div class="panel down">No candidates: ${esc(qst.candErr)}</div>` : "");
-}
-// Shut, nothing is drawn (dashboards rule 10).
+// The backlog's panel: its rows once read, else the read's error or the wait.
+const qCandShown = () => st.tab === "flow" && qPick()?.[0]?.key === "backlog";
 function qCandFold() {
-  if (!qCandOpen()) return "";
   if (qcd.data) return qcd.html();
-  if (qcd.err && !qst.candErr) return `<div class="panel down">No candidates: ${esc(qcd.err)}</div>`;
-  return qst.candErr ? "" : `<div class="card muted">Reading candidates...</div>`;
-}
-function qCandidates() {
-  return fold("csec", qCandSum(), `<div id="qc-fold">${qCandFold()}</div>`,
-    { k: CAND_K, id: "sec-candidates", open: qCandOpen(), sum: ' id="qc-sum"' });
+  return qcd.err ? `<div class="panel down">No candidates: ${esc(qcd.err)}</div>` : `<div class="kb-card muted">Reading candidates...</div>`;
 }
 
-// A read of the candidates repaints their fold alone, so the queue's search box and a reply half
+// A read of the candidates repaints their panel alone, so the queue's search box and a reply half
 // typed in an answer card are left as they are; with focus in their own bar, only around it.
 function qCandPaint() {
-  if (st.tab !== "flow") return;
+  if (!qCandShown()) return;
   if (!$("qc-fold")) { qst.render(); return; }
-  paint($("qc-sum"), qCandSum());
   if (!qcd.repaint()) paint($("qc-fold"), qCandFold(), qst.open);
 }
+// The backlog picked with no rows read: read them.
+const qCandRead = () => { if (qCandShown() && !qcd.data) qcd.refresh(); };
 
 // A row is found by its rank, unique in a snapshot; a key is a row's text when it has no id.
 async function qPromote(rank) {
@@ -508,7 +483,7 @@ async function qPromote(rank) {
   qcd.promoting = null;
   qcd.render();
   refreshQueue();
-  refreshCandAll();
+  if (qCandShown()) qcd.refresh();
 }
 
 function qSaveDraft() {
@@ -551,14 +526,31 @@ async function qAct(path, body) {
 }
 
 const qPending = {};
+// A rail entry picked: one whose view is a state of the table sets that chip in the URL (the
+// stuck filter and page drop) and reads it; any other opens its panel; the open one again shuts.
+function qRailPick(key) {
+  const r = qfl.data?.line, e = r && railEntry(r, key)?.[0];
+  if (!e) return;
+  if (qPicked() === key) { qfl.node = ""; qcd.data = null; qst.render(); return; }
+  const chip = qChipOf(e);
+  qfl.node = chip ? null : key;
+  // The candidates are read only while their panel is picked: another pick drops them.
+  if (!qCandShown()) qcd.data = null;
+  if (!chip) { qst.render(); qCandRead(); return; }
+  setQuery(tblSet(st.views.flow, { s: chip, stuck: "" }));
+  qst.render();
+  refreshQueue();
+}
 $("flow").addEventListener("click", (e) => {
   const t = e.target;
+  if (railClick(t, qfl.data?.line, () => qst.render())) return;
   const point = t.closest("[data-rail]");
-  // The step picked opens its detail; the same one again shuts it.
-  if (point) { qfl.node = qfl.node === point.dataset.rail ? "" : point.dataset.rail; qst.render(); return; }
+  if (point) { qRailPick(point.dataset.rail); return; }
+  const stuck = t.closest("[data-qstuck]");
+  if (stuck) { setQuery(tblSet(st.views.flow, { s: qst.state, stuck: stuck.dataset.qstuck })); refreshQueue(); return; }
   if (t.dataset.promote) { qPromote(Number(t.dataset.promote)); return; }
   if (t.dataset.open) {
-    const a = qAgent(qAll().find((i) => i.slug === t.dataset.open) || qst.selRow || {});
+    const a = qAgent(qst.items.find((i) => i.slug === t.dataset.open) || qst.selRow || {});
     if (a) openAgent(a);
     return;
   }
@@ -582,24 +574,13 @@ $("flow").addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.bump) qAct("/api/queue/bump", { slug: t.dataset.bump, priority: t.value });
 });
+// A History fold reads on opening, and the toggle a redraw fires while it reads asks for none.
 $("flow").addEventListener("toggle", (e) => {
   const k = e.target.dataset?.k;
-  if (k) {
-    // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none.
-    if (k.startsWith(HIST_K)) {
-      const slug = k.slice(HIST_K.length);
-      if (e.target.open && !qst.hist[slug]) { readHist(slug); qst.render(); }
-      else if (!e.target.open && qst.hist[slug]) { delete qst.hist[slug]; qst.render(); }
-      return;
-    }
-    if (k !== CAND_K) return;
-    // Open with no rows for this snapshot (a shut fold dropped them) reads them and says so; the
-    // toggle that redraw fires, with the read out, does nothing, nor does a redraw of an open fold
-    // that has its rows. Shut drops them, so a reopen reads afresh.
-    if (e.target.open && !qcd.data) { if (!candReading) { readCands(); qst.render(); } }
-    else if (!e.target.open && qcd.data) { qcd.data = null; qst.render(); }
-    return;
-  }
+  if (!k || !k.startsWith(HIST_K)) return;
+  const slug = k.slice(HIST_K.length);
+  if (e.target.open && !qst.hist[slug]) { readHist(slug); qst.render(); }
+  else if (!e.target.open && qst.hist[slug]) { delete qst.hist[slug]; qst.render(); }
 }, true);
 $("flow").addEventListener("keydown", (e) => {
   answerOnEnter(e);
@@ -607,9 +588,10 @@ $("flow").addEventListener("keydown", (e) => {
 
 TABS.flow = {
   async show() {
+    // A link that names a state (`#flow/state?s=running`) picks it over the last panel picked.
+    if (qUrlState()) qfl.node = null;
     renderQueue();
-    // The counts and an open fold's rows wait for the table's read, so the rows paint first.
-    refreshQueue().then(() => { if (st.tab === "flow") refreshCandAll(); });
+    refreshQueue().then(qCandRead);
     pollFlow();
     if (!qst.projects.length) {
       try { qst.projects = await api("/api/queue/projects"); } catch (e) { /* the select stays empty; add says why */ }
@@ -617,10 +599,10 @@ TABS.flow = {
     }
   },
   onEvent(ev) {
-    if (ev.kind === "queue" || ev.kind === "resync") refreshQueue();
-    if (ev.kind === "resync") refreshFlow();
+    // A pick or a filter reads only the table: the rail moves when the queue does.
+    if (ev.kind === "queue" || ev.kind === "resync") { refreshQueue(); refreshFlow(); }
     // fleet-dispatch wrote its snapshot; a closed tab reads it on show.
-    if ((ev.kind === "candidates" || ev.kind === "resync") && st.tab === "flow") refreshCandAll();
+    if ((ev.kind === "candidates" || ev.kind === "resync") && qCandShown()) qcd.refresh();
   },
 };
 // The nav badge needs one read on any tab. It waits for app.js's route (whose listener runs first:

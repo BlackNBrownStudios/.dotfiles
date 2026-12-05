@@ -128,7 +128,6 @@
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
-.local/lib/session-outcomes.sh GIT_CONFIG_COUNT
 .local/lib/session-outcomes.sh SO_FORGEJO_GATE_WAIT
 .local/lib/session-outcomes.sh SO_REWORK_DAYS
 .local/lib/session-outcomes.sh SO_REWORK_VERIFY_DAYS
@@ -805,7 +804,6 @@
 .local/src/notes-cli/src/project_tasks/proposed.rs DROPPED_DAYS
 .local/src/notes-cli/src/project_tasks/similar.rs EPIC_MIN_SIMILAR
 .local/src/notes-cli/src/project_tasks/similar.rs EPIC_SHORTLIST_TOP
-.local/src/notes-cli/src/project_tasks/similar.rs EXIT_SHORTLIST
 .local/src/notes-cli/src/project_tasks/similar.rs MIN_SIMILAR
 .local/src/notes-cli/src/project_tasks/similar.rs NEAR_DUP
 .local/src/notes-cli/src/project_tasks/similar.rs SHORTLIST_TOP
