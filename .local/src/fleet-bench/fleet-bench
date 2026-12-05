@@ -78,6 +78,11 @@
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
 #                                id "pre-log"), with each source's arrivals per day over N days (INFLOW_DAYS, 14), how they ended
 #                                (closed by PR, done with no PR, dropped, dup, still open) and the age of its open rows; --json lists each source's open_ids
+#   fleet-bench board [--json] [--vs FILE] [--oldest N]
+#                                the board-cleanup report: per board, the open agent-lane rows by category (priority, doing with no
+#                                live queue item, untriaged, no detail, no brief, no points, no epic, older than 14 and 30 days,
+#                                notes doctor findings), the room and chain lines, and the N oldest rows (BOARD_OLDEST, 5);
+#                                --vs reads an earlier --json and prints before against after
 #   fleet-bench churn [--days N] [--json|--check]
 #                                agent-runtime's churn a local day (N, default 7, complete days and today so far): dotfiles merges, rows
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.
@@ -219,7 +224,7 @@
 # Seams: FLEET_BENCH_DIR, BENCH_NOW, BENCH_SESSIONS_CMD, BENCH_NEEDS_CMD, BENCH_LIB_DIR, BENCH_OUTCOMES_DIR,
 # BENCH_CI_MATCH_CMD, BENCH_NOTES_CMD, BENCH_WAKES_CMD, BENCH_PROM_TSV, BENCH_MERGES_TSV, BENCH_RUNS_TSV, BENCH_PROJECT_MAP, BENCH_QUEUE_CMD,
 # BENCH_ITEMS_CMD, BENCH_ADMISSION_CMD, BENCH_MIX_CMD, BENCH_CLASSES, BENCH_LESSONS_CMD, BENCH_DONE_ITEMS_CMD, BENCH_QUEUE_SLOTS, BENCH_DISPATCH_STATS_CMD, BENCH_FORECAST_HORIZON_H,
-# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_DOCS_CLEANUP_DIR, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, CHAIN_DAYS,
+# BENCH_QUEUE_STATS_CMD, BENCH_QUEUE_DAYS, BENCH_POINTS_STEP_MIN, BENCH_TRAINEE_CMD, BENCH_LANE_LOG, BENCH_LANE_VOIDS, BENCH_SOURCES_CMD, BENCH_HOLDS_CMD, BENCH_HARNESSES, BENCH_ROOM_CMD, BENCH_CANARY_LANES, BENCH_CANARY_RETRIES, BENCH_BOARD_CMD, BENCH_PROJECTS_CMD, BENCH_HUB_PROJECTS_CMD, BENCH_ROADMAP_CMD, BENCH_ALL_ITEMS_CMD, PLAN_DIRS, BENCH_DUPS_CMD, BENCH_DOCS_CLEANUP_DIR, BENCH_SYSTEMS_CMD, BENCH_DOCTOR_LAST, BENCH_DOCTOR_PROJECTS_CMD, CHAIN_DAYS,
 # BENCH_DISPATCH_CONF, FLEET_STATE_FILE, FLEET_SHEPHERD_DIR, WORKTREE_GC_LOG, WORKTREE_GC_STALE_H, BENCH_FLEET_COST_CMD, BENCH_FLEET_COST_FILE, BENCH_FLEET_COST_EVERY_MIN, BENCH_FLEET_COST_TIMEOUT, BENCH_HUB_FIGURE_CMD, BENCH_BUDGET_CMD, BENCH_BUDGET_FILE,
 #                                BENCH_BUDGET_EVERY_MIN, BENCH_BUDGET_TIMEOUT.
 
@@ -440,6 +445,8 @@ export RULES_CHANGED_ERE RULES_CHANGED_SKIP_ERE RULES_CHANGED_NOISE_ERE
 : "${LANDED_DAYS:=14}"   # the window landed scores over: two weeks, the span effect and retro judge a change by
 : "${PRIO_SAMPLE:=3}"   # row ids shown per origin in prio_default
 : "${INFLOW_DAYS:=14}"   # the window inflow counts arrivals over
+: "${BOARD_OLDEST:=5}"   # mechanism: a display count, the oldest open rows board lists per board; --oldest picks another
+: "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
 : "${BENCH_INTAKE_CMD:=$BENCH_NOTES_CMD ingest cap --days 60 --json}"   # one JSON line a board a local day: the rows the daily cap admitted and refused (churn_admitted_per_day reads agent-runtime's); notes owns the counting
 : "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
