@@ -556,13 +556,13 @@ triage_ask_held() {
 # TRIAGE_T, TRIAGE_ITEMS (TRIAGE_ITEMS_READ 0 when the queue is unreadable), TRIAGE_HOLDS
 # (TRIAGE_HOLDS_READ 0 on a partial read) and TRIAGE_LOG_LINES, which log_lines then answers from
 # (TRIAGE_LOG_READ 0 when runs.jsonl is unreadable). The board is read only when triage_retire will
-# run, and before the queue: a row dispatch starts between the two reads then shows its item, so
+# run (not for --causes), and before the queue: a row dispatch starts between the two reads then shows its item, so
 # row_in_hand never reads a just-started row as one no item holds.
 triage_snap() {
   local TRIAGE_BOARD TRIAGE_BOARD_READ TRIAGE_T TRIAGE_ITEMS TRIAGE_ITEMS_READ TRIAGE_HOLDS TRIAGE_HOLDS_READ TRIAGE_LOG_LINES TRIAGE_LOG_READ sheet
   TRIAGE_BOARD='' TRIAGE_BOARD_READ=0 TRIAGE_ITEMS_READ=1 TRIAGE_HOLDS='' TRIAGE_HOLDS_READ=1 TRIAGE_LOG_READ=1
   TRIAGE_GONE=$(triage_reset_gone "$1")
-  if [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
+  if [ -z "$2" ] && [ -d "$TRIAGE_WATCH_STATE" ] && TRIAGE_BOARD=$(board_key_rows "$KPI_BOARD"); then
     TRIAGE_BOARD_READ=1
     TRIAGE_BOARD=$(sed 's/^/--agent\t/' <<<"$TRIAGE_BOARD")
     # The human sheet too: a row an earlier triage wrote there (a spent cause, a tripped watch) is closed

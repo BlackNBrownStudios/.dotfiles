@@ -662,8 +662,10 @@ canary_top_up() {
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
+  # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
+  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary_idle).
   if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"
-  else printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
+  elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
 }
 
 # canary_idle -> rc 0 while the last canary top-up queued nothing, in this ISO week, under
@@ -671,7 +673,8 @@ canary_top_up() {
 # source's room, a provider hold, a spent monthly quota or a lane with no source, and its week's set
 # queued already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
 # cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about 20s
-# (ar-7459). A new week asks at once, since its set is not queued yet.
+# (ar-7459). A new week asks at once, since its set is not queued yet, and so does the pass after
+# canary_return sends a canary back to its lane.
 canary_idle() {
   local week at
   read -r week at <"$DIR/canary-idle" 2>/dev/null || return 1

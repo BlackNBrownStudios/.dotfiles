@@ -460,7 +460,7 @@ load 'common'
   project game beta "$SANDBOX/repos/game"
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_PER_PASS=3 DISPATCH_CANARY_KEEP=3 DISPATCH_CANARY_IDLE_MIN=60
   fleet_state 8
-  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'; exit 1"
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: codex/sol not queued, no source'"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(cat "$SANDBOX/bench.calls")" 'canary queue --max 3'
@@ -482,4 +482,8 @@ load 'common'
   echo "2000w01 0" > "$FLEET_DISPATCH_DIR/canary-idle"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a top-up that queued kept the idle stamp"
+  # A top-up that failed is not stamped: the next pass asks again.
+  stub fleet-triage "[ \"\$1\" = canary ] || exit 0; echo \"\$*\" >> '$SANDBOX/bench.calls'; echo 'canary: the queue is unreadable, so no lane is topped up'; exit 1"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ ! -e "$FLEET_DISPATCH_DIR/canary-idle" ] || fail "a failed top-up wrote the idle stamp: $(cat "$FLEET_DISPATCH_DIR/canary-idle")"
 }
