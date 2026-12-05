@@ -9,6 +9,10 @@
 --   letter <id>            `desk panel` opening the panel for <id> (Super+A b)
 --   settle                 run the togglePanel calls queued so far (the host runs them later)
 --   drop                   lose the queued togglePanel calls, as a host that never answers
+--   reload                 a config reload (Noctalia's reloadPluginPanels): an open panel is
+--                          destroyed with its onClose dropped (ScriptRuntime::stop clears the
+--                          queue), onExit("reload") runs, the old script's watchers go, and the
+--                          new script starts only when the panel next opens
 --   tick <ms>              advance the clock (nowMs) by <ms>; one frame, delivered only while
 --                          the panel wants frame ticks
 --   show                   print "panel=<shown chip or closed>" and each chip's tooltip
@@ -47,7 +51,7 @@ local function findHover(n)
     end
 end
 
-local function api(conf)
+local function api(conf, owner)
     return {
         getConfig = function(k) return conf[k] end,
         getenv = function() return "/home/sim" end,
@@ -81,7 +85,7 @@ local function api(conf)
             end,
             watch = function(k, fn)
                 watchers[k] = watchers[k] or {}
-                table.insert(watchers[k], fn)
+                table.insert(watchers[k], setmetatable({ owner = owner }, { __call = function(_, v) fn(v) end }))
             end,
         },
     }
@@ -95,21 +99,24 @@ local function load(file, env)
 end
 
 local function closePanel()
-    if panelOpen then
+    if panelOpen and detail ~= nil then
         panelOpen, frameTicks, panelHover = false, false, nil
         detail.onClose()
     end
 end
 
-detail = load("detail.luau", {
-    ui = ui,
-    noctalia = api({}),
-    panel = {
-        render = function(tree) panelHover = findHover(tree) end,
-        close = closePanel,
-        setNeedsFrameTick = function(on) frameTicks = on end,
-    },
-})
+local function startDetail()
+    detail = load("detail.luau", {
+        ui = ui,
+        noctalia = api({}, "detail"),
+        panel = {
+            render = function(tree) panelHover = findHover(tree) end,
+            close = closePanel,
+            setNeedsFrameTick = function(on) frameTicks = on end,
+        },
+    })
+end
+startDetail()
 
 local function settle()
     local q = queue
@@ -118,6 +125,7 @@ local function settle()
         if panelOpen then
             closePanel()
         else
+            if detail == nil then startDetail() end
             panelOpen = true
             detail.onOpen(ctx)
         end
@@ -143,6 +151,17 @@ function cmds.panelhover(on, kind)
     if panelHover then panelHover(kind == "bool" and v or tostring(v), "") end
 end
 function cmds.drop() queue = {} end
+function cmds.reload()
+    if detail ~= nil and detail.onExit then detail.onExit(0, "reload") end
+    for k, list in pairs(watchers) do
+        local kept = {}
+        for _, w in ipairs(list) do
+            if w.owner ~= "detail" then kept[#kept + 1] = w end
+        end
+        watchers[k] = kept
+    end
+    panelOpen, frameTicks, panelHover, detail = false, false, nil, nil
+end
 function cmds.letter(id) queue[#queue + 1] = id end
 function cmds.settle() settle() end
 function cmds.tick(ms)

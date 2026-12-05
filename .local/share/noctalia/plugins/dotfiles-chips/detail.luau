@@ -150,13 +150,24 @@ function onOpen(context)
   check()
 end
 
-function onClose()
+local function forget()
   open = nil
   inPanel = 0
   closeIn = nil
   noctalia.state.set(S .. "opening", nil)
   noctalia.state.set(S .. "pinned", nil)
   noctalia.state.set(S .. "shown", nil)
+end
+
+function onClose()
+  forget()
+end
+
+-- A config reload destroys an open panel and drops its queued onClose (ScriptRuntime::stop
+-- clears the queue), so "shown" outlived it and every chip took the dropdown as open.
+-- The new script starts only when the panel next opens, so the old one clears it here.
+function onExit()
+  forget()
 end
 
 -- Another chip hovered or clicked while this panel is open: show that chip's detail in place.

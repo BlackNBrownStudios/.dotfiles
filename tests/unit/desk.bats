@@ -400,6 +400,16 @@ chips_sim() {
   assert_line --index 0 'panel=custom/ci'
 }
 
+@test "a config reload with a dropdown open does not leave every chip's dropdown dead" {
+  # Noctalia drops the destroyed panel's onClose, so its open state outlived it (2026-12-05).
+  run chips_sim 'chip custom/ci' 'chip custom/fleet' 'click custom/ci' settle reload 'hover custom/fleet on' settle show
+  assert_success
+  assert_line --index 0 'panel=custom/fleet'
+  run chips_sim 'chip custom/ci' 'hover custom/ci on' settle reload 'hover custom/ci off' 'hover custom/ci on' settle show
+  assert_success
+  assert_line --index 0 'panel=custom/ci'
+}
+
 @test "a chip with dropdown = false keeps its plain tooltip and opens nothing on hover" {
   run chips_sim 'chip custom/mic nodrop' 'hover custom/mic on' settle show
   assert_success
