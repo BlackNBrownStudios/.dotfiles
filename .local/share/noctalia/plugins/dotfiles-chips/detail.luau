@@ -166,6 +166,8 @@ end
 -- A config reload destroys an open panel and drops its queued onClose (ScriptRuntime::stop
 -- clears the queue), so "shown" outlived it and every chip took the dropdown as open.
 -- The new script starts only when the panel next opens, so the old one clears it here.
+-- Noctalia v5.6.0: Application::reloadPluginPanels, PluginPanel::startScript (lazy), and
+-- teardownHost in script_runtime.cpp, which calls onExit before a hot reload's new onOpen.
 function onExit()
   forget()
 end

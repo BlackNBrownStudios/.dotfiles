@@ -12,7 +12,8 @@
 --   reload                 a config reload (Noctalia's reloadPluginPanels): an open panel is
 --                          destroyed with its onClose dropped (ScriptRuntime::stop clears the
 --                          queue), onExit("reload") runs, the old script's watchers go, and the
---                          new script starts only when the panel next opens
+--                          new script starts only when the panel next opens (modelled
+--                          on Noctalia v5.6.0's source, cited in detail.luau's onExit)
 --   tick <ms>              advance the clock (nowMs) by <ms>; one frame, delivered only while
 --                          the panel wants frame ticks
 --   show                   print "panel=<shown chip or closed>" and each chip's tooltip
@@ -99,7 +100,7 @@ local function load(file, env)
 end
 
 local function closePanel()
-    if panelOpen and detail ~= nil then
+    if panelOpen then
         panelOpen, frameTicks, panelHover = false, false, nil
         detail.onClose()
     end
