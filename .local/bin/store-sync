@@ -58,8 +58,7 @@ case "$STORE_NAME" in
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"
-    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger; quarantine:
-    # each Sentinel watch's quarantine, which watch-companion-loop writes on any machine), never the bulk logs.
+    # What a write hook (--now) commits: the coordination state (intake: the daily cap's per-host ledger; quarantine: Sentinel's, taken on any machine), never the bulk logs.
     NOW_PATHS=(queue asks presence lease-ready intake quarantine)
     # A clone pushes only once `store-sync join` made it a peer of the shared store.
     NEEDS_JOIN=1 ;;
@@ -195,14 +194,14 @@ apply_merge_drivers() {
     g config --unset merge.close.driver
   fi
   # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover
-  # makes two holders in a row, and both copies met in a text merge (razer-laptop held the lease 09:55-10:10 on
-  # 2026-11-19 while cachyos-x8664-main was away; its 10:15 sync stopped on bench/findings.last, dispatch/headroom.json,
-  # dispatch/idle). bench/chain.*.counts and chain.orphans.tsv are no singletons (any host's chain probe writes
-  # them) but caches, so the holder's copy serves (ar-7590, ar-7663). This file outranks the tracked one and the last
-  # match wins, so the shepherd logs go back to union after `shepherd/*`, and its standing orders to a text merge.
+  # makes two holders in a row, and both copies met in a text merge (razer-laptop's 10:15 sync on 2026-11-19 stopped on
+  # bench/findings.last, dispatch/headroom.json, dispatch/idle). bench/chain.* are caches any host writes, so the holder's
+  # copy serves (ar-7590, ar-7663). A Sentinel quarantine too (ar-7628): a session anywhere takes one, the holder's pass
+  # ends it by emptying it, never deleting, as an edit against a delete still conflicts. This file outranks the tracked
+  # one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
-    'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease'
+    'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease'
     'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'shepherd/*.jsonl merge=union'
     'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
@@ -215,11 +214,6 @@ apply_merge_drivers() {
   # bring back a bullet `lessons supersede`, `archive` or `compact` removed on the other host. Set
   # here, as the lines above are, so no peer waits on another's tracked .gitattributes.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('lessons/**/*.md merge=lesson')
-  # A watch's quarantine merge=lease (ar-7628): a session on any machine takes or renews one, and the Sentinel
-  # pass on the lease holder ends it (it reads OK, or UNTIL passed), so when both changed it in one sync window
-  # the holder's copy wins whole, as for its singleton state. An end empties the file rather than deleting it,
-  # since a delete against an edit still conflicts and no driver sees it.
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('quarantine/* merge=lease')
   # A plan merge=plan (ar-7188): two hosts tick one phase, or append Results, in one sync window.
   [ "$STORE_NAME" = agent ] && agent_attrs+=('plans/**/*.md merge=plan')
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
