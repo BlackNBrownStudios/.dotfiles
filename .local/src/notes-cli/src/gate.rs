@@ -12,8 +12,9 @@
 //! Every skip is a row of `admission.json` ([`crate::admission`]), named by id where the code would
 //! skip, and a row that is absent or inactive is no skip: the want, an epic, health work, the reason
 //! list, a plan phase's split pass ([`split_admits`]; ar-5824), a verify pass's gap under its epic
-//! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, a plan's phase or
-//! story row (by its carried origin) and the person at a terminal each have one.
+//! ([`verify_gap`]; ar-6520), both through [`pass_admits`] on either filing door, fleet-dispatch's
+//! verify row of a landed epic ([`verify_check`]; ar-7586), a plan's phase or story row (by its
+//! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
 //! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
@@ -192,12 +193,27 @@ fn verified_epic(events: &[Event], item: &str) -> Option<String> {
                 .as_deref()
                 .is_some_and(|i| i.eq_ignore_ascii_case(item))
         })
-        .filter(|e| crate::epics::is_epic_check(&e.text))
-        .find_map(|e| {
-            let mut words = e.text.split_whitespace().skip_while(|w| *w != "verify");
-            words.next()?;
-            words.next().map(str::to_lowercase)
-        })
+        .find_map(|e| checked_epic(&e.text))
+}
+
+/// The epic a `check(epics): verify <epic> ...` text ([`crate::epics::is_epic_check`]) names,
+/// lower-cased; None for any other text.
+fn checked_epic(text: &str) -> Option<String> {
+    if !crate::epics::is_epic_check(text) {
+        return None;
+    }
+    let mut words = text.split_whitespace().skip_while(|w| *w != "verify");
+    words.next()?;
+    words.next().map(str::to_lowercase)
+}
+
+/// Whether `row` is the verify of the epic it sits under: `check(epics): verify <epic> ...` with
+/// `#of/<epic>`, the story row of the verify item fleet-dispatch's reconcile_epics queues for a
+/// landed epic. The gate admits it from that runner alone (`Writer::verifies_epic`), and the daily
+/// cap still holds it (ask TCxbia, keep-cap): refused at the gate, no agent-runtime epic got a
+/// verify after 2026-12-02 and landed_unverified only grew (ar-7586).
+pub(crate) fn verify_check(row: &str) -> bool {
+    checked_epic(row).is_some_and(|epic| under_epic(row, &epic))
 }
 
 /// Whether `row` carries `#of/<epic>`.
