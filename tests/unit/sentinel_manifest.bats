@@ -849,7 +849,7 @@ EOF2
   assert_failure
   assert_output --partial "expect_cmd runs kubectl config view --raw,"
   local cmd
-  for cmd in 'trivy-criticals --max 305' '"$HOME/.local/bin/trivy-criticals" --context lab'; do
+  for cmd in 'trivy-criticals --max 305' 'timeout 600 "$HOME/.local/bin/trivy-criticals" --context lab'; do
     command_watch "$cmd"
     run "$SM" validate "$M"
     assert_failure
