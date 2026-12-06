@@ -182,12 +182,11 @@ function overview() {
   if (st.sel) markSeen(st.sel.session);
   st.sel = null; st.start = null; st.end = null;
   $("d-dot").hidden = $("v-seg").hidden = true;
-  $("d-name").textContent = "Sessions";
   $("acts").hidden = true;
   $("compose").hidden = true;
   renderPin();
   $("main").classList.remove("open");
-  $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}` +
+  $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}${pageHead("", "Sessions")}` +
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
     innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) + `</div>`;
@@ -548,11 +547,11 @@ const innerStrip = (tab, flagged, counts) => stripHtml(INNER_TABS[tab].tabs, inn
 // A strip's html: `tabs` are [id, title, sections] (an INNER_TABS or PROJECT_PAGE list), `on` the
 // open id, `attr` the data- key its buttons carry (itab, or ptab on a project's page, pdept for
 // its department chips). A count comes from `flagged` (section ids) or from `counts` by id, and
-// shows only above zero.
+// shows only above zero, and its button's title says what it counts.
 function stripHtml(tabs, on, attr, flagged, counts) {
   return `<div class="seg fseg istrip" role="tablist">` + tabs.map(([id, title, secs]) => {
     const n = (counts && counts[id]) || secs.filter((s) => (flagged || []).includes(s)).length;
-    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}">${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
+    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
   }).join("") + `</div>`;
 }
 // Mark strip button `id` open among the `attr` buttons inside `root`, for a strip that flips in place.

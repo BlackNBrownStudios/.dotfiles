@@ -18,9 +18,10 @@
 // unless the big project page reports it.
 // The nav check (web-kit's <kb-shell>): at phone width the menu button shows, the list is hidden,
 // a tap opens every group and tab, Escape closes it; at a desktop width the sidebar shows.
-// The apps check (web-kit's `.kb-apps`): a page with an apps block shows its links as plain anchors when kb-shell.js
-// does not load; with it, the Apps button opens and closes the list, by keyboard too (Tab reaches the button, Enter
-// opens, Escape closes and returns focus), and aria-expanded follows. The block is injected into agent-web's page.
+// The one-menu check (web-kit README, Site switcher): a host's page (assets::index_for, the ops site of the test
+// list) has one nav and one button on the bar at phone and desk width; the switcher's four sites come first in the
+// open menu and the sidebar, Ops marked, and the bar names the open tab. --control injects a second menu (a
+// `.kb-apps` block, the dropdown this replaced) and fails unless the check reports it.
 // --no-kit answers kb-shell.js with a 404 and fails unless the nav check reports no menu button.
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
@@ -141,7 +142,7 @@ function dumpIndex() {
   const r = spawnSync("cargo", ["test", "--quiet", "assets::tests::dump_index_for_phone_harness", "--", "--ignored", "--exact"], { cwd: WEB, env: { ...process.env, AGENT_WEB_INDEX_OUT: path, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || join(WEB, "target") }, encoding: "utf8" });
   try {
     if (r.status !== 0) throw new Error(`dumping assets::index() failed:\n${r.stdout}\n${r.stderr}`);
-    return { index: readFileSync(path, "utf8"), csp: readFileSync(`${path}.csp`, "utf8"), roles: JSON.parse(readFileSync(`${path}.roles`, "utf8")) };
+    return { index: readFileSync(path, "utf8"), site: readFileSync(`${path}.site`, "utf8"), csp: readFileSync(`${path}.csp`, "utf8"), roles: JSON.parse(readFileSync(`${path}.roles`, "utf8")) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -442,78 +443,55 @@ async function navCheck(browser, page0) {
   return errors;
 }
 
-// A page carrying a `.kb-apps` block, the markup contract in web-kit/README.md. agent-web has none of its own, so
-// the harness adds one beside the brand; a site's real app list lives only in its own HTML.
-const APPS_FIXTURE = ["Hub", "Trader", "Notes"];
-const APPS = { btn: "kb-shell .kb-apps-btn", links: "kb-shell > .kb-apps > a" };
-const withApps = (page0) => ({ ...page0, index: page0.index.replace('<h1 class="kb-brand">', `<nav class="kb-apps" aria-label="Apps">${APPS_FIXTURE.map((n) => `<a href="#app-${n.toLowerCase()}">${n}</a>`).join("")}</nav><h1 class="kb-brand">`) });
+// The site switcher the one-menu check expects, in order, the open one marked; and the second menu --control injects.
+const SITES = ["Overview", "Work", "Agents", "Ops"];
+const SECOND_MENU = `<nav class="kb-apps" aria-label="Apps"><a href="#app-hub">Hub</a><a href="#app-notes">Notes</a></nav>`;
 
-// Each width twice: without kb-shell.js every link is a visible anchor and there is no button; with it the button
-// is the only thing shown until it opens the list. Each failed expectation is one error line.
-async function appsCheck(browser, page0) {
+async function oneMenuCheck(browser, page0) {
   const errors = [];
   const expect = (ok, what) => { if (!ok) errors.push(what); };
   const shown = (page, sel) => page.locator(sel).first().isVisible().catch(() => false);
-  const visibleLinks = (page) => page.locator(APPS.links).evaluateAll((es) => es.filter((e) => e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().width > 0).length);
-  const state = (page) => page.evaluate((sel) => ({ attr: document.querySelector("kb-shell").hasAttribute("apps-open"), expanded: document.querySelector(sel).getAttribute("aria-expanded"), focused: document.activeElement === document.querySelector(sel) }), APPS.btn);
-  for (const [width, viewport, phone] of [["phone", VIEWPORT, true], ["wide", WIDE, false]]) {
-    for (const script of [false, true]) {
-      const name = `${width} ${script ? "with" : "without"} script`;
-      const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
-      try {
-        if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
-        // The landing page with no fragment: Chromium starts Tab at a fragment's target once the route
-        // draws it, so `/#home` begins inside Home's cards and never comes back to the header in 40 presses.
-        await page.goto(`${ORIGIN}/`, { waitUntil: "load" });
-        await page.waitForLoadState("networkidle");
-        await page.evaluate(async () => { await document.fonts.ready; });
-        const total = await page.locator(APPS.links).count();
-        expect(total === APPS_FIXTURE.length, `${name}: ${total} app links in the page, not ${APPS_FIXTURE.length}`);
-        if (!script) {
-          expect(!(await shown(page, APPS.btn)), `${name}: an Apps button shows with no script`);
-          const vis = await visibleLinks(page);
-          expect(vis === total, `${name}: ${vis} of ${total} app links visible as plain anchors`);
-          await page.screenshot({ path: join(out, `apps-${width}-no-js.png`) });
-        } else {
-          expect(await shown(page, APPS.btn), `${name}: no Apps button`);
-          expect((await visibleLinks(page)) === 0, `${name}: the app links show before the button is used`);
-          expect((await state(page)).expanded === "false", `${name}: aria-expanded is not false when closed`);
-          let reached = false;
-          await page.evaluate(() => document.activeElement?.blur());
-          for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press("Tab"); reached = (await state(page)).focused; }
-          expect(reached, `${name}: Tab does not reach the Apps button`);
-          if (reached) {
-            await page.keyboard.press("Enter");
-            const open = await state(page);
-            expect(open.attr && open.expanded === "true", `${name}: Enter did not open the menu with aria-expanded true (open ${open.attr}, expanded ${open.expanded})`);
-            const vis = await visibleLinks(page);
-            expect(vis === total, `${name}: ${vis} of ${total} app links visible in the open menu`);
-            await page.screenshot({ path: join(out, `apps-${width}-open.png`) });
-            await page.keyboard.press("Escape");
-            const shut = await state(page);
-            expect(!shut.attr && shut.expanded === "false", `${name}: Escape did not close the menu with aria-expanded false (open ${shut.attr}, expanded ${shut.expanded})`);
-            expect(shut.focused, `${name}: Escape did not return focus to the Apps button`);
-            expect((await visibleLinks(page)) === 0, `${name}: the app links still show after Escape`);
-            await page.locator(APPS.btn).first().click();
-            expect((await state(page)).attr, `${name}: a click on the button did not open the menu`);
-            await page.mouse.click(viewport.width / 2, viewport.height - 20);
-            const away = await state(page);
-            expect(!away.attr && away.expanded === "false", `${name}: a click outside did not close the menu (open ${away.attr}, expanded ${away.expanded})`);
-            await page.locator(APPS.btn).first().click();
-            await page.locator(APPS.links).first().evaluate((a) => a.addEventListener("click", (e) => e.preventDefault(), { once: true }));
-            await page.locator(APPS.links).first().click();
-            const pick = await state(page);
-            expect(!pick.attr && pick.focused, `${name}: picking an app did not close the menu with focus on the button (open ${pick.attr}, focused ${pick.focused})`);
-          }
-        }
-        const over = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);
-        expect(over <= 0, `${name}: the page scrolls sideways by ${over}px`);
-      } catch (e) {
-        errors.push(`${name}: ${e.message.split("\n")[0]}`);
+  const site = { ...page0, index: control ? page0.site.replace("</kb-shell>", `${SECOND_MENU}</kb-shell>`) : page0.site };
+  for (const [name, viewport, phone] of [["phone", VIEWPORT, true], ["wide", WIDE, false]]) {
+    const { context, page, seen } = await openPage(browser, site, viewport, phone);
+    try {
+      await page.goto(`${ORIGIN}/#infra/jobs`, { waitUntil: "load" });
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(async () => { await document.fonts.ready; });
+      // A second menu is any other nav, or any other visible button, on the bar outside the one nav.
+      const bar = await page.evaluate(() => {
+        const shell = document.querySelector("kb-shell"), nav = shell.querySelector(".kb-nav");
+        const vis = (e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+        return {
+          navs: shell.querySelectorAll("nav").length,
+          extra: [...shell.querySelectorAll("button, a:not(.kb-brand)")].filter((e) => !nav.contains(e) && !e.classList.contains("kb-menu") && vis(e)).length,
+        };
+      });
+      expect(bar.navs === 1 && bar.extra === 0, `${name}: a second menu on the bar (${bar.navs} navs, ${bar.extra} other links or buttons)`);
+      if (phone) {
+        expect(await shown(page, NAV.menu), `${name}: no menu button`);
+        const cur = (await page.locator(NAV.cur).first().textContent().catch(() => "")) || "";
+        expect(cur.trim() === "Infra", `${name}: the bar names "${cur.trim()}", not the open tab Infra`);
+        await page.locator(NAV.menu).first().click();
       }
-      errors.push(...seen.errors.filter((e) => script || !e.startsWith("console:")).map((e) => `${name}: ${e}`));
-      await context.close();
+      expect(await shown(page, NAV.nav), `${name}: the nav is not shown`);
+      const nav = await page.evaluate((n) => {
+        const items = [...document.querySelectorAll(".kb-nav > *")].filter((e) => e.getBoundingClientRect().height > 0);
+        return { first: items[0]?.className || "", links: items.slice(1, n + 1).map((e) => [e.className, e.textContent.trim(), e.getAttribute("aria-current")]) };
+      }, SITES.length);
+      expect(nav.first === "kb-group", `${name}: the nav does not open with a group heading`);
+      const got = nav.links.map(([, t]) => t).join(",");
+      expect(got === SITES.join(",") && nav.links.every(([cls]) => cls === "kb-site"), `${name}: the nav's first group is ${got}, not the sites ${SITES.join(",")}`);
+      const marked = nav.links.filter(([, , c]) => c).map(([, t, c]) => `${t}=${c}`).join(",");
+      expect(marked === "Ops=true", `${name}: the open site is marked ${marked || "nowhere"}, not Ops=true`);
+      await page.screenshot({ path: join(out, `one-menu-${name}.png`) });
+      const over = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);
+      expect(over <= 0, `${name}: the page scrolls sideways by ${over}px`);
+    } catch (e) {
+      errors.push(`${name}: ${e.message.split("\n")[0]}`);
     }
+    errors.push(...seen.errors.map((e) => `${name}: ${e}`));
+    await context.close();
   }
   return errors;
 }
@@ -522,8 +500,10 @@ async function appsCheck(browser, page0) {
 // grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
 // At phone and desk width each card starts one gap under the card above it in its column (cards.js
 // packCards), never under the tallest card of a grid row. `css` is the --control breakage: one card
-// per row on the phone and the unpacked grid on the desk, each of which must be reported.
-const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; }";
+// per row on the phone and the unpacked grid on the desk, each of which must be reported. A count
+// line cut mid-word ("Domains w") is the old nowrap line in a narrow card, which must be reported too.
+const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; } " +
+  "#home .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #home .kp { flex-shrink: 0 !important; }";
 const PACK_CONTROL_CSS = "#home .kgrid.packed { grid-auto-rows: auto !important; row-gap: 10px !important; } #home .kcard { grid-row-end: auto !important; }";
 async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
   const errors = [];
@@ -547,7 +527,16 @@ async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
         return above.length ? { card: x.card, px: Math.round(x.b.top - Math.max(...above.map((o) => o.b.bottom))) } : null;
       }).filter((g) => g && g.px > gap + 1.5);
       const need = document.getElementById("home-need-head");
-      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps,
+      // A count in sight that runs past its line's right or bottom edge, or whose value is narrower than its text, is
+      // cut; one that wrapped wholly under the line is out of sight, not cut.
+      const cut = all.flatMap((card) => [...card.querySelectorAll(".kparts")].flatMap((line) => {
+        const lb = box(line);
+        return [...line.querySelectorAll(".kp")].filter((p) => {
+          const pb = box(p), v = p.querySelector("b");
+          return pb.height > 0 && pb.top < lb.bottom - 0.5 && (pb.right > lb.right + 0.5 || pb.bottom > lb.bottom + 0.5 || (v && v.scrollWidth > v.clientWidth));
+        }).map((p) => `${card.dataset.card} "${p.textContent.trim()}"`);
+      }));
+      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps, cut,
         bottom: shown.length ? Math.round(Math.max(...shown.map((x) => x.b.bottom + window.scrollY))) : null,
         need: need ? Math.round(box(need).bottom + window.scrollY) : null };
     });
@@ -566,6 +555,7 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
   ...(c.shown > 1 && c.cols !== 2 ? [`${c.shown} cards in ${c.cols} column(s), not two across`] : []),
   ...(c.bottom > VIEWPORT.height ? [`the cards end at ${c.bottom}px, past the first screen (${VIEWPORT.height}px)`] : []),
   ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
+  ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
 const packCheck = (browser, page0, css = null) => homeCards(browser, page0, DESK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
@@ -653,8 +643,8 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [appsErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
-    control || wide || noKit ? [] : slot(() => appsCheck(browser, page)),
+  const [menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+    wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
@@ -666,7 +656,7 @@ async function main() {
   ]);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
-  for (const e of appsErrors) console.log(`APPS ${e}`);
+  for (const e of menuErrors) console.log(`MENU ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
@@ -676,7 +666,9 @@ async function main() {
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
   const unreported = DLGS.filter((d) => !dialogErrors.some((e) => e.startsWith(`${d.name} phone:`) && e.includes("not the screen's")));
   if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
+  if (control && !menuErrors.some((e) => e.includes("second menu"))) { console.log("FAIL: --control: the one-menu check did not report the injected second menu"); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
+  if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
@@ -686,10 +678,10 @@ async function main() {
   const fail = [];
   if (navErrors.length) fail.push(`nav check, ${navErrors.length} error(s)`);
   else if (!control && !wide) console.log("nav ok: phone menu opens and closes, wide sidebar shows");
-  if (appsErrors.length) fail.push(`apps check, ${appsErrors.length} error(s)`);
-  else if (!control && !wide) console.log("apps ok: .kb-apps links show as anchors without the script; with it the Apps button opens and closes them by keyboard");
+  if (!control && menuErrors.length) fail.push(`one-menu check, ${menuErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`one menu ok: a host's bar has one nav and one button; its first group is ${SITES.join(", ")}, Ops marked, at ${VIEWPORT.width}px and ${WIDE.width}px`);
   if (!control && cardErrors.length) fail.push(`Home cards check, ${cardErrors.length} error(s)`);
-  else if (!control && !wide) console.log("cards ok: Home's cards show two across, they and the Needs you head inside the first screen, each one gap under the card above it");
+  else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);

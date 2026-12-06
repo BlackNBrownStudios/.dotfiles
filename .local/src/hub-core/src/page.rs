@@ -769,9 +769,9 @@ fn stats_of(runner: &dyn Runner, name: &str) -> Result<crate::projects::Stats, S
 /// A project's numbers as prose (`hub projects --status`), one sentence each: the project's
 /// state ([`crate::projects::state`]), each system's
 /// current wave and its percent, the systems with only upkeep open, the open version and its
-/// release window, the next stage's gate and the playtests waiting. Every number is one this page or the
-/// card already counts; only the words are here. The lab STATUS note carries none of them.
-pub fn status_line(p: &Page, c: &Card, playtest_open: usize) -> String {
+/// release window and the next stage's gate. Every number is one this page or the card already
+/// counts; only the words are here. The lab STATUS note carries none of them.
+pub fn status_line(p: &Page, c: &Card) -> String {
     let waves: Vec<String> = p
         .systems
         .iter()
@@ -817,7 +817,6 @@ pub fn status_line(p: &Page, c: &Card, playtest_open: usize) -> String {
             g.stage, g.met, g.total
         ));
     }
-    out.push(format!("Playtests waiting: {playtest_open}."));
     out.join(" ")
 }
 
@@ -842,12 +841,6 @@ fn status_in(
         return Err(p.errors.join("; "));
     }
     let feed = crate::tasks::feed(runner)?;
-    let playtest_open = feed
-        .projects
-        .iter()
-        .find(|f| f.project == name && f.profile == s.profile)
-        .map(|f| f.playtest_open)
-        .ok_or_else(|| format!("notes board --json lists no project {name}"))?;
     // The state counts what is in flight, so the queue joins in the way the Projects tab joins
     // it (`projects::build`). The card is dated from the feed's day, as the rest of the line is,
     // not the clock `build` dates from, so only the in-flight counts are taken from the join.
@@ -870,7 +863,7 @@ fn status_in(
         (card.running, card.waiting) = (j.running, j.waiting);
     }
     card.state = crate::projects::state(&card, today);
-    Ok(status_line(&p, &card, playtest_open))
+    Ok(status_line(&p, &card))
 }
 
 pub fn to_json(p: &Page) -> Value {
@@ -1296,8 +1289,7 @@ mod tests {
             "notes board --json",
             0,
             r#"{"today":"2026-11-09","projects":[
-                {"profile":"other","project":"game","playtest_open":9},
-                {"profile":"lab","project":"game","playtest_open":3}]}"#
+                {"profile":"lab","project":"game"}]}"#
                 .into(),
         ));
         f.answers.push(("agent-queue list", 0, "[]".into()));
@@ -1311,8 +1303,8 @@ mod tests {
             line,
             "State: at risk. Waves: ui on \"Menus\" 25% (1 more open); no system on \"Odd\". v0.2.0 window: 2/5 \
              rows, due 11-12 (3 days left). On time: target v0.2.0 by 11-12: late 1 day (ETA \
-             ~11-13). Gate to beta: 4 of 12 met. Playtests waiting: 3.",
-            "the playtests are this profile's, the window's days are counted from the feed's day, \
+             ~11-13). Gate to beta: 4 of 12 met.",
+            "the window's days are counted from the feed's day, \
              and a target ETA a day late is at risk though the window's 3 open fit its 3 days"
         );
         assert!(line.is_ascii() && !line.contains("  "), "{line}");
@@ -1336,9 +1328,9 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            status_line(&p, &c, 0),
+            status_line(&p, &c),
             "State: idle. Waves: none open. Upkeep only: 2 systems. v0.1.0 has no window. On time: no \
-             target. Playtests waiting: 0.",
+             target.",
             "a system with no open epic is neither a wave nor upkeep; the top stage has no gate"
         );
         c.window = Some(crate::projects::Window {
@@ -1348,11 +1340,9 @@ mod tests {
             days_left: Some(0),
             ..Default::default()
         });
-        assert!(
-            status_line(&p, &c, 0).contains(" v0.1.0 window: 4/4 rows, due 11-09 (due today). ")
-        );
+        assert!(status_line(&p, &c).contains(" v0.1.0 window: 4/4 rows, due 11-09 (due today). "));
         c.version = None;
-        assert!(status_line(&p, &c, 0).contains(" No open version. "));
+        assert!(status_line(&p, &c).contains(" No open version. "));
     }
 
     #[test]

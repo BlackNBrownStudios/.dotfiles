@@ -141,7 +141,7 @@ const coverageCells = (i) => {
 const coverage = {
   table: { ...table(4, ["project", "type", "stage", ...DEPTS.map(([d]) => d)], ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: "red: a required department has a gap; amber: a gap before it is due; off: no source yet" },
   rows: rows(4, (i) => ({ key: `bnb/${PROJECTS[i + 1]}`, profile: "bnb", name: PROJECTS[i + 1], type: pick(["game", "app"], i), stage: pick(["dev", "alpha", "beta"], i), ...coverageCells(i) })),
-  head: "2 red  |  14 off", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
+  head: "2 red cells  |  14 off cells", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
 };
 
 // Ladder: hub_core::stages, each staged project against its next stage, then stages.md's Requirements.
@@ -539,6 +539,8 @@ const settings = {
 
 // Releases' Flags: hub_core::app_flags::Page, what /api/settings/apps answers; no app is set up here.
 const settingsApps = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+// The big project's Releases tab: each app's flag count (hub_core::app_flags::Counts), /api/settings/apps/counts.
+const flagCounts = { error: null, apps: rows(10, (i) => ({ app: `agent-runtime-${i}`, flags: i % 3 ? 13 : 0, text: i % 3 ? "13 flags" : "no flags" })) };
 
 // Settings' live switches: hub_core::settings_live::Live, what /api/settings/live answers.
 const settingsLive = {
@@ -729,7 +731,7 @@ export const FIXTURES = {
   "/api/sessions/table": sessions, "/api/sessions/capacity": capacity, "/api/sessions/snapshot": { down: false, text: "up: nothing spun down" }, "/api/watch": watch, "/api/shepherd": shepherd, "/api/outcomes": [],
   "/api/alerts": alerts, "/api/action": [...runnerRows, ...sentinelRows], "/api/infra": infra, "/api/jobs": jobs,
   "/api/log": log, "/api/log/work": logWork, "/api/log/intake": logIntake, "/api/log/history": logHistory, "/api/actions": actions,
-  "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
+  "/api/fleet": fleet, "/api/schedules": schedules, "/api/stack": stack, "/api/stack?rpg=2": stackPage(2), "/api/costs": costs, "/api/settings": settings, "/api/settings/live": settingsLive, "/api/settings/apps": settingsApps, "/api/settings/apps/counts": flagCounts, "/api/releases": releases, "/api/releases/lanes": lanes, "/api/builds": builds,
   "/api/pipelines": pipelines, "/api/tests": tests, "/api/reports": reports,
   ...Object.fromEntries(Object.entries(RUNNER_PAGES).map(([name, r]) => [`/api/fleet/runner?name=${name}`, r])),
 };

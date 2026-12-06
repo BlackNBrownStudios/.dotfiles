@@ -1214,6 +1214,40 @@ mod hosts {
     }
 
     #[tokio::test]
+    async fn the_directory_lists_the_systems_by_section_and_says_why_with_no_list() {
+        let (app, cookie) = app();
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/api/directory",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let d: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let titles: Vec<&str> = d["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["title"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
+        assert!(!body.contains("ntfy"), "an api host is not listed: {body}");
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("127.0.0.1:8799"),
+            "/api/directory",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("no site list set"), "{body}");
+    }
+
+    #[tokio::test]
     async fn a_host_not_in_the_list_is_a_404_and_builds_nothing() {
         let (app, cookie) = app();
         for host in [Some("hass.example"), Some("ops.example.evil"), None] {
@@ -1263,9 +1297,6 @@ mod hosts {
             "ops hides Work's Needs you"
         );
         assert!(ops.contains(r#"<a class="kb-brand" href="https://kblab.example">kblab</a>"#));
-        assert!(ops.contains(r#"<nav class="kb-apps" aria-label="Apps">"#));
-        assert!(ops.contains(r#"<a href="https://ops.example" aria-current="page">Ops</a>"#));
-        assert!(ops.contains(r#"<a href="https://status.example">Status</a>"#));
         assert!(
             ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
         );
@@ -1277,14 +1308,51 @@ mod hosts {
         // The front's brand stays on its own page.
         let front = page("kblab.example").await;
         assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
-        assert!(
-            front.contains(r#"id="tab-kblab">"#) && front.contains(r#"id="tab-infra" hidden>"#)
-        );
+        assert!(front.contains(r#"id="tab-infra" hidden>"#));
         // Each host names its own site in the browser title; app.js `setTab` puts the tab first.
         for (body, site) in [(&ops, "Ops"), (&agents, "Agents"), (&front, "kblab")] {
             assert!(body.contains(&format!("<title>{site}</title>")), "{site}");
         }
         assert!(page("work.example").await.contains("<title>Work</title>"));
+    }
+
+    #[tokio::test]
+    async fn the_site_switcher_is_the_navs_first_group_and_marks_the_open_site() {
+        let (app, cookie) = app();
+        let ops = send(&app, "GET", Some(OPS), "/", &[("cookie", &cookie)])
+            .await
+            .2;
+        // One nav: the site switcher is its first group, the open site marked, and no second menu
+        // (no Apps dropdown, no outside system from the list's `hosts`).
+        let switcher = concat!(
+            "<div class=\"kb-group\">Sites</div>\n",
+            "<a class=\"kb-site\" href=\"https://kblab.example\">Overview</a>\n",
+            "<a class=\"kb-site\" href=\"https://work.example\">Work</a>\n",
+            "<a class=\"kb-site\" href=\"https://agents.example\">Agents</a>\n",
+            "<a class=\"kb-site\" href=\"https://ops.example\" aria-current=\"true\">Ops</a>\n",
+        );
+        let nav = &ops[ops.find("<nav class=\"kb-nav\"").unwrap()..];
+        assert!(
+            nav.contains(&format!("aria-label=\"Tabs\">\n{switcher}")),
+            "{nav}"
+        );
+        assert!(!ops.contains("kb-apps") && !ops.contains("status.example"));
+        let shell = &ops[ops.find("<kb-shell").unwrap()..ops.find("</kb-shell>").unwrap()];
+        assert_eq!(shell.matches("<nav").count(), 1, "one nav in the bar");
+        let front = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/",
+            &[("cookie", &cookie)],
+        )
+        .await
+        .2;
+        // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
+        assert!(front.contains(
+            r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
+        ));
+        assert!(front.contains(r#"id="tab-kblab" hidden>"#));
     }
 
     #[tokio::test]
@@ -1352,7 +1420,7 @@ mod hosts {
         .await;
         assert_eq!(code, StatusCode::OK);
         assert!(body.contains(r#"id="tab-infra">"#) && body.contains(r#"id="tab-flow">"#));
-        assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains("kb-apps"));
+        assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains(">Sites</div>"));
         assert!(body.contains(r#"<h1 class="kb-brand">Agents</h1>"#));
         assert!(body.contains("<title>Agents</title>"));
     }

@@ -1404,7 +1404,7 @@ pub(super) fn link_standing(
 }
 
 /// The next row id for a project: `<code>-<n>`, `n` one past the highest `id:<code>-N` on any
-/// `.md` file under its dir (both lanes, playtest and `versions/`) and in its [`IDS`] file. A
+/// `.md` file under its dir (both lanes and `versions/`) and in its [`IDS`] file. A
 /// dropped row keeps its id on the sheet and an archived one keeps it in `versions/`; a row
 /// moved to another project, or deleted by hand, takes its id away, and [`IDS`] remembers it,
 /// so an id is never reused.

@@ -51,6 +51,17 @@ fn a_message_attribute_and_cdata_are_the_failure_text() {
 }
 
 #[test]
+fn a_suite_named_by_its_ci_container_path_reads_as_its_path_in_the_repo() {
+    let x = r#"<testsuites><testsuite name="/__w/.dotfiles/.dotfiles/tests/unit/x.bats"><testcase classname="/__w/.dotfiles/.dotfiles/tests/unit/x.bats" name="y"><failure>(in test file /__w/.dotfiles/.dotfiles/tests/unit/x.bats, line 4)</failure></testcase></testsuite></testsuites>"#;
+    let s = parse(x, "unit").unwrap();
+    assert_eq!(s[0].suite, "tests/unit/x.bats");
+    assert_eq!(
+        s[0].cases[0].message,
+        "(in test file tests/unit/x.bats, line 4)"
+    );
+}
+
+#[test]
 fn a_truncated_report_is_an_error_not_a_short_run() {
     let cut = &REPORT[..REPORT.find("fails here").unwrap()];
     assert!(parse(cut, "unit").is_err());

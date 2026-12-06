@@ -34,6 +34,29 @@ test("every tab draws its section heads through secHead", () => {
   assert.deepEqual(bad, [], "a hand-written section head; use secHead(id, title, count)");
 });
 
+// ui.md rule 7: every page has a head. Each tab of hub_core::layout (app.js TAB_NAMES) is drawn by
+// the file that registers it in TABS, and that file draws its pageHead; HEAD_IN names a tab whose
+// head another file draws, with why.
+const HEAD_IN = {
+  sessions: ["app.js", "the page with no session open is app.js overview(), which sessions.js fills"],
+  log: ["work.js", "Log opens on Work, whose table draws the head, as Releases draws its own on Apps"],
+};
+
+test("every tab draws a pageHead", () => {
+  const src = (f) => readFileSync(new URL(f, dir), "utf8");
+  const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
+  const names = JSON.parse(/^const TAB_NAMES = (\[.*\]);$/m.exec(src("app.js"))[1]);
+  assert.ok(names.length > 10, "app.js TAB_NAMES was read");
+  const bad = [];
+  for (const tab of names) {
+    const reg = files.filter((f) => new RegExp(`^TABS\\.${tab} = \\{`, "m").test(src(f)));
+    if (reg.length !== 1) { bad.push(`${tab}: registered in ${reg.length} files`); continue; }
+    const f = HEAD_IN[tab] ? HEAD_IN[tab][0] : reg[0];
+    if (!/\bpageHead\(/.test(src(f))) bad.push(`${tab}: ${f} draws no pageHead`);
+  }
+  assert.deepEqual(bad, [], "draw the tab's title with kbUi.pageHead(id, title, count, action) (ui.md rule 7)");
+});
+
 // ui.md rule 7: a create or edit form opens from the page head's action in web-kit's dialog,
 // never drawn inline above a view's tiles. A primary button is that one action, so it is drawn
 // only by pageHead's action (or the dialog's submit, which the kit draws). The few drawn in place

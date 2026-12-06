@@ -262,7 +262,8 @@ Last steps (once):
          Grant KWGT storage access; if blank try \$wg("file:///sdcard/notes/today.md", raw)\$.
          Note: KWGT shows plain text -- markdown is not rendered.
 
-Now tapping the icon opens the hub PC's daily note when ~/.config/notes-mobile/host names one;
+Now tapping the icon resumes the hub PC's work session when ~/.config/notes-mobile/host names one
+(the NTS key then opens today's daily note there);
 otherwise it pulls, opens today's note in nvim (tmux 'notes' session), and pushes on exit.
 Background sync + the widget mirror refresh hourly while Termux runs, and at boot
 once Termux:Boot (same source as Termux) is installed and opened once.

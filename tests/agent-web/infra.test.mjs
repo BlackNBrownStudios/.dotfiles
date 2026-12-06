@@ -87,6 +87,13 @@ test("a job kind's RUNNING and MACHINES read as hub_core's Pool cells", () => {
   assert.equal(run(`poolSeats({ machines: [] })`), "-");
 });
 
+test("MEM and CPU NOW keep the bar and its percent on one line, so the percent never runs into the next column (P13)", () => {
+  const mem = run(`MACH_CELLS.mem(${JSON.stringify({ mem: 0.48, mem_used: null, mem_total: null, level: {} })})`);
+  assert.match(mem, /<td class="m"[^>]*><span class="mp"><span class="meter">.*<\/span><span>48%<\/span><\/span><\/td>$/);
+  const cpu = run(`MACH_CELLS.cpu(${JSON.stringify({ cpu: 0.65, core_busy: [0.5, 0.95], level: {} })})`);
+  assert.match(cpu, /^<td class="m"><span class="mp"><span class="cores">.*<\/span><span>65%<\/span><\/span><\/td>$/);
+});
+
 test("a machine's STATE says a recent boot beside its state, amber (hub_core Machine::rebooted)", () => {
   const cell = (m) => run(`MACH_CELLS.state(${JSON.stringify(m)})`);
   assert.equal(cell({ state: "up", rebooted: "rebooted 5m ago" }), '<td class="warn">up, rebooted 5m ago</td>');
@@ -164,7 +171,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
   assert.match(main, /href="#alerts\/watches"/, "the watches tile opens Alerts' Watches");
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">Runners /);
-  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">/);
+  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.
   for (const gone of ['id="sec-governor"', 'id="sec-cloud"']) assert.equal(at(gone), -1, `${gone} folded into Machines`);
@@ -430,7 +437,7 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /data-tip="[^"]*: no data"/, "an hour with no sample says so");
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<h3 class="sec">Waiting <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
 });
 

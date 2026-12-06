@@ -324,7 +324,7 @@ function tblTab(o) {
   return t;
 }
 
-// A phone row: lead, glance, the rest on a tap. tblHead wrote each column's role on its header; each
+// A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each
 // draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
 // another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
 const TBL_OPENS = "tr.jr, tr.wr, tr.qr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
@@ -340,9 +340,14 @@ function tblStamp(table) {
     tr.dataset.phone = "row";
     [...tr.cells].forEach((td, i) => {
       // A control is never hidden: a row's detail need not repeat its buttons.
-      td.dataset.role = heads[i].dataset.role || (td.querySelector("button, select, input") ? "glance" : "rest");
+      const control = td.querySelector("button, select, input");
+      td.dataset.role = heads[i].dataset.role || (control ? "glance" : "rest");
       td.dataset.label = heads[i].dataset.label ?? heads[i].textContent.trim();
       if ("named" in heads[i].dataset) td.dataset.named = "";
+      // A glance with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
+      // A cell drawn as a picture (a dot, an icon) has no text and is not empty.
+      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
+      else delete td.dataset.empty;
     });
     if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
   }

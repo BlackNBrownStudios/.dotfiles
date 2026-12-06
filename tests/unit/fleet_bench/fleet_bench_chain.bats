@@ -199,7 +199,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -313,7 +313,7 @@ LIB
   printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
   # the fixture's rows all carry a priority and a reason; d-2 has a priority and no reason, d-3 no priority
   # (both agent-queue's: its first event wins over a later one), d-4 was filed by the human, d-5 has no
-  # event; a closed row, a row of a project with automation off, a playtest check and an epic (notes
+  # event; a closed row, a row of a project with automation off and an epic (notes
   # refuses it a priority: it ranks as its most urgent open row, ar-6525) never count
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"})' "$BJSON" > "$BJSON.reasoned"
   jq -c '.rows += [
@@ -323,7 +323,6 @@ LIB
     {project: "game", id: "d-5", lane: "agent", state: "open", priority: "low", tags: ["of/t-0"]},
     {project: "game", id: "d-6", lane: "agent", state: "done", tags: []},
     {project: "off", id: "o-1", lane: "agent", state: "open", automation: false, tags: []},
-    {project: "game", id: "d-7", lane: "playtest", state: "open", tags: []},
     {project: "game", id: "e-9", lane: "agent", state: "open", type: "epic", untriaged: true, tags: []}]' "$BJSON.reasoned" > "$BJSON"
   {
     jq -cn '{action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
@@ -853,25 +852,13 @@ LIB
   run "$SUBJECT" chain
   assert_line 'urgent_per_board: tools 6, game 1'
   check 'urgent_per_board 6 (max 5)'
-  # negative control: five on a board is the cap, and an untriaged, a closed or a playtest row is not counted
+  # negative control: five on a board is the cap, and an untriaged or a closed row is not counted
   jq -c '.rows += [range(1; 6) | {project: "tools", lane: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
      + [{project: "tools", lane: "agent", state: "open", id: "u-6", priority: "urgent", untriaged: true, tags: ["of/t-0"]},
-        {project: "tools", lane: "agent", state: "done", id: "u-7", priority: "urgent", tags: []},
-        {project: "tools", lane: "playtest", state: "open", id: "u-8", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
+        {project: "tools", lane: "agent", state: "done", id: "u-7", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   restore
-  # a playtest check written ten days ago and never ticked, dated by git blame
-  local lab="$SANDBOX/lab/game"
-  mkdir -p "$lab"
-  printf '%s\n' '## Arena' '- [ ] the goal lights up' > "$lab/playtest.md"
-  git -C "$lab" init -q
-  git -C "$lab" add playtest.md
-  GIT_AUTHOR_DATE="@$((T0 - 10 * 86400)) +0000" git -C "$lab" -c user.name=t -c user.email=t@t.test commit -qm checks
-  jq -c --arg s "$lab/playtest.md" '.rows += [{project: "game", lane: "playtest", state: "open", game: "Arena", sheet: $s, line: 2, tags: []}]' "$BJSON.ok" > "$BJSON"
-  run "$SUBJECT" chain
-  assert_line 'playtest_waiting_d: oldest open check per game: game Arena 10d'
-  check 'playtest_waiting_d 10 (max 7)'
   # closed rows past the Done window in a project the sweep manages
   jq -c '.projects[0].done_old = 2' "$BJSON.ok" > "$BJSON"
   check 'done_inline_old 2 (max 0)'

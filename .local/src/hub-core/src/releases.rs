@@ -70,6 +70,10 @@ pub struct Side {
     pub build: Option<String>,
     /// Why a channel moved by hand (`source` `manual`) has no recorded deploy, from the registry.
     pub reason: Option<String>,
+    /// A gitops pin only: the registry's repo and the file in it, which `source` joins with the
+    /// ref for display (`hub_core::app_flags` finds an app's flag files by them).
+    pub repo: Option<String>,
+    pub path: Option<String>,
 }
 
 /// The words a blank cell says, one per cause: nothing declares the fact, nothing recorded it,
@@ -290,13 +294,14 @@ impl Release {
         self.status == UNREAD
     }
 
-    /// Why the channel could not be read, as the probe said it.
+    /// Why the channel could not be read, as the probe said it and a page words it
+    /// (`reading::failure`).
     pub fn why_unread(&self) -> String {
         self.live
             .error
-            .clone()
-            .or_else(|| self.pinned.error.clone())
-            .unwrap_or_else(|| "no reason given".into())
+            .as_deref()
+            .or(self.pinned.error.as_deref())
+            .map_or_else(|| "no reason given".into(), crate::reading::failure)
     }
 
     fn word(&self) -> Level {
@@ -1110,7 +1115,7 @@ fn apps(
     out
 }
 
-/// `9 channels not read: steam GetAppBetas failed (6), no rbw entry release_state_play (3)`, the
+/// `9 channels not read: steam GetAppBetas failed (6), no credential on this machine (...) (3)`, the
 /// biggest cause first; empty when the collector read every channel.
 /// The app's release history, each shipment linked to its release page.
 fn history(

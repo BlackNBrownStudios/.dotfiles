@@ -74,7 +74,7 @@ fn projects(l: &Ladder, q: &LadderQuery) -> serde_json::Value {
         kinds_says: &l.kinds_says,
         kinds_level: l.kinds_level,
         failing: l.failing,
-        doc: stages::DOC,
+        doc: stages::doc_name(),
         filer_href: hub_core::links::Link::to(hub_core::links::Kind::Schedule, "project-index")
             .href(),
         table,

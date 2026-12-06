@@ -1004,9 +1004,8 @@ fn days_at(weight: u32, rate: u32) -> u32 {
 /// close at the project's net weight rate ([`net_rate`] over its [`Progress`]), after every row
 /// ranked ahead of it, in the sheet's order (section, then rank): the weight ahead and its own,
 /// times 28, over the net rate, rounded up, in days from `today`. An epic or a row another row
-/// names in `#of/` weighs what its children weigh, so it adds nothing and gets no day; a playtest
-/// check is no work item. A project whose net rate is at or below zero gets no day, never a
-/// guess.
+/// names in `#of/` weighs what its children weigh, so it adds nothing and gets no day. A
+/// project whose net rate is at or below zero gets no day, never a guess.
 pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
     let parents: std::collections::HashSet<String> =
         feed.rows.iter().filter_map(|r| r.parent.clone()).collect();
@@ -1096,10 +1095,8 @@ pub fn build(
             };
             c.requested += usize::from(r.requested);
             // DOING and HOT count the rows OPEN counts: the open version's, in the human and
-            // agent lanes (no playtest list, nothing aimed at a later release), not yet done.
-            let counted = r.state != "done"
-                && r.lane != "playtest"
-                && (r.version.is_none() || r.version == c.version);
+            // agent lanes (nothing aimed at a later release), not yet done.
+            let counted = r.state != "done" && (r.version.is_none() || r.version == c.version);
             if counted {
                 c.doing += usize::from(r.doing());
                 c.hot += usize::from(r.hot());

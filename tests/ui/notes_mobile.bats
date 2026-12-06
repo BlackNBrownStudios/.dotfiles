@@ -101,7 +101,7 @@ hub_shows() { _tm capture-pane -p -t '=notes-hub:' 2>/dev/null | grep -q "$1"; }
   ssh_stub 0
   tmux_start "$TAP"
   wait_until 'hub_shows HUB-SESSION'
-  run grep -x 'LC_CTYPE=C.UTF-8 ~/.local/bin/tmx root hub' "$SANDBOX/ssh_args"
+  run grep -x 'LC_CTYPE=C.UTF-8 ~/.local/bin/tmx hop hub' "$SANDBOX/ssh_args"
   assert_success
   run grep -x 'pc-test' "$SANDBOX/ssh_args"
   assert_success
