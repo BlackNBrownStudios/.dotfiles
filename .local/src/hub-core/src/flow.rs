@@ -8,10 +8,10 @@
 //! surfaces word or count a state differently (plan we-ned-to-sclen-lexical-rossum P1).
 //!
 //! Where each number comes from: up next, running, on a PR and waiting are the live queue; done is
-//! the items shipped since local midnight (`Queue::done_today`); inbox is fleet-bench's snapshot
-//! (`pipeline`); the agent backlog is the dispatch candidates' agent rows
-//! (`Candidates::backlog`, the count the Candidates heading shows too); a link's count is the
-//! snapshot's 24h moves of its stage. A number its source did not give reads `-`, never 0.
+//! the items shipped since local midnight (`Queue::done_today`); inbox and the agent backlog are
+//! fleet-bench's snapshot (`pipeline`), which folds in the board feed's `inbox.total` and
+//! `totals.backlog` (notes-cli, one count each); a link's count is the snapshot's 24h moves of
+//! its stage. A number its source did not give reads `-`, never 0.
 //!
 //! A state shows its stock: one count and the sublines that need action (`past bound`, `N ready`,
 //! `N stuck`, `N waiting`). A link shows its flow: its 24h moves and whether it runs (`on`), a hold
@@ -153,6 +153,10 @@ pub struct Move {
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
+    /// The arrow whose switch governs it (flow.json `governed_by`); None for a move no arrow owns.
+    pub switch: Option<String>,
+    /// That arrow's hold stands.
+    pub held: bool,
 }
 
 /// One main state.
@@ -201,7 +205,10 @@ pub struct Link {
     pub to: String,
     /// `agent backlog -> up next`.
     pub path: String,
+    /// Who moves work along it: what its hold stops.
     pub owner: String,
+    /// What goes through while it is held (flow.json `passes`), when anything does.
+    pub passes: Option<String>,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
@@ -479,7 +486,6 @@ fn sourced(
     id: &str,
     queue: Option<&Queue>,
     p: Option<&Pipeline>,
-    backlog: Option<usize>,
     now: i64,
 ) -> (Option<String>, Option<Target>, Option<Target>) {
     let n = |s: State| {
@@ -495,9 +501,12 @@ fn sourced(
             None,
             target("daily", "", ""),
         ),
-        // Agent rows no item has picked up yet: a slice of Board on its `agents` chip.
+        // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
+        // snapshot): a slice of Board on its `agents` chip.
         "backlog" => (
-            backlog.map(|n| n.to_string()),
+            p.and_then(|p| p.step(id))
+                .and_then(|s| s.wip)
+                .map(|n| n.to_string()),
             target("projects/all", "agents", ""),
             target(QUEUE, "", "candidates"),
         ),
@@ -778,7 +787,6 @@ struct Ctx<'a> {
     p: Option<&'a Pipeline>,
     stages: &'a Stages,
     mains: Vec<&'a StateDef>,
-    backlog: Option<usize>,
     now: i64,
 }
 
@@ -801,7 +809,7 @@ impl Ctx<'_> {
 
     fn node(&self, st: &StateDef, is_first: bool) -> Node {
         let s = self.step(&st.id);
-        let (count, to, table) = sourced(&st.id, self.queue, self.p, self.backlog, self.now);
+        let (count, to, table) = sourced(&st.id, self.queue, self.p, self.now);
         // The loops that bring work back into this state, for its arrivals.
         let feeds = |m: &&MoveDef| {
             m.to.as_ref()
@@ -877,7 +885,7 @@ impl Ctx<'_> {
                 continue;
             };
             let s = self.step(&st.id);
-            let (count, to, _) = sourced(&st.id, self.queue, self.p, self.backlog, self.now);
+            let (count, to, _) = sourced(&st.id, self.queue, self.p, self.now);
             let hot = s.is_some_and(past_bound);
             if let Some(c) = count.filter(|c| c != "0") {
                 let text = format!("{c} {}", st.label);
@@ -922,6 +930,11 @@ impl Ctx<'_> {
                         .as_ref()
                         .and_then(|t| t.first())
                         .and_then(|t| self.at(t)),
+                    switch: m.governed_by.clone(),
+                    held: m
+                        .governed_by
+                        .as_deref()
+                        .is_some_and(|g| self.stages.stop(g).is_some()),
                 });
             }
         }
@@ -962,6 +975,7 @@ impl Ctx<'_> {
             to: self.at(&r.to).unwrap_or_else(|| r.to.clone()),
             path: r.path.clone(),
             owner: r.owner.clone(),
+            passes: r.passes.clone(),
             count: s.and_then(|s| s.moves_24h),
             state,
             hold: r.hold.clone(),
@@ -1035,13 +1049,11 @@ impl Rail {
     }
 
     /// The rail from the live queue, the snapshot's read (None until it answers), the stage
-    /// registry with its holds, and the dispatch candidates' agent rows (`Candidates::backlog`,
-    /// None while they are unread).
+    /// registry with its holds.
     pub fn build(
         queue: Option<&Queue>,
         read: Option<&Result<Option<Pipeline>, String>>,
         stages: &Stages,
-        backlog: Option<usize>,
         now: i64,
     ) -> Rail {
         let p = read.and_then(|r| r.as_ref().ok()).and_then(|o| o.as_ref());
@@ -1050,7 +1062,6 @@ impl Rail {
             p,
             stages,
             mains: mains(stages),
-            backlog,
             now,
         };
         let mut nodes: Vec<Node> = (cx.mains.iter().enumerate())

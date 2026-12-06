@@ -136,7 +136,7 @@ fn hold_repo() -> Def {
             }
             let req = HoldReq {
                 resource,
-                hours,
+                hours: Some(hours),
                 reason: a.get("reason").cloned().unwrap_or_default(),
                 scope: repo.to_string(),
             };

@@ -456,13 +456,14 @@ PLANS_N=10
 plan_lib() {
   # shellcheck source=../lib/plan-phases.sh
   declare -F plan_headings >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh"
+  plan_store_ready
 }
 
 plans_build() {
   local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
   # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
   trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
-  plan_lib
+  plan_lib || return 2
   # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
   find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
@@ -479,7 +480,7 @@ plans_build() {
 }
 
 plans_cache() {
-  plan_lib
+  plan_lib || return 2
   [ -d "$PLAN_STORE" ] || return 0
   mkdir -p "$PLANS_DIR" 2>/dev/null || return 0
   # A new or edited plan is newer than the cache; a moved, renamed or deleted one changes its dir.
@@ -508,7 +509,7 @@ cmd_plans() {
   [ -n "$q" ] || { echo "usage: sessions plans [--days N] [-n N] <topic words>" >&2; return 2; }
   plans_cache
   [ -s "$PLANS_CACHE" ] || return 0
-  plan_lib
+  plan_lib || return 2
   local since=0 doc picks
   [ "$days" -eq 0 ] || since=$(( $(date +%s) - days * 86400 ))
   doc="$(mktemp "$PLANS_DIR/.plans-doc.XXXXXX")" || return 1

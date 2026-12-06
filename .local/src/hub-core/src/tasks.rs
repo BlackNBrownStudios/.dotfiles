@@ -520,6 +520,8 @@ pub struct Totals {
     pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
+    /// Agent rows no item has picked up (the Flow rail's backlog, via fleet-bench's snapshot).
+    pub backlog: usize,
     pub playtest: usize,
     pub epic_open: usize,
     pub epic_backlog: usize,
@@ -770,6 +772,10 @@ pub struct Feed {
     /// `totals` in the CLI's words (notes-cli `board::tiers`), the tiers line; `None` from a
     /// notes that predates it, so a view shows no line, never a 0.
     pub tiers: Option<String>,
+    /// What waits on the human: the outbox plus every sheet's `## Inbox`, counted once by
+    /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
+    #[serde(rename = "inbox")]
+    pub waiting: Option<waiting::Waiting>,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -811,9 +817,13 @@ impl Feed {
         rows
     }
 
-    /// Lines still in the inboxes of `scope`'s project, or of every project with no scope: rows
-    /// the triager has not filed.
+    /// Lines still in the inboxes of `scope`'s project, or what waits fleet-wide with no scope:
+    /// the feed's own total (the outbox included), and the project entries' sum from a notes
+    /// that predates it.
     pub fn inbox(&self, scope: Option<(&str, &str)>) -> usize {
+        if let (None, Some(w)) = (scope, &self.waiting) {
+            return w.total;
+        }
         self.projects
             .iter()
             .filter(|p| {
@@ -1486,3 +1496,4 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 pub mod count;
 #[cfg(test)]
 mod tests;
+pub mod waiting;

@@ -683,7 +683,7 @@ struct FeedProject {
     epic_open: usize,
     epic_backlog: usize,
     playtest_open: usize,
-    /// Lines waiting in the sheet's `## Inbox` for the triager.
+    /// Lines waiting in the project's `## Inbox` sections, both lanes ([`crate::waiting`]).
     inbox: usize,
     /// Its window, agent board and feature epics in [`tiers`]'s words, which every surface shows.
     tiers: String,
@@ -730,6 +730,9 @@ struct Totals {
     /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
     agent_running: usize,
     agent_queued: usize,
+    /// The agent board's open rows no item has picked up: `agent - agent_running - agent_queued`.
+    /// The Flow rail's backlog node and the Candidates heading read this one count.
+    backlog: usize,
     human: usize,
     agent: usize,
     playtest: usize,
@@ -810,7 +813,7 @@ impl Totals {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 struct Feed {
     today: String,
     totals: Totals,
@@ -842,6 +845,8 @@ struct Feed {
     windows: Vec<FeedSprint>,
     /// `totals` in [`tiers`]'s words, which every surface shows beside the table.
     tiers: String,
+    /// Every line waiting untriaged, the one count ([`crate::waiting`]).
+    inbox: crate::waiting::Waiting,
 }
 
 /// One focus window as the feed carries it: its counts and cut for a reader that sorts or
@@ -1223,9 +1228,9 @@ fn feed_for_dir(
         };
         if lane == Lane::Human {
             version = Some(w.version.clone());
-            inbox = w.inbox;
             open = w.rows.len();
         }
+        inbox += w.inbox;
         done_old += w.done_old;
         let o = Origin {
             profile,
