@@ -145,6 +145,24 @@ EOF
   grep -qF 'There are 3 rows above. Return exactly 3 verdicts' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
 }
 
+@test "judge: the prompt lists each capabilities.md key with its act, so a key means that act (ar-7495)" {
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
+  printf '%s\n' '## The human'"'"'s' '| Key | Action | Why |' '|---|---|---|' '| `store-credential` | make a store upload key | store-console |' '## Other' '| `not-a-key` | x | y |' > "$SANDBOX/caps.md"
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
+  run judge "$(c a)"
+  grep -qxF '## Human-only acts (capabilities.md)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  grep -qxF -- '- store-credential: make a store upload key' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  run grep -c 'not-a-key' "$NOTES_FIXTURE/prompt"
+  assert_output 0
+  # NEGATIVE CONTROL: with no readable doc the prompt carries no acts block, and the rows still go
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  run judge "$(c a)"
+  run grep -c 'Human-only acts' "$NOTES_FIXTURE/prompt"
+  assert_output 0
+  grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+}
+
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {
   DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; echo "{\"verdicts\":[]}"'
