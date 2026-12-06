@@ -75,7 +75,8 @@ pub struct Eval {
     pub landed_n: u64,
     pub redo: u64,
     pub reverts: u64,
-    pub cost_usd: f64,
+    /// None when fleet-bench priced none of the row's items (a run type with no cost source), never $0.
+    pub cost_usd: Option<f64>,
     /// The landed items with a known cost, what cost per PR divides by.
     pub priced: u64,
     /// `list`, `gateway`, `mixed` or `-`.
@@ -757,8 +758,14 @@ fn evaluate(l: &mut Line, evals: &[&Eval]) {
         return;
     }
     let sum = |f: fn(&Eval) -> u64| evals.iter().map(|e| f(e)).sum::<u64>();
-    let (rated, landed, priced) = (sum(|e| e.landed_n), sum(|e| e.landed), sum(|e| e.priced));
-    let cost: f64 = evals.iter().map(|e| e.cost_usd).sum();
+    let (rated, landed) = (sum(|e| e.landed_n), sum(|e| e.landed));
+    // Cost and its divisor come from the same rows: one with no cost adds to neither.
+    let priced: u64 = evals
+        .iter()
+        .filter(|e| e.cost_usd.is_some())
+        .map(|e| e.priced)
+        .sum();
+    let cost: f64 = evals.iter().filter_map(|e| e.cost_usd).sum();
     l.landed = (rated > 0).then(|| landed as f64 / rated as f64);
     l.redo = Some(sum(|e| e.redo));
     l.reverts = Some(sum(|e| e.reverts));
