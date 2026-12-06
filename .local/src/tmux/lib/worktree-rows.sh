@@ -260,7 +260,7 @@ wt_recycle() {
 # on, so the wait is one bounded poll at WT_LOCK_POLL.
 WT_LOCK_POLL=1 # seconds between tries of a held lock
 wt_lock() {
-  local lock="$1" pid end=$((SECONDS + ${WT_LOCK_WAIT:-300}))
+  local lock="$1" pid end=$((SECONDS + ${WT_LOCK_WAIT:-300})) # mechanism: a guard on the wait for another new
   mkdir -p "${lock%/*}" 2>/dev/null || return 1
   while :; do
     ln -s "$$" "$lock" 2>/dev/null && return 0
