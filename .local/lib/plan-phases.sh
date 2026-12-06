@@ -461,6 +461,7 @@ plan_next_label() {
 # chain event log or the queue cannot be read: a blind pass finds none.
 plans_loose() {
   local tmp rc=0
+  plan_store_ready || return 2
   tmp="$(mktemp -d)" || return 1
   _plans_loose "$tmp" "$@" || rc=$?
   rm -rf -- "$tmp"
@@ -468,7 +469,6 @@ plans_loose() {
 }
 
 _plans_loose() {
-  plan_store_ready || return 2
   local tmp="$1" ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" p base epic st open
   shift
   if [ $# -gt 0 ]; then printf '%s\n' "$1" > "$tmp/files"
