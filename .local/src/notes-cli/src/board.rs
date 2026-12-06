@@ -820,7 +820,7 @@ impl Totals {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 struct Feed {
     today: String,
     totals: Totals,

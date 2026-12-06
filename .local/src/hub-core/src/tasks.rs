@@ -520,9 +520,7 @@ pub struct Totals {
     pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
-    /// Agent rows no item has picked up: `agent` less the ones `agent_running` and
-    /// `agent_queued` count: fleet-bench folds it into the snapshot, and the Flow rail's backlog
-    /// node reads it there. 0 from a notes that predates it.
+    /// Agent rows no item has picked up (the Flow rail's backlog, via fleet-bench's snapshot).
     pub backlog: usize,
     pub playtest: usize,
     pub epic_open: usize,
@@ -777,18 +775,7 @@ pub struct Feed {
     /// What waits on the human: the outbox plus every sheet's `## Inbox`, counted once by
     /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
     #[serde(rename = "inbox")]
-    pub waiting: Option<Waiting>,
-}
-
-/// The feed's `inbox` (notes-cli `waiting::Waiting`): the one count of what waits.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct Waiting {
-    pub total: usize,
-    /// The outbox's lines, deduped by text.
-    pub outbox: usize,
-    /// The `## Inbox` lines of every project sheet, both lanes.
-    pub sheets: usize,
+    pub waiting: Option<waiting::Waiting>,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -1509,3 +1496,4 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 pub mod count;
 #[cfg(test)]
 mod tests;
+pub mod waiting;

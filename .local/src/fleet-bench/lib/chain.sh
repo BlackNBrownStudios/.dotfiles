@@ -529,6 +529,18 @@ intake_passes() {
      held: (if $since == null then null else "\($name) is held (\(if $hw == "" then "no why recorded" else $hw end))" end)}'
 }
 
+# pipeline_feed -> three JSON lines from the board feed (`notes board --json`), the one source of what waits and of
+# the agent backlog: the open rows, the waiting lines' texts (`.inbox`, the outbox plus every `## Inbox`) and the
+# backlog count (`.totals.backlog`); null for one the feed does not carry. The feed goes to jq on stdin, never --arg:
+# one argument is capped at 128 KB, and a 276 KB outbox made jq fail to start (ar-7260).
+pipeline_feed() {
+  local feed
+  feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || feed=null
+  jq -ce '.rows' <<<"$feed" 2>/dev/null || echo null
+  jq -ce '.inbox | select(.lines | arrays) | .lines | map(.text)' <<<"$feed" 2>/dev/null || echo null
+  jq -ce '.totals.backlog | numbers' <<<"$feed" 2>/dev/null || echo null
+}
+
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
 # (flow.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
@@ -568,18 +580,12 @@ intake_passes() {
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
-  local t=$1 items fin board feed backlog rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
+  local t=$1 items fin board backlog rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
   reg=$(pipeline_registry) || return 1
   stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)" 2>/dev/null | jq -sc .) || fin=null
-  # The feed's one count of what waits (`.inbox`, the outbox plus every `## Inbox`) and of the agent backlog
-  # (`.totals.backlog`), read here and nowhere else: its lines age from the intake record below. The feed goes
-  # to jq as a file, never --arg: one argument is capped at 128 KB, and a 276 KB outbox made jq fail to start (ar-7260).
-  feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || feed=null
-  board=$(jq -ce '.rows' <<<"$feed" 2>/dev/null) || board=null
-  inbox=$(jq -ce '.inbox | select(.lines | arrays) | .lines | map(.text)' <<<"$feed" 2>/dev/null) || inbox=null
-  backlog=$(jq -ce '.totals.backlog | numbers' <<<"$feed" 2>/dev/null) || backlog=null
+  { IFS= read -r board; IFS= read -r inbox; IFS= read -r backlog; } < <(pipeline_feed)
   rec=$($BENCH_STEPS_CMD 2>/dev/null | jq -ce 'select(.steps | arrays)') || rec=null
   verdicts=$(bench_read $BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
   adm=$(bench_read $BENCH_ADMISSION_CMD 2>/dev/null | jq -ce '.day | objects') || adm=null

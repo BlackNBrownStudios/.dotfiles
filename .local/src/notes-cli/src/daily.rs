@@ -818,6 +818,19 @@ struct InboxDay {
     decisions: Vec<String>,
 }
 
+impl InboxDay {
+    /// What waits (the outbox plus every sheet's `## Inbox`, the count `board --json` carries as
+    /// `.inbox`) and how much of it is the outbox, for the page's stat line.
+    fn waiting_words(&self) -> String {
+        let sheets: usize = self.inboxes.iter().map(|(_, _, n)| n).sum();
+        format!(
+            "{} waiting ({} in the outbox)",
+            self.waiting.len() + sheets,
+            self.waiting.len()
+        )
+    }
+}
+
 /// Each project's sheet on a lane (project, agent lane), as the wikilink target.
 type InboxLinks = std::collections::HashMap<(String, bool), String>;
 
@@ -1076,11 +1089,10 @@ fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
     status::Page {
         feed: status::Feed::Inbox,
         stat: Some(format!(
-            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {} waiting ({} in the outbox), {} captured{}",
+            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {}, {} captured{}",
             day.today,
             day.asks.len(),
-            day.waiting.len() + day.inboxes.iter().map(|(_, _, n)| n).sum::<usize>(),
-            day.waiting.len(),
+            day.waiting_words(),
             day.captures.len(),
             score.map(|s| format!("; triage score {s}")).unwrap_or_default()
         )),

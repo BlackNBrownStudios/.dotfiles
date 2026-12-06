@@ -11,8 +11,12 @@ use crate::sheet::{self, InboxLine};
 use std::path::Path;
 
 /// Where a waiting line sits.
-pub(crate) const OUTBOX: &str = "outbox";
-pub(crate) const SHEET: &str = "sheet";
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum Source {
+    Outbox,
+    Sheet,
+}
 
 /// The outbox's lines in `content`, a text that two lines share counted once: a line a session
 /// filed twice waits once.
@@ -41,7 +45,7 @@ pub(crate) fn sheet_lines(dir: &Path, lane: Lane) -> Vec<InboxLine> {
 /// One waiting line as `board --json` carries it.
 #[derive(Debug, PartialEq, serde::Serialize)]
 pub(crate) struct Line {
-    pub source: &'static str,
+    pub source: Source,
     pub profile: String,
     /// The project whose sheet holds it; none for an outbox line, which no project has yet.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -77,14 +81,14 @@ impl Waiting {
     /// (`config.rs`, cross-org), so a text an earlier profile added waits once, not once per profile.
     pub(crate) fn add_outbox(&mut self, profile: &str, mut lines: Vec<InboxLine>) {
         let have: std::collections::HashSet<&str> = (self.lines.iter())
-            .filter(|l| l.source == OUTBOX)
+            .filter(|l| l.source == Source::Outbox)
             .map(|l| l.text.as_str())
             .collect();
         lines.retain(|l| !have.contains(l.text.as_str()));
         self.outbox += lines.len();
         self.total += lines.len();
         self.lines.extend(lines.into_iter().map(|l| Line {
-            source: OUTBOX,
+            source: Source::Outbox,
             profile: profile.to_string(),
             project: None,
             lane: None,
@@ -111,7 +115,7 @@ impl Waiting {
             count: lines.len(),
         });
         self.lines.extend(lines.into_iter().map(|l| Line {
-            source: SHEET,
+            source: Source::Sheet,
             profile: profile.to_string(),
             project: Some(project.to_string()),
             lane: Some(lane.name()),
@@ -146,8 +150,8 @@ mod tests {
         assert_eq!((w.total, w.outbox, w.sheets), (3, 2, 1));
         assert_eq!(w.projects.len(), 1, "a sheet with no line is no entry");
         assert_eq!(w.lines.len(), w.total, "every counted line is listed");
-        let sources: Vec<&str> = w.lines.iter().map(|l| l.source).collect();
-        assert_eq!(sources, [OUTBOX, OUTBOX, SHEET]);
+        let sources: Vec<Source> = w.lines.iter().map(|l| l.source).collect();
+        assert_eq!(sources, [Source::Outbox, Source::Outbox, Source::Sheet]);
     }
 
     #[test]
