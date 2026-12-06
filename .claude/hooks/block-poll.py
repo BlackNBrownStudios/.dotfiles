@@ -18,6 +18,12 @@ re-read 27.7M tokens of context. The liveness test is stop-checks.d/10-git-workf
 read in the background (an `until grep` wait) and any read after the run exits are allowed. The Read
 tool on that file is checked the same way: after the Bash form was denied, 6 of the 11 early reads
 left (2026-11-06/07, usage-cleanup pass 6) came through Read.
+Also denied, foreground or background: a wait loop on `pgrep -f` (or `pidwait -f`), in a `-c` or ssh
+payload or a heredoc body fed to a shell too. The full command line it matches holds the waiting
+shell's own (the name is in it) and every other session's process of that name, so the loop never
+ends and its session waits on it until someone reads the pane: shepherd/log.md has ten such stalls
+from 2026-11-07 to 12-05, 3.3h of one fleet-bottleneck trip alone (ar-5878). The LOOP_MSG background
+advice above is what let them through.
 Fail-open: any error allows the call.
 """
 import os
@@ -36,6 +42,8 @@ SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
+PGREP_F = re.compile(SEP + r"(?:pgrep|pidwait)\s(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
+SHELL_FED = re.compile(r"(?:^|[\s;&|(])(?:ssh|(?:ba|z|da|k)?sh)(?=[\s'\"]|$)")
 
 LOOP_MSG = (
     "This foreground loop polls: it blocks the turn, and every re-check re-reads the whole "
@@ -45,6 +53,13 @@ LOOP_MSG = (
     "(in the foreground with timeout 600000 when the run is under 10 minutes), not a wrapper "
     "script of your own: fleet-sessions counts it as a gate, and "
     "reads a script of your own as STALLED."
+)
+PGREP_MSG = (
+    "This loop waits on `pgrep -f`, which matches its own shell (the name is in that shell's command "
+    "line) and any other session's process of that name, so it never ends and the session sits STALLED "
+    "on it (ar-5878: ten such stalls since 2026-11-07). Wait on the one PID you started: "
+    "`cmd & pid=$!; wait $pid`, or `tail --pid=<pid> -f /dev/null` (inside the same ssh on a remote "
+    "host), or run the command itself with run_in_background and act on its completion notice."
 )
 LIVE_MSG = (
     "Background task {id} is still running, so this read polls it, and every look re-reads the "
@@ -167,6 +182,26 @@ def polls(text):
     return False
 
 
+def pgrep_waits(text):
+    """True when a loop in text waits on a full-command-line pgrep: in its condition, or in its body
+    beside a break or exit."""
+    for k in KEYWORD.finditer(text):
+        m = LOOP.match(text, k.start(1))
+        if m and (PGREP_F.search(m.group(2)) or (PGREP_F.search(m.group(3)) and BREAK.search(m.group(3)))):
+            return True
+    return False
+
+
+def shell_texts(cmd):
+    """code_texts of cmd (heredoc bodies dropped) plus each heredoc body a shell or ssh reads as code
+    (`ssh host bash -s <<EOF`); a body written to a file (`cat > x.sh <<EOF`) is not run here."""
+    texts = code_texts(strip_heredocs(cmd), True)
+    for _, line, m, body in heredoc_lines(cmd):
+        if m and SHELL_FED.search(line[: m.start()]):
+            texts += shell_texts("\n".join(body))
+    return texts
+
+
 def live_outputs(found):
     """The ids whose tasks/<id>.output some process still holds open: the run is still going."""
     if not os.path.isdir("/proc"):
@@ -223,7 +258,11 @@ def decide(data):
     tin = data.get("tool_input") or {}
     if tool == "Read":
         reason = live_reason(tin.get("file_path") or "")
-    elif tool != "Bash" or tin.get("run_in_background"):
+    elif tool != "Bash":
+        return None
+    elif any(pgrep_waits(t) for t in shell_texts(tin.get("command") or "")):
+        reason = PGREP_MSG
+    elif tin.get("run_in_background"):
         return None
     elif any(polls(t) for t in code_texts(strip_heredocs(tin.get("command") or ""))):
         reason = LOOP_MSG

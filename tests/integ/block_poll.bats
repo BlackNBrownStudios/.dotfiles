@@ -171,3 +171,41 @@ rd() { jq -nc --arg f "$1" '{tool_name:"Read", tool_input:{file_path:$f}}' | pyt
   run fg $'cat <<EOF\nuntil x; do sleep 5; done\nEOF'
   allowed
 }
+
+# ar-5878: a pgrep -f wait matches its own shell and other sessions' processes, so it never ends.
+@test "a pgrep -f wait loop is denied in the background too, in any wrapper" {
+  run bg 'while pgrep -f gate-and-land >/dev/null; do sleep 30; done'
+  denied
+  assert_output --partial 'tail --pid'
+  run bg "ssh host 'until ! pgrep -af ansible-playbook; do sleep 20; done'"
+  denied
+  run bg 'bash -c "while true; do pgrep -f build.sh || break; sleep 5; done"'
+  denied
+  run bg 'while pgrep --full make; do sleep 1; done'
+  denied
+  run fg 'while pgrep -f x; do sleep 1; done'
+  assert_output --partial 'pgrep -f'
+}
+
+@test "the hc-1696 form, a heredoc fed to ssh bash -s, is denied; the same body written to a file is not run" {
+  run bg $'ssh host \'bash -s\' <<\'EOF\' >/dev/null 2>&1\ncd /tmp\nfor p in a b; do kubectl logs $p > r-$p.txt & done\nwhile pgrep -f "hc1696-probe" >/dev/null; do sleep 10; done\nEOF'
+  denied
+  assert_output --partial 'pgrep -f'
+  run bg $'cat > w.sh <<\'EOF\'\nwhile pgrep -f x; do sleep 1; done\nEOF'
+  allowed
+}
+
+@test "negative control: waits on a PID, an exact-name pgrep and a one-off pgrep -f are allowed" {
+  run bg 'while kill -0 "$pid"; do sleep 5; done'
+  allowed
+  run bg 'while pgrep -x make >/dev/null; do sleep 5; done'
+  allowed
+  run bg 'while pgrep -F run.pid >/dev/null; do sleep 5; done'
+  allowed
+  run fg 'pgrep -fa claude | head -3'
+  allowed
+  run fg 'tail --pid=1234 -f /dev/null'
+  allowed
+  run fg 'git commit -m "while pgrep -f x; do sleep 1; done"'
+  allowed
+}
