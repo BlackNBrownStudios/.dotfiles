@@ -33,7 +33,7 @@ fn costs() -> Costs {
             landed: 3,
             landed_n: 4,
             priced: 3,
-            cost_usd: 9.0,
+            cost_usd: Some(9.0),
             source: "list".into(),
             ..Eval::default()
         }],
