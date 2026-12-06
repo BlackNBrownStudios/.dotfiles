@@ -678,22 +678,16 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
 
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
-# A write here reaches the other machines at once: store-sync pushes the queue and asks (it does
-# nothing when they are clean, or when this queue is not the store's). 8>&-: the sync must not
-# inherit the queue lock (fd 8): it would keep .lock held for as long as it waits on its own sync
-# lock (store-sync LOCK_WAIT_S), and every queue writer timed out behind it (2026-11-18).
-# AGENT_STORE_HOOK: a write made under the hook's own sync starts none, so a sync that writes the
-# queue cannot start itself again; a bats stub of store-sync that called agent-queue did, ~600
-# processes that outlived their run and orphan-gc's SIGTERM (ar-4050).
-# AQ_READ_VERBS start none: they take no write lock, so they have nothing to push. Every status reader
-# polls them, and a sync per read was 55 store-sync runs in 20 s on 2026-12-05 (ar-7705). show may
-# rewrite an active plan item's derived phases: line, which any reader recomputes; store-sync.timer
-# carries it. A verb not in this list syncs, so a new writer is never left unpushed.
+# The store hook (store_hook, lib/core.sh) is armed for every verb but AQ_READ_VERBS: they take no
+# write lock, so they have nothing to push. Every status reader polls them, and a sync per read was 55
+# store-sync runs in 20 s on 2026-12-05 (ar-7705). The one write a read verb makes, show rewriting an
+# active plan item's phases:, arms the hook itself (phases_resolve). A read sees the store as of this
+# host's last write or store-sync.timer pass; a transition reads origin's copy first (store-sync fresh,
+# below). A verb not in the list syncs, so a new writer is never left unpushed.
 AQ_READ_VERBS="list next show mine stats mix gate admission lock-miss credit-of overlaps grant-names ask-holds human-work"
-case " $AQ_READ_VERBS -h --help " in *" ${1:--h} "*) ;; *)
-  [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
-    trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT ;;
-esac
+aq_read=''
+for v in $AQ_READ_VERBS -h --help; do [ "${1:--h}" != "$v" ] || { aq_read=1; break; }; done
+[ -n "$aq_read" ] || store_hook
 trap 'exit 1' "$AQ_TWIN_SIG"
 # A transition reads origin's copy of its item first (store-sync fresh), outside the queue lock; fresh
 # bounds its own wait on the sync lock, so it is never killed mid-merge. Decided on a clone a sync

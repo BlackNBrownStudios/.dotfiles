@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-queue starts a store sync as it exits only for a verb that can write: a read verb (AQ_READ_VERBS) starts
-# none, since every status reader polls them (ar-7705). store-sync is a stub that logs each call; agent-queue is the
+# none, since every status reader polls them, unless it wrote (show's phases: rewrite) (ar-7705). store-sync is a stub that logs each call; agent-queue is the
 # real one on a sandbox queue inside the sandbox store ($HOME/.agent), where the hook is armed.
 
 setup() {
@@ -22,12 +22,29 @@ setup() {
   : > "$SYNC_LOG"
 }
 
-@test "list, show, stats and gate start no store sync" {
+@test "no read verb starts a store sync, whether it succeeds or dies on its arguments" {
+  for v in $(sed -n 's/^AQ_READ_VERBS="\(.*\)"$/\1/p' "$AQ") -h --help; do
+    agent-queue "$v" </dev/null >/dev/null 2>&1 || true
+  done
   agent-queue list --json --state all >/dev/null
   agent-queue show one --json >/dev/null
   agent-queue stats --json >/dev/null
-  agent-queue gate after/none >/dev/null || true
-  agent-queue --help >/dev/null
+  agent-queue gate after/none >/dev/null 2>&1 || true
+  agent-queue >/dev/null
+  run cat "$SYNC_LOG"
+  assert_output ''
+}
+
+@test "show that rewrites an active plan item's phases: syncs that write; one that leaves it as it is does not" {
+  printf '# p\n\n## Phases\n\n- [ ] Alpha one\n- [ ] Beta two\n' > "$SANDBOX/plan.md"
+  printf 'slug: pl\nproject: game\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nplan: %s\nphases: 1\nphase_keys: ["Beta two"]\nqueued: 2026-12-05T10:00:00Z\n---\nphase\n' \
+    "$SANDBOX/plan.md" > "$AGENT_QUEUE_DIR/queued/20261205-100000-pl.md"
+  agent-queue show pl >/dev/null 2>&1
+  [ "$(agent-queue show pl --json | jq -r .phases)" = 2 ]
+  run cat "$SYNC_LOG"
+  assert_output 'store-sync --now --bg'
+  : > "$SYNC_LOG"
+  agent-queue show pl >/dev/null 2>&1
   run cat "$SYNC_LOG"
   assert_output ''
 }
@@ -42,6 +59,7 @@ setup() {
   verbs=$(sed -n 's/^AQ_READ_VERBS="\(.*\)"$/\1/p' "$AQ")
   [ -n "$verbs" ]
   dispatched=$(sed -n '/^command -v jq/,/^esac/s/^  \([a-z| -]*\)).*/\1/p' "$AQ" | tr '|' '\n' | tr -d ' ')
+  grep -qx add <<<"$dispatched" && grep -qx list <<<"$dispatched" && grep -qx set <<<"$dispatched"
   for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
   run grep -qx -- nosuchverb <<<"$dispatched"
   assert_failure
