@@ -90,6 +90,24 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp "\"action\":\"planned\".*\"id\":\"$id\""
   assert_output --partial 'split into 2 rows'
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
+  # The same words typed again are a new line: the planned record ended the old left one.
+  sed -i '/^## Inbox/a - brand kit for the studio #high' "$SHEET"
+  run "$PLAN"
+  assert_success
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
+  inbox | grep -q 'brand kit' || fail "the new line left the Inbox"
+}
+
+@test "the line's own #after/ gate and #pts/ ride on the row the model wrote without them" {
+  sheet '' '- the menu lags #after/123 #pts/3\n'
+  leave 'menu lags'
+  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'planned 1'
+  run cat "$SHEET"
+  assert_output --regexp 'fix\(ui\): the menu lags .*#after/123'
+  assert_output --regexp 'fix\(ui\): the menu lags .*#pts/3'
 }
 
 @test "a planned line whose row twins an open row joins it and is not filed twice" {
@@ -104,20 +122,42 @@ planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; 
   assert_output --regexp '"action":"planned".*"id":"sc-2".*twin of open row sc-2'
 }
 
-@test "a line the intake gate or the daily cap does not take now waits in the Inbox, unrefused" {
+# gated <stderr>: a notes whose `file` exits 6 (the board held it) saying <stderr>.
+gated() {
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" file "*) echo "%s" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$1" "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+}
+
+@test "a line the daily cap or an intake pause does not take now waits in the Inbox, unrefused" {
   sheet '' '- a brand kit for the studio\n'
   leave 'brand kit'
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
-  rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\ncase " $* " in *" file "*) echo "held: the intake gate" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
+  gated 'scratch is paused for intake'
   run "$PLAN"
   assert_success
-  assert_output --partial "the board's intake gate or daily cap holds it; it waits in the Inbox"
+  assert_output --partial "the board's daily cap or intake pause holds it; it waits in the Inbox"
   assert_output --partial '1 waiting in the Inbox'
   run record
   refute_output --partial '"action":"refused"'
   inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+}
+
+@test "a line the intake gate's own rule refuses is refused, BLOCKED, and not planned again" {
+  sheet '' '- the menu lags #from/ar-1\n'
+  leave 'menu lags' agent
+  answer '{"row": "fix(ui): the menu lags", "goal": "no lag", "approach": ["profile"], "checks": ["60 fps"], "size": "s", "split": []}'
+  gated "scratch takes a session's row only as an evidenced fault, source-of-truth work, a plan phase or the person's ask"
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'refused 1'
+  grep -q BLOCKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
+  run record
+  assert_output --regexp '"action":"refused".*intake gate: scratch takes a session'
+  run "$PLAN"
+  assert_success
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
+  inbox | grep -q 'menu lags' || fail "the line left the Inbox"
 }
 
 # agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
@@ -151,6 +191,12 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial 'the daily cap of board scratch is full today; it waits in the Inbox'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
   inbox | grep -q 'the menu lags' || fail "the line left the Inbox"
+  # nor does a kick start a pass that could only say so
+  printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/systemctl.log"\n' >"$SANDBOX/bin/systemctl"
+  chmod +x "$SANDBOX/bin/systemctl"
+  run "$PLAN" --kick
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "a kick started a pass for a line the cap holds: $(cat "$NOTES_FIXTURE/systemctl.log")"
 }
 
 @test "a plan puts its row under an open epic it names, and an epic it invents costs nothing" {
@@ -427,6 +473,7 @@ hold_stubs() {
   assert_output --regexp "^start --profile personal --project scratch --row $id --brief .* --mode plan$"
   run cat "$NOTES_FIXTURE/brief.md"
   assert_output --partial 'reviews the plan: feat(brand): a brand kit #size/l #plan'
+  assert_output --partial 'goal: one kit'
   assert_output --partial 'ExitPlanMode'
   run cat "$SHEET"
   assert_output --regexp "feat\(brand\): a brand kit #size/l #plan .*id:$id "

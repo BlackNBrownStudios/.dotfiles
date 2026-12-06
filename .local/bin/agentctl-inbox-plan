@@ -83,10 +83,11 @@ clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 # holds them and their words: {lane, project (the board it is filed on), since}. The newest such
 # record wins.
 # shellcheck disable=SC2016 # jq source, not shell
-PLAN_LEFT_JQ='[inputs | select(.action == "left" and (.text | type) == "string" and ((.why // "") | startswith("plan: ")))
-  | (.why | capture("^plan: lane (?<lane>agent|human)(; project (?<p>[^;]+))?") // {}) as $w
-  | {key: (.from + "\t" + .text), value: {lane: ($w.lane // "human"), project: ($w.p // .from), since: (.ts // "")}}]
-  | from_entries'
+PLAN_LEFT_JQ='reduce (inputs | select((.text | type) == "string" and ((.action == "left" and ((.why // "") | startswith("plan: "))) or .action == "planned"))) as $r
+  ({}; ($r.from + "\t" + $r.text) as $k
+    | if $r.action == "planned" then del(.[$k])
+      else ($r.why | capture("^plan: lane (?<lane>agent|human)(; project (?<p>[^;]+))?") // {}) as $w
+        | .[$k] = {lane: ($w.lane // "human"), project: ($w.p // $r.from), since: ($r.ts // "")} end)'
 
 # The Inbox lines of one project ($from, `ptask inbox --json` on stdin) left for the planner and not
 # refused since, as JSON lines: {project, from, lane, text, raw, details, since, requested, hold}. A
@@ -347,6 +348,7 @@ file_planned() {
   text="$(jq -r .text <<<"$row")"; raw="$(jq -r .raw <<<"$row")"; hold="$(jq -r .hold <<<"$row")"
   as="$(plan_words "$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)")"
   [ -n "$as" ] || { refused "$from" "the plan named no row" "$text"; return 1; }
+  as="$(line_words "$as" "$text")"
   [ "$hold" = true ] || mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
   size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
@@ -370,11 +372,7 @@ file_planned() {
   errf="$(mktemp)"
   out="$(notes ptask "$from" --exact file "${args[@]}" -- "$raw" 2>"$errf")"; rc=$?
   err="$(<"$errf")"; rm -f -- "$errf"
-  if [ "$rc" = "$GATE_RC" ]; then
-    # The board's intake gate or daily cap: no verdict on the plan, so the line waits for a later pass.
-    say "$from: not filed now, the board's intake gate or daily cap holds it; it waits in the Inbox: $text"
-    KEPT=$((KEPT + 1)); return 3
-  fi
+  [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err"; return; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
   id="$(sed -n '/^  - \[ \] .*<!-- id:\([a-z][a-z0-9]*-[0-9][0-9]*\).*/{s//\1/p;q;}' <<<"$out")"
@@ -392,8 +390,23 @@ file_planned() {
   notes ingest record --action planned --from "$from" --id "$id" --why "$why" -- "$text" >/dev/null \
     || say "$from $id: not recorded as planned"
   [ "$hold" = true ] || return 0
+  local i; local -a dv=()
+  for ((i = 1; i < ${#dets[@]}; i += 2)); do dv+=("${dets[i]}"); done
   hold_row "$(jq -c --arg p "$p" --arg id "$id" --arg l "$lane" --arg t "$as" \
-    '{project: $p, id: $id, lane: $l, text: $t, details: [], profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' <<<"$board")"
+    '{project: $p, id: $id, lane: $l, text: $t, details: $ARGS.positional, profile: (first(.projects[]? | select(.project == $p) | .profile) // "")}' --args "${dv[@]}" <<<"$board")"
+}
+
+# gate_kept <from> <text> <stderr>: a filing the board held (exit GATE_RC). The gate's own rule (a
+# session's row with no evidence, notes gate.rs `refusal`) holds these words for good, so they are
+# refused and no later pass plans them again; the daily cap, a paused board or the intake hold clear,
+# so the line waits in the Inbox. No verdict on the plan either way: returns 3.
+gate_kept() {
+  if [[ "$3" == *"takes a session's row only as"* ]]; then
+    refused "$1" "intake gate: $(tail -n 1 <<<"$3" | clean 160)" "$2"
+    DECLINED=$((DECLINED + 1)); return 3
+  fi
+  say "$1: not filed now, the board's daily cap or intake pause holds it; it waits in the Inbox: $2"
+  KEPT=$((KEPT + 1)); return 3
 }
 
 # hold_row <row json>: start the row as a plan item, for the person to review its plan. Returns 3
@@ -475,14 +488,33 @@ load_rows() {
     return 0
   fi
   ROWS="$(waiting_lines "$1")" || rc=1
-  [ -z "$ROWS" ] || [ "$KICK" = 1 ] || cap_load
+  [ -z "$ROWS" ] || cap_load
   return "$rc"
 }
 
-# cap_waits <line json>: a line whose new agent row its board's daily cap has no room for today waits
-# in the Inbox (KEPT) and costs no call.
+# cap_blocked <line json>: its new agent row has no room under its board's daily cap today.
+cap_blocked() {
+  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" && cap_full "$(jq -r .project <<<"$1")" 1
+}
+
+# kick_wants <rows> <blind> <slots>: whether a pass has work: a line its board's daily cap has room
+# for, or a held line with a review slot (or the queue unread, which that pass reports).
+kick_wants() {
+  local row
+  while IFS= read -r row; do
+    [ -n "$row" ] || continue
+    if [ "$(jq -r .hold <<<"$row")" = true ]; then
+      { [ -n "$2" ] || [ "$3" -gt 0 ]; } && return 0
+    else
+      cap_blocked "$row" || return 0
+    fi
+  done <<<"$1"
+  return 1
+}
+
+# cap_waits <line json>: a line cap_blocked waits in the Inbox (KEPT) and costs no call.
 cap_waits() {
-  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" && cap_full "$(jq -r .project <<<"$1")" 1 || return 1
+  cap_blocked "$1" || return 1
   say "$(jq -r '.from + ": the daily cap of board " + .project + " is full today; it waits in the Inbox: " + .text' <<<"$1")"
   KEPT=$((KEPT + 1))
 }
@@ -532,7 +564,7 @@ main() {
   # at the conf's budget it starts none (budget_skip): kicks come after every triage pass, and each
   # would be a pass that plans nothing.
   if [ "$KICK" = 1 ]; then
-    if grep -q '"hold":false' <<<"$rows" || { grep -q '"hold":true' <<<"$rows" && { [ -n "$blind" ] || [ "$slots" -gt 0 ]; }; }; then
+    if kick_wants "$rows" "$blind" "$slots"; then
       local over v=()
       mapfile -t v < <(budget_conf inbox-plan)
       if over="$(BUDGET_DAY_USD="${v[1]:-}" MAX_CALLS_HOUR="${v[2]:-}" budget_over inbox-plan)"; then
