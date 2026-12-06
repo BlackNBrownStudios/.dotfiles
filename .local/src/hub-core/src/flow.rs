@@ -197,9 +197,6 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
-    /// The registry's actions on a row in this state (`flow.json` `actions`), which the Flow
-    /// table's opened row draws.
-    pub actions: Vec<String>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -319,6 +316,9 @@ pub struct Rail {
     pub absent: bool,
     /// Why the stage registry or the holds could not be read, or that no state has a chip.
     pub stages_error: Option<String>,
+    /// The registry's actions on a row in each state (`flow.json` `actions`), by state id, which
+    /// the Flow table's opened row draws. Every state with any, `waiting` too, which has no node.
+    pub actions: BTreeMap<String, Vec<String>>,
 }
 
 /// One entry of the rail in drawing order.
@@ -853,7 +853,6 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
-            actions: st.actions.clone(),
         }
     }
 
@@ -1116,6 +1115,10 @@ impl Rail {
             error: read.and_then(|r| r.as_ref().err()).cloned(),
             absent: matches!(read, Some(Ok(None))),
             stages_error: stages.error.clone().or(no_chip).or(unseated),
+            actions: (stages.states.iter())
+                .filter(|s| !s.actions.is_empty())
+                .map(|s| (s.id.clone(), s.actions.clone()))
+                .collect(),
             ..Rail::default()
         };
         rail.order = rail.walk().iter().map(|e| e.key().to_string()).collect();

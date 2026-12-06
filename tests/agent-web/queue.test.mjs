@@ -51,13 +51,13 @@ const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
-  node("backlog", "agent backlog", { count: "312", actions: ["start", "promote", "demote", "prio", "drop"], to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
+  node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
   node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h", "Wait median 12m"], table: state("ready") }),
   node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "flow", state: "running", section: "state", only: "waiting" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
     moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
       { id: "ask", kind: "loop", label: "ask", count: 2, path: "running -> waiting", to: "waiting", switch: null, held: false }], table: state("running") }),
-  node("review", "on a PR", { count: "22", table: state("on a PR"), actions: ["item-requeue", "hold-repo"] }),
-  node("done", "done today", { count: "27", table: state("done"), actions: ["item-reopen"] }),
+  node("review", "on a PR", { count: "22", table: state("on a PR") }),
+  node("done", "done today", { count: "27", table: state("done") }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
 const links = (over = {}) => [
   link("intake", "want", "backlog", { count: 520 }),
@@ -68,8 +68,10 @@ const links = (over = {}) => [
 const HEADLINE = "Bottleneck: dispatch held: human: verify.";
 // The drawing order hub-core sends (`Rail::walk`, pinned by its flow tests).
 const ORDER = ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"];
-const rail = ({ nodes: n, links: l, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
-  as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, ...o });
+// Each state's row actions, by state id (flow.json `actions`), waiting's too though it has no node.
+const ACTS = { backlog: ["start", "promote", "demote", "prio", "drop"], review: ["item-requeue", "hold-repo", "item-cancel"], waiting: ["item-cancel"], done: ["item-reopen"] };
+const rail = ({ nodes: n, links: l, actions: a, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
+  as_of: "10:20", stale: false, reading: false, error: null, absent: false, stages_error: null, actions: { ...ACTS, ...a }, ...o });
 // The page head and the rail with its panel. `picked` "" is an entry the human shut, null the
 // rail's own `open` (or the state the URL names).
 const drawStrip = (line, grafana = null, picked = "") => vm.runInContext(`qfl.data = ${JSON.stringify(line && { line, grafana })}; qfl.err = null; qfl.node = ${JSON.stringify(picked)}; qHead() + qFlow()`, ctx);
@@ -929,17 +931,21 @@ test("an opened item carries the row actions its state names in flow.json, and a
   const acts = { queued: ["dispatch-start", "item-return", "item-cancel"], running: ["stop", "item-cancel"] };
   try {
     load(answer([item("a1", { state: "running" })], "running"), { sel: "a1" });
-    run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { running: { actions: acts.running } } }), grafana: null })}`);
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: acts.running } }), grafana: null })}`);
     let h = draw();
     assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it" >Stop and cancel<\/button><\/span>/, "a running item's Cancel says it stops the session");
     assert.doesNotMatch(h, /data-abn="stop"/, "a session's row is not an item's");
     assert.match(h, /data-bump="a1"/);
     load(answer([item("q1")], "ready"), { sel: "q1" });
-    run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { queued: { actions: acts.queued } } }), grafana: null })}`);
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { queued: acts.queued } }), grafana: null })}`);
     assert.match(draw(), /data-abar="item:q1"><button class="btn sm" data-abn="item-return"[^>]*>Return to board<\/button> <button class="btn sm danger" data-abn="item-cancel"[^>]*>Cancel</);
     load(answer([item("p1", { state: "review", repo: "home-config" })], "on a PR"), { sel: "p1" });
     h = draw();
-    assert.match(h, /data-abar="item:p1"><button class="btn sm" data-abn="item-requeue"[^>]*>Back to queue</);
+    assert.match(h, /data-abar="item:p1"><button class="btn sm" data-abn="item-requeue"[^>]*>Back to queue<\/button> <button class="btn sm danger" data-abn="item-cancel"[^>]*>Cancel</, "an item on a PR cancels too");
+    load(answer([item("w1", { state: "waiting" })], "running"), { sel: "w1" });
+    assert.match(draw(), /data-abar="item:w1"><button class="btn sm danger" data-abn="item-cancel"[^>]*>Stop and cancel</, "a waiting item, which has no rail node, cancels from the state's own actions");
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { waiting: [] } }), grafana: null })}`);
+    assert.doesNotMatch(draw(), /data-abar="item:w1"/, "NEGATIVE CONTROL: no actions for waiting, no bar");
     assert.match(h, /data-abar="repo:p1"><button class="btn sm" data-abn="hold-repo"[^>]*>Hold this repo</);
     load(answer([item("p2", { state: "review" })], "on a PR"), { sel: "p2" });
     assert.doesNotMatch(draw(), /data-abar="repo:/, "NEGATIVE CONTROL: no PR repo, no hold");
@@ -951,7 +957,7 @@ test("an opened item carries the row actions its state names in flow.json, and a
     // A detail drawn before /api/action answered fills in when the rows arrive.
     run("AB.rows = null");
     load(answer([item("q2")], "ready"), { sel: "q2" });
-    run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { queued: { actions: acts.queued } } }), grafana: null })}`);
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { queued: acts.queued } }), grafana: null })}`);
     assert.match(draw(), /<span class="abar" data-abar="item:q2"><\/span>/, "the bar is there, empty, while the rows are read");
     run(`AB.rows = ${JSON.stringify(ROWS)}`);
     assert.match(run(`abInner("item:q2")`), /data-abn="item-return"/);
