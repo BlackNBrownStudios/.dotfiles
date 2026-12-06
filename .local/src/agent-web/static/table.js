@@ -150,7 +150,8 @@ function tblHead(t, labels, fixed = false) {
 }
 
 // One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
-// list with no view to change) and its rows, one string or a list of row strings. `cls` adds the
+// list with no view to change; "" for a key/value table with no header) and its rows, one string or
+// a list of row strings. `cls` adds the
 // table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
 // card) is this alone; every data table a page draws comes from here or tblPanel, and
 // tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.

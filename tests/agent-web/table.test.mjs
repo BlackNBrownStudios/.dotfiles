@@ -212,18 +212,19 @@ test("tblPanel draws the panel, the table.tbl, its head and its rows, with a pan
 // may only shrink (the shape of links.test.mjs). It is empty: an entry needs the named reason a
 // conversion has to wait, and an entry whose count is off in either direction fails here.
 const TBL_ALLOW = {};
-const HAND_TABLE = /<table class="tbl[ "]/g;
+const HAND_TABLE = /<table\b[^>]*\bclass=["'][^"']*\btbl\b/g;
 const handTables = (text) => text.split("\n").flatMap((l, i) => (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l) ? [] : Array.from(l.matchAll(HAND_TABLE), () => i + 1)));
 
-test("the table sweep sees a hand-written table.tbl, with a class or two on a line, and skips comments", () => {
+test("the table sweep sees a hand-written table.tbl however its attributes are written, and skips comments", () => {
   const src = [
     "const a = `<div class=\"panel scroll\"><table class=\"tbl\">${h}</table></div>`;",
     "// a hand-built `<table class=\"tbl\">` in a comment",
     "const b = `<table class=\"tbl rrep\">` + `<table class=\"tbl\">`;",
     "const c = tblPanel(head, rows);",
     "const d = `<table class=\"tblx\">`;",
+    "const e = `<table id=\"g\" class=\"tbl\">` + \"<table class='rrep tbl'>\";",
   ].join("\n");
-  assert.deepEqual(handTables(src), [1, 3, 3]);
+  assert.deepEqual(handTables(src), [1, 3, 3, 6, 6], "an id first, single quotes or a second class are still a hand-written table");
 });
 
 test("static/*.js hand-writes no table.tbl: tblTable and tblPanel draw every one", () => {
