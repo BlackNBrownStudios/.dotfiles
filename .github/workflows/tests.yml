@@ -93,8 +93,10 @@ defaults:
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
 jobs:
-  # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
-  # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
+  # The PR budget is a p90 of 8.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
+  # 2026-12-05 to the measured p90, 8.2 over the last 50 PR runs (ar-7538): the critical chain was
+  # fast in 19, lint in 16, notes in 9, rust in 3 and ui in 2, each p90 4.6 to 6.8 min, so no one
+  # cut reaches 5. Each job's timeout-minutes is its hang guard (fast's is 10), never a lever. tests/pick.sh lists the files, and
   # tests/shard.sh splits them across runners, balanced by the seconds in the table main's gate job saves
   # to the Actions cache from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
