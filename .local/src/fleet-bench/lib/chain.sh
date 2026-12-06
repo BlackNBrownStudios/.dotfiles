@@ -73,20 +73,6 @@ lead_untrusted() {
   done
 }
 
-# playtest_blame <board json> -> "<sheet>\t<line>\t<epoch>" for each line of every playtest sheet
-# with an open check on a managed board: the author time git blame gives the line, as a check
-# carries no date of its own (an uncommitted line reads now); "<sheet>\t?\t?" for a sheet git cannot blame
-playtest_blame() {
-  local s
-  jq -r '[.rows[]? | select(.lane == "playtest" and .state == "open" and .automation != false) | .sheet | strings] | unique[]' <<<"$1" |
-    while IFS= read -r s; do
-      git -C "${s%/*}" blame --line-porcelain -M -- "${s##*/}" 2>/dev/null | awk -v s="$s" '
-        substr($0, 1, 1) != "\t" && length($1) >= 40 && $1 ~ /^[0-9a-f]+$/ && NF >= 3 { l = $3 }
-        /^author-time / { print s "\t" l "\t" $2; n++ }
-        END { if (!n) print s "\t?\t?" }'
-    done
-}
-
 # oldest_requested <now> -> the oldest open #requested agent row as {project, id, since, h}, the row
 # behind requested_unstarted_h; nothing when there is none or the board does not read
 oldest_requested() {
@@ -110,8 +96,7 @@ chain_notes() {
     (.orphans // [] | select(. != []) | "orphan_request_rows: " + (map("\(.project):\(.id) (\(.why))") | few)),
     (.blocked // [] | select(. != []) | sort_by(.at) | "next_up_blocked: skipped for a split over 24h ago, oldest first: " + (map("\(.project):\(.id) (\(.rule) \(.at[0:10]))") | few)),
     (.urgent // empty | "stale_urgent_d: oldest is \(.project):\(.id), filed \(.since) (\(.days)d)"),
-    (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few)),
-    (.playtest // [] | select(. != []) | "playtest_waiting_d: oldest open check per game: " + (map("\(.project) \(.game) \(.days)d") | few))' 2>/dev/null
+    (.urgent_boards // [] | select(. != []) | "urgent_per_board: " + (map("\(.project) \(.n)") | few))' 2>/dev/null
   plans_held_note
   plans_loose 2>/dev/null | jq -rs 'select(length > 0) | "plan_rows_loose: no phase takes " + (map("\(.project):\(.row) (\(.plan | split("/") | last))") | .[0:8] | join(", "))
     + (if length > 8 then ", \(length - 8) more" else "" end)' 2>/dev/null
@@ -390,9 +375,8 @@ chain_board() {
       "next_up_blocked=\(.blocked | if . == null then "?" else length end)",
       "stale_urgent_d=\(.urgent.days // 0)",
       "urgent_per_board=\(.urgent_boards | map(.n) | max // 0)",
-      "playtest_waiting_d=\(.playtest | if . == null then "?" else map(.days) | max // 0 end)",
       "done_inline_old=\(.done_old // "?")"' <<<"$bl"
-  else printf '%s=?\n' orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board playtest_waiting_d done_inline_old; fi
+  else printf '%s=?\n' orphan_request_rows next_up_blocked stale_urgent_d urgent_per_board done_inline_old; fi
 }
 
 # chain_prio -> prio_default, ? when the board cannot be read

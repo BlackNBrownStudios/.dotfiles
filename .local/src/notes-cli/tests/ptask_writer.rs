@@ -872,53 +872,12 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
     );
 }
 
+/// The playtest lane is gone (2026-12-01): no `--playtest` flag reads or closes a check.
 #[test]
-fn playtest_add_is_refused_and_done_and_drop_still_close_a_check() {
+fn ptask_has_no_playtest_flag() {
     let h = Home::new("playtest");
-    let pt = |verb: &[&str]| {
-        let mut args = vec!["ptask", "demo", "--playtest"];
-        args.extend_from_slice(verb);
-        h.run(&args)
-    };
-    // the lane is retired (2026-12-01): nothing adds a check, so the sheet is seeded by hand
-    let file = h.0.join("notes/projects/current/demo/playtest.md");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let seeded = "# Playtest\n\n## General\n### PR 7\n- [ ] lobby: two pads join: both spawn <!-- pr:7 -->\n\n### No PR\n- [ ] menu: back exits: you land on the title\n";
-    fs::write(&file, seeded).unwrap();
-    let o = pt(&["add", "arena: throw: the ball arcs"]);
-    assert!(!o.status.success(), "add is refused");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("list, done and drop only"));
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        seeded,
-        "add wrote nothing"
-    );
-
-    // A tick is dated and stays in Done; the nightly sweep rolls off only what the window drops.
-    ok(&pt(&["done", "lobby", "--unverified", "played it"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    let done = laid.find("### Done").expect("a Done section");
-    let row = laid.find("- [x] lobby").expect("the ticked check");
-    assert!(row > done && laid[row..].contains("done:"), "{laid}");
-    ok(&pt(&[
-        "drop",
-        "menu",
-        "--why",
-        "superseded by the arena check",
-    ]));
-    ok(&h.run(&["projects", "--sweep"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    assert!(laid.contains("- [x] lobby"), "kept in the window:\n{laid}");
-    assert!(
-        !laid.contains("menu: back"),
-        "a dropped check rolls off:\n{laid}"
-    );
-    let note = fs::read_to_string(h.0.join("notes/projects/current/demo/agent/versions/v0.1.0.md"))
-        .unwrap();
-    assert!(
-        note.contains("## Playtest done: General\n- [x] menu: back exits"),
-        "{note}"
-    );
+    let o = h.run(&["ptask", "demo", "--playtest", "list"]);
+    assert!(!o.status.success(), "--playtest is refused");
 }
 
 /// A real plan brief: a paragraph break, a nested list, a fenced block with its own indent.

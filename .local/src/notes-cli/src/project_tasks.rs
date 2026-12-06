@@ -312,7 +312,7 @@ impl Pick {
 
     /// The pick for the open rows `hits` it hits, all on `sheet`: unchanged for one or none,
     /// the whole-words row when exactly one is those words whole, else refused naming each
-    /// row's id. The one rule behind [`Pick::resolve_in`] and the playtest verbs.
+    /// row's id. The rule behind [`Pick::resolve_in`].
     pub(crate) fn sole_among(&self, hits: &[&str], sheet: &Path) -> Result<Pick> {
         if hits.len() < 2 {
             return Ok(self.clone());

@@ -438,7 +438,7 @@ pub(crate) fn old_done(content: &str, ctx: &Ctx) -> Vec<std::ops::Range<usize>> 
 
 /// Which of `rows` (each a closed row's first line) the Done window keeps: dated, not dropped,
 /// closed under `done_days` ago, and among the `done_max` newest (ties keep file order). The one
-/// window rule, for the sheets and `playtest.md` alike.
+/// window rule.
 pub(crate) fn kept_done(
     rows: &[&str],
     today: NaiveDate,
@@ -473,9 +473,8 @@ pub(crate) fn stamp_undated(content: &str, saved: &str, today: NaiveDate) -> Str
     }
 }
 
-/// [`stamp_undated`] over the lines in `span` (0-based), for a file whose rows are not under
-/// `## Tasks` (`playtest.md`).
-pub(crate) fn stamp_undated_in(
+/// [`stamp_undated`] over the lines in `span` (0-based).
+fn stamp_undated_in(
     content: &str,
     saved: &str,
     today: NaiveDate,
