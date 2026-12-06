@@ -419,17 +419,13 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
 }
 
 #[test]
-fn cancel_and_bump_are_agent_queue_argv_and_refuse_an_option() {
+fn bump_is_agent_queue_argv_and_refuses_an_option() {
     let fake = Fake::default();
-    cancel(&fake, "w").unwrap();
     bump(&fake, "q", "urgent").unwrap();
-    assert!(cancel(&fake, "--all").is_err());
-    assert!(cancel(&fake, "a b").is_err());
+    assert!(bump(&fake, "--all", "high").is_err());
+    assert!(bump(&fake, "a b", "high").is_err());
     assert!(bump(&fake, "q", "now").is_err());
-    assert_eq!(
-        *fake.calls.borrow(),
-        ["agent-queue cancel w", "agent-queue bump q urgent"]
-    );
+    assert_eq!(*fake.calls.borrow(), ["agent-queue bump q urgent"]);
 }
 
 #[test]

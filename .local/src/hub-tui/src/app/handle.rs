@@ -501,6 +501,18 @@ impl App {
                 self.qv.said = Some(r);
                 self.read_queue();
                 self.read_candidates();
+                self.read_inbox();
+            }
+            Msg::Inbox(r) => {
+                self.qv.read_inbox(*r);
+                if let Some(q) = &self.queue {
+                    let now = jobs::now();
+                    let was = self.qv.selected(q, now).map(|i| i.slug.clone());
+                    self.qv.reselect(was, q, cands_of(&self.candidates), now);
+                }
+                if self.inbox_read.done() {
+                    self.read_inbox();
+                }
             }
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
@@ -662,9 +674,9 @@ impl App {
             KeyCode::BackTab => self.go(Tab::SHOWN[(self.tab.index() + tabs - 1) % tabs]),
             KeyCode::Char('r') => self.refresh_all(),
             KeyCode::Char('o') => {
-                let g = self.infra.as_ref().and_then(|i| i.grafana.clone());
-                if let (Some(g), Some(d)) = (g, self.tab.dashboard()) {
-                    open(&format!("{}/d/{d}", g.trim_end_matches('/')));
+                let i = self.infra.as_ref();
+                if let Some(u) = self.tab.dashboard().and_then(|d| i?.board(d)) {
+                    open(&u);
                 }
             }
             KeyCode::Char('j') | KeyCode::Down => self.scroll += 1,
@@ -711,6 +723,7 @@ impl App {
         }
         if self.tab == Tab::Flow {
             self.read_candidates();
+            self.read_inbox();
             self.read_pipeline();
         }
         if self.tab == Tab::Sessions {

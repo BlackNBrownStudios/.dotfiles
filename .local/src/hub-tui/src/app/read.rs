@@ -1131,7 +1131,70 @@ impl App {
         }
     }
 
-    /// Run a queue cancel, bump or promote in a worker; the answer comes back as Msg::QueueActed.
+    /// The open Inbox fold's read (`hub_core::intake_review`), in a worker: when it opens, on
+    /// entering the Flow tab and on `r` there, and after a Flow action. A shut fold reads nothing.
+    pub fn read_inbox(&mut self) {
+        if self.qv.inbox_open && self.inbox_read.want() {
+            let tx = self.tx.clone();
+            let runner = self.runner.clone();
+            std::thread::spawn(move || {
+                let r = hub_core::intake_review::read(runner.as_ref());
+                let _ = tx.send(Msg::Inbox(Box::new(r)));
+            });
+        }
+    }
+
+    /// Run what the Flow tab's action menu took, through the write its agent-web button makes:
+    /// an action-table row (a session row on the live session holding the item, found now), a
+    /// board write, or a project switch. Each is audited as the web audits it.
+    pub(super) fn run_menu(&mut self, label: String, run: crate::actmenu::Run) {
+        use crate::actmenu::Run;
+        let gather = self.gather;
+        match run {
+            Run::Table { name, args } => {
+                let def = action_table::find(name);
+                let target = args.get("target").cloned().unwrap_or_default();
+                let action = def.as_ref().map_or_else(
+                    || "action.refused".into(),
+                    action_table::audit_action,
+                );
+                let e = entry(&action, &target).to(serde_json::json!(args));
+                self.queue_act(label, e, move |r| {
+                    let def = def.ok_or_else(|| format!("no action {name}"))?;
+                    let mut args = args;
+                    if def.on == action_table::Record::Session {
+                        let at = crate::queuetab::acts::session_of(&gather(r), &target)?;
+                        args.insert("target".into(), at);
+                    }
+                    let ctx = action_table::Ctx {
+                        gather,
+                        ..action_table::Ctx::new(r)
+                    };
+                    action_table::run(&def, &args, true, &ctx)
+                });
+            }
+            Run::Board(w) => {
+                let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
+                self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+            }
+            Run::Switch {
+                profile,
+                project,
+                field,
+                value,
+            } => {
+                let e = entry("settings.project-set", &project).to(
+                    serde_json::json!({ "profile": profile, "field": field, "value": value }),
+                );
+                self.queue_act(label, e, move |r| {
+                    hub_core::projects::set_switch(r, &profile, &project, field, value)
+                });
+            }
+        }
+    }
+
+    /// Run a queue bump, a promote or a menu's write in a worker; the answer comes back as
+    /// Msg::QueueActed.
     pub(super) fn queue_act(
         &mut self,
         label: String,

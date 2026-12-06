@@ -47,6 +47,7 @@ impl App {
         if t == Tab::Flow {
             self.read_queue();
             self.read_candidates();
+            self.read_inbox();
             self.read_pipeline();
         }
         if t == Tab::Projects {
@@ -212,24 +213,24 @@ impl App {
     }
 
     /// The Flow tab's own keys (queuetab.rs): j/k, PgUp/PgDn, space, g/G and Ctrl-d/Ctrl-u
-    /// pick a row or a candidate, `/ f s S x` are the shared table's, Enter opens a row's detail
-    /// and Esc closes it or clears the view, c arms a cancel and +/- move the priority of an
-    /// active item, C folds or opens the candidates (open at first) and p promotes one. The draw keeps the selected row
-    /// in view.
+    /// pick a row, a candidate or an inbox line, `/ f s S x` are the shared table's, Enter opens
+    /// a row's detail and Esc closes it or clears the view, +/- move the priority of an active
+    /// item, C folds or opens the candidates (open at first) and p promotes one, I folds or opens
+    /// the inbox and m approves a line's kept answer. `a` opens the action menu on the selection
+    /// (`queuetab::acts`), `c` opens it at an item's Cancel and `H` opens the picked rail stage's
+    /// switch; while it is open every key is the menu's. The draw keeps the selected row in view.
     pub(super) fn queue_key(&mut self, k: KeyEvent) -> bool {
         // g and G take the page to its very top (the headings) and bottom (the Candidates fold),
         // which keeping the selected row in view alone would stop short of.
-        let typing = self.qv.table.typing.is_some() || self.qv.confirm.is_some();
+        let typing = self.qv.table.typing.is_some() || self.qv.menu.is_some();
         match k.code {
             _ if typing => {}
             KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
             KeyCode::Char('G') | KeyCode::End => self.scroll = usize::MAX / 2,
             _ => {}
         }
-        if !typing && self.rail_key(k) {
-            return true;
-        }
-        match self.qv.key(
+        let took = (!typing && self.rail_key(k))
+            || match self.qv.key(
             k,
             self.queue.as_ref(),
             cands_of(&self.candidates),
@@ -238,11 +239,16 @@ impl App {
         ) {
             queuetab::Ask::Pass => false,
             queuetab::Ask::Done => true,
-            queuetab::Ask::Cancel(slug) => {
-                let e = entry("queue.canceled", &slug);
-                self.queue_act(format!("cancel {slug}"), e, move |r| {
-                    hub_core::queue::cancel(r, &slug)
-                });
+            queuetab::Ask::Menu(arm) => {
+                self.open_menu(arm);
+                true
+            }
+            queuetab::Ask::Switch => {
+                self.open_switch();
+                true
+            }
+            queuetab::Ask::Run(label, run) => {
+                self.run_menu(label, run);
                 true
             }
             queuetab::Ask::Bump(slug, prio) => {
@@ -261,6 +267,56 @@ impl App {
                 self.follow(&l);
                 true
             }
+            };
+        // The rail's inbox and `I` open the fold; an open fold with no read reads now.
+        if self.qv.wants_inbox() {
+            self.read_inbox();
+        }
+        took
+    }
+
+    /// The action menu on the Flow selection: an item's from its state's flow.json actions (at
+    /// `arm`'s confirm for `c`), a candidate's, or, on an inbox line or with the open inbox below
+    /// nothing, the inbox's.
+    fn open_menu(&mut self, arm: Option<&'static str>) {
+        let Some(q) = self.queue.as_ref() else {
+            return;
+        };
+        let now = jobs::now();
+        let cands = cands_of(&self.candidates);
+        let m = if let Some(i) = self.qv.selected(q, now) {
+            let acts = queuetab::acts::actions_of(&self.rail(q, now), i);
+            match arm {
+                Some(_) => queuetab::acts::cancel(i, &acts),
+                None => Ok(queuetab::acts::item(i, &acts)),
+            }
+        } else if let Some(c) = self.qv.selected_cand(q, cands, now) {
+            Ok(queuetab::acts::candidate(c))
+        } else if let Some(r) = self.qv.inbox.as_ref().filter(|_| self.qv.inbox_open) {
+            let l = self.qv.selected_line(q, cands, now);
+            Ok(queuetab::acts::inbox(r, l, &self.qv.approved))
+        } else {
+            Err("j/k onto a row, a candidate or an inbox line (I opens the inbox)".into())
+        };
+        match m {
+            Ok(m) => self.qv.menu = Some(m),
+            Err(e) => self.qv.said = Some(Err(e)),
+        }
+    }
+
+    /// The hold switch of the stage picked on the rail (`[ ]`), as its switch on agent-web's rail.
+    fn open_switch(&mut self) {
+        let Some(q) = self.queue.as_ref() else {
+            return;
+        };
+        let rail = self.rail(q, jobs::now());
+        let m = match self.qv.line.picked(&rail) {
+            Some(hub_core::flow::Pick::Link(l)) => queuetab::acts::link(l),
+            _ => Err("[ ] onto a stage of the rail to switch its hold".into()),
+        };
+        match m {
+            Ok(m) => self.qv.menu = Some(m),
+            Err(e) => self.qv.said = Some(Err(e)),
         }
     }
 

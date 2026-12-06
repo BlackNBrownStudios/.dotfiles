@@ -197,9 +197,8 @@ impl Tab {
     fn dashboard(self) -> Option<&'static str> {
         match self {
             Tab::Home => Some("kb-command-center"),
-            Tab::Overview => Some("kb-agents-overview"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
             | Tab::Reports
             | Tab::Projects
@@ -505,8 +504,10 @@ pub enum Msg {
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
     Queue(Box<Queue>),
-    /// A queue cancel, bump or promote ended: its output, or why it failed.
+    /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
+    /// The Flow tab's inbox read (`hub_core::intake_review`).
+    Inbox(Box<hub_core::intake_review::Review>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.
@@ -796,6 +797,7 @@ pub struct App {
     sessions_read: Read,
     queue_read: Read,
     candidates_read: Read,
+    inbox_read: Read,
     tasks_read: Read,
     proposals_read: Read,
     projects_read: Read,
@@ -970,6 +972,7 @@ impl App {
             sessions_read: Read::default(),
             queue_read: Read::default(),
             candidates_read: Read::default(),
+            inbox_read: Read::default(),
             tasks_read: Read::default(),
             proposals_read: Read::default(),
             projects_read: Read::default(),
