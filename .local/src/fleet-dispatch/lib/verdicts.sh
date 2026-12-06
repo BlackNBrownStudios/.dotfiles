@@ -481,7 +481,9 @@ cmd_route() {
 
 # exits_pass -- the run pass's exits: each skip takes the exit its rule names (skip_exits: the Inbox, the human, a gate)
 # unless promote is held; then the pass records each row's owner (row_state_write), which starved reads, and route_rows
-# moves the unowned ones only when DISPATCH_ROUTE=1 and promote is not held.
+# moves the unowned ones only when DISPATCH_ROUTE=1 and promote is not held. main runs it after the starts, under the
+# pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
+# minutes (2026-12-06).
 exits_pass() {
   stage_held promote >/dev/null || skip_exits; pass_mark exits
   row_state_write || return 0
