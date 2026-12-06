@@ -26,13 +26,15 @@ DAMAGED=${GIT_STORE_FSCK_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/git-store-
 here="$(dirname "$(readlink -f "$0")")"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$here/../../.config/shared-hooks/project-name.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$here/../lib/agent-store.sh"
 
 # stores: fill repos with every store on this machine. A map that is there but cannot be read
 # fails the check (map_err), never a quiet pass over the two stores alone.
 map_err=""
 stores() {
   local map list r; map="$(project_map_file)"
-  list="$(printf '%s\n' "${AGENT_STORE_DIR:-$HOME/.agent}" "${NOTES_DIR:-$HOME/.notes}")"
+  list="$(printf '%s\n' "$(store_root)" "${NOTES_DIR:-$HOME/.notes}")"
   if [ -f "$map" ]; then
     r="$(jq -r '.paths // {} | keys[]' "$map" 2>&1)" && list+=$'\n'"$r" \
       || map_err="git-store-fsck: $map could not be read (${r##*$'\n'}), so no project checkout was checked"

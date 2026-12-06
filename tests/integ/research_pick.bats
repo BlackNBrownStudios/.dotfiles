@@ -281,14 +281,14 @@ repo() {
 
 # The pick's row against the real agent-queue and notes, under a locked sprint on a focus project:
 # research-pick is a runner, so its row waits in the outbox as research-pick's (not dream's), tagged
-# #interrupt; inbox-triage, the ingest runner (by its unit), files that line and the sprint takes it
+# #interrupt; inbox-triage, the intake runner (by its unit), files that line and the sprint takes it
 # into its window.
 # NEGATIVE CONTROL: the same add at --priority low without the tag, as the pick was filed before,
 # waits for the next window. The CI rust job builds notes and sets NOTES_BIN.
 @test "end to end on the real notes: the pick's row waits in the outbox tagged #interrupt, and filed by inbox-triage under a locked sprint it joins it; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP" AGENT_QUEUE_START=0
   unset AGENT_CALLER_FAKE NOTES_PROFILE

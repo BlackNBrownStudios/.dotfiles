@@ -380,7 +380,7 @@ load 'main'
   project game beta "$SANDBOX/repos/game"
   export AGENT_HOLD_DIR="$HOME/.agent/holds"
   # The real agent-hold over setup's always-clear stub: the copied agent-queue calls the one beside it.
-  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"
   agent-hold set critical --kind resource --by coordinator "lockdown" >/dev/null
   agent-hold grant critical ga-1 ga-50 >/dev/null
   row game agent ga-1 "- [ ] fix(game): granted by its id $T #hold/critical <!-- id:ga-1 -->"
@@ -624,11 +624,11 @@ load 'main'
 ptask game --agent tag --add after/gx-9 gx-4
 ptask game --agent tag --add plan gx-5
 ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
-  # a bare design skip goes on the human sheet, a #low needs-person one to improvements.md, each without
-  # its #worker/ tag, and each agent row is dropped naming where it went
-  grep -qxF 'notes --profile bnb ptask game add row gx-2 #tier/1 (agent row gx-2) --detail capability: physical --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  # a bare design skip moves to the human lane, id kept (ar-7495); a #low needs-person one goes to improvements.md
+  # without its #worker/ tag, and that agent row is dropped naming where it went
+  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gx-2' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb improve game --why dispatch skipped it (needs-person): r -- row gx-3 #low #tier/1' "$NOTES_FIXTURE/calls.log"
-  grep -q 'id:gx-2 dropped: on the game sheet: dispatch skipped it (design)' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q 'id:gx-2 ' "$NOTES_FIXTURE/rows.game.human"
   grep -q 'id:gx-3 dropped: kept in game improvements.md' "$NOTES_FIXTURE/rows.game.agent"
   # each exit is on record, and the verdict that carries it is not taken again
   assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" \
@@ -636,7 +636,7 @@ ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
   : > "$NOTES_FIXTURE/calls.log"
   skip_exits
   assert_equal "$EXITS_TAKEN" 0
-  run grep -E 'tag --add|improve|ptask game add|drop' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'tag --add|improve|ptask game (add|lane)|drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # negative control: the dispatch verdict's row was never touched
   run grep -c 'gx-7' "$NOTES_FIXTURE/calls.log"
@@ -648,8 +648,8 @@ ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
   touch "$NOTES_FIXTURE/improve.health"
   skip_exits
   assert_equal "$EXITS_TAKEN" 6
-  grep -q 'ptask game add row gx-3 #low #tier/1 (agent row gx-3)' "$NOTES_FIXTURE/calls.log" || fail "no sheet row for the health row"
-  grep -q 'id:gx-3 dropped: on the game sheet: dispatch skipped it (needs-person)' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q 'ptask game lane human .*gx-3$' "$NOTES_FIXTURE/calls.log" || fail "the health row did not move to the sheet"
+  grep -q 'id:gx-3 ' "$NOTES_FIXTURE/rows.game.human" || fail "$(cat "$NOTES_FIXTURE/rows.game.human")"
   run grep -c 'improve game --why' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   assert_equal "$(jq -r 'select(.key == "gx-3" and .exit) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" sheet
@@ -716,7 +716,7 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   stub agent-queue "[ \"\$1\" != link ] || { echo 'agent-queue: the queue lock is busy' >&2; exit 1; }; exec '$real' \"\$@\""
   run skip_exits
   assert_output --partial 'would not link (agent-queue: the queue lock is busy), so it takes its human exit'
-  grep -q 'id:gx-8 dropped: on the game sheet: dispatch skipped it (needs-person)' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q 'id:gx-8 ' "$NOTES_FIXTURE/rows.game.human" || fail "$(cat "$NOTES_FIXTURE/rows.game.human")"
   assert_equal "$(jq -r 'select(.key == "gx-8" and .exit) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" sheet
 }
 
@@ -864,11 +864,12 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_output --partial 'hold	game	gp-6	design'
   assert_output --partial 'plan	game	gp-5	design'
   skip_exits
-  # a person's rule files its sheet row at the level it had
-  grep -qxF "notes --profile bnb ptask game add row gp-3 #high #tier/1 (agent row gp-3) --detail capability: physical --origin fleet-dispatch" "$NOTES_FIXTURE/calls.log" ||
+  # a person's rule moves the row itself, at the level it had
+  grep -q 'id:gp-3 .*#high\|#high.*id:gp-3 ' "$NOTES_FIXTURE/rows.game.human" &&
+    grep -qxF "notes --profile bnb ptask game lane human --detail capability: physical gp-3" "$NOTES_FIXTURE/calls.log" ||
     fail "gp-3 not kept: $(grep 'gp-3' "$NOTES_FIXTURE/calls.log")"
   # NEGATIVE CONTROL: no held row files a sheet row, drops its agent row or reaches improvements.md
-  run grep -E 'ptask game add row gp-[1256]|drop gp-[1256]|improve game.*gp-[1256]' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask game lane human .*gp-[1256]$|drop gp-[1256]|improve game.*gp-[1256]' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # gp-5 is tagged for its plan first, the epic check is untouched
   grep -qE 'tag --add plan gp-5' "$NOTES_FIXTURE/calls.log" || fail "gp-5 not planned"
@@ -963,13 +964,13 @@ exits: gate 2 improve 1 plan 2 sheet 1'
   assert_output 'sheet	game	gd-1	kind
 improve	game	gd-2	kind
 exits: improve 1 sheet 1'
-  run grep -E 'improve game --why|ptask game add|drop' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'improve game --why|ptask game (add|lane)|drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
   skip_exits
   assert_equal "$EXITS_TAKEN" 2
-  grep -qxF 'notes --profile bnb ptask game add decide(game): pick the map #tier/1 #high (agent row gd-1) --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game lane human gd-1' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb improve game --why dispatch never starts it: kind design is off (kinds.json) -- design(game): a new menu look #tier/1 #low' "$NOTES_FIXTURE/calls.log"
-  grep -q 'id:gd-1 dropped: on the game sheet: dispatch never starts it: kind decide is off' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q 'id:gd-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'gd-1=sheet,gd-2=improve'
   run grep -E 'gd-[345]' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -1012,12 +1013,12 @@ exits: improve 1 sheet 2'
   : > "$NOTES_FIXTURE/calls.log"
   skip_exits
   assert_equal "$EXITS_TAKEN" 3
-  grep -qxF 'notes --profile bnb ptask game add fix(game): move the dns record #tier/3 (agent row gh-1) --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game lane human gh-1' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb improve game --why dispatch never starts it: its text names sudo, on the human-merge list (DISPATCH_T3_SKIP) -- chore(game): rotate the sudo rules #tier/3 #low' "$NOTES_FIXTURE/calls.log"
-  grep -q 'id:gh-1 dropped: on the game sheet: dispatch never starts it: its text names dns' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
   assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.rule)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" \
     'gh-1=human-merge=sheet,gh-2=human-merge=improve,gh-5=human-merge=sheet'
-  run grep -E '(ptask game (add|--agent)|improve game).*gh-[3467]|tag --add plan' "$NOTES_FIXTURE/calls.log"
+  run grep -E '(ptask game (add|lane|--agent)|improve game).*gh-[3467]|tag --add plan' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # each exit is on record, so a second pass over the same board files no copy
   : > "$NOTES_FIXTURE/calls.log"
@@ -1226,16 +1227,21 @@ exits: ask 1'
   assert_equal "$(jq -r 'select(.exit) | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" 'gx-2,gx-3,gx-4,gx-5,gx-6'
 }
 
-@test "skip_exits: a row filed whose agent row will not drop keeps its exit on record, so no later pass files it again" {
+@test "skip_exits: a row kept in improvements.md whose agent row will not drop keeps its exit on record; a lane move notes refuses records none, so a later pass moves it" {
   exits_fixture
-  np() { [[ " $* " != *" drop "* ]] || return 1; local p=$1; shift; notes --profile "$p" "$@"; }
+  local orig; orig=$(declare -f np)
+  np() { [[ " $* " != *" drop "* && " $* " != *" lane "* ]] || return 1; local p=$1; shift; notes --profile "$p" "$@"; }
   run skip_exits
-  assert_output --partial 'skip_exits: game gx-2 is on the game sheet, but the agent row would not drop: drop it by hand'
-  assert_equal "$(jq -r 'select(.key == "gx-2") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" sheet
+  assert_output --partial 'skip_exits: game gx-3 is kept in game improvements.md, but the agent row would not drop: drop it by hand'
+  assert_output --partial 'skip_exits: notes would not move game gx-2 to the human lane'
+  assert_equal "$(jq -r 'select(.key == "gx-3") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" improve
+  assert_equal "$(jq -r 'select(.key == "gx-2") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
   : > "$NOTES_FIXTURE/calls.log"
+  eval "$orig"
   run skip_exits
-  run grep -c 'ptask game add' "$NOTES_FIXTURE/calls.log"
+  run grep -c 'improve game' "$NOTES_FIXTURE/calls.log"
   assert_output 0
+  grep -q 'id:gx-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gx-2 not moved on the later pass"
 }
 
 @test "skip_exits: a #low row an open row gates #after/ on goes to the human sheet, not improvements.md, so the gate has a row to follow" {
@@ -1243,25 +1249,23 @@ exits: ask 1'
   row game agent gx-8 "- [ ] row gx-8 #after/gx-3 $T <!-- id:gx-8 -->"
   board_row game agent gx-8 '["after/gx-3"]' '[]'
   skip_exits
-  grep -qxF 'notes --profile bnb ptask game add row gx-3 #low #tier/1 (agent row gx-3) --detail capability: physical --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log"
-  grep -q 'id:gx-3 dropped: on the game sheet' "$NOTES_FIXTURE/rows.game.agent"
+  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gx-3' "$NOTES_FIXTURE/calls.log"
+  grep -q 'id:gx-3 ' "$NOTES_FIXTURE/rows.game.human"
   run grep -c 'improve game' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   assert_equal "$(jq -r 'select(.key == "gx-3") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" sheet
 }
 
-@test "skip_exits: a row sent to the sheet takes its dependents' #after/ gates along in the same pass, so queue-starved never reads them dead (ar-3172)" {
+@test "skip_exits: a row sent to the sheet keeps its id, so its dependents' #after/ gates stay live and queue-starved never reads them dead (ar-3172, ar-7495)" {
   printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
   row game agent gx-2 "- [ ] row gx-2 $T <!-- id:gx-2 -->"
   row game agent gx-8 "- [ ] row gx-8 $T #after/gx-2 <!-- id:gx-8 -->"
-  # the notes stand-in files no sheet row, so the copy the sheet exit writes is there from the start
-  row game human hm-2 "- [ ] row gx-2 (agent row gx-2) <!-- id:hm-2 -->"
   skipv gx-2 needs-person
   skip_exits
-  grep -q 'id:gx-2 dropped: on the game sheet' "$NOTES_FIXTURE/rows.game.agent"
-  # NEGATIVE CONTROL: before ar-3172 gx-8 kept #after/gx-2 until the next pass's reap
-  grep -q '^- \[ \] row gx-8 .*#after/hm-2 <!-- id:gx-8 -->' <(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q 'id:gx-2 ' "$NOTES_FIXTURE/rows.game.human"
+  # the gate is untouched: it names the same open row, now on the human lane
+  grep -q '^- \[ \] row gx-8 .*#after/gx-2 <!-- id:gx-8 -->' <(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   GATES_LOADED=''
   run dead_holds
   assert_output ''

@@ -446,7 +446,7 @@ fn default_surface_profile() -> String {
 struct RawProfile {
     root: String,
     /// `automation = false`: board automation leaves this profile's sheets alone (the sweep,
-    /// `doctor --projects`, propose, migrate-rows; inbox-triage and fleet-dispatch read it from
+    /// `doctor --projects`, propose; inbox-triage and fleet-dispatch read it from
     /// the `automation` field of `notes board --json`). For an org whose tracker is elsewhere
     /// (a work profile tracked in another tool). Read-only views still show it. Default on.
     #[serde(default = "default_true")]
@@ -1131,12 +1131,9 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     })
 }
 
-/// The daily cap's per-host ledger dir: `intake` in the agent store (`$AGENT_STORE_DIR`, else `~/.agent`).
+/// The daily cap's per-host ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
 fn intake_ledger_dir() -> PathBuf {
-    std::env::var_os("AGENT_STORE_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".agent"))
-        .join("intake")
+    agent_core::store::path("intake")
 }
 
 /// Every profile NAME this machine lists, sorted. Cross-profile aggregation

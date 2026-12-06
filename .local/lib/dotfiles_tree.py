@@ -1,0 +1,23 @@
+"""What the tree checks (fact-owners, agent-store-check) read in common: the code trees of this
+repo, the private overlay's checkout, and a file's lines without its comment lines."""
+import os
+import re
+import subprocess
+
+HOME = os.path.expanduser("~")
+# The code trees: every tracked file there but docs is code (hooks, skill scripts, settings).
+TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
+_COMMENT = re.compile(r"^\s*(#|//)")
+
+
+def private_root():
+    """The private overlay's checkout ($DOTFILES_PRIVATE, else ~/.dotfiles-private), None where it
+    is not a checkout (public CI)."""
+    p = os.environ.get("DOTFILES_PRIVATE") or os.path.join(HOME, ".dotfiles-private")
+    r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return p if r.returncode == 0 and os.path.realpath(r.stdout.strip()) == os.path.realpath(p) else None
+
+
+def code_lines(lines):
+    """The lines that are not a `#` or `//` comment."""
+    return [ln for ln in lines if not _COMMENT.match(ln)]

@@ -137,7 +137,7 @@ review_stack() {
 # work in a dead hold; <item file> names it for the stack check alone.
 # gate: aq-hold-for
 hold_for() {
-  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames
+  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" hold_why
   local -a afters
   HOLD="" HOLD_DEAD="" HOLD_STACK="$(review_stack "$dep" "$tags" "$after")"
   # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
@@ -193,15 +193,9 @@ hold_for() {
         memo "$tag" ask_pending "${tag#ask:}"
         [ -z "$MEMO_V" ] || { ! ask_dead "$MEMO_V" || HOLD_DEAD=1; HOLD="$tag ($MEMO_V)${HOLD_DEAD:+, dead: that ask is closed and never releases it; settle-after --all sends it back to its row}"; return; } ;;
       hold:?*)
-        memo "$tag" hold_pending "${tag#hold:}"
-        # Held, an item still passes on a grant to its row, epic or plan (item_grant_names): the
-        # hold stands for the rest, so no desk turn is taken either.
-        if [ -n "$MEMO_V" ] && [ -n "${3:-${4-}}" ]; then
-          gnames="$(item_grant_names "${3:-${4-}}")"
-          memo "$tag@$gnames" hold_pending "${tag#hold:}" "$gnames"
-          [ -n "$MEMO_V" ] || continue
-        fi
-        [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; }
+        # An item that passes on a grant takes no desk turn either: the hold stands for the rest.
+        hold_tag "$tag" "${3:-${4-}}" || continue
+        [ -z "$hold_why" ] || { HOLD="$tag ($hold_why)"; return; }
         [ -n "${DESK_SCAN-}" ] || desk_wait "${tag#hold:}" "$tags" "${3-}"
         [ -z "$HOLD" ] || return 0 ;;
       # The board form of a gate (at/..., rbw/...) is read by nothing on an item: it holds with the wrong shape of rbw:
@@ -573,6 +567,28 @@ hold_pending() {
   [ "$rc" -eq 1 ] && [ -n "$out" ] || { echo "agent-hold check failed, exit $rc"; return; }
   printf '%s\n' "${out#held: "$1" }"
 }
+
+# hold_tag <hold:resource tag> [<item file>] -> sets the caller's hold_why to why agent-hold holds that
+# resource, empty when it is free; returns 1 when it holds but the item passes on a grant to its row,
+# epic or plan (item_grant_names). A hold that grants no name passes none, so its items read no names
+# and ask no check of their own: under a hold on 20 queued items those two forks each cost a listing a
+# second (ar-7706). memo sets the caller's MEMO_V, as in hold_for.
+hold_tag() {
+  local gnames
+  memo "$1" hold_pending "${1#hold:}"
+  hold_why="$MEMO_V"
+  [ -n "$hold_why" ] && [ -n "${2-}" ] || return 0
+  memo "grants:${1#hold:}" hold_grants "${1#hold:}"
+  [ -n "$MEMO_V" ] || return 0
+  gnames="$(item_grant_names "$2")"
+  memo "$1@$gnames" hold_pending "${1#hold:}" "$gnames"
+  hold_why="$MEMO_V"
+  [ -n "$hold_why" ]
+}
+
+# hold_grants <resource> -> the names that agent-hold resource's hold grants (agent-hold grants), or `?`
+# when agent-hold cannot say, so hold_for asks the item's own check as it would for a grant.
+hold_grants() { "$AQ_HOLD" grants "$1" 2>/dev/null || echo "?"; }
 
 # rbw_pending <folder>/<name> <rbw_listing output> -> why that Bitwarden entry still holds an item, or
 # nothing once rbw lists it (folder up to the first /). rbw_listing reads the list: read-only, so it never prompts and never reads a secret: only

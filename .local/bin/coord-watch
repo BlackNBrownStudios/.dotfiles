@@ -27,7 +27,9 @@ set -euo pipefail
 
 : "${COORD_WATCH_LOG:=$HOME/.local/state/notes/ingest.jsonl}"
 # store-sync feed_pulled writes it, local to this machine (the store's untracked .sync/).
-: "${COORD_WATCH_PULLED:=${AGENT_STORE_DIR:-$HOME/.agent}/.sync/pulled.jsonl}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+: "${COORD_WATCH_PULLED:=$(store_root)/.sync/pulled.jsonl}"
 : "${COORD_WATCH_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/coord-watch}"
 # Lines re-read on each arm before the cursor filter: about two weeks of the record's usual rate.
 REPLAY_LINES=20000

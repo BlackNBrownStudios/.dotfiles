@@ -97,6 +97,17 @@ fn the_inbox_count_is_the_scope_s_or_every_projects() {
     assert_eq!(f.inbox(None), 5);
     assert_eq!(f.inbox(Some(("bnb", "b"))), 3);
     assert_eq!(f.inbox(Some(("bnb", "none"))), 0);
+    // the feed's own total (the outbox too) is the fleet-wide count; a scope still reads its project
+    let f = Feed {
+        waiting: Some(waiting::Waiting {
+            total: 9,
+            outbox: 4,
+            sheets: 5,
+        }),
+        ..f
+    };
+    assert_eq!(f.inbox(None), 9);
+    assert_eq!(f.inbox(Some(("bnb", "b"))), 3);
 }
 use std::cell::RefCell;
 

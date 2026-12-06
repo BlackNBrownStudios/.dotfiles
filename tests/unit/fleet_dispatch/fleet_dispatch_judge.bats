@@ -145,6 +145,27 @@ EOF
   grep -qF 'There are 3 rows above. Return exactly 3 verdicts' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
 }
 
+@test "judge: the prompt lists each capabilities.md key with its act, so a key means that act (ar-7495)" {
+  stub judge-stub 'printf "%s" "$2" > "$NOTES_FIXTURE/prompt"; echo "{\"verdicts\":[]}"'
+  printf '%s\n' '## The human'"'"'s' '| Key | Action | Why |' '|---|---|---|' '| `store-credential` | make a store upload key | store-console |' '## Other' '| `not-a-key` | x | y |' > "$SANDBOX/caps.md"
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
+  run judge "$(c a)"
+  grep -qxF '## Human-only acts (capabilities.md)' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  grep -qxF -- '- store-credential: make a store upload key' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+  run grep -c 'not-a-key' "$NOTES_FIXTURE/prompt"
+  assert_output 0
+  # the block ends before a blank line, so ## Answer stays its own section
+  run grep -B1 -xF '## Answer' "$NOTES_FIXTURE/prompt"
+  assert_output $'\n## Answer'
+  # NEGATIVE CONTROL: with no readable doc the prompt carries no acts block, and the rows still go
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  run judge "$(c a)"
+  run grep -c 'Human-only acts' "$NOTES_FIXTURE/prompt"
+  assert_output 0
+  grep -qF 'There are 1 rows above.' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
+}
+
 @test "judge: the call's schema holds the reply to exactly as many verdicts as rows (ucp-469)" {
   DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
   stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; echo "{\"verdicts\":[]}"'
@@ -332,7 +353,9 @@ EOF
     [ -n "$f" ] || fail "no item for gm-${k%:*}"
     assert_equal "$(qfield "$f" priority) $(qfield "$f" from)" "${k#*:} board:game:gm-${k%:*}"
   done
-  assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.human")" 5
+  # each queued human row moved to the agent board, id kept (ar-7495)
+  assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.agent")" 5
+  assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.human")" 0
 }
 
 @test "promote: a row whose item already finished ok is never queued again; a human row goes back recorded failed" {
@@ -420,8 +443,9 @@ EOF
   assert_success
   assert_output --partial 'queued game: gm-3'
   f=$(qitem queued gm-3)
-  assert_equal "$(qfield "$f" priority) $(qfield "$f" from) $(qfield "$f" lane)" 'low board:game:gm-3 human'
-  grep -qF -- '- [/] the row #low' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  # the human's Start makes the row agent work: it and its item move to the agent board (ar-7495)
+  assert_equal "$(qfield "$f" priority) $(qfield "$f" from) $(qfield "$f" lane)" 'low board:game:gm-3 agent'
+  grep -qF -- '- [/] the row #low' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
 }
 
 # A promote under a dispatch caller (fleet-triage triage promotes its reds from a service, kind dispatch) is a capped

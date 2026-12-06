@@ -839,14 +839,10 @@ impl Default for InnerOn {
 }
 
 impl App {
-    /// The Flow tab's rail over the queue `q` at `now`, its agent backlog the Candidates read's.
+    /// The Flow tab's rail over the queue `q` at `now`.
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
-        let backlog = match &self.candidates {
-            Some(Ok(c)) => c.backlog_at(now),
-            _ => None,
-        };
-        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, backlog, now)
+        hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
     }
 
     pub fn new(tab: Tab, tx: Sender<Msg>) -> App {
@@ -905,7 +901,7 @@ impl App {
             queue: None,
             qv: QueueView::default(),
             candidates: None,
-            queue_dir: queue_dir(),
+            queue_dir: hub_core::queue::store_dir(),
             tasks: None,
             proposals: None,
             night: None,
@@ -1056,16 +1052,6 @@ fn cands_of(c: &Option<Result<Candidates, String>>) -> &[Candidate] {
         Some(Ok(c)) => c.shown(),
         _ => &[],
     }
-}
-
-/// agent-queue's store, as agent-queue finds it.
-fn queue_dir() -> PathBuf {
-    std::env::var_os("AGENT_QUEUE_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/queue")
-        })
 }
 
 /// Whether a changed path is a queue item: agent-queue writes `<state>/<slug>.md` and

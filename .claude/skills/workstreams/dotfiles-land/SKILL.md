@@ -57,7 +57,7 @@ grep -nE "$DOMAIN|mosquitto|ntfy|nas\.|192\.168|10\.|/\.notes|SOPS|age1|BEGIN [A
 
 Clean + not-ignored -> PUBLIC. Any hit -> PRIVATE (add it to the public `.gitignore` blocklist so
 the deployed mirror stays ignored, and track the source in the private repo). Precedent: generic
-`notes-termux-bootstrap`/`journal-create`/`notes-mobile` are public; infra-bearing
+`notes-termux-bootstrap`/`notes-mobile` are public; infra-bearing
 `notes-bootstrap`/`notes-sync`/`notes-watch` are private.
 
 ## Step 2 - a cross-repo change is TWO PRs

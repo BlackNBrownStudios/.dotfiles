@@ -126,7 +126,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           (run-tags.jsonl beside the ledger), which the hub's release graph joins;
                           the ledger is never rewritten. Exit 1 when a log could not be read
 
-Each pass also refreshes the PR store, SCHEDULES_PRS_DIR (~/.agent/prs), one file per repo of the
+Each pass also refreshes the PR store, SCHEDULES_PRS_DIR (else the prs store), one file per repo of the
 list (a prs-only repo is read for this alone: no runs, schedules or quarantine), <owner>__<repo>.jsonl (Forgejo: <host>__<owner>__<repo>.jsonl), one JSON row per PR each time
 it changes, kept forever and compacted like the ledger; a row updated before the newest one the store or the read holds
 (a lagging page) is dropped, never appended. A PR's row is its newest by updated_at, not its last line: store-sync merges

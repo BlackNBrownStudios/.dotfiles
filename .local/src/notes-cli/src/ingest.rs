@@ -1,4 +1,4 @@
-//! The ingest record: one JSONL event per line an intake step moved, filed or left, and per
+//! The chain event log: one JSONL event per line an intake step moved, filed or left, and per
 //! row a CLI verb wrote, at `<state_dir>/ingest.jsonl`. It is the one source for "what happened
 //! to this row": `notes log` and the inbox status page read it, and the triager's eval scores
 //! against it. Hand edits never pass through here; vault git history holds those. Runtime
@@ -249,17 +249,19 @@ pub fn record(p: &Profile, ev: &Event) {
     }
 }
 
-/// The lines of a fleet worker's record (`input`) this record should take: those of a queue item
-/// that `have` does not hold word for word, and the instant the next read starts from (two hours
-/// before the newest any line of `input` carries).
-/// A line that does not read as an event is skipped; one with no item is the worker's own
-/// intake or board write, which its own notes sync carries.
+/// The lines of a fleet worker's record (`input`) this record should take: every event `have`
+/// does not hold word for word, and the instant the next read starts from (two hours before the
+/// newest any line of `input` carries). A line that does not read as an event is skipped.
+/// A row write with no item counts too: notes sync carries the worker's sheets, never its
+/// record, so fleet-bench dated a row reopened on a worker by its first add (tr-550, ar-6525).
 fn lines_to_import<'a>(
     have: &std::collections::HashSet<&str>,
     input: &'a str,
 ) -> (Vec<&'a str>, Option<String>) {
     let mut newest: Option<(chrono::DateTime<chrono::FixedOffset>, String)> = None;
     let mut take: Vec<&str> = vec![];
+    // A worker's first read, with no cursor, is its whole record: tens of thousands of lines.
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for l in input.lines() {
         let Ok(e) = serde_json::from_str::<Event>(l) else {
             continue;
@@ -269,10 +271,7 @@ fn lines_to_import<'a>(
                 newest = Some((at, e.ts.clone()));
             }
         }
-        if e.item.as_deref().is_some_and(|i| !i.is_empty())
-            && !have.contains(l)
-            && !take.contains(&l)
-        {
+        if !have.contains(l) && seen.insert(l) {
             take.push(l);
         }
     }
@@ -285,9 +284,9 @@ fn lines_to_import<'a>(
     (take, cursor)
 }
 
-/// Append the queue-item events of a fleet worker's record that this one lacks: a worker keeps
-/// its own `ingest.jsonl`, so what its sessions did to an item (moved it to done, merged it)
-/// never reached the record the pipeline reads. Returns how many lines it took and the instant the
+/// Append the events of a fleet worker's record that this one lacks: a worker keeps its own
+/// `ingest.jsonl`, so what its sessions did to an item (moved it to done, merged it) or to a
+/// row (added, reopened, moved it) never reached the record the pipeline and fleet-bench read. Returns how many lines it took and the instant the
 /// next read starts from, which the caller hands back to the worker's reader.
 pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String>)> {
     let path = path(p);
@@ -603,7 +602,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_import_takes_only_the_item_lines_it_lacks_and_reports_the_newest_instant() {
+    fn an_import_takes_every_line_it_lacks_row_writes_too_and_reports_the_newest_instant() {
         let line = |ts: &str, item: Option<&str>| {
             serde_json::to_string(&Event {
                 ts: ts.to_string(),
@@ -614,17 +613,19 @@ mod tests {
         };
         let held = line("2026-11-23T12:00:00-08:00", Some("a"));
         let new = line("2026-11-23T12:05:00-08:00", Some("a"));
+        // A row write (a reopen, no item) is taken too: the worker's sync carries its sheet, not
+        // this record (tr-550, ar-6525).
         let itemless = line("2026-11-23T12:09:00-08:00", None);
         let input = format!("{held}\n{new}\n{itemless}\nnot json\n");
         let have = std::collections::HashSet::from([held.as_str()]);
         let (take, newest) = lines_to_import(&have, &input);
-        assert_eq!(take, vec![new.as_str()]);
+        assert_eq!(take, vec![new.as_str(), itemless.as_str()]);
         assert_eq!(
             newest.as_deref(),
             Some("2026-11-23T10:09:00.000000000-08:00")
         );
         let (again, _) = lines_to_import(
-            &std::collections::HashSet::from([held.as_str(), new.as_str()]),
+            &std::collections::HashSet::from([held.as_str(), new.as_str(), itemless.as_str()]),
             &input,
         );
         assert!(again.is_empty());

@@ -47,11 +47,17 @@ cmd_list() {
     queued | running | waiting | review | done) states="$state" ;;
     *) die "--state is queued, running, waiting, review, done, active or all" ;;
   esac
-  # shellcheck disable=SC2086
-  # A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
-  # missing (plans_orphaned) would read every item as gone.
-  local items; items="$(collect $states ${date:+--date "$date"} ${since:+--since "$since"})" || die "could not read the queue"
+  # shellcheck disable=SC2206 # states is a word list
+  local sel=($states ${date:+--date "$date"} ${since:+--since "$since"}) items
   [ -n "$points" ] || [ -n "$json" ] || points=1
+  # A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
+  # missing (plans_orphaned) would read every item as gone. --json alone prints from the listing's own
+  # jq, one item a line: a second jq over a 6-day listing's 7 MB cost 0.2 s (ar-7706).
+  if [ -z "$points" ]; then
+    snap_json "$(order_filter "${sel[@]}") | .[]" "${sel[@]}" || die "could not read the queue"
+    return 0
+  fi
+  items="$(collect "${sel[@]}")" || die "could not read the queue"
   [ -z "$points" ] || items="$(sizing_join "$items")"
   if [ -n "$json" ]; then
     jq -c '.[]' <<<"$items"

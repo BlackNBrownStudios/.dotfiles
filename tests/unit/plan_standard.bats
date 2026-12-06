@@ -275,11 +275,14 @@ owned() {
   assert_output --partial 'names .local/src/notes-cli/x.rs'
 }
 
-@test "an Owners: line with a real row key or writer file passes, and so does none: rg <query>" {
+@test "an Owners: line with a real row key, writer file or store passes, and so does none: rg <query>" {
   run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, .local/src/agent-queue/lib/add.sh')"
   assert_success
   assert_output ''
   run gate untyped "$(owned '`.local/bin/foo`.' 'none: rg -n "my_fact" .local/bin')"
+  assert_output ''
+  # a store by its registry name
+  run gate untyped "$(owned '`.local/bin/foo`.' '`kinds`, holds')"
   assert_output ''
 }
 

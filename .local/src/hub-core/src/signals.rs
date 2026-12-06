@@ -346,7 +346,7 @@ mod tests {
             );
             std::fs::write(holds.join(name), text).unwrap();
         };
-        put("critical", "resource", "human", 2);
+        put("critical", "resource", "human", 8);
         // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet.
         put("row-x-1", "resource", "fleet-dispatch", 3);
         put("fresh", "resource", "human", 0);
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(s["budget"][0]["runner"], "dream");
         assert_eq!(s["holds"].as_array().unwrap().len(), 1, "{}", s["holds"]);
         assert_eq!(s["holds"][0]["resource"], "critical");
-        assert_eq!(s["holds"][0]["held"], "held 2d by human");
+        assert_eq!(s["holds"][0]["held"], "held 8d by human");
         assert_eq!(s["unreadable"], json!([]));
 
         // A missing surface dir is no unreadable source either: nothing reads it.

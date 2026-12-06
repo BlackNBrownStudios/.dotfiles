@@ -73,7 +73,7 @@ cmd_due() {
   elif [ -z "$holds" ] && [ "$verdict" = CLEAR ]; then
     # The pace line owns only why=park parks (a missing why is a park); any other why's owner resumes it.
     local f; owned=""
-    for f in "${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"/*; do
+    for f in "$PARKED_DIR"/*; do
       [ -f "$f" ] && owned+="$(awk -F= '$1=="why"{w=$2} $1=="target"{t=$2} END{if (w!="" && w!="park") print t}' "$f")"$'\n'
     done
     parked="$(jq -r --arg owned "$owned" "$KEPT_JQ$PANE_TAG_JQ"'

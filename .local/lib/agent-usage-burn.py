@@ -52,6 +52,9 @@ from collections import Counter, defaultdict
 from pathlib import Path
 from types import SimpleNamespace
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agent_store import store_dir  # noqa: E402
+
 # A plain wait: a sleep, an until-loop, a read of a background task's output. A CI wait is a
 # `gate` line of time-use.conf (time_use_class).
 WAIT_RE = re.compile(r"(^|[;&|\s(])sleep\s+\d|\buntil\b.*;\s*do\b|/tasks/[^\s'\"]+\.output")
@@ -988,7 +991,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     rates, unfit = fit_rates(price_samples(end))
     state = env.get("XDG_STATE_HOME", f"{home}/.local/state")
     # only a model the window had too little to fit is carried; a fit tried and rejected stays unpriced
-    carried = {m: r for m, r in carried_rates(env.get("TOKENS_DIR", f"{home}/.agent/token-usage")).items()
+    carried = {m: r for m, r in carried_rates(env.get("TOKENS_DIR") or store_dir("token-usage")).items()
                if m not in rates and unfit.get(m, CARRY_UNFIT) == CARRY_UNFIT}
     fitted, rates = set(rates), {**rates, **carried}
     measured = measured_in_window(start, end)
@@ -1067,7 +1070,7 @@ def fleet_cost(start, end, acc, reg_last, by_sid, by_tmux, passes, env, home):
     top = max([billed[o] / priced[o] - 1 for o in billed if billed[o] >= HELPER_MIN_BILLED] + [0.0])
 
     gateway = sum(float(r["value"][1]) for r in prom(f"sum(increase(litellm_spend_metric_total[{int(end - start)}s]))", end))
-    other, other_rows, other_unpriced = other_harnesses(start, end, env.get("OUTCOMES_ROOT", f"{home}/.agent/outcomes"))
+    other, other_rows, other_unpriced = other_harnesses(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"))
     other = {k: {"usd": round(v["usd"], 2), "sessions": v["sessions"], "priced": v["priced"], "source": ",".join(sorted(v["sources"])) or None}
              for k, v in other.items()}
     by_session += other_rows
@@ -1194,8 +1197,8 @@ def scan_burn(proj_root, start, end):
 
 def load_sources(start, end, env, home):
     """The registry's billed sessions and the merged PRs of the window, each from its root (env or home default)."""
-    n, cost, by_acct, by_proj, reg_last = registry(start, end, env.get("SESS_ROOT", f"{home}/.agent/sessions"))
-    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT", f"{home}/.agent/outcomes"))
+    n, cost, by_acct, by_proj, reg_last = registry(start, end, env.get("SESS_ROOT") or store_dir("sessions"))
+    prs, prs_by_sess = merged_prs(start, end, env.get("OUTCOMES_ROOT") or store_dir("outcomes"))
     return SimpleNamespace(n=n, cost=cost, by_acct=by_acct, by_proj=by_proj, reg_last=reg_last,
                            prs=prs, prs_by_sess=prs_by_sess)
 
@@ -1435,8 +1438,8 @@ def main():
     acc = scan_burn(env.get("PROJECTS_ROOT", f"{home}/.claude/projects"), start, end)
     src = load_sources(start, end, env, home)
     ctx_all = sum(b["input"] + b["cache_write"] + b["cache_read"] for b in acc["kind"].values())
-    by_sid, by_tmux = queue_index(env.get("AGENT_QUEUE_DIR", f"{home}/.agent/queue"))
-    passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR", f"{home}/.agent/shepherd"))
+    by_sid, by_tmux = queue_index(env.get("AGENT_QUEUE_DIR") or store_dir("queue"))
+    passes = shepherd_passes(env.get("FLEET_SHEPHERD_DIR") or store_dir("shepherd"))
     try:
         d, cost_error = fleet_cost(start, end, acc, src.reg_last, by_sid, by_tmux, passes, env, home), None
     except PromError as e:

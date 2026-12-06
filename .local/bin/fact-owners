@@ -3,9 +3,9 @@
 
   fact-owners check [--doc DOC] [--cells|--pins|--copies|--generated|--debt|--rows] [FILE...]
   fact-owners scan  [--doc DOC]          what the generated rules and the copy regexes find that no Debt entry covers
-  fact-owners count [--unowned|--debt|--json]
+  fact-owners count [--unowned|--debt|--json]   rows=N owner_debt=N unowned=N: unowned counts copies of the N rowed facts only
   fact-owners files                      the tracked files the copies are looked for in
-  fact-owners names [--doc DOC]          the names a plan's `Owners:` line may use: each row's key and each writer's file
+  fact-owners names [--doc DOC]          the names a plan's `Owners:` line may use: each row's key, each writer's file, each store
 
 The Owners table in .local/src/docs/fleet-states.md names each fact's writer, its home, a forbidden
 copy (a `grep -E` regex), its lock, its pinning tests and its Debt: known copies still to remove,
@@ -14,6 +14,9 @@ not Debt, on a Debt entry that no longer matches (delete it), on a Debt count ab
 `Debt pinned: N` line, and on the generated rules of .config/fact-owners/rules.json: vocabulary
 literals, raw-input reads, config-key readers and schema tags. Rules and rows are data; this file
 is the mechanism. Why: the table alone covered only facts that had already drifted.
+
+It measures the facts that have a row, never the project: where an agent store lives and who
+writes it is the store registry's (.config/agent-stores/stores.json, checked by agent-store-check).
 """
 import json
 import os
@@ -23,25 +26,19 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+from dotfiles_tree import HOME, TREES, code_lines, private_root  # noqa: E402
 
-HOME = os.path.expanduser("~")
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 DOC_REL = ".local/src/docs/fleet-states.md"
 RULES_REL = ".config/fact-owners/rules.json"
+STORES_REL = ".config/agent-stores/stores.json"
 BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime", f) for f in ("agent/README.md", "README.md")]
-TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
 # The private repo's code: its bin, its lib and its skill scripts (model-lane), where
 # public CI cannot look. Why: VOIDABLE got in there, 36 minutes after UNRATED_ENDS (private #707).
 PRIVATE_TREES = [".local/bin/", ".local/lib/", ".claude/"]
 COLS = ["fact", "writer", "home", "copy", "lock", "pinned", "debt"]
 SEP = "\x1e"
 KNOWN_FLAGS = {"cells", "pins", "copies", "generated", "debt", "rows", "unowned", "json"}
-
-
-def private_root():
-    p = os.environ.get("DOTFILES_PRIVATE") or os.path.join(HOME, ".dotfiles-private")
-    r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return p if r.returncode == 0 and os.path.realpath(r.stdout.strip()) == os.path.realpath(p) else None
 
 
 PRIVATE = private_root()
@@ -102,10 +99,6 @@ def fn_body(path, fn):
             if re.match(end, ln):
                 break
     return out
-
-
-def code_lines(lines):
-    return [ln for ln in lines if not re.match(r"^\s*(#|//)", ln)]
 
 
 def takes_flock(path, fn):
@@ -191,6 +184,23 @@ def row_names(doc):
             if ":" in s:
                 out.add(s.split(":")[0])
     return out
+
+
+def store_names():
+    """The store registry's names, which a plan's `Owners:` line may name too (planning.md): $AGENT_STORES_REGISTRY
+    (tests), else the repo's, as agent-store.sh reads it. None with no registry, so the table's names still stand;
+    a registry that is there but unreadable exits 2 naming it, never a quiet empty set."""
+    path = os.environ.get("AGENT_STORES_REGISTRY") or os.path.join(ROOT, STORES_REL)
+    if not os.path.exists(path):
+        return set()
+    try:
+        with open(path) as f:
+            stores = json.load(f)["stores"]
+        if not isinstance(stores, dict):
+            raise TypeError("stores is not an object")
+        return set(stores)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        sys.exit(f"fact-owners: cannot read the store registry {path}: {e}")
 
 
 # ---- the table's own checks (moved from tests/unit/fleet_states_doc.bats) ----------------------
@@ -565,6 +575,20 @@ def unowned(doc, files):
     return n
 
 
+def count_line(doc, files, flags):
+    """What `count` prints: rows=N leads, since unowned counts copies of the rowed facts only."""
+    rows = rows_of(doc)
+    d = sum(len(debt_entries(r)) for r in rows)
+    u = unowned(doc, files)
+    if "unowned" in flags:
+        return str(u)
+    if "debt" in flags:
+        return str(d)
+    if "json" in flags:
+        return json.dumps({"owner_debt": d, "unowned": u})
+    return f"rows={len(rows)} owner_debt={d} unowned={u}"
+
+
 def main(argv):
     if not argv or argv[0] not in ("check", "scan", "count", "files", "names"):
         print(__doc__.strip().split("\n\n")[0], file=sys.stderr)
@@ -586,21 +610,14 @@ def main(argv):
             files.append(a)
         i += 1
     if cmd == "names":
-        print("\n".join(sorted(row_names(doc))))
+        print("\n".join(sorted(row_names(doc) | store_names())))
         return 0
     files = files or owned_files()
     if cmd == "files":
         print("\n".join(files))
         return 0
     if cmd == "count":
-        d = sum(len(debt_entries(r)) for r in rows_of(doc))
-        u = unowned(doc, files)
-        if "unowned" in flags:
-            print(u)
-        elif "debt" in flags:
-            print(d)
-        else:
-            print(json.dumps({"owner_debt": d, "unowned": u}) if "json" in flags else f"owner_debt={d} unowned={u}")
+        print(count_line(doc, files, flags))
         return 0
     if cmd == "scan":
         bad = check_generated(doc, files) + check_copies(doc, files)

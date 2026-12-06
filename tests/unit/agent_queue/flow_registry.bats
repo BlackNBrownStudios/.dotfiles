@@ -15,6 +15,12 @@
 #       P6, ar-7265): ARCHITECTURE.md "Words" is the one picture, so its diagram names each arrow, and its entries that open
 #       "the arrow from", "the loop from" and "the exit from" name each arrow, loop and exit (ar-7237's names); QUEUE.md
 #       holds no copy. A planted extra of each kind is the negative control. Read from the overlay, so skipped like (c).
+#   (e) each state and arrow points at its one home (plan can-we-do-a-frolicking-mitten P2, ar-7719): a `doc` that is a
+#       heading of a file in either repo, a `table` and `actions` in their shapes (hub-core flow/tests.rs holds each table to
+#       a layout.rs section and each action to an action_table row), a state's `switch` that is no arrow's tag, no `switch`
+#       on an arrow (its hold is its switch), an arrow's `passes` a sentence when set (P6, ar-7723), and each loop's and
+#       exit's `governed_by` naming an arrow or null. Planted
+#       errors of each kind are the negative controls; the doc headings are read from the overlay, so skipped like (c).
 # DOTFILES_PRIVATE names the overlay checkout (default ~/.dotfiles-private, the main checkout, which lacks the file
 # until the private PR lands); run it from a worktree with DOTFILES_PRIVATE pointing at the sibling private worktree.
 # Each check takes the file as an argument, so a negative control runs it on a planted copy.
@@ -62,6 +68,30 @@ missing_bounds() {
   comm -23 <(jq -r '.states[].bound // empty' "$1" | sort) <(sed -nE 's/^([a-z0-9_]+)=.*/\1/p' "$KPI" | sort)
 }
 
+# heading_anchors <file.md> -> each heading's anchor, GitHub's way (trailing space trimmed, lowercased, punctuation but -
+# and _ dropped, each space a -), one a line; a line in a ``` or ~~~ fence is no heading. A repeated heading's -1 suffix is
+# not made, so a doc must point at the first of two equal headings
+heading_anchors() {
+  awk '/^(```|~~~)/ {f = !f; next} !f && /^#+ / {sub(/^#+ +/, ""); sub(/[ \t]+$/, ""); print tolower($0)}' "$1" |
+    sed -E 's/[^a-z0-9 _-]//g; s/ /-/g'
+}
+
+# check_doc_homes <flow.json> -> each state or arrow whose `doc` is no file of either repo or names no heading of it, one
+# a line; none when every step's doc is a heading that exists
+check_doc_homes() {
+  local kind id doc path file root
+  while IFS=$'\t' read -r kind id doc; do
+    path=${doc#\~/}
+    path=${path%%#*}
+    file=""
+    for root in "$REPO_ROOT" "$PRIVATE"; do
+      [ -f "$root/$path" ] && { file="$root/$path"; break; }
+    done
+    [ -n "$file" ] || { echo "$kind $id: doc $doc is no file of either repo"; continue; }
+    heading_anchors "$file" | grep -qxF -- "${doc##*#}" || echo "$kind $id: doc $doc names no heading of $path"
+  done < <(jq -r '(.states[] | ["state", .id, .doc // ""]), (.arrows[] | ["arrow", .id, .doc // ""]) | @tsv' "$1")
+}
+
 # check_docs <flow.json> <ARCHITECTURE.md> -> each name one side has and the other lacks, one a line; none when
 # Words names exactly the registry's arrows (diagram and entries), loops and exits
 check_docs() {
@@ -103,6 +133,20 @@ check_schema() {
       | "ledger_other \(.stage // "?"): needs a stage, a why and string actions"),
     ((.not_arrows // [])[] | select((.id | type) != "string" or (.why | type) != "string") | "not_arrows \(.id // "?"): needs an id and a why"),
     (.arrows[]? | select((.folds | type) != "array") | "arrow \(.id // "?"): folds is not a list"),
+    ((((.states // []) | map(. + {kind: "state"})) + (if (.arrows | type) == "array" then .arrows | map(. + {kind: "arrow"}) else [] end))[] | . as $s
+      | (if ($s.doc | type) == "string" and ($s.doc | test("^~/[^#]+#[a-z0-9_-]+$")) then empty else "\($s.kind) \($s.id // "?"): doc is not ~/<path>#<anchor>" end),
+        (if ($s.table | type) == "string" and ($s.table | test("^[a-z0-9-]+/[a-z0-9-]+$")) then empty else "\($s.kind) \($s.id // "?"): table is not <tab>/<section>" end),
+        (if ($s.actions | type) == "array" and all($s.actions[]; type == "string" and length > 0) then empty else "\($s.kind) \($s.id // "?"): actions is not a list of action ids" end)),
+    ([.arrows[]?.tag | strings] as $tags
+      | (.states[]? | select((has("switch") | not) or (.switch != null and ((.switch | type) != "string" or (.switch | test("^#[a-z0-9-]+/[a-z0-9/-]+$") | not))))
+          | "state \(.id // "?"): switch is missing or neither a page tag (#<word>/<word>) nor null"),
+        (.states[]? | select((.switch | type) == "string") | . as $st | select($tags | index($st.switch)) | "state \(.id): switch \(.switch) is the tag of an arrow, its one home")),
+    (.arrows[]? | select(has("switch")) | "arrow \(.id // "?"): has a switch, but the switch of an arrow is its hold"),
+    (.arrows[]? | select(has("passes") and ((.passes | type) != "string" or (.passes | length) == 0))
+      | "arrow \(.id // "?"): passes is not a sentence"),
+    ([.arrows[]?.id] as $aids | (((.loops // []) | map(. + {kind: "loop"})) + ((.exits // []) | map(. + {kind: "exit"})))[] | . as $m
+      | select(($m | has("governed_by") | not) or ($m.governed_by != null and (($m.governed_by | type) != "string" or ($aids | index($m.governed_by) | not))))
+      | "\($m.kind) \($m.id // "?"): governed_by is missing or names no arrow"),
     (.arrows[]? | select((.ledger.stage | type) != "string" or (.ledger.actions | type) != "array" or (.ledger.actions | length) == 0)
       | "arrow \(.id // "?"): ledger needs a stage and a non-empty actions list"),
     (.arrows[]? | . as $a | (.ledger.forward // null) as $f
@@ -218,6 +262,41 @@ check_schema() {
   run check_schema "$BATS_TEST_TMPDIR/t.json"
   assert_output --partial 'state inbox: no chip'
   assert_output --partial 'state waiting: has a chip'
+}
+
+@test "negative control: a step with no doc, a table and actions out of shape, a state switch on an arrow tag, an arrow switch, a bad governed_by, an empty passes are reported" {
+  jq '.states[0] |= del(.doc) | .states[1].table = "candidates" | .arrows[0].actions = "hold-set" | .states[2].switch = "#dispatch/off"
+      | .states[3].switch = "off" | .arrows[1].switch = "promote" | .loops[0].governed_by = "nowhere" | .exits[0] |= del(.governed_by)
+      | .arrows[0].passes = "" | .arrows[2].passes = ["x"]' \
+    "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_schema "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'state inbox: doc is not ~/<path>#<anchor>'
+  assert_output --partial 'state backlog: table is not <tab>/<section>'
+  assert_output --partial 'arrow intake: actions is not a list of action ids'
+  assert_output --partial 'state queued: switch #dispatch/off is the tag of an arrow, its one home'
+  assert_output --partial 'state running: switch is missing or neither a page tag'
+  assert_output --partial 'arrow promote: has a switch, but the switch of an arrow is its hold'
+  assert_output --partial 'loop requeue: governed_by is missing or names no arrow'
+  assert_output --partial 'exit dropped: governed_by is missing or names no arrow'
+  assert_output --partial 'arrow intake: passes is not a sentence'
+  assert_output --partial 'arrow dispatch: passes is not a sentence'
+  refute_output --partial 'arrow promote: passes'
+}
+
+@test "each step's doc is a heading of a file in either repo: the public one resolves here, every one with the overlay" {
+  run check_doc_homes "$FIXTURE"
+  refute_output --partial 'arrow dispatch:'
+  has_private || skip "private: $PRIVATE is not a checkout, the overlay's doc headings unchecked"
+  run check_doc_homes "$REAL"
+  assert_output ''
+}
+
+@test "negative control: a doc in no file of either repo, and a doc anchor that is no heading, are reported" {
+  jq '.arrows[0].doc = "~/no/such/file.md#x" | .arrows[2].doc = "~/.local/src/fleet-dispatch/docs/contract.md#no-such-heading"' \
+    "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  run check_doc_homes "$BATS_TEST_TMPDIR/t.json"
+  assert_output --partial 'arrow intake: doc ~/no/such/file.md#x is no file of either repo'
+  assert_output --partial 'arrow dispatch: doc ~/.local/src/fleet-dispatch/docs/contract.md#no-such-heading names no heading of .local/src/fleet-dispatch/docs/contract.md'
 }
 
 @test "negative control: a planted bound that kpi-thresholds lacks is reported" {

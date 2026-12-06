@@ -17,7 +17,7 @@ owners_kpi() { timeout 60 $BENCH_OWNERS_CMD count --json 2>/dev/null | jq -ce 'o
 # ask_kpi <now> -> the ask KPIs, the same shape, or {} when agent-ask cannot be read.
 # human_answered_per_day: the human's touches in the window, a day, on the asks that reach them one at a
 # time: answered by the human, or answered in the asking session (answer_note "in session: ", closed_reason
-# "replied in session", or no answered_by, an in-session capture from before the field existed), dated by
+# "replied in session", or no answered_by, which an in-session close still leaves empty), dated by
 # answered_at, else closed_at. One at a time is what agent-ask cmd_batch leaves out of the daily Decisions
 # batch: judge_level critical or unscored, an approval, or an audit (audit_of; plan lively-penguin P5, ar-4078; it replaced the
 # count of answers outside the asking chat, Go78lB, 2026-11-10).
@@ -551,7 +551,7 @@ cmd_skills() {
     .skills[] | "| \(.skill) | \(.items) | \(.cancelled) | \(c(.landed_rate; .landed; .rated)) | \(.failed) | \(c(.held_rate; .held; .landed)) | \(if .ci_prs == 0 then "-" else "\(.ci_red_per_pr) (\(.ci_prs) PRs)" end) | \(c(.first_pass_share; .first_pass; .gated)) | \(c(.fixed_rate; .fixed; .fix_tried)) | \(if .reds == null then "?" else c(.reds_held_rate; .reds_held; .reds) end) |"' <<<"$j"
 }
 
-# landed_events -> the ingest record's events that say where a row came from or what it is for
+# landed_events -> the chain event log's events that say where a row came from or what it is for
 # (added, filed, tagged), one {action, from, id, ts, by, origin, why, text} a line; rc 1 unreadable
 landed_events() {
   [ -r "$BENCH_INGEST" ] || return 1
@@ -573,7 +573,7 @@ landed_events() {
 landed_json() {
   local t="$1" p="$2" since items reds read=true REDS_DAYS=$LANDED_DAYS
   since=$(( t - LANDED_DAYS * 86400 ))
-  [ -r "$BENCH_INGEST" ] || { say "landed: the ingest record cannot be read ($BENCH_INGEST)"; return 1; }
+  [ -r "$BENCH_INGEST" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
     || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
   # reds_items reads the done items by the day they finished, the same days as above
@@ -665,7 +665,7 @@ cmd_landed() {
       "| \($name | ascii_downcase) | Landed | Share | Cost | Cost share | Held | KPI claims | Reds |",
       "|---|---|---|---|---|---|---|---|",
       ($rows[] | "| \(.[$k]) | \(.landed) | \(.share // "-") | $\(.cost_usd) | \(.cost_share // "-") | \(c(.held; .landed)) | \(kpi) | \(reds) |");
-    "landed \(.project): \(.landed) items finished ok with a PR in the last \(.days) days, $\(.cost_usd) (\(.priced) priced). Source reads the ingest record, which starts \(.ingest_since // "nowhere"): a row filed before it is pre-log.",
+    "landed \(.project): \(.landed) items finished ok with a PR in the last \(.days) days, $\(.cost_usd) (\(.priced) priced). Source reads the chain event log, which starts \(.ingest_since // "nowhere"): a row filed before it is pre-log.",
     table("kind"; "Kind"; .by_kind), table("source"; "Source"; .by_source), table("target"; "Target"; .by_target)' <<<"$j"
 }
 
@@ -961,7 +961,7 @@ cmd_kpi() {
   elif [ "$json" = 1 ]; then jq -c . <<<"$t"; else kpi_table "$t"; fi
 }
 
-# inflow_events <project> -> the ingest record's row events of one project's agent lane that say where a row
+# inflow_events <project> -> the chain event log's row events of one project's agent lane that say where a row
 # came from or how it ended (added, filed, done, settled, dropped, dup, reopened), one JSON object a line.
 # rc 1 when the record cannot be read.
 inflow_events() {
@@ -988,7 +988,7 @@ cmd_inflow() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads cmd_inflow --project "$project" --days "$days" "${json_flag[@]}"; return; }
   bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)' > "$BENCH_READ_CACHE/inflow.board" && [ -s "$BENCH_READ_CACHE/inflow.board" ] \
     || { say "inflow: the board feed cannot be read"; return 1; }
-  inflow_events "$project" > "$BENCH_READ_CACHE/inflow.events" || { say "inflow: the ingest record cannot be read ($BENCH_INGEST)"; return 1; }
+  inflow_events "$project" > "$BENCH_READ_CACHE/inflow.events" || { say "inflow: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
   jq -rn --arg p "$project" --argjson days "$days" --argjson t "$(now)" --arg json "$json" \
     --slurpfile e "$BENCH_READ_CACHE/inflow.events" --slurpfile f "$BENCH_READ_CACHE/inflow.board" "$JQ_LIB"'
     def day: .[0:10];
@@ -1058,7 +1058,7 @@ churn_rows() {
   inflow_events agent-runtime | jq -sc --argjson m "$merges" --argjson cap "$cap" "$JQ_LIB$CHURN_JQ"'churn_rows($m; $cap)'
 }
 
-# churn_kpi <now> -> the churn KPI object, the same shape as comms_kpi; {} when the ingest record cannot be read
+# churn_kpi <now> -> the churn KPI object, the same shape as comms_kpi; {} when the chain event log cannot be read
 churn_kpi() {
   local ch
   ch=$(churn_rows) || { echo '{}'; return 0; }
@@ -1081,7 +1081,7 @@ cmd_churn() {
   done
   case "$days" in ""|*[!0-9]*|0) say "churn: --days is a whole number of days"; return 2 ;; esac
   [ "$check" = 0 ] || [ "$days" -ge "$CHURN_RUN_DAYS" ] || days=$CHURN_RUN_DAYS
-  ch=$(churn_rows) || { say "churn: the ingest record cannot be read ($BENCH_INGEST)"; [ "$check" = 0 ] && return 1; return 2; }
+  ch=$(churn_rows) || { say "churn: the chain event log cannot be read ($BENCH_INGEST)"; [ "$check" = 0 ] && return 1; return 2; }
   rows=$(jq -nc --argjson t "$(now)" --argjson n "$days" --argjson ch "$ch" '
     ($t | strflocaltime("%Y-%m-%d")) as $today
     | [range($n; -1; -1) | ($t | strflocaltime("%Y-%m-%d") + "T12:00:00Z" | fromdateiso8601) - . * 86400 | strftime("%Y-%m-%d")]

@@ -41,7 +41,8 @@ PAYLOAD=""
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 
-[ -f "${AGENT_SPIN_DOWN_DIR:-$HOME/.agent/spin-down}/$SID.request" ] && exit 0
+SPIN_DIR="${AGENT_SPIN_DOWN_DIR:-$(store_dir spin-down)}" || exit 0
+[ -f "$SPIN_DIR/$SID.request" ] && exit 0
 MARKS="${XDG_STATE_HOME:-$HOME/.local/state}/self-close"
 [ -e "$MARKS/$SID" ] && exit 0
 

@@ -30,7 +30,7 @@ setup() {
   # nor the real boards, epics or doctor: the chain KPIs read ? unless a test serves them
   export BENCH_VERDICTS_CMD=false   # nor the real dispatch judge
   export BENCH_PROFILE=personal BENCH_ADMISSION_CMD=false BENCH_LESSONS_CMD=false BENCH_DONE_ITEMS_CMD=false BENCH_BOARD_CMD=false BENCH_BOARD_IDS_CMD=false BENCH_PROJECTS_CMD=false BENCH_HUB_PROJECTS_CMD=false BENCH_DOCTOR_LAST="$SANDBOX/doctor.last" BENCH_DOCS_CLEANUP_DIR="$SANDBOX/docs-cleanup" BENCH_INGEST="$SANDBOX/ingest.jsonl"
-  export BENCH_STEPS_CMD=false BENCH_INBOX_CMD=false BENCH_MIX_CMD=false   # nor the real ingest record, inboxes or class mix
+  export BENCH_STEPS_CMD=false BENCH_MIX_CMD=false   # nor the real chain event log or class mix
   export BENCH_CHURN_MERGES_CMD=false   # nor the real merge log: the churn KPIs read no merges unless a test serves them
   export BENCH_INTAKE_CMD=false   # nor the real notes ingest record: the cap KPIs read null unless a test serves its day counts
   export BENCH_STOPPED_CMD=false PIPELINE_SNAPSHOT="$SANDBOX/pipeline/pipeline.json" FLEET_LEASE=false   # nor the real dispatch, snapshot or lease (no tick pushes to a peer)
@@ -315,7 +315,7 @@ chain_fixture() {
   item fin done high board:game:g-2 '{"pr":"o/other#9","merged":"abc123","outcome":"landed"}' > "$DONE"
   printf '#!/usr/bin/env bash\necho "$*" >> "%s.calls"\ncat "%s"\n' "$DONE" "$DONE" > "$SANDBOX/bin/done-stub"
   BJSON="$SANDBOX/board.json" PJSON="$SANDBOX/projects.json"
-  jq -cn '{rows: [{project: "game", lane: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
+  jq -cn '{totals: {backlog: 0}, rows: [{project: "game", lane: "agent", state: "doing", id: "g-1", type: "fix", tags: ["of/g-0"]},
                    {project: "game", lane: "human", state: "open", id: "g-0", type: "epic", tags: []},
                    {project: "tools", lane: "human", state: "open", id: "t-0", type: "epic", tags: []},
                    {project: "tools", lane: "agent", state: "open", id: "t-1", type: "fix", tags: ["of/t-0"]}],
@@ -345,9 +345,6 @@ pipeline_fixture() {
   at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
   printf '%s\n' chain_drift_max=0 chain_inbox_drift_max=0 step_age_p90_queued_max=180 step_age_p90_running_max=120 >> "$KPI_THRESHOLDS"
   export BENCH_ITEMS_CMD=items-stub BENCH_DONE_ITEMS_CMD=done-stub BENCH_BOARD_CMD=board-stub BENCH_STEPS_CMD=steps-stub
-  export BENCH_INBOX_CMD=inbox-stub
-  printf '#!/usr/bin/env bash\necho %q\n' '["one","two","three"]' > "$SANDBOX/bin/inbox-stub"
-  chmod +x "$SANDBOX/bin/inbox-stub"
   Q=$(item q1 queued high board:game:g-2 "{\"queued\":\"$(at 7200)\",\"ready\":\"$(at 7200)\"}")
   R=$(item r1 running high human "{\"queued\":\"$(at 10000)\",\"started\":\"$(at 3600)\"}")
   W=$(item w1 waiting high human "{\"queued\":\"$(at 20000)\",\"started\":\"$(at 9000)\",\"waiting\":\"$(at 600)\"}")
@@ -355,7 +352,8 @@ pipeline_fixture() {
   items_stub "$Q" "$R" "$V" "$W"
   DONE="$SANDBOX/done.jsonl" BJSON="$SANDBOX/board.json" RJSON="$SANDBOX/steps.json"
   { item d1 done high human "{\"finished\":\"$(at 1800)\"}"; item d0 done high human "{\"finished\":\"$(at 90000)\"}"; } > "$DONE"
-  jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{rows: [
+  jq -cn --arg d "$(date -u -d "@$((T0 - 3 * 86400))" +%F)" '{inbox: {total: 3, outbox: 3, sheets: 0, projects: [], lines: [{source: "outbox", text: "one"}, {source: "outbox", text: "two"}, {source: "outbox", text: "three"}]},
+    totals: {backlog: 2}, rows: [
     {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-1", since: $d},
     {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-2", since: $d},
     {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-3", since: $d},

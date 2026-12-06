@@ -10,7 +10,7 @@
 // Promote (the action table's `promote`) opens the PR that makes it the default.
 // Intake holds the gates on new agent rows: the daily and queue caps, and each project's own intake
 // and inbox beside the rows its cap admitted and refused today (`notes ingest cap`). The fleet switch
-// is the intake stage's hold (`agent-hold set intake`), set on Switches.
+// is the intake stage's hold (`agent-hold set intake`), set on Flow's intake connector.
 // Projects holds each project's dispatch, share and focus. A project switch
 // posts /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches and Watches are settings-live.js.
@@ -196,7 +196,7 @@ function settingsIntake(d) {
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
   const caps = items.map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
   const today = ik.error ? `<div class="set-row"><span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span></div>` : "";
-  const fleet = `<div class="muted fold">Every board at once: the intake hold, <code>agent-hold set intake</code>, or Switches with resource <code>intake</code>. Only the person's own words (<code>--want</code>) and work already on the board pass while it is held.</div>`;
+  const fleet = `<div class="muted fold">Every board at once: the intake hold, the intake switch in <a href="${hrefTo("tab", "flow")}">Flow</a> or <code>agent-hold set intake</code>. Only the person's own words (<code>--want</code>) and work already on the board pass while it is held, and only the human releases a hold they set.</div>`;
   return secHead("set-intake", "Intake", d.projects.error ? null : d.projects.rows.length) +
     `<div class="panel">${today}${caps}${fleet}</div>` + settingsIntakeProjects(d, ik);
 }

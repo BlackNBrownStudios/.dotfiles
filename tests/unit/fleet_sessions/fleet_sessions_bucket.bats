@@ -326,23 +326,6 @@ SH
   [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
 }
 
-@test "end to end: a legacy session:window ledger dedupes on its session, not on a pane id a tmux restart reused" {
-  # 2026-11-17: six Nov-11 session:window_index ledgers read as pane ledgers, their %pane ids matched no live pane,
-  # so 7 PARKED rows showed, 4 beside a live claude in the same session.
-  landed_fixture
-  mkdir -p "$HOME/.agent/parked"
-  printf '%s\n' session=s1 server=lab target=lab/s1:3 pane=%99 direct=0 pid=1 session_id=sid-2 \
-    "cwd=$SANDBOX/wt" from= status=idle why=park "parked=$(( $(date +%s) - 1800 ))" 'resume=claude --resume sid-2' \
-    > "$HOME/.agent/parked/s1:3"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
-  # Negative control: a legacy ledger whose session has no live claude is still a PARKED row
-  sed -i 's|^session=s1|session=s9|; s|target=lab/s1:3|target=lab/s9:3|' "$HOME/.agent/parked/s1:3"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -sr 'map("\(.target) \(.bucket)") | sort | join(",")' <<<"$output")" = 'lab/s1:1 LANDED,lab/s9:3 PARKED' ]
-}
-
 @test "end to end: a park whose pane is gone, or sits in a session made after the park, is no PARKED row; an unreadable server decides nothing (ar-2679)" {
   # 2026-11-17: dotfiles-agent-2/4/6/16/17:1 and home-config-agent-10:1 ledgers outlived a lab restart (panes
   # %1156-%1325 gone), so the pace line told the shepherd to unpark a second claude into a live window.
@@ -788,6 +771,44 @@ SH
   rm "$f"
   FLEET_HOST=elsewhere run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
   [[ "$stderr" == *"no live session sid-w"* ]]
+}
+
+# ar-7707: the holder's close --self ran a whole pass, a queue listing among it, about 10 s each time.
+@test "close --self on the lease holder: its own tick's now answers it with no pass; any other answer runs the fresh collect (ar-7707)" {
+  bats_require_minimum_version 1.5.0
+  export CLAUDE_CODE_SESSION_ID=sid-h FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
+  tick_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
+  # Every agent-queue run is logged: a pass lists the queue, the tick's row does not.
+  printf '#!/usr/bin/env bash
+echo "$*" >> %q
+exec %q "$@"
+' "$SANDBOX/aq.calls" "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  tick_doc "$now" '{"session_id":"sid-h","bucket":"DONE","idle_min":0,"blockers":[]}'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  [ ! -e "$SANDBOX/aq.calls" ] || ! grep -q '^list' "$SANDBOX/aq.calls"
+  # NEGATIVE CONTROL: a tick row that keeps it is not the answer: the fresh collect is, and this
+  # sandbox's pass has no such session.
+  tick_doc "$now" '{"session_id":"sid-h","bucket":"WORKING","blockers":["PR #9 open"]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 2
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  grep -q '^list' "$SANDBOX/aq.calls"
+  # Nor is a stale tick, or one with no row for this session.
+  tick_doc "$(( now - 1200 ))" '{"session_id":"sid-h","bucket":"DONE","blockers":[]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  tick_doc "$now" '{"session_id":"other","bucket":"DONE","blockers":[]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  # Nor a tick that could not read a source: its rows kept their last cells (ar-2839).
+  jq -nc --argjson t "$now" '{generated_epoch: $t, unreadable: ["agent-queue"], sessions: [{session_id: "sid-h", bucket: "DONE", blockers: []}]}' > "$f"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
 }
 
 @test "close --self on a fleet worker: a PR merged since the holder's store polled reads merged here (ar-5947)" {

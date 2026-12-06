@@ -10,7 +10,11 @@
 
 RUNNERS_HOLD_HOST="runners.$(uname -n | cut -d. -f1)"
 RUNNERS_HOLDS=(runners "$RUNNERS_HOLD_HOST")
-RUNNERS_HOLD_DIR="${AGENT_HOLD_DIR:-$HOME/.agent/holds}"
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# Tried quietly at load: agentctl sources this on every worker, jq or not, and runners_held reads no dir. A
+# reader of RUNNERS_HOLD_DIR resolves it loudly when the load could not (agentctl-inbox-triage).
+RUNNERS_HOLD_DIR="${AGENT_HOLD_DIR:-$(store_dir holds 2>/dev/null)}"
 RUNNERS_HOLD_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-hold"
 RUNNERS_HELD=""   # the resource the last runners_held found held, for a caller that is not a subshell
 

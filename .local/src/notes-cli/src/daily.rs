@@ -675,7 +675,7 @@ pub(crate) fn watches_page(p: &Profile) -> status::Page {
     }
 }
 
-/// Every profile's project dirs, by name: the ingest record is the machine's, so a filing can
+/// Every profile's project dirs, by name: the chain event log is the machine's, so a filing can
 /// land in any profile's project.
 pub(crate) fn all_project_dirs() -> Vec<(String, PathBuf)> {
     crate::config::all_profile_names()
@@ -712,7 +712,7 @@ fn inbox_page_scored(p: &Profile, fresh: bool) -> status::Page {
     inbox_page_in(p, &all_project_dirs(), score.as_deref())
 }
 
-/// The triage score the last fresh inbox page read, next to the ingest record.
+/// The triage score the last fresh inbox page read, next to the chain event log.
 fn score_cache(p: &Profile) -> PathBuf {
     crate::ingest::path(p).with_file_name("inbox-triage-score")
 }
@@ -816,6 +816,19 @@ struct InboxDay {
     links: InboxLinks,
     reports: Vec<String>,
     decisions: Vec<String>,
+}
+
+impl InboxDay {
+    /// What waits (the outbox plus every sheet's `## Inbox`, the count `board --json` carries as
+    /// `.inbox`) and how much of it is the outbox, for the page's stat line.
+    fn waiting_words(&self) -> String {
+        let sheets: usize = self.inboxes.iter().map(|(_, _, n)| n).sum();
+        format!(
+            "{} waiting ({} in the outbox)",
+            self.waiting.len() + sheets,
+            self.waiting.len()
+        )
+    }
 }
 
 /// Each project's sheet on a lane (project, agent lane), as the wikilink target.
@@ -947,18 +960,12 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
         .iter()
         .map(|(k, s)| (k.clone(), config::wikilink(&p.vault, s)))
         .collect();
-    let mut waiting = crate::outbox::lines(p).unwrap_or_default();
-    let mut seen = std::collections::HashSet::new();
-    waiting.retain(|l| seen.insert(l.text.clone()));
+    let waiting = crate::waiting::outbox(p);
     // Each sheet's `## Inbox` that holds lines, both lanes.
     let mut inboxes: Vec<(String, bool, usize)> = Vec::new();
-    for (n, _) in dirs {
+    for (n, d) in dirs {
         for lane in [Lane::Human, Lane::Agent] {
-            let count = sheets
-                .get(&(n.clone(), lane == Lane::Agent))
-                .and_then(|s| fs::read_to_string(s).ok())
-                .map(|c| crate::sheet::inbox_lines(&c).len())
-                .unwrap_or(0);
+            let count = crate::waiting::sheet_lines(d, lane).len();
             if count > 0 {
                 inboxes.push((n.clone(), lane == Lane::Agent, count));
             }
@@ -1082,10 +1089,10 @@ fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
     status::Page {
         feed: status::Feed::Inbox,
         stat: Some(format!(
-            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {} in the outbox, {} captured{}",
+            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {}, {} captured{}",
             day.today,
             day.asks.len(),
-            day.waiting.len(),
+            day.waiting_words(),
             day.captures.len(),
             score.map(|s| format!("; triage score {s}")).unwrap_or_default()
         )),
@@ -1263,7 +1270,7 @@ fn row(attention: bool, i: usize, head: String, detail: Vec<(String, String)>) -
 }
 
 /// Publish the inbox page and take any `## Inbox` section out of the note. The page is owned
-/// by the machine that runs the intake sweep, the one holding the ingest record: that record
+/// by the machine that runs the intake sweep, the one holding the chain event log: that record
 /// is per-machine state, so a second machine rendering the page from its own (empty) record
 /// would fight the first through the vault's git sync.
 fn refresh_inbox(p: &Profile, log: &Logger, note: &Path) -> Result<()> {

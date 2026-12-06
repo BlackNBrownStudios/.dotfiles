@@ -8,6 +8,7 @@ fn inbox_line(text: &str, details: &[&str]) -> sheet::InboxLine {
         raw: format!("- {text}"),
         text: text.to_string(),
         details: details.iter().map(|d| d.to_string()).collect(),
+        last: 1 + details.len(),
     }
 }
 

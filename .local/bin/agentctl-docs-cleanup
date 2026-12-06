@@ -35,7 +35,9 @@ DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
 report() { [ "$DRY" = 1 ] || proof_outcome "$NAME" "$@"; }
 fail() { report FAILED "$1"; echo "$1" >&2; exit 1; }
 INBOX="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/docs-cleanup}"
-LESSONS="${DOCS_CLEANUP_LESSONS:-$HOME/.agent/lessons}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+LESSONS="${DOCS_CLEANUP_LESSONS:-$(store_dir lessons)}" || exit 2
 # Tools by path beside this script, so a worktree run counts with the worktree's copy.
 HERE="$(dirname "$(readlink -f "$0")")"
 DRIFT="$HERE/skill-drift"

@@ -147,16 +147,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
     let today = Local::now().date_naive();
     let mut feed = Feed {
         today: today.format("%Y-%m-%d").to_string(),
-        totals: Totals::default(),
-        projects: Vec::new(),
-        rows: Vec::new(),
-        done: Vec::new(),
-        closed_of: Default::default(),
-        open_of: Default::default(),
-        later: Vec::new(),
-        sprints: Vec::new(),
-        windows: Vec::new(),
-        tiers: String::new(),
+        ..Default::default()
     };
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
@@ -216,6 +207,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
         .sort_by_key(|r| std::cmp::Reverse(r.closed.clone()));
     feed.totals = Totals::of(&feed.rows, &feed.projects);
     feed.tiers = feed.totals.tiers();
+    feed.inbox = waiting_of(&feed.projects);
     let now = Local::now().naive_local();
     feed.sprints = sprint_lines(&feed.projects, (&feed.rows, &feed.done), now);
     feed.windows = (feed.projects.iter())
@@ -223,6 +215,25 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
         .collect();
     println!("{}", serde_json::to_string(&feed)?);
     Ok(0)
+}
+
+/// What waits on the human across `projects`: the outbox (one file every profile resolves, so each
+/// text once), then each project's two sheet inboxes. The one count `board --json` carries as
+/// `.inbox` ([`crate::waiting`]).
+fn waiting_of(projects: &[FeedProject]) -> crate::waiting::Waiting {
+    let mut w = crate::waiting::Waiting::default();
+    for name in config::all_profile_names().unwrap_or_default() {
+        if let Ok(p) = config::resolve(Some(&name)) {
+            w.add_outbox(&name, crate::waiting::outbox(&p));
+        }
+    }
+    for fp in projects {
+        for lane in [Lane::Human, Lane::Agent] {
+            let lines = crate::waiting::sheet_lines(std::path::Path::new(&fp.dir), lane);
+            w.add_sheet((&fp.profile, &fp.project), lane, lines);
+        }
+    }
+    w
 }
 
 /// `notes board` — regenerate, then print the path so the caller can open it.

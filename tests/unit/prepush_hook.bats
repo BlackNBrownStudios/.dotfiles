@@ -178,9 +178,11 @@ realrepo() {
     cp "$REPO/tests/$f" "$W/tests/$f"
   done
   cp "$REPO/.shellcheckrc" "$W/"
-  cp "$REPO/.local/lib/test-pick.sh" "$REPO/.local/lib/uncomment.sh" "$W/.local/lib/"
+  # the tree files the real lint reads: test-pick's libs, and skill-drift with its retired list (RULE 6)
+  local lib=(.local/lib/test-pick.sh .local/lib/uncomment.sh .local/bin/skill-drift .local/lib/dotfiles-repos.sh .local/lib/settings.sh .local/lib/agent-store.sh .config/agent-stores/stores.json .local/lib/fmt.sh .local/src/skill-drift/lib/refs.sh .local/src/skill-drift/lib/run.sh .local/src/skill-drift/lib/static.sh .local/src/skill-drift/lib/usage.sh .config/skill-drift/retired)
+  for f in "${lib[@]}"; do mkdir -p "$W/$(dirname "$f")"; cp "$REPO/$f" "$W/$f"; done
   # the real baseline's lines for the files copied in, so the policy-default lint passes them as the tree does
-  awk '$1 == ".local/lib/test-pick.sh" || $1 == ".local/lib/uncomment.sh"' "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"
+  printf '%s\n' "${lib[@]}" | awk 'NR == FNR { keep[$1]; next } $1 in keep' - "$REPO/tests/policy-defaults.baseline" >"$W/tests/policy-defaults.baseline"
   : >"$W/tests/broad.txt"
   printf '@test "x" { true; }\n' >"$W/tests/unit/x.bats"
   printf '#!/usr/bin/env bash\n[[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0\n' >"$W/.local/src/tmux/fleet.sh"
@@ -218,6 +220,25 @@ realrepo() {
   LINT_REQUIRE_SHELLCHECK=1 LINT_SHELLCHECK_BIN=/nonexistent/shellcheck run --separate-stderr "$REPO/tests/lint.sh" --only "$REPO/tests/lint.sh"
   assert_failure 1
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
+}
+
+@test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {
+  realrepo
+  export CALLS
+  stub sc 'printf "%s\n" "$@" >>"$CALLS"'
+  printf '#!/usr/bin/env bash\necho committed\n' >"$W/committed.sh"
+  git -C "$W" add committed.sh && git -C "$W" commit -qm branch
+  printf '#!/usr/bin/env bash\necho staged\n' >"$W/staged.sh"
+  git -C "$W" add staged.sh
+  printf '# edited\n' >>"$W/.local/lib/uncomment.sh"
+  (cd "$W" && LINT_SHELLCHECK_BIN="$W/sc" tests/lint.sh --changed)
+  run bash -c 'grep -v "^-" "$1" | LC_ALL=C sort' _ "$CALLS"
+  assert_output $'.local/lib/uncomment.sh\ncommitted.sh\nstaged.sh'
+  : >"$CALLS"
+  run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh committed.sh' _ "$W"
+  assert_failure 2
+  [[ "$stderr" == *"usage: tests/lint.sh"* ]]
+  [ ! -s "$CALLS" ]
 }
 
 @test "a shellcheck error is refused" {

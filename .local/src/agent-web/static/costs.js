@@ -393,7 +393,7 @@ const TOK_WINDOWS = { day: "yesterday", week: "7d" };
 // The dollars per tool are the tool cut of the table below, so this links there.
 function tokensSection(d) {
   const t = d.tokens;
-  if (!t) return secHead("tokens", "Where the tokens go", null, "warn") + `<div class="cline warn">no snapshot in ~/.agent/token-usage</div>`;
+  if (!t) return secHead("tokens", "Where the tokens go", null, "warn") + `<div class="cline warn">no snapshot in the token-usage store</div>`;
   const w = t[cost.tokWin], key = "tokens", open = secOpen(cost.open, key);
   const stale = t.stale ? `<div class="cline warn">stale: newest snapshot ${esc(t.date)}</div>` : "";
   const seg = `<div class="seg fseg"><span class="muted">window</span>` + Object.entries(TOK_WINDOWS).map(([k, l]) =>

@@ -47,6 +47,10 @@ mkdir -p "$STATE_DIR"
 # carries its own who, why and since.
 # shellcheck source=../lib/runners-hold.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/runners-hold.sh"
+# A runner's conf may name the flow stage it serves (STAGE=intake): that stage's hold stops its
+# oneshot starts too (cmd_stage_free, the unit's ExecCondition), so one switch stops the whole step.
+# shellcheck source=../lib/stage-hold.sh
+. "$(dirname "$SETTINGS_BIN")/../lib/stage-hold.sh"
 
 # A start a runners hold skipped stays excused this long after the skipped fire, so the hold's
 # release does not page for the fires it held back until each runner's next one.
@@ -938,6 +942,29 @@ cmd_enabled() {
     esac
 }
 
+# _stage_held <name>: exit 0, the stage's `held: ...` line on stdout, while the flow stage its conf names
+# (STAGE=) is held and the runner is a oneshot. A persistent runner passes: a start the unit skips is
+# never retried, so it reads its stage's hold itself, as agentctl-inbox-triage --watch does.
+# Read raw, as the unit's other checks read the conf.
+_stage_held() {
+    local conf="$CONFIG_DIR/$1.conf" stage kind
+    stage=$(sed -n '/^STAGE=/{s///p;q;}' "$conf" 2>/dev/null | tr -d "\"' ")
+    kind=$(sed -n '/^KIND=/{s///p;q;}' "$conf" 2>/dev/null | tr -d "\"' ")
+    [ -n "$stage" ] && [ "$kind" != persistent ] || return 1
+    STAGE_HOLD_BIN=$RUNNERS_HOLD_BIN stage_held "$stage" --no-caller
+}
+
+# cmd_stage_free <name>: the unit's start check for the stage switch. Exit 0 when the runner serves no
+# stage, is persistent, or its stage is free; 1, with the hold named, while the stage is held. A switch
+# that cannot be read holds its stage (stage_held).
+cmd_stage_free() {
+    local name="${1:-}" held
+    [ -n "$name" ] || die "usage: agentctl stage-free <name>"
+    held=$(_stage_held "$name") || return 0
+    printf '%s: its stage is held (%s); the start is skipped until the hold is released\n' "$name" "$held" >&2
+    return 1
+}
+
 # unit_epoch <unit> <timestamp property> - epoch seconds, read as systemd's own @<seconds>
 # (never its local-time text, which date -d cannot read in every zone); status 1 when unset.
 unit_epoch() {
@@ -995,7 +1022,7 @@ _leases_held() {
 #   - on the lease holder with the runners holds free, LIVENESS_SKIP_STREAK starts in a row skipped
 #     (skip_streak, written by the stop hook): a gate that keeps failing runs no lane and leaves
 #     no other trace
-# A start a runners hold skipped (Result=exec-condition) is the hold working, not a fault, while
+# A start a runners hold or its stage's hold skipped (Result=exec-condition) is the hold working, not a fault, while
 # it is held and for LIVENESS_HELD_SKIP_S after the skipped fire; past that the missed run is a fault.
 # A hold left on is the hold-age watch's page (agent-hold aged), not liveness's.
 # A singleton whose newest fire was skipped here while another machine held its lease is out of
@@ -1046,7 +1073,7 @@ cmd_liveness() {
         [ "${held[${lease:-fleet}]}" = 1 ] && [ "$stopped" = 0 ] && _skip_standing "$n" && { rc=1; continue; }
         skipped=0
         if [ "$(unit_result "$n")" = exec-condition ] \
-           && { [ "$stopped" = 1 ] || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
+           && { [ "$stopped" = 1 ] || _stage_held "$n" >/dev/null || [ -z "$fired" ] || [ $((now - fired)) -lt "$LIVENESS_HELD_SKIP_S" ]; }; then skipped=1; fi
         if [ "$kind" = persistent ] && [ "$auto" = yes ] && [ "$running" = 0 ]; then
             printf '%s: persistent runner not running (agentctl start %s)\n' "$n" "$n"; rc=1; continue
         fi
@@ -1063,7 +1090,7 @@ cmd_liveness() {
         fi
         reported=$((reported + 1))
         case "$(cat "$f")" in
-            # FAILED is delivery-loop's word for a pass that ran and failed.
+            # FAILED is a pass that ran and failed (game-build, playground-night, trader-research-sync).
             STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.
@@ -1330,6 +1357,7 @@ Usage:
   agentctl enable <name>         Set its runner.<name>.ENABLED setting to yes and reload (arms its timer)
   agentctl disable <name>        Set it to no and reload (survives reload; the conf stays untouched)
   agentctl enabled <name>        Exit 0 when it is on, else 1 naming the switch (the unit's start check)
+  agentctl stage-free <name>     Exit 0 unless the flow stage its conf names (STAGE=) is held (the unit's start check)
   agentctl liveness              Exit 1 naming each runner not running at its times (the fleet-liveness probe)
   agentctl logs <name> [-f]      Tail merged stdout+stderr+inbox (use -f to follow)
   agentctl reload [--if-stale]   Rescan agents/, regenerate timers, daemon-reload; --if-stale only when a timer lags its conf
@@ -1407,6 +1435,7 @@ case "${1:-}" in
     enable)            shift; cmd_enable "$@" ;;
     disable)           shift; cmd_disable "$@" ;;
     enabled)           shift; cmd_enabled "$@" ;;
+    stage-free)        shift; cmd_stage_free "$@" ;;
     liveness)          cmd_liveness ;;
     logs)              shift; cmd_logs "$@" ;;
     reload)            shift; cmd_reload "$@" ;;

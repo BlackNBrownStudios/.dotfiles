@@ -16,6 +16,8 @@ pub struct QueueRow<'a> {
     pub session: Seen<'a>,
     /// What its state cell says is stuck, if anything (`stuck_on`, set by `Queue::rows`).
     pub stuck: Option<Stuck>,
+    /// It finished since local midnight: the `done` chip is done today, on every surface.
+    pub today: bool,
 }
 
 /// A running or review row that needs a look: the state cell's amber words.
@@ -103,6 +105,7 @@ impl Queue {
     /// then running by the longest run, then the queued (agent-queue's order), then done, the
     /// newest finish first.
     pub fn rows(&self, now: chrono::DateTime<chrono::Utc>) -> Vec<QueueRow<'_>> {
+        let midnight = crate::text::local_day_start(now.timestamp());
         let mut rows: Vec<QueueRow<'_>> = self
             .items
             .iter()
@@ -118,6 +121,9 @@ impl Queue {
                     start: None,
                     session,
                     stuck: stuck_on(item, session, &timing),
+                    today: item
+                        .finished_at()
+                        .is_some_and(|f| f.timestamp() >= midnight),
                 }
             })
             .collect();
@@ -340,7 +346,7 @@ impl crate::table::Row for QueueRow<'_> {
             "on a PR" => i.state == State::Review,
             "ready" => i.state == State::Queued,
             "stuck" => matches!(i.state, State::Running | State::Review) && self.stuck(),
-            "done" => i.state == State::Done,
+            "done" => i.state == State::Done && self.today,
             "cancelled" => i.cancelled(),
             "all" => true,
             _ => false,

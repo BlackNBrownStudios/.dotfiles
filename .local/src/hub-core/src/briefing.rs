@@ -1270,9 +1270,11 @@ fn drill_links(home: &Path) -> BTreeMap<String, String> {
     };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
-    for name in list(home.join(".agent/anchors")) {
+    let anchors = agent_core::store::under(home, "anchors");
+    for name in list(anchors.clone()) {
         if let Some(p) = agent_core::paths::strip_suffix(&name, agent_core::paths::MD) {
-            out.insert(p.to_string(), format!("(anchor: ~/.agent/anchors/{name})"));
+            let shown = agent_core::paths::tilde_in(home, &anchors.join(&name));
+            out.insert(p.to_string(), format!("(anchor: {shown})"));
         }
     }
     let mut linked = std::collections::BTreeSet::new();

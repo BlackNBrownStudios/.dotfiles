@@ -71,12 +71,11 @@ local function create_daily_journal()
   local journal_path = get_today_journal()
   if file_exists(journal_path) then return end
   -- `notes today` is profile-aware (creates the note in the active profile's
-  -- daily dir + links refs/backlogs). Fall back to the legacy script only if the
-  -- binary isn't built on this machine.
+  -- daily dir + links refs/backlogs).
   if vim.fn.executable("notes") == 1 then
     vim.fn.system({ "notes", "today" })
   else
-    vim.fn.system("journal-create")
+    vim.notify("notes CLI is not built here; run notes-bootstrap --build-only", vim.log.levels.ERROR)
   end
 end
 

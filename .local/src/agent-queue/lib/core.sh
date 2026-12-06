@@ -305,6 +305,6 @@ pr_list() {
 # writes the queue cannot start itself again; a bats stub of store-sync that called agent-queue did,
 # ~600 processes that outlived their run and orphan-gc's SIGTERM (ar-4050).
 store_hook() {
-  [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
     trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
 }

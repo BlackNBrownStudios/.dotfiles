@@ -30,7 +30,7 @@ is never used", the global "if on the default branch, branch first"):
 Not covered: git calls inside a script (store-sync and fleet-lease commit to their own stores with
 `-c core.hooksPath=/dev/null`), an `export` of GIT_CONFIG_* or HOME earlier in the command, `env -i`,
 a hand edit of .git/config or ~/.gitconfig, a label applied or a status posted by id (a GraphQL mutation), by curl or
-by a variable the shell expands, and a repo with no default branch on origin (~/.notes and ~/.agent push to `backup`), which allow. The human runs a
+by a variable the shell expands, and a repo with no default branch on origin (the notes and agent stores push to `backup`), which allow. The human runs a
 bypass by hand when one is meant. It walks the command with forge-guard's walker. Fail-open: any
 error allows the command.
 """

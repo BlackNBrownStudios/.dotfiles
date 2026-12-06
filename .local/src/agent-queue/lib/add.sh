@@ -131,11 +131,11 @@ row_brief() {
 # on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
 # daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
 # any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
-# way notes files it at once only from the human or an ingest runner (its unit): every other writer, a
+# way notes files it at once only from the human or an intake runner (its unit): every other writer, a
 # session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
 # (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped
 # while triage is off. A kept row that goes to the outbox prints `inbox` instead of a row. `--origin agent-queue` is notes-cli's
-# ORIGIN_STORY (ingest.rs): the ingest record marks the row a story, which `notes log --steps` leaves
+# ORIGIN_STORY (ingest.rs): the chain event log marks the row a story, which `notes log --steps` leaves
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
@@ -869,7 +869,7 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
-  # Under the lock, like item_event: every ingest record is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+  # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
   [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"
@@ -954,7 +954,8 @@ cmd_add() {
 # dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did
 # not happen is told where the ones that did are. Before it, the reason reached only the filer's stderr.
 dispatch_log() {
-  local d="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
+  local d
+  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write)}" || return 2
   mkdir -p "$d" && printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$d/log.md"
 }
 
@@ -1067,7 +1068,7 @@ backfill_matches() {
 
 cmd_backfill_briefs() {
   local dry="" check="" tmp kind key prof proj text slug stamp brief prio f title lab code srow
-  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 unpre=0 inbox=0
+  local n=0 filed=0 failed=0 bare=0 none=0 nob=0 inbox=0
   case "${1:-}" in
     --dry-run) dry=1 ;;
     --check) dry=1 check=1 ;;
@@ -1093,16 +1094,15 @@ cmd_backfill_briefs() {
     bare) bare=$((bare + 1)) ;;
     none) none=$((none + 1)) ;;
     outbox) inbox=$((inbox + 1)) ;;
-    row | prefix)
+    row)
       if [ -n "$dry" ]; then
-        if [ "$kind" = row ]; then echo "$key <- $slug $stamp: $(grep -c '' <<<"$brief") lines"; n=$((n + 1))
-        else echo "$key: brief: prefix stripped"; unpre=$((unpre + 1)); fi
+        echo "$key <- $slug $stamp: $(grep -c '' <<<"$brief") lines"; n=$((n + 1))
         continue
       fi
       # `--brief=` replaces the details whole (a row's own `full:`/`was:` lines are in it), and the
       # = form keeps a brief that opens with a dash a value, not a flag.
       if notes --profile "$prof" ptask "$proj" --agent --exact edit --brief="$brief" -- "$text" </dev/null >/dev/null 2>"$tmp/err"; then
-        if [ "$kind" = row ]; then n=$((n + 1)); else unpre=$((unpre + 1)); fi
+        n=$((n + 1))
       else
         failed=$((failed + 1)); echo "agent-queue: $key not written: $(tail -1 "$tmp/err")" >&2
       fi ;;
@@ -1123,14 +1123,14 @@ cmd_backfill_briefs() {
   rm -rf "$tmp"
   if [ -n "$check" ]; then
     # The nightly doctor's line (agentctl-project-index): fleet-bench's doctor_fail counts a FAIL.
-    [ $((n + unpre + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has$([ "$inbox" = 0 ] || echo "; $inbox open items wait on a row in the outbox, an inbox or not yet linked")"; return 0; }
-    echo "FAIL  briefs: $n rows lack the brief their item has, $unpre carry brief: lines, $filed open items have no row (agent-queue backfill-briefs writes them)"
+    [ $((n + filed)) -eq 0 ] && { echo "PASS  briefs: every agent row holds the brief its item has$([ "$inbox" = 0 ] || echo "; $inbox open items wait on a row in the outbox, an inbox or not yet linked")"; return 0; }
+    echo "FAIL  briefs: $n rows lack the brief their item has, $filed open items have no row (agent-queue backfill-briefs writes them)"
     return 1
   fi
   if [ -n "$dry" ]; then
-    printf 'would fill %s rows with a brief, strip brief: from %s, and file %s rows for items with none;' "$n" "$unpre" "$filed"
+    printf 'would fill %s rows with a brief and file %s rows for items with none;' "$n" "$filed"
   else
-    printf 'filled %s rows with a brief, stripped brief: from %s, filed %s rows for items with none; %s not written (why is above);' "$n" "$unpre" "$filed" "$failed"
+    printf 'filled %s rows with a brief, filed %s rows for items with none; %s not written (why is above);' "$n" "$filed" "$failed"
   fi
   echo " $bare linked only to items that repeat the row; $none never worked by an item; $nob row-less items on a project with no board; $inbox whose row waits in the outbox, an inbox or not yet linked"
   [ "$failed" -eq 0 ]

@@ -474,7 +474,8 @@ close_view() {
 
 # close_self <rows>: this session's own verdict, from a fresh collect (CLOSE_SELF names it) and not
 # the document, so a PR that merged a minute ago counts: `<verdict>: <why>`, then its blockers, one a
-# line. Exit 0 only on now. The /wind-down auto check reads it.
+# line. Exit 0 only on now. The /wind-down auto check reads it; the holder runs it once
+# close_self_ticked reads no now.
 close_self() {
   local row
   row="$(awk -F'\t' -v s="$CLOSE_SELF" '$3 == s {print; exit}' <<<"$1")"
@@ -543,6 +544,19 @@ close_self_held() {
     | .blockers += (if $a > 0 and (.blockers | any(test("not on the default branch")) | not) then ["\($a) file(s) not on the default branch here since the lease holder last read"] else [] end)' <<<"$row")"
   close_report "$(jq -c --argjson idle_close "$FLEET_IDLE_CLOSE_MIN" --argjson chat_close_h "$FLEET_CHAT_CLOSE_H" \
     --arg self "$CLOSE_SELF" "$CLOSE_JQ" <<<"$row")"
+}
+
+# close_self_ticked: close --self on the lease holder, answered from this machine's own tick (state.json,
+# under FLEET_STATE_STALE_SECS) through close_self_held's re-reads, but only when that says now: exit 0 with
+# the report. Any other answer prints nothing and exits 1, and the caller runs the fresh collect, about 10 s
+# and a whole queue listing (ar-7707). The row is up to a tick old and errs toward keeping (a phase ticked or
+# a PR merged since reads open there), so only its now is taken: a now from it is the one a worker gets. A
+# tick that could not read a source (`unreadable`) kept its rows' last cells, so it answers nothing.
+close_self_ticked() {
+  local out
+  jq -e '(.unreadable // []) | length == 0' "$STATE_FILE" >/dev/null 2>&1 || return 1
+  out="$(close_self_held 2>/dev/null)" || return 1
+  printf '%s\n' "$out"
 }
 
 # held_pr_now <holder row> -> the row with its PR read again from this worker's own PR store. The holder's

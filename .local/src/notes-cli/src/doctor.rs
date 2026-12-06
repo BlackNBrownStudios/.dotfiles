@@ -78,7 +78,7 @@ pub fn projects() -> Result<i32> {
 }
 
 /// The first line: the profile, how it resolved, and whether board automation (the sweep,
-/// propose, migrate-rows, dispatch) may touch its sheets, which `automation = false` stops.
+/// propose, dispatch) may touch its sheets, which `automation = false` stops.
 fn header(p: &Profile, automation: bool) -> String {
     let flag = if automation { "on" } else { "off" };
     format!(

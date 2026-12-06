@@ -1,4 +1,4 @@
-//! The intake trace: every step a line takes, read from the ingest record (`notes log --days N
+//! The intake trace: every step a line takes, read from the chain event log (`notes log --days N
 //! --json`, the one writer's `<state>/ingest.jsonl`). A line enters as an outbox capture or a
 //! row an agent files, and the record then says what became of it: the capture, triage's call,
 //! the gate (admitted, or refused and why), the board row, dispatch, the queue item, the session
@@ -100,6 +100,10 @@ pub struct Line {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
     pub steps: Vec<Step>,
+    /// Each of its events' words folded (`fold_line`), the key a waiting line finds it by
+    /// (`intake_review`); not shown.
+    #[serde(skip)]
+    pub words: Vec<String>,
 }
 
 /// What a read gives: the lines, attention first, and what went wrong reading.
@@ -626,6 +630,10 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
+        words: evs
+            .iter()
+            .map(|(e, _)| agent_core::lines::fold_line(&e.text))
+            .collect(),
     }
 }
 

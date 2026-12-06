@@ -65,7 +65,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (&Rail::build(Some(q), None, &stages(), None, now()), false),
+        (&Rail::build(Some(q), None, &stages(), now()), false),
         Palette { no_color: true },
         now(),
         w,
@@ -194,7 +194,7 @@ fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
         !s.contains("done since") && !s.contains("to PR median"),
         "{s}"
     );
-    let rail = Rail::build(Some(&q), None, &stages(), None, now());
+    let rail = Rail::build(Some(&q), None, &stages(), now());
     let facts = |k: &str| {
         rail.nodes
             .iter()
@@ -223,7 +223,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
             q,
             &all(),
             None,
-            (&Rail::build(Some(q), None, &stages(), None, now()), false),
+            (&Rail::build(Some(q), None, &stages(), now()), false),
             p,
             now(),
             160,
@@ -641,16 +641,14 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
     assert_eq!(v.shown(&q, now()).len(), n);
     let s = text(&q, &v, 120);
     assert!(!s.contains("older"), "{s}");
-    assert!(
-        s.contains(&format!("{n} of {n}")) && s.contains(&format!("done {n}")),
-        "{s}"
-    );
+    // The done chip counts only today's, which hangs on the zone the test runs in.
+    assert!(s.contains(&format!("{n} of {n}")), "{s}");
     let frame = |v: &QueueView, win| {
         page(
             &q,
             v,
             None,
-            (&Rail::build(Some(&q), None, &stages(), None, now()), false),
+            (&Rail::build(Some(&q), None, &stages(), now()), false),
             Palette { no_color: true },
             now(),
             120,
@@ -933,7 +931,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
 #[test]
 fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     let r = hub_core::flow::Rail {
-        nodes: ["queued", "running", "review", "backlog", "done"]
+        nodes: ["queued", "running", "review", "backlog", "done", "waiting"]
             .iter()
             .map(|k| hub_core::flow::Node {
                 key: k.to_string(),
@@ -948,7 +946,8 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     "running" => Some(("flow", "running", "state")),
                     "review" => Some(("flow", "on a PR", "state")),
                     "backlog" => Some(("flow", "", "candidates")),
-                    _ => Some(("log", "", "")),
+                    "done" => Some(("flow", "done", "state")),
+                    _ => Some(("home", "", "")),
                 }
                 .map(|(tab, state, section)| hub_core::flow::Target {
                     tab,
@@ -961,6 +960,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                 problems: vec![],
                 moves: vec![],
                 said: vec![],
+                actions: vec![],
             })
             .collect(),
         ..hub_core::flow::Rail::default()
@@ -982,7 +982,10 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     assert!(!v.cands_open);
     v.follow(hub_core::flow::Pick::Node(&r.nodes[3]));
     assert!(v.cands_open, "the backlog opens the candidates");
-    // NEGATIVE CONTROL: done's view is Log's, so the table keeps its state.
+    // Done today is the table's own done chip, where Reopen is.
     v.follow(hub_core::flow::Pick::Node(&r.nodes[4]));
-    assert_eq!(v.table.view.state, "ready");
+    assert_eq!(v.table.view.state, "done");
+    // NEGATIVE CONTROL: waiting's view is Home's, so the table keeps its state.
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[5]));
+    assert_eq!(v.table.view.state, "done");
 }

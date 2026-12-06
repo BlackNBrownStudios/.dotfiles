@@ -303,8 +303,7 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
 
 /// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and
 /// `drop` reach it by its exact line, its words or its id, and it keeps its release tag.
-/// Seen 2026-11-04, before `--migrate-rows` folded the old `## Wave` sections into
-/// `## Tasks`: an exact `edit` on a planned row said "no open task matches".
+/// Seen 2026-11-04, when planned rows still sat in `## Wave` sections: an exact `edit` on a planned row said "no open task matches".
 #[test]
 fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
     let planned = "- [ ] fix(net): rotate the token #high #v0.2.0 <!-- id:sc-2 -->";
@@ -602,7 +601,7 @@ fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_b
         !Writer::of(None, None, None, None, &[], false).capped(),
         "a person"
     );
-    // NEGATIVE CONTROLS: the ingest runners, another runner and a hand session file new work, so
+    // NEGATIVE CONTROLS: the intake runners, another runner and a hand session file new work, so
     // they stay under the cap.
     assert!(run("inbox-triage").capped());
     assert!(run("fleet-bench").capped());
@@ -645,7 +644,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
     let ix = crate::epics::Index::of(&dir, Some((0, 1, 0)));
     let n = crate::window::record(&dir, "scratch", (0, 1, 0), day, None, &ix).unwrap();
     assert_eq!(n, Some(1));
-    // An ingest runner: the automated writer whose row is filed, not inboxed.
+    // An intake runner: the automated writer whose row is filed, not inboxed.
     let session = Writer {
         automated: true,
         ingest: true,

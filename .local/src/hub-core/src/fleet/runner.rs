@@ -187,7 +187,7 @@ pub enum Extras {
     /// The answer judge's tiles and every verdict: a surface cuts them to its view and its
     /// own cap (`Judge::view`; the TUI's `PAGE_ROWS`, agent-web's `RUNNER_ROWS`), so its state tiles count them all.
     AskJudge { judge: Box<Judge> },
-    /// The intake steps in the ingest record for the week: counts and the newest `PAGE_ROWS`.
+    /// The intake steps in the chain event log for the week: counts and the newest `PAGE_ROWS`.
     Ingest {
         counts_7d: BTreeMap<String, u32>,
         steps: Vec<Step>,
@@ -591,7 +591,7 @@ fn page_calls(
     }
 }
 
-/// The intake steps of the week before `at` in the ingest record's tail.
+/// The intake steps of the week before `at` in the chain event log's tail.
 pub fn ingest(text: &str, cut: bool, at: i64) -> Extras {
     let mut counts_7d = BTreeMap::new();
     let mut oldest = i64::MAX;
@@ -629,7 +629,10 @@ pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf
     };
     let home = Path::new(home);
     (
-        dir("SENTINEL_WATCHES", home.join(".agent/watches")),
+        dir(
+            "SENTINEL_WATCHES",
+            agent_core::store::under(home, "watches"),
+        ),
         dir(
             "SENTINEL_STATE",
             agent_core::paths::state_under(home).join("watch-companion"),
@@ -644,7 +647,7 @@ pub fn quarantine_dir(home: &str, var: impl Fn(&str) -> String) -> PathBuf {
     Some(var("SENTINEL_QUARANTINE"))
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(".agent/quarantine"))
+        .unwrap_or_else(|| agent_core::store::under(Path::new(home), "quarantine"))
 }
 
 /// How much of a red watch's probe output a row carries.

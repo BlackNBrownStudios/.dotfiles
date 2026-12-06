@@ -3,7 +3,17 @@
 # fleet-sessions (live sessions), fleet-dispatch (plans whose session has gone) and regen-anchor (Active plans).
 
 # The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
-: "${PLAN_STORE:=$HOME/.agent/plans}"
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# plan_store_ready -> PLAN_STORE and _PP_DISPATCH set, or 2, naming why. Tried quietly at load (once a load,
+# not per plan: plan_carried and plan_held_today run once each plan in a reconcile pass) and loudly by each
+# reader: fleet-dispatch's worker verbs load this on an ssh PATH with no jq (the fleet-agent image smoke).
+plan_store_ready() {
+  local d
+  [ -n "${PLAN_STORE-}" ] || { d=$(store_dir plans --write) || return 2; PLAN_STORE=$d; }
+  [ -n "${_PP_DISPATCH-}" ] || { d=$(store_dir dispatch) || return 2; _PP_DISPATCH=$d; }
+}
+plan_store_ready 2>/dev/null || true
 
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
@@ -252,7 +262,7 @@ plan_project() {
 # plan_epic_verdict finds its verdict by.
 plan_epic_tag() { printf '#plan/%s\n' "$(basename "$1" .md)"; }
 
-# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, from the ingest record of the
+# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, from the chain event log of the
 # tag the approval put on it (`notes log --trace '#plan/<slug>'`, plan-approved.sh), its newest verdict
 # first: "epic <id>" once filed (a hand session's own add, or inbox-triage's dup that joins the line to
 # the epic it filed or found), "dropped <why>" once triage dropped it, "pending" while its line waits,
@@ -296,7 +306,8 @@ plan_epic_settle() {
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
-: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$PLAN_STORE}"
+# PLAN_STORE is unset only where the load could not resolve it (no jq), which reads ~/.claude/plans alone.
+: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
@@ -372,7 +383,7 @@ plan_taken_rows() {
 
 # item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's week (KEEP_DAYS in notes-cli ingest.rs), one id
 # a line: one it added itself (`added`, by it) and one inbox-triage filed from its outbox line (`filed`, the
-# line's `#from/<item>`). The board keeps no `#from/` tag (triage strips it), so the ingest record (`notes
+# line's `#from/<item>`). The board keeps no `#from/` tag (triage strips it), so the chain event log (`notes
 # log`) is the one place that says who filed a row. Fails when the record cannot be read.
 item_filed_rows() {
   local out st
@@ -440,7 +451,7 @@ plan_next_label() {
 
 # plans_loose [<plan file>] -> one JSON line {plan, row, project, title} for each open agent-lane board row an
 # approved plan owns no phase for: a row tagged `#of/<its epic:>` while the plan still has an open phase, or one a
-# queue item naming the plan filed (`#from/<item>` in the ingest record), that no plan's phase takes
+# queue item naming the plan filed (`#from/<item>` in the chain event log), that no plan's phase takes
 # (plan_taken_rows). Found work a plan has not taken: dispatch files it a phase (reconcile_plans), and fleet-bench
 # counts it (plan_rows_loose). A plan with every phase landed claims no row of its epic: that row is the epic's own
 # work and already waits on the board, so a phase for it was a twin (2026-11-29: 96 filed, 92 dropped as dups). The plans are
@@ -448,9 +459,10 @@ plan_next_label() {
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
 # (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
 # alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails when the board, the
-# ingest record or the queue cannot be read: a blind pass finds none.
+# chain event log or the queue cannot be read: a blind pass finds none.
 plans_loose() {
   local tmp rc=0
+  plan_store_ready || return 2
   tmp="$(mktemp -d)" || return 1
   _plans_loose "$tmp" "$@" || rc=$?
   rm -rf -- "$tmp"
@@ -495,7 +507,7 @@ _plans_loose() {
       | {id, project, parent: (.parent // ""),
          title: ((.text // "") | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "") | gsub("(^|\\s)#[^\\s]+"; "") | gsub("[^ -~]"; "")
                  | gsub("(?i)takes "; "takes_") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:90])}] end' "$tmp/board" > "$tmp/rows" || return 1
-  # who filed what: item slug -> rows, from the week's ingest record
+  # who filed what: item slug -> rows, from the week's chain event log
   notes log --days 7 --json 2>/dev/null | jq -nc 'reduce (inputs | select(.lane == "agent" and (.id // "") != "")) as $e ({};
       (if $e.action == "added" and ($e.by // "") != "" then [$e.by]
        elif $e.action == "filed" then [($e.text // "") | scan("(?:^|\\s)#from/([^\\s]+)") | .[0]] else [] end) as $by
@@ -519,7 +531,7 @@ _plans_loose() {
 }
 
 # plan_open_loose_rows <plan file> -> each row id plans_loose finds loose for that plan, one a line. Fails when
-# the board, the ingest record or the queue cannot be read.
+# the board, the chain event log or the queue cannot be read.
 plan_open_loose_rows() {
   local out
   out="$(plans_loose "$1")" || return 1
@@ -664,6 +676,7 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
 # `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
 plans_orphaned() {
+  plan_store_ready || return 2
   local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f loose="" read_loose=0 mine
   local -A recent=()
   [ -s "$ledger" ] || return 0
@@ -718,7 +731,9 @@ plan_board_rows() {
 # phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
 # fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
 plan_carried() {
-  local plan="$1" rows="$2" slug open filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-filed}"
+  local plan="$1" rows="$2" slug open filed
+  plan_store_ready || return 2
+  filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}"
   slug=${plan##*/}; slug=$(sed 's/[^A-Za-z0-9_-]/\\&/g' <<<"${slug%.md}")
   grep -qE -- "/${slug}\\.md([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_./-])${slug} P[0-9]" <<<"$rows" && return 0
   [ -s "$filed" ] || return 1
@@ -736,7 +751,9 @@ plan_carried() {
 # it held do not count between midnight and that pass; an older one holds nothing. Keyed by file name, as plan_carried is. fleet-bench's plans_unqueued leaves such a plan out: a
 # hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
 plan_held_today() {
-  local held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-held}"
+  local held
+  plan_store_ready || return 2
+  held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-held}"
   [ -s "$held" ] || return 1
   awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
     n == b && ($2 == d || $2 == y) { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"

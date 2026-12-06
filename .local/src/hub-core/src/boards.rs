@@ -54,12 +54,12 @@ pub fn asks_dir() -> PathBuf {
 
 /// agent-propose's store.
 pub fn proposals_dir() -> PathBuf {
-    env("AGENT_PROPOSE_DIR").unwrap_or_else(|| home().join(".agent/proposals"))
+    agent_core::store::env_dir("AGENT_PROPOSE_DIR", "proposals")
 }
 
 /// mkt's outbound ledger, one `<project>/<YYYY-MM>.jsonl` per product and month, where mkt resolves it.
 pub fn outbound_dir() -> PathBuf {
-    env("MKT_LEDGER_DIR").unwrap_or_else(|| home().join(".agent/outbound"))
+    agent_core::store::env_dir("MKT_LEDGER_DIR", "outbound")
 }
 
 /// Whether a changed path is a proposal record in `dir`, not its lock or a half-written temp.
@@ -509,12 +509,12 @@ pub fn ask_trace(r: &dyn Runner, id: &str) -> Result<AskTrace, String> {
 
 /// Where `fleet-sessions` keeps watch.log (`FLEET_SHEPHERD_DIR`).
 pub fn shepherd_dir() -> PathBuf {
-    env("FLEET_SHEPHERD_DIR").unwrap_or_else(|| home().join(".agent/shepherd"))
+    agent_core::store::env_dir("FLEET_SHEPHERD_DIR", "shepherd")
 }
 
 /// `fleet-dispatch`'s dir: `verdicts.jsonl` and `log.md` (its `FLEET_DISPATCH_DIR`).
 pub fn dispatch_dir() -> PathBuf {
-    env("FLEET_DISPATCH_DIR").unwrap_or_else(|| home().join(".agent/dispatch"))
+    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
 
 /// `fleet-dispatch`'s derived state, out of the autocommitted ~/.agent: `candidates.jsonl`, the
@@ -541,9 +541,7 @@ pub fn pipeline_snapshot() -> PathBuf {
 
 /// `day-log`'s records, one `<YYYY-MM-DD>.json` per local day (its `DAYLOG_DIR`).
 pub fn daylog_dir() -> PathBuf {
-    std::env::var_os("DAYLOG_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".agent/daylog"))
+    agent_core::store::env_dir("DAYLOG_DIR", "daylog")
 }
 
 /// Whether a changed path under `dir` is `release-state`'s snapshot, the one file there a
@@ -554,10 +552,7 @@ pub fn is_release_snapshot(dir: &Path, p: &Path) -> bool {
 
 /// `release-state`'s directory, holding the `state.json` it replaces by a rename.
 pub fn releases_dir() -> PathBuf {
-    std::env::var_os("RELEASE_STATE_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".agent/releases"))
+    agent_core::store::env_dir("RELEASE_STATE_DIR", "releases")
 }
 
 /// `claude-acct gateway`'s snapshot (the Costs tab's Consumers): CLAUDE_ACCT_GATEWAY, else the
@@ -573,10 +568,7 @@ pub fn gateway_snapshot() -> PathBuf {
 
 /// `agent-usage tokens snapshot`'s records, one `<YYYY-MM-DD>.json` per day (its `TOKENS_DIR`).
 pub fn token_usage_dir() -> PathBuf {
-    std::env::var_os("TOKENS_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| home().join(".agent/token-usage"))
+    agent_core::store::env_dir("TOKENS_DIR", "token-usage")
 }
 
 /// A day name the API accepts: exactly `YYYY-MM-DD`, so it can never name another file.

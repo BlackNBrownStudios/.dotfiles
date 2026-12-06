@@ -199,7 +199,7 @@ chain_counts() {
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
 }
 
-# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the ingest record; {} when
+# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the chain event log; {} when
 # it cannot be read, so the KPI reading it over-counts (merged_open_rows every reopened row), never hides a lost close.
 # The record is this host's only: merged_open_rows reads a reopen another host wrote from the row's reopened: marker token instead.
 row_last() {
@@ -210,10 +210,12 @@ row_last() {
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
 }
 
-# orphan_grace -> the seconds the reap's orphan pass leaves a started row alone (DISPATCH_REAP_GRACE), which a row
-# must stay orphaned across counts before board_orphan_started counts it (orphans_held). Unset or unreadable is 0,
-# the strict count: an over-count, never a hidden orphan (ar-6517).
-orphan_grace() {
+# reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
+# across counts that long before board_orphan_started counts it (orphans_held), and an item must have finished that long
+# ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
+# (agent-land, agent-queue close_row_on_item, fleet-dispatch close_row) and a count between the two read a landing still
+# running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
+reap_grace() {
   local g
   g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0
   echo "$g"
@@ -252,7 +254,7 @@ orphan_sight() {
 }
 
 # orphans_held <now>: chain_links' lines through, with board_orphan_started's rows (a JSON array) turned into the count
-# of those seen orphaned on every count for orphan_grace or longer, the orphan pass's own first-sighting rule
+# of those seen orphaned on every count for reap_grace or longer, the orphan pass's own first-sighting rule
 # (unstart_orphans; orphan_sight keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
 # and the board, each written and synced on its own, so one read can catch a row between two writes (a close after its
 # item's move to done, a start before its add, a gated owner missing from one read of a board a sync is rewriting); each
@@ -264,7 +266,7 @@ orphans_held() {
   rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
   if [ -n "$rows" ]; then
     firsts=$(orphan_sight "$t" "$rows") \
-      && n=$(jq --argjson t "$t" --argjson g "$(orphan_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
+      && n=$(jq --argjson t "$t" --argjson g "$(reap_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
     links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
   fi
   printf '%s\n' "$links"
@@ -299,7 +301,7 @@ orphans_unless_behind() {
 }
 
 # orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and
-# first seen orphaned orphan_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the
+# first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the
 # queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
@@ -307,7 +309,7 @@ orphan_started_rows() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
   rows=$(jq -c --slurpfile a <(printf '%s' "$items") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$board") || return 1
-  orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(orphan_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
+  orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(reap_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
 }
 
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
@@ -323,7 +325,7 @@ chain_links() {
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
+     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --argjson grace "$(reap_grace)" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
@@ -351,7 +353,7 @@ chain_links() {
         else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
           | $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
-            | select($f == null or $f >= $fix)
+            | select($f == null or ($f >= $fix and $f <= $t - $grace))
             | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or (([$reopens[.] // 0, ($open[.] | reopened_at)] | max) <= $f
                   and ($open[.].requested != true
@@ -438,19 +440,6 @@ chain_pipeline() {
     "chain_inbox_drift=\(.inbox_drift | n)",
     (. as $p | ("backlog", "queued", "running", "review", "waiting") as $s | "step_age_p90_\($s)=\($p | step($s).measure | n)"),
     (step("queued") | "queue_net_24h=\(if .in_24h == null or .out_24h == null then "?" else .in_24h - .out_24h end)")' <<<"$pl"
-}
-
-# inbox_lines -> the lines that wait untriaged, one JSON array of their texts: the outbox plus every
-# project's `## Inbox`. pipeline_json counts them and ages each from the intake record. The outbox
-# goes to jq as a file, never --arg: one argument is capped at 128 KB (MAX_ARG_STRLEN), and a
-# 276 KB outbox made jq fail to start, so the inbox step read null (ar-7260). printf is a bash
-# builtin, so it takes the outbox with no exec and no cap; an external command there brings the cap back.
-inbox_lines() {
-  local out p
-  out=$($BENCH_NOTES_CMD outbox list) || return 1
-  for p in $(bench_read $BENCH_PROJECTS_CMD | jq -r '.[].name'); do
-    $BENCH_NOTES_CMD ptask "$p" inbox --json 2>/dev/null || :
-  done | jq -sc --rawfile out <(printf '%s' "$out") '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
 }
 
 # ingest_flow <now> [<flow>] -> {doors, out, arrows, loops, exits} over the 24h of the notes ingest record before <now>;
@@ -542,6 +531,18 @@ intake_passes() {
      held: (if $since == null then null else "\($name) is held (\(if $hw == "" then "no why recorded" else $hw end))" end)}'
 }
 
+# pipeline_feed -> three JSON lines from the board feed (`notes board --json`), the one source of what waits and of
+# the agent backlog: the open rows, the waiting lines' texts (`.inbox`, the outbox plus every `## Inbox`) and the
+# backlog count (`.totals.backlog`); null for one the feed does not carry. The feed goes to jq on stdin, never --arg:
+# one argument is capped at 128 KB, and a 276 KB outbox made jq fail to start (ar-7260).
+pipeline_feed() {
+  local feed
+  feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || feed=null
+  jq -ce '.rows' <<<"$feed" 2>/dev/null || echo null
+  jq -ce '.inbox | select(.lines | arrays) | .lines | map(.text)' <<<"$feed" 2>/dev/null || echo null
+  jq -ce '.totals.backlog | numbers' <<<"$feed" 2>/dev/null || echo null
+}
+
 # pipeline_json <now> -> where every item sits and how each step scores: {since, drift, inbox_drift, doors_24h,
 # out_24h, bottleneck, headline, steps, stages}. The steps are the stage registry's states and the stages its stages
 # (flow.json, stage_file), each in the registry's order: a state object is {step: <id>, ...}, a stage object
@@ -581,14 +582,13 @@ intake_passes() {
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
-  local t=$1 items fin board rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
+  local t=$1 items fin board feed backlog rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
   reg=$(pipeline_registry) || return 1
   stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)" 2>/dev/null | jq -sc .) || fin=null
-  board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce '.rows | arrays') || board=null
+  mapfile -t feed < <(pipeline_feed); board=${feed[0]} inbox=${feed[1]} backlog=${feed[2]}
   rec=$($BENCH_STEPS_CMD 2>/dev/null | jq -ce 'select(.steps | arrays)') || rec=null
-  inbox=$($BENCH_INBOX_CMD 2>/dev/null | jq -ce 'arrays') || inbox=null
   verdicts=$(bench_read $BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
   adm=$(bench_read $BENCH_ADMISSION_CMD 2>/dev/null | jq -ce '.day | objects') || adm=null
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
@@ -605,7 +605,7 @@ pipeline_json() {
   ev=$(ingest_flow "$t" "$(jq -c .flow <<<"$reg")") || ev=null
   jq -cn --argjson t "$t" --argjson reg "$reg" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
      --arg prof "$prof" --argjson ev "$ev" --argjson in "$intake" \
-     --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") \
+     --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") --slurpfile n <(printf '%s' "$backlog") \
      --slurpfile b <(printf '%s' "$board") --slurpfile r <(printf '%s' "$rec") --slurpfile v <(printf '%s' "${verdicts:-null}") \
      --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile q <(printf '%s' "${adm:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
     def ts_epoch: strings | epoch // empty;   # fmt.sh epoch, and nothing for a missing or unreadable time
@@ -615,7 +615,7 @@ pipeline_json() {
     # that pass_record in fleet-dispatch wrote (a failed start has the gate "a start failed").
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
       else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
-    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v | $q[0] as $q
+    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $n[0] as $n | $v[0] as $v | $q[0] as $q
     | ($g[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)}) end) as $g
     | ($p[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)} | select(.e > $t - 86400)) end) as $p
     | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | ts_epoch | mins)} end;
@@ -627,9 +627,10 @@ pipeline_json() {
                else ($g // [] | map(select((.action | IN("added", "filed", "moved")) and (.text | type) == "string")) | group_by(.text) | map({key: .[0].text, value: (map(.e) | min)}) | from_entries) as $first
                  | {n: ($i | length), ages: [$i[] | $first[.] | numbers | mins],
                     why: (if $g == null then null else [$g[] | select(.e > $t - 86400 and (.action | IN("dup", "dropped", "refused", "left", "sweep-stopped"))) | .action] | tally end)} end),
-       backlog: (if $b == null or $a == null or $prof == "" then null
+       # n is the board feed one count; ages and why sample the open rows of this profile, as the inbox ones sample its intake record
+       backlog: (if $b == null or $a == null or $prof == "" or $n == null then null
                  else ($v // [] | map(select(.lane == "agent")) | map({key: "\(.project):\(.key)", value: .}) | from_entries) as $vk
-                   | $open | {n: length, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
+                   | $open | {n: $n, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
                        why: (if $v == null then null else map($vk["\(.project):\(.id)"] | if . then "\(.verdict): \(.rule)" else "no verdict yet" end) | tally end)} end),
        promote: (if $q == null then null else {n: $q.held, ages: [], why: ($q.why | to_entries | map({reason: .key, n: .value}) | top)} end),
        queued: (held("queued"; "ready") | if . == null then . else . + {why: ($a | map(select(.state == "queued")
@@ -752,7 +753,7 @@ cmd_pipeline() {
     ([.steps[], .stages[]? | select((.problems_n // 0) > 0) | "\(.step // .stage) \(.problems_n)"]
       | if length > 0 then "problems over 24h: \(join(", "))" else empty end),
     "drift: \(.drift | c) queue items the record and the queue folders place apart (it sees queue items from \(.items_since // "-"))",
-    (.doors_24h | if . == null then "doors 24h: the ingest record is unreadable"
+    (.doors_24h | if . == null then "doors 24h: the chain event log is unreadable"
       elif length == 0 then "doors 24h: nothing filed"
       else "doors 24h (rows filed, + inbox lines): \(map("\(.door) \(.rows)\(if .lines > 0 then " +\(.lines)" else "" end)") | join(", "))" end),
     (.out_24h | if . == null then empty

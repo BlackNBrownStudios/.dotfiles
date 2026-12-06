@@ -328,14 +328,6 @@ fn board_parts(
     (part.link(Link::to(Kind::Row, id)), epic)
 }
 
-/// A path with the home directory as `~`.
-fn tilde(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(h) if !h.is_empty() && path.starts_with(&h) => format!("~{}", &path[h.len()..]),
-        _ => path.to_string(),
-    }
-}
-
 fn known(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty() && *s != "-")
 }
@@ -345,7 +337,10 @@ fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
     let file = live
         .and_then(|s| known(&s["plan_file"]))
         .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known));
-    let mut text = file.map_or_else(|| "no plan file".to_string(), tilde);
+    let mut text = file.map_or_else(
+        || "no plan file".to_string(),
+        |f| agent_core::paths::tilde(Path::new(f)),
+    );
     if let Some(s) = live {
         if let (Some(d), Some(t)) = (s["phases_done"].as_i64(), s["phases_total"].as_i64()) {
             text += &format!("  phases {d}/{t}");
@@ -366,7 +361,7 @@ fn worktree_part(live: Option<&Value>, item: Option<&Item>) -> Part {
             None => Part::new(label, "not recorded"),
         };
     };
-    let mut text = tilde(str_of(s, "cwd"));
+    let mut text = agent_core::paths::tilde(Path::new(str_of(s, "cwd")));
     if let Some(b) = known(&s["branch"]) {
         text += &format!("  branch {b}");
     }
