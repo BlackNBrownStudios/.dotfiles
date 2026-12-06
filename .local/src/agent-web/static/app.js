@@ -430,7 +430,7 @@ const SITE = (() => {
 })();
 // The site's name as the server wrote it in <title> (assets.rs `page`), read before setTab
 // prefixes the open tab's.
-const SITE_NAME = document.title;
+const SITE_NAME = (document.title || "").trim();
 // The tab a bare address opens: the first of this site's tabs.
 const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.site)) || TAB_NAMES[0];
 const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
@@ -618,9 +618,10 @@ function setTab(t, arg, query, page) {
     else $("tab-" + n).removeAttribute("aria-current");
     if (n !== "sessions") $(n).hidden = t !== n;
   }
-  // The browser tab reads "<Tab> - <Site>": the button's name as <kb-shell> reads it.
+  // The browser tab reads "<Tab> - <Site>": the button's name as <kb-shell> reads it. A blank
+  // part is left out, so an empty site title never leaves a dangling " - ".
   const b = $("tab-" + t), name = b && (b.dataset.title || b.firstChild?.textContent || "").trim();
-  document.title = name ? name + " - " + SITE_NAME : SITE_NAME;
+  document.title = [name, SITE_NAME].filter(Boolean).join(" - ");
   $("detail").hidden = t !== "sessions";
   drawnReset();
   if (TABS[t]) TABS[t].show();

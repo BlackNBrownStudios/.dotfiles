@@ -230,8 +230,8 @@ pub fn index() -> &'static str {
 }
 
 /// The app page for the site `id` of `list`: its name as the title, only its tabs, the brand back
-/// to the front site, the
-/// Apps menu of every site, and the `kb-site` meta app.js reads to send a tab to its own host.
+/// to the front site, the Apps menu of every site, and the `kb-site` meta app.js reads to send a
+/// tab to its own host.
 /// `stale` is why the last read of the list failed, shown in the menu: a list that is the last
 /// good copy never passes for a fresh one.
 pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -> String {
