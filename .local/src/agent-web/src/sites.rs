@@ -1,6 +1,7 @@
 //! Which site a host serves: the list of kblab sites (home-config's `config/sites.yaml`, served
-//! as `<front host>/sites.json`), and the Host allowlist, per-host base URL, site switcher and brand
-//! that come from it.
+//! as `<front host>/sites.json`, parsed by `hub_core::sites`, the one reader the hub TUI shares),
+//! and the Host allowlist, per-host base URL, site switcher and brand that come from it. This
+//! module fetches the list and keeps its last good copy (`hub_core::sites::copy_path`).
 //!
 //! One agent-web serves every host; the Host header picks the site and the site picks its tabs
 //! (`hub_core::layout::Tab::site`). Hostnames are not in this public source: they come from the
@@ -12,78 +13,33 @@
 //! The base URL of a request is built from the list's entry the Host names, never from the raw
 //! Host header: a Host that is not in the list gets a 404 and builds nothing.
 
-use std::collections::HashSet;
 use std::path::PathBuf;
 use std::sync::{Arc, RwLock};
 use std::time::Duration;
 
-use anyhow::{bail, Context, Result};
-use serde::Deserialize;
+use anyhow::{anyhow, bail, Context, Result};
+
+pub use hub_core::sites::Site;
 
 /// How often the list is read again. A file served by another host sends no event, so this is the
 /// one place agent-web samples; a site added to the list shows up within it, with no restart.
 pub const REFRESH: Duration = Duration::from_secs(600);
 
-/// One site: a host's worth of tabs. `id` is a `hub_core::layout::SITES` id.
-#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct Site {
-    pub id: String,
-    pub title: String,
-    pub host: String,
-    #[serde(default)]
-    pub order: u32,
-}
-
-/// The file also holds `sections` and `hosts` (every system, for a directory); no reader here
-/// uses them, so they are not parsed.
-#[derive(Deserialize)]
-struct Doc {
-    sites: Vec<Site>,
-}
-
-/// The list as read, with the scheme its URLs are built with (the one `AGENT_WEB_BASE_URL` has).
+/// The list as read (`hub_core::sites::List`, the one parser the hub TUI reads too), with the
+/// scheme its URLs are built with (the one `AGENT_WEB_BASE_URL` has).
 #[derive(Clone, Debug)]
 pub struct SiteList {
-    sites: Vec<Site>,
+    list: hub_core::sites::List,
     scheme: String,
 }
 
-/// A hostname the list may carry: letters, digits, `-` and `.`, no port, no path. Whatever else it
-/// holds is refused, so a URL built from it is never anything but `scheme://host`.
-fn valid_host(h: &str) -> bool {
-    !h.is_empty()
-        && h.len() <= 253
-        && !h.starts_with(['.', '-'])
-        && !h.ends_with(['.', '-'])
-        && h.bytes()
-            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-' || b == b'.')
-}
-
 impl SiteList {
-    /// Reads the file's JSON. A list with no site, a site that is no `layout::SITES` id, a bad or
-    /// repeated host, is an error, so one bad read keeps the last good list rather than serving a
-    /// shorter one.
+    /// Reads the file's JSON (`hub_core::sites::List::parse`): a list with no site, a site that is
+    /// no `layout::SITES` id, a bad or repeated host, is an error, so one bad read keeps the last
+    /// good list rather than serving a shorter one.
     pub fn parse(text: &str, scheme: &str) -> Result<Self> {
-        let mut doc: Doc = serde_json::from_str(text).context("sites.json is not the list")?;
-        if doc.sites.is_empty() {
-            bail!("sites.json names no site");
-        }
-        let mut seen = HashSet::new();
-        for s in &mut doc.sites {
-            s.host = s.host.to_ascii_lowercase();
-            if hub_core::layout::site(&s.id).is_none() {
-                bail!("site {:?} is not in hub_core::layout::SITES", s.id);
-            }
-            if !valid_host(&s.host) {
-                bail!("site {} has no usable host: {:?}", s.id, s.host);
-            }
-            if !seen.insert(s.host.clone()) {
-                bail!("host {} names two sites", s.host);
-            }
-        }
-        doc.sites.sort_by_key(|s| s.order);
         Ok(Self {
-            sites: doc.sites,
+            list: hub_core::sites::List::parse(text).map_err(|e| anyhow!(e))?,
             scheme: if scheme == "http" { "http" } else { "https" }.into(),
         })
     }
@@ -92,11 +48,11 @@ impl SiteList {
     /// does not name.
     pub fn site_for(&self, host: &str) -> Option<&Site> {
         let host = host_only(host);
-        self.sites.iter().find(|s| s.host == host)
+        self.list.sites.iter().find(|s| s.host == host)
     }
 
     pub fn site(&self, id: &str) -> Option<&Site> {
-        self.sites.iter().find(|s| s.id == id)
+        self.list.sites.iter().find(|s| s.id == id)
     }
 
     /// `scheme://host` of a site: its base URL and the `Origin` its own pages send.
@@ -106,17 +62,23 @@ impl SiteList {
 
     /// Where the brand goes: the first site, the overview of everything.
     pub fn front(&self) -> &Site {
-        &self.sites[0]
+        &self.list.sites[0]
     }
 
     /// Every site, in the list's order: the site switcher.
     pub fn sites(&self) -> &[Site] {
-        &self.sites
+        &self.list.sites
+    }
+
+    /// The kblab Overview's Directory: every system the list names, by section.
+    pub fn directory(&self) -> hub_core::sites::Directory {
+        self.list.directory()
     }
 
     /// Every site's id and origin, for app.js to send a tab to the host that has it.
     pub fn origins(&self) -> Vec<(String, String)> {
-        self.sites
+        self.list
+            .sites
             .iter()
             .map(|s| (s.id.clone(), self.origin(s)))
             .collect()
@@ -173,7 +135,7 @@ impl Sites {
         let url = std::env::var("AGENT_WEB_SITES_URL")
             .ok()
             .filter(|u| !u.trim().is_empty());
-        Self::load(url, scheme, crate::auth::config_dir().join("sites.json"))
+        Self::load(url, scheme, hub_core::sites::copy_path())
     }
 
     /// No list and no place to read one: the app as it was before the split.
@@ -264,26 +226,7 @@ async fn fetch(url: &str) -> Result<String> {
 }
 
 #[cfg(test)]
-pub(crate) const TEST_LIST: &str = r#"{
-  "sites": [
-    {"id": "kblab", "title": "kblab", "order": 1, "host": "kblab.example"},
-    {"id": "work", "title": "Work", "order": 2, "host": "work.example"},
-    {"id": "agents", "title": "Agents", "order": 3, "host": "agents.example"},
-    {"id": "ops", "title": "Ops", "order": 4, "host": "ops.example"}
-  ],
-  "sections": [
-    {"id": "public", "site": "kblab"},
-    {"id": "agents", "site": "agents"},
-    {"id": "ops", "site": "ops"}
-  ],
-  "hosts": [
-    {"host": "kblab.example", "name": "Front", "section": "public", "api": false},
-    {"host": "ops.example", "name": "Ops", "section": "ops", "api": false},
-    {"host": "status.example", "name": "Status", "section": "ops", "api": false},
-    {"host": "ntfy.example", "name": "Ntfy", "section": "ops", "api": true},
-    {"host": "mem0.example", "name": "Mem0", "section": "agents", "api": false}
-  ]
-}"#;
+pub(crate) use hub_core::sites::TEST_LIST;
 
 #[cfg(test)]
 mod tests {
@@ -317,21 +260,6 @@ mod tests {
         assert_eq!(l.origin(s), "https://ops.example");
         let dev = SiteList::parse(TEST_LIST, "http").unwrap();
         assert_eq!(dev.origin(dev.site("work").unwrap()), "http://work.example");
-    }
-
-    #[test]
-    fn a_bad_list_is_refused_whole() {
-        for bad in [
-            "not json",
-            r#"{"sites": []}"#,
-            r#"{"sites": [{"id": "nope", "title": "x", "host": "a.example"}]}"#,
-            r#"{"sites": [{"id": "ops", "title": "x", "host": "a.example/x"}]}"#,
-            r#"{"sites": [{"id": "ops", "title": "x", "host": "a.example:80"}]}"#,
-            r#"{"sites": [{"id": "ops", "title": "x", "host": ""}]}"#,
-            r#"{"sites": [{"id": "ops", "title": "x", "host": "a.example"}, {"id": "work", "title": "y", "host": "A.example"}]}"#,
-        ] {
-            assert!(SiteList::parse(bad, "https").is_err(), "{bad}");
-        }
     }
 
     #[test]

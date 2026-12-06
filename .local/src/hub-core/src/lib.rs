@@ -98,6 +98,7 @@ pub mod settings_page;
 pub mod sheet_view;
 pub mod shepherd;
 pub mod signals;
+pub mod sites;
 pub mod space;
 pub mod spend_history;
 pub mod sprint_page;
