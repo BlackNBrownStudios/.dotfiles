@@ -206,12 +206,12 @@ pull_ok() {
     { caller_is dispatch && admission_exempt aq-pull-dispatch; } ||
     { caller_land && admission_exempt aq-pull-land; } || { caller_start && admission_exempt aq-pull-start; } ||
     { caller_hand "$2" "$3" && admission_exempt aq-pull-human; } ||
-    { [ -n "${LAND_STEP:-}" ] && admission_exempt aq-pull-land-step; }
+    { [ -n "${under_way:-}" ] && admission_exempt aq-pull-land-step; }
 }
 
 # land_step <first line> <pr> -> true when this add is a step of work under way: a queue item's session files
 # the landing of a PR that is still open. The PR is <pr> (--pr), else the first one the line names, else the
-# item's own (open_pr:, pr:). cmd_add reads it once into LAND_STEP, which pull_ok, the cap and story_owed pass:
+# item's own (open_pr:, pr:). cmd_add reads it once into under_way, which pull_ok, the cap and story_owed pass:
 # with intake held, 20 such steps went to the board and notes refused each (2026-12-05, ar-7743). A
 # session's new idea names no open PR to land, so it still goes to the board.
 land_step() {

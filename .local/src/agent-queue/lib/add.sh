@@ -140,10 +140,10 @@ row_brief() {
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
-# already open, a queue item's landing of its open PR (LAND_STEP, land_step). Nothing else: new work waits for the cap like any row (an add the board holds, a
+# already open, a queue item's landing of its open PR (under_way, land_step). Nothing else: new work waits for the cap like any row (an add the board holds, a
 # release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
-  [ -n "$1" ] || [ -n "${LAND_STEP:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
+  [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
   echo 1
 }
 
@@ -694,8 +694,8 @@ add_admit() {
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
   # A queue item's landing of its open PR is work under way, not a new idea (land_step).
-  LAND_STEP=''
-  [ -n "$running" ] || ! land_step "$(head -1 <<<"${title:-$text}")" "$pr" || LAND_STEP=1
+  under_way=''
+  [ -n "$running" ] || ! land_step "$(head -1 <<<"${title:-$text}")" "$pr" || under_way=1
   if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
     add_gates "$slug" "${after:-$(landing_after "$(caller_item)" "$text")}" "$tags"; after="$AFTER_ITEMS"
     job_keep_gates "$mode" "$running" "$from" "$from_given"
@@ -714,7 +714,7 @@ add_admit() {
     auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
   esac
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
-  [ -z "$LAND_STEP" ] || ! admission_exempt aq-cap-land-step || capped=''
+  [ -z "$under_way" ] || ! admission_exempt aq-cap-land-step || capped=''
   # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
   # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
   ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
@@ -725,7 +725,7 @@ add_admit() {
   # after it nothing to wait on, since they chain by item after: (add_plan_queue).
   { [ -z "${AQ_ADMITTED:-}" ] && [ -z "${AQ_ITEM_PLAN:-}" ]; } || ! admission_exempt aq-cap-plan-add || capped=''
   [ "$mode" != job ] || ! admission_exempt aq-cap-job || capped=''
-  [ -z "$capped$LAND_STEP" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
+  [ -z "$capped$under_way" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
   [ -z "$capped" ] || adm_held="$(admission_held)" || exit $?
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
   # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606).
@@ -749,7 +749,7 @@ add_hold() {
   # Under the lock, so two filers at once cannot both pass on the same count.
   hold_title="${title:-$(head -1 <<<"$text")}"
   if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then add_board_hold; fi
-  [ -z "$LAND_STEP" ] || admission_log "$from" "$project" "$slug" "$hold_title" "" "" under-way
+  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" "" "" under-way
   [ -z "$capped" ] || admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held" || add_cap_hold
   check_after "$after" "$slug"
   state=queued sid=''; now="$(now_utc)"
@@ -932,7 +932,7 @@ cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD LAND_STEP AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked adm_held='' overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
