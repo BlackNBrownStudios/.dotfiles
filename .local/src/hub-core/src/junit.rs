@@ -751,7 +751,10 @@ fn from_github(part: &Path, run: &PickRun) -> Result<(), String> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if !err.contains("no valid artifacts") {
-            return Err(format!("gh run download: {err}"));
+            return Err(format!(
+                "gh run download: {}",
+                crate::reading::failure(&err)
+            ));
         }
         std::fs::write(part.join(NONE_MARK), "").map_err(|e| e.to_string())?;
     }
