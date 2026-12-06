@@ -224,7 +224,7 @@ contract_board() {
   assert_line --index -1 'board_unowned_rows=0'
 }
 
-@test "route: an unowned shaping row is unfiled to its Inbox; a human row with no gate of its own, or a shaping row an open row gates on, gets one start/drop ask, once; the rest stay" {
+@test "route: an unowned shaping row is unfiled to its Inbox; it posts no ask, and a human row, a gated shaping row and a row on an open ask stay (2026-12-06)" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   gate_rbw
@@ -234,47 +234,30 @@ contract_board() {
   row game agent gs-3 "- [ ] feat(game): split me first $T #plan <!-- id:gs-3 -->"
   row game agent go-3 "- [ ] design(game): a new menu look $T #low <!-- id:go-3 -->"
   row game agent go-6 "- [ ] fix(game): a key nobody asked for $T #rbw/infra/key2 <!-- id:go-6 -->"
-  # gs-4 is shaping too, but gm-2 waits #after/ on it: an unfile would leave that gate dead (ar-1380), so it is asked.
+  # gs-4 is shaping too, but gm-2 waits #after/ on it: an unfile would leave that gate dead (ar-1380), so it stays.
   row game agent gs-4 "- [ ] feat(game): split me too $T #plan <!-- id:gs-4 -->"
   row game agent gm-2 "- [ ] fix(game): after the split $T #after/gs-4 <!-- id:gm-2 -->"
   # gs-5 is shaping and already on an ask: the ask owns it.
   row game agent gs-5 "- [ ] feat(game): asked already $T #plan #ask/q1/start <!-- id:gs-5 -->"
   run cmd_route --dry-run
   assert_success
-  assert_line --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
-  assert_line $'ask\tgame\tgo-3\tkind design is off, and no ask puts it to the human'
-  assert_line --regexp $'^ask\tgame\tgs-4\t'
-  # An #rbw/ gate no ask names is asked, the ask naming the entry (mighty-dawn P5).
-  assert_line $'ask\tgame\tgo-6\t#rbw/infra/key2 has no open ask for the human to add it'
-  # NEGATIVE CONTROL: a ready row, a row on an open ask and the row that waits behind gs-4 stay.
-  refute_output --partial 'gm-1'
-  refute_output --partial 'gs-5'
-  refute_output --partial 'gm-2'
+  assert_output --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
+  # NEGATIVE CONTROL: a ready row, the human rows (go-3, go-6), the gated shaping row, the row behind it and a row on
+  # an open ask all stay: route moves only an ungated shaping row.
+  assert_equal "$(wc -l <<<"$output")" 1
   ! grep -qsE ' unfile |agent-ask post' "$NOTES_FIXTURE/calls.log" || fail "the dry run moved a row"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  assert_output --partial 'routed 4 unowned row(s) to their owner'
+  assert_output --partial 'routed 1 unowned row(s) to their owner'
   # the why loses its # on the way into the drop stamp, where it would read as a tag
   grep -q 'ptask game --agent unfile --why dispatch routes it to the planner: plan, waits.* gs-3$' "$NOTES_FIXTURE/calls.log" || fail "gs-3 not unfiled: $(cat "$NOTES_FIXTURE/calls.log")"
-  ! grep -q 'unfile .* gs-4$' "$NOTES_FIXTURE/calls.log" || fail "gs-4 was unfiled under gm-2's gate"
-  grep -q '^agent-ask post .*Start board row gs-4 as agent work' "$NOTES_FIXTURE/calls.log" || fail "no ask for gs-4"
   grep -q '(was gs-3)$' "$NOTES_FIXTURE/inbox.game" || fail "no Inbox line for gs-3"
-  grep -q '^agent-ask post .*--recommend drop .*Start board row go-3 as agent work, or drop it?' "$NOTES_FIXTURE/calls.log" || fail "no ask for go-3"
-  grep -q '#ask/ask-1/start.*id:go-3' "$NOTES_FIXTURE/rows.game.agent" || fail "go-3 not gated on its ask"
-  grep -q '^agent-ask post .*Add the rbw entry infra/key2 and start board row go-6 as agent work, or drop it?' "$NOTES_FIXTURE/calls.log" || fail "no rbw ask for go-6"
-  run grep -E 'gm-1|gs-5' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  # Asked once: a start answer clears go-3's gate, the kind is still off, and the next route leaves it for starved.
-  sed -i 's| #ask/ask-1/start||' "$NOTES_FIXTURE/rows.game.agent"
-  : > "$NOTES_FIXTURE/calls.log"
-  run cmd_route
-  assert_success
-  run grep -E '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-ask post|tag --add ask/|(unfile|lane|drop|tag) .*(gm-1|gs-4|gs-5|go-3|go-6)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
-@test "route: a #requested row that needs shaping is asked inbox or drop, never unfiled unasked; the same row not requested goes to its Inbox (mighty-dawn P5)" {
+@test "route: a #requested row that needs shaping stays where it is, never unfiled or asked; the same row not requested goes to its Inbox (mighty-dawn P5, 2026-12-06)" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
@@ -288,15 +271,13 @@ contract_board() {
   jq -c 'if .id == "gs-6" then .requested = true else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run cmd_route --dry-run
   assert_success
-  assert_line --regexp $'^shape\tgame\tgs-6\t#plan, waits on inbox-plan'
+  refute_output --partial 'gs-6'
   # NEGATIVE CONTROL: the same shape without #requested is unfiled.
   assert_line --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
   run cmd_route
   assert_success
-  ! grep -q 'unfile .* gs-6$' "$NOTES_FIXTURE/calls.log" || fail "a #requested row was unfiled"
-  # A start would leave it unshaped, so the ask offers the Inbox or a drop and recommends the Inbox.
-  grep -q '^agent-ask post .*--options inbox=.*|drop=.* --recommend inbox .*Send board row gs-6 to the game Inbox to be shaped, or drop it?' "$NOTES_FIXTURE/calls.log" ||
-    fail "no inbox/drop ask for gs-6: $(cat "$NOTES_FIXTURE/calls.log")"
+  run grep -E '(unfile|lane|drop|tag) .*gs-6$|^agent-ask post' "$NOTES_FIXTURE/calls.log"
+  assert_failure
 }
 
 @test "starved: with route off it names the rows whose gate never clears; with route on, a row unowned on two passes in a row" {
