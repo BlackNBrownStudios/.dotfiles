@@ -21,7 +21,7 @@ function meter(frac, color, mark) {
 // "unity-...agent-26:1". The whole label is the element's title.
 function clip(s, n = 24) {
   if (s.length <= n) return s;
-  let tail = s.slice(-(n - 9));
+  let tail = s.slice(-(n - 8));
   const cut = tail.indexOf("-");
   if (cut > 0 && cut < tail.length - 4) tail = tail.slice(cut + 1);
   return s.slice(0, 6) + "..." + tail;
