@@ -31,6 +31,8 @@ store_dir() {
   [ -n "$name" ] || { echo "store_dir: usage: store_dir <name> [--write]" >&2; return 2; }
   case "$mode" in '' | --write) ;; *) echo "store_dir: unknown flag '$mode'" >&2; return 2 ;; esac
   reg="$(store_registry)"
+  command -v jq >/dev/null || { echo "store_dir: jq is not installed, so the registry cannot be read" >&2; return 2; }
+  [ -r "$reg" ] || { echo "store_dir: cannot read the registry $reg" >&2; return 2; }
   # One line `known`, then the writers one a line; nothing when the registry has no such store.
   writers="$(jq -r --arg n "$name" '.stores[$n] // empty | "known", ((.writers // [.writer]) | map(select(. != null))[])' "$reg" 2>/dev/null)"
   [ -n "$writers" ] || { echo "store_dir: no store '$name' in $reg: add it there first (ARCHITECTURE.md, Stores)" >&2; return 2; }
