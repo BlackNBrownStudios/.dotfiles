@@ -13,10 +13,7 @@ use std::path::{Path, PathBuf};
 /// `$AGENT_ASK_ROOT` when set and not empty, else `~/.agent/asks`: the Rust twin of
 /// `.local/lib/ask-store.sh` `ask_root`, which every shell reader calls.
 pub fn root() -> PathBuf {
-    std::env::var_os("AGENT_ASK_ROOT")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::session::home().join(".agent").join("asks"))
+    crate::store::env_dir("AGENT_ASK_ROOT", "asks")
 }
 
 /// The `question:` line of ask `id` under `root()`; empty when there is no such ask.

@@ -188,9 +188,7 @@ impl Memo {
         static MEMO: OnceLock<Memo> = OnceLock::new();
         MEMO.get_or_init(|| {
             let home = PathBuf::from(crate::plans::home());
-            let store = std::env::var_os("AGENT_QUEUE_DIR")
-                .filter(|v| !v.is_empty())
-                .map_or_else(|| home.join(".agent").join("queue"), PathBuf::from);
+            let store = super::store_dir();
             let notes = home.join(".notes");
             let boards = ["lab/projects/current", "lab/bnb/projects/current"]
                 .iter()

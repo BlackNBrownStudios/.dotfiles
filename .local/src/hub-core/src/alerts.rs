@@ -732,7 +732,11 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 source: HOLD.into(),
                 since: h.since,
                 about: h.reason.clone(),
-                place: format!("~/.agent/holds/{} ({})", h.resource, h.show()),
+                place: format!(
+                    "{} ({})",
+                    agent_core::paths::tilde(&crate::holds::dir().join(&h.resource)),
+                    h.show()
+                ),
                 action: format!(
                     "{}; release it once its work is done (Release, here or in Settings), or ask its setter. Nothing releases a hold on its age.",
                     h.show()

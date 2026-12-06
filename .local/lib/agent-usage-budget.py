@@ -45,11 +45,14 @@ import os
 import subprocess
 import sys
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agent_store import store_dir  # noqa: E402
+
 HOME = os.path.expanduser("~")
 ENV = os.environ
 LEDGER = ENV.get("BUDGET_LEDGER", f"{HOME}/.config/agentctl/budget")
 ACCOUNTS = ENV.get("CLAUDE_ACCT_CONFIG", f"{ENV.get('XDG_CONFIG_HOME', HOME + '/.config')}/claude-acct/accounts")
-TOKENS_DIR = ENV.get("TOKENS_DIR", f"{HOME}/.agent/token-usage")
+TOKENS_DIR = ENV.get("TOKENS_DIR") or store_dir("token-usage")
 BUDGET_JSON = ENV.get("BUDGET_JSON", f"{HOME}/.local/state/fleet/budget.json")
 PROJECT_MAP = ENV.get("PROJECT_MAP", f"{HOME}/.config/shared-hooks/project-map.json")
 CLAUDE_ACCT_STALE_SECS = 3600  # hub-core burn::STALE_AFTER_SECS, the same textfile

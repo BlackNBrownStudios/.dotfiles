@@ -85,15 +85,20 @@ writer() {
   assert_output --partial "lower paths_pinned"
 }
 
-@test "the paths count catches \"\$HOME\"/.agent and a \".agent/<store>\" string, and passes a plain .agent word" {
+@test "the paths count catches \"\$HOME\"/.agent, an interpolated home and a \".agent/<store>\" string, and passes a plain .agent word" {
   printf 'ls "$HOME"/.agent/holds/*.md\n' >"$R/.local/bin/quoted-home"
   printf 'p = os.path.join(HOME, ".agent/holds")\n' >"$R/.local/src/tool/joined.py"
   printf 'echo "an .agent dir"\n' >"$R/.local/bin/word-only"
+  # An interpolated home: a Python f-string and a Rust format!.
+  printf 'd = env.get("X", f"{home}/.agent/holds")\n' >"$R/.local/src/tool/fstring.py"
+  printf 'let d = format!("{}/.agent/holds", home);\n' >"$R/.local/src/tool/fmt.rs"
   stage
   run "$CHECK" files --root "$R"
   assert_success
   assert_output --partial ".local/bin/quoted-home"
   assert_output --partial ".local/src/tool/joined.py"
+  assert_output --partial ".local/src/tool/fstring.py"
+  assert_output --partial ".local/src/tool/fmt.rs"
   refute_output --partial ".local/bin/word-only"
 }
 
@@ -112,12 +117,52 @@ writer() {
   printf 'd = home().join(".agent").join("ledger");\n' >"$R/.local/src/tool/a.rs"
   printf 'p = Path.home() / ".agent" / "tally"\n' >"$R/.local/src/tool/b.py"
   printf 'cat ~/.agent/foo/x\n' >"$R/.local/bin/c"
+  # agent-core's literal resolvers panic on an unregistered name, so --names reads their names too.
+  printf 'let a = store::path("p1");\nlet b = agent_core::store::env_dir("X_DIR", "e1");\nlet c = store::under(Path::new(h), "u1");\nlet d = agent_core::store_write_dir!("w1");\nlet e = store::path("holds");\n' >"$R/.local/src/tool/d.rs"
+  # rustfmt wraps a long call's arguments onto lines of their own.
+  printf 'let f = agent_core::store::env_dir(\n    "SOME_LONG_DIR",\n    "e2",\n);\n' >"$R/.local/src/tool/f.rs"
+  # The name is the last argument, whatever the ones before it hold.
+  printf 'let g = store::under(Path::new("/h"), "u2");\nlet h = store::env_dir(VAR, "e3");\n' >"$R/.local/src/tool/h.rs"
   stage
   run "$CHECK" check --names --root "$R"
   assert_failure
   assert_output --partial "ledger: spelled in .local/src/tool/a.rs"
   assert_output --partial "tally: spelled in .local/src/tool/b.py"
   assert_output --partial "foo: spelled in .local/bin/c"
+  for n in p1 e1 u1 w1; do assert_output --partial "$n: spelled in .local/src/tool/d.rs"; done
+  assert_output --partial "e2: spelled in .local/src/tool/f.rs"
+  assert_output --partial "u2: spelled in .local/src/tool/h.rs"
+  assert_output --partial "e3: spelled in .local/src/tool/h.rs"
+  refute_output --partial "holds: spelled"
+}
+
+@test "--names fails a panicking resolver called with a name that is not a literal, and passes dir with one" {
+  printf 'let a = store::path(NAME);\nlet b = agent_core::store::env_dir("X_DIR", name);\nlet c = store::under(\n    home,\n    STORE,\n);\nlet d = store::dir(name)?;\nlet e = store::path("holds");\n' >"$R/.local/src/tool/g.rs"
+  stage
+  run "$CHECK" check --names --root "$R"
+  assert_failure
+  assert_output --partial ".local/src/tool/g.rs:1: a store resolver called with a name that is not a string literal"
+  assert_output --partial ".local/src/tool/g.rs:2: a store resolver"
+  assert_output --partial ".local/src/tool/g.rs:3: a store resolver"
+  refute_output --partial "g.rs:6"
+  refute_output --partial "g.rs:7"
+}
+
+@test "a Rust file's test module is test text: its store paths count for neither --paths nor --names" {
+  mkdir -p "$R/.local/src/tool/src"
+  printf 'pub fn f() {}\n\n#[cfg(test)]\nmod tests {\n    const P: &str = "~/.agent/nostore/x";\n}\n' >"$R/.local/src/tool/src/lib.rs"
+  # A #[cfg(test)] helper among the code is not the test module: the code below it still counts.
+  printf '#[cfg(test)]\nfn helper() {}\nconst Q: &str = "~/.agent/holds";\n' >"$R/.local/src/tool/src/other.rs"
+  # An out-of-line `mod tests;` is a file of its own: the code below it still counts.
+  printf '#[cfg(test)]\nmod tests;\nconst Q: &str = "~/.agent/holds";\n' >"$R/.local/src/tool/src/split.rs"
+  stage
+  run "$CHECK" files --root "$R"
+  assert_success
+  refute_output --partial "tool/src/lib.rs"
+  assert_output --partial "tool/src/other.rs"
+  assert_output --partial "tool/src/split.rs"
+  run "$CHECK" check --names --root "$R"
+  assert_success
 }
 
 @test "--registry fails a writer that does not exist, two writer keys, and no holds line" {

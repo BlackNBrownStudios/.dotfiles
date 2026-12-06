@@ -125,10 +125,7 @@ impl Hold {
 
 /// The hold directory this process's environment names.
 pub fn dir() -> PathBuf {
-    match std::env::var_os("AGENT_HOLD_DIR").filter(|v| !v.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/holds"),
-    }
+    agent_core::store::env_dir("AGENT_HOLD_DIR", "holds")
 }
 
 /// The `by:` of a hold agent-ask set for a physical action, with a sheet row the human closes.

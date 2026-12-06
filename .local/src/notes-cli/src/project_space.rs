@@ -227,12 +227,12 @@ fn repo_part(reg: Option<&project_map::Registry>, name: &str) -> Value {
     })
 }
 
-/// The agent runtime's files for the project: `~/.agent/{plans,sessions,outcomes}/<name>/` and
-/// `~/.agent/lessons/<name>.md`.
+/// The agent runtime's files for the project: `<name>/` in the plans, sessions and outcomes stores
+/// and `<name>.md` in lessons, each shown relative to the store root.
 fn agent_part(name: &str) -> Value {
-    let base = config::home().join(".agent");
-    let listing = |kind: &str, newest: bool| -> Vec<Doc> {
-        let root = base.join(kind).join(name);
+    let base = agent_core::store::root();
+    let listing = |store: PathBuf, newest: bool| -> Vec<Doc> {
+        let root = store.join(name);
         let mut files: Vec<PathBuf> = fs::read_dir(&root)
             .into_iter()
             .flatten()
@@ -261,12 +261,12 @@ fn agent_part(name: &str) -> Value {
             })
             .collect()
     };
-    let lessons = base.join("lessons").join(format!("{name}.md"));
+    let lessons = agent_core::store::path("lessons").join(format!("{name}.md"));
     let lesson_text = fs::read_to_string(&lessons).unwrap_or_default();
     json!({
-        "plans": listing("plans", true),
-        "sessions": listing("sessions", true),
-        "outcomes": listing("outcomes", true),
+        "plans": listing(agent_core::store::path("plans"), true),
+        "sessions": listing(agent_core::store::path("sessions"), true),
+        "outcomes": listing(agent_core::store::path("outcomes"), true),
         "lessons": {
             "path": lessons.is_file().then(|| lessons.strip_prefix(&base).unwrap_or(&lessons).display().to_string()),
             "count": lesson_text.lines().filter(|l| l.starts_with("- ")).count(),

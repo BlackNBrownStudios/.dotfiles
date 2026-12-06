@@ -478,6 +478,7 @@ fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
 
 #[test]
 fn classifies_watched_paths() {
+    let queue = hub_core::queue::store_dir();
     assert_eq!(
         classify(Path::new("/h/.claude/sessions/123.json")).as_deref(),
         Some(r#"{"kind":"sessions"}"#)
@@ -492,25 +493,22 @@ fn classifies_watched_paths() {
     );
     assert_eq!(classify(&boards::proposals_dir().join(".0a1b.tmp")), None);
     assert_eq!(
-        classify(Path::new("/h/.agent/asks/bnb/Y3g.md")).as_deref(),
+        classify(&boards::asks_dir().join("bnb/Y3g.md")).as_deref(),
         Some(r#"{"kind":"asks"}"#)
     );
     assert_eq!(
-        classify(Path::new("/h/.agent/queue/done/2026-11-03/20261103-x.md")).as_deref(),
+        classify(&queue.join("done/2026-11-03/20261103-x.md")).as_deref(),
         Some(r#"{"kind":"queue"}"#)
     );
-    assert_eq!(classify(Path::new("/h/.agent/queue/.lock")), None);
-    assert_eq!(classify(Path::new("/h/.agent/queue/.gate")), None);
-    assert_eq!(
-        classify(Path::new("/h/.agent/queue/queued/.add.AbC123")),
-        None
-    );
+    assert_eq!(classify(&queue.join(".lock")), None);
+    assert_eq!(classify(&queue.join(".gate")), None);
+    assert_eq!(classify(&queue.join("queued/.add.AbC123")), None);
     assert_eq!(
         classify(&agent_core::vocab::fleet_state_file()).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(Path::new("/h/.agent/shepherd/watch.log")).as_deref(),
+        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
@@ -624,10 +622,10 @@ fn classifies_watched_paths() {
         None
     );
     assert_eq!(
-        classify(Path::new("/h/.agent/parked/dotfiles-agent-3")).as_deref(),
+        classify(&parked::root().join("dotfiles-agent-3")).as_deref(),
         Some(r#"{"kind":"sessions"}"#)
     );
-    assert_eq!(classify(Path::new("/h/.agent/parked/.agent-3.Xy12")), None);
+    assert_eq!(classify(&parked::root().join(".agent-3.Xy12")), None);
     assert_eq!(classify(Path::new("/h/notes/x.md")), None);
     for p in ["/h/.notes/outbox.md", "/h/.local/state/notes/ingest.jsonl"] {
         assert_eq!(
