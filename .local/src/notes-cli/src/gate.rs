@@ -37,8 +37,8 @@
 //! (ar-7571). A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes
 //! projects --intake`) is that cap at 0 for its one board. The `intake` stage's hold (`agent-hold
 //! set intake`, the switch flow.json names) is the same for every board at once, read before the
-//! per-project tag. The count leaves out an epic and a `--dup`. An urgent row the hold or cap would
-//! have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
+//! per-project tag. The count leaves out an epic and a `--dup`. An urgent row or a split the hold or cap
+//! would have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
 
 use crate::admission::{self, Table};
 use crate::config::Profile;
@@ -420,6 +420,31 @@ pub(crate) fn cap_refusal(
     want: Option<&str>,
     pending: usize,
 ) -> Result<Option<String>> {
+    valve(p, project, row, want, pending, false)
+}
+
+/// [`cap_refusal`] for a row `ptask split` writes in place of a board row: work already on the
+/// board, so it passes the valve while `notes-cap-split` is on, and the pass is on the record.
+pub(crate) fn split_refusal(
+    p: &Profile,
+    project: &str,
+    row: &str,
+    pending: usize,
+) -> Result<Option<String>> {
+    let passes = admission::exempt(admission::CAP_SPLIT);
+    valve(p, project, row, None, pending, passes)
+}
+
+/// The valve [`cap_refusal`] names: the hold, the pause and the cap. `passes` is a row the caller
+/// knows passes it (a split); a row whose `#why/` is urgent passes too.
+fn valve(
+    p: &Profile,
+    project: &str,
+    row: &str,
+    want: Option<&str>,
+    pending: usize,
+    passes: bool,
+) -> Result<Option<String>> {
     if asked(admission::table(), admission::CAP_WANT, want) {
         return Ok(None);
     }
@@ -436,15 +461,16 @@ pub(crate) fn cap_refusal(
     let Some(w) = why else { return Ok(None) };
     // A fault happening now is no new want: it passes the valve, and the pass is on the record.
     // An unreadable reason list passes nothing, so it tightens intake, never loosens it.
-    let urgent = admission::exempt(admission::CAP_URGENT)
-        && reasons::load().is_ok_and(|all| urgent_in(&all, row));
-    let action = if urgent { PASSED } else { CAPPED };
+    let pass = passes
+        || admission::exempt(admission::CAP_URGENT)
+            && reasons::load().is_ok_and(|all| urgent_in(&all, row));
+    let action = if pass { PASSED } else { CAPPED };
     note_once(p, action, project, row, &w);
-    Ok((!urgent).then_some(w))
+    Ok((!pass).then_some(w))
 }
 
-/// The record's action for an urgent row the hold or the cap would have refused and
-/// `notes-cap-urgent` passed: the count of urgent passes is read from the record.
+/// The record's action for a row the hold or the cap would have refused and an admission row
+/// passed (`notes-cap-urgent`, `notes-cap-split`): the count of passes is read from the record.
 pub const PASSED: &str = "passed";
 
 /// Whether `row`'s `#why/` is a reason at level urgent in `all`: a fault happening now (an outage,

@@ -400,6 +400,20 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
         board.contains("goal: the menu opens after resume"),
         "{board}"
     );
+    // Each child the hold would have refused is on the record as a pass, and the split as one event.
+    let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
+    let passed = record
+        .lines()
+        .filter(|l| l.contains(r#""action":"passed""#))
+        .count();
+    assert_eq!(passed, 2, "{record}");
+    assert!(record.contains(r#""action":"split""#), "{record}");
+    // NEGATIVE CONTROL: two --as rows that are the same row write nothing.
+    let h = Home::new();
+    h.big_row();
+    h.hold();
+    assert!(!h.split(&SESSION, &[EXPORT, EXPORT]).status.success());
+    assert!(!h.board().contains("dm-3"), "{}", h.board());
     // NEGATIVE CONTROL: a row with no brief is not ready, so nothing is written, the parent stays open.
     let h = Home::new();
     h.big_row();

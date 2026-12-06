@@ -136,10 +136,11 @@ fn refuse_parent(dir: &Path, id: &str, parent: &str) -> Result<()> {
 }
 
 /// The stamped block of `children` for `name`'s sheet (`content`, its parent on line `n`), once
-/// each row passes what any row on the board passes: no epic on the agent board, no twin of an
-/// open row other than the parent (exit 3), the grammar, the ready check ([`unready_block`]:
-/// typed, a brief, sized S or M, no `#plan`), and the valve ([`crate::gate::cap_refusal`], exit 6)
-/// when `notes-cap-split` is off. `Err` is the exit code of a refusal already printed.
+/// each row passes what any row on the board passes: no epic on the agent board, no two rows the
+/// same, no twin of an open row other than the parent (exit 3), the grammar, the ready check
+/// ([`unready_block`]: typed, a brief, sized S or M, no `#plan`), an id for every row, and the
+/// valve ([`crate::gate::split_refusal`], exit 6), which passes them while `notes-cap-split` is
+/// on. `Err` is the exit code of a refusal already printed.
 fn checked_block(
     p: &Profile,
     name: &str,
@@ -150,6 +151,14 @@ fn checked_block(
 ) -> Result<std::result::Result<Vec<String>, i32>> {
     let texts: Vec<&str> = children.iter().map(|c| c.text.as_str()).collect();
     refuse_epic_on_board(lane, &texts)?;
+    let mut keys: Vec<String> = texts.iter().map(|t| md::task_key(t)).collect();
+    keys.sort();
+    if let Some(w) = keys.windows(2).find(|w| w[0] == w[1]) {
+        bail!(
+            "two --as rows are the same row ({}), so nothing was split",
+            w[0]
+        );
+    }
     // Without the parent, so a rewrite in place is no twin of the row it replaces.
     let others = with_line(content, n, "");
     if let Some((t, twin)) = texts
@@ -169,10 +178,16 @@ fn checked_block(
             md::task_text(&row)
         );
     }
-    if lane == Lane::Agent && !crate::admission::exempt(crate::admission::CAP_SPLIT) {
+    if let Some(row) = block
+        .iter()
+        .find(|l| md::is_open_task(l) && md::row_id(l).is_none())
+    {
+        bail!("{name} has no tracker code to id its rows (project-map.json), so the parent could not name them: {row}, and nothing was split");
+    }
+    if lane == Lane::Agent {
         let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
         for (i, row) in block.iter().filter(|l| md::is_open_task(l)).enumerate() {
-            if let Some(why) = crate::gate::cap_refusal(p, &canon, row, None, i)? {
+            if let Some(why) = crate::gate::split_refusal(p, &canon, row, i)? {
                 eprintln!("{why}");
                 return Ok(Err(crate::gate::EXIT_GATED));
             }
