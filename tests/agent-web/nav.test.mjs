@@ -78,7 +78,7 @@ test("a tab with inner tabs lists them by title in strip order, the open one mar
   // Infra on Tests: Machines' and Runners' anchors are in hidden groups and drawn in another order.
   const other = (id, title) => hiddenIn(anchor(id, title), "data-in");
   show("infra", [other("sec-ci", "Runners"), other("sec-pools", "Job kinds"), anchor("sec-tests", "Tests"), anchor("sec-quarantine", "Quarantine"), other("sec-machines", "Machines")], "tests");
-  const inner = vm.runInContext("INNER_TABS.infra.tabs.map((t) => t[1])", ctx);
+  const inner = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.infra.tabs.map((t) => t[1]))", ctx));
   const at = inner.indexOf("Tests");
   assert.deepEqual(entries().map((e) => e[2]), [...inner.slice(0, at + 1), "Tests", "Quarantine", ...inner.slice(at + 1)]);
   assert.deepEqual(entries().filter((e) => e[3]).map((e) => e[1]), ["tests"]);
@@ -93,7 +93,7 @@ test("Reports on Archive lists Today and Archive, never Today's sections", () =>
 
 test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {
   show("releases", [anchor("sec-releases", "Releases")]);
-  const want = vm.runInContext("INNER_TABS.releases.tabs.map((t) => t[1])", ctx);
+  const want = JSON.parse(vm.runInContext("JSON.stringify(INNER_TABS.releases.tabs.map((t) => t[1]))", ctx));
   assert.ok(want.includes("Flow"));
   assert.deepEqual(entries().map((e) => e[2]), want);
 });
@@ -123,7 +123,7 @@ test("a wrapper div is not listed, even with a heading inside it", () => {
 test("a section repainted away before the click leaves nothing pending", () => {
   show("infra", [anchor("sec-red", "Red now"), anchor("sec-ci", "CI")]);
   boards.infra = { querySelectorAll: () => [] };
-  outline.onclick({ target: { closest: () => ({ dataset: { sec: "ci" } }) } });
+  outline.onclick({ target: { closest: (q) => (q === "[data-sec]" ? { dataset: { sec: "ci" } } : null) } });
   assert.equal(vm.runInContext("st.section", ctx), null);
 });
 
@@ -151,7 +151,7 @@ test("a click opens that section on the showing board, not a same-named one on a
   boards.flow = { querySelectorAll: () => [hidden] };
   const here = anchor("sec-table", "Costs", "DETAILS");
   show("costs", [anchor("sec-burn", "Burn"), here]);
-  outline.onclick({ target: { closest: () => ({ dataset: { sec: "table" } }) } });
+  outline.onclick({ target: { closest: (q) => (q === "[data-sec]" ? { dataset: { sec: "table" } } : null) } });
   assert.equal(here.open, true);
   assert.equal(here.scrolled, 1);
   assert.equal(hidden.open, false);
