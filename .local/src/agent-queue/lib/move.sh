@@ -152,7 +152,7 @@ cmd_move() {
       fi
       header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
-      phases_resolve "$f"
+      phases_resolve "$f" keep-after
       # A new run has not ended yet: the last run's reason goes.
       header_del "$f" end_reason
       # A hold: tag gates one start: once running, the item's own session may claim that resource,

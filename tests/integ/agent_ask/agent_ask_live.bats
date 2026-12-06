@@ -344,6 +344,10 @@ audit_of() {
   # a later message naming the other option is about something else now
   "$AGENT_ASK" settle-session sid-1 answered "wait"
   run "$AGENT_ASK" show "$a"; assert_line 'judge_override: none'
+  # A mention of the other option inside a sentence is no pick, so no override (ar-7791).
+  local c; c="$(live_post sid-4 'fix it there?' 2>/dev/null)"
+  "$AGENT_ASK" settle-session sid-4 answered "still no reason to wait on it"
+  run "$AGENT_ASK" show "$c"; assert_line 'judge_override: none'; assert_line 'answer: fix'
   b="$(live_post sid-3 'fix that one too?' 2>/dev/null)"
   "$AGENT_ASK" settle-session sid-3 answered "yes, fix it"
   run "$AGENT_ASK" show "$b"; assert_line 'judge_override: kept'

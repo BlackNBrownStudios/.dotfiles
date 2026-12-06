@@ -392,6 +392,48 @@ relay_fixture() { # <kind> <text> <shown>
   assert_output 1
 }
 
+# 2026-12-06 (ar-7791): "ok waht happenenig? still many rows.. seesm liike queu eis low?" was
+# recorded as option rows of the decision sheet ZxtnXD.
+@test "settle-session: an option named inside a question or a sentence is no pick and leaves the ask pending; a bare option or card number answers" {
+  local opts='all=take every row|rows=row by row|edit=change some' id msg
+  for msg in "ok waht happenenig? still many rows.. seesm liike queu eis low?" \
+             "still many rows. seems like the queue is low" "not rows" "2 more rows left"; do
+    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend all 'take the sheet?')"
+    run --separate-stderr "$AGENT_ASK" settle-session sid-1 answered "$msg"
+    assert_success
+    assert_output --partial "ask $id ("
+    assert_output --partial "stays pending: the message just sent names its option 'rows' but does not pick it"
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: pending'
+    assert_line 'answer: '
+    "$AGENT_ASK" cancel "$id" 2>/dev/null
+  done
+  # Negative controls: the option alone, its card number, or the option leading a clause answers.
+  for msg in "rows" "2" "Rows." "option 2" "i'd pick rows" "rows, but skip hc-507" "thanks for the sheet. rows" \
+             "i think rows" "use rows"; do
+    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" --recommend all 'take the sheet?')"
+    "$AGENT_ASK" settle-session sid-1 answered "$msg"
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: answered'
+    assert_line 'answer: rows'
+    assert_line 'answered_by: human'
+  done
+  # An option holding a dot stays whole, and a decimal is no card number.
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options '0.5.3=the first tag|0.5.4=the next tag' 'which tag?')"
+  "$AGENT_ASK" settle-session sid-1 answered "ok 0.5.3"
+  run "$AGENT_ASK" show "$id"; assert_line 'answer: 0.5.3'
+  id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'take the sheet?')"
+  "$AGENT_ASK" settle-session sid-1 answered "ok 1.5" >/dev/null
+  run "$AGENT_ASK" show "$id"; assert_line 'status: cancelled'; assert_line 'answer: '
+  # A number past the last option, and a message naming no option, still cancel as before.
+  for msg in "4" "how is the queue"; do
+    id="$(CLAUDE_CODE_SESSION_ID=sid-1 "$AGENT_ASK" post --project demo --options "$opts" 'take the sheet?')"
+    "$AGENT_ASK" settle-session sid-1 answered "$msg" >/dev/null
+    run "$AGENT_ASK" show "$id"
+    assert_line 'status: cancelled'
+  done
+}
+
 # 2026-11-07: dotfiles-agent-10 blanked its session id to post three gates past this check, so
 # none of them had an owner and the panel said no session owned them.
 @test "post: one open question per session, not counting an ask a queue item holds" {

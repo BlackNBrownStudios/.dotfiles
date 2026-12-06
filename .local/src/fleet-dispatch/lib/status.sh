@@ -387,7 +387,8 @@ cmd_requested_stalled() {
 # `row_state` gives one open agent row its state, the owner that moves it, whether that owner is live, and why: the
 # first fit of started, parent, project off, human (a row that needs shaping and already waits on an #ask/, since its
 # answer decides the row), shaping, human (a kind off, an ask or rbw gate, a park), waits (a gate or a scope hold) and
-# ready; a row no state fits has state and owner none, and a tier-3 row (t3_rows) is dispatch's, never "no worker". A
+# skipped (an in-force judge skip with no exit, which dispatch will not start; the pass records this after skip_exits,
+# so one left here is one skip_exits did not take: promote held, a cap, a row it leaves alone, so it is not live) and ready; a row no state fits has state and owner none, and a tier-3 row (t3_rows) is dispatch's, never "no worker". A
 # gate that never clears, or a human row no ask puts to the human, is not live; an #rbw/ gate is asked when an open ask
 # names its entry as a whole word. Shaping by size or brief skips an epic, as TOO_BIG_JQ does. `chain` is the least
 # fixpoint over #after/ links between agent rows: a row waiting on
@@ -402,7 +403,8 @@ def human($live; $why): st("human"; "the human, by one ask"; $live; $why);
 def row_state:
   . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
   | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
-  | ([$pk[$k][]? | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))][0]) as $park
+  | [$pk[$k][]? | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))] as $pks
+  | ([$pks[] | select(.skip != true)][0]) as $park | ([$pks[] | select(.skip == true)][0]) as $skip
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
      if (.type // "") != "epic" and ((.size // "" | ascii_downcase) | IN("l", "xl")) then "size \(.size | ascii_upcase)" else empty end,
      if (.type // "") != "epic" and .unbriefed == true then "no brief" else empty end] as $shape
@@ -430,6 +432,7 @@ def row_state:
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
     elif $park != null then human(false; "\($park.why), and no ask puts it to the human")
+    elif $skip != null then st("skipped"; "skip_exits"; false; "\($skip.why), and skip_exits gave it no exit")
     else st("ready"; "dispatch"; true; "") end
   | {project: $row.project, key: $id} + .;
 def chain:
@@ -500,8 +503,9 @@ row_state_write() {
 # big for an argument), beside the linked.txt and offp.json its caller writes: cands.json ({"<project>\t<key>": {off,
 # nobody, plan, line, dsig}}, every row suggest lists, verdicts aside), parks.json (per row, the in-force verdicts that
 # park it for good, as judged_keys reads them: a skip with an exit, or failed runs held at DISPATCH_FIX_TRIES or by
-# hold), gates.json (load_gates by tag, and <tag>@<row> for a grant) and asks.txt (the open asks, read only when an
-# #rbw/ gate waits, since that gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
+# hold; and an in-force skip with no exit, marked skip: true, which holds the row from dispatch), gates.json (load_gates
+# by tag, and <tag>@<row> for a grant) and asks.txt (the open asks, read only when an #rbw/ gate waits, since that
+# gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
 row_state_facts() {
   local t rbw=''
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
@@ -514,6 +518,8 @@ row_state_facts() {
           if .verdict == "failed" then {line: "*", dsig: "*", exit: "failed", why: "held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold)"}
           elif .verdict == "skip" and .exit != null and (.policy == $sig or usable($rules)) then
             {line: (.line // ""), dsig: (.dsig // "*"), exit: .exit, why: "parked by its \(.exit) exit: \(.reason // "no reason")"}
+          elif .verdict == "skip" and .exit == null and (.policy == $sig or usable($rules)) then
+            {line: (.line // ""), dsig: (.dsig // "*"), skip: true, why: "judge: \(.rule // "skip"): \(.reason // "no reason")"}
           else empty end)]
       | group_by(.k) | map({key: .[0].k, value: map(del(.k))}) | from_entries' "$VERDICTS" > "$1/parks.json" ||
     { echo "unreadable: the verdict cache $VERDICTS did not parse"; return 2; }

@@ -89,8 +89,9 @@
 #                                       set/replace the recommended option and its why
 #   agent-ask settle-session <sid> answered [text...]
 #                                       close every pending ask a Claude session owns (the
-#                                       UserPromptSubmit hook): answered when the text names one
-#                                       option or the ask has none, else cancelled
+#                                       UserPromptSubmit hook): answered when the text picks an
+#                                       option (picked_option) or the ask has none, pending when
+#                                       it only names one, else cancelled
 #   agent-ask judge <id>                the answer judge: score a pending ask and record what it
 #                                       would answer (judge, judge_rule, judge_type, judge_reason,
 #                                       judge_evidence, judge_call), replacing any older verdict;
@@ -417,6 +418,9 @@ REOPEN_RESUME='run: agent-ask reopen'
 # replies like these.
 AGENT_ASK_YES_WORDS='yes y yep yeah yup ya sure ok okay k kk approve approved agree agreed lgtm go do rec recs recommend recommended recommendation'
 AGENT_ASK_YES_FILLER='it this that thats thanks thank thx ty you please pls plz lets let us we will ill i off with your youre yours the for ahead sounds good great sweet cool nice perfect fine then here all take makes sense s continue proceed ship'
+# AGENT_ASK_PICK_WORDS: words that may lead an option in a reply that picks it, besides the yes and
+# filler words above ("i'd pick rows", "option 2", "i think b", "use rows"; picked_option).
+AGENT_ASK_PICK_WORDS='option options opt pick choose chose choice want id prefer rather number one use just think guess definitely probably'
 # AGENT_ASK_YES_VETO: a word that keeps a longer reply from agreeing (agrees), however it ends: a
 # no, a hold, or a word that makes the yes conditional or later ("do it, keep it", "fix the tests,
 # then do it", "go ahead unless CI is red"). `don` is "don't" typed with a curly apostrophe, which
