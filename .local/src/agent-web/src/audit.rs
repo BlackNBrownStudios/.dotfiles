@@ -173,13 +173,6 @@ pub const ROUTES: &[Route] = &[
     ),
     route(
         "POST",
-        "/api/queue/cancel",
-        |_| "queue.canceled".into(),
-        &["slug"],
-        &[],
-    ),
-    route(
-        "POST",
         "/api/queue/bump",
         |_| "queue.bumped".into(),
         &["slug"],

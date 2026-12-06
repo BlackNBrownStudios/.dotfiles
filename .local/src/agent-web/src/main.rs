@@ -347,7 +347,6 @@ fn router(state: Shared) -> Router {
         .route("/api/reports", get(reports::get))
         .route("/api/reports/read", post(reports::read))
         .route("/api/queue", get(queue::list).post(queue::add))
-        .route("/api/queue/cancel", post(queue::cancel))
         .route("/api/queue/bump", post(queue::bump))
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes())
