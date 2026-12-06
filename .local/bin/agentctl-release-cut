@@ -24,7 +24,7 @@ done
 CONF="${RELEASE_CUT_CONF:-$HOME/.config/release-cut/projects.json}"
 HOOKS="${RELEASE_CUT_HOOKS:-$HOME/.config/shared-hooks/project-name.sh}"
 STATE="${AGENTCTL_INBOX:-$HOME/.local/state/agentctl/release-cut}"
-# Each cut workflow's budget: the repo's ci-budgets.json on main, `workflows.<stem>.jobs.*.p90` (minutes).
+# Each cut workflow's budget: the repo's ci-budgets.json on its branch, `workflows.<stem>.jobs.*.p90` (minutes).
 BUDGETS=config/ci/ci-budgets.json
 # The wait on one cut run is this many times its budget, the hang guard ci.md gives timeout-minutes.
 CUT_WAIT_FACTOR=3
@@ -71,17 +71,21 @@ repo_of() {
   dir="$(project_repo_path "$1" 2>/dev/null)" && origin_on_github "$dir" && origin_repo "$dir"
 }
 
-# green_sha NAME REPO WORKFLOW TITLE: the commit the newest green full run on main tested: its
-# tested-sha-<sha> artifact (a pinned night) in the project's home artifact store, through the
-# artifactStore lister its project-map tracker declares in its clone, else its head (playground
-# scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no green run:
-# GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
+# green_sha NAME REPO CFG: the commit the newest green full run on BRANCH tested. The run is the
+# config's `tests.workflow` whose title is `tests.title` (any title when it has none). With
+# `tests.tested: "head"` the run tested its own head (a push run on the branch, platform's ci.yml).
+# Otherwise it is the run's tested-sha-<sha> artifact (a pinned night) in the project's home artifact
+# store, through the artifactStore lister its project-map tracker declares in its clone, else its
+# head (playground scripts/ci/tested-runs.py). A store that is not declared or cannot be read is no
+# green run: GitHub holds no tested-sha artifact since playground #3063, so the head alone may be untested.
 green_sha() {
   local id head tested store
-  read -r id head < <(gh run list -R "$2" --workflow "$3" --branch main --status success -L 40 \
+  read -r id head < <(gh run list -R "$2" --workflow "$(jq -r '.tests.workflow' <<<"$3")" --branch "$BRANCH" --status success -L 40 \
     --json databaseId,displayTitle,headSha \
-    --jq "first(.[] | select(.displayTitle == \"$4\")) | \"\(.databaseId) \(.headSha)\"") || return 1
+    | jq -r --arg t "$(jq -r '.tests.title // empty' <<<"$3")" \
+      'first(.[] | select($t == "" or .displayTitle == $t)) | "\(.databaseId) \(.headSha)"') || return 1
   [ -n "${id:-}" ] || return 1
+  [ "$(jq -r '.tests.tested // empty' <<<"$3")" != head ] || { printf '%s' "$head"; return 0; }
   store="$(project_field "$1" artifactStore)"
   [ -n "$store" ] || { echo "release-cut: $1: declares no artifactStore in project-map.json, so its tested sha cannot be read" >&2; return 1; }
   store="$(project_repo_path "$1")/$store"
@@ -99,19 +103,19 @@ tag_on_origin() {
 }
 
 # bound_wait NAME VER REPO WF WHY: set `cutwait`, the seconds to wait on one WF run: CUT_WAIT_FACTOR
-# times the sum of its jobs' p90 in the repo's ci-budgets.json on main. A live pass fails the cut
+# times the sum of its jobs' p90 in the repo's ci-budgets.json on BRANCH. A live pass fails the cut
 # and pages when the workflow has no budget row or the wait does not fit what is left of the
 # step's STEP_TIMEOUT (agentctl-steps exports it), since a step killed mid-wait never reaches the
 # roll after it; a dry run notes either in `note`.
 bound_wait() {
   local name="$1" ver="$2" repo="$3" wf="$4" why="$5" left
-  cutwait="$(gh api "repos/$repo/contents/$BUDGETS?ref=main" -H 'Accept: application/vnd.github.raw' 2>/dev/null \
+  cutwait="$(gh api "repos/$repo/contents/$BUDGETS?ref=$BRANCH" -H 'Accept: application/vnd.github.raw' 2>/dev/null \
     | jq -e --arg w "${wf%.*}" --argjson f "$CUT_WAIT_FACTOR" \
       '[.workflows[$w].jobs[]?.p90 | numbers] | select(length > 0) | add * 60 * $f | ceil')" || cutwait=""
   if [ -z "$cutwait" ]; then
     [ "$DRY" = 0 ] || { note+="; no $wf budget in $repo $BUDGETS"; return 0; }
-    fail "$name $ver: $repo has no $wf budget in $BUDGETS on main, so the wait on its run has no bound ($why)"
-    notify "nobudget-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BUDGETS on main has no ${wf%.*} row."
+    fail "$name $ver: $repo has no $wf budget in $BUDGETS on $BRANCH, so the wait on its run has no bound ($why)"
+    notify "nobudget-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BUDGETS on $BRANCH has no ${wf%.*} row."
     return 1
   fi
   [ -n "${STEP_TIMEOUT:-}" ] || return 0
@@ -131,10 +135,10 @@ await_cut() {
   GH_REPO="$repo" timeout -k 30 "$cutwait" gh-run-wait "$id" "$wf $name $ver"
   rc=$?
   case "$rc" in
-    0) if tag_on_origin "$repo" "$ver"; then
+    0) if tag_on_origin "$repo" "$PREFIX$ver"; then
          actions+=("$name $ver tagged"); log "the $wf run $id for $name $ver succeeded; the roll follows its tag ($why)"; return 0
        fi
-       fail "$name $ver: the $wf run $id succeeded, but no $ver tag is on origin ($why)" ;;
+       fail "$name $ver: the $wf run $id succeeded, but no $PREFIX$ver tag is on origin ($why)" ;;
     1) fail "$name $ver: the $wf run $id ended without success and made no tag ($why)"
        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "the $wf run $id for $name $ver ended without success and made no tag; the next green run retries it." ;;
     # timeout's 124, its KILL after the grace (137), or gh-run-wait's own guard (4).
@@ -144,8 +148,8 @@ await_cut() {
   return 1
 }
 
-# cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files main changed since HEAD (the
-# main commit a failed cut run read) under what the cut reads from main: its workflow file and the
+# cut_inputs_changed REPO WF CFG HEAD: print, space-separated, the files BRANCH changed since HEAD (the
+# BRANCH commit a failed cut run read) under what the cut reads from BRANCH: its workflow file and the
 # config's `cut_inputs` prefixes. Empty when none changed, HEAD is unknown or GitHub cannot say, so
 # a failed cut then waits for a newer green run as before. It reads the compare's first page (300
 # files): a fix past it is missed, and the cut waits as before.
@@ -153,30 +157,30 @@ cut_inputs_changed() {
   local repo="$1" wf="$2" cfg="$3" head="$4" pre
   [ -n "$head" ] && [ "$head" != - ] || return 0
   pre="$(jq -c --arg w ".github/workflows/$wf" '[$w] + [.cut_inputs[]?]' <<<"$cfg")" || return 0
-  gh api "repos/$repo/compare/$head...main" \
+  gh api "repos/$repo/compare/$head...$BRANCH" \
     --jq "[.files[]?.filename | select(. as \$f | $pre | any(. as \$p | \$f | startswith(\$p)))] | join(\" \")" 2>/dev/null \
-    || log "cannot compare $repo $head...main, so no re-send of the failed cut" >&2
+    || log "cannot compare $repo $head...$BRANCH, so no re-send of the failed cut" >&2
 }
 
 # cut_release NAME VER REPO CFG WHY: dispatch the cut workflow for VER, at most once per green SHA,
 # and wait on its run.
 cut_release() {
-  local name="$1" ver="$2" repo="$3" cfg="$4" why="$5" wf tw tt sha mark runs inflight live last="" lasthead="" changed resends=0 note="" cutwait="" out id
+  local name="$1" ver="$2" repo="$3" cfg="$4" why="$5" wf tt sha mark runs inflight live last="" lasthead="" changed resends=0 note="" cutwait="" out id
   # 0.0.0-test is the cut workflow's own proof version, never a release.
   [[ "${ver#v}" != 0.0.0* ]] || { fail "$name $ver: 0.0.0 is the cut workflow's proof version, not cut"; return 1; }
-  wf="$(jq -r '.cut_workflow' <<<"$cfg")" tw="$(jq -r '.tests.workflow' <<<"$cfg")" tt="$(jq -r '.tests.title' <<<"$cfg")"
-  tag_on_origin "$repo" "$ver"
+  wf="$(jq -r '.cut_workflow' <<<"$cfg")" tt="$(jq -r '.tests.title // .tests.workflow' <<<"$cfg")"
+  tag_on_origin "$repo" "$PREFIX$ver"
   case $? in
     0) say "$name $ver: tag already on origin, nothing to cut ($why)"; return 0 ;;
-    2) fail "$name $ver: cannot ask GitHub whether tag $ver exists"; return 1 ;;
+    2) fail "$name $ver: cannot ask GitHub whether tag $PREFIX$ver exists"; return 1 ;;
   esac
-  sha="$(green_sha "$name" "$repo" "$tw" "$tt")" && [ -n "$sha" ] || {
-    fail "$name $ver: no green $tt run on main to cut at ($why)"
-    notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but main has no green $tt run."
+  sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || {
+    fail "$name $ver: no green $tt run on $BRANCH to cut at ($why)"
+    notify "nogreen-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $BRANCH has no green $tt run."
     return 1
   }
   mark="$STATE/cuts/$name@$ver"
-  # A failed run list is also how a workflow not on main yet answers.
+  # A failed run list is also how a workflow not on the branch yet answers.
   if runs="$(gh run list -R "$repo" --workflow "$wf" -L 20 --json databaseId,status,conclusion,headSha \
       --jq '"\([.[] | select(.status != "completed")] | length) \((first(.[] | select(.status != "completed")) | .databaseId) // 0) \(.[0].headSha // "-") \(.[0].conclusion // "")"')"; then
     # headSha before the conclusion, which is empty for a run in flight and so goes last.
@@ -191,9 +195,9 @@ cut_release() {
       return
     fi
   elif [ "$DRY" = 1 ]; then
-    note="; cannot list $wf runs on $repo (not on main yet?)"
+    note="; cannot list $wf runs on $repo (not on $BRANCH yet?)"
   else
-    fail "$name $ver: cannot list $wf runs on $repo (is it on main?) ($why)"
+    fail "$name $ver: cannot list $wf runs on $repo (is it on $BRANCH?) ($why)"
     notify "nowf-$name@$ver" "release cut blocked: $name $ver" "$name $ver is due to cut ($why), but $wf runs on $repo cannot be listed."
     return 1
   fi
@@ -201,19 +205,19 @@ cut_release() {
     # Dispatched at this SHA and no tag: a newer green SHA retries; a failed run is news, unless main
     # has since changed what the cut reads.
     if [ -n "$last" ] && [ "$last" != success ]; then
-      # The cut checks out main, not SHA: a fix on main to what it reads retries at this SHA.
+      # The cut checks out BRANCH, not SHA: a fix on BRANCH to what it reads retries at this SHA.
       changed="$(cut_inputs_changed "$repo" "$wf" "$cfg" "$lasthead")"
       resends="$(cut -f3 "$mark" 2>/dev/null)"; resends="${resends:-0}"
       if [ -n "$changed" ] && [ "$resends" -ge "$CUT_RESENDS" ]; then
-        log "main changed $changed since the failed $wf run, but $name $ver was already sent again $resends time(s) at ${sha:0:10}"
+        log "$BRANCH changed $changed since the failed $wf run, but $name $ver was already sent again $resends time(s) at ${sha:0:10}"
         changed=""
       fi
       if [ -z "$changed" ]; then
         fail "$name $ver: the $wf run dispatched at ${sha:0:10} ended $last with no tag ($why)"
-        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "$wf for $name $ver at ${sha:0:10} ended $last and made no tag; the next green $tt, or a fix on main to what the cut reads, retries it."
+        notify "cutfailed-$name@$ver" "release cut failed: $name $ver" "$wf for $name $ver at ${sha:0:10} ended $last and made no tag; the next green $tt, or a fix on $BRANCH to what the cut reads, retries it."
         return 1
       fi
-      log "the $wf run dispatched at ${sha:0:10} ended $last; main changed $changed since that run, so the cut is sent again at ${sha:0:10} ($why)"
+      log "the $wf run dispatched at ${sha:0:10} ended $last; $BRANCH changed $changed since that run, so the cut is sent again at ${sha:0:10} ($why)"
       resends=$((resends + 1))
     else
       say "$name $ver: $wf already dispatched at ${sha:0:10} and no tag came; waits for a newer green $tt ($why)"
@@ -222,11 +226,11 @@ cut_release() {
   fi
   bound_wait "$name" "$ver" "$repo" "$wf" "$why" || return 1
   if [ "$DRY" = 1 ]; then
-    log "would dispatch $wf on $repo: version=${ver#v} sha=$sha, then wait ${cutwait:-?}s on it ($why)$note"
+    log "would dispatch $wf on $repo at $BRANCH: tag $PREFIX$ver, version=${ver#v} sha=$sha, then wait ${cutwait:-?}s on it ($why)$note"
     actions+=("would cut $name $ver")
     return 0
   fi
-  if out="$(gh workflow run "$wf" -R "$repo" --ref main -f version="${ver#v}" -f sha="$sha")"; then
+  if out="$(gh workflow run "$wf" -R "$repo" --ref "$BRANCH" -f version="${ver#v}" -f sha="$sha")"; then
     mkdir -p "$STATE/cuts" && printf '%s\t%s\t%s\n' "$sha" "$NOW" "$resends" > "$mark"
     dispatched=$((dispatched + 1)); actions+=("cut $name $ver")
     log "dispatched $wf for $name $ver at ${sha:0:10} ($why)"
@@ -241,12 +245,12 @@ cut_release() {
   fi
 }
 
-# patch_ready NAME VER REPO CFG FIXES: 0 when the newest green full run on main contains every
+# patch_ready NAME VER REPO CFG FIXES: 0 when the newest green full run on BRANCH contains every
 # FIXES `id=commit` (closed #urgent interrupt rows and their merge commits), so a patch cut ships
 # them all; 1 while one is not in a green run yet, or GitHub cannot say.
 patch_ready() {
   local name="$1" ver="$2" repo="$3" cfg="$4" fix sha st
-  sha="$(green_sha "$name" "$repo" "$(jq -r '.tests.workflow' <<<"$cfg")" "$(jq -r '.tests.title' <<<"$cfg")")" && [ -n "$sha" ] || return 1
+  sha="$(green_sha "$name" "$repo" "$cfg")" && [ -n "$sha" ] || return 1
   for fix in $5; do
     # ahead or identical: the green commit has the fix; behind or diverged: not yet.
     st="$(gh api "repos/$repo/compare/${fix#*=}...$sha" --jq '.status')" \
@@ -277,7 +281,7 @@ promote() {
   suffix="$(jq -r '.promote.deployment_suffix // empty' <<<"$cfg")"
   [ -n "$suffix" ] || return 0
   while IFS= read -r ver; do
-    tags="$(cut_tags "$repo" "$ver")" || { fail "$name $ver: cannot list its tags on $repo, so no promotion is checked"; return 1; }
+    tags="$(cut_tags "$repo" "$PREFIX$ver")" || { fail "$name $ver: cannot list its tags on $repo, so no promotion is checked"; return 1; }
     [ -z "$tags" ] || break
   done < <(for mark in "$STATE"/cuts/"$name"@*; do [ -f "$mark" ] && printf '%s\n' "${mark##*@}"; done | sort -rV)
   [ -n "$tags" ] || return 0
@@ -342,6 +346,10 @@ while IFS= read -r name; do
     actions+=("skipped $name: off"); continue
   fi
   cfg="$(jq -c --arg n "$name" '.[$n]' "$CONF")"
+  # The branch the project releases from (project-map `branch`, else main) and its tag prefix: the
+  # tag of version v1.2.0 is <tag_prefix>v1.2.0 (binks: binks-v1.2.0). Globals the functions read.
+  BRANCH="$(project_field "$name" branch)"; BRANCH="${BRANCH:-main}"
+  PREFIX="$(jq -r '.tag_prefix // empty' <<<"$cfg")"
   repo="$(repo_of "$name")" || { fail "$name: no GitHub origin for its checkout"; continue; }
   # `.windows`, not `.sprints`: every project's open window, focus or not. `.sprints` lists a
   # #prio/focus project's alone, so a project out of focus went uncut (ar-6978).
