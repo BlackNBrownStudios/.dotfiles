@@ -62,7 +62,9 @@ set -euo pipefail
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 SYNC="$(store_root)/.sync"
-READY_DIR="$(store_dir lease-ready --write)" || exit 2
+# need_ready_dir: READY_DIR on first use, never at load: `fleet-node install` runs before jq is there, and the
+# registry read needs it.
+need_ready_dir() { [ -n "${READY_DIR-}" ] || READY_DIR="$(store_dir lease-ready --write)"; }
 NOLEASE="$SYNC/no-lease"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 
@@ -337,6 +339,7 @@ tools_needs() {
 # not parse, or names another host than its file, is skipped.
 home() {
   [[ "${1:-}" =~ ^[0-9]+$ ]] || return 1
+  need_ready_dir || return 2
   local since=$1 h f now=${FLEET_NODE_NOW:-$(date +%s)}
   shift
   for h in "$@"; do
@@ -391,6 +394,7 @@ publish() {
   [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "fleet-node: this machine's name $HOST cannot name a record" >&2; return 2; }
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
   [ -d "$SYNC" ] || { echo "fleet-node: there is no $SYNC, so this is no store peer and nothing was published" >&2; return 2; }
+  need_ready_dir || return 2
   local needs tneeds board cand=true f="$READY_DIR/$HOST" now rec
   board=$(board_needs)
   mark_board "$board"
@@ -415,6 +419,7 @@ publish() {
 # FLEET_LEASE_MIN_READY, or with --tools when no machine is lease-ready and tools-ready.
 peers() {
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so the peers cannot be counted" >&2; return 2; }
+  need_ready_dir || return 2
   local f now line ready=0 total=0 names=() names_only=0 tools=0 min=$FLEET_LEASE_MIN_READY a
   for a in "$@"; do
     case "$a" in --names) names_only=1 ;; --tools) tools=1 min=1 ;; esac

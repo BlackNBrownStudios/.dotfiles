@@ -348,9 +348,11 @@ pub struct HoldReq {
     pub resource: String,
     pub hours: u32,
     pub reason: String,
+    /// The `<repo>[:<path>]` the hold locks for every project's work (`--scope`), or none.
+    pub scope: String,
 }
 
-/// `agent-hold set <resource> --by human --until @<epoch> <reason>`: the human's hold ends on its
+/// `agent-hold set <resource> --by human --until @<epoch> [--scope <repo>] <reason>`: the human's hold ends on its
 /// own within a day, as `agent-hold` demands of one set by the human (agent-web is no agent
 /// session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
@@ -373,13 +375,14 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
         "human",
         "--kind",
     ]);
-    a.extend([
-        "resource".into(),
-        "--until".into(),
-        until,
-        "--".into(),
-        reason,
-    ]);
+    a.extend(["resource".into(), "--until".into(), until]);
+    if !req.scope.is_empty() {
+        if !crate::session_actions::is_word(&req.scope) {
+            return Err(format!("{:?} is not a repo name", req.scope));
+        }
+        a.extend(["--scope".into(), req.scope.clone()]);
+    }
+    a.extend(["--".into(), reason]);
     Ok(a)
 }
 

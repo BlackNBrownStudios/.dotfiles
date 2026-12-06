@@ -1,5 +1,7 @@
-//! Log's Work table: everything done and not done across every project, in one list. Each queue
-//! item is a row, and a PR gets a row of its own only when no item claims it. Items come from
+//! Log's Work table: the finished work across every project, in one list. Each finished queue
+//! item is a row, and a PR gets a row of its own only when no item claims it, open or merged. A
+//! live item (queued, running, waiting, on a PR) is the Flow tab's, where its actions are, so it
+//! has no row here; it still claims its PRs. Items come from
 //! `agent-queue list`, PRs from day-log's records: `merged[]` of every day and `open[]` of the
 //! newest only, an older record's open PR being stale. This module stores nothing.
 
@@ -16,7 +18,7 @@ use crate::table::{Row, Val};
 
 #[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Work {
-    /// `failed`, `waiting`, `active`, `open`, `done`, `cancelled` or `queued`.
+    /// `failed`, `open` (a PR no item claims), `done` or `cancelled`.
     pub state: &'static str,
     /// Local `YYYY-MM-DDTHH:MM`: when it finished, or when it reached the state it is in.
     pub when: Option<String>,
@@ -44,15 +46,13 @@ impl Work {
         matches!(self.state, "done" | "failed" | "cancelled")
     }
 
-    /// The default order: what needs attention first, the queue's long tail last.
+    /// The default order: what needs attention first, the cancelled last.
     fn attention(&self) -> u8 {
         match self.state {
             "failed" => 0,
-            "waiting" => 1,
-            "active" | "open" | "review" => 2,
-            "done" => 3,
-            "cancelled" => 4,
-            _ => 5,
+            "open" => 1,
+            "done" => 2,
+            _ => 3,
         }
     }
 }
@@ -61,16 +61,7 @@ impl Row for Work {
     const COLUMNS: &'static [&'static str] = &[
         "state", "when", "project", "what", "plan", "kind", "ci", "pr", "cost",
     ];
-    const STATES: &'static [&'static str] = &[
-        "all",
-        "done",
-        "active",
-        "waiting",
-        "review",
-        "queued",
-        "failed",
-        "cancelled",
-    ];
+    const STATES: &'static [&'static str] = &["all", "done", "open", "failed", "cancelled"];
     const FACETS: &'static [&'static str] = &["state", "project", "plan", "kind", "ci"];
     const LEAD: &'static str = "what";
     const GLANCE: &'static [&'static str] = &["state", "project", "when"];
@@ -92,10 +83,7 @@ impl Row for Work {
     }
 
     fn in_state(&self, state: &str) -> bool {
-        match state {
-            "active" => matches!(self.state, "active" | "open"),
-            s => self.state == s,
-        }
+        self.state == state
     }
 }
 
@@ -214,30 +202,25 @@ fn claimed(word: &str, project: &str, by_number: &HashMap<&str, Vec<&Pr>>) -> Op
     .or_else(|| only(found.iter().collect()))
 }
 
-fn item_row<Tz: TimeZone>(i: &Item, keys: &[String], prs: &HashMap<&str, &Pr>, tz: &Tz) -> Work
+/// A finished item's row; None for a live one, which is the Flow tab's.
+fn item_row<Tz: TimeZone>(
+    i: &Item,
+    keys: &[String],
+    prs: &HashMap<&str, &Pr>,
+    tz: &Tz,
+) -> Option<Work>
 where
     Tz::Offset: std::fmt::Display,
 {
-    let at = |ts: &Option<String>| ts.as_deref().and_then(|t| local(t, tz));
-    let (state, when) = match i.state {
-        State::Done => (
-            match i.status.as_deref() {
-                Some("failed") => "failed",
-                Some("cancelled") => "cancelled",
-                _ => "done",
-            },
-            at(&i.finished),
-        ),
-        State::Waiting => ("waiting", at(&i.waiting).or_else(|| at(&i.started))),
-        State::Review => (
-            "review",
-            at(&i.review)
-                .or_else(|| at(&i.waiting))
-                .or_else(|| at(&i.started)),
-        ),
-        State::Running => ("active", at(&i.started)),
-        State::Queued => ("queued", at(&i.queued)),
+    if i.state != State::Done {
+        return None;
+    }
+    let state = match i.status.as_deref() {
+        Some("failed") => "failed",
+        Some("cancelled") => "cancelled",
+        _ => "done",
     };
+    let when = i.finished.as_deref().and_then(|t| local(t, tz));
     let words: Vec<&str> = i.pr_refs().collect();
     let first = keys.iter().find_map(|k| prs.get(k.as_str())).copied();
     let link = words.first().and_then(|w| queue::pr_link_of(w));
@@ -245,7 +228,7 @@ where
         .map(|p| format!("{}#{}", p.repo, p.number))
         .or_else(|| link.as_ref().map(|(label, _)| label.clone()));
     let more = words.iter().collect::<HashSet<_>>().len().saturating_sub(1);
-    Work {
+    Some(Work {
         state,
         when,
         project: i.project.trim().to_string(),
@@ -265,7 +248,7 @@ where
         cost: i.cost(),
         slug: Some(i.slug.clone()),
         unproven: i.unproven(),
-    }
+    })
 }
 
 fn pr_row(p: &Pr) -> Work {
@@ -293,8 +276,8 @@ fn pr_row(p: &Pr) -> Work {
     }
 }
 
-/// One row per item, one per unclaimed PR, attention first and newest first inside that. Queued
-/// items keep agent-queue's order, which is the order they will start in.
+/// One row per finished item, one per unclaimed PR, attention first and newest first inside that.
+/// Every item claims its PRs, a live one too, so its open PR is not read as nobody's.
 pub fn gather<Tz: TimeZone>(items: &[Item], days: &[(String, Value)], tz: &Tz) -> Gathered
 where
     Tz::Offset: std::fmt::Display,
@@ -327,7 +310,7 @@ where
     let mut claims = HashSet::new();
     let mut rows: Vec<Work> = items
         .iter()
-        .map(|i| {
+        .filter_map(|i| {
             let keys: Vec<String> = i
                 .pr_refs()
                 .filter_map(|w| claimed(w, i.project.trim(), &by_number))
@@ -338,14 +321,10 @@ where
         })
         .collect();
     rows.extend(prs.iter().filter(|p| !claims.contains(&p.key)).map(pr_row));
-    let key = |r: &Work| match r.state {
-        "queued" => String::new(),
-        _ => r.when.clone().unwrap_or_default(),
-    };
     rows.sort_by(|a, b| {
         a.attention()
             .cmp(&b.attention())
-            .then_with(|| key(b).cmp(&key(a)))
+            .then_with(|| b.when.cmp(&a.when))
     });
 
     Gathered {
@@ -591,7 +570,7 @@ mod tests {
     }
 
     #[test]
-    fn attention_comes_first_and_the_queue_keeps_its_own_order() {
+    fn attention_comes_first_and_a_live_item_is_no_row_but_still_claims_its_pr() {
         let items = [
             item("q1", "queued", json!({})),
             item("q2", "queued", json!({"queued": "2026-11-05T10:00:00Z"})),
@@ -612,12 +591,19 @@ mod tests {
             ),
             item("run", "running", json!({"started": AT})),
             item("ask", "waiting", json!({"started": AT})),
+            item(
+                "pr",
+                "review",
+                json!({"started": AT, "pr": "Kb/.dotfiles#9"}),
+            ),
         ];
-        let order: Vec<String> = work(&items, vec![])
+        let open = json!({"open": [pr(".dotfiles", 9, AT), pr(".dotfiles", 10, AT)]});
+        let order: Vec<String> = work(&items, vec![("2026-11-08", open)])
             .into_iter()
-            .map(|r| r.slug.unwrap())
+            .map(|r| r.slug.or(r.pr).unwrap())
             .collect();
-        assert_eq!(order, ["bad", "ask", "run", "ok", "off", "q1", "q2"]);
+        // NEGATIVE CONTROL: #10 no item claims keeps its row; #9 is the review item's.
+        assert_eq!(order, ["bad", ".dotfiles#10", "ok", "off"]);
     }
 
     #[test]
@@ -652,29 +638,29 @@ mod tests {
             ),
             item(
                 "new-p4",
-                "queued",
+                "done",
                 json!({"plan": p, "phases": "4 5", "title": "Fourth thing"}),
             ),
             // The plan's own label wins over the item's place in the checklist.
             item(
                 "own-p10",
-                "queued",
+                "done",
                 json!({"plan": p, "phases": "10", "title": "P9 live stage, gated"}),
             ),
             // An old-shape title with no plan field is renamed only when its plan file exists.
             item(
                 "hand",
-                "queued",
+                "done",
                 json!({"title": "other-plan P2: kept as written"}),
             ),
             item(
                 "multi",
-                "queued",
+                "done",
                 json!({"plan": p, "phases": "4 5", "title": "P4 Fourth; P5 Fifth"}),
             ),
             item(
                 "legacy-row",
-                "queued",
+                "done",
                 json!({"title": "ghost-plan-file P10: P9 live stage"}),
             ),
         ];
@@ -727,7 +713,7 @@ mod tests {
         };
         let old = row("done", "2026-10-30T10:00");
         let week = row("failed", "2026-11-03T00:00");
-        let stuck = row("active", "2026-10-01T10:00");
+        let stuck = row("open", "2026-10-01T10:00");
         let w = Window::parse("", today);
         assert!(w.keeps(&week) && w.keeps(&stuck) && !w.keeps(&old));
         assert_eq!(Window::parse("nonsense", today), w);
@@ -776,7 +762,7 @@ mod tests {
         red["ci"] = json!("FAILURE");
         let mut draft = pr(".dotfiles", 8, AT);
         draft["draft"] = json!(true);
-        let i = item("a", "running", json!({"pr": "Kb/.dotfiles#7"}));
+        let i = item("a", "done", json!({"status": "ok", "pr": "Kb/.dotfiles#7"}));
         let rows = work(&[i], vec![("2026-11-08", json!({"open": [red, draft]}))]);
         let row = |slugged: bool| {
             let r = rows.iter().find(|r| r.slug.is_some() == slugged).unwrap();
@@ -795,8 +781,8 @@ mod tests {
 
     #[test]
     fn a_rows_type_is_never_lost_and_an_id_only_pr_title_is_never_blank() {
-        let typed = item("fix(hub): mend the table", "running", json!({}));
-        let own = item("b", "running", json!({"type": "chore"}));
+        let typed = item("fix(hub): mend the table", "done", json!({"status": "ok"}));
+        let own = item("b", "done", json!({"status": "ok", "type": "chore"}));
         let mut ids = pr(".dotfiles", 9, AT);
         ids["title"] = json!("fix(x): ar-186");
         let mut deps = pr(".dotfiles", 10, AT);
@@ -836,9 +822,9 @@ mod tests {
 
     #[test]
     fn a_chip_and_a_day_prefix_use_the_shared_table() {
-        let i = item("a", "running", json!({"started": AT}));
+        let i = item("a", "done", json!({"status": "ok", "finished": AT}));
         let rows = work(&[i], vec![]);
-        let v = crate::table::View::new::<Work>("project:dot when:2026-11-08", "active", "", "");
+        let v = crate::table::View::new::<Work>("project:dot when:2026-11-08", "done", "", "");
         assert_eq!(v.apply(&rows).len(), 1);
         let v = crate::table::View::new::<Work>("when:2026-11-07", "", "", "");
         assert!(v.apply(&rows).is_empty());

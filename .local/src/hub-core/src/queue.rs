@@ -10,6 +10,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
@@ -183,11 +184,12 @@ pub struct Item {
     /// The model alias it ran on, written at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// `s`, `m` or `l`: the task's `#size/` tag, which `fleet-dispatch start` writes as `size:`.
-    /// None for an item added by hand or started before it did.
+    /// `s`, `m` or `l`: the task's `#size/` tag, which `fleet-dispatch start` writes as `size:`, or
+    /// its board row's band now in a process that joins points ([`join_points`]). None for an item
+    /// added by hand or started before it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
-    /// The effort points of the board row the item works (`#pts/<n>`), which `agent-queue list` joins in; None when the row is unscored or the item has no row.
+    /// The effort points of the board row the item works (`#pts/<n>`), which `agent-queue list` joins in only in a process that called [`join_points`]; None there when the row is unscored or the item has no row, and always None elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<u32>,
     /// `heavy` or `light`: the run units it holds; agent-queue derives one when the item has none.
@@ -529,6 +531,21 @@ impl Item {
             .into_iter()
             .flatten()
             .find(|c| *c > 0.0)
+    }
+
+    /// The forge repo of the item's first PR that names one (`repo` of `owner/repo#N` or of a PR
+    /// page), the name a repo hold scopes (`agent-hold set --scope`); None for a bare number.
+    pub fn repo(&self) -> Option<&str> {
+        self.pr_refs().find_map(|r| {
+            let r = r.trim_start_matches("pr:");
+            let path = if r.starts_with("https://") || r.starts_with("http://") {
+                &r[..r.find("/pull")?]
+            } else {
+                r.split_once('#')?.0
+            };
+            let (_, name) = path.rsplit_once('/')?;
+            (!name.is_empty()).then_some(name)
+        })
     }
 
     /// The PR as `agent-land` records it (`owner/repo#N`; older items carry a bare number or a
@@ -977,7 +994,7 @@ pub fn pr_link_of(pr: &str) -> Option<(String, Option<String>)> {
     }
 }
 
-/// `agent-queue list --json --points` prints one object per line (`points` and the board row's `size` joined in); a line that does not parse is skipped.
+/// `agent-queue list --json` prints one object per line (with `--points`, the board row's `points` and `size` joined in); a line that does not parse is skipped.
 /// Each item's `title` becomes the one every view shows: a plan item's phase words, with its
 /// plan and phase in `plan_label` ([`crate::plans::split_title`]; an item with no `title:`
 /// header is worded by its task, as `title()` words it), else `title()`.
@@ -1058,10 +1075,33 @@ pub fn list_since(runner: &dyn Runner, state: &str, since: &str) -> Result<Vec<I
     run_list(runner, &["--state", state, "--since", since])
 }
 
-/// `agent-queue list --json --points` with `args`, typed. The only run of it.
-fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
-    let mut a = vec![CLI, "list", "--json", "--points"];
+/// Whether this process's lists join each item's board row ([`join_points`]).
+static POINTS: AtomicBool = AtomicBool::new(false);
+
+/// From now on every list this process runs joins each item's board row (`agent-queue list
+/// --points`: its `points` and current `size`). Only a process that draws them calls it, first
+/// thing: the hub TUI and agent-web, whose queue table has a `pts` column. The join is a board
+/// read on every list, 1.7 CPU-s on the week's (5.5 against 3.8, 2026-12-05), and `hub bar`, `phone`, `cards` and
+/// `projects` ran it on every call for nothing (ar-7707). The memo keeps what its reads joined, so
+/// a call after the first read takes effect only once that read lapses.
+pub fn join_points() {
+    POINTS.store(true, Ordering::Relaxed);
+}
+
+/// The argv of `agent-queue list --json` with `args`, `--points` when `points`.
+fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
+    let mut a = vec![CLI, "list", "--json"];
+    if points {
+        a.push("--points");
+    }
     a.extend_from_slice(args);
+    a
+}
+
+/// `agent-queue list --json` with `args`, typed, joining points when the process asked
+/// ([`join_points`]). The only run of it.
+fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
+    let a = list_argv(POINTS.load(Ordering::Relaxed), args);
     runner.run(&argv(&a)).map(|out| parse(&out))
 }
 
