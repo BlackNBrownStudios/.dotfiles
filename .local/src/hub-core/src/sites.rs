@@ -11,7 +11,7 @@
 use std::collections::HashSet;
 use std::path::PathBuf;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 
 /// One site: a host's worth of tabs. `id` is a `layout::SITES` id.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -45,14 +45,27 @@ pub struct Host {
     pub section: String,
 }
 
-/// The list as read: the sites in `order`, the sections in `order`, the hosts as listed.
+/// The list as read: the sites in `order`, the sections in `order` (one per id), the hosts as
+/// listed. Sections and hosts read entry by entry ([`each`]): one that does not read is None, so a
+/// bad Directory entry never refuses the list the Host allowlist comes from.
 #[derive(Deserialize, Clone, Debug)]
 pub struct List {
     pub sites: Vec<Site>,
-    #[serde(default)]
-    pub sections: Vec<Section>,
-    #[serde(default)]
-    pub hosts: Vec<Host>,
+    #[serde(default, deserialize_with = "each")]
+    pub sections: Vec<Option<Section>>,
+    #[serde(default, deserialize_with = "each")]
+    pub hosts: Vec<Option<Host>>,
+}
+
+/// Reads an array entry by entry, None for an entry that is not a `T`.
+fn each<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
+    d: D,
+) -> Result<Vec<Option<T>>, D::Error> {
+    let raw = Vec::<serde_json::Value>::deserialize(d)?;
+    Ok(raw
+        .into_iter()
+        .map(|v| serde_json::from_value(v).ok())
+        .collect())
 }
 
 /// One Directory heading and the systems under it.
@@ -81,6 +94,9 @@ pub struct Directory {
 
 /// The heading of hosts whose section the list does not name.
 const OTHER: &str = "Other";
+
+/// How a hosts entry that does not read is named among the skipped.
+const UNREADABLE: &str = "an entry that does not read";
 
 /// A hostname the list may carry: letters, digits, `-` and `.`, no port, no path. Whatever else it
 /// holds is refused, so a URL built from it is never anything but `scheme://host`.
@@ -128,34 +144,47 @@ impl List {
             }
         }
         doc.sites.sort_by_key(|s| s.order);
-        doc.sections.sort_by_key(|s| s.order);
+        let mut ids = HashSet::new();
+        doc.sections
+            .retain(|s| s.as_ref().is_some_and(|s| ids.insert(s.id.clone())));
+        doc.sections
+            .sort_by_key(|s| s.as_ref().map_or(0, |s| s.order));
         Ok(doc)
     }
 
     /// Every host a person can open (no `api` host), under its section in section order, each
-    /// section's hosts in the list's order. A host whose section the list does not name goes under
-    /// a last "Other" heading; a section with no host is left out.
+    /// section's hosts in the list's order, named by `name` or else its host. A host whose section
+    /// the list does not name goes under a last "Other" heading; a section with no host is left
+    /// out. A host with no URL to open, or an entry that does not read, is named in `skipped`.
     pub fn directory(&self) -> Directory {
         let mut d = Directory::default();
-        let known: HashSet<&str> = self.sections.iter().map(|s| s.id.as_str()).collect();
+        let sections = || self.sections.iter().flatten();
+        let known: HashSet<&str> = sections().map(|s| s.id.as_str()).collect();
         // Each shown host under its section's id, None for one the list does not name.
         let mut by: Vec<(Option<&str>, DirHost)> = vec![];
-        for h in self.hosts.iter().filter(|h| !h.api) {
+        for h in &self.hosts {
+            let Some(h) = h.as_ref().filter(|h| !h.api) else {
+                if h.is_none() {
+                    d.skipped.push(UNREADABLE.into());
+                }
+                continue;
+            };
+            let name = if h.name.is_empty() { &h.host } else { &h.name };
             if !openable(&h.url) {
-                d.skipped.push(h.name.clone());
+                d.skipped.push(name.clone());
                 continue;
             }
             let id = Some(h.section.as_str()).filter(|s| known.contains(s));
             by.push((
                 id,
                 DirHost {
-                    name: h.name.clone(),
+                    name: name.clone(),
                     host: h.host.clone(),
                     url: h.url.clone(),
                 },
             ));
         }
-        let heads = self.sections.iter().map(|s| {
+        let heads = sections().map(|s| {
             let title = if s.title.is_empty() { &s.id } else { &s.title };
             (Some(s.id.as_str()), title.as_str())
         });
@@ -177,14 +206,18 @@ impl List {
     }
 }
 
-/// Where agent-web keeps the last good list: `$XDG_CONFIG_HOME/agent-web/sites.json`, else
-/// `~/.config/agent-web/sites.json`.
-pub fn copy_path() -> PathBuf {
+/// agent-web's state directory: `$XDG_CONFIG_HOME/agent-web`, else `~/.config/agent-web`. The one
+/// resolver, so the hub TUI reads the copy where agent-web keeps it.
+pub fn agent_web_dir() -> PathBuf {
     std::env::var_os("XDG_CONFIG_HOME")
         .map(PathBuf::from)
         .unwrap_or_else(|| agent_core::session::home().join(".config"))
         .join("agent-web")
-        .join("sites.json")
+}
+
+/// Where agent-web keeps the last good list, `sites.json` in [`agent_web_dir`].
+pub fn copy_path() -> PathBuf {
+    agent_web_dir().join("sites.json")
 }
 
 /// The list agent-web last kept, for a reader that does not fetch it (the hub TUI). A machine
@@ -200,9 +233,10 @@ pub fn read_copy() -> Result<List, String> {
     List::parse(&text)
 }
 
-/// A list for tests (here and agent-web's): the four sites on `*.example`, a section of each kind, an `api` host and a
-/// host whose section the list does not name.
-#[doc(hidden)]
+/// A list for tests (here and, by the `fixtures` feature, in agent-web and the hub TUI): the four
+/// sites on `*.example`, a section of each kind, an `api` host and a host whose section the list
+/// does not name.
+#[cfg(any(test, feature = "fixtures"))]
 pub const TEST_LIST: &str = r#"{
   "sites": [
     {"id": "kblab", "title": "kblab", "order": 1, "host": "kblab.example"},
@@ -262,13 +296,45 @@ mod tests {
     fn a_url_a_browser_should_not_open_is_skipped_and_named() {
         let text = TEST_LIST
             .replace("https://status.example", "javascript:alert(1)")
-            .replace("https://mem0.example", "https://mem0.example\" onclick=\"x")
+            .replace(
+                "https://mem0.example",
+                r#"https://mem0.example\" onclick=\"x"#,
+            )
             .replace("https://lost.example", "");
         let d = List::parse(&text).unwrap().directory();
         assert_eq!(d.skipped, ["Status", "Mem0", "Lost"]);
         assert_eq!(
             titles(&d),
             [("Public", vec!["Front"]), ("Ops", vec!["Ops"])]
+        );
+    }
+
+    #[test]
+    fn a_bad_directory_entry_is_named_and_refuses_nothing() {
+        let text = TEST_LIST
+            .replace(r#""url": "https://status.example""#, r#""url": null"#)
+            .replace(r#""order": 2, "site": "agents""#, r#""order": "2", "site": "agents""#)
+            .replace(r#""name": "Lost", "#, "")
+            .replace(
+                r#"{"id": "ops", "title": "Ops", "order": 3"#,
+                r#"{"id": "ops", "title": "Ops", "order": 3, "site": "ops"}, {"id": "ops", "title": "Again", "order": 5"#,
+            );
+        let l = List::parse(&text).unwrap();
+        assert_eq!(
+            l.sites.len(),
+            4,
+            "the sites, and so the allowlist, still read"
+        );
+        let d = l.directory();
+        assert_eq!(d.skipped, [UNREADABLE]);
+        assert_eq!(
+            titles(&d),
+            [
+                ("Public", vec!["Front"]),
+                ("Ops", vec!["Ops"]),
+                ("Other", vec!["Mem0", "lost.example"]),
+            ],
+            "a repeated section id is one heading; an unread section's hosts go under Other; no name reads as the host"
         );
     }
 

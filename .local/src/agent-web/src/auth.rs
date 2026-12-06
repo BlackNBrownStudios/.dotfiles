@@ -37,10 +37,7 @@ const STATE_TTL_SECS: u64 = 600;
 const DEFAULT_ALLOWED: &str = "kblack0610";
 
 pub(crate) fn config_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| agent_core::session::home().join(".config"));
-    base.join("agent-web")
+    hub_core::sites::agent_web_dir()
 }
 
 /// The unix second, as the session store counts it.
