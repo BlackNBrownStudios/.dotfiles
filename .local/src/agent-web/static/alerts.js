@@ -26,7 +26,7 @@ const WATCH_PRE = "w", HIST_PRE = "h", FIX_PRE = "f";
 const alst = tblTab({
   tab: "alerts", id: "al", el: "alerts", api: "/api/alerts", hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
   open: () => alertsOpen,
-  lead: () => innerStrip("alerts"),
+  lead: () => innerStrip("alerts") + pageHead("", "Alerts"),
   params: (p) => { for (const pre of [WATCH_PRE, HIST_PRE, FIX_PRE]) for (const [k, v] of tblParams(st.views.alerts, pre)) p.set(k, v); },
   head: (t) => alertsHead(t.data), wrap: (html) => innerWrap("alerts", "firing", alertsFold("firing", "Firing", alst.data?.counts?.firing, toneClass(alst.data?.tone), html)),
   body: (t) => alertsBody(t.data), tail: (t) => alertsFixes(t.data),
@@ -70,7 +70,7 @@ const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 // in Health's box.
 function alertsHead(d) {
   const tone = d.tone || "neutral";
-  let html = innerStrip("alerts", [], d.strip) + `<div class="bhead"><span>${cchip(toneClass(tone), ALERT_SAYS[tone])}</span></div>`;
+  let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_SAYS[tone]), tone);
   if (alst.err) html += `<div class="panel down">${esc(alst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   const chips = d.health || [];

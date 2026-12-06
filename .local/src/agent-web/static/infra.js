@@ -527,16 +527,18 @@ function drawInfra() {
   if (infraPage()) { paint(el, strip + infraPageHtml()); return; }
   // A run's own page stands in for the Runs table, as a machine's does for Machines.
   if (ciRunId()) { $("ci-runs").hidden = true; paint(el, strip + runPage()); return; }
-  if (!d) { paint(el, strip + `<div class="empty">${ist.err ? esc(ist.err) : "Loading..."}</div>`); return; }
+  const head = (action) => pageHead("", "Infra", null, action);
+  if (!d) { paint(el, strip + head() + `<div class="empty">${ist.err ? esc(ist.err) : "Loading..."}</div>`); return; }
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
-  if (!d.ok) { paint(el, strip + `<div class="bhead"><span>infra</span><span>${links}</span></div><div class="panel down">${esc(d.error || "Prometheus did not answer")}</div>` + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  const grafana = pfold("infra-links", "Grafana", links);
+  if (!d.ok) { paint(el, strip + head(grafana) + `<div class="panel down">${esc(d.error || "Prometheus did not answer")}</div>` + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;
   const badge = w === null ? ` <span class="chip sm" style="--c:var(--b-needs)" title="${NOT_READ}">waiting on you: ${NOT_READ}</span>`
     : w && w.count > 0 ? ` <a href="${esc(w.href)}" class="chip sm" style="--c:var(--b-needs)">${w.count} waiting on you, on Home</a>` : "";
-  let html = strip + `<div class="bhead"><span>${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></span>${pfold("infra-links", "Grafana", links)}</div>`;
+  let html = strip + head(grafana) + `<div class="cline">${overallPill(cc)}${badge} <span class="muted">read ${clock(t1)}</span></div>`;
   html += innerWrap("infra", "machines", `${kpis(d.kpis)}${spaceSection(d.space)}${secHead("machines", "Machines", infraN("machines"))}${INFRA_T.machines.html()}${pendingLine(d.ci.glance)}`);
   html += innerWrap("infra", "pools", secHead("pools", "Job kinds", infraN("pools")) + INFRA_T.pools.html());
   html += innerWrap("infra", "ci", runnersSection(d.ci)) + innerWrap("infra", "waiting", waitingSection()) +
