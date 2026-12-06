@@ -281,7 +281,7 @@ board() {
   rm "$F/budgets"
   run "$BIN" --dry-run
   assert_success
-  assert_output --partial 'would dispatch cut.yml on acme/game: version=1.2.0 sha=ccc, then wait ?s on it'
+  assert_output --partial 'would dispatch cut.yml on acme/game at main: tag v1.2.0, version=1.2.0 sha=ccc, then wait ?s on it'
   assert_output --partial '; no cut.yml budget in acme/game config/ci/ci-budgets.json'
   run "$BIN"
   assert_failure
@@ -299,9 +299,30 @@ board() {
   board - g-1:done
   run "$BIN" --dry-run
   assert_success
-  assert_output --partial 'would dispatch cut.yml on acme/game: version=1.2.0 sha=ccc, then wait 1260s on it (early'
+  assert_output --partial 'would dispatch cut.yml on acme/game at main: tag v1.2.0, version=1.2.0 sha=ccc, then wait 1260s on it (early'
   [ ! -e "$F/dispatched" ]
   [ ! -e "$AGENTCTL_INBOX" ]
+}
+
+@test "a project on another branch with a tag prefix and head-tested runs (binks, bk-316) cuts <prefix>v<ver> at that branch's newest green run of any title" {
+  board - g-1:done
+  # binks: develop is its project-map branch, ci.yml push runs test their own head, binks-v<ver> tags.
+  echo 'project_field() { [ "$2" = branch ] && echo develop; return 0; }' >> "$F/hooks.sh"
+  jq -c '.game.tag_prefix = "binks-" | .game.tests = {"workflow": "test.yml", "tested": "head"}' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
+  # The bare v1.2.0 is on origin; binks-v1.2.0 is not, so it is still due.
+  echo 1 > "$F/tag"
+  run "$BIN" --dry-run
+  assert_success
+  assert_output --partial 'would dispatch cut.yml on acme/game at develop: tag binks-v1.2.0, version=1.2.0 sha=bbb, then wait 1260s'
+  refute_output --partial 'artifactStore'
+  # NEGATIVE CONTROL: without the prefix, v1.2.0 reads as cut already.
+  jq -c 'del(.game.tag_prefix)' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
+  run "$BIN" --dry-run
+  refute_output --partial 'would dispatch'
+  echo 0 > "$F/tag"
+  jq -c '.game.tag_prefix = "binks-"' "$F/conf.json" > "$F/c" && mv "$F/c" "$F/conf.json"
+  run "$BIN"
+  assert_equal "$(cat "$F/dispatched")" 'workflow run cut.yml -R acme/game --ref develop -f version=1.2.0 -f sha=bbb'
 }
 
 @test "after the tag's beta deployment succeeds, the promotion item is filed once" {

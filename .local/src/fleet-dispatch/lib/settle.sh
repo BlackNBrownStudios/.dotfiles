@@ -1223,9 +1223,13 @@ cmd_reap() {
 
 # reap_settle_after -- the guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue
 # move settles them as it closes the item, so this finds only a close from before that, or a settle that did not
-# finish. Idempotent: an item already returned or asked about is left as it is.
+# finish. Idempotent: an item already returned or asked about is left as it is. First each queued plan item
+# follows its plan lines as they read now (agent-queue phases-resolve --all), so an edited wait marker moves
+# its after: by the next pass with no session reading it (ar-7789).
 reap_settle_after() {
   local settled
+  settled=$(agent-queue phases-resolve --all </dev/null 2>&1) || logline "reap: agent-queue phases-resolve --all failed: ${settled##*$'\n'}"
+  [ -z "$settled" ] || logline "reap: phases-resolve: ${settled//$'\n'/; }"
   settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
 }
