@@ -1230,6 +1230,14 @@ reap_settle_after() {
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
 }
 
+# reap_phases_resolve -- each queued plan item follows its plan lines as they read now (agent-queue phases-resolve
+# --all): an edited wait marker moves the item's after: by the next pass, with no session reading it (ar-7789).
+reap_phases_resolve() {
+  local out
+  out=$(agent-queue phases-resolve --all </dev/null 2>&1) || logline "reap: agent-queue phases-resolve --all failed: ${out##*$'\n'}"
+  [ -z "$out" ] || logline "reap: phases-resolve: ${out//$'\n'/; }"
+}
+
 # reap_done_rows -- the row of a board item cancelled or failed with no session of its own (cancelled
 # while queued, say), today's and yesterday's (settle_row).
 reap_done_rows() {
@@ -1249,6 +1257,7 @@ reap_once() {
   reap_done_rows; pass_mark "reap rows"
   reap_jobs; pass_mark "reap jobs"
   reap_settle_after; pass_mark "reap settle-after"
+  reap_phases_resolve; pass_mark "reap phases"
   reap_ask_held; pass_mark "reap ask-held"
   settle_landed; pass_mark "reap landed"
   while IFS=$'\x1f' read -r slug server sess _by project area state _weight agent started sids host; do

@@ -154,6 +154,8 @@ agent-queue	add_plan	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_gate_kept	.local/src/agent-queue/lib/plan.sh
 agent-queue	phase_keys_of	.local/src/agent-queue/lib/plan.sh
 agent-queue	phases_resolve	.local/src/agent-queue/lib/plan.sh
+agent-queue	phase_after	.local/src/agent-queue/lib/plan.sh
+agent-queue	cmd_phases_resolve	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_item_rows	.local/src/agent-queue/lib/plan.sh
 agent-queue	phase_hold	.local/src/agent-queue/lib/plan.sh
 agent-queue	kept_queued	.local/src/agent-queue/lib/plan.sh
@@ -976,6 +978,7 @@ fleet-dispatch	reap_replays	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	store_fresh	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_reap	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_settle_after	.local/src/fleet-dispatch/lib/settle.sh
+fleet-dispatch	reap_phases_resolve	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	reap_once	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	waiting_sessions	.local/src/fleet-dispatch/lib/settle.sh
 fleet-dispatch	cmd_validate	.local/src/fleet-dispatch/lib/adopt.sh
