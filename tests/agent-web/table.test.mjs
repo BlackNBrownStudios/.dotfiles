@@ -218,9 +218,9 @@ test("every literal hand-written table header names a lead, a glance once it has
 
 test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", ["<tr><td>1</td></tr>", "<tr><td>2</td></tr>"])`),
-    '<div class="panel scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
+    '<div class="panel kb-scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
-    '<div class="panel scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
+    '<div class="panel kb-scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
   assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
 });
 
@@ -234,7 +234,7 @@ const handTables = (text) => text.split("\n").flatMap((l, i) => (/^\s*(\/\/|\/\*
 
 test("the table sweep sees a hand-written table.tbl however its attributes are written, and skips comments", () => {
   const src = [
-    "const a = `<div class=\"panel scroll\"><table class=\"tbl\">${h}</table></div>`;",
+    "const a = `<div class=\"panel kb-scroll\"><table class=\"tbl\">${h}</table></div>`;",
     "// a hand-built `<table class=\"tbl\">` in a comment",
     "const b = `<table class=\"tbl rrep\">` + `<table class=\"tbl\">`;",
     "const c = tblPanel(head, rows);",
@@ -502,7 +502,7 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
-  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
+  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
@@ -512,7 +512,7 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
   ctx.t = { ...summary, state: "agents", states };
   assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
 });

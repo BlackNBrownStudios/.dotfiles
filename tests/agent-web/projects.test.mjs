@@ -476,7 +476,7 @@ test("a sprint page's deep link splits off its version, and its By area rows nar
   const head = html.match(/<tr><th.*?<\/tr>/)[0];
   assert.equal((head.match(/data-role="lead"/g) || []).length, 1, "the By area header leads with the area");
   assert.ok((head.match(/data-role="glance"/g) || []).length <= 3, "and glances at no more than 3");
-  assert.match(html, /<div class="panel scroll" data-tbl="sp">/, "the rollup sits inside the table's own block, so the table's click handler hears it");
+  assert.match(html, /<div class="panel kb-scroll" data-tbl="sp">/, "the rollup sits inside the table's own block, so the table's click handler hears it");
 });
 
 test("Enter on a row opens its project, and Back shows no list read under the old view", async () => {
@@ -892,7 +892,7 @@ test("a project's page has the work tabs, then one Departments tab with a chip p
   assert.match(over, /<b>Legal: 1<\/b> <a href="#" data-pgo="departments\/legal">open Legal<\/a>.*<b>Marketing: 1<\/b> <a href="#" data-pgo="departments\/marketing">open Marketing<\/a>/s, "each department with needs is a fold linking to its tab, red first");
   assert.doesNotMatch(over, /departments (not read|: reading)/, "a read product leaves no note");
   const dp = pinOf(pane, "departments");
-  assert.match(dp, /^<div data-pin="departments" hidden><h2 class="sec" id="sec-p-departments">Departments <span class="n">2<\/span><\/h2><div class="dchips"><div class="seg fseg istrip" role="tablist"><button role="tab" data-pdept="analytics" class="on"[^>]*>Analytics<\/button><button[^>]*data-pdept="marketing"[^>]*>Marketing <span class="pill warn">1<\/span><\/button><button[^>]*data-pdept="legal"[^>]*>Legal <span class="pill warn">1<\/span><\/button><button[^>]*data-pdept="support"[^>]*>Support<\/button><button[^>]*data-pdept="money"[^>]*>Money<\/button><\/div><\/div>/, "one chip per department the card names, the first open");
+  assert.match(dp, /^<div data-pin="departments" hidden><h2 class="sec" id="sec-p-departments">Departments <span class="n">2<\/span><\/h2><div class="dchips"><div class="seg fseg istrip kb-scroll" role="tablist"><button role="tab" data-pdept="analytics" class="on"[^>]*>Analytics<\/button><button[^>]*data-pdept="marketing"[^>]*>Marketing <span class="pill warn">1<\/span><\/button><button[^>]*data-pdept="legal"[^>]*>Legal <span class="pill warn">1<\/span><\/button><button[^>]*data-pdept="support"[^>]*>Support<\/button><button[^>]*data-pdept="money"[^>]*>Money<\/button><\/div><\/div>/, "one chip per department the card names, the first open");
   const chip = (id) => dp.match(new RegExp(`<div data-pdp="${id}"[^>]*>.*?(?=<div data-pdp="|$)`, "s"))[0];
   const legal = chip("legal");
   assert.match(legal, /^<div data-pdp="legal" hidden><div class="muted qstats">Is Legal in hand\?<\/div>/);
