@@ -700,7 +700,9 @@ cancel_guard() {
       grep -qxE "$AQ_CANCEL_ANSWERS" <<<"$names" && [ "$(grep -c . <<<"$names")" = 1 ] \
         || die "$slug: ask $2 is answered ${ans:-nothing}, not cancel or drop: --ask names an ask answered cancel or drop"
     fi
-    # An empty by is legacy (before answered_by), when every answer was the human's.
+    # An empty by is legacy (before answered_by), when every answer was the human's. Kept 2026-12-05
+    # (ar-7712): 171 answered asks from 2026-10-30 to 11-03 still lack the field; drop '' once
+    # agent-ask writes answered_by: human into them.
     by="$(sed -n '/^answered_by: */{s///p;q;}' "$f")"
     case "$by" in '' | human | judge) ;; *) die "$slug: ask $2 is answered by $by: --ask names an ask the judge or the human answered" ;; esac
     # gate: aq-cancel-guard

@@ -60,7 +60,7 @@
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
 #   (run, kick, reap, start, fill, promote, pull-after, exits and drain do nothing on a machine that does not hold the fleet lease: lease_guard)
-#   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their queue-item events into this chain record (worker_records); page when a world's server died
+#   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record (worker_records); page when a world's server died
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (wake-pace.sh), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
 # A pass walks the workers in workers.json in file order, and a row goes to the first that may
@@ -684,13 +684,13 @@ WORKER_PULL_SECS=60
 
 PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead server's last one
 
-# worker_records -- take each fleet worker's queue-item events into this machine's chain record. A
+# worker_records -- take each fleet worker's events into this machine's chain record. A
 # worker keeps its own ingest.jsonl and no worker can reach this machine over ssh, so what its
 # sessions did to an item (the move to done, the merge) never reached the record `notes log --steps`
 # and `fleet-bench pipeline` read: 156 of the 184 items the pipeline's drift counted on 2026-11-23
 # ran on razer-laptop. Each worker's lines newer than its cursor ($WORKER_RECORD_DIR/<worker>, the
 # newest instant the last read carried) come over its ssh, and `notes ingest import` appends the ones
-# of a queue item this record lacks, word for word once. A worker that does not answer keeps its
+# this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
 

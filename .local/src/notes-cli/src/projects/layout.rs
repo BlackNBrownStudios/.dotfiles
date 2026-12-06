@@ -79,105 +79,6 @@ pub(super) fn unplanned_note(title: &str, tag: &str, open: &str) -> String {
     )
 }
 
-/// `notes projects --migrate <name>` - consolidate a project onto the one version layout.
-///
-/// Idempotent, so it is safe to re-run and safe on a project already consolidated:
-///
-/// 1. `ai/<ver>.md` moves to `agent/versions/<ver>.md` - the agents' half of a project
-///    renamed from `ai` and given the same `README.md`-beside-`versions/` shape the
-///    human's half has.
-/// 2. `changelog/<ver>.md` moves to `versions/<ver>.md`, never overwriting one that
-///    already exists - two records of the same version is the ambiguity being removed,
-///    so a collision is an error rather than a silent pick.
-/// 3. An emptied `changelog/` or `ai/` is removed.
-///
-/// Strip the retired `#ai` tag from one sheet. Returns `(new_content, rows_touched)`.
-///
-/// Rows do NOT move. The tag stopped routing when the lane became a file, so every row is
-/// already in the right place and this only removes a marker that now means nothing.
-///
-/// Every task line in the file, open and closed, for any release. The boards render only the
-/// open version, so sizing this off what a board shows would leave the later rows tagged and
-/// no surface would say so.
-pub(super) fn strip_ai_tags(content: &str) -> (String, usize) {
-    let mut n = 0usize;
-    let out: Vec<String> = content
-        .lines()
-        .map(|l| {
-            if md::is_task(l) && md::has_legacy_ai_tag(l) {
-                n += 1;
-                md::drop_tag(l, "#ai")
-            } else {
-                l.to_string()
-            }
-        })
-        .collect();
-    (format!("{}\n", out.join("\n")), n)
-}
-
-/// `notes projects --retire-ai-tag [NAME] [--dry-run]` - remove the dead `#ai` tag from
-/// live project sheets.
-///
-/// Frozen `versions/*.md` and `agent/versions/*.md` are deliberately untouched: they are
-/// the evidence trail, and rewriting a record to satisfy a cosmetic rule is the opposite
-/// of what it is for.
-pub fn retire_ai_tag(p: &Profile, log: &Logger, name: Option<&str>, dry_run: bool) -> Result<()> {
-    let dirs: Vec<(String, PathBuf)> = match name {
-        Some(n) => vec![(n.to_string(), project_dir(p, n)?)],
-        None => indexed_dirs(p),
-    };
-
-    let (mut sheets, mut rows) = (0usize, 0usize);
-    for (proj, dir) in dirs {
-        let Some(sheet) = crate::project_tasks::task_sheet(&dir) else {
-            continue;
-        };
-        let Ok(content) = fs::read_to_string(&sheet) else {
-            continue;
-        };
-        let (new, n) = strip_ai_tags(&content);
-        if n == 0 {
-            continue;
-        }
-        // Rows never move, so the task-line count is invariant. Assert it rather than
-        // trust it: a mangled line that stopped parsing as a task would otherwise vanish
-        // from every board silently.
-        let before = content.lines().filter(|l| md::is_task(l)).count();
-        let after = new.lines().filter(|l| md::is_task(l)).count();
-        if before != after {
-            bail!(
-                "{proj}: {} would change the task count ({before} -> {after}) - refusing",
-                sheet.display()
-            );
-        }
-        for l in content
-            .lines()
-            .filter(|l| md::is_task(l) && md::has_legacy_ai_tag(l))
-        {
-            println!("{proj}\t{}", md::task_text(l));
-        }
-        sheets += 1;
-        rows += n;
-        if !dry_run {
-            md::write_atomic(&sheet, &new)?;
-            log.info(
-                "projects",
-                &format!("retired {n} #ai tag(s) in {}", sheet.display()),
-            );
-        }
-    }
-
-    if rows == 0 {
-        println!("no `#ai` tags on any live sheet - nothing to do");
-        return Ok(());
-    }
-    println!("{rows} tag(s) across {sheets} sheet(s); frozen versions/ left as history");
-    if dry_run {
-        println!("--dry-run: nothing written");
-    }
-    Ok(())
-}
-
 /// The dir `--migrate` works on: an ARCHIVED project of the active profile when that is
 /// where the name lives, else the usual cross-org [`project_dir`] lookup (which only sees
 /// current projects). The archived dir is checked first only when no current dir shares
@@ -267,6 +168,17 @@ pub(super) fn is_loose_plan(fname: &str, open: Option<(u32, u32, u32)>) -> bool 
     }
 }
 
+/// `notes projects --migrate <name>` - consolidate a project onto the one version layout.
+///
+/// Idempotent, so it is safe to re-run and safe on a project already consolidated:
+///
+/// 1. `ai/<ver>.md` moves to `agent/versions/<ver>.md` - the agents' half of a project
+///    renamed from `ai` and given the same `README.md`-beside-`versions/` shape the
+///    human's half has.
+/// 2. `changelog/<ver>.md` moves to `versions/<ver>.md`, never overwriting one that
+///    already exists - two records of the same version is the ambiguity being removed,
+///    so a collision is an error rather than a silent pick.
+/// 3. An emptied `changelog/` or `ai/` is removed.
 pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     let dir = migrate_dir(p, name)?;
     let versions = dir.join("versions");

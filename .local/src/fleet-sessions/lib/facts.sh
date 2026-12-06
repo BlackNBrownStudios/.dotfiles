@@ -515,8 +515,7 @@ park_pane_gone() {
 # parked session's git, PR and main facts are read like any other's. A ledger beside a live claude
 # is stale: the live row wins. A window ledger is one claude of a shared session (hub/dotfiles),
 # whose other windows stay live; it is stale only when a claude lives in its own pane, since the
-# window index its target recorded renumbers. A legacy session:window_index ledger (before #2116)
-# has a pane id a tmux restart made unmatchable, so it dedupes on its session like a session ledger.
+# window index its target recorded renumbers.
 parked_lines() {
   local f live panes
   PARK_PANES=()
