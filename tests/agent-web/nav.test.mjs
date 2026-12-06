@@ -23,7 +23,7 @@ const doc = {
   addEventListener(ev, f) { (heard[ev] ??= []).push(f); }, querySelectorAll: () => [],
   querySelector: (q) => (q === "#tabs > .kb-site[aria-current]" ? site : el()),
   createElement: () => { const e = Object.assign(el(), { innerHTML: "" }); made.push(e); return e; },
-  body: el(),
+  body: el(), title: "Agents",
 };
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, URLSearchParams, history: { replaceState() {} },
@@ -158,4 +158,14 @@ test("a reader's input or a new pending section ends the hold, and a hold never 
   assert.equal(tests.scrolled, 2, "the pending section is the target, not the old hold");
   vm.runInContext("st.section = null; seekSection()", ctx);
   assert.equal(tests.scrolled, 2, "and the old hold is gone");
+});
+
+test("the browser title is the open tab's name, then the site's from the server's <title>", () => {
+  // The name <kb-shell> shows on the bar: the button's first text, not the count after it.
+  Object.assign(doc.getElementById("tab-costs"), { firstChild: { textContent: "Costs " } });
+  vm.runInContext('setTab("costs")', ctx);
+  assert.equal(doc.title, "Costs - Agents");
+  Object.assign(doc.getElementById("tab-home"), { dataset: { title: "Needs you" }, firstChild: { textContent: "Home" } });
+  vm.runInContext('setTab("home")', ctx);
+  assert.equal(doc.title, "Needs you - Agents", "a data-title wins, as on the bar");
 });

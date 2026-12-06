@@ -114,7 +114,7 @@ const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "
 function dBody(d) {
   const t = d.table;
   return (d.rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, D_COLS)}${d.rows.map(dLine).join("")}</table></div>`
+    ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
     : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
     `<div class="muted qstats">${esc(d.coverage_says)}; ${esc(d.legend)}</div>`;
 }
@@ -357,7 +357,7 @@ function pSysTable(systems) {
     `<td class="n">${s.standing || "-"}</td><td class="n">${s.open_rows || "-"}</td><td class="n${s.behind ? " warn" : ""}">${s.behind || "-"}</td>` +
     `<td class="n">${s.criteria_total == null ? "-" : `${s.criteria_met} of ${s.criteria_total}`}</td>` +
     `<td class="wrap">${s.wave ? esc(shownFull(s.wave.title)) + (s.wave.percent == null ? "" : ` ${s.wave.percent}%`) + (s.wave.more ? ` <span class="muted">+${s.wave.more}</span>` : "") : "-"}</td></tr>`;
-  return `<div class="panel scroll"><table class="tbl">${P_SYS_HEAD}${systems.map(row).join("")}</table></div>`;
+  return tblPanel(P_SYS_HEAD, systems.map(row));
 }
 
 // Stage: the next stage's requirements not met, in hub-core's order (failing first). The
@@ -380,16 +380,15 @@ const pVerRow = (v) => `<tr><td><a href="${esc(v.href)}">${esc(v.version)}</a></
 const P_APP_HEAD = `<tr><th data-role="lead">app</th><th data-role="glance">status</th><th>deployed</th><th>released</th><th>line</th></tr>`;
 const pAppRow = (a) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
   `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td></tr>`;
-const pTbl = (head, rows) => `<div class="panel scroll"><table class="tbl">${head}${rows.join("")}</table></div>`;
 function pReleases(pg) {
   const t = pg.release_tab;
   const errs = t.errors.length ? `<div class="panel down">${t.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
   const away = t.elsewhere.map((e) => `<div class="cline"><a href="${esc(e.href)}">${esc(e.text)}</a></div>`).join("");
   let html = secHead("p-versions", "Versions", t.versions.length) + errs + `<div class="cline muted">${esc(t.line_text)}</div>` + away +
-    (t.versions.length ? pTbl(P_VER_HEAD, t.versions.map(pVerRow)) : "") +
-    secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? pTbl(P_APP_HEAD, t.apps.map(pAppRow)) : `<div class="kb-card muted">No app on a release line.</div>`);
-  const legacy = (t.legacy_versions.length ? pTbl(P_VER_HEAD, t.legacy_versions.map(pVerRow)) : "") +
-    (t.legacy_apps.length ? pTbl(P_APP_HEAD, t.legacy_apps.map(pAppRow)) : "");
+    (t.versions.length ? tblPanel(P_VER_HEAD, t.versions.map(pVerRow)) : "") +
+    secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? tblPanel(P_APP_HEAD, t.apps.map(pAppRow)) : `<div class="kb-card muted">No app on a release line.</div>`);
+  const legacy = (t.legacy_versions.length ? tblPanel(P_VER_HEAD, t.legacy_versions.map(pVerRow)) : "") +
+    (t.legacy_apps.length ? tblPanel(P_APP_HEAD, t.legacy_apps.map(pAppRow)) : "");
   html += secHead("p-legacy", "Legacy", t.legacy_versions.length + t.legacy_apps.length) +
     (legacy ? `<div class="kb-card">${cfold("pg:legacy", `<span class="muted">${esc(t.legacy_says)}</span>`, legacy, pst.folds)}</div>` : "");
   return html;
@@ -443,7 +442,7 @@ function pDepartments(c) {
 const P_DOC_HEAD = `<tr><th data-role="lead">file</th><th>title</th><th>modified</th></tr>`;
 const pDocRow = (d) => `<tr><td class="wrap">${esc(d.path)}</td><td class="wrap">${esc(shownFull(d.title))}</td><td class="muted">${esc(d.modified || "")}</td></tr>`;
 const pDocs = (id, title, docs, none) => secHead(id, title, docs.length) +
-  (docs.length ? pTbl(P_DOC_HEAD, docs.map(pDocRow)) : `<div class="kb-card muted">${esc(none)}</div>`);
+  (docs.length ? tblPanel(P_DOC_HEAD, docs.map(pDocRow)) : `<div class="kb-card muted">${esc(none)}</div>`);
 function pCadence(c) {
   const m = c.measured_days == null ? "none measured yet" : `${c.measured_days} measured over ${c.cuts} cuts`;
   return `<b>cadence</b> every ${c.target_days} days promised, ${m}` +
@@ -465,7 +464,7 @@ function pKnowledge(pg) {
     secHead("p-space-lessons", "Lessons", a.lessons.count) + `<div class="kb-card muted">${esc(a.lessons.path || "No lessons file.")}</div>` +
     pDocs("p-space-sessions", "Sessions", a.sessions, "No session notes.") + pDocs("p-space-outcomes", "Outcomes", a.outcomes, "No outcomes.");
   html += secHead("p-space-notes", "Knowledge notes", s.knowledge.length) + (s.knowledge.length
-    ? pTbl(`<tr><th data-role="lead">note</th><th>title</th><th>names it in</th></tr>`,
+    ? tblPanel(`<tr><th data-role="lead">note</th><th>title</th><th>names it in</th></tr>`,
       s.knowledge.map((n) => `<tr><td class="wrap">${esc(n.path)}</td><td class="wrap">${esc(shownFull(n.title))}</td><td class="muted">${esc(n.why)}</td></tr>`))
     : `<div class="kb-card muted">No knowledge note names this project.</div>`);
   // Home's Needs you is the one list of asks: the project's open asks are a count linking there.
@@ -500,7 +499,7 @@ async function pReadPage(name) {
 function pList() {
   const d = pst.data, t = d.table;
   let html = d.cards.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, P_COLS)}${d.cards.map((c, i) => pLine(c, i, t)).join("")}</table></div>`
+    ? tblPanel(tblHead(t, P_COLS), d.cards.map((c, i) => pLine(c, i, t)))
     : `<div class="kb-card muted">${t.total ? "No project matches." : "No projects."}</div>`;
   if (d.unlinked && d.unlinked.length) {
     html += fold("", secHead("", "Not on a card", d.unlinked.length), `<div class="kb-card">${d.unlinked.map((u) => `<div>${esc(u)}</div>`).join("")}</div>`,

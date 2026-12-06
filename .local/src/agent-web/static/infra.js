@@ -67,7 +67,7 @@ function spaceSection(sp) {
   const role = (c, i) => (i === 0 ? ' data-role="lead"' : SPACE_GLANCE.includes(c) ? ' data-role="glance" data-named' : "");
   const th = sp.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(c, i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
   const rows = sp.classes.map((c) => `<tr>${c.cells.map((x, i) => td(i ? "n" : "", esc(x))).join("")}${c.note.text ? td("muted wrap", esc(shownFull(c.note))) : td("", "")}</tr>`).join("");
-  return `${secHead("", "Space", null, "", "h3")}${head}<div class="panel scroll"><table class="tbl"><tr>${th}<th data-label="note"></th></tr>${rows}</table></div>${no}`;
+  return `${secHead("", "Space", null, "", "h3")}${head}` + tblPanel(`<tr>${th}<th data-label="note"></th></tr>`, rows) + no;
 }
 
 // The tab's tables, each with its view keys' prefix in the URL; agent-web infra.rs TABLES names the
@@ -117,7 +117,7 @@ function poolSection(u) {
   const th = u.columns.map((c, i) => `<th${i ? ' class="n"' : ""}${role(i)} data-label="${esc(c)}">${esc(c)}</th>`).join("");
   const rows = u.rows.map((r) => `<tr>${r.map((x, i) => td(i ? "n" : "", esc(x))).join("")}</tr>`).join("");
   return `<div class="cline"><b>${esc(u.head)}</b></div><div class="cline">${meter(share, share >= 1 ? "var(--b-stalled)" : "var(--c1)")} ${esc(u.line)}</div>` +
-    `<div class="panel scroll"><table class="tbl"><tr>${th}</tr>${rows}</table></div>`;
+    tblPanel(`<tr>${th}</tr>`, rows);
 }
 // hub_core::ci::Next::line: the oldest waiting job that fits the machine, its repo and how long it has waited.
 const nextLine = (x) => `${x.job}${x.repo ? ` (${x.repo})` : ""} ${secs(x.wait)}`;
@@ -200,8 +200,8 @@ function infraBody(name, labels, cells, empty) {
   const d = ist.data.tables[name], t = d.table, rows = d.rows;
   if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
   const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
-  return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}${rows.map((r, i) =>
-    `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`).join("")}</table></div>`;
+  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
+    `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
 }
 
 const infraTable = (name, labels, cells, hint, empty, o) => tblTab({
@@ -373,7 +373,7 @@ function pageTable(d, labels, cells, empty) {
   const keys = d.table.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
   const role = Object.fromEntries(d.table.columns.map((c) => [c.key, c.role || ""]));
   const head = keys.map((k) => `<th${labels[k][1] ? ` class="${labels[k][1]}"` : ""} data-role="${role[k]}" data-label="${esc(labels[k][0])}">${esc(labels[k][0])}</th>`).join("");
-  return `<div class="panel scroll"><table class="tbl"><tr>${head}</tr>${d.rows.map((r, i) => `<tr>${keys.map((k) => cells[k](r, tblLinks(d.table, i))).join("")}</tr>`).join("")}</table></div>`;
+  return tblPanel(`<tr>${head}</tr>`, d.rows.map((r, i) => `<tr>${keys.map((k) => cells[k](r, tblLinks(d.table, i))).join("")}</tr>`));
 }
 
 // The third-party services we depend on (hub_core::providers): the open incidents first, by
@@ -473,7 +473,7 @@ function machineBody(d) {
   // The heading is hub-core's (MachinePage::slots_head): runners busy, then the pods placed.
   h += secHead("", "Slots", d.slots_head || null, "", "h3") + pageTable(slots, SLOTUSE_COLS, SLOTUSE_CELLS, "No runner and no core reading.");
   const run = (r) => `<tr>${td("", esc(r.slot))}${td("muted", tblLink(r.pool ? hrefTo("pool", r.pool) : "", r.pool))}${td("wrap", esc(r.job || "-"))}${td("muted", esc(ciRef(r)))}${td(`n${r.late ? " warn" : ""}`, secs(r.ran) + (r.late ? "!" : ""))}</tr>`;
-  h += `${secHead("", "Running", d.running.length, "", "h3")}${d.running.length ? `<div class="panel scroll"><table class="tbl"><tr><th>slot</th><th>pool</th><th data-role="lead">job</th><th>ref</th><th class="n" data-role="glance">ran</th></tr>${d.running.map(run).join("")}</table></div>` : `<div class="empty">Nothing runs there now.</div>`}`;
+  h += `${secHead("", "Running", d.running.length, "", "h3")}${d.running.length ? tblPanel(`<tr><th>slot</th><th>pool</th><th data-role="lead">job</th><th>ref</th><th class="n" data-role="glance">ran</th></tr>`, d.running.map(run)) : `<div class="empty">Nothing runs there now.</div>`}`;
   if (d.live) h += liveBody(d);
   const hist = d.history;
   if (hist) {

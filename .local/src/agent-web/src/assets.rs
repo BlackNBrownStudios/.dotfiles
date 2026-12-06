@@ -23,8 +23,11 @@ const VERSION_MARK: &str = "{{v}}";
 const NAV_MARK: &str = "{{nav}}";
 const BRAND_MARK: &str = "{{brand}}";
 const META_MARK: &str = "{{site_meta}}";
-/// The brand with no site list: the page names itself, and goes nowhere.
-const BRAND: &str = "<h1 class=\"kb-brand\">Agents</h1>";
+/// Where the page takes its browser title: the site's name, which app.js `setTab` puts after the
+/// open tab's.
+const TITLE_MARK: &str = "{{title}}";
+/// The page's name with no site list: its brand and its browser title.
+const BARE_SITE: &str = "Agents";
 
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -135,7 +138,8 @@ struct Built {
 fn built() -> &'static Built {
     static BUILT: OnceLock<Built> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let page = page(&nav_html(None), BRAND, "");
+        let brand = format!("<h1 class=\"kb-brand\">{BARE_SITE}</h1>");
+        let page = page(&nav_html(None), &brand, "", BARE_SITE);
         let mut h = fnv(FNV_OFFSET, page.as_bytes());
         for (name, _, body) in FILES {
             h = fnv(fnv(h, name.as_bytes()), body);
@@ -161,12 +165,13 @@ fn built() -> &'static Built {
     })
 }
 
-/// The app page with its three site-dependent parts filled in.
-fn page(nav: &str, brand: &str, meta: &str) -> String {
+/// The app page with its four site-dependent parts filled in; `title` is HTML text.
+fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
     INDEX
         .replace(META_MARK, meta)
         .replace(BRAND_MARK, brand)
         .replace(NAV_MARK, nav)
+        .replace(TITLE_MARK, title)
 }
 
 /// The sidebar's tabs under their site headings, from `hub_core::layout`; a site of one tab (the
@@ -224,11 +229,11 @@ pub fn index() -> &'static str {
     &built().index
 }
 
-/// The app page for the site `id` of `list`: the site switcher (every site, the open one marked)
-/// as the nav's first group, then only that site's tabs, the brand back to the front site, and the
-/// `kb-site` meta app.js reads to send a tab to its own host. `stale` is why the last read of the
-/// list failed, shown under the switcher: a list that is the last good copy never passes for a
-/// fresh one.
+/// The app page for the site `id` of `list`: its name as the title, the site switcher (every
+/// site, the open one marked) as the nav's first group, then only that site's tabs, the brand back
+/// to the front site, and the `kb-site` meta app.js reads to send a tab to its own host. `stale` is
+/// why the last read of the list failed, shown under the switcher: a list that is the last good
+/// copy never passes for a fresh one.
 pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -> String {
     let Some(site) = list.site(id) else {
         return index().to_string();
@@ -254,7 +259,7 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
         esc(&meta.to_string())
     );
     let nav = switcher_html(list, id, stale.is_some()) + &nav_html(Some(id));
-    page(&nav, &brand, &meta).replace(VERSION_MARK, &built().version)
+    page(&nav, &brand, &meta, &esc(&site.title)).replace(VERSION_MARK, &built().version)
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
