@@ -33,7 +33,6 @@ pass_gate() {
 # a run that publishes nothing into STALLED. A dry run is not a run. A FAILED or BLOCKED pass's
 # words are its reason (proof_outcome).
 settle() {
-  [ "${PLAN_TAGGED:-0}" = 0 ] || set -- "$1" "tagged $PLAN_TAGGED for a plan; $2"
   case "${TRIAGE_FAILED:+x}:$1" in
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
@@ -115,7 +114,7 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 PLAN_STARTED=0 PLANS_STARTED=''
-  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RED_STARTED=0 RED_PASS=0 CHAIN_STARTED=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= PLAN_TAGGED=0 TRIAGE_FAILED= NO_ROOM=
+  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RED_STARTED=0 RED_PASS=0 CHAIN_STARTED=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (trainee or sprint floor), even to nothing
 }
 
@@ -364,8 +363,11 @@ cmd_run() {
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
-  # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || stage_held promote >/dev/null || { skip_exits; ask_stale_skips; }; pass_mark exits
+  # Each skip takes the exit its rule names (the Inbox, the human, a gate); a dry run only reads.
+  [ "$DRY" = 1 ] || stage_held promote >/dev/null || skip_exits; pass_mark exits
+  # Every pass records each row's owner (row_state_write), which starved reads; route moves the unowned
+  # ones only when DISPATCH_ROUTE=1 and promote is not held.
+  [ "$DRY" = 1 ] || ! row_state_write || [ "$DISPATCH_ROUTE" != 1 ] || stage_held promote >/dev/null || route_rows "$ROW_STATE"; pass_mark route
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
