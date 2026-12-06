@@ -15,7 +15,7 @@ setup() {
   MODULE="$REPO_ROOT/.config/waybar/projects.sh"
   ICON=$'\uf0ae' # nf-fa-tasks, as an escape so no editor can strip it
   G="#a6e34a" Y="#ffcc2f" R="#ef5734" D="#7f7f7f"
-  export FX="$BATS_TEST_TMPDIR" AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test PROJECTS_NOW=100060
+  export FX="$BATS_TEST_TMPDIR" AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test RETAINED_NOW=100060
   # The broker: $FX/projects.json is main's retained document (as_of 100000 unless it names one), then each
   # line of $FX/more as sent. A document that is not JSON goes out as it is, as a broken payload would.
   cat > "$SANDBOX/bin/mosquitto_sub" <<'STUB'
@@ -150,7 +150,7 @@ Not running: done, base</tt>
   assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
   assert_equal "$(class)" warn
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_output --partial "no host sent agents/+/summary/projects"
+  assert_output --partial "no host sent a projects document on agents/+/summary/projects"
   grep -q -- "-t agents/+/summary/projects --retained-only" "$FX/sub.args"
 }
 
@@ -159,7 +159,7 @@ Not running: done, base</tt>
   jq '.as_of = 99000' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
-  assert_output --partial "the newest document is 17m old (from main)"
+  assert_output --partial "the newest projects document is 17m old (from main)"
   # NEGATIVE CONTROL: 15 minutes old is still read.
   jq '.as_of = 99160' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
   run "$MODULE"

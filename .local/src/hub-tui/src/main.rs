@@ -260,8 +260,6 @@ fn main() {
         );
         return;
     }
-    // The TUI draws the Queue tab's `pts` column; none of the verbs above shows points.
-    hub_core::queue::join_points();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--once" => once = true,
@@ -913,6 +911,8 @@ fn read_projects_once(a: &mut App, section: Option<String>) {
 
 /// The pages as plain text, for tests, capture-pane and a quick look over ssh.
 fn print_once(req: Option<tabreq::Req>) -> i32 {
+    // The Queue tab draws a `pts` column; none of the verbs in main shows points (ar-7707).
+    hub_core::queue::join_points();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -936,6 +936,7 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
 }
 
 fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
+    hub_core::queue::join_points(); // the Queue tab's `pts` column, as print_once
     let (tx, rx) = mpsc::channel();
     let mut app = App::new(tab, tx.clone());
     app.popup = popup;

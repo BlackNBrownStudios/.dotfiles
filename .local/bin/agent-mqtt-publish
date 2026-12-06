@@ -286,6 +286,19 @@ projects_lines() {
         printf '%s\t%s\n' "agents/$HOST_ID/summary/projects" "$(jq -c 'if .as_of then . else . + {as_of: (now | floor)} end' <<< "$doc")"
 }
 
+# holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
+# (summary/projects, on its own PROJECTS_TTL).
+holder_readers() {
+    slow_reader bfd summary/bar hub bar --json
+    READER_TTL=$PROJECTS_TTL slow_reader pfd summary/projects hub projects --json
+}
+
+# holder_lines: the lines of the readers holder_readers started; none on a machine that started none.
+holder_lines() {
+    [ -z "$bfd" ] || bar_lines "$bfd"
+    [ -z "$pfd" ] || projects_lines "$pfd"
+}
+
 # cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
 # snapshot): Home's cards as the widget document plus `figures`, their whole numbers by name, so every
 # figure on a snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
@@ -376,8 +389,7 @@ snapshot() {
     # many times a minute, and each re-running the readers under the lock starved the --full run (ar-2310).
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
-    bar_here && slow_reader bfd summary/bar hub bar --json
-    bar_here && READER_TTL=$PROJECTS_TTL slow_reader pfd summary/projects hub projects --json
+    bar_here && holder_readers
     bar_here && [ "${#WEB_AUTH[@]}" -gt 0 ] && slow_reader cfd summary/cards curl -sSf "${WEB_AUTH[@]}" "$AGENT_WEB/widget.json?figures=true"
 
     # Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
@@ -456,8 +468,7 @@ snapshot() {
     fi
 
     [ -n "$ofd" ] && overview_lines "$ofd"
-    [ -n "$bfd" ] && bar_lines "$bfd"
-    [ -n "$pfd" ] && projects_lines "$pfd"
+    holder_lines
     # The cards document is read once: it is a summary of its own and the Sessions figures below.
     local cards=''
     [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }
