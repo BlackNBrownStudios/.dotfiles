@@ -140,8 +140,8 @@ row_brief() {
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
-# already open, a queue item's landing of its open PR (under_way, land_step). Nothing else: new work waits for the cap like any row (an add the board holds, a
-# release promotion or a shepherd red, files a kept row, which names no origin either way).
+# already open, a queue item's landing of an open PR (under_way, land_step). Nothing else:
+# new work waits for the cap like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
   [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
   echo 1
@@ -749,7 +749,6 @@ add_hold() {
   # Under the lock, so two filers at once cannot both pass on the same count.
   hold_title="${title:-$(head -1 <<<"$text")}"
   if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then add_board_hold; fi
-  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" "" "" under-way
   [ -z "$capped" ] || admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held" || add_cap_hold
   check_after "$after" "$slug"
   state=queued sid=''; now="$(now_utc)"
@@ -874,6 +873,7 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
+  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" "" "" under-way
   # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
   [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself

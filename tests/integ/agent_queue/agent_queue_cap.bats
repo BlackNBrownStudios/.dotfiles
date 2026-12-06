@@ -352,7 +352,7 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   "$AQ" add --project level --slug ship --running "feat(menu): the item's own work" >/dev/null
   "$AQ" set ship open_pr=o/level#5 >/dev/null
   export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"; mkdir -p "$AGENT_QUEUE_PR_CACHE"
-  echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_5"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_6"; echo MERGED > "$AGENT_QUEUE_PR_CACHE/o_level_7"
+  echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_5"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_6"; echo OPEN > "$AGENT_QUEUE_PR_CACHE/o_level_9"; echo MERGED > "$AGENT_QUEUE_PR_CACHE/o_level_7"
   # The intake hold, as notes enforces it: an add naming no origin is refused (EXIT_GATED).
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-story"
   cat > "$SANDBOX/bin/notes" <<'STUB'
@@ -365,16 +365,26 @@ STUB
   chmod +x "$SANDBOX/bin/notes"
   export AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}'
   : > "$NOTES_FIXTURE/calls.log"
-  # The item's own open PR, read from its open_pr:, and a PR the line names.
+  # A PR the line names, typed or not, and one --pr names.
   run "$AQ" add --project level --priority high --slug land-5 "Land PR o/level#5 once p1 closes"
   assert_success
   [ "$(field "$(item queued land-5)" from)" = item:ship ]
   assert_called "--origin agent-queue -- Land PR o/level#5 once p1 closes"
   run "$AQ" add --project level --priority high --slug land-6 "chore(menu): land o/level#6"
   assert_success
+  run "$AQ" add --project level --priority high --pr o/level#6 --slug land-8 "Land the menu fix"
+  assert_success
   run jq -r 'select(.why == "under-way") | .slug' "$AGENT_QUEUE_DIR/admission.jsonl"
-  assert_output $'land-5\nland-6'
-  assert_equal "$("$AQ" admission --json | jq -c '[.held_7d, .underway_7d]')" '[0,2]'
+  assert_output $'land-5\nland-6\nland-8'
+  assert_equal "$("$AQ" admission --json | jq -c '[.held_7d, .underway_7d]')" '[0,3]'
+  # NEGATIVE CONTROLS: a land that names no PR (the item's own open_pr: is not read for it), a bare #7 beside
+  # an open --pr, and a title that only says landing are no step.
+  run "$AQ" add --project level --priority high --slug land-none "Land the menu work"
+  assert_failure 6
+  run "$AQ" add --project level --priority high --pr o/level#9 --slug land-bare "Land #7"
+  assert_failure 6
+  run "$AQ" add --project level --priority high --slug landing "feat(menu): landing page for o/level#5"
+  assert_failure 6
   # NEGATIVE CONTROLS: the same session's follow-up, and the landing of a PR already merged, are new work:
   # board-only, and the held intake refuses their rows.
   run "$AQ" add --project level --priority high --slug idea "fix(menu): a new idea"
@@ -387,7 +397,7 @@ STUB
   AGENT_ADMISSION_FILE="$SANDBOX/admission-off.json" run "$AQ" add --project level --priority high --slug land-6b "Land o/level#6"
   assert_failure 6
   run bash -c "'$AQ' list --state active --json | jq -r .slug | sort | paste -sd,"
-  assert_output "land-5,land-6,one,ship"
+  assert_output "land-5,land-6,land-8,one,ship"
 }
 
 @test "the cap passes dispatch's pull of a plan phase filed on its board row, as it passes the --plan; another board pull it holds" {
