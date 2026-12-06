@@ -548,6 +548,21 @@ setup_fingerprint() {
 # Windows 11 requires, virtio-win drivers). Opt-in: --with vm. The Windows ISO,
 # the install and the license need a human, so they are a log_warn.
 VM_IMAGE_DIR=/var/lib/libvirt/images
+# On btrfs, copy-on-write fragments a qcow2 image under VM writes. +C only
+# applies to files created after it is set, so it goes on the empty dir.
+vm_image_dir_nodatacow() {
+    $SUDO mkdir -p "$VM_IMAGE_DIR"
+    if [[ "$(stat -f -c %T "$VM_IMAGE_DIR")" != btrfs ]]; then
+        log_info "$VM_IMAGE_DIR is not on btrfs; nodatacow not needed"
+    elif lsattr -d "$VM_IMAGE_DIR" 2>/dev/null | awk '{print $1}' | grep -q C; then
+        log_info "$VM_IMAGE_DIR already nodatacow"
+    elif [[ -n "$($SUDO ls -A "$VM_IMAGE_DIR")" ]]; then
+        log_warn "$VM_IMAGE_DIR has images already; +C would not cover them, leaving it"
+    else
+        $SUDO chattr +C "$VM_IMAGE_DIR"
+    fi
+}
+
 setup_windows_vm() {
     log_section "Setting up a Windows VM host (libvirt + virt-manager)"
 
@@ -588,18 +603,7 @@ setup_windows_vm() {
         fi
     fi
 
-    # On btrfs, copy-on-write fragments a qcow2 image under VM writes. +C only
-    # applies to files created after it is set, so it goes on the empty dir.
-    $SUDO mkdir -p "$VM_IMAGE_DIR"
-    if [[ "$(stat -f -c %T "$VM_IMAGE_DIR")" != btrfs ]]; then
-        log_info "$VM_IMAGE_DIR is not on btrfs; nodatacow not needed"
-    elif lsattr -d "$VM_IMAGE_DIR" 2>/dev/null | awk '{print $1}' | grep -q C; then
-        log_info "$VM_IMAGE_DIR already nodatacow"
-    elif [[ -n "$($SUDO ls -A "$VM_IMAGE_DIR")" ]]; then
-        log_warn "$VM_IMAGE_DIR has images already; +C would not cover them, leaving it"
-    else
-        $SUDO chattr +C "$VM_IMAGE_DIR"
-    fi
+    vm_image_dir_nodatacow
 
     if $SUDO virsh -c qemu:///system dominfo win11 &>/dev/null; then
         log_info "win11 VM already defined"
