@@ -58,3 +58,18 @@ PY
   run tabs nope
   assert_output "error: no tab of site 'nope'"
 }
+
+@test "agent-web-shot with several --base: two ports on one host get their own PNG names" {
+  run python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+for base in ("http://ops.localhost:8799", "http://ops.localhost:8800"):
+    print(*shot.page_name(base, "infra/runs", True), sep="|")
+print(*shot.page_name("http://ops.localhost:8799", "infra/runs", False), sep="|")
+PY
+  assert_line --index 0 "ops.localhost:8799 #infra/runs|ops.localhost_8799_infra_runs"
+  assert_line --index 1 "ops.localhost:8800 #infra/runs|ops.localhost_8800_infra_runs"
+  assert_line --index 2 "#infra/runs|infra_runs"
+}

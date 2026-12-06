@@ -135,6 +135,35 @@ def whole_page(m, width, height):
 DRAW_TIMEOUT_MS = 20000
 
 
+def page_name(base, h, many):
+    """The label a page goes by in messages and its PNG stem: with several bases, both carry the
+    host:port, so two ports on one host do not overwrite each other's PNGs."""
+    host = urllib.parse.urlsplit(base).netloc
+    stem = h.replace("/", "_").replace("?", "_")
+    return (f"{host} #{h}", f"{host.replace(':', '_')}_{stem}") if many else (f"#{h}", stem)
+
+
+def open_page(m, base, h, label):
+    """Load base/#h fresh and wait for it to draw: (ms, wrong), ms None when it did not draw and
+    wrong when it drew another tab. Each miss is said on stderr."""
+    # A new hash on the same page would not reload it: load the page fresh each time.
+    m.cmd("WebDriver:Navigate", url=base + "/healthz")
+    m.cmd("WebDriver:Navigate", url=f"{base}/#{h}")
+    tab = h.split("/")[0].split("?")[0]
+    try:
+        drawn, ms = m.cmd("WebDriver:ExecuteAsyncScript", script=READY)["value"]
+    except RuntimeError as e:
+        print(f"agent-web-shot: {label} had not drawn in {DRAW_TIMEOUT_MS} ms ({e})", file=sys.stderr)
+        return None, False
+    if drawn is None:
+        print(f"agent-web-shot: {label} is not the app (no #main): is --cookie signed in?", file=sys.stderr)
+        return None, False
+    if drawn != tab:
+        print(f"agent-web-shot: {label} opened the {drawn} tab", file=sys.stderr)
+        return ms, True
+    return ms, False
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     ap.add_argument("--base", action="append", help="the site's origin; once per host (default http://127.0.0.1:8799)")
@@ -171,23 +200,8 @@ def main():
             for base in bases:
                 pages += [(base, h) for h in every_tab(m, base)]
         for base, h in pages:
-            host = urllib.parse.urlsplit(base).netloc
-            label = f"{host} #{h}" if len(bases) > 1 else f"#{h}"
-            # A new hash on the same page would not reload it: load the page fresh each time.
-            m.cmd("WebDriver:Navigate", url=base + "/healthz")
-            m.cmd("WebDriver:Navigate", url=f"{base}/#{h}")
-            tab = h.split("/")[0].split("?")[0]
-            ms, wrong = None, False
-            try:
-                drawn, ms = m.cmd("WebDriver:ExecuteAsyncScript", script=READY)["value"]
-                if drawn is None:
-                    print(f"agent-web-shot: {label} is not the app (no #main): is --cookie signed in?", file=sys.stderr)
-                    ms = None
-                elif drawn != tab:
-                    print(f"agent-web-shot: {label} opened the {drawn} tab", file=sys.stderr)
-                    wrong = True
-            except RuntimeError as e:
-                print(f"agent-web-shot: {label} had not drawn in {DRAW_TIMEOUT_MS} ms ({e})", file=sys.stderr)
+            label, stem = page_name(base, h, len(bases) > 1)
+            ms, wrong = open_page(m, base, h, label)
             if a.time:
                 print(f"{ms if ms is not None else 'none'} {label}", flush=True)
                 # A page that drew another tab never drew this one, so it is not under budget.
@@ -195,9 +209,6 @@ def main():
                     over.append(label)
                 continue
             png = whole_page(m, a.width, a.height)
-            stem = h.replace("/", "_").replace("?", "_")
-            if len(bases) > 1:
-                stem = f"{host.replace(':', '_')}_{stem}"
             path = os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")
             with open(path, "wb") as f:
                 f.write(base64.b64decode(png))
