@@ -401,7 +401,7 @@ fn a_done_row_is_selectable_but_cancel_and_priority_refuse_it() {
             "{ch}: {:?}",
             v.said
         );
-        assert!(v.confirm.is_none());
+        assert!(v.menu.is_none());
     }
     // NEGATIVE CONTROL: the same key on an active row acts.
     press(&mut v, &q, &[], 'k');
@@ -682,21 +682,40 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
 }
 
 #[test]
-fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
+fn c_asks_for_the_cancel_menu_which_waits_on_y_twice() {
     let q = fixture();
     let mut v = all();
     assert_eq!(v.selected(&q, now()).unwrap().slug, "pick-sides");
-    assert_eq!(press(&mut v, &q, &[], 'c'), Ask::Done);
-    assert_eq!(v.confirm.as_deref(), Some("pick-sides"));
-    assert!(text(&q, &v, 200).contains("Cancel pick-sides?"));
-    assert_eq!(press(&mut v, &q, &[], 'n'), Ask::Done, "n drops it");
-    assert!(v.confirm.is_none());
-    press(&mut v, &q, &[], 'c');
+    assert_eq!(press(&mut v, &q, &[], 'c'), Ask::Menu(Some("item-cancel")));
+    let i = v.selected(&q, now()).unwrap();
+    v.menu = Some(acts::cancel(i, &[]).unwrap());
+    assert!(text(&q, &v, 200).contains("Cancel? This will close this item cancelled"));
+    assert_eq!(press(&mut v, &q, &[], 'y'), Ask::Done, "Cancel asks twice");
+    assert!(text(&q, &v, 200).contains("Sure? Cancel?"));
     assert_eq!(
-        press(&mut v, &q, &[], 'y'),
-        Ask::Cancel("pick-sides".into())
+        press(&mut v, &q, &[], 'n'),
+        Ask::Done,
+        "n goes back to the list"
     );
+    assert_eq!(press(&mut v, &q, &[], 'q'), Ask::Done, "q closes it");
+    assert!(v.menu.is_none());
+    v.menu = Some(acts::cancel(i, &[]).unwrap());
+    press(&mut v, &q, &[], 'y');
+    let Ask::Run(label, crate::actmenu::Run::Table { name, args }) = press(&mut v, &q, &[], 'y')
+    else {
+        panic!("the second y runs it")
+    };
+    assert_eq!(
+        (label.as_str(), name, args["target"].as_str()),
+        ("cancel pick-sides", "item-cancel", "pick-sides")
+    );
+    assert!(v.menu.is_none(), "a run closes the menu");
+}
 
+#[test]
+fn bump_steps_the_selected_item_and_no_action_starts_while_one_runs() {
+    let q = fixture();
+    let mut v = all();
     assert_eq!(
         press(&mut v, &q, &[], '+'),
         Ask::Bump("pick-sides".into(), "urgent")
@@ -731,8 +750,13 @@ fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
     );
 
     v.running = Some("cancel x".into());
-    press(&mut v, &q, &[], 'c');
-    assert!(v.confirm.is_none(), "no second action while one runs");
+    for ch in ['a', 'c', 'H'] {
+        assert_eq!(
+            press(&mut v, &q, &[], ch),
+            Ask::Done,
+            "no second action while one runs"
+        );
+    }
     assert_eq!(press(&mut v, &q, &[], 'o'), Ask::Pass);
     for _ in 0..10 {
         press(&mut v, &q, &[], 'j');
@@ -912,7 +936,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
     assert!(argv.contains(&"trader".to_string()), "{argv:?}");
     assert!(!argv.contains(&"--agent".to_string()), "{argv:?}");
     assert_eq!(press(&mut v, &q, &c, 'c'), Ask::Done);
-    assert!(v.confirm.is_none(), "c does not cancel a candidate");
+    assert!(v.menu.is_none(), "c does not cancel a candidate");
 
     press(&mut v, &q, &c, 'C');
     assert_eq!(

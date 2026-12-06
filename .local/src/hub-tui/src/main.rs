@@ -2,6 +2,7 @@
 //! Prefix i lands on Home through `hub tab`. Usage, keys and
 //! troubleshooting: README.md.
 
+mod actmenu;
 mod alertstab;
 mod app;
 mod board;
@@ -1046,7 +1047,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         app.read_home();
     }
     if app.tab == Tab::Flow {
-        app.read_candidates();
+        app.read_folds();
     }
     if app.tab == Tab::Sessions {
         app.read_sessions_shown();

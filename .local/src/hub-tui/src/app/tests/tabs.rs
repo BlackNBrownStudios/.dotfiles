@@ -1120,12 +1120,12 @@ fn esc_quits_a_popup_only_when_nothing_is_left_to_close() {
     assert!(a.infra_open != Some(Opened::Jobs) && !a.quit);
     a.handle(esc());
     assert!(a.quit);
-    // An armed confirm keeps its Esc.
+    // An open menu keeps its Esc.
     let mut a = app(Tab::Flow);
     a.popup = true;
-    a.qv.confirm = Some("x".into());
+    a.qv.menu = Some(crate::actmenu::Menu::new("item x", vec![]));
     a.handle(esc());
-    assert!(a.qv.confirm.is_none() && !a.quit);
+    assert!(a.qv.menu.is_none() && !a.quit);
     a.handle(esc());
     assert!(a.quit);
 }
