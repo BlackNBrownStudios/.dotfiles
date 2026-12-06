@@ -408,6 +408,10 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
         .count();
     assert_eq!(passed, 2, "{record}");
     assert!(record.contains(r#""action":"split""#), "{record}");
+}
+
+#[test]
+fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
     // NEGATIVE CONTROL: two --as rows that are the same row write nothing.
     let h = Home::new();
     h.big_row();
