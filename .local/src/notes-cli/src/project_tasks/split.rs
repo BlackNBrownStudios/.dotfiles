@@ -8,6 +8,34 @@ struct Child {
     details: Vec<String>,
 }
 
+/// The arguments of `ptask split`.
+#[derive(clap::Args)]
+pub struct SplitArgs {
+    /// The open row to split (its id). None splits the lists waiting in `## Inbox`
+    #[arg(value_name = "ID", requires = "rows")]
+    pub(super) id: Option<String>,
+    /// A typed row to put in its place: `type(area): title` with its tags; later lines of the
+    /// value are its own detail lines (its brief). Repeatable
+    #[arg(
+        long = "as",
+        value_name = "ROW",
+        requires = "id",
+        allow_hyphen_values = true
+    )]
+    pub(super) rows: Vec<String>,
+    /// A detail line under every row, after its own. Repeatable
+    #[arg(long, value_name = "LINE", requires = "id", allow_hyphen_values = true)]
+    pub(super) detail: Vec<String>,
+}
+
+/// `notes ptask <name> split`: with no id the inbox lists ([`inbox_split`]), with one the row.
+pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -> Result<i32> {
+    match &a.id {
+        None => inbox_split(p, name, lane),
+        Some(id) => split_row(p, log, name, id, &a.rows, &a.detail, lane),
+    }
+}
+
 /// `notes ptask <name> [--agent] split <id> --as "<row>" [--as ...] [--detail <line>]...`: the open
 /// row `id` closed `dropped: split -> <ids>` and the `--as` rows written in its place, in one write
 /// of the sheet, so the work is never on the board twice or not at all. One `--as` is a rewrite in
@@ -15,13 +43,12 @@ struct Child {
 /// are that row's own detail lines (its brief); `details` go under every row after them. Each row
 /// gets the parent's `#of/` when it names none, and `#from/<id>`.
 ///
-/// Before anything is written each row must pass what any row on the board passes: the grammar,
-/// no epic on the agent board, no twin of another open row, and the ready check
-/// ([`unready_block`]: typed, a brief, sized S or M, no `#plan`). A split replaces work already
-/// on the board, so it is no new want: the intake hold and the daily cap pass it by the
-/// admission row `notes-cap-split`, and with that row off they hold it as any new row. Refused
-/// before any write: a row with no id, an epic, and a row with open children (file or drop them
-/// first). A started row is split too, so its shaping item can split the row it owns.
+/// Before anything is written each row must pass what any row on the board passes
+/// ([`checked_block`]). A split replaces work already on the board, so it is no new want: the
+/// intake hold and the daily cap pass it by the admission row `notes-cap-split`, and with that row
+/// off they hold it as any new row. Refused before any write: a row with no id, an epic, and a row
+/// with open children (file or drop them first). A started row is split too, so its shaping item
+/// can split the row it owns.
 pub fn split_row(
     p: &Profile,
     log: &Logger,
@@ -51,11 +78,51 @@ pub fn split_row(
         return Ok(1);
     };
     let parent = parent.to_string();
-    if crate::epics::is_epic(&parent) {
+    let dir = projects::project_dir(p, name)?;
+    refuse_parent(&dir, &id, &parent)?;
+    let children = rows
+        .iter()
+        .map(|r| child_of(r, &parent, &id, details))
+        .collect::<Result<Vec<_>>>()?;
+    let block = match checked_block(p, name, &dir, (&content, n), &children, lane)? {
+        Ok(block) => block,
+        Err(code) => return Ok(code),
+    };
+    let ids: Vec<String> = block.iter().filter_map(|l| md::row_id(l)).collect();
+    let why = format!("split -> {}", ids.join(", "));
+    let stamp = crate::board::id_rows::drop_stamp(p, Some(&why), None)?;
+    // Read before the write, so the report cannot fail once the row is closed.
+    let waiters = waiter_notes(name, &id, &live_rows_with_lane(p, name)?);
+    let closed_parent = md::add_marker(&closed(&parent), &stamp);
+    let new = md::insert_under_heading(
+        &with_line(&content, n, &closed_parent),
+        sheet::TASKS,
+        &block,
+    );
+    write_sheet(&path, &new)?;
+    note_ids(&dir, &block)?;
+
+    let mut ev = crate::ingest::Event::row("split", name, name, lane.name(), &parent);
+    ev.why = Some(why.clone());
+    crate::ingest::record(p, &ev);
+    log.info("ptask", &format!("{id} on {name}: {why}"));
+    for w in &waiters {
+        eprintln!("{w}");
+    }
+    println!("{id}: {why}");
+    for l in &block {
+        println!("  {l}");
+    }
+    Ok(0)
+}
+
+/// Refuse to split `parent` (id `id`, in the project at `dir`): an epic is split by filing rows
+/// under it, and a row with open children would leave them under a closed row.
+fn refuse_parent(dir: &Path, id: &str, parent: &str) -> Result<()> {
+    if crate::epics::is_epic(parent) {
         bail!("{id} is an epic: an epic is split by filing rows under it, so nothing was split");
     }
-    let dir = projects::project_dir(p, name)?;
-    let open = crate::epics::Index::of(&dir, projects::open_version(&dir)).open_under(&id);
+    let open = crate::epics::Index::of(dir, projects::open_version(dir)).open_under(id);
     if !open.is_empty() {
         bail!(
             "{id} has {} open child row(s) ({}): file or drop them first, so nothing was split",
@@ -63,28 +130,34 @@ pub fn split_row(
             open.join(", ")
         );
     }
-    let children = rows
-        .iter()
-        .map(|r| child_of(r, &parent, &id, details))
-        .collect::<Result<Vec<_>>>()?;
-    let texts: Vec<String> = children.iter().map(|c| c.text.clone()).collect();
-    refuse_epic_on_board(lane, &texts.iter().map(String::as_str).collect::<Vec<_>>())?;
+    Ok(())
+}
 
-    // The parent closes first, so a rewrite in place is no twin of the row it replaces.
-    let lines: Vec<&str> = content.lines().collect();
-    let without: String = lines
+/// The stamped block of `children` for `name`'s sheet (`content`, its parent on line `n`), once
+/// each row passes what any row on the board passes: no epic on the agent board, no twin of an
+/// open row other than the parent (exit 3), the grammar, the ready check ([`unready_block`]:
+/// typed, a brief, sized S or M, no `#plan`), and the valve ([`crate::gate::cap_refusal`], exit 6)
+/// when `notes-cap-split` is off. `Err` is the exit code of a refusal already printed.
+fn checked_block(
+    p: &Profile,
+    name: &str,
+    dir: &Path,
+    (content, n): (&str, usize),
+    children: &[Child],
+    lane: Lane,
+) -> Result<std::result::Result<Vec<String>, i32>> {
+    let texts: Vec<&str> = children.iter().map(|c| c.text.as_str()).collect();
+    refuse_epic_on_board(lane, &texts)?;
+    // Without the parent, so a rewrite in place is no twin of the row it replaces.
+    let others = with_line(content, n, "");
+    if let Some((t, twin)) = texts
         .iter()
-        .enumerate()
-        .map(|(i, l)| if i + 1 == n { "" } else { l })
-        .collect::<Vec<_>>()
-        .join("\n");
-    for t in &texts {
-        if let Some(twin) = twin_id(&without, t, None) {
-            eprintln!("'{t}' twins open row {twin}: drop {id} with --dup {twin}, or split it into rows that are new, so nothing was split");
-            return Ok(3);
-        }
+        .find_map(|t| twin_id(&others, t, None).map(|w| (t, w)))
+    {
+        eprintln!("'{t}' twins open row {twin}: drop the row with --dup {twin}, or split it into rows that are new, so nothing was split");
+        return Ok(Err(3));
     }
-    let block = child_block(p, name, &dir, &content, &children)?;
+    let block = child_block(p, name, dir, content, children)?;
     if let Some(why) = projects::row_findings(&block.join("\n"), lane == Lane::Agent).first() {
         bail!("{why}, so nothing was split");
     }
@@ -94,56 +167,31 @@ pub fn split_row(
             md::task_text(&row)
         );
     }
-    let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
     if lane == Lane::Agent && !crate::admission::exempt(crate::admission::CAP_SPLIT) {
+        let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
         for (i, row) in block.iter().filter(|l| md::is_open_task(l)).enumerate() {
             if let Some(why) = crate::gate::cap_refusal(p, &canon, row, None, i)? {
                 eprintln!("{why}");
-                return Ok(crate::gate::EXIT_GATED);
+                return Ok(Err(crate::gate::EXIT_GATED));
             }
         }
     }
+    Ok(Ok(block))
+}
 
-    let ids: Vec<String> = block.iter().filter_map(|l| md::row_id(l)).collect();
-    let stamp = crate::board::id_rows::drop_stamp(p, Some(&split_why(&ids)), None)?;
-    let waiters = waiter_notes(name, &id, &live_rows_with_lane(p, name)?);
-    let closed_parent = md::add_marker(&closed(&parent), &stamp);
-    let replaced: String = content
+/// `content` with its line `n` (1-based) replaced by `line`, every line ending kept.
+fn with_line(content: &str, n: usize, line: &str) -> String {
+    content
         .split_inclusive('\n')
         .enumerate()
         .map(|(i, raw)| {
             if i + 1 == n {
-                let end = &raw[raw.trim_end_matches(['\n', '\r']).len()..];
-                format!("{closed_parent}{end}")
+                format!("{line}{}", &raw[raw.trim_end_matches(['\n', '\r']).len()..])
             } else {
                 raw.to_string()
             }
         })
-        .collect();
-    let new = md::insert_under_heading(&replaced, sheet::TASKS, &block);
-    write_sheet(&path, &new)?;
-    note_ids(&dir, &block)?;
-
-    let mut ev = crate::ingest::Event::row("split", name, name, lane.name(), &parent);
-    ev.why = Some(split_why(&ids));
-    crate::ingest::record(p, &ev);
-    log.info(
-        "ptask",
-        &format!("split {id} on {name} into {}", ids.join(", ")),
-    );
-    for w in &waiters {
-        eprintln!("{w}");
-    }
-    println!("split {id} -> {}", ids.join(", "));
-    for l in &block {
-        println!("  {l}");
-    }
-    Ok(0)
-}
-
-/// The parent's close reason: the rows that took its place.
-fn split_why(ids: &[String]) -> String {
-    format!("split -> {}", ids.join(", "))
+        .collect()
 }
 
 /// The row `typed` stands for under `parent` (id `id`): its first line the row, `#agent` and any

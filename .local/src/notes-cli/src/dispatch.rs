@@ -339,12 +339,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
         }
         PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json, lane),
-        PtaskCmd::Split { id: None, .. } => project_tasks::inbox_split(prof, name, lane),
-        PtaskCmd::Split {
-            id: Some(id),
-            rows,
-            detail,
-        } => project_tasks::split_row(prof, log, name, &id, &rows, &detail, lane),
+        PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
             println!("{}", propose::proposed_row(&text.join(" "), name));
             Ok(0)
