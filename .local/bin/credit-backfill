@@ -57,21 +57,26 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # family <project> -> every registry project sharing its checkout, and the repo's owner.
 family() { local r; r="$(project_repo_name "$1")"; { project_field "$r" owner; project_lab_names "$r"; } | sort -u; }
 
-# shellcheck source=../lib/origin-repo.sh
-. "$HERE/../lib/origin-repo.sh"
+# shellcheck source=../lib/session-outcomes.sh
+. "$HERE/../lib/session-outcomes.sh"   # origin-repo.sh too; so_forgejo_repo, so_checkout_store_key
 # shellcheck source=../lib/main-state.sh
 . "$HERE/../lib/main-state.sh"   # SCHEDULES_SYNC, pr_store
-# gh_slug <project> -> owner/repo of the project's checkout's origin (origin_repo), or nothing.
-gh_slug() { origin_repo "$(project_repo_path "$1")"; }
+# gh_slug <project> -> owner/repo of the project's checkout on the forge it lands on (so_forgejo_repo,
+# without its host), else origin's (origin_repo), or nothing.
+gh_slug() {
+  local dir fj
+  dir="$(project_repo_path "$1")"
+  if fj="$(so_forgejo_repo "$dir")"; then printf '%s\n' "${fj#*/}"; else origin_repo "$dir"; fi
+}
 
-# store_load <project> <owner/repo> -> the repo's merged PRs from the PR store (`schedules-sync prs`), read
-# once per run into CB_PRS (number, merge sha, merged at), and its checkout into CB_GIT; dies when the
+# store_load <project> <owner/repo> -> the repo's merged PRs from the PR store (`schedules-sync prs`, keyed by
+# the forge the checkout lands on: so_checkout_store_key), read once per run into CB_PRS (number, merge sha, merged at), and its checkout into CB_GIT; dies when the
 # store cannot answer (stale, or the repo not in its list), since every size and day would read as unknown.
 CB_PRS="" CB_GIT=""
 store_load() {
   local json key
   CB_GIT="$(project_repo_path "$1")"
-  key="$(origin_store_name "$CB_GIT")" || key="$2"
+  key="$(so_checkout_store_key "$CB_GIT")" || key="$2"
   json="$(pr_store "$key" --state merged 2>/dev/null)" ||
     die "PR store: $(pr_store "$key" --state merged 2>&1 >/dev/null)"
   CB_PRS="$(jq -r '.[] | [.number, .merge_sha // "", .merged_at // ""] | @tsv' <<<"$json")" || die "PR store: unreadable rows for $key"
@@ -143,7 +148,7 @@ cmd_propose() {
   [ -f "$AQ_MAP" ] || die "no registry at $AQ_MAP"
   local top="$1" slug dflt fam items out
   [ -n "$(project_repo_path "$top")" ] || die "unknown project: $top (no checkout for it in $AQ_MAP)"
-  slug="$(gh_slug "$top")"; [ -n "$slug" ] || die "$top: its checkout has no origin remote"
+  slug="$(gh_slug "$top")"; [ -n "$slug" ] || die "$top: its checkout has no remote on the forge it lands on"
   store_load "$top" "$slug"
   dflt="$(project_field "$top" owner)"; dflt="${dflt:-$top}"
   mapfile -t fam < <(family "$top")
@@ -328,7 +333,7 @@ cmd_apply() {
   local f="$CB_DIR/$1.tsv" tmp n=0 bad slug day
   slug="$(gh_slug "$1")"
   [ -f "$f" ] || die "no proposal at $f: run credit-backfill propose $1 first"
-  [ -n "$slug" ] || die "$1: its checkout has no origin remote, so no PR can be dated"
+  [ -n "$slug" ] || die "$1: its checkout has no remote on the forge it lands on, so no PR can be dated"
   store_load "$1" "$slug"
   bad="$(awk -F'\t' '$1 == "epic" && $4 == "?" && $10 == "" { print $2 }' "$f")"
   [ -z "$bad" ] || die "name a system for these epics first (column 4 is ?): $(paste -sd' ' <<<"$bad")"
@@ -417,7 +422,7 @@ redate_propose() {
   local f="$CB_DIR/$1.tsv" out="$CB_DIR/$1.redate.tsv" slug kind key prj st proof id new got old _day gone=0 same=0
   [ -f "$f" ] || die "no applied proposal at $f"
   [ ! -e "$out" ] || die "$out exists: apply it, or delete it to propose again (a rerun would bring back lines you removed)"
-  slug="$(gh_slug "$1")"; [ -n "$slug" ] || die "$1: its checkout has no origin remote"
+  slug="$(gh_slug "$1")"; [ -n "$slug" ] || die "$1: its checkout has no remote on the forge it lands on"
   store_load "$1" "$slug"
   {
     printf '# credit-backfill redate for %s, %s. Delete lines you do not want, then: credit-backfill redate apply %s <project>\n' "$1" "$(date +%F)" "$1"

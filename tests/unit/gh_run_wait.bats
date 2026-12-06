@@ -24,12 +24,26 @@ jq -r "$2" <<<"$line"
 SH
   printf '#!/bin/sh\necho "$1" >> "$BATS_TEST_TMPDIR/sleep.log"\n' > "$STUB/sleep"
   chmod +x "$STUB/gh" "$STUB/sleep"
-  export PATH="$STUB:$PATH" BATS_TEST_TMPDIR
+  # Forgejo's API is a curl stub (SO_CURL) answering from the same $replies; no token is read.
+  cat > "$STUB/curl" <<'SH'
+#!/usr/bin/env bash
+for a in "$@"; do case "$a" in https://*) echo "$a" >> "$BATS_TEST_TMPDIR/curl.log" ;; esac; done
+n=$(( $(cat "$BATS_TEST_TMPDIR/n" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$BATS_TEST_TMPDIR/n"
+line=$(sed -n "${n}p" "$BATS_TEST_TMPDIR/replies"); [ -n "$line" ] || line=$(tail -n 1 "$BATS_TEST_TMPDIR/replies")
+[ "$line" = fail ] && { echo "curl: (22) The requested URL returned error: 502" >&2; exit 22; }
+printf '%s' "$line"
+SH
+  chmod +x "$STUB/curl"
+  # A cwd outside any checkout, so the forge comes from GH_REPO alone.
+  cd "$BATS_TEST_TMPDIR" || return 1
+  export PATH="$STUB:$PATH" BATS_TEST_TMPDIR SO_FORGEJO_HOSTS=git.example FORGEJO_TOKEN=t SO_CURL="$STUB/curl"
 }
 
 replies() { rm -f "$BATS_TEST_TMPDIR/n" "$BATS_TEST_TMPDIR/sleep.log"; printf '%s\n' "$@" > "$BATS_TEST_TMPDIR/replies"; }
 # gh's own shape: an open run's conclusion is "", not null.
 run_json() { printf '{"status":"%s","conclusion":"%s","url":"https://x/runs/42"}' "$1" "${2:-}"; }
+# Forgejo's runs list filtered to one run number: its status is the result once the run is done.
+fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s","html_url":"https://git.example/o/r/actions/runs/42"}],"total_count":1}' "$1"; }
 
 @test "it waits through queued and in_progress at the one cadence, then exits 0 on success" {
   replies "$(run_json queued)" "$(run_json in_progress)" "$(run_json completed success)"
@@ -95,5 +109,43 @@ run_json() { printf '{"status":"%s","conclusion":"%s","url":"https://x/runs/42"}
   assert_output --partial 'GH_REPO'
   run "$WAIT" abc
   assert_failure 2
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+}
+
+@test "a Forgejo repo (GH_REPO as HOST/OWNER/REPO) is read from its API by run number, never gh" {
+  replies "$(fj_json waiting)" "$(fj_json running)" "$(fj_json success)"
+  GH_REPO=git.example/o/r run "$WAIT" 42
+  assert_success
+  assert_output --partial 'run 42: run 42 success https://git.example/o/r/actions/runs/42'
+  assert_equal "$(cat "$BATS_TEST_TMPDIR/sleep.log")" $'60\n60'
+  assert_equal "$(grep -c 'api/v1/repos/o/r/actions/runs?run_number=42&limit=1' "$BATS_TEST_TMPDIR/curl.log")" 3
+  assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
+  replies "$(fj_json failure)"
+  GH_REPO=git.example/o/r run "$WAIT" 42
+  assert_failure 1
+  replies "$(fj_json cancelled)"
+  GH_REPO=git.example/o/r run "$WAIT" 42
+  assert_failure 1
+}
+
+@test "a Forgejo run not listed yet is a failed read, and a host not in SO_FORGEJO_HOSTS gets no token" {
+  replies '{"workflow_runs":[],"total_count":0}' "$(fj_json success)"
+  GH_REPO=git.example/o/r run "$WAIT" 42
+  assert_success
+  assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 1
+  rm -f "$BATS_TEST_TMPDIR/curl.log"
+  GH_REPO=evil.example/o/r run "$WAIT" 42
+  assert_failure 3
+  assert_output --partial 'evil.example is not in SO_FORGEJO_HOSTS'
+  assert [ ! -e "$BATS_TEST_TMPDIR/curl.log" ]
+}
+
+@test "with no GH_REPO, a checkout that lands on Forgejo is read there" {
+  git init -q "$BATS_TEST_TMPDIR/co" && git -C "$BATS_TEST_TMPDIR/co" remote add origin https://git.example/o/r.git
+  cd "$BATS_TEST_TMPDIR/co"
+  replies "$(fj_json success)"
+  run "$WAIT" 42
+  assert_success
+  assert_output --partial 'https://git.example/o/r/actions/runs/42'
   assert [ ! -e "$BATS_TEST_TMPDIR/gh.log" ]
 }
