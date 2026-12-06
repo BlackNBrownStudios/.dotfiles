@@ -152,14 +152,14 @@ function renderLogRanked() {
   const rows = ost.rows || [];
   const body = ost.err ? errPanel(ost.err, { card: true }) : !ost.rows ? '<div class="empty">Loading.</div>'
     : !rows.length ? '<div class="empty">No session with friction in the last 7 days.</div>'
-    : `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="glance" data-named>friction</th><th data-role="lead">session</th><th>project</th><th class="n">wall</th><th class="n" data-role="glance" data-named>cost</th><th class="n">PRs</th><th data-role="glance">why</th></tr>${rows.map((r) => {
+    : tblPanel('<tr><th class="n" data-role="glance" data-named>friction</th><th data-role="lead">session</th><th>project</th><th class="n">wall</th><th class="n" data-role="glance" data-named>cost</th><th class="n">PRs</th><th data-role="glance">why</th></tr>', rows.map((r) => {
         // null: a pruned transcript, PRs unknown (not 0)
         const prs = r.prs_merged == null ? "-" : `${r.prs_merged}/${r.prs_merged + r.prs_open + r.prs_closed_unmerged}`;
         const open = ost.open === r.session_id;
         const card = open ? `<tr><td colspan="7" class="wrap"><pre class="joblog">${ost.cards[r.session_id] == null ? "Loading the card." : esc(ost.cards[r.session_id])}</pre></td></tr>` : "";
         return `<tr class="click" data-sid="${esc(r.session_id)}"><td class="n">${r.friction}</td><td>${esc(shownFull(r.title).slice(0, 60))} <span class="muted">${esc(r.session_id.slice(0, 8))}</span></td><td>${esc(r.project)}</td>` +
           `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(r.why)}</td></tr>${card}`;
-      }).join("")}</table></div>`;
+      }));
   $("log-ranked").innerHTML = body;
 }
 $("sec-ranked").addEventListener("toggle", (e) => { if (e.target.open && !ost.rows && logShows("ranked")) loadRanked(); });

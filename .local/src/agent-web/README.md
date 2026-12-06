@@ -170,7 +170,16 @@ To render Sessions from a chosen `state.json`, also set `HOME=$d` and put the fi
 
 The static files are compiled in, so restart the instance after editing one.
 
-To see it, `agent-web-shot --base http://127.0.0.1:8799 --out <dir> releases releases/apps/binks` saves each page as a PNG from a headless scratch Firefox (`--width 390` for a phone, `--scheme dark` or `light` for one color scheme). With a signed-in cookie (`--cookie agent_web=<value>`) and the site's base it shoots the live site, the proof `docs/dashboards.md` rule 14 asks for. To time a change, `agent-web-shot --time --budget 1000 --every-tab` prints each tab's ms from page load to drawn, every top and inner tab the page lists, and exits 1 naming any over budget; run it against the old binary and the new one on two dev ports for the A/B. The live guard is the Sentinel watch `agent-web-slow`, which trips on 3 slow GET lines in an hour on the running build. `tests/agent-web/phone/render.mjs` is the other one: fixtures only, no server, and the checks CI runs.
+Several hosts on one dev instance: give it a site list whose four sites are on `*.localhost` (Firefox and curl resolve those to loopback, and Firefox counts them as secure, so the `__Host-` cookie works over http). Make it from the live copy, so the directory hosts are the real ones and no hostname enters this source, and add `AGENT_WEB_SITES_URL=file://$d/sites.json` to the start line above:
+
+```sh
+jq '.sites |= map(.host = (.id + ".localhost"))' ~/.config/agent-web/sites.json > $d/sites.json; chmod 600 $d/sites.json
+curl -s -o /dev/null -w '%{http_code}\n' -b __Host-agent_web=dev -H 'Host: ops.localhost:8799' 127.0.0.1:8799/   # 200; a host not in the list is 404
+```
+
+Each host is then `http://<site>.localhost:8799`. A link to another site is built from the list (`scheme://host`, no port), so it opens port 80 and fails on the dev instance; open each host by its own address instead.
+
+To see it, `agent-web-shot --base http://127.0.0.1:8799 --out <dir> releases releases/apps/binks` saves each page as a PNG from a headless scratch Firefox (`--width 390` for a phone, `--scheme dark` or `light` for one color scheme). `--base` repeats, once per host: `--every-tab` on a site's host shoots only that site's tabs, and the PNGs are named `<host>_<hash>-<width>.png`. With a signed-in cookie (`--cookie agent_web=<value>`) and the site's base it shoots the live site, the proof `docs/dashboards.md` rule 14 asks for. To time a change, `agent-web-shot --time --budget 1000 --every-tab` prints each tab's ms from page load to drawn, every top and inner tab the page lists, and exits 1 naming any over budget; run it against the old binary and the new one on two dev ports for the A/B. The live guard is the Sentinel watch `agent-web-slow`, which trips on 3 slow GET lines in an hour on the running build. `tests/agent-web/phone/render.mjs` is the other one: fixtures only, no server, and the checks CI runs.
 
 ## Troubleshooting
 

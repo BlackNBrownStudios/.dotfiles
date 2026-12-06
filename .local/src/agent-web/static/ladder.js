@@ -40,7 +40,7 @@ function lRow(r) {
 
 function lBody(d) {
   const t = d.table;
-  if (d.rows.length) return `<div class="panel scroll"><table class="tbl">${tblHead(t, L_COLS)}${d.rows.map(lRow).join("")}</table></div>`;
+  if (d.rows.length) return tblPanel(tblHead(t, L_COLS), d.rows.map(lRow));
   return `<div class="kb-card muted">${esc(d.says || (t.total ? "No project matches." : "No project is at dev or later."))}</div>`;
 }
 
@@ -59,7 +59,7 @@ const rLine = (r) =>
 
 function rBody(d) {
   const t = d.table;
-  if (d.rows.length) return `<div class="panel scroll"><table class="tbl">${tblHead(t, R_COLS)}${d.rows.map(rLine).join("")}</table></div>`;
+  if (d.rows.length) return tblPanel(tblHead(t, R_COLS), d.rows.map(rLine));
   return `<div class="kb-card muted">${esc(d.says || (t.total ? "No requirement matches." : "stages.md has no Requirements rows."))}</div>`;
 }
 

@@ -45,7 +45,7 @@ function spgHead(d) {
     (g.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join("") +
     secHead("p-sprint-areas", "By area", g.by_area.length) +
     (g.by_area.length
-      ? `<div class="panel scroll" data-tbl="sp"><table class="tbl"><tr>${keys.map((k) => `<th${k === "group" ? "" : ` class="n"`}${AREA_ROLE[k] ? ` data-role="${AREA_ROLE[k]}" data-named` : ""}>${esc(heads[k])}</th>`).join("")}</tr>${g.by_area.map(area).join("")}</table></div>`
+      ? tblPanel(`<tr>${keys.map((k) => `<th${k === "group" ? "" : ` class="n"`}${AREA_ROLE[k] ? ` data-role="${AREA_ROLE[k]}" data-named` : ""}>${esc(heads[k])}</th>`).join("")}</tr>`, g.by_area.map(area), "", { data: { tbl: "sp" } })
       : `<div class="kb-card muted">No row in this window.</div>`) +
     secHead("p-sprint-rows", "Rows", d.table.total);
 }
@@ -61,7 +61,7 @@ function spgRows(d) {
     return `<td>${k === "id" ? tblLink(tblLinks(t, i).id, v) : pDash(v)}</td>`;
   };
   return d.rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, SPG_COLS)}${d.rows.map((r, i) => `<tr>${cols.map((c) => cell(r, i, c.key)).join("")}</tr>`).join("")}</table></div>`
+    ? tblPanel(tblHead(t, SPG_COLS), d.rows.map((r, i) => `<tr>${cols.map((c) => cell(r, i, c.key)).join("")}</tr>`))
     : tblEmpty(t, "No row in this window.");
 }
 
@@ -112,7 +112,7 @@ function sprTable(d, rows) {
   };
   const at = new Map(d.rows.map((s, i) => [s, i]));
   const body = rows.map((s) => `<tr>${keys.map((k) => cell(s, at.get(s), k)).join("")}</tr>`).join("");
-  return `<div class="panel scroll"><table class="tbl"><tr>${keys.map(th).join("")}</tr>${body}</table></div>`;
+  return tblPanel(`<tr>${keys.map(th).join("")}</tr>`, body);
 }
 
 // Projects' Sprints inner tab: every project's open and queued windows, then each project's last score.
@@ -121,8 +121,8 @@ function sprAll(d) {
   return secHead("sprints", "Sprints", d.rows.length) +
     (d.rows.length ? sprTable(d, d.rows) : `<div class="kb-card muted">No window is open or queued.</div>`) +
     secHead("", "Last score", last.length) +
-    (last.length ? `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">PROJECT</th><th>VERSION</th><th>SCORE</th></tr>` +
-      last.map((l) => `<tr><td>${esc(l.project)}</td><td>${esc(l.version)}</td><td class="wrap muted">${esc(l.line)}</td></tr>`).join("") + `</table></div>`
+    (last.length ? tblPanel(`<tr><th data-role="lead">PROJECT</th><th>VERSION</th><th>SCORE</th></tr>`,
+      last.map((l) => `<tr><td>${esc(l.project)}</td><td>${esc(l.version)}</td><td class="wrap muted">${esc(l.line)}</td></tr>`))
       : `<div class="kb-card muted">No project has a scored window.</div>`);
 }
 
@@ -133,7 +133,7 @@ function sprPast(past) {
   if (!past.length) return `<div class="kb-card muted">No window has been cut with a score yet.</div>`;
   const body = past.map((p) => `<tr>${SPR_PAST.map(([k]) => k === "version" ? `<td>${tblLink(p.link, p.version)}</td>` :
     `<td${p.timing && p.timing !== "on time" && k === "timing" ? ` class="warn"` : ""}>${pDash(p[k])}</td>`).join("")}</tr>`).join("");
-  return `<div class="panel scroll"><table class="tbl"><tr>${SPR_PAST.map(([, h, r]) => `<th data-role="${r}" data-label="${h}">${h}</th>`).join("")}</tr>${body}</table></div>`;
+  return tblPanel(`<tr>${SPR_PAST.map(([, h, r]) => `<th data-role="${r}" data-label="${h}">${h}</th>`).join("")}</tr>`, body);
 }
 
 // By area across sprints (hub_core::sprint_page::Across): one row per area, one column per window,
@@ -144,7 +144,7 @@ function sprAcross(a) {
   if (!a.lines.length) return errs + `<div class="kb-card muted">No window has a row yet.</div>`;
   const head = `<tr><th data-role="lead" data-label="AREA">AREA</th>${a.heads.map((h) => `<th class="n" data-label="${esc(h.version)}">${tblLink(h.link, h.version)}</th>`).join("")}</tr>`;
   const row = (l) => `<tr><td>${esc(l.group)}</td>${l.cells.map((c) => (c == null ? `<td class="n muted">-</td>` : `<td class="n">${esc(c)}</td>`)).join("")}</tr>`;
-  return errs + `<div class="panel scroll"><table class="tbl">${head}${a.lines.map(row).join("")}</table></div>`;
+  return errs + tblPanel(head, a.lines.map(row));
 }
 
 $("projects").addEventListener("click", (e) => {
