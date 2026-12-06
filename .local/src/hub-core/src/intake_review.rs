@@ -434,6 +434,11 @@ mod tests {
                 Some("agent sheet"),
             ]
         );
+    }
+
+    #[test]
+    fn each_switch_counts_its_own_profiles_lines_and_the_render_says_why_held() {
+        let r = read(&fake(&all_readers(Ok(KEPT))));
         let inboxes: Vec<(&str, &str, usize, bool)> = r
             .inboxes
             .iter()
