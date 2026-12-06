@@ -189,8 +189,9 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .kbar i.ok { background: var(--b-done); } .kbar i.warn { background: var(--b-stalled); } .kbar i.bad { background: var(--b-needs); }
 .kbar i.doing { background: var(--b-working); } .kbar i.dropped { background: var(--b-parked); }
 .kparts { display: flex; flex-wrap: wrap; gap: 2px 14px; }
-.kp { display: flex; align-items: baseline; gap: 5px; text-decoration: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
-.kp b { font-size: var(--fs-sm); color: var(--ink); font-variant-numeric: tabular-nums; }
+.kp { display: flex; align-items: baseline; gap: 5px; min-width: 0; max-width: 100%; text-decoration: none; color: var(--muted); font-size: var(--fs-xs); white-space: nowrap; }
+.kp > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.kp b { flex: none; font-size: var(--fs-sm); color: var(--ink); font-variant-numeric: tabular-nums; }
 .kp b.warn { color: var(--b-stalled); } .kp b.bad { color: var(--b-needs); }
 .kl { display: contents; }
 .kfh { margin-top: 2px; padding-top: 2px; border-top: 1px solid var(--line); font-size: var(--fs-xs); font-weight: 650; color: var(--muted); }
@@ -524,7 +525,9 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .kcard { padding: 6px 10px; }
   .kbig { font-size: var(--fs-xl); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   .kbig .ku { display: block; margin: 0; overflow: hidden; text-overflow: ellipsis; }
-  .kparts { flex-wrap: nowrap; overflow: hidden; gap: 0 10px; }
+  /* One line of counts: a part that does not fit wraps under it and out of sight whole, never cut mid-word
+     (phone/render.mjs cardsCheck); a part alone wider than the card ellipsizes its label, never its value. */
+  .kparts { font-size: var(--fs-sm); gap: 4px 10px; max-height: calc(1lh + 2px); overflow: hidden; }
   .kparts .kp:nth-child(n+3) { display: none; }
   .kl:not(:last-child) { display: none; }  /* the last list is the verdict (Queue: Flow); the compact card keeps its first row */
   .kfh, .kf { display: none; }
@@ -571,6 +574,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
   .tbl.tphone > * > tr.sel[data-phone=row] > td { background: none; }
   .tbl.tphone > * > tr[data-phone=row] > td[data-role=lead] { flex: 0 0 100%; order: -1; }
   .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance] { color: var(--muted); font-size: var(--fs-sm); }
+  .tbl.tphone > * > tr[data-phone=row] > td[data-role=glance][data-empty] { display: none; }
   .tbl.tphone > * > tr[data-phone=row] > td.warn { color: var(--b-stalled); } .tbl.tphone > * > tr[data-phone=row] > td.bad { color: var(--b-needs); }
   .tbl.tphone > * > tr[data-phone=row] > td[data-named]::before { content: attr(data-label) " "; }
   .tbl.tphone > * > tr[data-phone=row] > td[data-role=rest] { display: none; }

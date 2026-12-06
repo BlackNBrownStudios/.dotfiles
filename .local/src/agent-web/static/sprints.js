@@ -121,7 +121,7 @@ function sprAll(d) {
   return secHead("sprints", "Sprints", d.rows.length) +
     (d.rows.length ? sprTable(d, d.rows) : `<div class="kb-card muted">No window is open or queued.</div>`) +
     secHead("", "Last score", last.length) +
-    (last.length ? tblPanel(`<tr><th data-role="lead">PROJECT</th><th>VERSION</th><th>SCORE</th></tr>`,
+    (last.length ? tblPanel(`<tr><th data-role="lead">PROJECT</th><th data-role="glance">VERSION</th><th data-role="glance">SCORE</th></tr>`,
       last.map((l) => `<tr><td>${esc(l.project)}</td><td>${esc(l.version)}</td><td class="wrap muted">${esc(l.line)}</td></tr>`))
       : `<div class="kb-card muted">No project has a scored window.</div>`);
 }

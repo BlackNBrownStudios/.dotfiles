@@ -4,7 +4,7 @@
 // hub_core::departments, the cells and words the hub TUI draws. Coverage keeps c-prefixed view
 // keys because the list keeps the plain ones; a row opens its product, a cell that department.
 
-const C_COLS = { project: ["project"], type: ["type"], stage: ["stage"], product: ["product"], engineering: ["engineering"], ops: ["ops"], design: ["design"], analytics: ["analytics"], marketing: ["marketing"], legal: ["legal"], support: ["support"], money: ["money"] };
+const C_COLS = { project: ["project"], type: ["type"], stage: ["stage", "", true], product: ["product"], engineering: ["engineering"], ops: ["ops"], design: ["design"], analytics: ["analytics"], marketing: ["marketing"], legal: ["legal", "", true], support: ["support"], money: ["money", "", true] };
 const cShown = () => st.tab === "projects" && !pst.open && pTab() === "coverage";
 
 const covst = tblTab({

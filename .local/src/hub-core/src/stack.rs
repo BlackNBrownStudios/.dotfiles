@@ -293,7 +293,7 @@ impl Row for Hook {
     const STATES: &'static [&'static str] = &[ALL, MISSING];
     const FACETS: &'static [&'static str] = &["harness", "event", "from"];
     const LEAD: &'static str = "script";
-    const GLANCE: &'static [&'static str] = &["event", "matcher"];
+    const GLANCE: &'static [&'static str] = &["harness", "event", "matcher"];
     const LEGEND: &'static [(&'static str, &'static str)] = &[(
         MISSING,
         "the script it names is not on disk, so the hook cannot run",
