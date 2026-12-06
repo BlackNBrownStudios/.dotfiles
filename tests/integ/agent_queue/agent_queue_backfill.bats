@@ -24,14 +24,13 @@ setup() {
   # gm-3: already has a brief. gm-4: bare, never worked. gm-1's body starts with its row line, which the
   # brief drops, and carries a marker and a checklist. gm-5's item is a dispatch promotion: its brief is
   # the whole title the row was cut from, and the dispatch template after it is not; its `was:` line
-  # stays. gm-6 carries keep_brief's `brief: ` lines, which lose the prefix.
+  # stays.
   printf '%s\n' '# game agent' '' '## Tasks' '' \
     '- [ ] feat(menu): the title screen #size/s <!-- id:gm-1 -->' \
     '- [ ] fix(menu): the back button #size/s <!-- id:gm-2 -->' \
     '- [ ] feat(menu): sound <!-- id:gm-3 -->' '  keep this brief' \
     '- [ ] chore(menu): tidy <!-- id:gm-4 -->' \
-    '- [ ] fix(ci): cache the tests image <!-- id:gm-5 -->' '  was: cache the image' \
-    '- [ ] feat(menu): credits <!-- id:gm-6 -->' '  brief: first' '  brief: - [ ] step two' >"$dir/agent/README.md"
+    '- [ ] fix(ci): cache the tests image <!-- id:gm-5 -->' '  was: cache the image' >"$dir/agent/README.md"
   export PROJECT_MAP_FILE="$SANDBOX/map.json" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   export AGENT_QUEUE_PROJECT_MAP="$PROJECT_MAP_FILE"
   unset NOTES_PROFILE CLAUDE_CODE_SESSION_ID
@@ -66,17 +65,17 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   assert_success
   assert_line 'game:gm-1 <- title (done, queued 2026-11-10): 11 lines'
   assert_line 'game:gm-5 <- gm-5 (done, queued 2026-11-10): 3 lines'
-  assert_output --partial 'would fill 2 rows with a brief, strip brief: from 1,'
+  assert_output --partial 'would fill 2 rows with a brief and file 0 rows for items with none;'
   assert_output --partial '1 linked only to items that repeat the row; 1 never worked by an item'
   [ "$(cat "$dir/agent/README.md")" = "$before" ] || fail "the dry-run wrote the board"
   # --check is the nightly doctor's line: one FAIL while a row lacks its item's brief, no row listed.
   run "$AQ" backfill-briefs --check
   assert_failure
-  assert_output 'FAIL  briefs: 2 rows lack the brief their item has, 1 carry brief: lines, 0 open items have no row (agent-queue backfill-briefs writes them)'
+  assert_output 'FAIL  briefs: 2 rows lack the brief their item has, 0 open items have no row (agent-queue backfill-briefs writes them)'
 
   run "$AQ" backfill-briefs
   assert_success
-  assert_output --partial 'filled 2 rows with a brief, stripped brief: from 1, filed 0 rows for items with none; 0 not written'
+  assert_output --partial 'filled 2 rows with a brief, filed 0 rows for items with none; 0 not written'
   run details gm-1
   assert_output "$(printf '%s\n' 'from item title (done, queued 2026-11-10)' 'Build the title screen.' '' 'See the plan' '- [ ] a step' '```sh' 'make menu' '```' '' '- start' '  - nested')"
   run details gm-5
@@ -84,14 +83,12 @@ details() { notes board --json | jq -r --arg id "$1" '.rows[] | select(.id == $i
   [ -z "$(details gm-2)" ] || fail "a body that repeats the row was written: $(details gm-2)"
   [ "$(details gm-3)" = 'keep this brief' ] || fail "a row's own brief was replaced: $(details gm-3)"
   [ -z "$(details gm-4)" ] || fail "a never-worked row got details"
-  run details gm-6
-  assert_output "$(printf '%s\n' first '- [ ] step two')"
-  # The checklist line in gm-1's brief stays a brief line, not a seventh row.
-  [ "$(notes board --json | jq '[.rows[] | select(.project == "game")] | length')" = 6 ] ||
+  # The checklist line in gm-1's brief stays a brief line, not a sixth row.
+  [ "$(notes board --json | jq '[.rows[] | select(.project == "game")] | length')" = 5 ] ||
     fail "a brief line became a row: $(cat "$dir/agent/README.md")"
 
   run "$AQ" backfill-briefs
-  assert_output --partial 'filled 0 rows with a brief, stripped brief: from 0,'
+  assert_output --partial 'filled 0 rows with a brief, filed 0 rows'
   run "$AQ" backfill-briefs --check
   assert_success
   assert_output 'PASS  briefs: every agent row holds the brief its item has'

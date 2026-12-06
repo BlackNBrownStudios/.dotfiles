@@ -217,6 +217,8 @@ fn new_state(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // The queue table draws a `pts` column, so every list here joins the board rows' points.
+    hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.

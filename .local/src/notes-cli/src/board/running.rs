@@ -6,7 +6,7 @@ impl FeedRow {
     /// A `doing` row whose marker carries `run:MMDD`: a session is working it now. A `doing` row
     /// without it holds a queue item no session has started (or a stale one), so it waits. An
     /// open or closed row is never running, whatever its marker still says.
-    pub(super) fn is_running(&self) -> bool {
+    fn is_running(&self) -> bool {
         self.state == "doing" && md::marker_token(&self.raw, "run:").is_some()
     }
 }
@@ -113,45 +113,5 @@ mod tests {
             "the agent board: 2 running, 1 queued, 2 open rows waiting"
         );
         let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    // A human row an agent item has started is no wait on the human, so `human` (the bar's H)
-    // leaves it out; the human's own `doing` row, with no `run:`, still counts.
-    #[test]
-    fn the_human_count_leaves_out_a_row_an_agent_item_runs() {
-        let dir = sheet(
-            "feedhumanheld",
-            "# demo\nVersion: v0.3.0\n\n## Tasks\n\
-             - [/] my own doing row #low <!-- id:dm-1 -->\n\
-             - [/] an agent item runs it #low <!-- id:dm-2 run:1205 -->\n\
-             - [ ] open row with a stale run: #low <!-- id:dm-3 run:1204 -->\n",
-        );
-        let lone = sheet(
-            "feedhumanlone",
-            "# solo\nVersion: v0.3.0\n\n## Tasks\n- [/] only an agent item #low <!-- id:so-1 run:1205 -->\n",
-        );
-        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 5).unwrap();
-        let (proj, mut rows) = feed_for_dir("bnb", "demo", &dir, today);
-        let (solo, solo_rows) = feed_for_dir("home", "solo", &lone, today);
-        rows.extend(solo_rows);
-        let t = Totals::of(&rows, &[proj, solo]);
-        assert_eq!(t.human, 2, "the run: row waits on no one; an open row does");
-        let by: Vec<(&str, usize)> = t
-            .profiles
-            .iter()
-            .map(|p| (p.profile.as_str(), p.human))
-            .collect();
-        assert_eq!(
-            by,
-            [("bnb", 2), ("home", 0)],
-            "an org of running rows keeps its entry"
-        );
-        assert_eq!(
-            (t.open, t.doing, t.running),
-            (4, 3, 2),
-            "the all-lane counts keep it"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-        let _ = std::fs::remove_dir_all(&lone);
     }
 }

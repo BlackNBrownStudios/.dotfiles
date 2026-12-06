@@ -176,7 +176,7 @@ worker_pull_live() {
 fans_out() { fleet-lease held >/dev/null 2>&1; }
 
 # cmd_record [--here] -- every world a manifest declares, then, on the lease holder (fans_out), each
-# fleet worker's (worker_records takes their queue-item events in, on_workers has each its own pane record), unless --here. fleet-state.service runs it each minute, so a record is at
+# fleet worker's (worker_records takes their events in, on_workers has each its own pane record), unless --here. fleet-state.service runs it each minute, so a record is at
 # most that old; a world's sockets give no event to await for a pane's cwd or id. That tick is also
 # what wakes a paced restore's next batch here (restore_tick) and takes the CPU sample the load pace
 # reads (cpu_sample).

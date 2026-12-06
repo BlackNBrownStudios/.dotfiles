@@ -532,8 +532,17 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
-  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"
-  echo "queued $project: $id"
+  [ "$lane" != human ] || ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" || lane=agent
+  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"; echo "queued $project: $id"
+}
+
+# to_agent_lane <profile> <project> <id> <what> -- move a human row that is now agent work (queued by promote,
+# or answered by the human) to the project's agent board, its id kept; notes re-points an active item's lane
+# (agent-queue rehome), so no agent works a row on the human sheet and the H count holds only what waits on the
+# human (ar-7495). A row notes will not move stays where it is, said as "<what>, but ..."; exit 1.
+to_agent_lane() {
+  np "$1" ptask "$2" lane agent "$3" >/dev/null 2>&1 </dev/null && return 0
+  say "$4, but notes would not move $3 to the $2 agent board"; return 1
 }
 
 # promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
@@ -660,40 +669,29 @@ pull_closed_after() {
 }
 
 # take_approved_rows -- an open human-lane row (not an epic or a parent) whose gates all read clear and that
-# carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so
-# promote queues it, the answer going onto the item as its ask:<id>=<option> tag, and the item closes the row
-# when it lands. A bare #ask/<id> clears on any answer, so it approves nothing. Like a gated agent row in picks,
-# it is committed work, asked no size or clear, and held as picks holds one: the area it names (row_area, set on
-# the item) must not be busy, and a `failed` current verdict holds it. A current skip naming a capabilities.md
-# key (physical, pay, ...) holds it too: an answer settles a decision, not an act only the human can do. The
-# item carries the row's tier (item_tier, as a `tier<N>` tag), so a tier-3 row lands behind the red-fix gate.
-# A row naming a DISPATCH_T3_SKIP word stays with the human, whose merge it is (human-merge), and so does a row
-# of a project before dev or off (exits_eligible), as its agent rows would. A held or refused row is said once
-# a reason (APPROVED_HELD), not every pass, and keeps its entry on a pass a full queue stops before it. At most queue_headroom rows a pass; the pass's own start takes them.
-# On 2026-12-03 nine rows of one app the human answered take-all on 12-01 still sat on their sheet (plan
-# id-like-to-go-fluffy-pelican).
+# carries one naming its answer, #ask/<id>/<option>, is agent work now: the human picked that option, so it
+# moves to the agent board on the pass that sees it (`notes ptask <p> lane agent <id>`, same id, its #ask gate
+# kept), whatever the queue's room, and picks starts it there as the committed work a cleared gate makes it. A
+# bare #ask/<id> clears on any answer, so it approves nothing. A current skip naming a capabilities.md key
+# (physical, pay, ...) keeps it on the sheet: an answer settles a decision, not an act only the human can do. So
+# does a row naming a DISPATCH_T3_SKIP word, whose merge is the human's (human-merge), and a row of a project
+# before dev or off (exits_eligible), as its agent rows would. On 2026-12-03 nine rows of one app the human
+# answered take-all on 12-01 still sat on their sheet, and on 12-05 fourteen did, behind a full queue (ar-7495).
 take_approved_rows() {
   [ -z "$GATES_FAILED" ] && ! stage_held promote >/dev/null || return 0
-  local PROMOTED board elig room id tags c g gs ok err rc n=0 rows v keys games busy d raw pj t area why k w
-  local -A was=() now=() reached=() live=()
+  local board elig id tags c g gs ok rows v keys d raw pj prof why
   board=$(promote_feed) || { say "take_approved_rows: notes board --json failed, so a later pass takes the approved rows"; return 0; }
   elig=$(exits_eligible)
   rows=$(jq -r --argjson elig "$elig" '[.rows[]? | select(.state != "done") | .parent // empty] as $par
     | .rows[]? | select(.lane == "human" and .state == "open" and .id != null and .type != "epic" and ((.id as $i | $par | index($i)) | not))
     | select(.project as $p | $elig | index($p))
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
-    | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, lane, key: .id, raw: (.raw // .text // ""), text: (.raw // .text // "")} | tojson)"' <<<"$board")
-  [ -n "$rows" ] || { rm -f "$APPROVED_HELD"; return 0; }
-  room=$(queue_headroom); err=$(mktemp) || return 0
-  while IFS= read -r k; do live[$k]=1; done < <(cut -f3 <<<"$rows" | jq -r '"\(.project)/\(.key)"')
-  [ -r "$APPROVED_HELD" ] && while IFS=$'\t' read -r k w; do [ -z "$k" ] || was[$k]=$w; done <"$APPROVED_HELD"
-  v=$(latest_verdicts | jq -c 'select(.lane == "human")')
+    | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
+  [ -n "$rows" ] || return 0
+  v=$(latest_verdicts)
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
-  games=$(cut -f3 <<<"$rows" | jq -r .project | sort -u | while IFS= read -r pj; do jq -cn --arg p "$pj" --arg r "$(repo_dir "$pj")" '{project: $p, repo: $r}'; done | game_areas)
-  busy=$'\n'$(queue_areas | tr '[:upper:]' '[:lower:]')$'\n'
   while IFS=$'\t' read -r -u 3 id tags c; do
-    [ "$n" -lt "$room" ] || break
-    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); reached[$pj/$id]=1
+    raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c")
     ! re_icase "${raw%%<!--*}" "$DISPATCH_T3_SKIP" || continue
     gs='' ok=''
     for g in $tags; do
@@ -701,34 +699,13 @@ take_approved_rows() {
       gs+=" $g"; [[ $g != ask/?*/?* ]] || ok=1
     done
     [ -n "$ok" ] && [ -z "$(gate_wait "$gs" "$id")" ] || continue
-    # the row's latest verdict, while it holds for the row's text; a `failed` one whatever the text, as judged_keys
-    # holds it: promote_refused, settle and reconcile record it with no line
-    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and (.verdict == "failed" or .line == $l))' <<<"$v" | tail -n 1)
-    why=$(jq -r --argjson keys "$keys" 'if .verdict == "failed" then "its last session failed"
-      elif .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
-        then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
-    if [ -n "$why" ]; then
-      now[$pj/$id]=$why; [ "${was[$pj/$id]-}" = "$why" ] || say "take_approved_rows: human row $id stays on the sheet: $why"
-      continue
-    fi
-    area=$(jq -r --argjson d "${d:-null}" --argjson games "$games" "$ROW_JQ"'row_area($d; $games)' <<<"$c")
-    [ -z "$area" ] || [[ $busy != *$'\n'"${pj,,}/$area"$'\n'* ]] || continue
-    t=$(item_tier "$(jq -c '{project, task: .raw}' <<<"$c")")
-    PROMOTED='' rc=0
-    promote "$(jq -c --arg a "$area" '. + (if $a != "" then {area: $a} else {} end)' <<<"$c")" "tier$t" "$(sed 's/^- \[.\] //' <<<"$raw")" </dev/null 2>"$err" 3<&- || rc=$?
-    if [ "$rc" = 0 ] && [ -n "$PROMOTED" ]; then
-      n=$(( n + 1 )); busy+="${pj,,}/$area"$'\n'
-      logline "take_approved_rows: human row $id is answered, queued as $PROMOTED"
-    else
-      why="not queued: $(tail -n 1 "$err" | sed 's/^fleet-dispatch: //')"
-      now[$pj/$id]=$why; [ "${was[$pj/$id]-}" = "$why" ] || say "take_approved_rows: human row $id was $why"
-    fi
+    d=$(jq -c --arg p "$pj" --arg k "$id" --arg l "$(row_sig "$raw")" 'select(.project == $p and .key == $k and .line == $l)' <<<"$v" | tail -n 1)
+    why=$(jq -r --argjson keys "$keys" 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
+      then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
+    if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
+    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" ||
+      logline "take_approved_rows: human row $id is answered, moved to the $pj agent board"
   done 3<<<"$rows"
-  rm -f "$err"
-  # a row still open that a full queue kept this pass from reaching keeps what was said of it
-  for k in "${!was[@]}"; do [ -n "${reached[$k]+x}" ] || [ -z "${live[$k]+x}" ] || now[$k]=${was[$k]}; done
-  mkdir -p "$DIR"
-  for k in "${!now[@]}"; do printf '%s\t%s\n' "$k" "${now[$k]}"; done >"$APPROVED_HELD"
 }
 
 # cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_PER_PASS picks (low_water at 0) into the queue, no

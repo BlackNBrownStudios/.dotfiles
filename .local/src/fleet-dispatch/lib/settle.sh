@@ -217,8 +217,8 @@ reap_close_ok() {
 
 # file_row <human|agent> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
 # the agent board) of the board the item came from, else of the board project_board names for its
-# project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", which follow_moved_gates
-# reads from the drop reason skip_exits writes). Each caller's stamp files a row once; from the
+# project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", the form
+# follow_moved_gates reads from a drop reason). Each caller's stamp files a row once; from the
 # fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
 # notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
 # from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first

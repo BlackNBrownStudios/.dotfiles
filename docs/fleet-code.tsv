@@ -621,7 +621,6 @@ claude-acct	split_target	.local/src/claude-acct/lib/park.sh
 claude-acct	resume_prompt	.local/src/claude-acct/lib/park.sh
 claude-acct	launch_env	.local/src/claude-acct/lib/park.sh
 claude-acct	resume_cmd	.local/src/claude-acct/lib/park.sh
-claude-acct	drop_legacy_ledgers	.local/src/claude-acct/lib/park.sh
 claude-acct	park_arg_ok	.local/src/claude-acct/lib/park.sh
 claude-acct	park_flow	.local/src/claude-acct/lib/park.sh
 claude-acct	park_parse_args	.local/src/claude-acct/lib/park.sh

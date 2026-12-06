@@ -549,7 +549,7 @@ rerun_item() {
   grep -q 'moved game row gm-81 from #after/gm-80 to #after/hm-80: row gm-80 went there' "$FLEET_DISPATCH_DIR/log.md"
 }
 
-@test "file_row says the new row's id, which skip_exits writes into the drop that follow_moved_gates reads (ar-4825)" {
+@test "file_row says the new row's id, in the form follow_moved_gates reads from a drop (ar-4825)" {
   np() { printf -- '- [ ] feat(game): pin bump (agent row gm-20) <!-- id:hm-20 -->\n'; }
   run file_row human '{"project": "game"}' "feat(game): pin bump (agent row gm-20)"
   assert_output 'on the game sheet as hm-20'

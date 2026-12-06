@@ -129,6 +129,7 @@ main() {
       if [ "${2:-}" = --self ]; then
         CLOSE_SELF="$(resolve_sid "${3:-self}")" || return 2
         if on_worker; then close_self_held; return; fi
+        close_self_ticked && return 0
       else shift; close_view "$@"; return; fi ;;
     "") list_view; return ;;
     -h|--help) sed -n '2,/^# Buckets:/{/^# Buckets:/!p}' "$0"; return ;;

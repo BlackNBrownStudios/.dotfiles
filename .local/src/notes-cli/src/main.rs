@@ -42,7 +42,6 @@ mod live_plans;
 mod logging;
 mod md;
 mod meeting;
-mod migrate_rows;
 mod outbox;
 mod outbox_cmd;
 mod phone;
@@ -481,21 +480,11 @@ struct ProjectsArgs {
     /// With --move: the destination profile
     #[arg(long, value_name = "PROFILE", requires = "move_project")]
     to_profile: Option<String>,
-    /// Remove the retired `#ai` tag from live project sheets (the lane is the agent
-    /// sheet now). Bare = every project in the profile; with a NAME = just that one.
-    /// Frozen versions/ notes keep their tags as history. Idempotent.
-    #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
-    retire_ai_tag: Option<String>,
-    /// Migrate every project sheet and agent board, in every profile, onto `## Tasks`
-    /// and the row grammar: ids, `#c` tags, no retired tags, done rows under `### Done`.
-    /// Exact duplicates are reported, never removed. Idempotent
-    #[arg(long)]
-    migrate_rows: bool,
     /// Sweep every project sheet and agent board, in every profile, into Now / Next up /
     /// Board (agent boards) / Backlog / Done, rolling closed rows past the `[sheet]` window into versions notes
     #[arg(long)]
     sweep: bool,
-    /// With --retire-ai-tag, --migrate-rows, --sweep or --backfill: report what would change and write nothing
+    /// With --sweep or --backfill: report what would change and write nothing
     #[arg(long)]
     dry_run: bool,
     /// With --release: step the patch (v0.1.2 -> v0.1.3). With no level the bump is
@@ -865,6 +854,20 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// Move the open row with this id to the other lane of the same project, keeping its id:
+    /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
+    /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
+    Lane {
+        /// The lane it goes to
+        #[arg(value_parser = ["agent", "human"])]
+        to: String,
+        /// A detail line to add under the row as it moves (repeatable), such as the
+        /// `capability:` line saying why it is the human's
+        #[arg(long = "detail", value_name = "LINE")]
+        details: Vec<String>,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
     /// either lane, so `--agent` is not needed
@@ -1041,7 +1044,7 @@ enum IngestCmd {
     /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps, agent-land's `merged` and `land-failed`,
     /// claude-acct's `parked` and `unparked`). A pair the stage registry does not name is refused (stages::check_write). An empty flag value is no value.
     Record(Box<RecordArgs>),
-    /// Append the queue-item events of a fleet worker's record (JSONL on stdin) this record lacks,
+    /// Append the events of a fleet worker's record (JSONL on stdin) this record lacks,
     /// word for word once, then print the newest instant the input carried (fleet-dispatch's
     /// next read of that worker starts there)
     Import,
