@@ -294,13 +294,14 @@ impl Release {
         self.status == UNREAD
     }
 
-    /// Why the channel could not be read, as the probe said it.
+    /// Why the channel could not be read, as the probe said it and a page words it
+    /// (`reading::failure`).
     pub fn why_unread(&self) -> String {
         self.live
             .error
-            .clone()
-            .or_else(|| self.pinned.error.clone())
-            .unwrap_or_else(|| "no reason given".into())
+            .as_deref()
+            .or(self.pinned.error.as_deref())
+            .map_or_else(|| "no reason given".into(), crate::reading::failure)
     }
 
     fn word(&self) -> Level {
@@ -1114,7 +1115,7 @@ fn apps(
     out
 }
 
-/// `9 channels not read: steam GetAppBetas failed (6), no rbw entry release_state_play (3)`, the
+/// `9 channels not read: steam GetAppBetas failed (6), no credential on this machine (...) (3)`, the
 /// biggest cause first; empty when the collector read every channel.
 /// The app's release history, each shipment linked to its release page.
 fn history(

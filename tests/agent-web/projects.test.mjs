@@ -792,7 +792,7 @@ const ladder = (o = {}) => ({
   ],
   says: "", gate_says: "report only until 2026-11-19 (in 6 days)", gate_level: "warn",
   filer_says: "nightly, last 04:30 today: 2 filed", filer_level: "bad", kinds_says: "on fix feat; off legal", kinds_level: "",
-  failing: 2, doc: "~/.local/src/docs/stages.md", filer_href: "#schedules?q=name:=project-index",
+  failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
   table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
   ...o,
 });
@@ -814,7 +814,7 @@ test("Ladder: the gate, filer and kinds lines, projects failing in red, a check 
   assert.match(stages, /<div class="cline vital warn"><b>Gate<\/b> report only until 2026-11-19 \(in 6 days\)<\/div>/);
   assert.match(stages, /<div class="cline vital bad"><b>Filer<\/b> <a href="#schedules\?q=name:=project-index">nightly, last 04:30 today: 2 filed<\/a>/);
   assert.match(stages, /<b>Kinds<\/b> on fix feat; off legal/);
-  assert.match(stages, /<code>~\/.local\/src\/docs\/stages.md<\/code>/);
+  assert.match(stages, /<code>stages.md<\/code>/, "the doc by its name, no local path");
   assert.match(stages, /data-open="bnb\/busy" data-inner="stage">.*<td class="n bad"[^>]*>2 <span class="muted">4 todo<\/span><\/td>/s, "failing is red, not-yet rows are a TODO");
   assert.match(stages, /<td class="n bad" title="no such stage">not read<\/td>/, "a check that could not run says so, never zero");
   assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">2<\/span>/);

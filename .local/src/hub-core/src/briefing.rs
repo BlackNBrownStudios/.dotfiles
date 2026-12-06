@@ -156,8 +156,8 @@ pub struct Inputs {
     /// Queue items finished since the start of yesterday: the priority and type each landed PR
     /// is ranked by.
     pub landed_items: Option<Vec<Item>>,
-    /// Each project's drill-down, ready to append to its Projects line: its lab summary when it
-    /// has one, else its anchor (`drill_links`).
+    /// Each project's drill-down, ready to append to its Projects line: its lab summary, for a
+    /// project that has one (`drill_links`).
     pub drill: BTreeMap<String, String>,
     /// `release-state show --json`: what is deployed where, and what deployed.
     pub releases: Option<Vec<Release>>,
@@ -1256,9 +1256,10 @@ fn env_dir(k: &str, home: &Path, d: &str) -> PathBuf {
 }
 
 /// Each project's drill-down as the Projects line ends it: a wiki link to its lab summary
-/// (`lab-status`), else a pointer to its anchor (`project-index`, outside the vault, so a plain
-/// path). A summary in both lab roots is the personal one: the roots are tried in that order
-/// and the first link kept. Read from the directories' listings.
+/// (`lab-status`). A project with none ends its line with no link: its anchor is the agents'
+/// front door, and its path means nothing on the Daily page. A summary in both lab roots is the
+/// personal one: the roots are tried in that order and the first link kept. Read from the
+/// directories' listings.
 fn drill_links(home: &Path) -> BTreeMap<String, String> {
     let list = |dir: PathBuf| -> Vec<String> {
         std::fs::read_dir(dir)
@@ -1270,17 +1271,9 @@ fn drill_links(home: &Path) -> BTreeMap<String, String> {
     };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
-    let anchors = agent_core::store::under(home, "anchors");
-    for name in list(anchors.clone()) {
-        if let Some(p) = agent_core::paths::strip_suffix(&name, agent_core::paths::MD) {
-            let shown = agent_core::paths::tilde_in(home, &anchors.join(&name));
-            out.insert(p.to_string(), format!("(anchor: {shown})"));
-        }
-    }
-    let mut linked = std::collections::BTreeSet::new();
     for root in ["lab/projects/current", "lab/bnb/projects/current"] {
         for p in list(notes.join(root)) {
-            if notes.join(root).join(&p).join("summary.md").is_file() && linked.insert(p.clone()) {
+            if !out.contains_key(&p) && notes.join(root).join(&p).join("summary.md").is_file() {
                 out.insert(p.clone(), format!("[[{root}/{p}/summary]]"));
             }
         }
