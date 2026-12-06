@@ -252,11 +252,11 @@ function runnersSection(ci) {
   return html + INFRA_T.runners.html();
 }
 // A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the
-// jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when the rows sent are all of them.
+// jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when no filter hides a group.
 function waitingCount(t) {
   const rows = t?.rows || [], groups = t?.table ? tblCount(t.table) : rows.length;
-  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || t.table.shown === rows.length;
-  const g = `${groups} workflow${groups === 1 ? "" : "s"}`;
+  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || t.table.shown === t.table.total;
+  const g = `${groups} workflow${(t?.table ? t.table.total : rows.length) === 1 ? "" : "s"}`;
   return all && rows.length ? `${g}, ${jobs} job${jobs === 1 ? "" : "s"}` : g;
 }
 const waitingSection = () => secHead("waiting", "Waiting for a runner", waitingCount(ist.data?.tables?.queued), "", "h3") + INFRA_T.queued.html();
