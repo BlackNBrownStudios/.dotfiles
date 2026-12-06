@@ -211,12 +211,16 @@ fn with_line(content: &str, n: usize, line: &str) -> String {
         .collect()
 }
 
-/// The row `typed` stands for under `parent` (id `id`): its first line the row, `#agent` and any
-/// carried origin off, the parent's `#of/` when it names none and `#from/<id>` on; its later lines
-/// and then `shared` its detail lines.
+/// The row `typed` stands for under `parent` (id `id`): its first line the row, `#agent`, any
+/// carried origin and any typed `#from/` off, the parent's `#of/` when it names none and
+/// `#from/<id>` on, so a child names one row it came from; its later lines and then `shared` its
+/// detail lines.
 fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Child> {
     let (line, more) = typed.trim().split_once('\n').unwrap_or((typed.trim(), ""));
-    let mut text = without_origin(&md::without_agent_tag(line.trim()));
+    let mut text = without_tags(
+        &without_origin(&md::without_agent_tag(line.trim())),
+        "from/",
+    );
     if !projects::is_typed(&text) {
         bail!(
             "'{text}' is not `type(area): title` (README \"The task row\"), so nothing was split"

@@ -53,6 +53,23 @@ agent_new() {
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
 }
 
+# urgent_rows <text> [<row>...]: whether every new row of a filing (its <row>s, or <text> when it
+# names none) carries a `#why/` reason at level urgent (REASONS_TSV), while the admission row
+# notes-cap-urgent is active: a fault happening now passes the daily cap (QUEUE.md "Admission"), so
+# file_routed sends it to notes instead of holding it. Which urgent reasons pass is notes'
+# (cap_refusal, gate.rs urgent_in): one it still refuses exits 6 and file_routed's second cap check
+# holds it as before. The rows still count toward the day (CAP_TAKEN), as notes counts them.
+urgent_rows() {
+  local text="$1" r slug; shift
+  [ "$#" -gt 0 ] || set -- "$text"
+  admission_exempt notes-cap-urgent || return 1
+  for r in "$@"; do
+    [[ " $r " =~ [[:space:]]#why/([A-Za-z0-9_-]+)[[:space:]] ]] || return 1
+    slug="${BASH_REMATCH[1],,}"
+    [ "$(reason_priority "$slug" 2>/dev/null)" = urgent ] || return 1
+  done
+}
+
 # record_seen <script>...: the chain event log read for pass, {seen, near}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before any <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the

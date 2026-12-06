@@ -82,9 +82,14 @@ pub(crate) fn refuse_carried_origin(text: &str) -> Result<()> {
 
 /// `text` without any `#origin/...` tag: a row on the board never carries one.
 pub(crate) fn without_origin(text: &str) -> String {
+    without_tags(text, "origin/")
+}
+
+/// `text` without any tag whose name starts `prefix` (like `origin/`), in any case.
+pub(crate) fn without_tags(text: &str, prefix: &str) -> String {
     md::find_hashtags_cased(text)
         .iter()
-        .filter(|t| t.to_lowercase().starts_with("origin/"))
+        .filter(|t| t.to_lowercase().starts_with(prefix))
         .fold(text.to_string(), |l, t| md::drop_tag(&l, &format!("#{t}")))
 }
 

@@ -369,7 +369,9 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
     let h = Home::new();
     h.big_row();
     h.hold();
-    ok(&h.split(&SESSION, &[EXPORT, MENU]));
+    // A `#from/` typed on a row is the caller's, and the split's own replaces it.
+    let menu = MENU.replacen("#size/s", "#size/s #from/zz-9", 1);
+    ok(&h.split(&SESSION, &[EXPORT, &menu]));
     let board = h.board();
     let line = |needle: &str| {
         board
@@ -398,6 +400,7 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
             row.starts_with("- [ ]")
                 && row.contains(title)
                 && row.contains("#from/dm-2")
+                && row.matches("#from/").count() == 1
                 && row.contains("#of/dm-1"),
             "{row}"
         );

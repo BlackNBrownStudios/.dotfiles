@@ -68,6 +68,36 @@ setup() {
   assert_output --regexp '^held: cap scratch: no room today for 1 '
 }
 
+@test "a session's fault happening now (#why/ at urgent) goes to notes on a full day; a #why/ at high is held (ar-7823)" {
+  file_line() { printf '%s\n' "$*" >>"$LOG/filed"; FILED_ROWS=1; return 0; }
+  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  cap_load
+  file_routed outbox 'fix(x): the board is down #urgent #why/outage #agent' 'fix(x): the board is down #urgent #why/outage #agent' scratch '' 0 --lane agent --want outbox
+  [ ! -e "$LOG/left" ] || fail "held: $(cat "$LOG/left")"
+  run cat "$LOG/filed"
+  assert_output --partial 'the board is down'
+  # NEGATIVE CONTROLS: a #why/ at high, and an urgent tag with no reason, wait for room.
+  for t in 'fix(x): main is red #high #why/red-main #agent' 'fix(x): a line #urgent #agent'; do
+    rm -f "$LOG/left"
+    file_routed outbox "$t" "$t" scratch '' 0 --lane agent --want outbox || true
+    run cat "$LOG/left"
+    assert_output --regexp '^held: cap scratch: no room today for 1 '
+  done
+  # A split is new work only when each row is urgent: one plain row holds both.
+  rm -f "$LOG/left"
+  file_routed outbox 'two faults' 'two faults' scratch '' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --lane agent --want outbox || true
+  run cat "$LOG/left"
+  assert_output --regexp '^held: cap scratch: no room today for 2 '
+}
+
+@test "an urgent line is held like any other once notes-cap-urgent is off, as notes holds it" {
+  jq '.exemptions |= map(if .id == "notes-cap-urgent" then .active = false else . end)' \
+    "$AGENT_ADMISSION_FILE" >"$LOG/admission.json"
+  AGENT_ADMISSION_FILE="$LOG/admission.json" _ADMISSION_LOADED=''
+  urgent_rows 'fix(x): the board is down #why/outage #agent' && fail "an urgent line passed with its row off"
+  return 0
+}
+
 @test "a carried plan phase counts as new work once its notes-cap-plan row is off, as notes counts it" {
   jq '.exemptions |= map(if .id == "notes-cap-plan" then .active = false else . end)' \
     "$AGENT_ADMISSION_FILE" >"$LOG/admission.json"
