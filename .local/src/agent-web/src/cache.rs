@@ -33,7 +33,9 @@ pub fn announce_to(events: broadcast::Sender<String>) {
     let _ = READY.set(events);
 }
 
-fn ready(name: &str) {
+/// Tell the open pages `name`'s read landed: a refresh behind a stale answer, or a cold read
+/// whose request gave up (`within`). The page reads again and gets it from memory.
+pub fn ready(name: &str) {
     if let Some(tx) = READY.get() {
         let _ = tx.send(serde_json::json!({ "kind": "ready", "of": name }).to_string());
     }
@@ -335,9 +337,82 @@ pub async fn off<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> R
         .map_err(|e| e.to_string())
 }
 
+/// `read` in its own task, waited on at most `max`: a request is answered in about that even
+/// when the read is cold, and the read goes on to fill its cache for the next one. `None` when the
+/// request gave up; then `late` gets the read once it lands, so a page told to wait can be told
+/// to read again. `Some(Err)` is a read that panicked.
+pub async fn within<T: Send + 'static>(
+    max: Duration,
+    read: impl Future<Output = T> + Send + 'static,
+    late: impl FnOnce(&T) + Send + 'static,
+) -> Option<Result<T, String>> {
+    // Who settled first, the read or the request giving up: one CAS each, so a read that lands
+    // just as the request gives up is either answered or called late, never neither.
+    const READING: u8 = 0; // mechanism: a state tag, no setting
+    const ANSWERED: u8 = 1; // mechanism: a state tag, no setting
+    const GAVE_UP: u8 = 2; // mechanism: a state tag, no setting
+    let settled = Arc::new(std::sync::atomic::AtomicU8::new(READING));
+    let mine = settled.clone();
+    let mut fill = tokio::spawn(async move {
+        let v = read.await;
+        let swap = mine.compare_exchange(READING, ANSWERED, Ordering::SeqCst, Ordering::SeqCst);
+        if swap.is_err() {
+            late(&v);
+        }
+        v
+    });
+    let joined = match tokio::time::timeout(max, &mut fill).await {
+        Ok(j) => j,
+        Err(_) => {
+            let swap =
+                settled.compare_exchange(READING, GAVE_UP, Ordering::SeqCst, Ordering::SeqCst);
+            if swap.is_ok() {
+                return None;
+            }
+            fill.await
+        }
+    };
+    Some(joined.map_err(|e| e.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn a_cold_read_answers_none_at_its_bound_and_calls_late_once_it_lands() {
+        let late = Arc::new(AtomicU64::new(0));
+        let l = late.clone();
+        let slow = async {
+            tokio::time::sleep(Duration::from_secs(30)).await;
+            7
+        };
+        let r = within(Duration::from_secs(2), slow, move |v| {
+            l.store(*v, Ordering::SeqCst);
+        })
+        .await;
+        assert!(r.is_none(), "past its bound the request gives up");
+        assert_eq!(late.load(Ordering::SeqCst), 0, "not landed yet");
+        tokio::time::sleep(Duration::from_secs(30)).await;
+        assert_eq!(
+            late.load(Ordering::SeqCst),
+            7,
+            "the read went on and landed late"
+        );
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_read_inside_its_bound_is_answered_and_never_late() {
+        let late = Arc::new(AtomicBool::new(false));
+        let l = late.clone();
+        let r = within(Duration::from_secs(2), async { 7 }, move |_| {
+            l.store(true, Ordering::SeqCst);
+        })
+        .await;
+        assert_eq!(r, Some(Ok(7)));
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        assert!(!late.load(Ordering::SeqCst), "an answered read is not late");
+    }
 
     #[test]
     fn a_failed_read_still_gives_the_table_a_body() {
