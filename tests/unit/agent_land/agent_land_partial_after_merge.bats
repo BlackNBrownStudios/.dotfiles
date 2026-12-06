@@ -686,3 +686,18 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_failure 2
   assert_output --partial 'queue item ship is done and already carries o/r#42, and an item carries one PR per repo'
 }
+
+@test "a Forgejo PR list over 128 KB still reads whole: the list goes to jq on stdin, not as one argument" {
+  # NEGATIVE CONTROL: fj_open_prs passed the list so far as one --argjson argument, which Linux caps at 128 KB
+  # (MAX_ARG_STRLEN); once an owner's open PR bodies passed it, every Forgejo landing died with
+  # "jq: Argument list too long" (personal-sites#63, kbp-2, 2026-12-05).
+  forgejo
+  jq -cn '[range(49) | {number: (1000 + .), repository: {full_name: "o/p"}, body: ("x" * 4000)}]
+    + [{number: 103, repository: {full_name: "o/p"}, body: "Item: ship"}]' >"$NOTES_FIXTURE/fj.search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  refute_output --partial 'Argument list too long'
+  assert_output --partial 'o/p#103 is open and names ship'
+  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=2$' "$LOG"
+  assert_output 1
+}
