@@ -51,6 +51,10 @@ panel_lists() { local lv; run_liveness "$1" lv; [ "$lv" = panel ]; }
 # The readers below treat a row as a Claude's pane or session; the other harnesses' rows are not that.
 claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; }
 
+# open_asks -- the open asks, one TSV line each (agent-ask list --all --open; --open keeps a parked ask, which still
+# holds its item and its session: parking only takes it off the boards). Fails when agent-ask cannot be read.
+open_asks() { agent-ask list --all --open 2>/dev/null; }
+
 # past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
 # no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight
 # such an item read as just started and reap left it (fleet_dispatch_reap_partial.bats red at 00:02 UTC).
@@ -370,8 +374,7 @@ cmd_row_tries() {
 item_ask() {
   local own sids asks
   IFS=$'\x1f' read -r own sids < <(jq -r '[.ask // "", .sessions // ""] | join("\u001f")' <<<"$2")
-  # --open: a parked ask still holds its item; parking only takes it off the boards.
-  asks=$(agent-ask list --all --open 2>/dev/null) || return 1
+  asks=$(open_asks) || return 1
   awk -F'\t' -v s="$1" -v own="$own" -v sids=" $sids " '
     function tag(   n, o, i, t) {
       n = split($7, o, "|"); t = ""
@@ -1336,8 +1339,7 @@ waiting_sessions() {
   local panel asks shared working wsids
   panel=$(agent-panel list --json 2>/dev/null) || return 1
   panel=$(claude_rows <<<"$panel")
-  # --open: a session whose ask is parked still waits on its human; parking only hides the row.
-  asks=$(agent-ask list --all --open 2>/dev/null) || return 1
+  asks=$(open_asks) || return 1
   shared=$(jq -r 'select(.status != "shell") | .target | sub(":[^:/]*$"; "")' <<<"$panel" 2>/dev/null | sort | uniq -d)
   working=$(jq -r 'select(.status == "busy" or .status == "shell") | .target | sub(":[^:/]*$"; "") | sub(".*/"; "")' <<<"$panel" 2>/dev/null)
   wsids=$(jq -r 'select(.status == "busy" or .status == "shell") | .session_id // empty' <<<"$panel" 2>/dev/null)

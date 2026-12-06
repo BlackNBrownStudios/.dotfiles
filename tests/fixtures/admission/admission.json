@@ -83,6 +83,16 @@
       "active": true
     },
     {
+      "id": "aq-cap-land-step",
+      "layer": "agent-queue",
+      "who": "a queue item's session (land_step)",
+      "trigger": "a first line that says land, naming or recording a PR that is open",
+      "skips": "cap",
+      "reason": "a step of work under way, not a new idea: with intake held, its landings were refused (ar-7743)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "aq-cap-hand-start",
       "layer": "agent-queue",
       "who": "the human running fleet-dispatch by hand (caller_start) on no queue item",
@@ -149,6 +159,16 @@
       "trigger": "a merge-owed step",
       "skips": "board-only",
       "reason": "the board's own pull (ar-5865)",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "aq-pull-land-step",
+      "layer": "agent-queue",
+      "who": "a queue item's session (land_step)",
+      "trigger": "a first line that says land, naming or recording a PR that is open",
+      "skips": "board-only",
+      "reason": "a step of work under way, not a new idea: with intake held, its landings were refused (ar-7743)",
       "owner": "human",
       "active": true
     },

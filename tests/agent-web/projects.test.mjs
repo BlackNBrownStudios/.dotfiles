@@ -1020,9 +1020,13 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     line_text: "line from v0.5.0", legacy_says: "1 version, 1 app from before the release line",
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
-  ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list() };
+  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
+  ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts };
   await drawn(list(), "bnb/demo");
+  ctx.sent = [];
   vm.runInContext(`pInner("releases")`, ctx);
+  await settle();
+  assert.equal(ctx.sent.filter((s) => s.u.startsWith("/api/settings/apps/counts")).length, 1, "the flag counts are read once the tab shows");
   assert.equal(vm.runInContext(`st.arg`, ctx), "bnb/demo/releases", "Releases has its own link");
   const rel = pinOf(read().pane, "releases");
   assert.match(rel, /id="sec-p-versions">Versions <span class="n">2<\/span><\/h2><div class="panel down"><div>release-state: stale<\/div><\/div><div class="cline muted">line from v0\.5\.0<\/div><div class="cline"><a href="#projects\/tools\/releases">demo-cli releases under tools<\/a><\/div>/);
@@ -1034,4 +1038,14 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.match(fold, /v0\.1\.0.*<td class="muted">before the line<\/td>.*demo-&lt;old&gt;/s, "the legacy versions and apps sit inside the fold, escaped");
   // NEGATIVE CONTROL: a legacy version is never in the line's table.
   assert.doesNotMatch(rel.slice(0, rel.indexOf('id="sec-p-legacy"')), /v0\.1\.0/);
+  assert.match(rel, /<th>line<\/th><th>flags<\/th>/);
+  assert.match(rel, /from v0\.5\.0<\/td><td><a href="#releases\/apps\/demo-web">13 flags<\/a><\/td>/, "an app's flag count links to its page");
+  assert.match(fold, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-&lt;old&gt;">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
+  // NEGATIVE CONTROL: a failed counts read says not read with its reason, never a zero.
+  ctx.answers["/api/settings/apps/counts?project=demo"] = "no token";
+  vm.runInContext(`delete pst.flags.demo; pFlags("demo")`, ctx);
+  await settle(); await settle();
+  const down = pinOf(read().pane, "releases");
+  assert.match(down, /<td class="muted" title="[^"]*no token[^"]*">not read<\/td>/);
+  assert.doesNotMatch(down, /flags<\/a>/);
 });

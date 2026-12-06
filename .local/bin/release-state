@@ -302,20 +302,20 @@ pinned() {
   image="$(jq -r '.pinned.image // empty' <<<"$t")"
   [ -n "$repo" ] && [ -n "$path" ] || { jq -nc '{value: null, error: "pinned needs repo and path, or tag"}'; return; }
   dir="$(repo_dir "$repo")"
-  [ -n "$dir" ] && [ -d "$dir/.git" ] || { jq -nc --arg r "$repo" '{value: null, error: "no checkout for repo \($r)"}'; return; }
+  [ -n "$dir" ] && [ -d "$dir/.git" ] || { jq -nc --arg r "$repo" --arg p "$path" '{value: null, repo: $r, path: $p, error: "no checkout for repo \($r)"}'; return; }
   branch="$(jq -r '.pinned.branch // empty' <<<"$t")"
   [ -n "$branch" ] || branch="$(project_field "$repo" branch)"
   [ -n "$branch" ] || branch="$(merge_proof_branch "$dir")"
   [ -n "$branch" ] || branch=main
-  local ref src
+  local ref at_pin
   ref="$(branch_ref "$dir" "$branch")"
-  src="$repo:$ref:$path"
-  fetch_branch "$dir" "$branch" || { jq -nc --arg s "$src" '{value: null, source: $s, error: "fetch failed"}'; return; }
+  at_pin=(--arg s "$repo:$ref:$path" --arg r "$repo" --arg p "$path")
+  fetch_branch "$dir" "$branch" || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "fetch failed"}'; return; }
   blob="$(git -C "$dir" show "$ref:$path" 2>/dev/null)" \
-    || { jq -nc --arg s "$src" '{value: null, source: $s, error: "file not on branch"}'; return; }
+    || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "file not on branch"}'; return; }
   v="$(pin_value "$blob" "$image" "${key:-tag}")"
   if [ -z "$v" ]; then
-    jq -nc --arg s "$src" --arg k "${image:-${key:-tag}}" '{value: null, source: $s, error: "no \($k) in file"}'
+    jq -nc "${at_pin[@]}" --arg k "${image:-${key:-tag}}" '{value: null, source: $s, repo: $r, path: $p, error: "no \($k) in file"}'
     return
   fi
   # When the pin took this value: the newest commit on the branch that changed how often the
@@ -332,8 +332,8 @@ pinned() {
     break
   done < <(git -C "$dir" log --format='%H %ct' -S"$v" "$ref" -- "$path" 2>/dev/null)
   [ -n "$at" ] || was=""
-  jq -nc --arg v "$v" --arg s "$src" --arg at "$at" --arg was "$was" --arg pr "$(value_provenance "$proj" "$v")" \
-    '{value: $v, source: $s, at: ($at | tonumber? // null), prev: (if $was == "" then null else $was end), provenance: $pr}'
+  jq -nc --arg v "$v" "${at_pin[@]}" --arg at "$at" --arg was "$was" --arg pr "$(value_provenance "$proj" "$v")" \
+    '{value: $v, source: $s, repo: $r, path: $p, at: ($at | tonumber? // null), prev: (if $was == "" then null else $was end), provenance: $pr}'
 }
 
 # pin_value <file-text> <image> <key> -> the version a gitops file pins, or "".

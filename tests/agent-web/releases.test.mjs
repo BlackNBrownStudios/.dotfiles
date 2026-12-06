@@ -30,6 +30,9 @@ let lanes = {};
 let relpage = {};
 let verpage = {};
 let appsNow = null;
+// What /api/settings/apps?app= answers: one app's flags (hub_core::app_flags::of_app).
+const noFlags = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+let appFlagsNow = noFlags;
 let refuseSet = "";
 let yes = true;
 const prompts = [];
@@ -49,7 +52,7 @@ const ctx = vm.createContext({
     if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
     if (url === "/api/settings/apps/set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
     const text = url.startsWith("/api/builds/log");
-    const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : body;
+    const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : url.startsWith("/api/settings/apps?app=") ? appFlagsNow : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
   },
 });
@@ -790,6 +793,37 @@ test("a refused flip shows the server's words on its row", async () => {
   await settled(); await settled();
   assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
   refuseSet = "";
+});
+
+test("an app's page lists its own flags from /api/settings/apps?app=, and a flip there commits and reads that app's again", async () => {
+  appFlagsNow = flagData([flag()], { links: [] });
+  status = { level: "ok", banner: "Operational", newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], incidents: [] };
+  run("st.views.releases = ''");
+  await page();
+  run("TABS.releases").show();
+  for (let i = 0; i < 4; i++) await settled();
+  assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
+  assert.ok(!asked.includes("/api/settings/apps"), "the page reads its own flags, not every app's");
+  let h = box.innerHTML;
+  assert.match(h, /<h2 class="sec">Flags <span class="n">1<\/span><\/h2>/);
+  assert.match(h, /data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.ok(h.indexOf("data-named>deployed") < h.indexOf(">Flags <"), "the channels lead, the flags follow");
+  asked.length = 0; posted.length = 0; yes = true;
+  flip("a/X_ENABLED", "false");
+  await settled(); await settled();
+  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
+  // NEGATIVE CONTROL: an app with no flag file says where every app's are, never a bare empty section.
+  Object.assign(run("afst"), { data: noFlags, err: null });
+  run("relst.render()");
+  h = box.innerHTML;
+  assert.match(h, /Flags <span class="n">0<\/span>.*No flag file sits beside this app's channels in o\/home-config\..*Releases &gt; Flags<\/a> lists every app's/s);
+  assert.doesNotMatch(h, /data-flip=/);
+  appFlagsNow = noFlags;
+  status = {};
+  Object.assign(run("st"), { page: "", arg: "" });
+  run("TABS.releases").show();
+  await settled();
 });
 
 test("Flags is read only while its inner tab shows", async () => {

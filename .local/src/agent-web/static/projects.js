@@ -372,23 +372,33 @@ function pStage(pg) {
 
 // Releases (hub_core::project_releases, the page read's release_tab): the versions on the line
 // newest first, each linked to its version page, the apps with a line as Releases > Apps words
-// them, then one shut Legacy fold holding the versions before the line and the apps with none.
+// them, each with its flag count linking to its app page (hub_core::app_flags::counts, pFlags),
+// then one shut Legacy fold holding the versions before the line and the apps with none.
 const P_VER_HEAD = `<tr><th data-role="lead">version</th><th data-role="glance">status</th><th>line</th><th>rows</th><th>cut</th></tr>`;
 const pVerRow = (v) => `<tr><td><a href="${esc(v.href)}">${esc(v.version)}</a></td><td class="${levelClass(v.level)}">${esc(v.status)}</td>` +
   `<td class="muted">${esc(v.line_text)}</td>` +
   `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(v.progress_text)}</span></td><td class="wrap muted">${esc(v.cut_text)}</td></tr>`;
-const P_APP_HEAD = `<tr><th data-role="lead">app</th><th data-role="glance">status</th><th>deployed</th><th>released</th><th>line</th></tr>`;
-const pAppRow = (a) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
-  `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td></tr>`;
-function pReleases(pg) {
-  const t = pg.release_tab;
+const P_APP_HEAD = `<tr><th data-role="lead">app</th><th data-role="glance">status</th><th>deployed</th><th>released</th><th>line</th><th>flags</th></tr>`;
+// An app's FLAGS cell from the project's counts read (`fl`): reading, not read (the reason on
+// hover), or its count linking to its app page.
+function pFlagCell(a, fl) {
+  if (!fl || (!fl.data && !fl.err)) return `<td class="muted">reading...</td>`;
+  const err = fl.err || fl.data.error;
+  if (err) return `<td class="muted" title="${esc(err)}">${NOT_READ}</td>`;
+  const n = fl.data.apps.find((x) => x.app === a.app);
+  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
+}
+const pAppRow = (a, fl) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
+  `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td>${pFlagCell(a, fl)}</tr>`;
+function pReleases(pg, name) {
+  const t = pg.release_tab, fl = pst.flags[name], row = (a) => pAppRow(a, fl);
   const errs = t.errors.length ? `<div class="panel down">${t.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
   const away = t.elsewhere.map((e) => `<div class="cline"><a href="${esc(e.href)}">${esc(e.text)}</a></div>`).join("");
   let html = secHead("p-versions", "Versions", t.versions.length) + errs + `<div class="cline muted">${esc(t.line_text)}</div>` + away +
     (t.versions.length ? tblPanel(P_VER_HEAD, t.versions.map(pVerRow)) : "") +
-    secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? tblPanel(P_APP_HEAD, t.apps.map(pAppRow)) : `<div class="kb-card muted">No app on a release line.</div>`);
+    secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? tblPanel(P_APP_HEAD, t.apps.map(row)) : `<div class="kb-card muted">No app on a release line.</div>`);
   const legacy = (t.legacy_versions.length ? tblPanel(P_VER_HEAD, t.legacy_versions.map(pVerRow)) : "") +
-    (t.legacy_apps.length ? tblPanel(P_APP_HEAD, t.legacy_apps.map(pAppRow)) : "");
+    (t.legacy_apps.length ? tblPanel(P_APP_HEAD, t.legacy_apps.map(row)) : "");
   html += secHead("p-legacy", "Legacy", t.legacy_versions.length + t.legacy_apps.length) +
     (legacy ? `<div class="kb-card">${cfold("pg:legacy", `<span class="muted">${esc(t.legacy_says)}</span>`, legacy, pst.folds)}</div>` : "");
   return html;
@@ -485,7 +495,22 @@ function pPanes(c) {
   const wait = got && got.err ? "" : `<div class="muted">Reading the page...</div>`;
   const pin = (id, html) => `<div data-pin="${id}"${pst.inner === id ? "" : " hidden"}>${html}</div>`;
   return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint(c, pg)),
-  pin("releases", pg ? pReleases(pg) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
+  pin("releases", pg ? pReleases(pg, c.name) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
+}
+
+// The opened page's flag counts (/api/settings/apps/counts): Forgejo's and the cluster's reads,
+// so made once per open, when its Releases tab first shows.
+pst.flags = {};
+// A failed read is tried again the next time the tab shows.
+async function pFlags(name) {
+  if (pst.flags[name] && !pst.flags[name].err) return;
+  const mine = pst.flags[name] = {};
+  let got;
+  try { got = { data: await api(`/api/settings/apps/counts?project=${encodeURIComponent(name)}`) }; } catch (e) { got = { err: e.message }; }
+  // A reopen while this read ran has started its own.
+  if (pst.flags[name] !== mine) return;
+  pst.flags[name] = got;
+  if (st.tab === "projects" && pst.open) renderProjects();
 }
 
 // Read the opened card's page, once per open (it runs fleet-bench and the stage check).
@@ -529,7 +554,7 @@ function pOpen(key, inner, dept, sprint = "") {
   spg.data = null; spg.err = null;
   pst.dept = pDeptFor(c, dept || d);
   bst.draft.key = key;
-  if (c) { delete pst.page[c.name]; pReadPage(c.name); }
+  if (c) { delete pst.page[c.name]; delete pst.flags[c.name]; pReadPage(c.name); }
   if (pDepts(c).length) deptRead(key);
   bst.feed = null; bst.sel = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
   dst.data = null;
@@ -539,6 +564,7 @@ function pOpen(key, inner, dept, sprint = "") {
   refreshBoard();
   if (pst.inner === "deliverables") dst.refresh();
   if (pst.inner === "sprint") refreshSprints();
+  if (pst.inner === "releases" && c) pFlags(c.name);
 }
 
 // Show inner tab `id` of the opened page in place: the URL follows (no history entry, as a tab
@@ -557,6 +583,7 @@ function pInner(id, sprint = "") {
   if (pst.inner === "deliverables") dst.refresh();
   if (pst.inner === "rows") renderBoard();
   if (pst.inner === "sprint") refreshSprints();
+  if (pst.inner === "releases" && c) pFlags(c.name);
 }
 function pShow() {
   for (const e of $("p-rows").querySelectorAll("[data-pin]")) e.hidden = e.dataset.pin !== pst.inner;
