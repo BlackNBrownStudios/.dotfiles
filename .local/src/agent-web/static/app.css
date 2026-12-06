@@ -7,12 +7,15 @@
   --b-needs: var(--wait); --b-stalled: var(--busy); --b-landed: var(--c5); --b-chat: var(--c-other); --b-parked: color-mix(in srgb, var(--c-other) 55%, var(--panel)); --b-working: var(--accent); --b-done: var(--idle);
 }
 html, body { height: 100%; }
-/* The bar and tab list are web-kit's <kb-shell> (shell.css). The open tab's outline (nav.js) sits
-   under its button; the bar adds the live dot and title. */
+/* The bar and tab list are web-kit's <kb-shell> (shell.css). The open tab's outline (nav.js), its
+   inner tabs and sections, sits under its button; the bar adds the live dot and title. */
 .outl { display: flex; flex-direction: column; margin: 1px 0 4px 10px; border-left: 1px solid var(--line); }
 .outl:empty { display: none; }
 .kb-nav .outl button { border: 0; background: transparent; cursor: pointer; font: inherit; padding: 3px 10px; font-size: var(--fs-sm); color: var(--muted); text-align: left; }
 .kb-nav .outl button:hover { color: var(--ink); }
+/* An inner tab's entry; the open one is marked, and its sections sit indented under it. */
+.kb-nav .outl button[aria-current] { color: var(--ink); font-weight: 600; }
+.kb-nav .outl button.sub { padding-left: 22px; }
 .seg button { border: 1px solid var(--line); background: transparent; color: var(--ink); padding: 5px 10px; border-radius: var(--radius); cursor: pointer; font: inherit; }
 .seg button.on { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); }
 .signout { white-space: nowrap; border: 0; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-sm); cursor: pointer; padding: 5px 4px; }
