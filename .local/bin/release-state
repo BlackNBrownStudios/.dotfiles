@@ -307,12 +307,9 @@ pinned() {
   [ -n "$branch" ] || branch="$(project_field "$repo" branch)"
   [ -n "$branch" ] || branch="$(merge_proof_branch "$dir")"
   [ -n "$branch" ] || branch=main
-  local ref src
+  local ref at_pin
   ref="$(branch_ref "$dir" "$branch")"
-  src="$repo:$ref:$path"
-  # repo and path ride beside source, which joins them with the ref for display, so a reader
-  # joins on the registry's own fields (hub_core::app_flags) and never parses source.
-  local at_pin=(--arg s "$src" --arg r "$repo" --arg p "$path")
+  at_pin=(--arg s "$repo:$ref:$path" --arg r "$repo" --arg p "$path")
   fetch_branch "$dir" "$branch" || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "fetch failed"}'; return; }
   blob="$(git -C "$dir" show "$ref:$path" 2>/dev/null)" \
     || { jq -nc "${at_pin[@]}" '{value: null, source: $s, repo: $r, path: $p, error: "file not on branch"}'; return; }
