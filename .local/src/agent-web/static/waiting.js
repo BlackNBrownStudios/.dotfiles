@@ -247,7 +247,7 @@ function parkedSection() {
   if (!rows.length) return "";
   const row = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
     `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
-  const table = `<div class="panel scroll"><table class="tbl"><tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>${rows.map(row).join("")}</table></div>`;
+  const table = tblPanel('<tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>', rows.map(row));
   const err = askst.parkErr ? errPanel(askst.parkErr) : "";
   return cfold("parked", `Parked <span class="muted">${rows.length}</span>`, err + table, askst.open);
 }

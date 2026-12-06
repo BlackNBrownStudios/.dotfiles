@@ -267,7 +267,7 @@ function bBody() {
     (rows.length
       ? bEpics() && bEpicGap(t)
         ? `<div class="panel down">The board feed has no ${esc(bEpicGap(t))} column: restart agent-web to match this page.</div>`
-        : `<div class="panel scroll"><table class="tbl">${bEpics() ? tblHead(bEpicTable(t), E_COLS) + rows.map(bEpicLine).join("") : tblHead(t, B_COLS) + rows.map(bLine).join("")}</table></div>`
+        : tblPanel(bEpics() ? tblHead(bEpicTable(t), E_COLS) : tblHead(t, B_COLS), rows.map(bEpics() ? bEpicLine : bLine))
       : tblEmpty(t, "No rows."));
 }
 

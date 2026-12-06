@@ -1280,6 +1280,11 @@ mod hosts {
         assert!(
             front.contains(r#"id="tab-kblab">"#) && front.contains(r#"id="tab-infra" hidden>"#)
         );
+        // Each host names its own site in the browser title; app.js `setTab` puts the tab first.
+        for (body, site) in [(&ops, "Ops"), (&agents, "Agents"), (&front, "kblab")] {
+            assert!(body.contains(&format!("<title>{site}</title>")), "{site}");
+        }
+        assert!(page("work.example").await.contains("<title>Work</title>"));
     }
 
     #[tokio::test]
@@ -1349,5 +1354,6 @@ mod hosts {
         assert!(body.contains(r#"id="tab-infra">"#) && body.contains(r#"id="tab-flow">"#));
         assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains("kb-apps"));
         assert!(body.contains(r#"<h1 class="kb-brand">Agents</h1>"#));
+        assert!(body.contains("<title>Agents</title>"));
     }
 }
