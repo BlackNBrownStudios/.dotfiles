@@ -532,23 +532,25 @@ EOF
 }
 
 @test "agent-queue and agent-ask start the write hook only for the store's own state" {
+  # agent-queue arms it for a write verb alone (a read verb starts none: agent_queue_read_sync.bats), so its
+  # calls here are a set of an item that does not exist: it dies, and the hook still runs as it exits.
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$0 $*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
   export AGENT_STORE_DIR="$HOME/.agent"
   mkdir -p "$HOME/.agent/queue"
-  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" list >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
   run cat "$SANDBOX/hook.log"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --partial "store-sync --now --bg"
   : > "$SANDBOX/hook.log"
   mkdir -p "$SANDBOX/elsewhere/queue"
-  AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" list >/dev/null 2>&1 || true
+  AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
   AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
   # Run under the hook's own sync (AGENT_STORE_HOOK), neither starts another one (ar-4050).
-  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" list >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
   AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
 }
@@ -602,12 +604,16 @@ EOF
   cat > "$SANDBOX/bin/store-sync" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$SANDBOX/hook.log"
-[ "\$(wc -l < "$SANDBOX/hook.log")" -ge 5 ] || "\$WRITER" list >/dev/null 2>&1
+[ "\$(wc -l < "$SANDBOX/hook.log")" -ge 5 ] || "\$WRITER" \$WRITE_ARGS >/dev/null 2>&1
 EOF
   chmod +x "$SANDBOX/bin/store-sync"
+  # Each writer by a verb that arms its hook: agent-queue's list no longer does (agent_queue_read_sync.bats).
   for w in agent-queue agent-ask; do
     : > "$SANDBOX/hook.log"
-    WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" list >/dev/null 2>&1 || true
+    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS=list; fi
+    export WRITE_ARGS
+    # shellcheck disable=SC2086 # WRITE_ARGS is a word list
+    WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" $WRITE_ARGS >/dev/null 2>&1 || true
     run cat "$SANDBOX/hook.log"
     assert_equal "$w ${#lines[@]}" "$w 1"
     assert_line --index 0 "--now --bg"
