@@ -1,18 +1,19 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
 # passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
-# runners_held, the LIVENESS_* tunables and the systemd readers these call.
+# runners_held, _stage_held, the LIVENESS_* tunables and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
 _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
 
 # _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
-# A skip this machine cannot explain (it holds the lane's lease, the runners holds are free, the runner is on) adds
+# A skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free, the runner is on) adds
 # to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
 _skip_kvs() {
-    local lease lrc n sf="$STATE_DIR/$1/skip_streak"
+    local lease lrc n held sf="$STATE_DIR/$1/skip_streak"
     rm -f "$STATE_DIR/$1/lease_skip"
     if runners_held >/dev/null 2>&1; then rm -f "$sf"; printf '%s\n' state=idle "detail=held: $RUNNERS_HELD"; return 0; fi
+    if held=$(_stage_held "$1"); then rm -f "$sf"; printf '%s\n' state=idle "detail=$held"; return 0; fi
     lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
     lease=${lease%%$'\n'*}
     case $lrc in

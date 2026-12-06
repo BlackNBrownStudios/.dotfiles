@@ -29,6 +29,8 @@ impl Totals {
         };
         self.agent_running = board().filter(|r| r.is_running()).count();
         self.agent_queued = board().count() - self.agent_running;
+        self.backlog =
+            (self.agent.saturating_sub(self.agent_running)).saturating_sub(self.agent_queued);
     }
 }
 

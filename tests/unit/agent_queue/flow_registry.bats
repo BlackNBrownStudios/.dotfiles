@@ -18,7 +18,8 @@
 #   (e) each state and arrow points at its one home (plan can-we-do-a-frolicking-mitten P2, ar-7719): a `doc` that is a
 #       heading of a file in either repo, a `table` and `actions` in their shapes (hub-core flow/tests.rs holds each table to
 #       a layout.rs section and each action to an action_table row), a state's `switch` that is no arrow's tag, no `switch`
-#       on an arrow (its hold is its switch), and each loop's and exit's `governed_by` naming an arrow or null. Planted
+#       on an arrow (its hold is its switch), an arrow's `passes` a sentence when set (P6, ar-7723), and each loop's and
+#       exit's `governed_by` naming an arrow or null. Planted
 #       errors of each kind are the negative controls; the doc headings are read from the overlay, so skipped like (c).
 # DOTFILES_PRIVATE names the overlay checkout (default ~/.dotfiles-private, the main checkout, which lacks the file
 # until the private PR lands); run it from a worktree with DOTFILES_PRIVATE pointing at the sibling private worktree.
@@ -141,6 +142,8 @@ check_schema() {
           | "state \(.id // "?"): switch is missing or neither a page tag (#<word>/<word>) nor null"),
         (.states[]? | select((.switch | type) == "string") | . as $st | select($tags | index($st.switch)) | "state \(.id): switch \(.switch) is the tag of an arrow, its one home")),
     (.arrows[]? | select(has("switch")) | "arrow \(.id // "?"): has a switch, but the switch of an arrow is its hold"),
+    (.arrows[]? | select(has("passes") and ((.passes | type) != "string" or (.passes | length) == 0))
+      | "arrow \(.id // "?"): passes is not a sentence"),
     ([.arrows[]?.id] as $aids | (((.loops // []) | map(. + {kind: "loop"})) + ((.exits // []) | map(. + {kind: "exit"})))[] | . as $m
       | select(($m | has("governed_by") | not) or ($m.governed_by != null and (($m.governed_by | type) != "string" or ($aids | index($m.governed_by) | not))))
       | "\($m.kind) \($m.id // "?"): governed_by is missing or names no arrow"),
@@ -261,9 +264,10 @@ check_schema() {
   assert_output --partial 'state waiting: has a chip'
 }
 
-@test "negative control: a step with no doc, a table and actions out of shape, a state switch on an arrow tag, an arrow switch, a bad governed_by are reported" {
+@test "negative control: a step with no doc, a table and actions out of shape, a state switch on an arrow tag, an arrow switch, a bad governed_by, an empty passes are reported" {
   jq '.states[0] |= del(.doc) | .states[1].table = "candidates" | .arrows[0].actions = "hold-set" | .states[2].switch = "#dispatch/off"
-      | .states[3].switch = "off" | .arrows[1].switch = "promote" | .loops[0].governed_by = "nowhere" | .exits[0] |= del(.governed_by)' \
+      | .states[3].switch = "off" | .arrows[1].switch = "promote" | .loops[0].governed_by = "nowhere" | .exits[0] |= del(.governed_by)
+      | .arrows[0].passes = "" | .arrows[2].passes = ["x"]' \
     "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
   run check_schema "$BATS_TEST_TMPDIR/t.json"
   assert_output --partial 'state inbox: doc is not ~/<path>#<anchor>'
@@ -274,6 +278,9 @@ check_schema() {
   assert_output --partial 'arrow promote: has a switch, but the switch of an arrow is its hold'
   assert_output --partial 'loop requeue: governed_by is missing or names no arrow'
   assert_output --partial 'exit dropped: governed_by is missing or names no arrow'
+  assert_output --partial 'arrow intake: passes is not a sentence'
+  assert_output --partial 'arrow dispatch: passes is not a sentence'
+  refute_output --partial 'arrow promote: passes'
 }
 
 @test "each step's doc is a heading of a file in either repo: the public one resolves here, every one with the overlay" {

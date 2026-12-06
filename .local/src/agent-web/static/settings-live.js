@@ -33,7 +33,7 @@ const LIVE_ROUTES = { mode: "mode", "watch-pause": "watch", "watch-resume": "wat
 // What stops work or silences a check asks twice.
 const LIVE_ASKS = new Set(["release", "watch-pause"]);
 const liveReq = (kind, arg) => ({
-  hold: () => ({ target: (slive.draft.holdResource || "").trim() || "dispatch", hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
+  hold: () => ({ target: (slive.draft.holdResource || "").trim(), hours: String(slive.draft.hours), reason: slive.draft.holdReason.trim() }),
   release: () => ({ target: arg }),
   mode: () => ({ mode: arg }),
   "watch-pause": () => ({ name: arg, paused: true }),
@@ -62,7 +62,7 @@ const LIVE_TOAST = {
     const was = `was ${m.mode}, set ${m.by === "hand" ? "by hand" : "by the clock"}`;
     return { text: arg === "auto" ? `Machine mode back on the clock (${was}).` : `Machine mode ${arg} (${was}).`, undo: { kind: "mode", body: { mode: "undo", at: "" } } };
   },
-  hold: (w, arg, req) => (w?.holds?.error ? null : { text: `${req.target === "dispatch" ? "Dispatch" : req.target} held for ${req.hours} hours (was ${req.target === "dispatch" ? "running" : "free"}).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } }),
+  hold: (w, arg, req) => (w?.holds?.error ? null : { text: `${req.target} held for ${req.hours} hours (was free).`, undo: { kind: "release", arg: req.target, body: { target: req.target } } }),
 };
 
 function settingsShowToast(t) {
@@ -101,14 +101,18 @@ function settingsHolds(h) {
   const table = h.rows.length
     ? `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>${rows}</table></div>`
     : `<div class="panel muted">Nothing is held.</div>`;
-  const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="dispatch" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
+  const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
   return `<div class="panel set-form">${form}${liveMsg("hold")}<div class="muted fold">A hold you set here ends on its own and is the same file as <code>agent-hold</code>. A claim is one session's and only it releases it.</div></div>${table}`;
 }
 
-// A stage's switch sits on its connector in Flow (flow.js `railSwitch`); Settings keeps the one line
-// that says so, and the Holds list below still shows a stage's hold with the rest.
-const settingsStages = () => `<div class="panel muted">Each stage's switch is on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>; a held one shows under Holds.</div>`;
+// A stage's switch sits on its connector in Flow (flow.js `railSwitch`), and so does its hold:
+// hub-core leaves the stages' holds out of the Holds list (`Holds::on_flow`, ar-7723). Settings
+// keeps the one line that says so and names the held ones.
+function settingsStages(h) {
+  const held = h.on_flow?.length ? ` Held now: ${h.on_flow.map(esc).join(", ")}.` : "";
+  return `<div class="panel muted">Each stage's switch and its hold are on its connector in <a href="${hrefTo("tab", "flow")}">Flow</a>.${held}</div>`;
+}
 
 // The fleet lease: Renew is the action table's `renew` (`fleet-lease renew`, then `fleet-lease
 // status`, whose words show here). fleet-lease.timer renews it every minute on every machine, so
@@ -137,7 +141,7 @@ function settingsSwitches(d) {
   const bad = [d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
   return head + settingsMode(d.mode) + settingsLease() +
-    secHead("settings-stages", "Stages", null, "", "h3") + settingsStages() +
+    secHead("settings-stages", "Stages", null, "", "h3") + settingsStages(d.holds) +
     secHead("settings-holds", "Holds", d.holds.error ? null : d.holds.rows.length, d.holds.error ? "bad" : "", "h3") + settingsHolds(d.holds);
 }
 
@@ -207,6 +211,11 @@ async function settingsLiveAct(kind, arg, undo = null) {
 // The first click of a dangerous button asks, its Yes sends; any other click drops the ask.
 function settingsLiveClick(b) {
   const kind = b.dataset.lk, arg = b.dataset.la || "";
+  if (kind === "hold" && !liveReq("hold").target) {
+    slive.msg.hold = "Name the resource to hold. A stage's switch is on its connector in Flow.";
+    settingsRender();
+    return;
+  }
   if (b.dataset.yes !== undefined || !LIVE_ASKS.has(kind)) { settingsLiveAct(kind, arg); return; }
   slive.ask = `${kind}:${arg}`;
   settingsRender();

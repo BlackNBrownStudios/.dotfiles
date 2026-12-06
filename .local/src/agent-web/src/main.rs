@@ -1141,19 +1141,16 @@ async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiR
 }
 
 /// The flow rail (hub_core::flow::Rail) over the live queue, fleet-bench's snapshot, the stage
-/// registry with its holds and the Candidates snapshot.
+/// registry with its holds.
 async fn flow_strip(State(s): State<Shared>) -> ApiResult<Json<serde_json::Value>> {
     // The flow verdict's lines are drawn under the node each names, so the line reads it with the queue.
-    // The agent backlog is the Candidates snapshot's agent rows, the count its heading shows too.
-    let (mut queue, verdict, cands) =
-        tokio::join!(s.queue.queue(), queue::verdict(), queue::read_candidates());
+    let (mut queue, verdict) = tokio::join!(s.queue.queue(), queue::verdict());
     queue.verdict = Some(verdict);
     tokio::task::spawn_blocking(move || {
         let read = hub_core::pipeline::read();
         let stages = hub_core::stage_switch::Stages::read();
         let now = chrono::Utc::now().timestamp();
-        let backlog = cands.ok().and_then(|c| c.backlog_at(now));
-        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, backlog, now);
+        let line = hub_core::flow::Rail::build(Some(&queue), Some(&read), &stages, now);
         serde_json::json!({ "line": line, "grafana": hub_core::infra::grafana() })
     })
     .await
@@ -1173,11 +1170,10 @@ fn head_routes() -> Router<Shared> {
 /// Home's head strip: the work chain (`hub_core::chain::Chain`, the document `hub bar --json` publishes as
 /// `.chain`) over the live queue and the pipeline read, built without the bar's session feeds.
 async fn home_chain(State(s): State<Shared>) -> ApiResult<Json<hub_core::chain::Chain>> {
-    let (queue, cands) = tokio::join!(s.queue.queue(), queue::read_candidates());
+    let queue = s.queue.queue().await;
     tokio::task::spawn_blocking(move || {
         let now = chrono::Utc::now().timestamp();
-        let backlog = cands.ok().and_then(|c| c.backlog_at(now));
-        hub_core::chain::Chain::live(&queue, backlog, now)
+        hub_core::chain::Chain::live(&queue, now)
     })
     .await
     .map(Json)

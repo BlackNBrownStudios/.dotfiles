@@ -503,8 +503,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     write_agent_sheet(
             &dir,
             "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
-             - [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m \
-             <!-- id:dm-7 ask:Ab12 -->\n",
+             - [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
         );
     std::fs::write(
         crate::playtest::path(&dir),
@@ -532,6 +531,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             queued: 1,
             human: 2,
             agent: 1,
+            backlog: 1,
             playtest: 1,
             ..Default::default()
         },

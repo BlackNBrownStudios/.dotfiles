@@ -166,8 +166,9 @@ row_sigs_load() {
 # the judge's whole day budget on 1,076 unchanged rows by 06:20 (2026-11-07), and new rows waited for
 # the next day; a rule whose meaning changes gets a new id, which re-judges exactly its rows. Before
 # that, voiding verdicts left 0 of 1,414 to pick from for 9 hours (#1222). The worker registry is not
-# in it: picks re-reads workers.json and the tier ceiling on every pass.
-policy_sig() { cat "$DISPATCH_POLICY" 2>/dev/null | sig; }
+# in it: picks re-reads workers.json and the tier ceiling on every pass. The capabilities.md acts are,
+# since the judge prompt lists them (judge_acts, ar-7495).
+policy_sig() { { cat "$DISPATCH_POLICY"; capability_acts "$DISPATCH_CAPABILITIES_DOC"; } 2>/dev/null | sig; }
 # skip_cut -> the epoch seconds a cached `skip` verdict's `at` must be at or after to stay in force
 # (IN_FORCE_JQ reads `at` with its offset), or nothing when DISPATCH_SKIP_TTL_HOURS is 0 and a skip
 # holds until its row, the policy or a failure changes.
