@@ -171,6 +171,38 @@ load 'common'
   run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'; assert_line 'judge_rule: gate'
 }
 
+@test "live answers: a gate that offers drop is the human's, with no model call; a verdict recorded before that rule is never answered; a gate with no drop still is (mighty-dawn P9)" {
+  sandbox_runner_on ask-judge
+  export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
+  fake_judge "$(SCORE_LEVEL=repo score ship_deploy)"
+  # fleet-dispatch's shape of gate ask, recommending drop as the old skip_ask did for a too-big row
+  local id; id="$(CLAUDE_CODE_SESSION_ID=sid-d1 "$AGENT_ASK" post --project demo --kind gate \
+    --options "start=start the row as it reads now, past the judge's skip|drop=drop the row from the board" --recommend drop \
+    --context 'gx-1 is a row on the demo board' 'Start board row gx-1 as one session, though it is size L?' 2>/dev/null)"
+  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
+  run "$AGENT_ASK" show "$id"
+  assert_line 'kind: gate'; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'
+  assert_line 'judge_human_only: true'
+  assert_line --partial 'judge_reason: the ask offers drop, which drops a board row, and only the human drops one'
+  # A take-recommend verdict a judge recorded on such a gate before the rule, armed to answer drop: assume-due drops the arm.
+  mkdir -p "$HOME/.agent/asks/demo"
+  printf 'id: oldD1p\nproject: demo\nkind: gate\nstatus: pending\nquestion: Start board row gx-2 as it reads?\noptions: start|drop\noption_notes: start the row|drop the row from the board\ncontext: gx-2 is a row on the demo board\nrecommend: drop\njudge: take-recommend\njudge_rule: ship_deploy\njudge_level: repo\njudge_reason: x\nassume_at: 2026-01-01T00:00:00+0000\nassume_answer: drop\n' \
+    > "$HOME/.agent/asks/demo/oldD1p.md"
+  run "$AGENT_ASK" assume-due
+  assert_output --partial 'oldD1p not assumed'
+  run "$AGENT_ASK" show oldD1p
+  assert_line 'status: pending'; refute_line 'answer: drop'; refute_line 'answered_by: judge'; refute_line --partial 'assume_at:'
+  # NEGATIVE CONTROL: the same gate with no drop option reaches the model and is answered live
+  id="$(CLAUDE_CODE_SESSION_ID=sid-d2 "$AGENT_ASK" post --project demo --kind gate \
+    --options 'start=start the row as it reads now|later=leave it for the next pass' --recommend start \
+    --context 'gx-3 is a row on the demo board' 'Start board row gx-3 as it reads?' 2>/dev/null)"
+  run grep -c 'gx-3' "$BATS_TEST_TMPDIR/judge.calls"
+  refute_output 0
+  run "$AGENT_ASK" show "$id"
+  assert_line 'answered_by: judge'; assert_line 'answer: start'
+  refute_line 'judge_human_only: true'
+}
+
 # judged_ask <id> <level>: a pending ship_deploy ask the judge would answer `fix`, at <level>.
 judged_ask() {
   mkdir -p "$HOME/.agent/asks/demo"

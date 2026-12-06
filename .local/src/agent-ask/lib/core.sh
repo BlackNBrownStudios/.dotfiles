@@ -48,17 +48,27 @@ human_cancel() {
   fi
 }
 
+# drop_gate <file>: a gate ask that offers drop. Its drop answer drops a board row (fleet-dispatch
+# settle_answered_gates), and only the human drops one. Why (mighty-dawn P9): ask-judge took drop live on
+# 29 dispatch gate asks within seconds, rows the human's sheet ZxtnXD said to start.
+drop_gate() {
+  [ "$(field "$1" kind)" = gate ] && grep -qiE '(^|\|)drop(=[^|]*)?(\||$)' <<<"$(field "$1" options)"
+}
+
 # human_floor <text> [<file>]: why an ask with this text is the human's by rule, worded to follow "the
-# ask"; fails when it is not. Two rules: the ask names the judge's own reach (the policy's "Judge
-# authority" list), which the judge never rules on, or, given its file, it could take work the human
-# asked for off the queue (human_cancel). post makes such an ask an approval (human_work_approval),
-# and judge holds one posted before that.
+# ask"; fails when it is not. Three rules: the ask names the judge's own reach (the policy's "Judge
+# authority" list), which the judge never rules on; given its file, it could take work the human
+# asked for off the queue (human_cancel), or it is a gate that offers drop (drop_gate). post makes
+# a human_cancel ask an approval (human_work_approval), and judge holds one posted before that; a
+# drop gate stays a gate, so its start answer still clears the row's gate.
 human_floor() {
   local hit
   if hit="$(judge_floor_hit "$(judge_conf PROMPT "")" "$1" "Judge authority")"; then
     printf "names %s, the judge's own authority\n" "$hit"
   elif [ -n "${2:-}" ] && hit="$(human_cancel "$2")"; then
     printf 'could take %s off the queue, work the human asked for\n' "$hit"
+  elif [ -n "${2:-}" ] && drop_gate "$2"; then
+    printf 'offers drop, which drops a board row, and only the human drops one\n'
   else return 1; fi
 }
 

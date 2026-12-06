@@ -47,12 +47,14 @@ live_rules() { delay_rows | awk '{ print $1 "@" $2 }'; }
 delay_of() { delay_rows | awk -v r="$1" -v l="$2" '$1 == r && $2 == l && !found { print $3; found = 1 } END { exit !found }'; }
 
 # live_answer <file>: print the answer the judge gives this ask when its rule is live. Fails on
-# anything else: an approval, a human-only ask, a human or error call, a shadow rule. The one
-# place that decides; a gate is answered like a question, under its cell's level ceiling.
+# anything else: an approval, a human-only ask, a gate that offers drop (drop_gate, whatever verdict it
+# had before that rule), a human or error call, a shadow rule. The one place that decides; any other
+# gate is answered like a question, under its cell's level ceiling.
 live_answer() {
   local f="$1" judge rule ans
   [ "$(field "$f" kind)" != approval ] || return 1
   [ "$(field "$f" judge_human_only)" != true ] || return 1
+  ! drop_gate "$f" || return 1
   judge="$(field "$f" judge)"; rule="$(field "$f" judge_rule)"
   case "$judge" in
     take-recommend) ans="$(field "$f" recommend)" ;;

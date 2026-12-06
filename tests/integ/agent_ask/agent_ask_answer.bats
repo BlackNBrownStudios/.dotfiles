@@ -283,13 +283,43 @@ relay_fixture() { # <kind> <text> <shown>
   run "$AGENT_ASK" show "$h"; assert_line 'status: answered'; assert_line 'answered_by: human'
   run "$AGENT_ASK" return "$c"
   assert_failure 1
-  assert_output --partial "$c takes an agent's answer"
+  assert_output --partial "$c takes the agent's answer"
   # A returned ask still refuses the agent; the human's answer lands.
   run env CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" answer "$a" merge
   assert_failure 1
   run "$AGENT_ASK" answer "$a" change
   assert_success
   run "$AGENT_ASK" show "$a"; assert_line 'answered_by: human'; assert_line 'answer: change'
+}
+
+# mighty-dawn P9: ask-judge took drop live on 29 dispatch gate asks before a gate that offers drop was the human's.
+@test "return: a judge's answer to a gate that offers drop is pending again, kept as judge_answer; --refused leaves it, and an agent may not answer it" {
+  local id=jdgDrp ok=jdgKep d="$HOME/.agent/asks/demo"
+  mkdir -p "$d"
+  printf 'id: %s\nproject: demo\nkind: gate\nstatus: answered\nquestion: Start board row gx-1 as it reads?\noptions: start|drop\noption_notes: start the row|drop the row from the board\nrecommend: drop\njudge: take-recommend\njudge_rule: ship_deploy\nanswer: drop\nanswered_at: 2026-12-06T13:36:00-0800\nanswered_by: judge\ndelivery: done\n' "$id" > "$d/$id.md"
+  # negative control: a judge's answer to a gate with no drop option is the judge's to give, and stays
+  sed -e "s/^id: .*/id: $ok/" -e 's/^options: .*/options: start|later/' -e 's/^answer: .*/answer: start/' "$d/$id.md" > "$d/$ok.md"
+  run "$AGENT_ASK" return --refused --dry-run
+  assert_success
+  refute_output --partial "$id"; refute_output --partial "$ok"
+  run "$AGENT_ASK" return "$id"
+  assert_success
+  assert_output "demo	$id	it offers drop, which drops a board row, and only the human drops one"
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'; assert_line 'judge_answer: drop'; assert_line 'judge_answered_at: 2026-12-06T13:36:00-0800'
+  assert_line 'recommend: drop'
+  refute_line --partial 'answered_by:'; refute_line --regexp '^answer: '; refute_line --partial 'delivery:'
+  run "$AGENT_ASK" return "$ok"
+  assert_failure 1
+  assert_output --partial "$ok takes the judge's answer, so it stays answered"
+  run "$AGENT_ASK" show "$ok"; assert_line 'status: answered'; assert_line 'answered_by: judge'
+  # the returned gate refuses an agent's drop; the human's lands
+  run env CLAUDE_CODE_SESSION_ID=sid-9 "$AGENT_ASK" answer --by agent "$id" drop
+  assert_failure 1
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
+  run "$AGENT_ASK" answer "$id" start
+  assert_success
+  run "$AGENT_ASK" show "$id"; assert_line 'answered_by: human'; assert_line 'answer: start'
 }
 
 @test "an attended session files its ask and sees it in its pane, with no page per ask" {

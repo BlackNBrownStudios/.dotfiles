@@ -211,7 +211,8 @@ cmd_answer() {
 # agent_refused <ask file>: why only the human may answer this ask, worded to follow "needs the
 # human (", or fail when an agent may: an approval, an ask the judge marked human-only or sent to
 # the human (`judge: human`, unless its rule is `grounded`: answerable, with no option to take),
-# and one at the human floor (human_floor: the judge's own reach). An agent answers the rest: an
+# and one at the human floor (human_floor: the judge's own reach, work the human asked for, a gate
+# that offers drop). An agent answers the rest: an
 # ask the judge would answer itself, or one not judged yet or whose call failed. The one list of
 # who may not answer: `answer` refuses by it and `return` reopens by it. Why (ar-5156): MVGdCe, a
 # look approval the judge sent to the human, was answered "merge" by an agent; the asking session
@@ -227,17 +228,20 @@ agent_refused() {
   else return 1; fi
 }
 
-# cmd_return [--dry-run] (--refused | <id>...): an agent's answer to an ask only the human answers
-# (agent_refused) goes back to pending, for the human. The agent's answer is kept as `agent_answer`,
-# never as `recommend`, which the judge could take and so answer it again. The answer, delivery and
-# `resumed_at` fields go in the same rewrite, so the human's answer is recorded, delivered and
-# resumed as on any pending ask; a queue item held on the ask that has not started is held again
-# (agent-queue ask_pending reads the status), one already running carries on. An ask whose delivery
-# is still queued or running is left until it is done. --refused takes every such ask (answers given
-# before a refusal existed, ar-5156); a named id must be one. Prints `<project> TAB <id> TAB <why>`
-# per ask, and --dry-run writes nothing.
+# cmd_return [--dry-run] (--refused | <id>...): an agent's or the judge's answer to an ask only the
+# human answers (agent_refused) goes back to pending, for the human. The answer is kept as
+# `<by>_answer` (`agent_answer`, `judge_answer`), never as `recommend`, which the judge could take and so
+# answer it again. The answer, delivery, `resumed_at` and arm fields go in the same rewrite, so the
+# human's answer is recorded, delivered and resumed as on any pending ask; a queue item held on the
+# ask that has not started is held again (agent-queue ask_pending reads the status), one already
+# running carries on. An ask whose delivery is still queued or running is left until it is done.
+# --refused takes every such agent's answer (answers given before a refusal existed, ar-5156); a named
+# id must be one, or a judge's answer given before a rule made the ask the human's (mighty-dawn P9:
+# its live drop on 29 gate asks). --refused leaves the judge's: one given months ago was delivered and
+# acted on, and reopening every such ask would hand the human the lot. Prints
+# `<project> TAB <id> TAB <why>` per ask, and --dry-run writes nothing.
 cmd_return() {
-  local dry="" all="" a f id why tmp rc=0 ids=() files=(); local -A seen=()
+  local dry="" all="" a f id why by tmp rc=0 ids=() files=(); local -A seen=()
   for a in "$@"; do
     case "$a" in
       --dry-run) dry=1 ;; --refused) all=1 ;;
@@ -255,13 +259,13 @@ cmd_return() {
   done
   for f in "${files[@]}"; do
     [ -z "${seen[$f]:-}" ] || continue; seen[$f]=1
-    id="$(field "$f" id)"
-    if [ "$(field "$f" status):$(field "$f" answered_by)" != answered:agent ]; then
-      [ -n "$all" ] || { echo "agent-ask: $id is not an agent's answer ($(field "$f" status), by $(field "$f" answered_by))" >&2; rc=1; }
+    id="$(field "$f" id)" by="$(field "$f" answered_by)"
+    if [ "$(field "$f" status)" != answered ] || { [ "$by" != agent ] && [ "$by" != judge ]; }; then
+      [ -n "$all" ] || { echo "agent-ask: $id is not an agent's or the judge's answer ($(field "$f" status), by $by)" >&2; rc=1; }
       continue
     fi
     if ! why="$(agent_refused "$f")"; then
-      [ -n "$all" ] || { echo "agent-ask: $id takes an agent's answer, so it stays answered" >&2; rc=1; }
+      [ -n "$all" ] || { echo "agent-ask: $id takes the $by's answer, so it stays answered" >&2; rc=1; }
       continue
     fi
     case "$(field "$f" delivery)" in queued|delivering)
@@ -271,12 +275,12 @@ cmd_return() {
     # One rename: the copy takes both rewrites, so no reader sees a pending ask that still has its answer.
     if (
       command -v flock >/dev/null 2>&1 && flock 9
-      [ "$(field "$f" status):$(field "$f" answered_by)" = answered:agent ] || exit 1
+      [ "$(field "$f" status):$(field "$f" answered_by)" = "answered:$by" ] || exit 1
       case "$(field "$f" delivery)" in queued|delivering) exit 1 ;; esac
       tmp="$(mktemp "$f.XXXXXX")" && cp "$f" "$tmp" &&
-        FM_LOCKED=1 fm_set "$tmp" status pending agent_answer "$(field "$f" answer)" \
-          agent_answered_at "$(field "$f" answered_at)" returned_at "$(now_iso)" &&
-        drop_lines "$tmp" answer answered_at answered_by resumed_at delivery delivery_at delivery_note delivery_answer &&
+        FM_LOCKED=1 fm_set "$tmp" status pending "${by}_answer" "$(field "$f" answer)" \
+          "${by}_answered_at" "$(field "$f" answered_at)" returned_at "$(now_iso)" &&
+        drop_lines "$tmp" answer answered_at answered_by resumed_at delivery delivery_at delivery_note delivery_answer assume_at assume_answer &&
         mv "$tmp" "$f" || { rm -f "$tmp"; exit 1; }
     ) 9>"$(dirname "$f")/.lock"; then
       printf '%s\t%s\t%s\n' "$(field "$f" project)" "$id" "$why"

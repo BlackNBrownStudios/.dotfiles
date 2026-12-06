@@ -67,9 +67,10 @@
 #                                       human floor is refused. Any answer releases what the
 #                                       ask holds (agent-queue ask_pending).
 #   agent-ask return [--dry-run] (--refused | <id>...)
-#                                       an agent's answer to an ask `answer` now refuses it goes
-#                                       back to pending for the human, kept as agent_answer;
-#                                       --refused takes every such ask
+#                                       an agent's or the judge's answer to an ask only the human
+#                                       answers (agent_refused) goes back to pending for the
+#                                       human, kept as agent_answer or judge_answer; --refused
+#                                       takes every such agent's answer
 #   agent-ask said --since <time> <words...>
 #                                       exit 0 when the human typed those words in this attended
 #                                       session since <time> (the relay's transcript check, for

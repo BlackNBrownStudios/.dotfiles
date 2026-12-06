@@ -64,12 +64,15 @@ cmd_judge() {
     judge_record "$f" human gate "an approval is the human's by rule; not sent to the judge" ""
     return 0
   fi
-  # A question or gate posted before a human_floor rule, judged again, is held to it all the same.
-  local policy floor; policy="$(judge_conf PROMPT "")"
+  # A question or gate posted before a human_floor rule, judged again, is held to it all the same. A
+  # drop gate is also marked human-only, so no reader of the verdict (live_answer, agent_refused) can
+  # take its drop.
+  local policy floor drop=(); policy="$(judge_conf PROMPT "")"
   if floor="$(human_floor "$(ask_text "$f")" "$f")"; then
+    ! drop_gate "$f" || drop=(judge_human_only true judge_human_only_evidence "options: $(field "$f" options)")
     # shellcheck disable=SC2086 # a word list
     drop_field "$f" $VERDICT_FIELDS
-    judge_record "$f" human gate "the ask $floor; not sent to the judge" ""
+    judge_record "$f" human gate "the ask $floor; not sent to the judge" "" "${drop[@]}"
     return 0
   fi
   # A switched-off judge (runner.ask-judge.ENABLED not yes) makes no call: the verdict the ask already
