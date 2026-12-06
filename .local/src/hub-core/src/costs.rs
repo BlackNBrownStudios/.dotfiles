@@ -760,7 +760,11 @@ fn evaluate(l: &mut Line, evals: &[&Eval]) {
     let sum = |f: fn(&Eval) -> u64| evals.iter().map(|e| f(e)).sum::<u64>();
     let (rated, landed) = (sum(|e| e.landed_n), sum(|e| e.landed));
     // Cost and its divisor come from the same rows: one with no cost adds to neither.
-    let priced: u64 = evals.iter().filter(|e| e.cost_usd.is_some()).map(|e| e.priced).sum();
+    let priced: u64 = evals
+        .iter()
+        .filter(|e| e.cost_usd.is_some())
+        .map(|e| e.priced)
+        .sum();
     let cost: f64 = evals.iter().filter_map(|e| e.cost_usd).sum();
     l.landed = (rated > 0).then(|| landed as f64 / rated as f64);
     l.redo = Some(sum(|e| e.redo));
