@@ -64,6 +64,7 @@ mod steps;
 mod summarize;
 mod sweep;
 mod tags;
+mod waiting;
 mod window;
 mod zettel;
 
