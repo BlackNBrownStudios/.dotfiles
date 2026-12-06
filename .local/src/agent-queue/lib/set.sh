@@ -26,9 +26,11 @@ cmd_bump() {
   esac
 }
 
-# check_set_enum <key> <value>: the fields whose value is one of a few words or a sha; any other key passes.
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= another item's
+# session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
+    pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
@@ -61,7 +63,7 @@ cmd_set() {
     # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
     [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
     [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
-    check_set_enum "$k" "${kv#*=}"
+    check_set_enum "$k" "${kv#*=}" "$slug"
     # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
     # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
     [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
@@ -69,8 +71,6 @@ cmd_set() {
       die "unknown project: ${kv#*=} (not a canonical project in $AQ_MAP)"
     fi
   done
-  # Outside the lock: it reads the forge.
-  for kv in "$@"; do [ "${kv%%=*}" != pr ] || check_pr_claim "$slug" "$(pr_list "${kv#*=}")"; done
   lock
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
