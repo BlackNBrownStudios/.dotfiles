@@ -256,7 +256,7 @@ pub(crate) enum Appended {
 /// Append `block`, a top-level line and its indented details, to the outbox and wake the sweep,
 /// unless that line already waits there, and record it in the ingest log. A session's follow-up
 /// that twins a waiting one ([`waiting_twin`]) joins it instead: its `#from/<writer>` goes on that
-/// line, its own details are not kept, and the record says `joined`. Every writer of the outbox
+/// line, its details that line lacks go under it, and the record says `joined`. Every writer of the outbox
 /// goes through here, so each line is swept and recorded the same way.
 pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appended> {
     let Some(line) = block.first() else {
@@ -269,12 +269,10 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appe
         return Ok(Appended::Waiting);
     }
     if let Some((twin, joined)) = waiting_twin(&waiting, line) {
-        if joined == twin.raw {
+        let Some(out) = joined_content(&content, twin, &joined, &block[1..]) else {
             return Ok(Appended::Waiting);
-        }
-        let mut lines: Vec<&str> = content.lines().collect();
-        lines[twin.line - 1] = &joined;
-        md::write_atomic(&p.outbox, &format!("{}\n", lines.join("\n")))?;
+        };
+        md::write_atomic(&p.outbox, &out)?;
         let mut ev = Event::row("joined", "outbox", "", "", line);
         ev.why = Some(format!("repeats the waiting line: {}", twin.text));
         ingest::record(p, &ev);
@@ -309,17 +307,21 @@ fn waiting_twin<'a>(
     };
     let row = self::waiting(&new)?;
     let from = row.from.as_deref()?;
-    // Each candidate as a sheet row, its outbox index as the row id and its line as the `was:`
-    // detail `sibling` reads its `#from/` item from.
+    // Each candidate as a sheet row, its outbox index as the row id, and one `was:` detail per
+    // writer it names, since `sibling` reads one `#from/` item a line: a joined line has several.
     let mut rows = format!("## {}\n", sheet::TASKS);
     for (i, l) in waiting.iter().enumerate() {
-        if let Some(w) = self::waiting(l)
+        let Some(w) = self::waiting(l)
             .filter(|w| w.from.is_some() && w.project == row.project && w.lane == row.lane)
+        else {
+            continue;
+        };
+        rows.push_str(&format!("- [ ] {} <!-- id:ob-{i} -->\n", w.text));
+        for f in md::find_hashtags_cased(&l.text)
+            .iter()
+            .filter_map(|t| t.strip_prefix("from/"))
         {
-            rows.push_str(&format!(
-                "- [ ] {} <!-- id:ob-{i} -->\n  was: {}\n",
-                w.text, l.text
-            ));
+            rows.push_str(&format!("  was: #from/{f} {}\n", w.text));
         }
     }
     let at: usize = project_tasks::twins(&rows, &row.text, Some(&new.text))
@@ -336,6 +338,28 @@ fn waiting_twin<'a>(
         joined = md::add_tag(&joined, &format!("#want/{want}"));
     }
     Some((twin, joined))
+}
+
+/// `content` with the waiting line `twin` reading `joined` and each of `details` it lacks under
+/// it, or None when that changes nothing.
+fn joined_content(
+    content: &str,
+    twin: &sheet::InboxLine,
+    joined: &str,
+    details: &[String],
+) -> Option<String> {
+    let more: Vec<&str> = details
+        .iter()
+        .map(String::as_str)
+        .filter(|d| !d.trim().is_empty() && !twin.details.iter().any(|t| t == d.trim()))
+        .collect();
+    if joined == twin.raw && more.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<&str> = content.lines().collect();
+    lines.splice(twin.last..twin.last, more);
+    lines[twin.line - 1] = joined;
+    Some(format!("{}\n", lines.join("\n")))
 }
 
 /// `notes outbox list [--json]`: TSV `line<TAB>text`, or one JSON array of
@@ -660,7 +684,8 @@ mod tests {
         let a = by("sess-a", fault);
         assert_eq!(append(&p, &log, &a).unwrap(), Appended::Written);
         let joined = format!("{} #from/sess-b #want/discord", a[0]);
-        let b = by("sess-b", &format!("#want/discord {fault}"));
+        let mut b = by("sess-b", &format!("#want/discord {fault}"));
+        b.push("  apk fetch: I/O error".into());
         assert_eq!(
             append(&p, &log, &b).unwrap(),
             Appended::Joined(joined.clone())
@@ -670,6 +695,7 @@ mod tests {
         let raws =
             |p: &Profile| -> Vec<String> { lines(p).unwrap().into_iter().map(|l| l.raw).collect() };
         assert_eq!(raws(&p), std::slice::from_ref(&joined));
+        assert_eq!(lines(&p).unwrap()[0].details, ["apk fetch: I/O error"]);
         let rec = fs::read_to_string(ingest::path(&p)).unwrap();
         assert!(
             rec.lines()
@@ -677,10 +703,11 @@ mod tests {
             "a join is recorded:\n{rec}"
         );
 
-        // Each of these stays its own line: a sibling (sess-a's other words), the human's own
-        // words, another project, the other lane.
+        // Each of these stays its own line: a sibling (other words from a writer the line names,
+        // the first or a joined one), the human's own words, another project, the other lane.
         let rest = [
             by("sess-a", &format!("{fault} image")),
+            by("sess-b", &format!("{fault} again")),
             vec![format!("- [ ] #agent #p:demo {fault}")],
             vec![format!("- [ ] #agent #p:other #from/sess-c {fault}")],
             vec![format!("- [ ] #p:demo #from/sess-c {fault}")],

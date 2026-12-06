@@ -624,10 +624,11 @@ pub(super) fn inbox_followup(
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
     match crate::outbox::append(p, log, &block)? {
+        crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
+        crate::outbox::Appended::Waiting => println!("inboxed: already waiting: {}", block[0]),
         crate::outbox::Appended::Joined(line) => {
             println!("inboxed: joined its waiting twin: {line}")
         }
-        _ => println!("inboxed: {}", block.join("\n")),
     }
     Ok(EXIT_INBOXED)
 }
