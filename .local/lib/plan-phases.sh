@@ -252,7 +252,7 @@ plan_project() {
 # plan_epic_verdict finds its verdict by.
 plan_epic_tag() { printf '#plan/%s\n' "$(basename "$1" .md)"; }
 
-# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, from the ingest record of the
+# plan_epic_verdict <plan file> -> where its `epic: new` proposal stands, from the chain event log of the
 # tag the approval put on it (`notes log --trace '#plan/<slug>'`, plan-approved.sh), its newest verdict
 # first: "epic <id>" once filed (a hand session's own add, or inbox-triage's dup that joins the line to
 # the epic it filed or found), "dropped <why>" once triage dropped it, "pending" while its line waits,
@@ -372,7 +372,7 @@ plan_taken_rows() {
 
 # item_filed_rows <item> -> each agent-lane board row queue item <item> filed in the record's week (KEEP_DAYS in notes-cli ingest.rs), one id
 # a line: one it added itself (`added`, by it) and one inbox-triage filed from its outbox line (`filed`, the
-# line's `#from/<item>`). The board keeps no `#from/` tag (triage strips it), so the ingest record (`notes
+# line's `#from/<item>`). The board keeps no `#from/` tag (triage strips it), so the chain event log (`notes
 # log`) is the one place that says who filed a row. Fails when the record cannot be read.
 item_filed_rows() {
   local out st
@@ -440,7 +440,7 @@ plan_next_label() {
 
 # plans_loose [<plan file>] -> one JSON line {plan, row, project, title} for each open agent-lane board row an
 # approved plan owns no phase for: a row tagged `#of/<its epic:>` while the plan still has an open phase, or one a
-# queue item naming the plan filed (`#from/<item>` in the ingest record), that no plan's phase takes
+# queue item naming the plan filed (`#from/<item>` in the chain event log), that no plan's phase takes
 # (plan_taken_rows). Found work a plan has not taken: dispatch files it a phase (reconcile_plans), and fleet-bench
 # counts it (plan_rows_loose). A plan with every phase landed claims no row of its epic: that row is the epic's own
 # work and already waits on the board, so a phase for it was a twin (2026-11-29: 96 filed, 92 dropped as dups). The plans are
@@ -448,7 +448,7 @@ plan_next_label() {
 # the first plan that claims it, so two plans of one epic do not both take it. Not rows of a plan's own chain
 # (_PLAN_PHASE_ROW_RE), an epic, a check(epics) verify row, or the row an item of the plan works. With a plan file, that plan
 # alone, ledger or not. Nothing, and success, when no plan has an epic or an item. Fails when the board, the
-# ingest record or the queue cannot be read: a blind pass finds none.
+# chain event log or the queue cannot be read: a blind pass finds none.
 plans_loose() {
   local tmp rc=0
   tmp="$(mktemp -d)" || return 1
@@ -495,7 +495,7 @@ _plans_loose() {
       | {id, project, parent: (.parent // ""),
          title: ((.text // "") | sub("^- \\[.\\] "; "") | sub("<!--.*$"; "") | gsub("(^|\\s)#[^\\s]+"; "") | gsub("[^ -~]"; "")
                  | gsub("(?i)takes "; "takes_") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "") | .[0:90])}] end' "$tmp/board" > "$tmp/rows" || return 1
-  # who filed what: item slug -> rows, from the week's ingest record
+  # who filed what: item slug -> rows, from the week's chain event log
   notes log --days 7 --json 2>/dev/null | jq -nc 'reduce (inputs | select(.lane == "agent" and (.id // "") != "")) as $e ({};
       (if $e.action == "added" and ($e.by // "") != "" then [$e.by]
        elif $e.action == "filed" then [($e.text // "") | scan("(?:^|\\s)#from/([^\\s]+)") | .[0]] else [] end) as $by
@@ -519,7 +519,7 @@ _plans_loose() {
 }
 
 # plan_open_loose_rows <plan file> -> each row id plans_loose finds loose for that plan, one a line. Fails when
-# the board, the ingest record or the queue cannot be read.
+# the board, the chain event log or the queue cannot be read.
 plan_open_loose_rows() {
   local out
   out="$(plans_loose "$1")" || return 1

@@ -124,7 +124,7 @@ fn ok(o: &Output) {
     );
 }
 
-/// The ingest runner: the one automated writer whose row reaches the board, so the pause is what holds it.
+/// The intake runner: the one automated writer whose row reaches the board, so the pause is what holds it.
 const MACHINE: [(&str, &str); 1] = [("AGENTCTL_NAME", "inbox-triage")];
 const ROW: &str = "fix(a1): the export stalls #size/s";
 /// The agentctl stub reads inbox-triage off, so a session files its own row (ar-7422).

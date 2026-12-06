@@ -183,7 +183,7 @@ JQ_EVAL="$JQ_EPOCH"'
   # Each truth source scores the lane whose conf names it in SCORE=.
   | ($src | to_entries | map({(.value): .key}) | reverse | add // {}) as $by
   | ($calls | map({(.id): .}) | add // {}) as $call
-  # A row the ingest record scores has no call of its own: it is under the current prompt when
+  # A row the chain event log scores has no call of its own: it is under the current prompt when
   # written after the first call made with it since the last call under another prompt.
   # $shas[agent] is every prompt the lane runs now; a lane with none counts the calls that recorded none.
   | def current($a; $s): ($shas[$a] // []) as $l | if $l == [] then $s == "" else $l | index([$s]) != null end;
@@ -247,7 +247,7 @@ JQ_EVAL="$JQ_EPOCH"'
    # Every start of a queue item, keyed by its board row, with who started it (`by`, agent-queue ORIGIN_BY).
    | ($queue | map(select(.started != null) | {key: (.row // (.from | ltrimstr("board:"))), e: (.started | epoch), by})) as $starts
    | ($starts | bykey(.key)) as $startsby | ($starts | bykey(.key | split(":") | last)) as $startsbyid
-   # The ingest record, each event with its epoch. The planner writes in the minute up to its
+   # The chain event log, each event with its epoch. The planner writes in the minute up to its
    # `planned` record on the row, and those writes touch nothing.
    | ($ingest | map(. + {e: (.ts | epoch)}) | map(select(.e != null))) as $ev
    | ($ev | map(select(.action == "planned")) | bykey(.id)) as $plans
@@ -422,10 +422,10 @@ JQ_EVAL="$JQ_EPOCH"'
      | {agent: $ag, prompt_sha: ($shas[$ag] // [] | join(" ")), score: $sc,
         truth: ({"ask-answers": "the human answer to the ask, and the review of a live answer (kept or another option; none is not scored)",
                  "dispatch-queue": "the queue item a dispatched row became: done ok landed, failed or cancelled did not; a skip is a false defer when the row is then started by hand",
-                 "triage-untouched": "the ingest record: a filed row is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
-                 "plan-dispatched": "the ingest record and the queue: a planned row is right when it starts before anyone re-splits it",
-                 "sweep-untouched": "the ingest record: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
-                 "priority-kept": "the ingest record: a priority the pass set is right when nobody else changes the priority of the row for \($settle / 3600)h",
+                 "triage-untouched": "the chain event log: a filed row is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
+                 "plan-dispatched": "the chain event log and the queue: a planned row is right when it starts before anyone re-splits it",
+                 "sweep-untouched": "the chain event log: a row the sweep model filed is right when nothing edits, drops, moves or re-tags it for \($settle / 3600)h",
+                 "priority-kept": "the chain event log: a priority the pass set is right when nobody else changes the priority of the row for \($settle / 3600)h",
                  "review-fixed": "the findings record against git: a finding is right when its lines change before the PR merges or a fix or revert commit changes them within the window after; a fix or revert of a line the PR added that no finding flagged is a miss",
                  "unrecorded": "not recorded: the lane leaves no counted outcome, so only its calls show"}[$sc]
                // "unknown SCORE \($sc | tojson): judges.md lists the truth sources"),

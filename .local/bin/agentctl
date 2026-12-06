@@ -1063,7 +1063,7 @@ cmd_liveness() {
         fi
         reported=$((reported + 1))
         case "$(cat "$f")" in
-            # FAILED is delivery-loop's word for a pass that ran and failed.
+            # FAILED is a pass that ran and failed (game-build, playground-night, trader-research-sync).
             STALLED|FAILED) if _outcome_standing "$n"; then printf '%s: %s\n' "$n" "$(cat "$f")"; rc=1; continue; fi ;;
             # PENDING is seeded in ExecStartPost and promoted to STALLED by a stop, so one
             # seen with the unit down means the stop hook never ran.

@@ -8,7 +8,7 @@ use super::*;
 /// here, whoever writes it, with the systems command named (a test points it at a stub), or None
 /// once the row has its link, so the second pass never looks it up again.
 ///
-/// Who writes decides only where the row goes ([`Writer`]): the person, an ingest runner or an
+/// Who writes decides only where the row goes ([`Writer`]): the person, an intake runner or an
 /// ingest-bypass red files now; any other writer's row, on either lane and an epic too, waits in
 /// the outbox as `[#agent] #p:<name> #from/<writer> [#want/<channel>] <text>` and the command
 /// exits [`EXIT_INBOXED`] while inbox-triage reads it, and is filed here at once, gated and capped
@@ -107,7 +107,7 @@ struct Draft<'a> {
 
 impl Draft<'_> {
     /// Whether the row is a twin of an open one, refused (exit 3). A human's want that joins an
-    /// open row must still mark it, and the ingest record must say whose words it is: dropped here
+    /// open row must still mark it, and the chain event log must say whose words it is: dropped here
     /// the row counted against the project share (ar-6060).
     fn joins_twin(&self, p: &Profile, writer: &Writer) -> bool {
         if !refuse_twin(&self.path, &self.content, self.text, writer.key.as_deref()) {

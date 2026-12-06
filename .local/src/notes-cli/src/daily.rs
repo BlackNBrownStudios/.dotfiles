@@ -675,7 +675,7 @@ pub(crate) fn watches_page(p: &Profile) -> status::Page {
     }
 }
 
-/// Every profile's project dirs, by name: the ingest record is the machine's, so a filing can
+/// Every profile's project dirs, by name: the chain event log is the machine's, so a filing can
 /// land in any profile's project.
 pub(crate) fn all_project_dirs() -> Vec<(String, PathBuf)> {
     crate::config::all_profile_names()
@@ -712,7 +712,7 @@ fn inbox_page_scored(p: &Profile, fresh: bool) -> status::Page {
     inbox_page_in(p, &all_project_dirs(), score.as_deref())
 }
 
-/// The triage score the last fresh inbox page read, next to the ingest record.
+/// The triage score the last fresh inbox page read, next to the chain event log.
 fn score_cache(p: &Profile) -> PathBuf {
     crate::ingest::path(p).with_file_name("inbox-triage-score")
 }
@@ -1263,7 +1263,7 @@ fn row(attention: bool, i: usize, head: String, detail: Vec<(String, String)>) -
 }
 
 /// Publish the inbox page and take any `## Inbox` section out of the note. The page is owned
-/// by the machine that runs the intake sweep, the one holding the ingest record: that record
+/// by the machine that runs the intake sweep, the one holding the chain event log: that record
 /// is per-machine state, so a second machine rendering the page from its own (empty) record
 /// would fight the first through the vault's git sync.
 fn refresh_inbox(p: &Profile, log: &Logger, note: &Path) -> Result<()> {

@@ -279,7 +279,7 @@ enum Cmd {
     /// Keep an agent's nice-to-have in the project's `improvements.md`, never as a board row
     /// (the triager's `improvement` verdict). Writes only that file; `ideas.md` is the person's
     Improve(improve::Args),
-    /// The ingest record (`<state>/ingest.jsonl`) that the inbox status page shows
+    /// The chain event log (`<state>/ingest.jsonl`) that the inbox status page shows
     Ingest {
         #[command(subcommand)]
         sub: IngestCmd,
@@ -799,7 +799,7 @@ enum PtaskCmd {
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
         /// counted only when the process vouches for it: it labels the row's origin, and a plan's
         /// phase or a story row passes the gate and the cap by it. It files nothing directly: any
-        /// automated add but an ingest runner's goes to the outbox for inbox-triage (exit 4), or,
+        /// automated add but an intake runner's goes to the outbox for inbox-triage (exit 4), or,
         /// while inbox-triage is off, files itself under triage's gate and cap
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,

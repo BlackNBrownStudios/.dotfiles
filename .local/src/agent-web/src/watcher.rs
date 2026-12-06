@@ -410,7 +410,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     {
         return Some(r#"{"kind":"actions"}"#.to_string());
     }
-    // Daily's outbox: the doc and the ingest record of what intake did with its lines. Before
+    // Daily's outbox: the doc and the chain event log of what intake did with its lines. Before
     // `ext`, which reads any other `.jsonl` as a transcript.
     if name == "outbox.md" || (parent == "notes" && name == "ingest.jsonl") {
         return Some(r#"{"kind":"outbox"}"#.to_string());
