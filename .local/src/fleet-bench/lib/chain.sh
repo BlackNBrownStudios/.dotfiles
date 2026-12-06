@@ -440,19 +440,6 @@ chain_pipeline() {
     (step("queued") | "queue_net_24h=\(if .in_24h == null or .out_24h == null then "?" else .in_24h - .out_24h end)")' <<<"$pl"
 }
 
-# inbox_lines -> the lines that wait untriaged, one JSON array of their texts: the outbox plus every
-# project's `## Inbox`. pipeline_json counts them and ages each from the intake record. The outbox
-# goes to jq as a file, never --arg: one argument is capped at 128 KB (MAX_ARG_STRLEN), and a
-# 276 KB outbox made jq fail to start, so the inbox step read null (ar-7260). printf is a bash
-# builtin, so it takes the outbox with no exec and no cap; an external command there brings the cap back.
-inbox_lines() {
-  local out p
-  out=$($BENCH_NOTES_CMD outbox list) || return 1
-  for p in $(bench_read $BENCH_PROJECTS_CMD | jq -r '.[].name'); do
-    $BENCH_NOTES_CMD ptask "$p" inbox --json 2>/dev/null || :
-  done | jq -sc --rawfile out <(printf '%s' "$out") '($out | split("\n") | map(sub("^[^\t]*\t"; "") | select(. != ""))) + [.[][] | .text // empty]'
-}
-
 # ingest_flow <now> [<flow>] -> {doors, out, arrows, loops, exits} over the 24h of the notes ingest record before <now>;
 # fails when the record cannot be read. <flow> is pipeline_registry's `flow`: the registry's arrows, loops and exits
 # with their ledger specs. loops and exits are {<id>: n}, the events each one's ledger names (flow.json: stage and
@@ -581,14 +568,19 @@ intake_passes() {
 # exits: {<id>: n} over 24h, every registry id, null while the record is unreadable, never 0 for a count it could not make); each stage
 # also carries moves_24h, its arrow's forward moves. Why each stage reads its record: plan can-we-update-our-gleaming-axolotl.
 pipeline_json() {
-  local t=$1 items fin board rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
+  local t=$1 items fin board feed backlog rec inbox stop hr ing adm acts intake verdicts lim='{}' ev=null prof='' reg
   reg=$(pipeline_registry) || return 1
   stop=$({ $BENCH_STOPPED_CMD 2>/dev/null || :; } | jq -ce 'objects' 2>/dev/null) || stop=null
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || items=null
   fin=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - 86400))" +%F)" 2>/dev/null | jq -sc .) || fin=null
-  board=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce '.rows | arrays') || board=null
+  # The feed's one count of what waits (`.inbox`, the outbox plus every `## Inbox`) and of the agent backlog
+  # (`.totals.backlog`), read here and nowhere else: its lines age from the intake record below. The feed goes
+  # to jq as a file, never --arg: one argument is capped at 128 KB, and a 276 KB outbox made jq fail to start (ar-7260).
+  feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || feed=null
+  board=$(jq -ce '.rows' <<<"$feed" 2>/dev/null) || board=null
+  inbox=$(jq -ce '.inbox | select(.lines | arrays) | .lines | map(.text)' <<<"$feed" 2>/dev/null) || inbox=null
+  backlog=$(jq -ce '.totals.backlog | numbers' <<<"$feed" 2>/dev/null) || backlog=null
   rec=$($BENCH_STEPS_CMD 2>/dev/null | jq -ce 'select(.steps | arrays)') || rec=null
-  inbox=$($BENCH_INBOX_CMD 2>/dev/null | jq -ce 'arrays') || inbox=null
   verdicts=$(bench_read $BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
   adm=$(bench_read $BENCH_ADMISSION_CMD 2>/dev/null | jq -ce '.day | objects') || adm=null
   # A headroom.json older than a pass's 45 minutes is no answer (hub_core::capacity::headroom).
@@ -605,7 +597,7 @@ pipeline_json() {
   ev=$(ingest_flow "$t" "$(jq -c .flow <<<"$reg")") || ev=null
   jq -cn --argjson t "$t" --argjson reg "$reg" --argjson lim "$lim" --argjson stop "${stop:-null}" --argjson hr "${hr:-null}" \
      --arg prof "$prof" --argjson ev "$ev" --argjson in "$intake" \
-     --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") \
+     --slurpfile a <(printf '%s' "$items") --slurpfile d <(printf '%s' "$fin") --slurpfile i <(printf '%s' "$inbox") --slurpfile n <(printf '%s' "$backlog") \
      --slurpfile b <(printf '%s' "$board") --slurpfile r <(printf '%s' "$rec") --slurpfile v <(printf '%s' "${verdicts:-null}") \
      --slurpfile g <(printf '%s' "${ing:-null}") --slurpfile q <(printf '%s' "${adm:-null}") --slurpfile p <(printf '%s' "${acts:-null}") "$JQ_LIB"'
     def ts_epoch: strings | epoch // empty;   # fmt.sh epoch, and nothing for a missing or unreadable time
@@ -615,7 +607,7 @@ pipeline_json() {
     # that pass_record in fleet-dispatch wrote (a failed start has the gate "a start failed").
     def pass_why: if .outcome == "WORKED" then (if .floor then "started on a floor" else "started" end)
       else (.gate | if . == null or . == "" then "no gate recorded" else . end) end;
-    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $v[0] as $v | $q[0] as $q
+    $a[0] as $a | $d[0] as $d | $b[0] as $b | $r[0] as $r | $i[0] as $i | $n[0] as $n | $v[0] as $v | $q[0] as $q
     | ($g[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)}) end) as $g
     | ($p[0] | if . == null then null else map(. + {e: (.ts | ts_epoch)} | select(.e > $t - 86400)) end) as $p
     | def held($s; $f): if $a == null then null else $a | map(select(.state == $s)) | {n: length, ages: map(.[$f] | ts_epoch | mins)} end;
@@ -627,9 +619,10 @@ pipeline_json() {
                else ($g // [] | map(select((.action | IN("added", "filed", "moved")) and (.text | type) == "string")) | group_by(.text) | map({key: .[0].text, value: (map(.e) | min)}) | from_entries) as $first
                  | {n: ($i | length), ages: [$i[] | $first[.] | numbers | mins],
                     why: (if $g == null then null else [$g[] | select(.e > $t - 86400 and (.action | IN("dup", "dropped", "refused", "left", "sweep-stopped"))) | .action] | tally end)} end),
-       backlog: (if $b == null or $a == null or $prof == "" then null
+       # n is the board feed one count; ages and why sample the open rows of this profile, as the inbox ones sample its intake record
+       backlog: (if $b == null or $a == null or $prof == "" or $n == null then null
                  else ($v // [] | map(select(.lane == "agent")) | map({key: "\(.project):\(.key)", value: .}) | from_entries) as $vk
-                   | $open | {n: length, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
+                   | $open | {n: $n, ages: map((.since // "") + "T00:00:00Z" | ts_epoch | mins),
                        why: (if $v == null then null else map($vk["\(.project):\(.id)"] | if . then "\(.verdict): \(.rule)" else "no verdict yet" end) | tally end)} end),
        promote: (if $q == null then null else {n: $q.held, ages: [], why: ($q.why | to_entries | map({reason: .key, n: .value}) | top)} end),
        queued: (held("queued"; "ready") | if . == null then . else . + {why: ($a | map(select(.state == "queued")

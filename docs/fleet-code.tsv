@@ -1454,7 +1454,6 @@ fleet-bench	chain_plans	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_routes	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_queue	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_pipeline	.local/src/fleet-bench/lib/chain.sh
-fleet-bench	inbox_lines	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	ingest_flow	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	pipeline_json	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	pipeline_check	.local/src/fleet-bench/lib/chain.sh

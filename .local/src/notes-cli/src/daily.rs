@@ -947,18 +947,12 @@ fn collect_inbox(p: &Profile, dirs: &[(String, PathBuf)]) -> InboxDay {
         .iter()
         .map(|(k, s)| (k.clone(), config::wikilink(&p.vault, s)))
         .collect();
-    let mut waiting = crate::outbox::lines(p).unwrap_or_default();
-    let mut seen = std::collections::HashSet::new();
-    waiting.retain(|l| seen.insert(l.text.clone()));
+    let waiting = crate::waiting::outbox(p);
     // Each sheet's `## Inbox` that holds lines, both lanes.
     let mut inboxes: Vec<(String, bool, usize)> = Vec::new();
-    for (n, _) in dirs {
+    for (n, d) in dirs {
         for lane in [Lane::Human, Lane::Agent] {
-            let count = sheets
-                .get(&(n.clone(), lane == Lane::Agent))
-                .and_then(|s| fs::read_to_string(s).ok())
-                .map(|c| crate::sheet::inbox_lines(&c).len())
-                .unwrap_or(0);
+            let count = crate::waiting::sheet_lines(d, lane).len();
             if count > 0 {
                 inboxes.push((n.clone(), lane == Lane::Agent, count));
             }
@@ -1082,9 +1076,10 @@ fn render_inbox(day: &InboxDay, score: Option<&str>) -> status::Page {
     status::Page {
         feed: status::Feed::Inbox,
         stat: Some(format!(
-            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {} in the outbox, {} captured{}",
+            "{}: {filed} filed, {joined} joined, {planned} planned, {added} added by sessions, {left} left, {} asked you, {refused} refused, {} waiting ({} in the outbox), {} captured{}",
             day.today,
             day.asks.len(),
+            day.waiting.len() + day.inboxes.iter().map(|(_, _, n)| n).sum::<usize>(),
             day.waiting.len(),
             day.captures.len(),
             score.map(|s| format!("; triage score {s}")).unwrap_or_default()

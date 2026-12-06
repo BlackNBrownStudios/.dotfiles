@@ -520,6 +520,10 @@ pub struct Totals {
     pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
+    /// Agent rows no item has picked up: `agent` less the ones `agent_running` and
+    /// `agent_queued` count: fleet-bench folds it into the snapshot, and the Flow rail's backlog
+    /// node reads it there. 0 from a notes that predates it.
+    pub backlog: usize,
     pub playtest: usize,
     pub epic_open: usize,
     pub epic_backlog: usize,
@@ -770,6 +774,21 @@ pub struct Feed {
     /// `totals` in the CLI's words (notes-cli `board::tiers`), the tiers line; `None` from a
     /// notes that predates it, so a view shows no line, never a 0.
     pub tiers: Option<String>,
+    /// What waits on the human: the outbox plus every sheet's `## Inbox`, counted once by
+    /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
+    #[serde(rename = "inbox")]
+    pub waiting: Option<Waiting>,
+}
+
+/// The feed's `inbox` (notes-cli `waiting::Waiting`): the one count of what waits.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Waiting {
+    pub total: usize,
+    /// The outbox's lines, deduped by text.
+    pub outbox: usize,
+    /// The `## Inbox` lines of every project sheet, both lanes.
+    pub sheets: usize,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -811,9 +830,13 @@ impl Feed {
         rows
     }
 
-    /// Lines still in the inboxes of `scope`'s project, or of every project with no scope: rows
-    /// the triager has not filed.
+    /// Lines still in the inboxes of `scope`'s project, or what waits fleet-wide with no scope:
+    /// the feed's own total (the outbox included), and the project entries' sum from a notes
+    /// that predates it.
     pub fn inbox(&self, scope: Option<(&str, &str)>) -> usize {
+        if let (None, Some(w)) = (scope, &self.waiting) {
+            return w.total;
+        }
         self.projects
             .iter()
             .filter(|p| {

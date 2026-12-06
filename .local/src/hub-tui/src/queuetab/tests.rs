@@ -65,7 +65,7 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
         q,
         v,
         c,
-        (&Rail::build(Some(q), None, &stages(), None, now()), false),
+        (&Rail::build(Some(q), None, &stages(), now()), false),
         Palette { no_color: true },
         now(),
         w,
@@ -194,7 +194,7 @@ fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
         !s.contains("done since") && !s.contains("to PR median"),
         "{s}"
     );
-    let rail = Rail::build(Some(&q), None, &stages(), None, now());
+    let rail = Rail::build(Some(&q), None, &stages(), now());
     let facts = |k: &str| {
         rail.nodes
             .iter()
@@ -223,7 +223,7 @@ fn the_flow_verdict_lines_wear_their_level_under_the_step_they_name() {
             q,
             &all(),
             None,
-            (&Rail::build(Some(q), None, &stages(), None, now()), false),
+            (&Rail::build(Some(q), None, &stages(), now()), false),
             p,
             now(),
             160,
@@ -650,7 +650,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
             &q,
             v,
             None,
-            (&Rail::build(Some(&q), None, &stages(), None, now()), false),
+            (&Rail::build(Some(&q), None, &stages(), now()), false),
             Palette { no_color: true },
             now(),
             120,

@@ -157,6 +157,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
         sprints: Vec::new(),
         windows: Vec::new(),
         tiers: String::new(),
+        inbox: Default::default(),
     };
     let layout = config::board_layout().unwrap_or_default();
     for name in layout.sort(config::all_profile_names()?) {
@@ -165,6 +166,7 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
         };
         feed.rows
             .extend(focus_rows(&name, &daily::today_path(&p), today));
+        feed.inbox.add_outbox(&name, crate::waiting::outbox(&p));
         let automation = config::automation(&name);
         for (proj, summary) in daily::discover_project_dirs(&p) {
             let Some(dir) = summary.parent() else {
@@ -201,6 +203,10 @@ pub fn print_json(done_days: Option<i64>, with_later: bool) -> Result<i32> {
                 true => later_rows(&name, &proj, dir, today),
                 false => Vec::new(),
             };
+            for lane in [Lane::Human, Lane::Agent] {
+                let lines = crate::waiting::sheet_lines(dir, lane);
+                feed.inbox.add_sheet((&name, &proj), lane, lines);
+            }
             fp.automation = automation;
             for r in rows.iter_mut().chain(&mut done).chain(&mut later) {
                 r.automation = automation;

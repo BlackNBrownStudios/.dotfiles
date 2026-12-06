@@ -532,6 +532,7 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             queued: 1,
             human: 2,
             agent: 1,
+            backlog: 1,
             playtest: 1,
             ..Default::default()
         },
