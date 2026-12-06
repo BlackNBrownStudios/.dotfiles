@@ -16,7 +16,7 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               `".agent" / "<name>"`) is in the registry
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
-              fewer (lower the pin), so the count only falls
+              fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
   --dirs      every top-level entry of the live store (--store, $AGENT_STORE_DIR, else ~/.agent)
               is in the registry, and every entry exists unless it is `lazy`; skipped with no store
 The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines.
@@ -37,6 +37,9 @@ REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__))
 REGISTRY_REL = ".config/agent-stores/stores.json"
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
 HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
+# Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
+# path glob. Its store names still count for --names; only the --paths count skips it.
+LITERAL = {".claude/settings.json"}
 PARTS = ["registry", "names", "paths", "dirs"]
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
@@ -109,7 +112,7 @@ def scan_tree(root):
                 for m in rx.finditer(ln):
                     n = m.group(1).rstrip(".")
                     names.setdefault(n, rel)
-        if hit:
+        if hit and rel not in LITERAL:
             spelled.append(rel)
     return spelled, names
 

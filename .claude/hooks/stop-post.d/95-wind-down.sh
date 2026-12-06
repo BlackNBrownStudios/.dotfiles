@@ -28,12 +28,13 @@ hook_context "$STDIN_JSON"
 # A request is consumed by its own session's next Stop. One whose session ended first
 # (window closed by hand, process killed) is never consumed; 54 of 65 had piled up by
 # 2026-10-28, back to July. A day is long past any real deferral, so reap those here.
-find "$HOME/.agent/spin-down" -maxdepth 1 \( -name '*.request' -o -name '*.fired' \) -mmin +1440 -delete 2>/dev/null || true
+SPIN_DIR="$(store_dir spin-down --write)" || exit 0
+find "$SPIN_DIR" -maxdepth 1 \( -name '*.request' -o -name '*.fired' \) -mmin +1440 -delete 2>/dev/null || true
 if [ -n "$SID" ]; then
-  SENTINEL="$HOME/.agent/spin-down/${SID}.request"
+  SENTINEL="$SPIN_DIR/${SID}.request"
 else
   hook_project_name
-  SENTINEL="$HOME/.agent/spin-down/$PROJECT_NAME.request"
+  SENTINEL="$SPIN_DIR/$PROJECT_NAME.request"
 fi
 
 [ -f "$SENTINEL" ] || exit 0

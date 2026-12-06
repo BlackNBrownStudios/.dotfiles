@@ -49,7 +49,8 @@ hook_project_name
 # Only refresh an anchor that already exists. Scaffolding one is a deliberate act
 # (`/project-index`), and a Stop hook that mints project files for every directory
 # anyone opens is how ~/.agent filled with namespaces nobody reads.
-[ -f "$HOME/.agent/anchors/$PROJECT_NAME.md" ] || exit 0
+ANCHORS="$(store_dir anchors)" || exit 0
+[ -f "$ANCHORS/$PROJECT_NAME.md" ] || exit 0
 
 timeout 20 "$REGEN" "$PROJECT_NAME" >/dev/null 2>&1 || true
 

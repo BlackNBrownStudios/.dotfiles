@@ -18,7 +18,9 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../.."
 # shellcheck source=/dev/null
 . "$here/.local/lib/caller.sh" 2>/dev/null && caller_headless && exit 0
 
-ledger="${PLAN_LEDGER:-$HOME/.agent/plans/approved.jsonl}"
+# shellcheck source=/dev/null
+. "$here/.local/lib/agent-store.sh" 2>/dev/null || exit 0
+ledger="${PLAN_LEDGER:-$(store_dir plans --write)/approved.jsonl}" || exit 0
 cwd=$(jq -r '.cwd // empty' <<<"$INPUT")
 # shellcheck source=/dev/null
 . "$here/.local/lib/plan-phases.sh" 2>/dev/null

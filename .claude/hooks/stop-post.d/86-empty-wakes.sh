@@ -45,7 +45,7 @@ TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$PAYLOAD" 2>/dev/null)
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 [ -f "$TRANSCRIPT" ] || exit 0
 
-LABELS="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}/labels/$SID"
+LABELS="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}/labels/$SID" || exit 0
 
 PAGED="$EMPTY_WAKE_STATE/$SID.paged"
 # Set on this run's first block: a page means a block was given and the session kept spinning.
