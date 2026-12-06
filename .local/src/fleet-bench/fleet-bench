@@ -78,11 +78,12 @@
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
 #                                id "pre-log"), with each source's arrivals per day over N days (INFLOW_DAYS, 14), how they ended
 #                                (closed by PR, done with no PR, dropped, dup, still open) and the age of its open rows; --json lists each source's open_ids
-#   fleet-bench board [--json] [--vs FILE] [--oldest N]
+#   fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree
 #                                the board-cleanup report: per board, the open agent-lane rows by category (priority, doing with no
 #                                live queue item, untriaged, no detail, no brief, no points, no epic, older than 14 and 30 days,
 #                                notes doctor findings), the room and chain lines, and the N oldest rows (BOARD_OLDEST, 5);
-#                                --vs reads an earlier --json and prints before against after
+#                                --vs reads an earlier --json and prints before against after; --tree lists every open row of
+#                                both lanes as epic trees per board, with who acts on each (you, agent and its item) and why
 #   fleet-bench churn [--days N] [--json|--check]
 #                                agent-runtime's churn a local day (N, default 7, complete days and today so far): dotfiles merges, rows
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.

@@ -529,7 +529,7 @@ shared_items() {
 cmd_check() {
   require_table
   mkdir -p "$LEDGER" || die "cannot create $LEDGER"
-  fleet-sessions --write >/dev/null || { echo "$NAME: fleet-sessions --write failed" >&2; return 2; }
+  state_refresh "$STATE_FILE" || { echo "$NAME: could not refresh the state document" >&2; return 2; }
   blocked_sample
   infra_sample
   # Parks act on sessions, so only the runner or the lease holder takes the checkpoint.

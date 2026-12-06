@@ -178,6 +178,8 @@ unset _k _v
 . "$SHEPHERD_BIN/../lib/board-keys.sh"   # key_watch: the watch a red item's title names
 # shellcheck source=../lib/live-sessions.sh
 . "$SHEPHERD_BIN/../lib/live-sessions.sh" || exit 1   # live_session_rows: pass_entry's running pass
+# shellcheck source=../lib/fleet-state-doc.sh
+. "$SHEPHERD_BIN/../lib/fleet-state-doc.sh" || exit 1   # state_refresh: the document, refreshed by its one writer
 # agentctl-run's lib, beside this script: calls.sh writes each pass's cost line (pass_cost) and
 # budget.sh checks the conf's day and hour caps over those lines before a pass starts.
 AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
