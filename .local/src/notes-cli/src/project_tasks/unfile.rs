@@ -23,6 +23,11 @@ pub fn unfile(
     if why.is_empty() {
         bail!("unfile needs --why: what the row needs before it is work");
     }
+    // The why goes into the row's marker after the Inbox is written, so one that would break the
+    // marker is refused before anything is.
+    if why.contains(['\n', '\r']) || why.contains("-->") {
+        bail!("unfile's --why goes in the row's marker: one line, no `-->`");
+    }
     let Some((_, content)) = sheet_and_content(p, name, lane)? else {
         eprintln!("'{name}' has no {} sheet", lane.name());
         return Ok(1);

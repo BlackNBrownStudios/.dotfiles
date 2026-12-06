@@ -86,6 +86,9 @@ fn unfile_refuses_a_started_row_a_parent_and_a_row_with_no_id() {
     let bare = Pick::new("no id yet", false).unwrap();
     let no_id = unfile(&v.p, &v.log, "scratch", &bare, "x", Lane::Human).unwrap_err();
     assert!(no_id.to_string().contains("a row with an id"), "{no_id}");
+    let sc1 = Pick::new("sc-1", false).unwrap();
+    let marker = unfile(&v.p, &v.log, "scratch", &sc1, "a --> b", Lane::Human).unwrap_err();
+    assert!(marker.to_string().contains("no `-->`"), "{marker}");
     assert_eq!(v.read(), before);
     // NEGATIVE CONTROL: the child itself has no children and goes.
     assert_eq!(

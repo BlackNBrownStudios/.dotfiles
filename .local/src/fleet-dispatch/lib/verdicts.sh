@@ -409,8 +409,8 @@ skip_exits() {
 owner_exit() { if [ "$1" = human ]; then echo sheet; else echo ask; fi; }
 
 # exit_why <rule> <verdict json> -> the why an inbox exit records on the row's drop: "dispatch skipped it", which
-# judge-eval's skip_move reads.
-exit_why() { echo "dispatch skipped it ($1): $(jq -r '.reason // ""' <<<"$2")"; }
+# judge-eval's skip_move reads, then the judge's reason on one line of plain ASCII, no # (a tag) or <> (a marker end).
+exit_why() { echo "dispatch skipped it ($1): $(jq -r '.reason // ""' <<<"$2" | tr -cd ' -~\n' | tr '\n' ' ' | tr -d '#<>' | sed 's/ *$//')"; }
 
 # story_slug <project> <row id> <board json> -> the queue item the row's last `item: <slug>` line names (file_story
 # writes it last), when that item is open and has no row of its own; nothing, and exit 1, otherwise.
@@ -576,39 +576,48 @@ exits_pass() {
 
 # route_rows <row-state json file> [--dry-run] -- each row the record reads unowned taken to its owner (QUEUE.md, Board
 # contract): a shaping row unfiled to its project's Inbox, where the planner shapes it; a human row with no gate of its
-# own (a kind turned off, a park) put to the human by one start/drop gate ask (ask_gate_row), any other answer to which
-# sends it to the Inbox (settle_answered_gates); once, so a row a start answer did not free is not asked again. An epic, a row behind a gate (an #rbw/ or #hold/row- start would not
-# clear) and a row of any other state stay, for starved to name (stuck_rows). At most DISPATCH_EXIT_MAX moves a run (0
-# is no cap), as skip_exits. --dry-run prints `<inbox|ask> TAB <project> TAB <id> TAB <why>` per row and moves nothing.
+# own (a kind turned off, a park), and a shaping row the planner already planned (a goal: line) or an open row gates
+# #after/ on (an unfile would leave that gate dead, ar-1380), put to the human by one start/drop gate ask (ask_gate_row),
+# any other answer to which sends it to the Inbox (settle_answered_gates). A row is asked once ($ROUTE_ASKED), so one a
+# start answer did not free is left for starved, not asked again. An epic, a row on an open ask, a row behind another
+# gate (an #rbw/ or #hold/row- start would not clear) and a row of any other state stay, for starved to name
+# (stuck_rows). At most DISPATCH_EXIT_MAX moves a run (0 is no cap), as skip_exits. --dry-run prints
+# `<inbox|ask> TAB <project> TAB <id> TAB <why>` per row and moves nothing.
 route_rows() {
-  local dry='' board rows prof p id state why body text aid moved=0
+  local dry='' board rows to prof p id why body text aid moved=0
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
-  rows=$(jq -r --slurpfile b <(printf '%s\n' "$board") '
+  rows=$(jq -r --slurpfile b <(printf '%s\n' "$board") --rawfile asked <(cat "$ROUTE_ASKED" 2>/dev/null) '
     ($b[0].rows // [] | map(select(.id != null and .lane == "agent")) | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
+    | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
+        | {key: .[6:], value: true}] | from_entries) as $gated
+    | ($asked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and (.state | IN("shaping", "human"))) | . as $r | $by["\(.project)\t\(.key)"] as $row
-    | select($row != null and ($row.type // "") != "epic" and ($r.state == "shaping"
-        or (($r.why | startswith("#") | not) and (($row.tags_cased // $row.tags // []) | any(startswith("ask/")) | not))))
-    | [$row.profile // "-", .project, .key, .state, (.why | gsub("[\t\n]"; " ")), $row.raw] | join("\u001f")' "$1") ||
+    | select($row != null and ($row.type // "") != "epic" and (($row.tags_cased // $row.tags // []) | any(startswith("ask/")) | not))
+    | (if $r.state == "shaping" and (any($row.details[]?; test("^goal:"; "i")) | not) and ($gated[$r.key] | not) then "inbox"
+       elif ($r.state == "human" and ($r.why | startswith("#"))) or $was["\($r.project)\t\($r.key)"] then empty
+       else "ask" end) as $to
+    | [$to, $row.profile // "-", .project, .key, (.why | gsub("[\t\n]"; " ")), $row.raw] | join("\u001f")' "$1") ||
     { say "route: the row-state record $1 did not parse"; return 1; }
-  while IFS=$'\x1f' read -r prof p id state why body; do
+  while IFS=$'\x1f' read -r to prof p id why body; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
     [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || break
-    if [ "$state" = shaping ]; then
-      [ -z "$dry" ] || { printf 'inbox\t%s\t%s\t%s\n' "$p" "$id" "$why"; continue; }
+    [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$to" "$p" "$id" "$why"; continue; }
+    # The why goes into a drop stamp or an ask: one line of plain ASCII, no # (a tag), <> (a marker end) or ".
+    why=$(tr -cd ' -~' <<<"$why" | tr -d '#<>"' | cut -c1-300)
+    if [ "$to" = inbox ]; then
       np "$prof" ptask "$p" --agent unfile --why "dispatch routes it to the planner: $why" "$id" </dev/null >/dev/null 2>&1 ||
         { say "route: notes would not unfile $p $id to its Inbox"; continue; }
       logline "route: unfiled $p agent row $id to its Inbox ($why)"
     else
-      [ -z "$dry" ] || { printf 'ask\t%s\t%s\t%s\n' "$p" "$id" "$why"; continue; }
       body=${body#- \[?\] }; body=${body%%<!--*}
       text=$(sed -E 's/[^ -~]|[#"]//g' <<<"$body" | cut -c1-120)
-      why=$(tr -cd ' -~' <<<"$why" | tr -d '#"' | cut -c1-300)
       aid=$(ask_gate_row "$prof" "$p" "$id" "start=start the row as agent work as it reads now|drop=drop the row from the board" drop \
         "a row dispatch does not start as it reads is not agent work until someone says it is" \
         "$id is a row on the $p board: \"$text\". Dispatch does not start it ($why). Dispatch holds it until this is answered; any other answer sends it to the $p Inbox to be reshaped." \
         "Start board row $id as agent work, or drop it?") || { say "route: the ask for $p $id did not post or gate the row"; continue; }
+      mkdir -p "${ROUTE_ASKED%/*}" && printf '%s\t%s\n' "$p" "$id" >> "$ROUTE_ASKED"
       logline "route: asked about $p agent row $id ($why): ask $aid"
     fi
     moved=$(( moved + 1 ))

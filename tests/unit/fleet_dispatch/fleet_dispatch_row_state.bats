@@ -201,7 +201,7 @@ contract_board() {
   assert_line --index -1 'board_unowned_rows=0'
 }
 
-@test "route: an unowned shaping row is unfiled to its Inbox, an unowned human row with no gate of its own gets one start/drop ask; the rest stay" {
+@test "route: an unowned shaping row is unfiled to its Inbox; a human row with no gate of its own, or a shaping row an open row gates on, gets one start/drop ask, once; the rest stay" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   gate_rbw
@@ -211,23 +211,42 @@ contract_board() {
   row game agent gs-3 "- [ ] feat(game): split me first $T #plan <!-- id:gs-3 -->"
   row game agent go-3 "- [ ] design(game): a new menu look $T #low <!-- id:go-3 -->"
   row game agent go-6 "- [ ] fix(game): a key nobody asked for $T #rbw/infra/key2 <!-- id:go-6 -->"
+  # gs-4 is shaping too, but gm-2 waits #after/ on it: an unfile would leave that gate dead (ar-1380), so it is asked.
+  row game agent gs-4 "- [ ] feat(game): split me too $T #plan <!-- id:gs-4 -->"
+  row game agent gm-2 "- [ ] fix(game): after the split $T #after/gs-4 <!-- id:gm-2 -->"
+  # gs-5 is shaping and already on an ask: the ask owns it.
+  row game agent gs-5 "- [ ] feat(game): asked already $T #plan #ask/q1/start <!-- id:gs-5 -->"
   run cmd_route --dry-run
   assert_success
   assert_line --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
   assert_line $'ask\tgame\tgo-3\tkind design is off, and no ask puts it to the human'
-  # NEGATIVE CONTROL: a ready row and a row behind an #rbw/ gate (which a start answer would not clear) stay.
+  assert_line --regexp $'^ask\tgame\tgs-4\t'
+  # NEGATIVE CONTROL: a ready row, a row behind an #rbw/ gate (which a start answer would not clear), a row on an open
+  # ask and the row that waits behind gs-4 stay.
   refute_output --partial 'gm-1'
   refute_output --partial 'go-6'
+  refute_output --partial 'gs-5'
+  refute_output --partial 'gm-2'
   ! grep -qsE ' unfile |agent-ask post' "$NOTES_FIXTURE/calls.log" || fail "the dry run moved a row"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  assert_output --partial 'routed 2 unowned row(s) to their owner'
-  grep -q 'ptask game --agent unfile --why dispatch routes it to the planner: #plan.* gs-3$' "$NOTES_FIXTURE/calls.log" || fail "gs-3 not unfiled: $(cat "$NOTES_FIXTURE/calls.log")"
+  assert_output --partial 'routed 3 unowned row(s) to their owner'
+  # the why loses its # on the way into the drop stamp, where it would read as a tag
+  grep -q 'ptask game --agent unfile --why dispatch routes it to the planner: plan, waits.* gs-3$' "$NOTES_FIXTURE/calls.log" || fail "gs-3 not unfiled: $(cat "$NOTES_FIXTURE/calls.log")"
+  ! grep -q 'unfile .* gs-4$' "$NOTES_FIXTURE/calls.log" || fail "gs-4 was unfiled under gm-2's gate"
+  grep -q '^agent-ask post .*Start board row gs-4 as agent work' "$NOTES_FIXTURE/calls.log" || fail "no ask for gs-4"
   grep -q '(was gs-3)$' "$NOTES_FIXTURE/inbox.game" || fail "no Inbox line for gs-3"
   grep -q '^agent-ask post .*--recommend drop .*Start board row go-3 as agent work, or drop it?' "$NOTES_FIXTURE/calls.log" || fail "no ask for go-3"
   grep -q '#ask/ask-1/start.*id:go-3' "$NOTES_FIXTURE/rows.game.agent" || fail "go-3 not gated on its ask"
-  run grep -E 'gm-1|go-6' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'gm-1|go-6|gs-5' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # Asked once: a start answer clears go-3's gate, the kind is still off, and the next route leaves it for starved.
+  sed -i 's| #ask/ask-1/start||' "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route
+  assert_success
+  run grep -E '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
