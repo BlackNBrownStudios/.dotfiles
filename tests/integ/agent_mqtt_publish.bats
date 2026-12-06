@@ -920,9 +920,23 @@ seed_projects() {
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
   assert_equal "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" "$as_of"
-  touch -d "5 minutes ago" "$sent"
+  touch -d "5 minutes ago" "$sent" "$HOME/.local/state/agent-mqtt/projects.tried"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+}
+
+@test "projects: a hub that fails is tried once per PROJECTS_TTL, not on every run" {
+  "$PUB" --quiet
+  "$PUB" --full --quiet
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+  # NEGATIVE CONTROL: once the last try is past the TTL, hub runs again and its document goes out.
+  seed_projects
+  touch -d "5 minutes ago" "$HOME/.local/state/agent-mqtt/projects.tried"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  assert_equal "$(jq -r '.cards[0].name' <<< "$(payload agents/testhost/summary/projects)")" web
 }
 
 # ar-3920: summary/feed says whether this host holds the fleet lease, so home-config's AgentFeedFrozen
