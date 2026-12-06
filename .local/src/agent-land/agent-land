@@ -154,8 +154,8 @@ CHECKS_WATCH_INTERVAL=30 # gh's default is 10s; a check takes minutes
 CHECKS_WATCH_TIMEOUT="${AGENT_LAND_CHECKS_WATCH_TIMEOUT:-600}" # mechanism: bound one gh pr checks --watch (a check left IN_PROGRESS with conclusion SUCCESS never exits)
 CHECKS_WAIT_TIMEOUT="${AGENT_LAND_CHECKS_WAIT_TIMEOUT:-3600}"  # the cap on one whole checks wait, either forge (the slowest PR run seen: 42m, playground 2026-11-22)
 # A re-run makes its new attempt within seconds of the request, so a run reading queued with no new job past
-# this long never started (rerun_stuck): the dotfiles PR gate budget, 5 min of gate work (~/.local/src/docs/ci.md, Budgets).
-RERUN_START_BUDGET="${AGENT_LAND_RERUN_START_BUDGET:-300}" # mechanism: the CI budget ci.md sets, not an operator choice
+# this long never started (rerun_stuck): the dotfiles PR gate budget, 8.5 min of gate work (~/.local/src/docs/ci.md, Budgets).
+RERUN_START_BUDGET="${AGENT_LAND_RERUN_START_BUDGET:-510}" # mechanism: the CI budget ci.md sets, not an operator choice
 # A dispatched session waiting on checks past the prompt cache TTL (1h) pays a full cache rewrite on its next call
 # (telemetry lever 1, ar-6496). So once its landing has waited HANDOFF_AFTER s (0 turns it off), wait_handoff
 # hands the item off to review awaiting this PR and exits 6; own_parked_pr then starts a lander or a fix-ci session on the checks.

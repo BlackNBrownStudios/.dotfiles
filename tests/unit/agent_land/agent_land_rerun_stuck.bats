@@ -40,7 +40,7 @@ old_jobs() {
   fake_sleep
   run "$LAND" 42 --item ship
   assert_failure 1
-  assert_output --partial 'checks failed: the re-run of shell tests run 46930091495, asked for 30m ago, never started: it is still attempt 1 with no new job, past the 5m CI budget, so its failed jobs stand: rust (crates), gate. gh run cancel 46930091495, then gh run rerun 46930091495 --failed'
+  assert_output --partial 'checks failed: the re-run of shell tests run 46930091495, asked for 30m ago, never started: it is still attempt 1 with no new job, past the 8m CI budget, so its failed jobs stand: rust (crates), gate. gh run cancel 46930091495, then gh run rerun 46930091495 --failed'
   refute_output --partial 'checks: green'
   refute_output --partial 'never registered'
   run grep -c 'pr merge' "$LOG"
@@ -54,7 +54,7 @@ old_jobs() {
   fake_sleep
   run "$LAND" 42 --item ship
   assert_success
-  assert_output --partial 'has not started (still attempt 1, no new job); waiting up to 5m'
+  assert_output --partial 'has not started (still attempt 1, no new job); waiting up to 8m'
   assert_line 'landed #42'
   run grep -c '^sleep 60$' "$LOG"
   assert_output 2
