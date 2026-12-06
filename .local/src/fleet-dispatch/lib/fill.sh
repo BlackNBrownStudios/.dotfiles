@@ -395,6 +395,18 @@ promote_refused() {
   say "could not queue $project row, un-started: $id ($out)"
 }
 
+# row_item_tags <tags> <row line> -> the tags with the item tag of each row hashtag that carries one, each
+# once; a tag in the row's id comment is not the row's. #requested puts the item in the requested class
+# (classes.json); #needs/cluster gives it needs:cluster, which cluster_login_item routes to the machine
+# with the cluster login and rbw.
+row_item_tags() {
+  local tags=$1 words=${2%%<!--*} pair
+  for pair in requested:requested needs/cluster:needs:cluster; do
+    [[ " $tags " != *" ${pair#*:} "* && "$words" =~ (^|[[:space:]])#${pair%%:*}([[:space:]]|$) ]] && tags="${tags:+$tags }${pair#*:}"
+  done
+  printf '%s\n' "$tags"
+}
+
 # promote <row> <tags> <task> [repeat] [mode] -- claim the open row on its board, then add it to the queue
 # under its id, at the row's priority (as a plan item for mode plan); a row that cannot be added is un-started again. The start stamps an id
 # on a row with none; a row still without one (its project has no code) is refused, since nothing
@@ -471,14 +483,8 @@ promote() {
     say "skip $project: row has no id and start gave it none (no code in project-map.json?), un-started: $key"
     return 1
   fi
-  # A #requested row's item carries the tag, which puts it in the requested class (classes.json).
-  [[ " $tags " == *" requested "* ]] || [[ ! "${line%%<!--*}" =~ (^|[[:space:]])#requested([[:space:]]|$) ]] ||
-    tags="${tags:+$tags }requested"
+  tags=$(row_item_tags "$tags" "$line")
   ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
-  # A #needs/cluster row's run needs the cluster login or rbw: its item carries needs:cluster, which
-  # cluster_login_item routes.
-  [[ " $tags " == *" needs:cluster "* ]] || [[ ! "${line%%<!--*}" =~ (^|[[:space:]])#needs/cluster([[:space:]]|$) ]] ||
-    tags="${tags:+$tags }needs:cluster"
   # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order and the sprint floor read the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
