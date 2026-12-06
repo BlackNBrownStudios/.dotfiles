@@ -29,10 +29,12 @@ import re
 import subprocess
 import sys
 
-HOME = os.path.expanduser("~")
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from dotfiles_tree import HOME, TREES, code_lines, private_root  # noqa: E402
+from rust_tests import is_rust_test_file  # noqa: E402
+
 REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 REGISTRY_REL = ".config/agent-stores/stores.json"
-TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
 HELPERS = {".local/lib/agent-store.sh", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
 PARTS = ["registry", "names", "paths", "dirs"]
@@ -44,18 +46,11 @@ NAME_RES = [
     re.compile(r"\.agent/" + NAME),
     re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
 ]
-COMMENT_RE = re.compile(r"^\s*(#|//)")
 
 
 def die(msg, code=2):
     print(f"agent-store-check: {msg}", file=sys.stderr)
     sys.exit(code)
-
-
-def private_root():
-    p = os.environ.get("DOTFILES_PRIVATE") or os.path.join(HOME, ".dotfiles-private")
-    r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return p if r.returncode == 0 and os.path.realpath(r.stdout.strip()) == os.path.realpath(p) else None
 
 
 def load_registry(root):
@@ -75,8 +70,8 @@ def writers_of(entry):
 
 
 def is_test(rel):
-    parts = rel.split("/")
-    return "tests" in parts[:-1] or "test" in parts[:-1] or parts[-1] in ("tests.rs", "test.rs")
+    parts = rel.split("/")[:-1]
+    return "tests" in parts or "test" in parts or is_rust_test_file(rel)
 
 
 def code_files(root):
@@ -93,21 +88,20 @@ def code_files(root):
     return out
 
 
-def code_lines(root, rel):
+def file_code_lines(root, rel):
     try:
         with open(os.path.join(root, rel), encoding="utf-8") as f:
-            text = f.read()
+            return code_lines(f.read().splitlines())
     except (OSError, UnicodeDecodeError):
         return []
-    return [ln for ln in text.splitlines() if not COMMENT_RE.match(ln)]
 
 
-def scan(root):
+def scan_tree(root):
     """(files spelling the home, {store name: first file spelling it})."""
     spelled, names = [], {}
     for rel in code_files(root):
         hit = False
-        for ln in code_lines(root, rel):
+        for ln in file_code_lines(root, rel):
             if HOME_RE.search(ln):
                 hit = True
             for rx in NAME_RES:
@@ -211,7 +205,7 @@ def main(argv):
     if verb == "check":
         parts = parts or PARTS
         bad = []
-        spelled, names = scan(root) if {"names", "paths"} & set(parts) else ([], {})
+        spelled, names = scan_tree(root) if {"names", "paths"} & set(parts) else ([], {})
         if "registry" in parts:
             bad += check_registry(root, reg)
         if "names" in parts:
@@ -227,14 +221,14 @@ def main(argv):
                   if spelled else f"ok: {len(stores)} stores")
         return 1 if bad else 0
     if verb == "count":
-        spelled, _ = scan(root)
+        spelled, _ = scan_tree(root)
         ws = [len(writers_of(e)) for e in stores.values()]
         c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
              "no_writer": ws.count(0), "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}
         print(json.dumps(c) if as_json else " ".join(f"{k}={v}" for k, v in c.items()))
         return 0
     if verb == "files":
-        print("\n".join(scan(root)[0]))
+        print("\n".join(scan_tree(root)[0]))
         return 0
     if verb == "list":
         s = store_path(store)
