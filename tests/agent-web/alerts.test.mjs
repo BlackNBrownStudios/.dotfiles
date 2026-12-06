@@ -79,7 +79,7 @@ test("the sections come in the layout's order, each open: the strip, then one in
   // Each fold's head is its title and count, toned by its own level; the state chips break the firing count down.
   assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
   assert.match(h, /data-ts="trip"[^>]*><span class="tl">TRIP<\/span><span class="tv">1<\/span>/);
-  assert.match(h, /<span class="cchip bad">FIRING<\/span><\/span><\/div>/, "the tab's head row is the level chip alone");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">FIRING<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with the level chip");
   assert.match(show(data({ tone: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
   // Health and Firing show; the rest wait behind the strip.
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="health" id="sec-health"/);
