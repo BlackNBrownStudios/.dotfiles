@@ -306,7 +306,8 @@ plan_epic_settle() {
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
-: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$PLAN_STORE}"
+# PLAN_STORE is unset only where the load could not resolve it (no jq), which reads ~/.claude/plans alone.
+: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
