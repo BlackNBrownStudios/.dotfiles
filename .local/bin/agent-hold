@@ -297,11 +297,7 @@ cmd_set() {
     [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
     if [ -n "$in_agent" ]; then
       [ -n "$quote" ] || { echo "agent-hold set: an agent session sets a hold --by human only with --quote '<their words>', typed in this session; else set it under its own name" >&2; exit 2; }
-      # The words must be about this hold, so a stray "the" or "yes" from any message cannot stand for it.
-      names_word "$resource" "$quote" || { echo "agent-hold set: the quote does not name $resource; quote the human's words that ask for this hold" >&2; exit 1; }
-      local why
-      why="$("${AGENT_ASK:-agent-ask}" said --since "@$((now - HUMAN_QUOTE_SECS))" "$quote" 2>&1)" \
-        || { echo "agent-hold set: cannot set $resource as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
+      human_said set "$resource" "$quote" "$now"
     fi
   fi
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
@@ -617,6 +613,37 @@ settle_grant_asks() {
 # cmd_release <resource> [--by name] [--force]: exit 1 on a claim in force the caller does not
 # hold, unless --force. keep_asks=1 is the claim path's, which takes the resource again at
 # once, so no ask about it is settled as free.
+# human_said <verb> <resource> <quote> <now>: exit unless the quote, relayed by an agent session, names
+# <resource> and is words the human typed in this session in the last HUMAN_QUOTE_SECS (agent-ask said,
+# the relay's check). Set and release take the human's word the same way.
+human_said() {
+  local verb=$1 res=$2 quote=$3 now=$4 why
+  # The words must be about this hold, so a stray "the" or "yes" from any message cannot stand for it.
+  names_word "$res" "$quote" || { echo "agent-hold $verb: the quote does not name $res; quote the human's words that $verb it" >&2; exit 1; }
+  why="$("${AGENT_ASK:-agent-ask}" said --since "@$((now - HUMAN_QUOTE_SECS))" "$quote" 2>&1)" \
+    || { echo "agent-hold $verb: cannot $verb $res as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
+}
+
+# human_release <file> <resource> <by> <quote> <quoted>: the human's hold ends on the human's word, as
+# it was set on it: a session or sweep that read "only the human releases this" in its reason could
+# still run the release (ar-7723). Their own shell and agent-web's Flow switch are no session, so
+# --by human is their word; a session relays it with --quote, checked as set checks it. A hold past
+# its until is over, so anyone ends it. Exits 1 or 2 with why on stderr when the release is refused;
+# prints the audit note for a relayed release.
+human_release() {
+  local f=$1 resource=$2 by=$3 quote=$4 quoted=$5
+  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ]; }; then
+    echo "agent-hold release: --quote is the human's words a session relays, with --by human" >&2; exit 2
+  fi
+  [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f" || return 0
+  [ "$by" = human ] ||
+    { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
+  caller_in_session || return 0
+  [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
+  human_said release "$resource" "$quote" "$(date +%s)"
+  printf ' (on the human'"'"'s words: %s)\n' "$(cut -c1-200 <<<"$quote")"
+}
+
 cmd_release() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
@@ -651,25 +678,8 @@ cmd_release() {
       [ -z "$by" ] || note=" (released as $by)"
     fi
   fi
-  # The human's hold ends on the human's word, as it was set on it: a session or sweep that read
-  # "only the human releases this" in its reason could still run the release (ar-7723). Their own
-  # shell and agent-web's Flow switch are no session, so --by human is their word; a session relays
-  # it with --quote, checked as set checks it. A hold past its until is over, so anyone ends it.
-  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ]; }; then
-    echo "agent-hold release: --quote is the human's words a session relays, with --by human" >&2; exit 2
-  fi
-  if [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f"; then
-    [ "$by" = human ] ||
-      { echo "agent-hold release: the human set $resource ($reason), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
-    if caller_in_session; then
-      [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
-      names_word "$resource" "$quote" || { echo "agent-hold release: the quote does not name $resource; quote the human's words that release it" >&2; exit 1; }
-      local why now; now=$(date +%s)
-      why="$("${AGENT_ASK:-agent-ask}" said --since "@$((now - HUMAN_QUOTE_SECS))" "$quote" 2>&1)" \
-        || { echo "agent-hold release: cannot release $resource as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
-      note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
-    fi
-  fi
+  local said; said=$(human_release "$f" "$resource" "$by" "$quote" "$quoted") || exit $?
+  [ -z "$said" ] || note=$said
   local unit failed=""
   for unit in $(field "$f" lowered | tr ',' ' '); do
     # An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
