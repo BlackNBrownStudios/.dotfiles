@@ -254,7 +254,7 @@ contract_board() {
   contract_board
   run stuck_rows
   assert_output ''
-  row_state_write
+  run row_state_write; assert_success
   DISPATCH_ROUTE=''
   run stuck_rows
   assert_output --regexp '^go-5 \(game, waits\): #after/gx-404 never clears: '
@@ -266,7 +266,7 @@ contract_board() {
   DISPATCH_ROUTE=1
   run stuck_rows
   assert_output ''
-  row_state_write
+  run row_state_write; assert_success
   run stuck_rows
   assert_equal "${#lines[@]}" 10
   assert_line 'go-6 (game, human): #rbw/infra/key2 has no open ask for the human to add it'

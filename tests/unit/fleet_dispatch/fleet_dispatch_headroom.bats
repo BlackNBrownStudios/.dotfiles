@@ -32,7 +32,7 @@ load 'main'
   row game agent gm-9 "- [ ] feat(game): waits on the human $T #ask/live1 <!-- id:gm-9 -->"
   # A machine held by load still names the dead gate, as the pass's row-state record reads it, and fails.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; row_state_write
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'board rows gated on what can never clear:'
@@ -48,7 +48,7 @@ load 'main'
   row game agent gm-5 "- [x] feat(game): a row that was dropped $T <!-- id:gm-5 dropped: stale -->"
   row game agent gm-4 "- [ ] feat(game): waits on a dropped row $T #after/gm-5 <!-- id:gm-4 -->"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; row_state_write
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'board rows gated on what can never clear:'
@@ -65,14 +65,14 @@ load 'main'
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
   # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
-  kpi_bar 99; row_state_write
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'trainee pool dry since '
   assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/ask-Zz9 never clears: after ask-Zz9: no board row has that id'
   # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
   notes ptask game --agent tag --remove after/ask-Zz9 gm-3
-  row_state_write
+  run row_state_write; assert_success
   run cmd_starved
   assert_success
   refute_output --partial 'can never clear'

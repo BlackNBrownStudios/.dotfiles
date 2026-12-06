@@ -384,7 +384,7 @@ rerun_item() {
   # a gate the answer releases and a human-sheet row are left alone
   grep -q '^- \[ \] feat(game): still waits .*#ask/hold1/a' <<<"$rows"
   cut -f2 "$NOTES_FIXTURE/rows.game.human" | grep -q '^- \[ \] feat(game): the human'
-  grep -q 'held game row gm-1 until agent-hold release row-gm-1' "$FLEET_DISPATCH_DIR/log.md"
+  grep -q 'unfiled game row gm-1 to its Inbox: ' "$FLEET_DISPATCH_DIR/log.md"
   grep -q 'dropped game row gm-2' "$FLEET_DISPATCH_DIR/log.md"
   # settled once: the next reap finds no dead gate to act on
   : > "$NOTES_FIXTURE/calls.log"
@@ -432,7 +432,7 @@ rerun_item() {
   # NEGATIVE CONTROL: before this the copy had to sit on the gated row's own profile, so tl-1 stayed #after/gm-13
   grep -q '^- \[ \] feat(tools): backfill versions .*#after/hm-14 <!-- id:tl-1 -->' <<<"$(cut -f2 "$NOTES_FIXTURE/rows.tools.agent")"
   grep -qxF 'notes --profile personal ptask tools --agent tag --remove after/gm-13 --add after/hm-14 tl-1' "$NOTES_FIXTURE/calls.log"
-  kpi_bar 99; row_state_write
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_output --partial 'gm-3 (game, waits): #after/gm-404 never clears: '
   refute_output --partial 'gm-4 ('
@@ -509,7 +509,7 @@ rerun_item() {
   grep -q '^- \[ \] feat(game): second half .*#after/hm-41 <!-- id:gm-43 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): after both halves .*#after/gm-42 #after/gm-43 <!-- id:gm-44 -->' <<<"$agent"
   grep -q '^- \[ \] feat(game): waits on parked .*#after/hm-45 <!-- id:gm-46 -->' <<<"$agent"
-  kpi_bar 99; row_state_write
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   refute_output --partial 'gm-34 ('
   assert_output --partial 'gm-36 (game, waits): #after/hm-35 never clears: '
