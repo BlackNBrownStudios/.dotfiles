@@ -26,7 +26,6 @@ IDLE_FILE="$RUN_DIR/fleet-desktop-idle"
 # active human costs one store commit per machine per 5 minutes, small against AWAY_AFTER_MIN.
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
-STORE="$(store_root)"
 REPORT_DIR="$(store_dir presence --write)" || exit 2
 PUBLISH_STEP_S=300
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"

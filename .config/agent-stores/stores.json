@@ -44,7 +44,7 @@
     "requests": {"writer": ".local/bin/agent-request", "holds": "hunk review request drafts, made on use", "lazy": true},
     "research": {"writers": [".local/bin/research-pick", "skill:deep-research", "skill:deep-research-code"], "holds": "research reports and the nightly picks"},
     "reviews": {"writer": ".local/bin/review-findings", "holds": "the code-review findings log"},
-    "sessions": {"writers": [".claude/hooks/stop-post.d/80-session-register.sh", ".local/src/tmux/wind-down.sh", ".local/bin/sessions", ".local/bin/agent-usage", "skill:wind-down"], "holds": "the session registry and wind-down notes"},
+    "sessions": {"writers": [".claude/hooks/stop-post.d/80-session-register.sh", ".local/src/tmux/wind-down.sh", ".local/bin/sessions", "skill:wind-down"], "holds": "the session registry and wind-down notes"},
     "settings": {"writer": ".local/lib/settings.sh", "holds": "setting overrides and their history"},
     "shepherd": {"writers": [".local/src/fleet-sessions/lib/state.sh", ".local/src/fleet-shepherd/lib/core.sh", ".githooks/post-checkout"], "holds": "the shepherd ledger, logs, labels and rundowns"},
     "skill-drift.baseline": {"writers": [], "holds": "a dropped skill-drift baseline"},

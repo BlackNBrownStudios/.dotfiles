@@ -61,9 +61,9 @@ set -euo pipefail
 : "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
-STORE="$(store_root)"
+SYNC="$(store_root)/.sync"
 READY_DIR="$(store_dir lease-ready --write)" || exit 2
-NOLEASE="$STORE/.sync/no-lease"
+NOLEASE="$SYNC/no-lease"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 
 here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
@@ -390,12 +390,12 @@ mark_board() {
 publish() {
   [[ "$HOST" =~ ^[A-Za-z0-9][A-Za-z0-9_.-]*$ ]] || { echo "fleet-node: this machine's name $HOST cannot name a record" >&2; return 2; }
   command -v jq >/dev/null 2>&1 || { echo "fleet-node: jq is not installed, so nothing was published" >&2; return 2; }
-  [ -d "$STORE/.sync" ] || { echo "fleet-node: $STORE is no store peer, so nothing was published" >&2; return 2; }
+  [ -d "$SYNC" ] || { echo "fleet-node: there is no $SYNC, so this is no store peer and nothing was published" >&2; return 2; }
   local needs tneeds board cand=true f="$READY_DIR/$HOST" now rec
   board=$(board_needs)
   mark_board "$board"
   # fleet-lease renew takes the lease only on a joined clone (.sync/peer) with no no-lease marker.
-  [ -f "$STORE/.sync/peer" ] && [ ! -e "$NOLEASE" ] || cand=false
+  [ -f "$SYNC/peer" ] && [ ! -e "$NOLEASE" ] || cand=false
   needs=$(lease_needs "$board")
   tneeds=$(tools_needs)
   now=$(date +%s)

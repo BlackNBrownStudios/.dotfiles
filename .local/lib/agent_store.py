@@ -23,7 +23,7 @@ class StoreError(Exception):
     pass
 
 
-def registry():
+def registry_path():
     """$AGENT_STORES_REGISTRY (tests), else the one in the repo this file sits in."""
     return os.environ.get("AGENT_STORES_REGISTRY") or os.path.join(_LIB, "..", "..", ".config", "agent-stores", "stores.json")
 
@@ -33,7 +33,7 @@ def root():
 
 
 def _writers(name):
-    reg = registry()
+    reg = registry_path()
     try:
         with open(reg) as f:
             stores = json.load(f).get("stores") or {}
@@ -52,5 +52,5 @@ def store_dir(name, write=False):
         caller = os.path.realpath(inspect.stack()[1].filename)
         mine = [w.removeprefix("private:") for w in ws if not w.startswith("skill:")]
         if not any(caller.endswith("/" + w) for w in mine):
-            raise StoreError(f"{caller} does not write '{name}'; its writer is {','.join(ws) or 'none'} ({registry()})")
+            raise StoreError(f"{caller} does not write '{name}'; its writer is {','.join(ws) or 'none'} ({registry_path()})")
     return os.path.join(root(), name)

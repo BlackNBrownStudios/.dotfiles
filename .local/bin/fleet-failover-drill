@@ -24,8 +24,7 @@ here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 # shellcheck source=../lib/agent-store.sh
 . "$here/../lib/agent-store.sh"
-STORE="$(store_root)"
-MARKER="$STORE/.sync/no-lease"
+MARKER="$(store_root)/.sync/no-lease"
 # The lease lapses TTL after the holder's last renew (fleet-lease, 300 s) and the taker's timer takes it
 # within a minute: both waits are that plus a minute of slack.
 : "${DRILL_LEASE_WAIT_S:=420}"

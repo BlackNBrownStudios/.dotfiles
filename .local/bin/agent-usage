@@ -52,7 +52,7 @@ set -uo pipefail
 
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
-SESS_ROOT="$(store_dir sessions --write)" || exit 2
+SESS_ROOT="$(store_dir sessions)" || exit 2
 PROJECTS_ROOT="$HOME/.claude/projects"
 
 # Where Claude Code's OTel metrics land: CC_PROM_URL, the one endpoint every Prometheus

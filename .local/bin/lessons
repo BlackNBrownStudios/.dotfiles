@@ -573,8 +573,7 @@ cmd_archive() {
   done
   dir="${1:-$LESSONS_DIR_DEFAULT}"
   local deliv="${LESSONS_DELIVERED_DIR:-$dir/_delivered}"
-  local outcomes
-  outcomes="${LESSONS_OUTCOMES_DIR:-$(store_dir outcomes)}" || return 2
+  local outcomes; outcomes="${LESSONS_OUTCOMES_DIR:-$(store_dir outcomes)}" || return 2
   local cutoff since=''
   cutoff=$(date -d "-$days days" +%F)
 
