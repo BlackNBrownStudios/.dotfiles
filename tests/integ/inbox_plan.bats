@@ -179,7 +179,7 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --regexp "docs\(brand\): the brand guide #size/m .*#of/$id"
   refute_output --regexp '^- \[ \] feat\(brand\): the logo set'
   # The lines sit under the planned row itself, not under the child whose text names its #of/.
-  run awk "/id:$id -->/ { f = 1; next } /^- \[/ { f = 0 } f" "$PROJ/scratch/agent/README.md"
+  run awk "/id:$id[[:space:]]/ { f = 1; next } /^- \[/ { f = 0 } f" "$PROJ/scratch/agent/README.md"
   assert_output --partial "  split: 1 rows under $id"
   assert_output --partial '  held split: feat(brand): the logo set #size/s'
   run record
