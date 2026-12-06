@@ -878,6 +878,17 @@ PY
     log_info "trader checks ready - see .config/trader-checks/README.md"
 }
 
+# Opt-in modules for one machine's hardware or work apps (packages.conf
+# INSTALL_OPTIONAL_MODULES); none runs unless named with --with or --only.
+workstation_steps() {
+    # Local models: Qwen on the NVIDIA card, d1 on the CPU
+    step llm         setup_local_llm
+    # Remote desktop (Azure Virtual Desktop via FreeRDP webview)
+    step avd         setup_freerdp_avd
+    step fingerprint setup_fingerprint
+    step vm          setup_windows_vm
+}
+
 install_all() {
     step base        create_directories
     # Before update_system: its -Syu may upgrade the running kernel
@@ -911,18 +922,11 @@ install_all() {
 
     step streaming   install_moonlight
 
-    # Local models: Qwen on the NVIDIA card, d1 on the CPU (opt-in: --with llm)
-    step llm         setup_local_llm
-
-    # Remote desktop (Azure Virtual Desktop via FreeRDP webview)
-    step avd         setup_freerdp_avd
+    workstation_steps
 
     step keyd        setup_keyd
     step powerkey    setup_power_key
     step journal     setup_journal
-    step fingerprint setup_fingerprint
-    # Windows 11 VM host (opt-in: --with vm)
-    step vm          setup_windows_vm
     step tailscale   install_tailscale
 
     step desktop     install_gui
