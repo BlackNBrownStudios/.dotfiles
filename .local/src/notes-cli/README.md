@@ -9,7 +9,7 @@ Linux: no GNU-vs-BSD `date`/`sed`/`stat` divergence, no Python-on-Mac drift.
 
 ## Why it exists
 
-The old journal logic was split across `journal-create` (bash), two Python scripts,
+The old journal logic was split across a bash script, two Python scripts,
 and shell aliases, each with its **own hardcoded path**, so per-machine roots were
 impossible and failures (a missing note, a mistyped heading) were silent. This binary
 unifies all of it behind one config and adds a `doctor` command so problems are

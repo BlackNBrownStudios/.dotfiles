@@ -1,0 +1,38 @@
+# Retired names: the identifiers (a command, a variable, a function, a file) a change removed, read by
+# skill-drift's WORDS check over every file git tracks in a checkout, code, tests and confs included
+# (`skill-drift --words DIR`, in tests/lint.sh for the PR gate, and in the nightly --docs run over both
+# repos). The prose words the work flow retired stay in ARCHITECTURE.md Words (`not:`), a docs-only check,
+# since in code those words are also a live subcommand (`notes ingest record`) or a sheet's Backlog.
+#
+# When a change retires a name, it removes every use and adds the name here in the same PR, so no
+# later change brings it back. A name still used on purpose (history a reader needs, a kept shim) is
+# not added until that use goes; a line that must quote a listed name carries `skill-drift: ignore`.
+#
+# One name a line: `name | say instead (- for none) | when and why`. The match is whole: no letter,
+# digit, _ or - on either side, so a path ending in the name counts and a longer name does not.
+# `exempt: <glob>` names a file that quotes old names as history (a git glob pathspec from the
+# checkout root, where `**/` is any directory).
+
+exempt: .config/skill-drift/retired
+exempt: **/CHANGELOG*
+exempt: .config/agentctl/ledger-baseline
+
+DISPATCH_T3_HUMAN_PROJECTS | DISPATCH_OFF_PROJECTS | 2026-12-05, 2b1e50b92a
+AGENT_ASK_PRECEDENTS_ROOT | - | 2026-12-05, the replay agent retired in c0afe542b9
+fleet-overview | hub phone --json | 2026-11, #966
+android-provision | - | 2026-12-05, its link deleted in ee0fdcaeaa
+scrcpy-all | - | 2026-12-05, its link deleted in ee0fdcaeaa
+scrcpy-stop | - | 2026-12-05, its link deleted in ee0fdcaeaa
+opencode-binks | - | 2026-12-05, private #1218
+fork-sync | - | 2026-12-05, private #211: no caller once opencode-binks went
+lab_feed_gist | - | 2026-12-05, #4708: no caller
+MAIL_TTL_DAYS | - | 2026-12-05, #4136
+SPAWN_ALERT_AT | - | 2026-12-05, #3052
+CONTEXT_BUDGET_LESSONS | lessons fat | 2026-12-05, the per-file guard is gone; the per-lesson cap is measured
+delivery-loop | agent-queue | 2026-11-03, Phase E
+wave-watchdog | agent-queue | 2026-11-03, Phase E
+captain-watchdog | agent-queue | 2026-11-03, Phase E
+journal-create | notes today | 2026-12-05, P2 of any-legacy-in-our-dynamic-pascal (ar-7712)
+drop_legacy_ledgers | - | 2026-12-05, P2 (ar-7712): no legacy ledger on any host
+migrate_rows | - | 2026-12-05, P2 (ar-7712): every profile's sheets on the new form
+retire_ai_tag | - | 2026-12-05, P2 (ar-7712)

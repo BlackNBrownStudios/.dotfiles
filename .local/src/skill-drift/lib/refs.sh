@@ -307,3 +307,53 @@ check_words() {
   done
   return 0
 }
+
+# The retired names of $RETIRED_LIST (.config/skill-drift/retired, whose header is the format): the
+# identifiers code removed, checked in every tracked file, where the Words phrases above are prose only.
+# NAME_SAY[name]=what to say instead, NAME_EXEMPT=exclude pathspecs, NAME_BAD=lines that do not parse.
+load_names() {
+  [ "$NAMES_LOADED" = 0 ] || return 0
+  NAMES_LOADED=1
+  local line name say n=0
+  [ -f "$RETIRED_LIST" ] || return 0
+  while IFS= read -r line; do
+    n=$((n + 1))
+    case "$line" in ''|'#'*) continue ;; 'exempt: '*) NAME_EXEMPT+=(":(exclude,glob)${line#exempt: }"); continue ;; esac
+    IFS='|' read -r name say _ <<<"$line"
+    name="${name// /}" say="${say#"${say%%[! ]*}"}" say="${say%"${say##*[! ]}"}"
+    if ! [[ "$line" == *'|'*'|'* && "$name" =~ ^[A-Za-z0-9_.-]+$ && -n "$say" ]]; then
+      NAME_BAD+=("line $n|is not \`name | say instead | when and why\`, so it is not enforced")
+    elif [ -n "${NAME_SAY[$name]+x}" ]; then
+      NAME_BAD+=("$name|line $n lists it a second time")
+    else
+      NAME_SAY[$name]="$say"
+    fi
+  done <"$RETIRED_LIST"
+  return 0
+}
+
+# check_names <checkout>: a retired name in any file git tracks there, code, tests and confs alike. A
+# line with `skill-drift: ignore` and an `exempt:` file are skipped. A grep that cannot run (no git
+# checkout, a git without PCRE) is a finding, never a clean tree.
+check_names() {
+  local dir="$1" label="${1/#$HOME/\~}" list="${RETIRED_LIST/#$HOME/\~}" b alts re hits rc name say file n first
+  load_names
+  # The list's own faults once per run, not once per checkout.
+  [ "$NAMES_LOADED" = 2 ] || for b in ${NAME_BAD[@]+"${NAME_BAD[@]}"}; do add WORDS "$list" "${b%%|*}" "${b#*|}"; done
+  NAMES_LOADED=2
+  [ ${#NAME_SAY[@]} -gt 0 ] || return 0
+  alts=$(printf '\\Q%s\\E|' "${!NAME_SAY[@]}")
+  re="(?<![\\w-])(?:${alts%|})(?![\\w-])"
+  hits=$(git -C "$dir" grep -nIP -e "$re" -- . ${NAME_EXEMPT[@]+"${NAME_EXEMPT[@]}"} 2>&1)
+  rc=$?
+  if [ "$rc" -gt 1 ]; then add WORDS "$label" "git grep" "the retired-name scan did not run (status $rc): ${hits%%$'\n'*}"; return 0; fi
+  hits=$(grep -v 'skill-drift: ignore' <<<"$hits") && [ -n "$hits" ] || return 0
+  for name in "${!NAME_SAY[@]}"; do
+    say="say \`${NAME_SAY[$name]}\`"; [ "${NAME_SAY[$name]}" = - ] && say="remove it, nothing replaces it"
+    while IFS=$'\t' read -r file n first; do
+      add WORDS "$label/$file" "$name" "retired: $say ($list), $n line(s), first at line $first"
+    done < <(grep -P "^[^:]+:\\d+:.*(?<![\\w-])\\Q$name\\E(?![\\w-])" <<<"$hits" \
+      | awk -F: '{ n[$1]++; if (!($1 in f)) f[$1] = $2 } END { for (k in n) print k "\t" n[k] "\t" f[k] }')
+  done
+  return 0
+}
