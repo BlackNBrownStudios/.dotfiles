@@ -111,10 +111,20 @@ fn a_node_is_amber_past_its_bound_and_red_when_the_arrow_leaving_it_is_held() {
     );
     let read = Ok(Some(pipe(0.5)));
     let c = chain_of(&queue(), &read, &held);
-    // Dispatch leaves up next: it is red and its first row says the hold.
+    // Dispatch leaves up next: it is red, its why is the hold, and no row says it again (Home's
+    // line and the waybar hover print the why and then the first row).
     let q = node(&c, "queued");
     assert_eq!(q.tone, Level::Bad);
-    assert!(q.rows[0].starts_with("held by human"), "{:?}", q.rows);
+    let why = q.why.as_deref().unwrap();
+    assert!(why.starts_with("held by human"), "{why}");
+    assert!(q.rows.iter().all(|r| r != why), "said twice: {:?}", q.rows);
+    // NEGATIVE CONTROL: an unread up next says so as its why, so the hold leads its rows.
+    let mut unread = queue();
+    unread.errors.push(format!("{LIST_FAILED}: exit 1"));
+    let u = chain_of(&unread, &read, &held);
+    let u = node(&u, "queued");
+    assert_eq!(u.why.as_deref(), Some(crate::reading::NOT_READ));
+    assert!(u.rows[0].starts_with("held by human"), "{:?}", u.rows);
     // Promote is not held: the board node is not red for it.
     assert_ne!(node(&c, "backlog").tone, Level::Bad);
     // pipe(2.0) puts waiting past its bound, which is Needs', so no chain node turns amber for it.
@@ -341,8 +351,18 @@ fn a_long_list_never_cuts_the_hold_that_explains_the_node() {
             now: NOW,
         },
     );
+    // The hold is the why, outside the row cap, and the rows are the list's.
     let n = node(&c, "queued");
-    assert!(n.rows[0].starts_with("held by human"), "{:?}", n.rows);
+    assert!(
+        n.why.as_deref().unwrap().starts_with("held by human"),
+        "{:?}",
+        n.why
+    );
+    assert!(
+        n.rows.iter().all(|r| !r.starts_with("held by human")),
+        "{:?}",
+        n.rows
+    );
     assert_eq!(n.rows.len(), ROWS_MAX);
 }
 

@@ -97,17 +97,21 @@ ask_stub() {
   assert_output --partial 'names an ask on other'
 }
 
-@test "outbox: the model routes a line to its project, flags it for a plan, and a dup joins the open row's project" {
+@test "outbox: the model routes a line to its project, leaves one that needs a plan in that project's Inbox, and a dup joins the open row's project" {
   sheet '' '- [ ] fix(ui): the menu flickers <!-- id:sc-4 -->\n'
   outbox '- [ ] other needs a whole brand kit\n  logo, colours, a font\n- [ ] the menu flickers again\n- [ ] a line for nowhere\n'
-  answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "project": "other", "plan": true}' \
+  answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "project": "other", "lane": "agent", "plan": true}' \
     '{"n": 2, "action": "dup", "id": "sc-4", "project": "other"}' \
     '{"n": 3, "action": "file", "rows": ["chore(x): nowhere #size/s"], "project": "nowhere"}'
   run "$TRIAGE"
   assert_success
-  assert_output --partial 'moved 2 from the outbox, filed 2, left 0, refused 1'
-  grep -qE 'feat\(brand\): a brand kit #size/l #plan .*id:ot-1' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  grep -qx '  logo, colours, a font' "$PROJ/other/README.md" || fail "the details did not travel: $(cat "$PROJ/other/README.md")"
+  assert_output --partial 'moved 2 from the outbox, filed 1, left 1, refused 1'
+  assert_output --partial 'other: left in the inbox for the planner: other needs a whole brand kit'
+  # no row on any board: the planner files it once it is planned
+  ! sed -n '/^## Tasks/,$p' "$PROJ/other/README.md" | grep -q 'brand kit' || fail "a plan line reached the board: $(cat "$PROJ/other/README.md")"
+  run notes ptask other inbox --json
+  assert_success
+  [ "$(jq -r '.[] | select(.text == "other needs a whole brand kit") | .details | join("|")' <<<"$output")" = 'logo, colours, a font' ] || fail "the line or its details did not reach the Inbox: $output"
   grep -qx '  was: the menu flickers again' "$SHEET" || fail "$(cat "$SHEET")"
   run cat "$HOME/.notes/outbox.md"
   assert_output --partial '- [ ] a line for nowhere'
@@ -115,42 +119,55 @@ ask_stub() {
   refute_output --partial 'flickers'
   run jq -r '[.action, .from, .to, .text] | join(" ")' "$HOME/.local/state/notes/ingest.jsonl"
   assert_line 'moved outbox other other needs a whole brand kit'
-  assert_line 'filed other other other needs a whole brand kit'
+  refute_line --regexp '^filed .*brand kit'
   assert_line 'moved outbox scratch the menu flickers again'
   assert_line 'dup scratch scratch the menu flickers again'
   assert_line --regexp '^refused outbox  a line for nowhere'
+  run jq -r 'select(.action == "left") | [.from, .text, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --regexp '^other \| other needs a whole brand kit \| plan: lane agent; '
   grep -qx -- '--user start --no-block agentctl@inbox-plan.service' "$NOTES_FIXTURE/systemctl.log" || fail "the planner was not started"
+  # the planner owns the line now: the next sweep does not ask it again
+  rm -f "$NOTES_FIXTURE/model.log"
+  run "$TRIAGE"
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a line left for the planner was asked again: $(cat "$NOTES_FIXTURE/prompt.txt")"
 }
 
-@test "outbox: the person's own #plan and #go reach the row when the model drops them; a plain line gets neither" {
+@test "outbox: the person's own #plan leaves the line in the Inbox even when the model drops it; a plain line is filed with no #plan" {
   sheet '' ''
   outbox '- [ ] other needs a logo #plan #go\n- [ ] other needs a font\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a logo #size/m"], "project": "other", "plan": false}' \
     '{"n": 2, "action": "file", "rows": ["feat(brand): a font #size/s"], "project": "other", "plan": false}'
   run "$TRIAGE"
   assert_success
-  grep -qE 'feat\(brand\): a logo #size/m #plan #go .*id:ot-' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
+  assert_output --partial 'filed 1, left 1'
+  run notes ptask other inbox --json
+  assert_success
+  jq -e 'any(.[]; .text | test("other needs a logo #plan"))' <<<"$output" >/dev/null || fail "the #plan line left the Inbox: $output"
+  ! sed -n '/^## Tasks/,$p' "$PROJ/other/README.md" | grep -q 'a logo' || fail "a #plan line reached the board: $(cat "$PROJ/other/README.md")"
+  # negative control: the plain line is a row, and triage tags no row #plan or #go
   run grep 'a font' "$PROJ/other/README.md"
   assert_success
   refute_output --partial '#plan'
   refute_output --partial '#go'
 }
 
-@test "outbox: a plan only the model asked for gets #go, so only the person's own #plan holds the row for review" {
+@test "outbox: a plan the model asked for, by its flag or by #plan in its row, leaves the line in the Inbox too; no row gets #plan" {
   sheet '' ''
-  outbox '- [ ] other needs a logo\n- [ ] other needs a font #plan\n- [ ] other needs a color\n'
+  outbox '- [ ] other needs a logo\n- [ ] other needs a font\n- [ ] other needs a color\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a logo #size/m"], "project": "other", "plan": true}' \
-    '{"n": 2, "action": "file", "rows": ["feat(brand): a font #size/s"], "project": "other", "plan": true}' \
+    '{"n": 2, "action": "file", "rows": ["feat(brand): a font #size/s"], "project": "other", "plan": false}' \
     '{"n": 3, "action": "file", "rows": ["feat(brand): a color #size/s #plan"], "project": "other", "plan": false}'
   run "$TRIAGE"
   assert_success
-  grep -qE 'feat\(brand\): a logo #size/m #plan #go .*id:ot-' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  # a #plan the model wrote into its row text, with plan false, is the model's too
-  grep -qE 'feat\(brand\): a color #size/s #plan #go .*id:ot-' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  # negative control: the person's own #plan, with no #go, is theirs to review
-  run grep 'a font' "$PROJ/other/README.md"
-  assert_output --partial '#plan'
+  assert_output --partial 'filed 1, left 2'
+  run notes ptask other inbox --json
+  assert_success
+  jq -e '[.[].text] | index("other needs a logo") and index("other needs a color")' <<<"$output" >/dev/null || fail "$output"
+  run cat "$PROJ/other/README.md"
+  refute_output --partial '#plan'
   refute_output --partial '#go'
+  assert_output --regexp 'feat\(brand\): a font #size/s'
 }
 
 @test "outbox: the routing prompt names the homes and the shared-code rule, as --backlog does" {

@@ -45,6 +45,33 @@ file_routed() {
   return 1
 }
 
+# has_plan_word <words>: they carry the word #plan (never a #plan/<slug> tag).
+has_plan_word() { [[ " ${1,,} " =~ [[:space:]]#plan[[:space:]] ]]; }
+
+# leave_for_plan <from> <raw> <text> <project> <lane> <how>: a line that needs a plan stays in a
+# project's `## Inbox` (an outbox line is moved to <project>'s first), recorded `left` with the why
+# `plan: lane <lane>[; project <project>]; <how>`. agentctl-inbox-plan reads that record, plans the
+# line and files it; record_seen keeps triage from asking it again. A project line whose rows belong
+# on another board names that project, and the planner files it there. Returns 1 when it was not left.
+leave_for_plan() {
+  local from="$1" raw="$2" text="$3" p="${4:-$1}" lane="$5" how="$6" at="$1" t="$3" on=""
+  [ "$lane" = agent ] || lane=human
+  if [ "$from" = outbox ]; then
+    [ "$p" != outbox ] || { leave "no project"; return 1; }
+    move_out "$p" "$raw" "$text" "$how" || return 1
+    at="$p"
+    if [ "$DRY" = 0 ]; then
+      # The words the project's Inbox holds now (the move takes its `#p:` word off), the key the planner reads.
+      t="$(notes ptask "$p" inbox --json 2>/dev/null | jq -r --arg r "$MOVED_RAW" 'first(.[] | select(.raw == $r) | .text) // empty')"
+      [ -n "$t" ] || { say "$p: moved, but not found in its inbox to leave for the planner: $MOVED_RAW"; FAILED=$((FAILED + 1)); return 1; }
+    fi
+  elif [ "$p" != "$from" ]; then
+    on="; project $p"
+  fi
+  say "$at: left in the inbox for the planner: $t"
+  left "$at" "$t" "plan: lane $lane$on; $how"
+}
+
 # own_words_win <from> <action> <own> <dest> <board>: whether an outbox line goes where its own words
 # point, read without its neighbours: they point to a project on the board other than <dest>. The
 # neighbours decide only a line whose words name none.
@@ -168,7 +195,7 @@ route() {
   mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
   epics="$(epics_open "$board")"
   if [ $# -ge 3 ]; then out="$3"; else route_ask "$lines" "$board" || return; fi
-  local n action id of dest lane plan why how epic rows cands by r from raw text src ctx k near go own_plan
+  local n action id of dest lane plan why how epic rows cands by r from raw text src ctx k near
   local -a cv
   local -a args rowv asv
   # The row each filed line wrote (id, project, lane), by n, for a later line that repeats it, and
@@ -224,18 +251,17 @@ route() {
           dest="$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .project) // ""' <<<"$board")"
           args=(--dup "$id" --lane "$(jq -r --arg id "$id" 'first(.rows[] | select(.id == $id) | .lane) // "human"' <<<"$board")")
         else
+          # Work that needs a plan is planned before it reaches a board (QUEUE.md "Board contract"):
+          # the model said so, wrote #plan into a row, or the person typed #plan. The line stays in
+          # its project's Inbox for the planner, and no row is filed or tagged #plan here.
+          if [ -n "$plan" ] || has_plan_word "$text" || has_plan_word "${rows//$'\x1e'/ }"; then
+            leave_for_plan "$from" "$raw" "$text" "$dest" "$lane" "$how" && line_dest[$n]="${dest:-$from}"
+            continue
+          fi
           IFS=$'\x1e' read -r -a rowv <<<"$rows"
           asv=()
-          # The person's own #plan and #go are theirs, not the model's to drop: #plan plans the row
-          # first, and #go lets a requested row's plan run with no review (agentctl-inbox-plan).
-          # Every row filed here is requested, so the rule is: a row's #plan holds it for review
-          # only when the person typed #plan and no #go; any other #plan gets #go beside it.
-          own_plan=''; [[ " ${text,,} " == *" #plan "* ]] && own_plan=1 plan=1
-          go=1; [ -n "$own_plan" ] && [[ " ${text,,} " != *" #go "* ]] && go=''
           for r in "${rowv[@]}"; do
             r="$(row_checked "$(clean 150 <<<"$r")" "${dest:-$from}" "$epics" "$text" "$board" "${#rowv[@]}")"
-            if [ -n "$plan" ] && [ "${#asv[@]}" = 0 ] && [[ " $r " != *" #plan "* ]]; then r="$r #plan"; fi
-            if [ -n "$go" ] && [[ " $r " == *" #plan "* && " $r " != *" #go "* ]]; then r="$r #go"; fi
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }

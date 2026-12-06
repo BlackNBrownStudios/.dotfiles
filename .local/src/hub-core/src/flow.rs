@@ -282,7 +282,9 @@ pub struct Said {
 /// past its bound or an amber line.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Head {
-    /// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d): dropped (32).`
+    /// `Bottleneck: inbox, 1467 items, the slowest 10% over 2.1d (limit 2.0d): dropped (32).` A
+    /// held or paused link and a stopped state read `Bottleneck: intake held.`: their whole stop
+    /// sentence is the open entry's panel line, so the head does not say it again.
     pub text: String,
     pub tone: Level,
     /// The state or link it names, which starts open.
@@ -697,20 +699,21 @@ fn past_line(key: &str, label: &str, count: Option<&str>, s: &Step) -> String {
     bottleneck(&parts.join(", "), first_reason(key, s))
 }
 
-/// A link's own claim on the head: held is red, paused or past its bound amber.
+/// A link's own claim on the head: held is red, paused or past its bound amber. A held or paused
+/// head names the link and its state only: why is its `stop`, which its panel says, and the head's
+/// entry starts open, so the sentence is said once (dashboards.md rule 2).
 fn link_rank(l: &Link, s: Option<&Step>, score: f64) -> Option<Ranked> {
-    let stop = l.stop.as_deref().unwrap_or_default().trim_end_matches('.');
     let (rank, order, text, tone) = match l.state {
         LinkState::Held => (
             2,
             f64::MAX,
-            format!("Bottleneck: {}, {stop}.", l.label),
+            format!("Bottleneck: {} held.", l.label),
             Level::Bad,
         ),
         LinkState::Paused => (
             1,
             f64::MAX,
-            format!("Bottleneck: {} paused: {stop}.", l.label),
+            format!("Bottleneck: {} paused.", l.label),
             Level::Warn,
         ),
         _ if l.hot => (
@@ -727,10 +730,11 @@ fn link_rank(l: &Link, s: Option<&Step>, score: f64) -> Option<Ranked> {
     Some((rank, order, head(text, tone, &l.key)))
 }
 
-/// A state's own claim: stopped is red, past its bound amber.
+/// A state's own claim: stopped is red, past its bound amber. A stopped head, like a held link's,
+/// leaves why to the state's panel.
 fn node_rank(n: &Node, p: Option<&Pipeline>, score: f64) -> Option<Ranked> {
-    if let Some(stop) = &n.stop {
-        let text = format!("Bottleneck: {}, {stop}.", n.label);
+    if n.stop.is_some() {
+        let text = format!("Bottleneck: {} stopped.", n.label);
         return Some((2, 5.0, head(text, Level::Bad, &n.key)));
     }
     let s = p.and_then(|p| p.step(&n.key)).filter(|_| n.hot)?;
