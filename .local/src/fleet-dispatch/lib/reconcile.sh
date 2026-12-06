@@ -197,7 +197,7 @@ ask_failed_rows() {
 }
 
 settle_answered_gates() {
-  local board prof p id t g aid ask st ans who why hold had rsn to how rc i skip pick
+  local board prof p id t g aid ask st ans who why rsn to how rc i skip pick
   local -a os ns
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
@@ -250,7 +250,7 @@ settle_answered_gates() {
           break
         done
       fi
-      # The answer goes into a marker or a hold line: one line of plain ASCII, no # (a tag) or <> (a marker end).
+      # The answer goes into a drop or unfile why: one line of plain ASCII, no # (a tag) or <> (a marker end).
       ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
       who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
       why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
@@ -262,17 +262,12 @@ settle_answered_gates() {
         fi
         continue 2
       fi
-      # The hold first: a #hold/ gate with no hold behind it reads clear, and the row would start. One
-      # already set (a person, an earlier settle) is kept as it is, and never released on a failure here.
-      hold=row-$id had=
-      agent-hold show "$hold" </dev/null >/dev/null 2>&1 && had=1
-      [ -n "$had" ] || agent-hold set "$hold" --kind resource --by fleet-dispatch "$why; agent-hold release $hold starts board row $id ($p)" </dev/null >/dev/null 2>&1 ||
-        { say "settle_answered_gates: could not hold $p row $id for ask $aid"; continue 2; }
-      if np "$prof" ptask "$p" --agent tag --add "hold/$hold" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
-        logline "held $p row $id until agent-hold release $hold: $why"
+      # Any other answer is no start and no drop: the row goes back to its Inbox for the planner to reshape on the
+      # answer, never a hold that waits on a person (plan mighty-dawn P3).
+      if np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1; then
+        logline "unfiled $p row $id to its Inbox: $why"
       else
-        [ -n "$had" ] || agent-hold release "$hold" </dev/null >/dev/null 2>&1
-        say "settle_answered_gates: could not retag $p row $id from #$g to #hold/$hold"
+        say "settle_answered_gates: could not unfile $p row $id to its Inbox ($why)"
       fi
       continue 2
     done
@@ -353,7 +348,7 @@ moved_copy() {
 # drop named the copy is found by the open board's text. A dead row dup-closed into another is read
 # through its dup closes (dead_rows), each row of the chain in turn, itself first (moved_copy).
 # A dead gate with no such row, or whose copies have all closed (whatever their marker), or that moved
-# to a file ("moved: improvements.md"), stays for dead_holds and a person. Why: on 2026-11-22 ucp-2693
+# to a file ("moved: improvements.md"), stays for starved (stuck_rows) and a person. Why: on 2026-11-22 ucp-2693
 # and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
 # queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
 # four agent rows waited on the dropped originals (ar-5747).

@@ -91,7 +91,7 @@ function feed(now) {
 function renderLogChanges() {
   const el = $("log-changes");
   if (!wst.data) { el.innerHTML = '<div class="empty">Loading.</div>'; return; }
-  paint(el, `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed">${feed(Date.now())}</div>`);
+  paint(el, `<div class="ovbar"><label class="tog"><input type="checkbox" data-all${wst.allChanges ? " checked" : ""}> sync and tree too</label></div><div class="panel feed whole">${feed(Date.now())}</div>`);
 }
 $("log-changes").addEventListener("change", (e) => {
   if (e.target.matches("[data-all]")) { wst.allChanges = e.target.checked; renderLogChanges(); }

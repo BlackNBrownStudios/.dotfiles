@@ -1073,15 +1073,21 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
 }
 
 #[test]
-fn a_confirmed_cancel_runs_agent_queue_through_hub_core() {
+fn a_twice_confirmed_cancel_runs_agent_queue_through_the_action_table() {
     let (tx, rx) = std::sync::mpsc::channel();
     let mut a = with_tx(Tab::Flow, tx);
     let fake = Arc::new(Fake::default());
     a.runner = fake.clone();
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     a.handle(key('c'));
-    assert!(fake.0.lock().unwrap().is_empty(), "nothing runs before y");
-    assert!(screen(&mut a, 140, 30).contains("Cancel pick-sides?"));
+    assert!(screen(&mut a, 140, 30).contains("Cancel? This will close this item cancelled"));
+    // item-cancel is Confirm::Twice in the action table, as the web asks it.
+    a.handle(key('y'));
+    assert!(
+        fake.0.lock().unwrap().is_empty(),
+        "nothing runs before the second y"
+    );
+    assert!(screen(&mut a, 140, 30).contains("Sure? Cancel?"));
     a.handle(key('y'));
     assert_eq!(a.qv.running.as_deref(), Some("cancel pick-sides"));
     // The worker sends QueueActed when agent-queue ends: wait for it, not a timer.

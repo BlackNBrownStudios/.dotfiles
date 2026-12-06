@@ -105,13 +105,14 @@ test("a session row leads with what its plan is called, and a phone sees phase, 
     { target: "hub/dotfiles:4", phase: "1/1" },
   ] };
   const html = between(draw(rec({ bench })), "Sessions");
-  assert.match(draw(rec({ bench })), /<h2 class="sec">Sessions <span class="n">2<\/span><\/h2>/);
+  assert.match(draw(rec({ bench })), /<h2 class="sec">Sessions with a time record <span class="n">2<\/span><\/h2>/);
+  assert.match(draw(rec({ bench })), /with token use that day/, "the SESSIONS tile says it counts the day's usage rows, the table below only the timed ones");
   const heads = [...html.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => [m[2], (m[1].match(/data-role="(\w+)"/) || [])[1] || "rest"]);
   assert.deepEqual(heads.filter(([, r]) => r !== "rest").map(([l, r]) => `${l}:${r}`), ["what:lead", "phase:glance", "PRs:glance", "working:glance"]);
   assert.doesNotMatch(html, /cost|\$3/, "a session's cost is its row on Costs Spend");
   const rows = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
   assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"], "a session with no plan says its target");
-  assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-..-playground-agent-21:1<\/td>/);
+  assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-\.\.\.-playground-agent-21:1<\/td>/);
 });
 
 test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", () => {
@@ -162,7 +163,7 @@ test("a day step on Day reads the day, not Work, and Work paints only on its own
 test("Day draws its sessions table before the charts, merges by hour, then history", () => {
   const html = draw(rec({ bench: { headline: "h", sessions: [{ target: "dotfiles-agent-1:1", plan: "p", phase: "1/1", working_h: 1, waiting_h: 0, prs_merged: 1, ci_reds: 0, cost_usd: 1 }] } }));
   const at = (s) => { const i = html.indexOf(s); assert.ok(i >= 0, `no ${s}`); return i; };
-  assert.ok(at(">Sessions <span") < at("Merged by hour"), "the table leads the chart under it");
+  assert.ok(at(">Sessions with a time record <span") < at("Merged by hour"), "the table leads the chart under it");
   assert.ok(at("Merged by hour") < at('id="sec-history"'), "history, the day picker, follows");
 });
 

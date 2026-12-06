@@ -190,9 +190,10 @@ J
     if [ "$k" = fresh ]; then at=$(date -d '-1 hour' '+%Y-%m-%dT%H:%M:%S%:z'); else at=$(date -d '-13 hours' '+%Y-%m-%dT%H:%M:%S%:z'); fi
     jq -cn --arg sig "$(policy_sig)" --arg k "$k" --arg l "$(line_of game agent "$k")" --arg at "$at" \
       '{project: "game", lane: "agent", key: $k, verdict: "skip", rule: "stage-scope", reason: "waits on a deploy", policy: $sig, line: $l, at: $at}
-       + (if $k == "exited" then {exit: "sheet"} else {} end)' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+       + (if $k == "exited" then {exit: "gate"} else {} end)' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   done
-  # a skip skip_exits stamped with `exit` holds past the TTL: it is what stops a second copy
+  # a skip skip_exits stamped with an `exit` that left the row on the board (here a gate) holds past the TTL: it is
+  # what stops a second copy. A moved exit (sheet, inbox) ends its record instead (IN_FORCE_JQ, MOVED_EXITS).
   DISPATCH_SKIP_TTL_HOURS=12 run cmd_candidates
   assert_success
   assert_equal "$(jq -r .key <<<"$output" | paste -sd,)" 'old'

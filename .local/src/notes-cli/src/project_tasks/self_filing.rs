@@ -90,7 +90,7 @@ impl Writer {
     }
 
     /// A row triage files ([`Writer::triages`]) while inbox-triage reads the outbox: it goes there.
-    pub(super) fn inboxes(&self) -> bool {
+    pub(crate) fn inboxes(&self) -> bool {
         self.triages() && self.triage.on()
     }
 

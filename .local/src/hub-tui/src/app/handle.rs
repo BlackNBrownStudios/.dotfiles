@@ -500,8 +500,9 @@ impl App {
                 self.qv.running = None;
                 self.qv.said = Some(r);
                 self.read_queue();
-                self.read_candidates();
+                self.read_folds();
             }
+            Msg::Inbox(r) => self.got_inbox(*r),
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
@@ -662,9 +663,9 @@ impl App {
             KeyCode::BackTab => self.go(Tab::SHOWN[(self.tab.index() + tabs - 1) % tabs]),
             KeyCode::Char('r') => self.refresh_all(),
             KeyCode::Char('o') => {
-                let g = self.infra.as_ref().and_then(|i| i.grafana.clone());
-                if let (Some(g), Some(d)) = (g, self.tab.dashboard()) {
-                    open(&format!("{}/d/{d}", g.trim_end_matches('/')));
+                let i = self.infra.as_ref();
+                if let Some(u) = self.tab.dashboard().and_then(|d| i?.board(d)) {
+                    open(&u);
                 }
             }
             KeyCode::Char('j') | KeyCode::Down => self.scroll += 1,
@@ -710,7 +711,7 @@ impl App {
             self.read_costs();
         }
         if self.tab == Tab::Flow {
-            self.read_candidates();
+            self.read_folds();
             self.read_pipeline();
         }
         if self.tab == Tab::Sessions {

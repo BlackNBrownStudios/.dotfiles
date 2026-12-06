@@ -8,7 +8,8 @@
 # rows and is dropped again when the intake gate refuses them, so no epic is left with none. A daily
 # quota (the board's cap) holds the line in its inbox, HELD_WHY set, and never
 # demotes it: a quota is no verdict on the row. 0 filed, 2 held, or kept as an improvement because
-# the gate refused it (QUEUE.md "Admission"), 1 not filed.
+# the gate refused it (QUEUE.md "Admission"), 3 left in the Inbox by the board's door (DOOR_WHY,
+# QUEUE.md "Board contract"), 1 not filed.
 file_routed() {
   local src="$1" raw="$2" text="$3" p="$4" epic="$5" k="$6" eid='' made='' idf r rc new=0; shift 6
   local -a rows=("${@:1:k}") as=(); shift "$k"
@@ -32,9 +33,10 @@ file_routed() {
   done
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
   [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
-  [ "$rc" = "$GATE_RC" ] || { [ "$rc" = 0 ]; return; }
-  [ -z "$made" ] || notes ptask "$p" drop --why "intake gate: its rows were not filed" -- "$made" >/dev/null \
-    || say "$p: epic $made has no rows, the intake gate refused them"
+  [ "$rc" = "$GATE_RC" ] || [ "$rc" = "$DOOR_RC" ] || { [ "$rc" = 0 ]; return; }
+  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "intake gate"): its rows were not filed" -- "$made" >/dev/null \
+    || say "$p: epic $made has no rows, the board refused them"
+  [ "$rc" = "$GATE_RC" ] || return 3
   # Exit 6 is the gate or the cap: a board another writer filled since the pass read it is the cap.
   cap_load
   if [ "$new" -gt 0 ] && cap_full "$p" "$new"; then
@@ -48,17 +50,18 @@ file_routed() {
 # has_plan_word <words>: they carry the word #plan (never a #plan/<slug> tag).
 has_plan_word() { [[ " ${1,,} " =~ [[:space:]]#plan[[:space:]] ]]; }
 
-# leave_for_plan <from> <raw> <text> <project> <lane> <how>: a line that needs a plan stays in a
-# project's `## Inbox` (an outbox line is moved to <project>'s first), recorded `left` with the why
+# leave_for_plan <from> <raw> <text> <project> <lane> <how> [moved]: a line that needs a plan stays in a
+# project's `## Inbox` (an outbox line is moved to <project>'s first, unless `moved` says move_out
+# already did, MOVED_RAW its words there), recorded `left` with the why
 # `plan: lane <lane>[; project <project>]; <how>`. agentctl-inbox-plan reads that record, plans the
 # line and files it; record_seen keeps triage from asking it again. A project line whose rows belong
 # on another board names that project, and the planner files it there. Returns 1 when it was not left.
 leave_for_plan() {
-  local from="$1" raw="$2" text="$3" p="${4:-$1}" lane="$5" how="$6" at="$1" t="$3" on=""
+  local from="$1" raw="$2" text="$3" p="${4:-$1}" lane="$5" how="$6" moved="${7:-}" at="$1" t="$3" on=""
   [ "$lane" = agent ] || lane=human
   if [ "$from" = outbox ]; then
     [ "$p" != outbox ] || { leave "no project"; return 1; }
-    move_out "$p" "$raw" "$text" "$how" || return 1
+    [ -n "$moved" ] || move_out "$p" "$raw" "$text" "$how" || return 1
     at="$p"
     if [ "$DRY" = 0 ]; then
       # The words the project's Inbox holds now (the move takes its `#p:` word off), the key the planner reads.
@@ -70,6 +73,24 @@ leave_for_plan() {
   fi
   say "$at: left in the inbox for the planner: $t"
   left "$at" "$t" "plan: lane $lane$on; $how"
+}
+
+# routed_args: onto route's args for a file line, from route's scope: the lane, and the model's
+# brief (goal and check) as detail lines, which the agent board's door asks for.
+routed_args() {
+  [ "$lane" != agent ] || args+=(--lane agent)
+  [ -z "$goal" ] || [ -z "$check" ] || args+=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
+}
+
+# unfiled <rc>: a line file_routed did not file, from route's scope (n, from, raw, text, dest,
+# how): one held (2) keeps its project and why for a repeat of it, and one the board's door left
+# in the Inbox (3) is left there for the planner, which writes the brief the row lacks.
+unfiled() {
+  case $1 in
+    2) line_dest[$n]="${dest:-$from}" line_held[$n]="$HELD_WHY" ;;
+    3) leave_for_plan "$from" "$raw" "$text" "$dest" agent "the door: $DOOR_WHY; $how" moved && line_dest[$n]="${dest:-$from}" ;;
+  esac
+  return 0
 }
 
 # own_words_win <from> <action> <own> <dest> <board>: whether an outbox line goes where its own words
@@ -195,7 +216,7 @@ route() {
   mapfile -d '' -t nears < <(jq -j '.[] | ((.near // []) | join(",")), "\u0000"' <<<"$lines")
   epics="$(epics_open "$board")"
   if [ $# -ge 3 ]; then out="$3"; else route_ask "$lines" "$board" || return; fi
-  local n action id of dest lane plan why how epic rows cands by r from raw text src ctx k near
+  local n action id of dest lane plan why how epic rows cands by goal check r from raw text src ctx k near
   local -a cv
   local -a args rowv asv
   # The row each filed line wrote (id, project, lane), by n, for a later line that repeats it, and
@@ -206,7 +227,7 @@ route() {
   leave() { if [ "$from" = outbox ]; then left_why[$n]="$1"; else left "$from" "$text" "$1"; fi; }
   local filed_board=""
   local own rw
-  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by; do
+  while IFS=$'\x1f' read -r n action id of dest lane plan why epic own rows cands by goal check; do
     [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#raws[@]}" ] || continue
     raw="${raws[n - 1]}" from="${froms[n - 1]}" text="${texts[n - 1]}"
     [ -n "$raw" ] || continue
@@ -265,7 +286,7 @@ route() {
             [ -n "$r" ] && asv+=("$r")
           done
           [ "${#asv[@]}" -gt 0 ] || { leave "no row"; continue; }
-          [ "$lane" = agent ] && args+=(--lane agent)
+          routed_args
           # A routed line is a want: the writer stamps it, so no row text here carries #requested.
           # A session's follow-up is no one's want, so it carries no channel and the row no stamp.
           is_session "$text" || args+=(--want "$(want_channel "$from")")
@@ -280,7 +301,7 @@ route() {
         fi
         [ "$action" = file ] || { asv=(); epic=''; }
         file_routed "$src" "$raw" "$text" "${dest:-$from}" "$epic" "${#asv[@]}" "${asv[@]}" "${args[@]}" --why "$how" \
-          || { [ $? = 2 ] && line_dest[$n]="${dest:-$from}" && line_held[$n]="$HELD_WHY"; continue; }
+          || { unfiled $?; continue; }
         if [ "$action" = file ]; then
           [ "$DRY" = 1 ] && FILED_ID="<the row of line $n>"
           line_id[$n]="$FILED_ID"

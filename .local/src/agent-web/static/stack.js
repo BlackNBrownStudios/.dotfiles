@@ -19,7 +19,7 @@ const stk = tblTab({
   tab: "stack", id: "stk", el: "stack", api: "/api/stack", hint: "search, or category:ops drift:deadpath -repo:private",
   lead: () => stackTop(stk.data),
   params: (p) => { for (const pre of Object.keys(STACK_TABLES)) for (const [k, v] of tblParams(st.views.stack, pre)) p.set(k, v); },
-  head: (t) => stackHead(t.data), wrap: (html) => innerWrap("stack", "skills", `<div data-tbl="">${html}</div>`),
+  head: (t) => stackHead(t.data), wrap: (html) => innerWrap("stack", "skills", `<div data-tbl="">${html}</div>${skillsFoot(stk.data)}`),
   body: (t) => skillsBody(t.data),
   draw: (html) => paint($("stack"), html + Object.values(STACK_TABLES).map((t) => t.html()).join("")),
 });
@@ -51,14 +51,18 @@ stk.render = () => {
 // The inner tabs' strip and the page head, which lead the tab before its first read too.
 const stackTop = (d) => innerStrip("stack", [], d?.strip) + pageHead("", "Stack");
 
-// What the tab read and when, and anything it could not read, above the open inner tab.
+// Anything the tab could not read, above the open inner tab.
 function stackHead(d) {
-  let html = stackTop(d) + `<div class="muted">Read ${d.at ? clock(d.at * 1e3) : "-"}. Runners: <a href="${hrefTo("section", "sessions/runners")}">${d.runners ?? 0} on Sessions, Runners</a>. ` +
-    `Skill spend: <a href="${hrefTo("cost_by", "skill")}">Costs, Spend by skill</a>.</div>`;
+  let html = stackTop(d);
   if (stk.err) html += `<div class="panel down">${esc(stk.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   return html;
 }
+
+// Under the Skills table: when the tab read, and where the runners that use a skill and a skill's
+// spend live. A quiet foot line, so it does not lead every inner tab (dashboards.md).
+const skillsFoot = (d) => (d ? readLine(d.at, `<a href="${hrefTo("section", "sessions/runners")}">${d.runners ?? 0} runners on Sessions</a>, ` +
+  `skill spend on <a href="${hrefTo("cost_by", "skill")}">Costs, Spend by skill</a>`) : "");
 
 const stackCell = (v, cls = "") => `<td class="${cls}">${v == null || v === "" ? "-" : esc(String(v))}</td>`;
 

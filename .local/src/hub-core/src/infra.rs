@@ -281,6 +281,12 @@ pub fn judge(out: &mut Infra, mut errors: Vec<String>) {
 }
 
 impl Infra {
+    /// The link to Grafana board `uid`, or None when no Grafana is set (`CC_GRAFANA_URL`).
+    pub fn board(&self, uid: &str) -> Option<String> {
+        let g = self.grafana.as_deref()?;
+        Some(format!("{}/d/{uid}", g.trim_end_matches('/')))
+    }
+
     /// Build what both surfaces draw from the answers, in order: the job pods, the runners down, the CI
     /// board, the machines and pools, the space over both (it counts the pools' jobs done and each
     /// machine's split), then the glance over them.

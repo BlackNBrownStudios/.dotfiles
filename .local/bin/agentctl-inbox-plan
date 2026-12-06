@@ -156,22 +156,29 @@ brief_refused() {
   DECLINED=$((DECLINED + 1)); return 3
 }
 
-# add_splits <project> <id> <lane> <split row>...: add each split row under <id>, then write the
+# add_splits <project> <id> <lane> <split row>...: add each split row (a SPLIT_JQ line, its brief
+# as its goal and check detail lines, which the agent board's door asks for) under <id>, then write the
 # plan's `split:` line, counting only the rows added, and a `held split:` line for each row the
 # board did not take (ar-6670 and ar-6675 said "split: 5 rows" with
 # none under them). Sets SPLIT_WHY, the record's words for it.
 add_splits() {
-  local p="$1" id="$2" lane="$3" r rc n=0 capped=0; shift 3
-  local -a lanes=() after=()
+  local p="$1" id="$2" lane="$3" r goal check rc n=0 capped=0; shift 3
+  local -a lanes=() after=() brief
   [ "$lane" = agent ] && lanes=(--agent)
   for r; do
+    IFS=$'\x1f' read -r r goal check <<<"$r"
     r="$(clean 150 <<<"$r")"; [ -n "$r" ] || continue
-    notes ptask "$p" "${lanes[@]}" add -- "$r #of/$id" >/dev/null 2>&1
+    brief=()
+    [ -z "$goal" ] || [ -z "$check" ] || brief=(--detail "goal: $(clean 200 <<<"$goal")" --detail "check: $(clean 200 <<<"$check")")
+    notes ptask "$p" "${lanes[@]}" add "${brief[@]}" -- "$r #of/$id" >/dev/null 2>&1
     rc=$?
     if [ "$rc" = 0 ]; then
       n=$((n + 1)); SPLIT=$((SPLIT + 1))
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
+    elif [ "$rc" = 4 ]; then
+      # The board's door (notes EXIT_INBOXED) put the unbriefed row in the project's Inbox, where triage reads it.
+      say "$p $id: split row not ready for the board, so it waits in the Inbox: $r"
     elif [ "$rc" = 6 ]; then
       # The board's daily cap (intake.daily_cap): the plan's goal stays on the row, and the split row is no fault.
       say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))
@@ -201,6 +208,7 @@ split_fault() {
     SPLIT_FAULT="the plan is size l with no split of 2 to 6 rows of size s or m (split the row by hand, or edit its words to plan it again)"; return 0
   fi
   for r; do
+    r="${r%%$'\x1f'*}"
     if [[ "${r,,}" =~ (^|[[:space:]])#size/l([^[:alnum:]_/-]|$) ]]; then
       SPLIT_FAULT="the plan's split has a size l row: $(clean 80 <<<"$r") (split the row by hand, or edit its words to plan it again)"; return 0
     fi
@@ -336,6 +344,13 @@ plan_parent() {
   printf '%s' "$parent"
 }
 
+# The split rows of a plan answer, one a line: a row, or `row<US>goal<US>check` for a split item the
+# model briefed ({row, goal, check}), as add_splits reads it. At most six.
+# shellcheck disable=SC2016 # jq source, not shell
+SPLIT_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
+  [.split[]? | if type == "object" then select(.row | s | test("\\S")) | [(.row | s), (.goal | s), (.check | s)] | join("\u001f")
+   else strings | s | select(test("\\S")) end] | .[:6][]'
+
 # file_planned <line json> <answer json> <board json> <epics>: the Inbox line off `## Inbox` as the
 # planned row (`ptask file --as`), its plan in the caller's dets, sized, under its parent, its split
 # rows under it; a held line (the person's #plan, no #go) is not split, and its row goes to a
@@ -349,7 +364,7 @@ file_planned() {
   as="$(plan_words "$(jq -r '.row // "" | tostring' <<<"$ans" | clean 150)")"
   [ -n "$as" ] || { refused "$from" "the plan named no row" "$text"; return 1; }
   as="$(line_words "$as" "$text")"
-  [ "$hold" = true ] || mapfile -t rows < <(jq -r '[.split[]? | strings | select(test("\\S"))] | .[:6][]' <<<"$ans")
+  [ "$hold" = true ] || mapfile -t rows < <(jq -r "$SPLIT_JQ" <<<"$ans")
   why="$(( ${#dets[@]} / 2 )) plan lines"
   size="$(jq -r '.size // "" | tostring | ascii_downcase | select(test("^[sml]$"))' <<<"$ans")"
   # A held row is split by the session that plans it with the person.
