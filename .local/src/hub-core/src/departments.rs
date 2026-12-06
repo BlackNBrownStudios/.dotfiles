@@ -417,8 +417,9 @@ impl Coverage {
 
     /// The head line both surfaces print: `2 red cells | 14 off cells` (cells, where the state tiles count products), or what could not be read.
     pub fn head(&self) -> String {
-        let cells =
-            |n: usize, state: &str| format!("{n} {state} cell{}", if n == 1 { "" } else { "s" });
+        let cells = |n: usize, state: &str| {
+            agent_core::fmt::plural(n, &format!("{state} cell"), &format!("{state} cells"))
+        };
         let mut parts = vec![];
         if self.red > 0 {
             parts.push(cells(self.red, "red"));
