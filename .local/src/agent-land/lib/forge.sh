@@ -215,7 +215,9 @@ fj_open_prs() {
     # out holds curl's stderr, then the body: the message is read from the JSON line.
     out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) ||
       { echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1; }
-    all=$(jq -c --argjson a "$all" '$a + [.[] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$out") ||
+    # The list so far goes in on stdin, never as an argument: one argument tops out at 128 KB (MAX_ARG_STRLEN),
+    # and the open PR bodies of one owner passed that (kbp-2, 2026-12-05: "jq: Argument list too long").
+    all=$(jq -cs '.[0] + [.[1][] | {number, repository: {nameWithOwner: .repository.full_name}, body}]' <<<"$all$out") ||
       { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
     [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break
     page=$((page + 1))
