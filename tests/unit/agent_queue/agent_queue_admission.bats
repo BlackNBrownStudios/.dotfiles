@@ -223,7 +223,7 @@ check_admit_names() { # <skill-drift>
 }
 
 @test "negative control: a May add bullet that drops a condition fails" {
-  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool `agent-land`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
+  printf '%s\n' '## Admission' '' '- May add: `--running`, the board'"'"'s own pull (kind `dispatch`, kind `land`, kind `human` with tool `fleet-dispatch` or tool `agent-land`), a queue item'"'"'s landing of an open PR (`land_step`), a plan'"'"'s phases and the human: no `--from` other than `human`.' '## Next' > "$BATS_TEST_TMPDIR/q.md"
   run check_doc "$BATS_TEST_TMPDIR/q.md"
   assert_success
   sed -i 's/ no `--from` other than `human`//; s/kind `land`, //' "$BATS_TEST_TMPDIR/q.md"
