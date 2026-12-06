@@ -475,6 +475,10 @@ promote() {
   [[ " $tags " == *" requested "* ]] || [[ ! "${line%%<!--*}" =~ (^|[[:space:]])#requested([[:space:]]|$) ]] ||
     tags="${tags:+$tags }requested"
   ! legal_pr_verdict "$project" "$lane" "$key" || [[ " $tags " == *" legal-pr "* ]] || tags="${tags:+$tags }legal-pr"
+  # A #needs/cluster row's run needs the cluster login or rbw: its item carries needs:cluster, which
+  # cluster_login_item routes.
+  [[ " $tags " == *" needs:cluster "* ]] || [[ ! "${line%%<!--*}" =~ (^|[[:space:]])#needs/cluster([[:space:]]|$) ]] ||
+    tags="${tags:+$tags }needs:cluster"
   # A row an open sprint holds is a `sprint` item, whichever path promotes it: the queue order and the sprint floor read the tag.
   sprint_rows_ready
   [ "$(row_sprint "$project" "$key")" != 0 ] || [[ " $tags " == *" sprint "* ]] || tags="${tags:+$tags }sprint"
