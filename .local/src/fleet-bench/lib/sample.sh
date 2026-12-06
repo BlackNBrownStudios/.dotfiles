@@ -332,6 +332,26 @@ projects_prom() {
       $c[] | select(.window != null) | [{project: .name, version: .window.version}, .window.days_left])'
 }
 
+# after_merge_prom <now> -> the fleet_after_merge.prom lines: the hosts each after-merge apply item
+# (agent-land's {role} step: a task with a Roles: line) owns, from its Command: line's --limit, or
+# inventory_host="all" when it has none (an "all" item checks every host). An open item gives the epoch
+# it was queued; one that closed ok in AFTER_MERGE_DAYS gives the epoch it finished. home-config's
+# ConvergenceDrift skips a host's drift either owns (prometheus-rules-jobs.yaml): the gap between a
+# role merge and its apply (hc-1724). The label is inventory_host, as the workstation scrape sets host.
+after_merge_prom() {
+  local since=$(($1 - AFTER_MERGE_DAYS * 86400)) items
+  # the queue is thousands of items: filter them on stdin, never as an argument
+  items=$(bench_read $BENCH_ALL_ITEMS_CMD --since "$(date -ud "@$since" +%F)" 2>/dev/null \
+    | jq -cs 'map(select((.task // "") | test("(?m)^Roles: ")))') || return 1
+  jq -rn --argjson am "$items" --argjson since "$since" "$PROM_JQ"'
+    def hosts: ((.task // "") | [splits("\n") | select(startswith("Command: "))][0] // "" | capture("--limit (?<h>[^ ]+)").h // "all") | split(",")[];
+    gauge("agent_after_merge_open_since_seconds"; "Epoch an open after-merge apply item was queued, per host its --limit names (all: every host); the drift it will apply is not ConvergenceDrift.";
+        $am[] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
+      gauge("agent_after_merge_applied_seconds"; "Epoch an after-merge apply item closed ok, per host its --limit names (all: every host); a dry run older than it read the host before the apply.";
+        $am[] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
+        | {project, item: .slug} as $l | hosts | [$l + {inventory_host: .}, $v])'
+}
+
 # pipeline_snapshot <json>: the file the pipeline line reads, renamed into place so no reader
 # sees half of it. A failed build or write leaves the last one, whose as_of shows its age.
 pipeline_snapshot() {
@@ -346,6 +366,8 @@ pipeline_snapshot() {
 # cannot disagree, then bench_prom where node_exporter reads it. The snapshot comes first: it does
 # not depend on the session progress the gauges need, and neither does fleet_projects.prom, which
 # is removed when hub cannot be read: its series go stale rather than flatlining on old numbers.
+# fleet_after_merge.prom is removed too when the queue cannot be read, so ConvergenceDrift fires rather than
+# trusting an old list of owned hosts.
 publish_window() {
   local pl d
   if pl=$(pipeline_json "$1"); then
@@ -357,6 +379,10 @@ publish_window() {
   if ! prom_textfile fleet_projects.prom projects_prom; then
     d=$(prom_textfile_target) && rm -f "$d/fleet_projects.prom"
     say "hub projects unreadable; fleet_projects.prom removed"
+  fi
+  if ! prom_textfile fleet_after_merge.prom after_merge_prom "$1"; then
+    d=$(prom_textfile_target) && rm -f "$d/fleet_after_merge.prom"
+    say "queue unreadable; fleet_after_merge.prom removed"
   fi
   has_progress || return 0
   prom_textfile fleet_bench.prom bench_prom "$1" "$pl" || say "could not write fleet_bench.prom"

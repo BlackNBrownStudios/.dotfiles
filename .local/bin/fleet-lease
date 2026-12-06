@@ -9,6 +9,8 @@
 #   fleet-lease held [--lease L] what this machine last read, no network: exit 0 it holds the lease,
 #                                1 another machine does (or this one never may), 2 no holder known
 #   fleet-lease held --lane N    the same for the lease lane N's conf names; exit 0 for an every-node lane
+#   fleet-lease tenure [--lease L | --lane N]  held's answer, and on the holder of a singleton lease the epoch
+#                                this machine's tenure of it began (since-<lease>), nothing when unread
 #   fleet-lease holder [--lease L]  the holder held reads (this machine's or another's name, alone),
 #                                no network: exit 0 a live holder known, 2 none
 #   fleet-lease status [--lease L] [--json]  who holds it, until when, on which remote
@@ -51,11 +53,11 @@ LOCK_WAIT_S=30
 # KIND=persistent singleton agentctl lane (agentctl@<name>.service). Only an enabled one is started.
 UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
 # The textfiles the singleton lanes publish (prom-textfile.sh): fleet-bench, fleet-state,
-# claude-acct, day-log, product-metrics and nightly-measure. A machine another holds the lease
+# claude-acct, day-log, product-metrics and nightly-measure; fleet-bench also writes fleet_after_merge.prom. A machine another holds the lease
 # from removes them: its lanes no longer run, and a copy left behind is a second, frozen reading
 # of each fleet gauge (razer's fleet_bench.prom from the 2026-11-19 handover, ar-4358). A new
 # writer goes here or in fleet_lease.bats's every-node list, which fails until it is in one.
-TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
+TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_after_merge.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
 # product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
 TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom}"
 # The machines `fleet` lives on, first choice first, one a line (content: the private overlay's
@@ -436,6 +438,21 @@ cmd_held() {
   exit 2
 }
 
+# cmd_tenure [--lane N]: held's exit code, its message on stderr, and on stdout only the epoch the holder's tenure
+# began (a verdict a runner wrote before it belongs to an older tenure, ar-4272). An every-node lane: exit 0, no epoch.
+cmd_tenure() {
+  local rc=0 t
+  if [ "${1:-}" = --lane ]; then
+    [[ "${2:-}" =~ ^[A-Za-z0-9@._-]+$ ]] || die "usage: fleet-lease tenure --lane <lane>"
+    [ "$(scope "$2")" = singleton ] || exit 0
+    use_lease "$(lease_of "$2")"
+  fi
+  (cmd_held) >&2 || rc=$?
+  [ "$rc" = 0 ] || exit "$rc"
+  read -r t 2>/dev/null < "$SINCE" && [[ "$t" =~ ^[0-9]+$ ]] && echo "$t"
+  exit 0
+}
+
 cmd_holder() {
   local h e r
   if read -r h e r 2>/dev/null < "$LOCAL" && [[ "$e" =~ ^[0-9]+$ ]] && [ "$e" -gt "$(now)" ]; then
@@ -498,11 +515,12 @@ cmd_check() {
 case "${1:-}" in
   renew) cmd_renew ;;
   held) shift; pick_lease "$@"; cmd_held "${ARGS[@]}" ;;
+  tenure) shift; pick_lease "$@"; cmd_tenure "${ARGS[@]}" ;;
   holder) shift; pick_lease "$@"; [ "${#ARGS[@]}" = 0 ] || die "usage: fleet-lease holder [--lease L]"; cmd_holder ;;
   status) shift; pick_lease "$@"; cmd_status "${ARGS[@]}" ;;
   check) shift; pick_lease "$@"; cmd_check ;;
   homes) homes ;;
   -h | --help) awk 'NR==1 && /^#!/ {next} /^#/ {sub(/^# ?/,""); print; next} {exit}' "$0" ;;
-  "") die "usage: fleet-lease <lane> | renew | held | holder | status [--json] | check | homes (held, holder, status and check take --lease <${LEASES// /|}>)" ;;
+  "") die "usage: fleet-lease <lane> | renew | held | tenure | holder | status [--json] | check | homes (held, tenure, holder, status and check take --lease <${LEASES// /|}>)" ;;
   *) cmd_gate "$1" ;;
 esac

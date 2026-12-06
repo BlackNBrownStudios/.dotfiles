@@ -44,9 +44,12 @@ item_band() { local b; b=$(jq -r '.size // empty | ascii_downcase' <<<"$1"); [ -
 # `sizes` (model-lane: the trial_admit.size_pts bands whose every count is within points); with a
 # harness, one of its `candidates` with a ladder slot open (ladder_open_why). Its project is the
 # harness's `projects` allowlist (harness_project_why), checked beside this. These tiers stand in for
-# the harness's max_tier, which caps the runs no review gates (harness_tier_why).
+# the harness's max_tier, which caps the runs no review gates (harness_tier_why). Its kind is one
+# kinds.json lets a trainee take (trainee_kind_ok): perf and ci rows need evidence the worktree
+# sandbox cannot read (a host's load, a runner's CPU) or a file it cannot build (workflow yaml), and
+# perf, ci and check rows landed 1 of 11 trainee tries to 2026-12-05 (ar-7625).
 trainee_why() {
-  local it="$1" h="${2:-}" pts max open
+  local it="$1" h="${2:-}" pts max open kind
   trainee_load
   pts=$(item_points "$it")
   [ -n "$pts" ] || jq -e --arg b "$(item_band "$it")" '$b != "" and any(.sizes[]?; . == $b)' <<<"$TRAINEE_CONF" >/dev/null ||
@@ -55,12 +58,23 @@ trainee_why() {
   [ -n "$max" ] || { echo "lanes.yaml has no trainee: lane (model-lane trainee)"; return 1; }
   ladder_row_why "$it" "a trainee" "$(jq -r '(.tiers // [1]) | map(tostring) | join(" ")' <<<"$TRAINEE_CONF")" \
     "$(jq -r '.tier3_share // 0' <<<"$TRAINEE_CONF")" || return 1
+  kind=$(item_kind "$it")
+  trainee_kind_ok "$kind" ||
+    { echo "its kind $kind is one no trainee takes (kinds.json trainee, or human_only)"; return 1; }
   [ -z "$pts" ] || [ "$pts" -le "$max" ] || { echo "it is $pts points, and a trainee takes $max at most"; return 1; }
   trainee_public_why "$it" || return 1
   [ -n "$h" ] || return 0
   jq -e --arg h "$h" 'any(.candidates[]?; .harness == $h)' <<<"$TRAINEE_CONF" >/dev/null ||
     { echo "$h is no trainee in lanes.yaml"; return 1; }
   ladder_open_why "$h"
+}
+
+# trainee_kind_ok <kind> -- rc 0 when kinds.json lets a trainee take a row of the kind: its `trainee`
+# flag, or with none, the kind is not `human_only`. No kind, a kind the registry lacks, or no registry
+# passes, as load_kinds lets such a row dispatch; a registry jq cannot read refuses.
+trainee_kind_ok() {
+  [ -n "$1" ] && [ -r "$DISPATCH_KINDS" ] || return 0
+  jq -e --arg k "$1" '.[$k] // {} | if .trainee == null then .human_only != true else .trainee == true end' "$DISPATCH_KINDS" >/dev/null 2>&1
 }
 
 # trainee_public_why <item json> -> why a trainee may not see or do the row, rc 1, or nothing. Its
