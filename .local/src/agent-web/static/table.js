@@ -345,7 +345,8 @@ function tblStamp(table) {
       td.dataset.label = heads[i].dataset.label ?? heads[i].textContent.trim();
       if ("named" in heads[i].dataset) td.dataset.named = "";
       // A glance with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
-      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim())) td.dataset.empty = "";
+      // A cell drawn as a picture (a dot, an icon) has no text and is not empty.
+      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
       else delete td.dataset.empty;
     });
     if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");

@@ -527,12 +527,13 @@ async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
         return above.length ? { card: x.card, px: Math.round(x.b.top - Math.max(...above.map((o) => o.b.bottom))) } : null;
       }).filter((g) => g && g.px > gap + 1.5);
       const need = document.getElementById("home-need-head");
-      // A count in sight that runs past its line's right edge, or whose value is narrower than its text, is cut mid-word.
+      // A count in sight that runs past its line's right or bottom edge, or whose value is narrower than its text, is
+      // cut; one that wrapped wholly under the line is out of sight, not cut.
       const cut = all.flatMap((card) => [...card.querySelectorAll(".kparts")].flatMap((line) => {
         const lb = box(line);
         return [...line.querySelectorAll(".kp")].filter((p) => {
           const pb = box(p), v = p.querySelector("b");
-          return pb.height > 0 && pb.top < lb.bottom - 0.5 && (pb.right > lb.right + 0.5 || (v && v.scrollWidth > v.clientWidth));
+          return pb.height > 0 && pb.top < lb.bottom - 0.5 && (pb.right > lb.right + 0.5 || pb.bottom > lb.bottom + 0.5 || (v && v.scrollWidth > v.clientWidth));
         }).map((p) => `${card.dataset.card} "${p.textContent.trim()}"`);
       }));
       return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps, cut,
