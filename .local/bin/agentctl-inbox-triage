@@ -48,8 +48,8 @@
 # sets one to your own answer (file as other words or on another project, dup, skip), and `apply`
 # files those whose line is still byte for byte the same through file_line, as a sweep files them
 # (--only <hash>, repeatable: just those), leaving every other line unasked. A later dry run or
-# sweep replays a kept answer too. --report --json prints the same as one array, which the agent-web Intake view
-# (under Daily's outbox, hub_core::intake_review) reads; its buttons run these verbs.
+# sweep replays a kept answer too. --report --json prints the same as one array, which the agent-web inbox panel
+# (Flow's `#flow/inbox`, hub_core::intake_review) reads; its buttons run these verbs.
 # How it all fits: notes-cli README, "Intake".
 
 set -uo pipefail
@@ -138,6 +138,7 @@ INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live un
 # itself. Their directory is watched, so a release wakes the sweep.
 # shellcheck source=../lib/runners-hold.sh
 . "$LIB/runners-hold.sh"   # runners_held, RUNNERS_HELD, RUNNERS_HOLD_DIR
+[ -n "$RUNNERS_HOLD_DIR" ] || RUNNERS_HOLD_DIR="$(store_dir holds)" || exit 2
 # shellcheck source=../lib/stage-hold.sh
 . "$LIB/stage-hold.sh"   # stage_held, stage_hold: the intake stage's switch
 INBOX_STAGE=${STAGE:-intake}   # the flow stage this runner is (its conf's STAGE); its hold stops the watcher's sweeps

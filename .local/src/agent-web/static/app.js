@@ -357,6 +357,7 @@ const MOVED = {
   "home/vitals": ["kblab", "vitals"],
   "settings/apps": ["releases", "flags"],
   "settings/set-apps": ["releases", "flags"],
+  "daily/outbox-intake": ["flow", "inbox"],
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.

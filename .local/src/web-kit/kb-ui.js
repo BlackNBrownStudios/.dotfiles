@@ -41,9 +41,10 @@ const kbUi = (() => {
 
   // A record list as a table: each row is its cells (html), the first the lead, or {cells, cls}
   // for a row that carries a class. Cells are drawn as sent (wrap one in clamp2 or rec2 to cut it),
-  // and one renderer means no page hand-builds a <ul> of sentences.
-  const tblRec = (rows, cls = "") =>
-    `<table class="rec${cls ? ` ${cls}` : ""}">${rows.map((r) => {
+  // and one renderer means no page hand-builds a <ul> of sentences. `head`, when given, is the
+  // column names (text, escaped) over the rows, for a list whose cells do not name themselves.
+  const tblRec = (rows, cls = "", head = null) =>
+    `<table class="rec${cls ? ` ${cls}` : ""}">${head ? `<tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>` : ""}${rows.map((r) => {
       const cells = Array.isArray(r) ? r : r.cells;
       return `<tr${r.cls ? ` class="${r.cls}"` : ""}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
     }).join("")}</table>`;
