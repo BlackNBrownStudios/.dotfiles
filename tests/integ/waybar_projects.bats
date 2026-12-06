@@ -3,8 +3,9 @@
 # sheets' rows; the hover is a Sprint block when one runs, one row per project in flight (or with a
 # window) with its running work by category under it, one line naming the rest, and the Board block:
 # agent and human rows per org, the agent split, the 7d flow and each project's rows. What these pin:
-# the chip prints hub's numbers and computes none; a stalled read reads ? in amber, never blank; a
-# name is escaped; hub's errors show amber on the hover.
+# the chip prints hub's numbers and computes none; it reads the retained agents/+/summary/projects (the
+# lease holder's `hub projects --json`) and the newest as_of wins; no document, a stale one or no
+# broker reads ? in amber, never blank; a name is escaped; hub's errors show amber on the hover.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -14,14 +15,20 @@ setup() {
   MODULE="$REPO_ROOT/.config/waybar/projects.sh"
   ICON=$'\uf0ae' # nf-fa-tasks, as an escape so no editor can strip it
   G="#a6e34a" Y="#ffcc2f" R="#ef5734" D="#7f7f7f"
-  export FX="$BATS_TEST_TMPDIR" HUB="$SANDBOX/bin/hub"
-  cat > "$HUB" <<'STUB'
+  export FX="$BATS_TEST_TMPDIR" AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test RETAINED_NOW=100060
+  # The broker: $FX/projects.json is main's retained document (as_of 100000 unless it names one), then each
+  # line of $FX/more as sent. A document that is not JSON goes out as it is, as a broken payload would.
+  cat > "$SANDBOX/bin/mosquitto_sub" <<'STUB'
 #!/usr/bin/env bash
-[ "$*" = "projects --json" ] || exit 2
-[ -n "${HUB_FAIL:-}" ] && { echo "notes: boom" >&2; exit 1; }
-cat "$FX/projects.json"
+printf '%s\n' "$*" >> "$FX/sub.args"
+if [ -f "$FX/projects.json" ]; then
+  doc="$(jq -c '.as_of //= 100000' "$FX/projects.json" 2>/dev/null)" || doc="$(cat "$FX/projects.json")"
+  printf '{"topic":"agents/main/summary/projects","doc":%s}\n' "$doc"
+fi
+[ -f "$FX/more" ] && cat "$FX/more"
+exit 27
 STUB
-  chmod +x "$HUB"
+  chmod +x "$SANDBOX/bin/mosquitto_sub"
 }
 
 # card <name> <stage> <delivered/committed|-> <open> <running> <waiting> [state] [level] [areas]:
@@ -137,17 +144,51 @@ Not running: done, base</tt>
   assert_output --partial "shop  <span color=\"$G\">1 running</span>  <span color=\"$D\">-</span> 13/25 due 11-22"
 }
 
-@test "hub failing reads ? in amber with its error, never blank" {
-  feed '[]'
-  HUB_FAIL=1 run "$MODULE"
+@test "no document on the broker reads ? in amber saying why, never blank" {
+  run "$MODULE"
   assert_success
   assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
   assert_equal "$(class)" warn
   run bash -c 'jq -r .tooltip <<< "$1"' _ "$output"
-  assert_output --partial "hub projects failed: notes: boom"
+  assert_output --partial "no host sent a projects document on agents/+/summary/projects"
+  grep -q -- "-t agents/+/summary/projects --retained-only" "$FX/sub.args"
 }
 
-@test "hub answering garbage reads ?, not green" {
+@test "a document older than STALE_SECS reads ? with its age and host; one inside it reads" {
+  feed '[]' "$(card web alpha - 5 1 0)"
+  jq '.as_of = 99000' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  run "$MODULE"
+  assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
+  assert_output --partial "the newest projects document is 17m old (from main)"
+  # NEGATIVE CONTROL: 15 minutes old is still read.
+  jq '.as_of = 99160' "$FX/projects.json" > "$FX/f" && mv "$FX/f" "$FX/projects.json"
+  run "$MODULE"
+  assert_equal "$(text)" "$ICON $(counts 0 0)"
+}
+
+@test "the newest as_of wins over another host's document, and a broken payload hides neither" {
+  feed '[]' "$(card web alpha - 5 1 0)"
+  jq -c '.board_open = 7 | .as_of = 99990' "$FX/projects.json" > "$FX/old"
+  printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/old")" > "$FX/more"
+  echo '{"topic":"agents/hp/summary/projects","doc":not json}' >> "$FX/more"
+  run "$MODULE"
+  assert_equal "$(text)" "$ICON $(counts 0 0)"
+  # NEGATIVE CONTROL: the other host's newer document wins.
+  jq -c '.as_of = 100050' "$FX/old" > "$FX/f"
+  printf '{"topic":"agents/razer/summary/projects","doc":%s}\n' "$(cat "$FX/f")" > "$FX/more"
+  run "$MODULE"
+  assert_equal "$(text)" "$ICON $(counts 7 0)"
+}
+
+@test "no broker set reads ? and names the env file" {
+  feed '[]' "$(card web alpha - 5 1 0)"
+  AGENT_MQTT_HOST= run "$MODULE"
+  assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"
+  assert_output --partial "no broker: AGENT_MQTT_HOST is unset"
+  [ ! -f "$FX/sub.args" ]
+}
+
+@test "a payload that is not JSON reads ?, not green" {
   printf 'not json\n' > "$FX/projects.json"
   run "$MODULE"
   assert_equal "$(text)" "<span color='$Y'>$ICON ?</span>"

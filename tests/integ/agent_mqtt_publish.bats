@@ -64,10 +64,10 @@ EOF
   printf '1789000000' > "$WATCH_STATE_DIR/skill-drift.since"
 }
 
-# The hub stub answers `hub bar --json` from $NOTES_FIXTURE/bar.json (none: it fails); every other call,
-# `hub phone --json` here, runs the body a test gives.
+# The hub stub answers `hub bar --json` and `hub projects --json` from $NOTES_FIXTURE/<verb>.json (none: it
+# fails), logging each run to <verb>.runs; every other call, `hub phone --json` here, runs the body a test gives.
 overview_stub() {
-  printf '#!/usr/bin/env bash\nif [ "$1" = bar ]; then echo x >> "$NOTES_FIXTURE/bar.runs"; cat "$NOTES_FIXTURE/bar.json" 2>/dev/null; exit; fi\n%s\n' "$1" > "$SANDBOX/bin/hub"
+  printf '#!/usr/bin/env bash\ncase "$1" in bar|projects) echo x >> "$NOTES_FIXTURE/$1.runs"; cat "$NOTES_FIXTURE/$1.json" 2>/dev/null; exit ;; esac\n%s\n' "$1" > "$SANDBOX/bin/hub"
   chmod +x "$SANDBOX/bin/hub"
 }
 
@@ -838,7 +838,7 @@ seed_bar() {
   chmod +x "$SANDBOX/bin/hub" "$SANDBOX/bin/fleet-dispatch"
   AGENT_MQTT_READER_TIMEOUT=1 run timeout 15 "$PUB" --full --quiet
   assert_success
-  for t in dispatch overview bar cards; do
+  for t in dispatch overview bar projects cards; do
     assert_equal "$(payload "agents/testhost/summary/$t")" ''
   done
   [ -n "$(payload agents/testhost/runner/alpha)" ]
@@ -874,6 +874,69 @@ seed_bar() {
   touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%bar"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+}
+
+# ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read once
+# per PROJECTS_TTL; each waybar host ran it every minute before.
+seed_projects() {
+  printf '%s\n' '{"cards":[{"name":"web"}],"board_open":12,"errors":[]}' > "$NOTES_FIXTURE/projects.json"
+}
+
+@test "projects: the lease holder sends hub projects' document stamped with as_of on summary/projects, with no HA entity; a peer sends none" {
+  seed_projects
+  run "$PUB" --quiet
+  assert_success
+  p="$(payload agents/testhost/summary/projects)"
+  assert_equal "$(jq -r '.cards[0].name, .board_open' <<< "$p" | paste -sd' ')" 'web 12'
+  now="$(date +%s)"
+  (( $(jq -r .as_of <<< "$p") >= now - 60 && $(jq -r .as_of <<< "$p") <= now ))
+  [ -z "$(payload homeassistant/sensor/agent_testhost_summary_projects/config)" ]
+  # NEGATIVE CONTROL: a machine off the lease reads no hub and retracts what it sent.
+  rm -f "$NOTES_FIXTURE/projects.runs"
+  : > "$PUBLOG"
+  FLEET_LEASE_RC=1 run "$PUB" --quiet
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/projects.runs" ]
+  grep -qxF "agents/testhost/summary/projects"$'\t' "$PUBLOG"
+}
+
+@test "projects: a failed hub or a document with no cards publishes no topic" {
+  run "$PUB" --quiet
+  assert_success
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+  echo '{"board_open":1}' > "$NOTES_FIXTURE/projects.json"
+  run "$PUB" --quiet
+  assert_success
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+}
+
+@test "projects: a run inside PROJECTS_TTL repeats the sent document and its as_of; an older one reads hub again" {
+  seed_projects
+  "$PUB" --quiet
+  sent="$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%projects"
+  as_of="$(jq -r .as_of "$sent")"
+  # Past bar's 45s READER_TTL but inside the 240s PROJECTS_TTL.
+  touch -d "3 minutes ago" "$sent"
+  "$PUB" --full --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  assert_equal "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" "$as_of"
+  touch -d "5 minutes ago" "$sent" "$HOME/.local/state/agent-mqtt/projects.tried"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+}
+
+@test "projects: a hub that fails is tried once per PROJECTS_TTL, not on every run" {
+  "$PUB" --quiet
+  "$PUB" --full --quiet
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+  # NEGATIVE CONTROL: once the last try is past the TTL, hub runs again and its document goes out.
+  seed_projects
+  touch -d "5 minutes ago" "$HOME/.local/state/agent-mqtt/projects.tried"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  assert_equal "$(jq -r '.cards[0].name' <<< "$(payload agents/testhost/summary/projects)")" web
 }
 
 # ar-3920: summary/feed says whether this host holds the fleet lease, so home-config's AgentFeedFrozen
