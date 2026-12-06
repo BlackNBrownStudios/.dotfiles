@@ -118,16 +118,11 @@ pub struct Filing {
 }
 
 impl Filing {
-    /// The row's text: `fix(ci): flake: <case> flipped on <sha>`.
+    /// The row's text: `fix(ci): flake: <case>`. No sha, so every flip of one case files the same
+    /// line, and `notes ptask add` joins a repeat to the open row or the waiting outbox line; the
+    /// shas are in `details()`.
     pub fn title(&self) -> String {
-        let sha = self
-            .flips
-            .first()
-            .map_or("", |f| f.sha.get(..7).unwrap_or(&f.sha));
-        format!(
-            "fix(ci): flake: {} flipped on {sha}",
-            crate::text::cap(&self.case, 80)
-        )
+        format!("fix(ci): flake: {}", crate::text::cap(&self.case, 80))
     }
 
     /// The evidence under the row: the case, each flipping commit with the run that failed, and
@@ -406,9 +401,17 @@ mod tests {
         let g = parse(&more).unwrap();
         let (p, t) = pass(&g, &[], &seen, NOW + 200);
         assert_eq!((p.filed, t.len()), (1, 1));
-        assert_eq!(t[0], "fix(ci): flake: Yard.Gate.Opens flipped on bbbbbbb");
+        assert_eq!(t[0], "fix(ci): flake: Yard.Gate.Opens");
         let (p, t) = pass(&g, &[], &seen, NOW + 300);
         assert_eq!((p.filed, p.recorded, t.len()), (0, 0, 0));
+        // a later flip of the same case files the same line, so the board or outbox joins it
+        let third = more.replace(
+            r#""run":12,"at":1796000100}]"#,
+            r#""run":12,"at":1796000100},{"sha":"ccccccc3333","run":13,"at":1796000200}]"#,
+        );
+        let (p, t2) = pass(&parse(&third).unwrap(), &[], &seen, NOW + 400);
+        assert_eq!((p.filed, t2.len()), (1, 1));
+        assert_eq!(t2[0], "fix(ci): flake: Yard.Gate.Opens");
         std::fs::remove_dir_all(&d).unwrap();
     }
 
