@@ -491,19 +491,21 @@ done_on() {
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
 # whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
 @test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {
+  # The line names the dispatcher's store, not the worker's (ar-7832).
+  export FLEET_HOST=disp
   project game beta "$SANDBOX/repos/game"
   worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   stub store-sync-age 'echo "store sync stuck: a merge conflict with origin has stopped every sync since 2026-12-01 09:58"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial "razer-laptop: this machine's store has not reached origin (store sync stuck: a merge conflict with origin"
+  assert_output --partial "razer-laptop: the dispatcher disp's store has not reached origin (store sync stuck: a merge conflict with origin"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "an item started on a worker while this store was split: $output"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
   assert_failure
-  assert_output --partial "start: razer-laptop: this machine's store has not reached origin"
+  assert_output --partial "start: razer-laptop: the dispatcher disp's store has not reached origin"
   assert_output --partial 'fix-menu stays queued'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
