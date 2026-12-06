@@ -1267,10 +1267,10 @@ mod hosts {
         // (no Apps dropdown, no outside system from the list's `hosts`).
         let switcher = concat!(
             "<div class=\"kb-group\">Sites</div>\n",
-            "<a href=\"https://kblab.example\">Overview</a>\n",
-            "<a href=\"https://work.example\">Work</a>\n",
-            "<a href=\"https://agents.example\">Agents</a>\n",
-            "<a href=\"https://ops.example\" aria-current=\"true\">Ops</a>\n",
+            "<a class=\"kb-site\" href=\"https://kblab.example\">Overview</a>\n",
+            "<a class=\"kb-site\" href=\"https://work.example\">Work</a>\n",
+            "<a class=\"kb-site\" href=\"https://agents.example\">Agents</a>\n",
+            "<a class=\"kb-site\" href=\"https://ops.example\" aria-current=\"true\">Ops</a>\n",
         );
         let nav = &ops[ops.find("<nav class=\"kb-nav\"").unwrap()..];
         assert!(
@@ -1292,9 +1292,9 @@ mod hosts {
         let front = page("kblab.example").await;
         assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
         // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
-        assert!(
-            front.contains(r#"<a href="https://kblab.example" aria-current="true">Overview</a>"#)
-        );
+        assert!(front.contains(
+            r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
+        ));
         assert!(
             front.contains(r#"id="tab-kblab" hidden>"#)
                 && front.contains(r#"id="tab-infra" hidden>"#)

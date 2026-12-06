@@ -39,7 +39,7 @@ The site renders the whole nav as HTML. The element only adds the phone menu, so
 ```
 
 - Items are the direct `<a>` or `<button>` children of `.kb-nav`. Use links for a multi-page site and buttons for a hash-routed one.
-- The open tab is the item with `aria-current` (`"page"`; any value but `"true"`, which marks a site switcher's open site). A page that switches tabs without a load moves the attribute, and the name on the bar follows it.
+- The open tab is the item with `aria-current` that is not a `.kb-site` (a site switcher's link). A page that switches tabs without a load moves the attribute, and the name on the bar follows it.
 - The bar label is the item's `data-title`, else its first text node, so a count after the name is not read as part of it.
 - Other children under `.kb-nav` (agent-web's section outline) are allowed. Style them in the site.
 - `.kb-foot` sits at the bottom of the sidebar.
@@ -53,16 +53,16 @@ A site served on several hosts (agent-web: the front host, `work.`, `agents.`, `
 ```html
 <nav class="kb-nav" aria-label="Sections">
   <div class="kb-group">Sites</div>
-  <a href="https://kblab.example">Overview</a>
-  <a href="https://ops.example" aria-current="true">Ops</a>
+  <a class="kb-site" href="https://kblab.example">Overview</a>
+  <a class="kb-site" href="https://ops.example" aria-current="true">Ops</a>
   <div class="kb-group">Ops</div>
   <button aria-current="page">Infra</button>
   ...
 </nav>
 ```
 
-- Each site is a plain `<a href>` item, rendered by the site from its one site list. The kit holds no site list.
-- The open site is marked `aria-current="true"`: accent text, no fill, and never the bar's label. The open tab keeps `aria-current="page"`.
+- Each site is an `<a class="kb-site" href>` item, rendered by the site from its one site list. The kit holds no site list.
+- The open site is marked `aria-current="true"`: accent text, no fill, and never the bar's label, which stays the open tab's.
 - The brand is an `<a>` to the front site. Keep a session cookie host-only (`__Host-` name, no `Domain`): every host of one parent domain is the same site, so `SameSite` does not keep them apart, and a parent-domain cookie reaches every service under it. Check a write's `Origin` against its own host exactly.
 - An outside tool (Grafana, a status page) is not a site and goes in no menu: a site lists it on a page of its own.
 

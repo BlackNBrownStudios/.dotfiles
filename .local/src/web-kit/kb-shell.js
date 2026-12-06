@@ -3,7 +3,7 @@
 // phone menu: a button that opens the list as a dropdown, and the open tab's name beside the
 // brand. The open tab is the item with aria-current; a page that switches tabs without a load
 // (agent-web's hash routes) just moves the attribute and the name follows. A site switcher's
-// marked link (`aria-current="true"`) is not a tab, so it never names the bar.
+// link (`.kb-site`) is not a tab, so its mark never names the bar.
 class KbShell extends HTMLElement {
   #ready = false;
   #menu = null;
@@ -63,7 +63,7 @@ class KbShell extends HTMLElement {
 
   // The open tab's name: its data-title, else its first text (a count after it is not the name).
   #label() {
-    const item = this.#nav.querySelector(':scope > [aria-current]:not([aria-current="true"])');
+    const item = this.#nav.querySelector(':scope > [aria-current]:not(.kb-site)');
     this.#cur.textContent = item ? (item.dataset.title || item.firstChild?.textContent || "").trim() : "";
   }
 }

@@ -475,13 +475,13 @@ async function oneMenuCheck(browser, page0) {
         await page.locator(NAV.menu).first().click();
       }
       expect(await shown(page, NAV.nav), `${name}: the nav is not shown`);
-      const nav = await page.evaluate(() => {
+      const nav = await page.evaluate((n) => {
         const items = [...document.querySelectorAll(".kb-nav > *")].filter((e) => e.getBoundingClientRect().height > 0);
-        return { first: items[0]?.className || "", links: items.slice(1, 5).map((e) => [e.tagName, e.textContent.trim(), e.getAttribute("aria-current")]) };
-      });
+        return { first: items[0]?.className || "", links: items.slice(1, n + 1).map((e) => [e.className, e.textContent.trim(), e.getAttribute("aria-current")]) };
+      }, SITES.length);
       expect(nav.first === "kb-group", `${name}: the nav does not open with a group heading`);
       const got = nav.links.map(([, t]) => t).join(",");
-      expect(got === SITES.join(",") && nav.links.every(([tag]) => tag === "A"), `${name}: the nav's first group is ${got}, not the sites ${SITES.join(",")}`);
+      expect(got === SITES.join(",") && nav.links.every(([cls]) => cls === "kb-site"), `${name}: the nav's first group is ${got}, not the sites ${SITES.join(",")}`);
       const marked = nav.links.filter(([, , c]) => c).map(([, t, c]) => `${t}=${c}`).join(",");
       expect(marked === "Ops=true", `${name}: the open site is marked ${marked || "nowhere"}, not Ops=true`);
       await page.screenshot({ path: join(out, `one-menu-${name}.png`) });

@@ -257,9 +257,9 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
     page(&nav, &brand, &meta).replace(VERSION_MARK, &built().version)
 }
 
-/// The nav's first group: a link to each site of `list` by its `layout::SITES` title, the one
-/// `id` names marked `aria-current="true"` (the open tab keeps `"page"`, and the bar's label with
-/// it: web-kit README, Site switcher).
+/// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
+/// `aria-current` (web-kit README, Site switcher). Its name is the `layout::SITES` title, the one
+/// the tab headings use, so the front reads Overview, not the brand the list titles it.
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
     for s in list.sites() {
@@ -270,7 +270,7 @@ fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String
             ""
         };
         html += &format!(
-            "<a href=\"{}\"{cur}>{}</a>\n",
+            "<a class=\"kb-site\" href=\"{}\"{cur}>{}</a>\n",
             esc(&list.origin(s)),
             esc(title)
         );
