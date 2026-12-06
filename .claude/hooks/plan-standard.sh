@@ -67,10 +67,13 @@ phased=$(awk '/^```/ {f = !f} !f && /^## Phases[ \t]*$/' <<<"$plan" | head -n1)
 target=''
 ! declare -F plan_project >/dev/null || target=$(plan_project <<<"$plan")
 [ -z "$target" ] || { project=$target label=$target; }
+# Phases are read outside code fences, so an example checklist in a fence is no phase.
+unfenced=$(awk '/^```/ {f = !f; next} !f' <<<"$plan")
+open_phases=''
+[ -z "${_PLAN_PHASES_AWK:-}" ] || open_phases=$(awk -v mode=list "$_PLAN_PHASES_AWK" <<<"$unfenced" | sed -n 's/^open\t//p')
 multi=''
 if [ -n "${_PLAN_PHASES_AWK:-}" ]; then
-  # Outside code fences, so an example checklist in a fence is no phase.
-  [ "$(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=count "$_PLAN_PHASES_AWK" | cut -f2)" -gt 1 ] 2>/dev/null && multi=1
+  [ "$(awk -v mode=count "$_PLAN_PHASES_AWK" <<<"$unfenced" | cut -f2)" -gt 1 ] 2>/dev/null && multi=1
 else
   multi=$phased   # no parser: the stricter old rule, never a silent pass
 fi
@@ -80,11 +83,10 @@ gaps=()
 # counts, read outside code, quotes and backticks and never a negated one, so "answers given in
 # this session", "never run them in one session" or a quoted old rule passes, and so does a
 # plan with one open phase. Open phases are counted by the queue's own parser.
-open=0
-[ -n "${_PLAN_PHASES_AWK:-}" ] && open=$(awk -v mode=list "$_PLAN_PHASES_AWK" <<<"$plan" | grep -c '^open')
+open=$(grep -c . <<<"$open_phases")
 if [ "$open" -gt 1 ]; then
   re='(^|[^[:alpha:]])(run|runs|running|do|does|doing|take|takes|taking)[^[:alpha:]][^.]*[^[:alpha:]](in|within) (this|one|a single|the same) session([^[:alpha:]]|$)'
-  one=$(awk '/^```/ {f = !f; next} !f' <<<"$plan" | sed -E 's/"[^"]*"//g; s/`[^`]*`//g' \
+  one=$(sed -E 's/"[^"]*"//g; s/`[^`]*`//g' <<<"$unfenced" \
     | grep -oiE "[^.]*$re" | grep -viE "(^|[^[:alpha:]])(never|not|no|don't|nothing)[^[:alpha:]]" \
     | grep -m1 -oiE "$re" | sed -nE '1{s/^[^[:alpha:]]//; s/[^[:alpha:]]$//; p;}')
   [ -n "$one" ] && gaps+=("$open open phases run as a chain, a fresh session per phase: file them with agent-queue add --plan and stop, never \"${one:0:200}\"")
@@ -102,7 +104,19 @@ if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
     b=$(project_board "$w")
     [ -z "$b" ] || [ "$b" = "$own_board" ] ||
       gaps+=("phase \"${ph:0:80}\" changes $w: split it into its own plan on the $b board, under an epic there; a plan files every phase on one board ($own_board)")
-  done < <(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=list "$_PLAN_PHASES_AWK" | sed -n 's/^open\t//p')
+  done <<<"$open_phases"
+fi
+
+# The doc's Phases rule, each phase S or M: agent-queue add --plan files a phase as one board row, and
+# the board's ready check (notes-cli ready.rs) keeps a row sized L or larger off the board, so an L
+# phase is split into more phases here (plan mighty-dawn P2, ar-7752). The size is read by the one
+# shell reader of the tag (row-tags.sh row_size_set, fleet-states.md `size-tag`).
+# shellcheck source=/dev/null
+if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.sh" 2>/dev/null; then
+  while IFS= read -r ph; do
+    row_size_set "$ph"
+    case $SIZE in L | XL) gaps+=("phase \"${ph:0:80}\" is sized $SIZE: split it into phases sized S or M (planning.md Phases)") ;; esac
+  done <<<"$open_phases"
 fi
 
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it

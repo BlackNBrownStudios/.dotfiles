@@ -1080,7 +1080,7 @@ OUT
   rc=0; out=$("$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up" 2>"$SANDBOX/err") || rc=$?
   assert_equal "$rc" 5
   assert_equal "$out" "inboxed nudge -> inbox"
-  grep -qF "in the outbox" "$SANDBOX/err"
+  grep -qF "notes sent it to the outbox" "$SANDBOX/err"
   run grep -c ' ptask level --agent start ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }

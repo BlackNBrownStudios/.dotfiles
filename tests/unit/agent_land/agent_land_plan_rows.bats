@@ -508,7 +508,7 @@ EOF2
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
   grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
@@ -532,7 +532,7 @@ EOF2
 
 @test "end to end: a title naming a filed row works it, and the plan's rows: close with the last phase" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   printf '%s\n' '- [ ] feat(menu): a settings page the human asked for #size/s <!-- id:gm-9 -->' >>"$dir/README.md"
   run agent-queue add --running --project game --slug back "gm-2: fix the back button"
   assert_success

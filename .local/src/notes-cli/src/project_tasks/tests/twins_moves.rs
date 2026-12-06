@@ -472,14 +472,14 @@ fn reopen_moves_a_row_off_a_parent_that_closed_meanwhile() {
             dir.join("agent/README.md"),
             "# demo - agent board\n\n## Tasks\n\
              - [x] feat(a): split parent #size/m #of/dm-1 <!-- id:dm-2 dropped: split into dm-6 -->\n\
-             - [x] chore(a): pin bump #size/s #of/dm-2 <!-- id:dm-3 dropped: on the sheet -->\n\
+             - [x] chore(a): pin bump #size/s #of/dm-2 <!-- id:dm-3 dropped: on the sheet -->\n  goal: g\n  check: c\n\
              - [x] feat(b): lone parent #size/m <!-- id:dm-4 dropped: stale -->\n\
-             - [x] chore(b): under the lone one #size/s #of/dm-4 <!-- id:dm-5 dropped: on the sheet -->\n\
+             - [x] chore(b): under the lone one #size/s #of/dm-4 <!-- id:dm-5 dropped: on the sheet -->\n  goal: g\n  check: c\n\
              - [ ] feat(a): the split row #size/s #of/dm-1 <!-- id:dm-6 -->\n\
-             - [x] chore(c): under an open row #size/s #of/dm-6 <!-- id:dm-7 dropped: x -->\n\
-             - [x] chore(d): under another project #size/s #of/zz-9 <!-- id:dm-8 dropped: x -->\n\
+             - [x] chore(c): under an open row #size/s #of/dm-6 <!-- id:dm-7 dropped: x -->\n  goal: g\n  check: c\n\
+             - [x] chore(d): under another project #size/s #of/zz-9 <!-- id:dm-8 dropped: x -->\n  goal: g\n  check: c\n\
              - [x] feat(e): closed, under another project #size/m #of/zz-9 <!-- id:dm-9 dropped: x -->\n\
-             - [x] chore(e): under it #size/s #of/dm-9 <!-- id:dm-10 dropped: x -->\n",
+             - [x] chore(e): under it #size/s #of/dm-9 <!-- id:dm-10 dropped: x -->\n  goal: g\n  check: c\n",
         )
         .unwrap();
     p.projects = Some(projects);
@@ -731,12 +731,12 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     fs::write(dir.join("summary.md"), "# demo\n").unwrap();
     fs::write(
             dir.join("agent/README.md"),
-            "# demo - agent board\n\n## Tasks\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [x] fix(b): closed done:2026 #size/s <!-- id:dm-2 done:2026-11-07 pr:652 commit:24d818eb99fc -->\n",
+            "# demo - agent board\n\n## Tasks\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [x] fix(b): closed done:2026 #size/s <!-- id:dm-2 done:2026-11-07 pr:652 commit:24d818eb99fc -->\n  goal: g\n  check: c\n",
         )
         .unwrap();
     fs::write(
             dir.join("agent/versions/v0.1.0.md"),
-            "# demo v0.1.0\n\n## Done rows\n- [x] fix(c): kept #size/s <!-- id:dm-3 done:2026-11-06 pr:9 -->\n- [x] fix(d): wrong #size/m <!-- id:dm-4 done:2026-11-07 unverified: no pr -->\n  - a detail under it\n- [x] fix(e): dropped #size/s <!-- id:dm-5 dropped: stale -->\n",
+            "# demo v0.1.0\n\n## Done rows\n- [x] fix(c): kept #size/s <!-- id:dm-3 done:2026-11-06 pr:9 -->\n- [x] fix(d): wrong #size/m <!-- id:dm-4 done:2026-11-07 unverified: no pr -->\n  goal: g\n  check: c\n  - a detail under it\n- [x] fix(e): dropped #size/s <!-- id:dm-5 dropped: stale -->\n",
         )
         .unwrap();
     p.projects = Some(projects);
@@ -776,7 +776,7 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
     let board = fs::read_to_string(dir.join("agent/README.md")).unwrap();
     assert_eq!(
             unstamped(&board, &["dm-2", "dm-4"]),
-            "# demo - agent board\n\n## Tasks\n### Board\n- [ ] fix(d): wrong #size/m <!-- id:dm-4 -->\n  - a detail under it\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s <!-- id:dm-2 -->\n- [ ] \n\n---\n### Done\n"
+            "# demo - agent board\n\n## Tasks\n### Board\n- [ ] fix(d): wrong #size/m <!-- id:dm-4 -->\n  goal: g\n  check: c\n  - a detail under it\n- [ ] fix(a): open #size/s <!-- id:dm-1 -->\n- [ ] fix(b): closed done:2026 #size/s <!-- id:dm-2 -->\n  goal: g\n  check: c\n- [ ] \n\n---\n### Done\n"
         );
     let note = fs::read_to_string(dir.join("agent/versions/v0.1.0.md")).unwrap();
     assert_eq!(

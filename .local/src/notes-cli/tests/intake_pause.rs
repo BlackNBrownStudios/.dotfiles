@@ -94,9 +94,17 @@ impl Home {
         c.output().unwrap()
     }
 
+    /// `ptask demo --agent add` of a ready row: its brief passes the board's door, so only the
+    /// intake switch holds it.
     fn add(&self, env: &[(&str, &str)], flags: &[&str], text: &str) -> Output {
         let mut args = vec!["ptask", "demo", "--agent", "add"];
         args.extend_from_slice(flags);
+        args.extend([
+            "--detail",
+            "goal: the export runs",
+            "--detail",
+            "check: it ends",
+        ]);
         args.push(text);
         self.run(&args, env)
     }

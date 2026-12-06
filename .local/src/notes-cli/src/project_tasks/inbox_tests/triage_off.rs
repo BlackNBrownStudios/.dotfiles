@@ -50,7 +50,7 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
             &v.log,
             "scratch",
             text,
-            &[],
+            &brief(),
             None,
             None,
             Lane::Agent,
@@ -109,7 +109,7 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         "Dialogue is important #urgent",
         "#agent #p:scratch #from/ar-3 not a typed row",
     ] {
-        crate::outbox::add(&v.p, &v.log, line).unwrap();
+        put_briefed(&v, line);
     }
     assert_eq!(
         crate::outbox::file_lines(&v.p, &v.log, true, None).unwrap(),
@@ -156,6 +156,51 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
             "#agent #p:scratch #from/ar-3 not a typed row",
         ],
         "filed and twin lines dropped, the human's words and an untyped line left"
+    );
+}
+
+/// An outbox line with a brief under it, as a session files a follow-up (`--detail goal: ...`).
+fn put_briefed(v: &Vault, line: &str) {
+    let block = [
+        vec![format!("- [ ] {line}")],
+        md::detail_lines("", &brief()),
+    ]
+    .concat();
+    crate::outbox::append(&v.p, &v.log, &block).unwrap();
+}
+
+#[test]
+fn outbox_file_sends_a_line_that_is_not_ready_to_its_projects_inbox() {
+    let v = vault("triage-off-unready", "", "## Tasks\n");
+    crate::outbox::add(
+        &v.p,
+        &v.log,
+        "#agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s",
+    )
+    .unwrap();
+    // NEGATIVE CONTROL: the same row with its brief is filed on the board.
+    put_briefed(
+        &v,
+        "#agent #p:scratch #from/ar-5 fix(cli): a briefed row #size/s",
+    );
+    assert_eq!(
+        crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
+        0
+    );
+    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
+    assert!(
+        !board.contains("a bare row") && board.contains("a briefed row"),
+        "{board}"
+    );
+    let sheet = v.read();
+    let inbox = sheet.split("## Tasks").next().unwrap();
+    assert!(
+        inbox.contains("fix(cli): a bare row #size/s #agent"),
+        "{sheet}"
+    );
+    assert!(
+        crate::outbox::lines(&v.p).unwrap().is_empty(),
+        "both lines left the outbox"
     );
 }
 

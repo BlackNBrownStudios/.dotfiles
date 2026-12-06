@@ -124,9 +124,8 @@ pub fn move_to_project(
     // and it takes the row out of SRC's open sprint.
     let src_content = fs::read_to_string(&src_sheet)?;
     if let Some(row) = find_open(&src_content, pick) {
-        if lane == Lane::Agent {
-            refuse_epic_on_board(lane, &[&row])?;
-        }
+        let brief = brief_of(&src_content, &row);
+        door(p, dest, lane, &row, &brief, &format!("moved to {dest}"))?;
         let what = format!("moving to {dest}");
         let src_proj = projects::project_dir(p, src)?;
         crate::window::refuse_held(
@@ -222,7 +221,8 @@ pub fn move_lane(
         eprintln!("no open task {id} on {name}'s {} lane", from.name());
         return Ok(1);
     };
-    refuse_epic_on_board(to, &[&row])?;
+    let brief = [brief_of(&src_content, &row), details.to_vec()].concat();
+    door(p, name, to, &row, &brief, "moved to the agent lane")?;
     let dest_content = fs::read_to_string(&dest_sheet)?;
     let Some(moved) = lift_lane(&src_content, &dest_content, &pick, details)? else {
         eprintln!("no open task {id} on {name}'s {} lane", from.name());
@@ -710,6 +710,9 @@ pub fn reopen(
             crate::ingest::record(p, &ev);
             println!("reopened {}", row.trim());
         };
+        if let Some((row, brief)) = row_with_brief(&content, id).filter(|(r, _)| closed(r)) {
+            door(p, name, lane, &row, &brief, "reopened")?;
+        }
         if let Some((new, _)) =
             md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
         {
@@ -723,28 +726,17 @@ pub fn reopen(
             return Ok(0);
         }
         // A row rolled off its sheet is in an agent note, under its lane's section.
-        {
-            let dir = projects::project_dir(p, name)?;
-            for (_, note) in projects::version_notes(&projects::agent_dir(&dir).join("versions")) {
-                let text = fs::read_to_string(&note)?;
-                let Some((kept, row, detail)) =
-                    md::cut_first_block_in_section(&text, archive_section(lane), closed)
-                else {
-                    continue;
-                };
-                let mut block = vec![unclose_now(&row)];
-                block.extend(detail);
-                // The board first: a failure between the two writes leaves the row in both, never
-                // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
-                // the sheet is tidied once the note is written.
-                let reopened = md::insert_under_heading(&content, sheet::TASKS, &block);
-                md::write_atomic(&sheet, &reopened)?;
-                md::write_atomic(&note, &kept)?;
-                write_sheet(&sheet, &reopened)?;
-                done("reopened from the archive", &block[0], &note);
-                settle_parent_or_warn(p, log, name, &block[0]);
-                return Ok(0);
-            }
+        if let Some((note, kept, block)) = archived(p, name, lane, &closed)? {
+            // The board first: a failure between the two writes leaves the row in both, never
+            // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
+            // the sheet is tidied once the note is written.
+            let reopened = md::insert_under_heading(&content, sheet::TASKS, &block);
+            md::write_atomic(&sheet, &reopened)?;
+            md::write_atomic(&note, &kept)?;
+            write_sheet(&sheet, &reopened)?;
+            done("reopened from the archive", &block[0], &note);
+            settle_parent_or_warn(p, log, name, &block[0]);
+            return Ok(0);
         }
     }
     if sheets == 0 {
@@ -754,6 +746,37 @@ pub fn reopen(
         "no closed task with id {id} in {name}, on its sheet, its agent board or their archives"
     );
     Ok(1)
+}
+
+/// The first closed row `closed` matches in an agent note of `name`, under `lane`'s archive
+/// section: the note, its text without the row, and the row reopened with its detail lines.
+/// Err when the board's [`door`] refuses the reopened row.
+fn archived(
+    p: &Profile,
+    name: &str,
+    lane: Lane,
+    closed: &dyn Fn(&str) -> bool,
+) -> Result<Option<(PathBuf, String, Vec<String>)>> {
+    let dir = projects::project_dir(p, name)?;
+    for (_, note) in projects::version_notes(&projects::agent_dir(&dir).join("versions")) {
+        let text = fs::read_to_string(&note)?;
+        if let Some((kept, row, detail)) =
+            md::cut_first_block_in_section(&text, archive_section(lane), closed)
+        {
+            let block = [vec![unclose_now(&row)], detail].concat();
+            let lines: Vec<&str> = block.iter().map(String::as_str).collect();
+            door(
+                p,
+                name,
+                lane,
+                &block[0],
+                &md::brief_details(&lines, 0),
+                "reopened",
+            )?;
+            return Ok(Some((note, kept, block)));
+        }
+    }
+    Ok(None)
 }
 
 /// A reopened `row` whose `#of/` parent closed while it was closed would sit open under a closed
