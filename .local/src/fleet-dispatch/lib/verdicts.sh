@@ -308,9 +308,9 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 # nothing and prints `<exit> TAB <project> TAB <id> TAB <rule>` per row (`plan-wait` for a plan row
 # past the room), then the counts. Sets PLAN_TAGGED, EXITS_TAKEN and EXITS_HELD.
 skip_exits() {
-  local dry='' follow='' board rows room p prof id raw line dsig dj rule req prio planned d e pick body why where gate hm aid rc
+  local dry='' follow='' board rows room p prof id raw line dsig dj rule req prio planned d e pick body why where gate hm
   local -a add det
-  local -A ids=() n=()
+  local -A ids=() n=() gated=()
   case "${1:-}" in
     '') ;;
     --dry-run) dry=1 ;;
@@ -324,7 +324,6 @@ skip_exits() {
   while IFS= read -r id; do [ -z "$id" ] || ids[$id]=1; done < <(jq -r '.rows[]? | select(.id != null) | .id' <<<"$board")
   # gated[<row id>]: an open row waits on it (#after/), so its exit must leave a row for that gate to
   # follow (follow_moved_gates); improvements.md leaves none, and the gate would read dead (ar-1380).
-  local -A gated=()
   while IFS= read -r id; do [ -z "$id" ] || gated[$id]=1; done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing")
     | (.tags_cased // .tags // [])[] | select(startswith("after/")) | .[6:]' <<<"$board")
   # A row of a kind fill turns off (KIND_ON: kinds.json under its live kinds.*.enabled settings; not epic) never
@@ -393,15 +392,7 @@ skip_exits() {
         np "$prof" ptask "$p" --agent tag --add "$gate" "$id" >/dev/null 2>&1 || { say "skip_exits: could not gate $p $id #$gate"; continue; }
         e=$gate ;;
       hold) EXITS_HELD=$(( EXITS_HELD + 1 )) ;;
-      ask)
-        rc=0; aid=$(skip_ask "$prof" "$p" "$id" "$body" "$rule" "$d" "$board") || rc=$?
-        case "$rc" in
-          0) logline "skip_exits: asked about $p agent row $id ($rule): ask $aid" ;;
-          # a failed try counts against DISPATCH_EXIT_MAX, so a fault that repeats posts a bounded number of asks a pass
-          1) say "skip_exits: the ask for $p $id did not post"; EXITS_TAKEN=$(( EXITS_TAKEN + 1 )); continue ;;
-          *) say "skip_exits: could not gate $p $id on ask $aid, so a later pass asks again"; EXITS_TAKEN=$(( EXITS_TAKEN + 1 )); continue ;;
-        esac
-        d=$(jq -c --arg a "$aid" '. + {ask: $a}' <<<"$d") ;;
+      ask) d=$(ask_exit "$prof" "$p" "$id" "$body" "$rule" "$d" "$board") || continue ;;
       sheet | improve)
         body=$(sheet_body "$body")
         if [ "$e" = sheet ]; then
@@ -570,6 +561,19 @@ skip_ask() {
   ctx+=" Dispatch holds it until this is answered; any other answer holds it until agent-hold release row-$3."
   ask_gate_row "$1" "$2" "$3" "start=start the row as it reads now, past the judge's skip|drop=drop the row from the board" \
     "$rec" "$why" "$ctx" "$q"
+}
+
+# ask_exit <profile> <project> <row id> <body> <rule> <verdict json> <board json> -> the verdict json with the id
+# of the gate ask skip_ask posted for the row, the ask exit's record; says why and exits 1 when the ask did not
+# post or the row could not be tagged (that ask cancelled), so a later pass asks again.
+ask_exit() {
+  local aid rc=0
+  aid=$(skip_ask "$@") || rc=$?
+  case "$rc" in
+    0) logline "skip_exits: asked about $2 agent row $3 ($5): ask $aid"; jq -c --arg a "$aid" '. + {ask: $a}' <<<"$6" ;;
+    1) say "skip_exits: the ask for $2 $3 did not post" >&2; return 1 ;;
+    *) say "skip_exits: could not gate $2 $3 on ask $aid, so a later pass asks again" >&2; return 1 ;;
+  esac
 }
 
 # sheet_body <body> -> the row's text for the sheet or improvements.md: its #worker/ tag off, so no
