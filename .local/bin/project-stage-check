@@ -16,7 +16,9 @@
 # `notes projects --stage <name> --set <stage>` (refuses on 1), project-map-doctor.
 # Systems mode runs the Criteria rows of systems.md for every system the project's type has (or
 # one, with --system): the same lines, then met/total per system; --json prints those counts and
-# each row instead. Exit 1 when any row FAILs, 2 on usage or an unknown project or system.
+# each row instead. A row the project's project-map entry lists under `not_applicable` is N/A with
+# its why and until, and counts in neither met nor total. Exit 1 when any row FAILs, 2 on usage, an
+# unknown project or system, or a malformed or unmatched not_applicable mark.
 # --file reconciles the project's agent board with the check. A stage's FAIL rows go on one
 # rollup row under the open epic for its target, `chore(stage): meet the <target> stage
 # standard`, one brief line per gap, rewritten in place each run and closed when no gap is left
@@ -780,8 +782,21 @@ line() {
   esac
 }
 
+# na_marks: the project's `not_applicable` entries in project-map, one `system<TAB>criterion<TAB>why<TAB>until`
+# line each. Per entry, never inherited, like `systems`. A mark with no why or no until exits 2.
+na_marks() {
+  jq -r --arg n "$NAME" '
+    (.trackers[$n].not_applicable // []) as $m
+    | if ($m | type) != "array" then error("\($n): not_applicable is not an array") else . end
+    | $m[] | if (type == "object") and ([.system, .criterion, .why, .until] | all(type == "string" and length > 0))
+        then [.system, .criterion, .why, .until] | join("\t")
+        else error("\($n): a not_applicable entry needs system, criterion, why and until: \(tojson)") end
+  ' "$(project_map_file)" || { echo "project-stage-check: cannot read the not_applicable marks of \"$NAME\" from $(project_map_file)" >&2; exit 2; }
+}
+
 systems() {
-  local id app sys crit check r known="" ids=() res=""
+  local id app sys crit check r known="" ids=() res="" marks m used=""
+  marks="$(na_marks)" || exit 2
   while IFS=$'\t' read -r id app _; do
     known="${known:+$known }$id"
     applies "$app" || continue
@@ -799,24 +814,42 @@ systems() {
     case " $known " in *" $sys "*) ;; *) echo "project-stage-check: a Criteria row names unknown system \"$sys\"" >&2; exit 2 ;; esac
     case " ${ids[*]} " in *" $sys "*) ;; *) continue ;; esac
     applies "$app" || continue
+    # A row the project marks not applicable is not judged: N/A, with its why and the trigger that ends it.
+    m="$(awk -F'\t' -v s="$sys" -v c="$crit" '$1 == s && $2 == c { print $3 "\t" $4; exit }' <<<"$marks")"
+    if [ -n "$m" ]; then
+      r="N/A" used+="$sys"$'\t'"$crit"$'\n'
+      res+="$sys"$'\t'"$r"$'\t'"$crit"$'\t'"$check"$'\t'"$m"$'\n'
+      [ -n "$JSON" ] || printf '%-5s %-10s  %s (not applicable: %s; until: %s)\n' "$r" "$sys" "$crit" "${m%%$'\t'*}" "${m#*$'\t'}"
+      continue
+    fi
     r="$(judge "$check")"
     res+="$sys"$'\t'"$r"$'\t'"$crit"$'\t'"$check"$'\n'
     [ -n "$JSON" ] || line "$r" "$sys" "$crit" "$check"
   done < <(rows "$SYSTEMS_DOC" Criteria)
+  # A mark on a system this run covers that matched no row names a criterion reworded or removed: exit 2, never a silent FAIL or N/A.
+  while IFS=$'\t' read -r sys crit _; do
+    [ -n "$sys" ] || continue
+    case " ${ids[*]} " in *" $sys "*) ;; *) continue ;; esac
+    grep -qxF "$sys"$'\t'"$crit" <<<"$used" \
+      || { echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but no Criteria row that applies to it has that text" >&2; exit 2; }
+  done <<<"$marks"
 
   if [ -n "$JSON" ]; then
     printf '%s' "$res" | jq -R -s --arg name "$NAME" --arg type "$TYPE" --args '
-      [split("\n")[] | select(length > 0) | split("\t") | {system: .[0], result: .[1], criterion: .[2], check: .[3]}] as $rows
-      | [$ARGS.positional[] as $id | ($rows | map(select(.system == $id))) as $r
+      [split("\n")[] | select(length > 0) | split("\t")
+        | {system: .[0], result: .[1], criterion: .[2], check: .[3]} + (if .[4] then {why: .[4], until: .[5]} else {} end)] as $rows
+      | [$ARGS.positional[] as $id | ($rows | map(select(.system == $id))) as $all | ($all | map(select(.result != "N/A"))) as $r
           | {id: $id, met: ($r | map(select(.result == "PASS")) | length), total: ($r | length),
+             na: ($all | map(select(.result == "N/A")) | length),
              fail: ($r | map(select(.result == "FAIL")) | length),
              human: ($r | map(select(.result == "HUMAN")) | length),
              todo: ($r | map(select(.result == "TODO")) | length),
-             criteria: ($r | map(del(.system)))}] as $s
+             criteria: ($all | map(del(.system)))}] as $s
       | {project: $name, type: (if $type == "" then null else $type end),
          met: ([$s[].met] | add // 0), total: ([$s[].total] | add // 0), systems: $s}' "${ids[@]}"
   else
     printf '%s' "$res" | awk -F'\t' -v name="$NAME" -v order="${ids[*]}" '
+      $2 == "N/A" { next }
       { n[$1]++; if ($2 == "PASS") m[$1]++ }
       END { k = split(order, id, " "); out = ""
             for (i = 1; i <= k; i++) out = out (i > 1 ? ", " : "") id[i] " " m[id[i]] + 0 "/" n[id[i]] + 0
