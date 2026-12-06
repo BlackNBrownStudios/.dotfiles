@@ -164,7 +164,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
   assert.match(main, /href="#alerts\/watches"/, "the watches tile opens Alerts' Watches");
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">Runners /);
-  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">/);
+  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.
   for (const gone of ['id="sec-governor"', 'id="sec-cloud"']) assert.equal(at(gone), -1, `${gone} folded into Machines`);

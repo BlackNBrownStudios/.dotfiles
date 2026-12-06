@@ -11,7 +11,7 @@
 const REPORTS_REFRESH_MS = 60e3;
 const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // What an empty section says; a folded one with nothing in it is not drawn.
-const REPORTS_EMPTY = { needs: "Nothing needs you.", stream: "No reports today." };
+const REPORTS_EMPTY = { needs: "Nothing needs you.", stream: "No reports." };
 // data: the view; open: each fold's state; sel: the open report's id; body: the open report's body
 // html (or its read error) by id; marked: the ids a read was sent for; marks: bumped by each
 // mark-read, so a re-read sent before it never lands over the answer it gave.
@@ -76,8 +76,7 @@ function reportsArchive(d) {
 function renderReports() {
   const el = $("reports"), d = rps.data;
   if (!d) { paint(el, innerStrip("reports") + readPanel(rps.err, "reading the reports"), rps.open); return; }
-  const needs = d.sections.find((s) => s.id === "needs");
-  paint(el, innerStrip("reports", [], { today: needs ? needs.rows.length : 0 }) + (rps.err ? readPanel(rps.err) : "") +
+  paint(el, innerStrip("reports") + (rps.err ? readPanel(rps.err) : "") +
     reportsToday(d) + innerWrap("reports", "archive", reportsArchive(d)), rps.open);
   seekSection();
 }

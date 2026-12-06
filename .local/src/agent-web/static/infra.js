@@ -251,7 +251,15 @@ function runnersSection(ci) {
   if (ci.red.length) html += `<div class="panel down">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">RED</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
   return html + INFRA_T.runners.html();
 }
-const waitingSection = () => secHead("waiting", "Waiting for a runner", infraN("queued"), "", "h3") + INFRA_T.queued.html();
+// A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the
+// jobs in it, so the head says both: "1 workflow, 7 jobs", the jobs only when the rows sent are all of them.
+function waitingCount(t) {
+  const rows = t?.rows || [], groups = t?.table ? tblCount(t.table) : rows.length;
+  const jobs = rows.reduce((a, q) => a + (q.n || 0), 0), all = !t?.table || t.table.shown === rows.length;
+  const g = `${groups} workflow${groups === 1 ? "" : "s"}`;
+  return all && rows.length ? `${g}, ${jobs} job${jobs === 1 ? "" : "s"}` : g;
+}
+const waitingSection = () => secHead("waiting", "Waiting for a runner", waitingCount(ist.data?.tables?.queued), "", "h3") + INFRA_T.queued.html();
 // Local Unity: the jobs ledger holds its failures, so the section is hub_core's linked count to Jobs
 // (`hub_core::jobs::UNITY_FAILED`); a ledger that could not be read says so, never 0.
 function localSection(ci) {
@@ -501,7 +509,7 @@ function poolChart(h) {
 function poolBody(d) {
   let h = `<div class="panel">${d.parts.map(pagePart).join("")}${pageRow("Read", clock(d.at * 1e3))}</div>`;
   h += `${secHead("", "Machines", d.tables.machines?.rows.length, "", "h3")}${pageTable(d.tables.machines, MACH_COLS, MACH_CELLS, "No machine runs its jobs now.")}`;
-  h += `${secHead("", "Waiting", d.tables.waiting?.rows.length, "", "h3")}${pageTable(d.tables.waiting, QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it.")}`;
+  h += `${secHead("", "Waiting", waitingCount(d.tables.waiting), "", "h3")}${pageTable(d.tables.waiting, QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it.")}`;
   const hist = d.history;
   if (hist) h += secHead("", "7 days", `${hist.readings} reading${hist.readings === 1 ? "" : "s"}`, "", "h3") + poolChart(hist);
   return h;
