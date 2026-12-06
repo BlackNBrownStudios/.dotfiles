@@ -39,6 +39,7 @@ test("every tab draws its section heads through secHead", () => {
 // head another file draws, with why.
 const HEAD_IN = {
   sessions: ["app.js", "the page with no session open is app.js overview(), which sessions.js fills"],
+  log: ["work.js", "Log opens on Work, whose table draws the head, as Releases draws its own on Apps"],
 };
 
 test("every tab draws a pageHead", () => {

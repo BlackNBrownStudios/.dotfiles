@@ -171,7 +171,7 @@ function logInner(id) {
 }
 TABS.log = {
   show() {
-    $("log-strip").innerHTML = innerStrip("log") + pageHead("", "Log");
+    $("log-strip").innerHTML = innerStrip("log");
     // index.html's sections; the day's history is drawn with renderLog, which groups it there.
     for (const el of $("log").querySelectorAll(':scope > [id^="sec-"]')) innerHide("log", el.id.slice(4), el);
     logInner(innerOf("log", st.arg)[0]);
