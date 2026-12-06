@@ -129,8 +129,14 @@ impl QueueView {
         };
         match n.table.as_ref().filter(|t| t.tab == "flow") {
             Some(t) if t.section == hub_core::flow::STATE_TABLE && !t.state.is_empty() => {
-                // A new chip is a new view: the selection goes to its top, as `f` puts it.
-                self.table.view.state = t.state.into();
+                // A new chip is a new view: the selection goes to its top, as `f` puts it. Running's
+                // waiting part is this table's `needs you` chip, the rows waiting on the human.
+                let chip = if t.only == "waiting" {
+                    "needs you"
+                } else {
+                    t.state
+                };
+                self.table.view.state = chip.into();
                 (self.table.sel, self.table.top) = (0, 0);
             }
             Some(t) if t.section == "candidates" => self.cands_open = true,

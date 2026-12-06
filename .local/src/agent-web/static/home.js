@@ -297,25 +297,15 @@ async function closeSheetRow(id, project) {
   } catch (e) { c.busy = false; c.err = e.message; renderHome(); }
 }
 
-// An ask or a session dialog the page can answer gets its answer card; the rest a plain card.
-// The row says the dialog's kind and label, so the card agrees with the row it opens from.
-function needHtml(n) {
-  if (n.ask) return askCard(n);
-  if (n.kind === "session") {
-    const a = st.agents.find((x) => x.target === n.target && x.question);
-    if (a) return sessionCard({ ...a, need: { kind: n.need, label: n.label } });
-  }
-  return needCard(n);
-}
-
-// One row of Needs you, and under it the record it opens.
+// One row of Needs you, and under it the record it opens: an ask or a session dialog the page can
+// answer gets its answer card, the rest a plain card.
 function needRow(n) {
   const k = needKey(n), open = hst.open.has(k);
   const at = n.since ? ` title="${new Date(n.since * 1e3).toISOString()}"` : "";
   const row = `<tr class="jr${open ? " sel" : ""}" data-need="${esc(k)}"><td class="n">${n.rank}</td><td>${esc(n.label)}</td>` +
     `<td>${esc(n.project) || "-"}</td><td class="n"${at}>${n.since ? waited(n.since) : "-"}</td>` +
     `<td class="wrap muted">${esc(n.holds) || "-"}</td><td class="wrap">${esc(n.text)}</td></tr>`;
-  return open ? `${row}<tr class="wdet"><td colspan="6">${needHtml(n)}</td></tr>` : row;
+  return open ? `${row}<tr class="wdet"><td colspan="6">${needAnswer(n) || needCard(n)}</td></tr>` : row;
 }
 
 // The rows in the server's order (hub_core::home::needs ranks them; nothing here re-sorts), the

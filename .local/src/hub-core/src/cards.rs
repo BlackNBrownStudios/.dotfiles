@@ -1249,9 +1249,10 @@ pub struct Reads<'a> {
     pub projects: Got<'a, crate::projects::Projects>,
 }
 
-/// Needs you: Home's list, oldest first. The count and the kind split are Home's own
-/// (`Home::waiting`, `Home::split`), the same numbers the phone, the badge and the briefing show.
-pub fn needs(home: &crate::home::Home, now: i64) -> Card {
+/// Needs you: a count of Home's Needs you, which stays the one list of asks: the card links
+/// there and lists no copy. The count and the kind split are Home's own (`Home::waiting`,
+/// `Home::split`), the same numbers the phone, the badge and the briefing show.
+pub fn needs(home: &crate::home::Home) -> Card {
     let count = home.waiting().count;
     let mut c = Card::new(
         "needs",
@@ -1277,29 +1278,7 @@ pub fn needs(home: &crate::home::Home, now: i64) -> Card {
             c.level = Level::Warn;
         }
     }
-    let mut old: Vec<&crate::home::Need> = home.needs.iter().collect();
-    old.sort_by_key(|n| n.since.unwrap_or(i64::MAX));
-    c.list(
-        "Oldest",
-        old.into_iter().map(|n| {
-            let waited = n
-                .since
-                .map(|t| agent_core::fmt::age(now - t))
-                .unwrap_or_default();
-            let sub = [waited.as_str(), n.project.trim_start_matches('.')]
-                .iter()
-                .filter(|s| !s.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join(" ");
-            row(
-                crate::text::cap(&n.text, 60),
-                sub,
-                Level::Warn,
-                Some(n.link()),
-            )
-        }),
-    )
+    c
 }
 
 /// Main red: the repos whose nightly on main is red.
