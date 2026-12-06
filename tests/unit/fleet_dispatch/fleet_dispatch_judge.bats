@@ -155,6 +155,9 @@ EOF
   grep -qxF -- '- store-credential: make a store upload key' "$NOTES_FIXTURE/prompt" || fail "$(cat "$NOTES_FIXTURE/prompt")"
   run grep -c 'not-a-key' "$NOTES_FIXTURE/prompt"
   assert_output 0
+  # the block ends before a blank line, so ## Answer stays its own section
+  run grep -B1 -xF '## Answer' "$NOTES_FIXTURE/prompt"
+  assert_output $'\n## Answer'
   # NEGATIVE CONTROL: with no readable doc the prompt carries no acts block, and the rows still go
   DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
   run judge "$(c a)"

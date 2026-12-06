@@ -55,7 +55,7 @@ judge() {
 # `capability` is the act a row's step is, never a key whose name sounds near it (ar-7495); nothing without the doc.
 judge_acts() {
   local a; a=$(capability_acts "$DISPATCH_CAPABILITIES_DOC")
-  [ -z "$a" ] || printf '\n## Human-only acts (capabilities.md)\n\n%s\n' "$(sed 's/^/- /' <<<"$a")"
+  [ -z "$a" ] || printf '\n\n## Human-only acts (capabilities.md)\n\n%s' "$(sed 's/^/- /' <<<"$a")"
 }
 
 # judge_ask <rows> <call id> <policy rule ids> <capability names> -- one model call for <rows>; on success sets
@@ -76,8 +76,8 @@ judge_ask() {
   n=$(grep -c . <<<"$rows")
   prompt="## Rows to judge
 
-$rows
-$(judge_acts)
+$rows$(judge_acts)
+
 ## Answer
 
 There are $n rows above. Return exactly $n verdicts in the structured output, one per numbered row, in the same order. Copy project, lane and key exactly as given."
