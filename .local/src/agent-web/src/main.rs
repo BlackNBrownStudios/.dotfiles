@@ -1015,6 +1015,22 @@ async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Val
     })))
 }
 
+/// The kblab Overview's Directory (`hub_core::sites::List::directory`) from the site list in use,
+/// the last good one while a read fails; a 503 saying why when there is none.
+async fn directory(State(s): State<Shared>) -> ApiResult<Json<hub_core::sites::Directory>> {
+    match s.sites.current() {
+        Some(list) => Ok(Json(list.directory())),
+        None if s.sites.configured() => Err(bad(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "The site list has not been read yet, so there is no Directory.",
+        )),
+        None => Err(bad(
+            StatusCode::SERVICE_UNAVAILABLE,
+            "This agent-web has no site list set, so there is no Directory.",
+        )),
+    }
+}
+
 /// Home as `/api/home` builds it, before a view narrows it; the widget counts its needs too.
 async fn home_read(s: &Shared) -> Result<Home, String> {
     let (home, _, _) = home_inputs(s.clone()).await?;
@@ -1158,6 +1174,7 @@ fn head_routes() -> Router<Shared> {
     Router::new()
         .route("/api/vitals", get(vitals_board))
         .route("/api/overview", get(cards::overview))
+        .route("/api/directory", get(directory))
         .route("/api/home/chain", get(home_chain))
         .route("/api/home/cards", get(cards::get))
 }

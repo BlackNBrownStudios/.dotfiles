@@ -706,11 +706,13 @@ impl App {
         self.read_schedules();
         self.read_releases();
         self.read_cards();
+        self.read_directory();
     }
 
     /// Every card's read here and now, for `--once`: what the App does not hold yet is read
     /// side by side, so the printed page waits for the slowest read, not their sum.
     pub fn read_home_cards_now(&mut self) {
+        self.read_directory();
         if let Some(b) = &self.boards {
             self.controls.read(Some(&b.watch.state), None);
         }

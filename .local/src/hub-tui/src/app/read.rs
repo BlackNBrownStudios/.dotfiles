@@ -42,6 +42,12 @@ impl App {
         }
     }
 
+    /// The Directory, read with the Overview's cards: one small local file (agent-web's kept site
+    /// list, `hub_core::sites::copy_path`), so it is read in place, not on a thread.
+    pub fn read_directory(&mut self) {
+        self.directory = Some(hub_core::sites::read_copy().map(|l| l.directory()));
+    }
+
     /// fleet-bench writes no file to watch, so the Sessions tab reads it on the tick, and only
     /// while it is shown: each read is three jq passes over the progress history.
     pub fn read_forecast(&mut self) {

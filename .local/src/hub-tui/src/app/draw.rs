@@ -463,7 +463,13 @@ impl App {
         let (lines, sections) = match (self.tab, &self.boards, &self.infra) {
             // What needs you; the machinery is Infra's.
             (Tab::Overview, _, i) => (
-                crate::overviewtab::page(i.as_ref(), self.widget_cards(), self.p, w),
+                crate::overviewtab::page(
+                    i.as_ref(),
+                    self.widget_cards(),
+                    self.directory.as_ref(),
+                    self.p,
+                    w,
+                ),
                 vec![],
             ),
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),

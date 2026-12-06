@@ -1,11 +1,14 @@
 //! The Overview tab, the first page of the first site (`hub_core::layout::SITES`): is everything
 //! OK. Work's, the agents' and ops' headline cards (`hub_core::cards::overview`), drawn as Home's
 //! cards are, with the vitals, fleet-bench's KPIs against their targets, under AGENTS as on the web.
-//! The vitals read is Prometheus's, the one Infra and Home's cards already hold.
+//! The vitals read is Prometheus's, the one Infra and Home's cards already hold. Last, the
+//! Directory (`hub_core::sites::List::directory`), every system the site list names by section,
+//! read from agent-web's kept copy of the list as the web's is.
 
 use hub_core::cards::Card;
 use hub_core::home::Level;
 use hub_core::infra::Infra;
+use hub_core::sites::Directory;
 use hub_core::vitals::Vitals;
 use ratatui::text::{Line, Span};
 
@@ -14,8 +17,14 @@ use crate::fmt::Palette;
 
 /// The Overview as lines: each section of `cards` (`hub_core::cards::overview`) with its heading,
 /// the vitals or why there are none (Prometheus unread or silent) under AGENTS; a section with no
-/// card says so.
-pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// card says so. Then the Directory, or why there is none (`dir` None while unread).
+pub fn page(
+    infra: Option<&Infra>,
+    cards: Vec<Card>,
+    dir: Option<&Result<Directory, String>>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
     let mut out = vec![];
     for s in hub_core::cards::overview(cards) {
         out.push(Line::raw(""));
@@ -28,6 +37,68 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
         } else {
             out.extend(crate::hometab::cards(&s.cards, p, w));
         }
+    }
+    out.push(Line::raw(""));
+    out.extend(directory(dir, p, w));
+    out
+}
+
+/// The width of a system's name column in the Directory.
+const NAME_W: usize = 22;
+
+/// DIRECTORY and its count, then each section's title over its systems, name then host; a host
+/// left out for its URL is named on a warn line. Unread or unreadable, one line says so.
+pub fn directory(
+    dir: Option<&Result<Directory, String>>,
+    p: Palette,
+    w: usize,
+) -> Vec<Line<'static>> {
+    let d = match dir {
+        None => {
+            return vec![
+                Line::styled("DIRECTORY", p.head()),
+                Line::styled("Reading the site list...", p.dim()),
+            ]
+        }
+        Some(Err(e)) => {
+            return vec![
+                Line::styled("DIRECTORY", p.head()),
+                clip_line(Line::styled(e.clone(), p.warn()), w),
+            ]
+        }
+        Some(Ok(d)) => d,
+    };
+    let n: usize = d.sections.iter().map(|s| s.hosts.len()).sum();
+    let mut out = vec![Line::from(vec![
+        Span::styled("DIRECTORY", p.head()),
+        Span::styled(format!("  {n}"), p.dim()),
+    ])];
+    if d.sections.is_empty() {
+        out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
+    }
+    for s in &d.sections {
+        out.push(Line::from(vec![
+            Span::raw(format!("  {}", s.title)),
+            Span::styled(format!("  {}", s.hosts.len()), p.dim()),
+        ]));
+        for h in &s.hosts {
+            out.push(clip_line(
+                Line::from(vec![
+                    Span::raw(format!("    {:<NAME_W$} ", h.name)),
+                    Span::styled(h.host.clone(), p.dim()),
+                ]),
+                w,
+            ));
+        }
+    }
+    if !d.skipped.is_empty() {
+        out.push(clip_line(
+            Line::styled(
+                format!("Left out, no URL to open: {}", d.skipped.join(", ")),
+                p.warn(),
+            ),
+            w,
+        ));
     }
     out
 }
@@ -115,6 +186,40 @@ mod tests {
         }
     }
 
+    fn dir_text(dir: Option<&Result<Directory, String>>) -> String {
+        directory(dir, Palette { no_color: true }, 80)
+            .iter()
+            .map(plain)
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    #[test]
+    fn the_directory_lists_each_section_and_its_systems() {
+        let d = hub_core::sites::List::parse(hub_core::sites::TEST_LIST)
+            .unwrap()
+            .directory();
+        let t = dir_text(Some(&Ok(d)));
+        assert!(t.starts_with("DIRECTORY  5\n  Public  1\n    Front"), "{t}");
+        assert!(
+            t.contains("  Ops  2\n    Ops                    ops.example\n    Status"),
+            "{t}"
+        );
+        assert!(!t.contains("Ntfy"), "an api host is not listed: {t}");
+    }
+
+    #[test]
+    fn a_directory_not_read_says_why() {
+        assert!(dir_text(None).contains("Reading the site list..."));
+        let t = dir_text(Some(&Err("no site list on this machine".into())));
+        assert_eq!(t, "DIRECTORY\nno site list on this machine");
+        let skipped = Directory {
+            sections: vec![],
+            skipped: vec!["Status".into()],
+        };
+        assert!(dir_text(Some(&Ok(skipped))).contains("no data\nLeft out, no URL to open: Status"));
+    }
+
     fn drawn(v: &Vitals, w: usize) -> String {
         vitals(v, Palette { no_color: true }, w)
             .iter()
@@ -160,12 +265,12 @@ mod tests {
     fn no_prometheus_read_says_so_never_an_all_clear() {
         let p = Palette { no_color: true };
         let none = |l: Vec<Line<'static>>| l.iter().map(plain).collect::<Vec<_>>().join("\n");
-        assert!(none(page(None, vec![], p, 80)).contains("\nAGENTS\nReading Prometheus...\n"));
+        assert!(none(page(None, vec![], None, p, 80)).contains("\nAGENTS\nReading Prometheus...\n"));
         let down = Infra {
             error: Some("timed out".into()),
             ..Default::default()
         };
-        assert!(none(page(Some(&down), vec![], p, 80))
+        assert!(none(page(Some(&down), vec![], None, p, 80))
             .contains("\nAGENTS\nVITALS    not read: Prometheus timed out"));
     }
 
@@ -174,7 +279,7 @@ mod tests {
         let p = Palette { no_color: true };
         let mut cards = vec![hub_core::cards::needs(&Default::default())];
         cards.extend(hub_core::cards::grid(&Default::default()));
-        let text = page(None, cards, p, 100)
+        let text = page(None, cards, None, p, 100)
             .iter()
             .map(plain)
             .collect::<Vec<_>>()
@@ -185,6 +290,10 @@ mod tests {
             text.find("OPS").unwrap(),
         );
         assert!(w < a && a < o, "{text}");
+        assert!(
+            text.find("DIRECTORY").unwrap() > o,
+            "the Directory comes last: {text}"
+        );
         let vitals = text.find("Reading Prometheus").unwrap();
         assert!(
             a < vitals && vitals < o,
