@@ -578,13 +578,16 @@ exits_pass() {
 # contract): a shaping row unfiled to its project's Inbox, where the planner shapes it; a human row with no gate of its
 # own (a kind turned off, a park), and a shaping row the planner already planned (a goal: line) or an open row gates
 # #after/ on (an unfile would leave that gate dead, ar-1380), put to the human by one start/drop gate ask (ask_gate_row),
-# any other answer to which sends it to the Inbox (settle_answered_gates). A row is asked once ($ROUTE_ASKED), so one a
+# any other answer to which sends it to the Inbox (settle_answered_gates). A #requested shaping row is never unfiled
+# unasked: the human asked for it, so its ask offers inbox or drop instead, since a start would leave it unshaped
+# (mighty-dawn P5). A row behind an #rbw/ gate no ask names is asked once, the ask naming each entry, which is the
+# open ask the gate's owner reads. A row is asked once ($ROUTE_ASKED), so one a
 # start answer did not free is left for starved, not asked again. An epic, a row on an open ask, a row behind another
-# gate (an #rbw/ or #hold/row- start would not clear) and a row of any other state stay, for starved to name
+# gate (an #hold/row- that a start would not clear) and a row of any other state stay, for starved to name
 # (stuck_rows). At most DISPATCH_EXIT_MAX moves a run (0 is no cap), as skip_exits. --dry-run prints
-# `<inbox|ask> TAB <project> TAB <id> TAB <why>` per row and moves nothing.
+# `<inbox|ask|shape> TAB <project> TAB <id> TAB <why>` per row (shape: the inbox|drop ask) and moves nothing.
 route_rows() {
-  local dry='' board rows to prof p id why body text aid moved=0
+  local dry='' board rows to prof p id why body text aid q opts rec ctx moved=0
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
   rows=$(jq -r --slurpfile b <(printf '%s\n' "$board") --rawfile asked <(cat "$ROUTE_ASKED" 2>/dev/null) '
@@ -594,8 +597,8 @@ route_rows() {
     | ($asked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $was
     | .rows[]? | select((.live | not) and (.state | IN("shaping", "human"))) | . as $r | $by["\(.project)\t\(.key)"] as $row
     | select($row != null and ($row.type // "") != "epic" and (($row.tags_cased // $row.tags // []) | any(startswith("ask/")) | not))
-    | (if $r.state == "shaping" and (any($row.details[]?; test("^goal:"; "i")) | not) and ($gated[$r.key] | not) then "inbox"
-       elif ($r.state == "human" and ($r.why | startswith("#"))) or $was["\($r.project)\t\($r.key)"] then empty
+    | (if $r.state == "shaping" and (any($row.details[]?; test("^goal:"; "i")) | not) and ($gated[$r.key] | not) then (if $row.requested == true then "shape" else "inbox" end)
+       elif ($r.state == "human" and ($r.why | startswith("#")) and ($r.why | startswith("#rbw/") | not)) or $was["\($r.project)\t\($r.key)"] then empty
        else "ask" end) as $to
     | [$to, $row.profile // "-", .project, .key, (.why | gsub("[\t\n]"; " ")), $row.raw] | join("\u001f")' "$1") ||
     { say "route: the row-state record $1 did not parse"; return 1; }
@@ -604,6 +607,15 @@ route_rows() {
     [ "$prof" != - ] || prof=''
     [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || break
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$to" "$p" "$id" "$why"; continue; }
+    # An #rbw/ row's ask names each entry as a whole word, which is what makes its gate's owner live (ROW_STATE_JQ $aw).
+    q="Start board row $id as agent work, or drop it?"
+    opts="start=start the row as agent work as it reads now|drop=drop the row from the board" rec=drop
+    ctx="Dispatch holds it until this is answered; any other answer sends it to the $p Inbox to be reshaped."
+    [[ "$why" != '#rbw/'* ]] || { q=$(grep -o '#rbw/[^ ;,]*' <<<"$why" | cut -c6- | paste -sd' ')
+      q="Add the rbw entry ${q// /, the rbw entry } and start board row $id as agent work, or drop it?"; }
+    [ "$to" != shape ] || { q="Send board row $id to the $p Inbox to be shaped, or drop it?"; rec=inbox
+      opts="inbox=send it to the Inbox, where the planner shapes it|drop=drop the row from the board"
+      ctx="Dispatch holds it until this is answered; inbox, or any answer but drop, sends it to the $p Inbox to be shaped."; }
     # The why goes into a drop stamp or an ask: one line of plain ASCII, no # (a tag), <> (a marker end) or ".
     why=$(tr -cd ' -~' <<<"$why" | tr -d '#<>"' | cut -c1-300)
     if [ "$to" = inbox ]; then
@@ -613,10 +625,9 @@ route_rows() {
     else
       body=${body#- \[?\] }; body=${body%%<!--*}
       text=$(sed -E 's/[^ -~]|[#"]//g' <<<"$body" | cut -c1-120)
-      aid=$(ask_gate_row "$prof" "$p" "$id" "start=start the row as agent work as it reads now|drop=drop the row from the board" drop \
+      aid=$(ask_gate_row "$prof" "$p" "$id" "$opts" "$rec" \
         "a row dispatch does not start as it reads is not agent work until someone says it is" \
-        "$id is a row on the $p board: \"$text\". Dispatch does not start it ($why). Dispatch holds it until this is answered; any other answer sends it to the $p Inbox to be reshaped." \
-        "Start board row $id as agent work, or drop it?") || { say "route: the ask for $p $id did not post or gate the row"; continue; }
+        "$id is a row on the $p board: \"$text\". Dispatch does not start it ($why). $ctx" "$q") || { say "route: the ask for $p $id did not post or gate the row"; continue; }
       mkdir -p "${ROUTE_ASKED%/*}" && printf '%s\t%s\n' "$p" "$id" >> "$ROUTE_ASKED"
       logline "route: asked about $p agent row $id ($why): ask $aid"
     fi
