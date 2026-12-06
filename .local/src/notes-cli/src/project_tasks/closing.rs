@@ -244,25 +244,20 @@ pub fn move_lane(
             dest_sheet.display()
         ),
     );
+    lane_moved(p, name, id, from, to, &moved.line);
+    Ok(0)
+}
+
+/// After [`move_lane`] wrote both sheets: record the move, say it, and re-point the row's
+/// active queue item to the new lane.
+fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &str) {
     crate::ingest::record(
         p,
-        &crate::ingest::Event::row("rehomed", name, name, to.name(), &moved.line),
+        &crate::ingest::Event::row("rehomed", name, name, to.name(), line),
     );
-    println!(
-        "moved {}\n  {} -> {}",
-        moved.line.trim(),
-        from.name(),
-        to.name()
-    );
-    rehome_items(
-        REHOME_BIN,
-        id,
-        name,
-        name,
-        projects::project_org(p, name).as_deref(),
-        to,
-    );
-    Ok(0)
+    println!("moved {}\n  {} -> {}", line.trim(), from.name(), to.name());
+    let org = projects::project_org(p, name);
+    rehome_items(REHOME_BIN, id, name, name, org.as_deref(), to);
 }
 
 /// Pure core of [`move_lane`]: the open row `pick` names, with its detail lines and child rows,

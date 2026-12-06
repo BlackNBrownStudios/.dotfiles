@@ -532,15 +532,17 @@ promote() {
   fi
   [ "${#rm[@]}" = 0 ] || np "$prof" ptask "$project" "${flag[@]}" tag "${rm[@]}" "$id" >/dev/null 2>&1 ||
     say "promote $id: queued, but its cleared gates (${gates[*]}) are still on its row"
-  # A human row an agent now works is agent work: it moves to the agent board, its id kept, and notes re-points
-  # the item's lane (agent-queue rehome), so no agent works a row on the human sheet and the H count holds only
-  # what waits on the human (ar-7495). A row notes will not move stays where it is, its item still working it.
-  if [ "$lane" = human ]; then
-    if np "$prof" ptask "$project" lane agent "$id" >/dev/null 2>&1 </dev/null; then lane=agent
-    else say "promote $id: queued, but notes would not move its row to the $project agent board"; fi
-  fi
-  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"
-  echo "queued $project: $id"
+  [ "$lane" != human ] || ! to_agent_lane "$prof" "$project" "$id" "promote $id: queued" || lane=agent
+  promoted_log "$project" "$lane" "$id" "$slug" "${title:-$key}" "$tags" "$plan"; echo "queued $project: $id"
+}
+
+# to_agent_lane <profile> <project> <id> <what> -- move a human row that is now agent work (queued by promote,
+# or answered by the human) to the project's agent board, its id kept; notes re-points an active item's lane
+# (agent-queue rehome), so no agent works a row on the human sheet and the H count holds only what waits on the
+# human (ar-7495). A row notes will not move stays where it is, said as "<what>, but ..."; exit 1.
+to_agent_lane() {
+  np "$1" ptask "$2" lane agent "$3" >/dev/null 2>&1 </dev/null && return 0
+  say "$4, but notes would not move $3 to the $2 agent board"; return 1
 }
 
 # promoted_log <project> <lane> <id> <slug> <title> <tags> [plan] -- a promoted row's two records: the promote
@@ -701,11 +703,8 @@ take_approved_rows() {
     why=$(jq -r --argjson keys "$keys" 'if .verdict == "skip" and .agent_only != true and ((.capability // "") as $c | $c != "" and ($keys | index($c)) != null)
       then "the judge names capability: \(.capability), which only the human can do" else empty end' <<<"${d:-null}")
     if [ -n "$why" ]; then logline "take_approved_rows: human row $id stays on the sheet: $why"; continue; fi
-    if np "$prof" ptask "$pj" lane agent "$id" >/dev/null 2>&1 </dev/null; then
+    ! to_agent_lane "$prof" "$pj" "$id" "take_approved_rows: human row $id is answered" ||
       logline "take_approved_rows: human row $id is answered, moved to the $pj agent board"
-    else
-      say "take_approved_rows: human row $id is answered, but notes would not move it to the agent board"
-    fi
   done 3<<<"$rows"
 }
 

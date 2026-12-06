@@ -305,6 +305,14 @@ fn cmd_ptask(
     match sub {
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
+        PtaskCmd::Lane { to, details, id } => {
+            let to = if to == "agent" {
+                Lane::Agent
+            } else {
+                Lane::Human
+            };
+            project_tasks::move_lane(prof, log, &name, &id, to, &details, &writer)
+        }
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -351,14 +359,6 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Redate { on, dry_run, id } => {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
-        PtaskCmd::Lane { to, details, id } => {
-            let to = if to == "agent" {
-                Lane::Agent
-            } else {
-                Lane::Human
-            };
-            project_tasks::move_lane(prof, log, name, &id, to, &details, writer)
-        }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
         PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
@@ -383,7 +383,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => {
+        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } | PtaskCmd::Lane { .. } => {
             unreachable!("routed by cmd_ptask")
         }
     }
