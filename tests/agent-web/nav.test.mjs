@@ -13,13 +13,15 @@ const el = () => new Proxy({}, {
 });
 const anchor = (id, title, tagName = "H2") => ({ id, tagName, open: false, scrolled: 0, matches: (q) => q === tagName.toLowerCase(), querySelector: (q) => (tagName === "H2" ? null : q === "h2" ? { firstChild: { textContent: title + " " } } : { firstChild: { textContent: title + " (3)" } }), firstChild: { textContent: title + " " }, scrollIntoView() { this.scrolled++; } });
 const boards = {};
+const site = Object.assign(el(), { placed: 0, after() { this.placed++; } });
 const buttons = {};
 const made = [];
 let observed;
 const heard = {};
 const doc = {
-  getElementById: (id) => (id.startsWith("tab-") ? (buttons[id] ??= Object.assign(el(), { placed: 0, after() { this.placed++; } })) : id in boards ? boards[id] : el()),
-  addEventListener(ev, f) { (heard[ev] ??= []).push(f); }, querySelector: el, querySelectorAll: () => [],
+  getElementById: (id) => (id.startsWith("tab-") ? (buttons[id] ??= Object.assign(el(), { hidden: false, placed: 0, after() { this.placed++; } })) : id in boards ? boards[id] : el()),
+  addEventListener(ev, f) { (heard[ev] ??= []).push(f); }, querySelectorAll: () => [],
+  querySelector: (q) => (q === "#tabs > .kb-site[aria-current]" ? site : el()),
   createElement: () => { const e = Object.assign(el(), { innerHTML: "" }); made.push(e); return e; },
   body: el(),
 };
@@ -45,6 +47,13 @@ test("the open tab's anchors are listed under its button, by their own headings"
   assert.match(outline.innerHTML, /data-sec="red">Red now</);
   assert.match(outline.innerHTML, /data-sec="ci">CI</);
   assert.equal(buttons["tab-infra"].placed, 1);
+});
+
+test("a site of one tab hides its button, and the outline goes under the switcher's link for the open site", () => {
+  buttons["tab-kblab"] = Object.assign(el(), { hidden: true, placed: 0, after() { this.placed++; } });
+  show("kblab", [anchor("sec-now", "Now")]);
+  assert.equal(site.placed, 1);
+  assert.equal(buttons["tab-kblab"].placed, 0);
 });
 
 test("a fold is listed by its heading's title, without the count beside it", () => {
