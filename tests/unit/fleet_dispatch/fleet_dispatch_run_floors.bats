@@ -203,8 +203,8 @@ load 'fleet_dispatch_run_floors'
 
 @test "human floor: a phase an after: or a tag holds does not start on it, nor one a machine filer queued" {
   pace_shut
-  plan_queued pa '- [x] one\n- [ ] two\n- [ ] three (independent)'
-  legacy_hold pa-p3 "after: pa-p2"   # an item queued before G2, waiting on pa-p2
+  plan_queued pa '- [x] one\n- [ ] two\n- [ ] three'
+  legacy_hold pa-p3 "after: pa-p2"   # waiting on pa-p2, as its line says (an (independent) line would clear this: phases-resolve, ar-7789)
   legacy_hold pa-p2 "tags: at:$(date -d tomorrow +%F)T09:00"
   plan_queued pm '- [ ] one' --from auto:plans --tags ui
   agent-queue set pm-p1 tags= >/dev/null
