@@ -162,7 +162,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   assert.ok(quiet.indexOf("sec-burn") < quiet.indexOf("sec-consumers") && quiet.indexOf("sec-consumers") < quiet.indexOf('data-in="models"'), "after Burn, before Models");
   for (const h of ["consumer", "pri", "runs on", "budget", "spent", "fallback", "status"]) assert.match(quiet, new RegExp(`data-tsort="[a-z_]+" data-tdir="desc" title="sort by ${h}">${h}</button>`), `header ${h}`);
   assert.match(quiet, /<div data-tbl="c"><div id="costs-cons-tiles"><\/div><div class="tqbar"><input id="costs-cons-q" data-tsearch placeholder="search, or priority:low -status:ok"/, "its own search bar, flush on its rows");
-  assert.match(quiet, /<div id="costs-cons-body"><div class="panel scroll"><table class="tbl">/);
+  assert.match(quiet, /<div id="costs-cons-body"><div class="panel kb-scroll"><table class="tbl">/);
   assert.match(quiet, /<tr><td>version-summary<\/td><td>must<\/td><td>raw fast via gateway-fast<\/td><td>lazer-core \(key comms-triage\)<\/td><td>\$0\.02\/\$25\.00 30d<\/td><td>gemini-flash<\/td><td>ok<\/td><\/tr>/);
   assert.match(quiet, /<div>team low lazer-pool \$228\/\$50\.00 AT CAP per 1mo<\/div><div>aliases: fast -&gt; gpt-oss-120b; fallbacks: gpt-oss-120b -&gt; gemini-flash<\/div>/);
   assert.match(quiet, /pri: the priority its conf declares/);
@@ -332,7 +332,7 @@ test("the Sections block starts open with its window, All PRs on top and both ca
   const h = show(board({ sections: sections() }));
   assert.match(h, /<details class="csec" data-k="sections" id="sec-sections" open><summary><h2 class="sec">Sections <span class="n">2<\/span><\/h2><\/summary><div data-tbl="s">/, "open, a count on the head");
   assert.match(h, /<div class="tqbar"><input id="costs-sec-q" data-tsearch placeholder="search, or section:agent-web"/, "its own search bar");
-  assert.match(h, /<div id="costs-sec-body"><div class="panel scroll"><div><b>window<\/b> last 7d<\/div>/, "the window in the body");
+  assert.match(h, /<div id="costs-sec-body"><div class="panel kb-scroll"><div><b>window<\/b> last 7d<\/div>/, "the window in the body");
   assert.match(h, /<tr class="allrow"><td class="">All PRs<\/td><td class="n">598<\/td><td class="n">52%<\/td><td class="n">0\.98<\/td><td class="n">145<\/td><td class="n">1109<\/td><td class="n">116<\/td>/, "the old headline's PRs, first try, gate min and greens lost are the All PRs row");
   for (const k of ["section", "PRs", "first try", "gate reds/PR", "gate min/PR", "gate h", "greens lost", "cost/PR", "tokens/PR", "work min/PR"]) assert.match(h, new RegExp(`title="sort by ${k.replace("/", "\\/")}"`), `header ${k}`);
   assert.match(h, /data-tbl="s">[\s\S]*data-tsort="prs" data-tdir="desc"/, "its headers sort in its own block, apart from the main table's");
@@ -473,7 +473,7 @@ const tail = (t, opened = "") => { const f = run("cost"); f.open = {}; f.tokWin 
 
 test("the tokens section starts open while fresh, with the week in its body", () => {
   const h = tail(tokens());
-  assert.match(h, /<details class="csec" data-k="tokens" id="sec-tokens" open><summary><h2 class="sec">Where the tokens go<\/h2><\/summary><div class="panel scroll">/);
+  assert.match(h, /<details class="csec" data-k="tokens" id="sec-tokens" open><summary><h2 class="sec">Where the tokens go<\/h2><\/summary><div class="panel kb-scroll">/);
   assert.match(h, /7d: 18\.0B context, [^,]+, tool output carried 15%/);
   assert.match(h, /by tool/);
   assert.doesNotMatch(h, /by Bash command/, "the commands table moved into the Bash row");
@@ -596,7 +596,7 @@ const lfTail = (t) => { const f = run("cost"); f.open = {}; return ctx.langfuseS
 
 test("the langfuse section starts open while it reads, with both error shares and the gateway's cost first in its body", () => {
   const h = lfTail(tokens({ langfuse: { figures: lfFigures(), why: null } }));
-  assert.match(h, /id="sec-langfuse" open><summary><h2 class="sec">What Langfuse sees<\/h2><\/summary><div class="panel scroll"><div><b>tool errors<\/b> 2%, <b>gateway errors<\/b> 13%, <b>gateway cost<\/b> \$3\.59<\/div>/);
+  assert.match(h, /id="sec-langfuse" open><summary><h2 class="sec">What Langfuse sees<\/h2><\/summary><div class="panel kb-scroll"><div><b>tool errors<\/b> 2%, <b>gateway errors<\/b> 13%, <b>gateway cost<\/b> \$3\.59<\/div>/);
   assert.doesNotMatch(h, /cline warn/, "fresh, no warn line");
 });
 
@@ -806,7 +806,7 @@ test("a missing or unknown inner tab opens Spend, and the fleet figure shows on 
 });
 
 test("the strip is the first element of the page, on every inner tab", () => {
-  for (const arg of ["", "spend", "models"]) assert.match(innerOn(arg), /^<div id="costs-head"><div class="seg fseg istrip" role="tablist">/, arg || "first");
+  for (const arg of ["", "spend", "models"]) assert.match(innerOn(arg), /^<div id="costs-head"><div class="seg fseg istrip kb-scroll" role="tablist">/, arg || "first");
 });
 
 test("an old section link opens the inner tab that holds the section, and still scrolls to it", () => {
@@ -886,7 +886,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   const h = show(board({ budget }));
   assert.ok(shown(h, "budget") && !shown(h, "limits"));
   const b = h.slice(h.indexOf('id="sec-budget"'));
-  assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel scroll"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
+  assert.match(b, /^id="sec-budget">Budget<\/h2><div class="panel kb-scroll"><div><b>So far<\/b> \$838, <b>by month end<\/b> ~\$1,304, <b>month<\/b> Nov, day 11 of 30, <b>caps<\/b> \$1,445, <b>as of<\/b> /);
   assert.ok(b.indexOf("Needs a look 1") < b.indexOf("<table"), "what needs a look leads the bills");
   assert.match(b, /<tr><td class="warn">github<\/td>/, "a bill off ok is amber");
   assert.match(b, /<tr><td class="warn">do<\/td><td class="muted">digitalocean<\/td><td class="n">\$100<\/td><td class="n warn">\$150<\/td>/, "a bill over its cap is amber");

@@ -182,12 +182,25 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
 #[test]
 fn each_state_carries_the_registrys_row_actions() {
     let r = fresh();
-    assert_eq!(node_at(&r, "review").actions, ["item-requeue", "hold-repo"]);
-    assert_eq!(node_at(&r, "done").actions, ["item-reopen"]);
+    let at = |k: &str| r.actions.get(k).map(Vec::as_slice).unwrap_or_default();
+    assert_eq!(at("review"), ["item-requeue", "hold-repo", "item-cancel"]);
+    assert_eq!(at("done"), ["item-reopen"]);
     assert_eq!(
-        node_at(&r, "queued").actions,
+        at("queued"),
         ["dispatch-start", "item-return", "item-cancel"]
     );
+    // Waiting is running's part, not a node, and still carries its own (P6, ar-7774): every state
+    // `agent-queue cancel` takes (the `cancelled` exit) is cancelled from its opened row.
+    assert!(r.node("waiting").is_none());
+    assert_eq!(at("waiting"), ["item-cancel"]);
+    let reg = agent_core::stages::fixture();
+    let exit = reg.exits.iter().find(|e| e.id == "cancelled").unwrap();
+    for st in &exit.from {
+        assert!(
+            at(st).iter().any(|a| a == "item-cancel"),
+            "{st} has no Cancel"
+        );
+    }
 }
 
 #[test]

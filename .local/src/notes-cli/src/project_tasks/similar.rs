@@ -10,10 +10,25 @@ pub(super) fn twin_id(content: &str, text: &str, from: Option<&str>) -> Option<S
     if text.trim_start().starts_with("epic(") {
         return None;
     }
-    open_twin(content, text)
-        .and_then(md::row_id)
-        .or_else(|| near_twin(content, text, from).and_then(md::row_id))
-        .or_else(|| pr_twin(content, text).and_then(|(l, _)| md::row_id(l)))
+    twins(content, text, from).find_map(md::row_id)
+}
+
+/// The open rows of `content` that `text` twins, in the order intake tries them: the same words
+/// ([`open_twin`]), a near twin ([`near_twin`], never a [`sibling`] of the session line `from`),
+/// the row that already lands the PR it names ([`pr_twin`]). The one twin check: the board's
+/// ([`twin_id`]) and the outbox's at write (`outbox::append`) both read it.
+pub(crate) fn twins<'a>(
+    content: &'a str,
+    text: &str,
+    from: Option<&str>,
+) -> impl Iterator<Item = &'a str> {
+    [
+        open_twin(content, text),
+        near_twin(content, text, from),
+        pr_twin(content, text).map(|(l, _)| l),
+    ]
+    .into_iter()
+    .flatten()
 }
 
 /// Put `#requested` on the open row of `content` that `text` twins (the row [`refuse_twin`] just

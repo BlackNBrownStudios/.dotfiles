@@ -464,7 +464,7 @@ test("a suite whose failures are all quarantined is amber, and its tests say qua
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="warn">quarantined<\/span> held one/);
-  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 

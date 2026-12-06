@@ -87,7 +87,7 @@ function triHtml() {
   const errs = [tri.err, ...(d?.errors || []).map((e) => `${NOT_READ}: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   const body = !d ? `<div class="muted">Reading the waiting lines...</div>`
-    : lines.length ? `<div class="panel scroll">${tblRec(lines.map((l, i) => triLine(l, i, opts)), "q-inbox", TRI_COLS)}</div>` : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
+    : lines.length ? `<div class="panel kb-scroll">${tblRec(lines.map((l, i) => triLine(l, i, opts)), "q-inbox", TRI_COLS)}</div>` : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
   return triHead(d) + errs + said + body;
 }
 

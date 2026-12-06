@@ -42,7 +42,7 @@ fn item_cancel() -> Def {
     Def {
         name: "item-cancel",
         label: "Cancel",
-        describe: "close this item cancelled; a running one's session is killed with it",
+        describe: "close this item cancelled; a running or waiting one's session is killed with it",
         danger: true,
         confirm: Confirm::Twice,
         on: Record::Item,

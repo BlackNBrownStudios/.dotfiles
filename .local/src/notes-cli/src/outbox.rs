@@ -240,21 +240,44 @@ pub fn add(p: &Profile, log: &Logger, text: &str) -> Result<i32> {
     Ok(0)
 }
 
+/// What [`append`] did with a block.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Appended {
+    /// Written as a new line.
+    Written,
+    /// Nothing written: the line already waits there, byte for byte, or the twin it would join
+    /// already names its writer.
+    Waiting,
+    /// A session's follow-up that repeats a waiting one: its writer went on that line, which now
+    /// reads as this.
+    Joined(String),
+}
+
 /// Append `block`, a top-level line and its indented details, to the outbox and wake the sweep,
-/// unless that line already waits there, and record it in the ingest log. True when it was
-/// written. Every writer of the outbox goes through here, so each line is swept and recorded
-/// the same way.
-pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<bool> {
+/// unless that line already waits there, and record it in the ingest log. A session's follow-up
+/// that twins a waiting one ([`waiting_twin`]) joins it instead: its `#from/<writer>` goes on that
+/// line, its details that line lacks go under it, and the record says `joined`. Every writer of the outbox
+/// goes through here, so each line is swept and recorded the same way.
+pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<Appended> {
     let Some(line) = block.first() else {
-        return Ok(false);
+        return Ok(Appended::Waiting);
     };
     let _lock = lock(p)?;
     let content = read(p)?;
-    if sheet::lines_in(&content, HEADING)
-        .iter()
-        .any(|l| &l.raw == line)
-    {
-        return Ok(false);
+    let waiting = sheet::lines_in(&content, HEADING);
+    if waiting.iter().any(|l| &l.raw == line) {
+        return Ok(Appended::Waiting);
+    }
+    if let Some((twin, joined)) = waiting_twin(&waiting, line) {
+        let Some(out) = joined_content(&content, twin, &joined, &block[1..]) else {
+            return Ok(Appended::Waiting);
+        };
+        md::write_atomic(&p.outbox, &out)?;
+        let mut ev = Event::row("joined", "outbox", "", "", line);
+        ev.why = Some(format!("repeats the waiting line: {}", twin.text));
+        ingest::record(p, &ev);
+        log.info("outbox", "joined a repeat to its waiting twin");
+        return Ok(Appended::Joined(joined));
     }
     if let Some(dir) = p.outbox.parent() {
         fs::create_dir_all(dir)?;
@@ -263,7 +286,80 @@ pub(crate) fn append(p: &Profile, log: &Logger, block: &[String]) -> Result<bool
     project_tasks::inbox_changed(p);
     ingest::record(p, &Event::row("added", "outbox", "", "", line));
     log.info("outbox", &format!("added to {}", p.outbox.display()));
-    Ok(true)
+    Ok(Appended::Written)
+}
+
+/// The waiting session line that `line`, a session's follow-up, repeats, and that line with
+/// `line`'s `#from/<writer>` added (and its `#want/<channel>` when the twin has none): a session
+/// line of the same project and lane whose row is `line`'s twin by intake's own check
+/// ([`project_tasks::twins`]). A sibling, a line from the same `#from/` item in other words, is no
+/// twin, as on the board. None for any other line, the human's own words among them.
+fn waiting_twin<'a>(
+    waiting: &'a [sheet::InboxLine],
+    line: &str,
+) -> Option<(&'a sheet::InboxLine, String)> {
+    let new = sheet::InboxLine {
+        line: 0,
+        raw: line.to_string(),
+        text: sheet::inbox_text(line),
+        details: Vec::new(),
+        last: 0,
+    };
+    let row = self::waiting(&new)?;
+    let from = row.from.as_deref()?;
+    // Each candidate as a sheet row, its outbox index as the row id, and one `was:` detail per
+    // writer it names, since `sibling` reads one `#from/` item a line: a joined line has several.
+    let mut rows = format!("## {}\n", sheet::TASKS);
+    for (i, l) in waiting.iter().enumerate() {
+        let Some(w) = self::waiting(l)
+            .filter(|w| w.from.is_some() && w.project == row.project && w.lane == row.lane)
+        else {
+            continue;
+        };
+        rows.push_str(&format!("- [ ] {} <!-- id:ob-{i} -->\n", w.text));
+        for f in md::find_hashtags_cased(&l.text)
+            .iter()
+            .filter_map(|t| t.strip_prefix("from/"))
+        {
+            rows.push_str(&format!("  was: #from/{f} {}\n", w.text));
+        }
+    }
+    let at: usize = project_tasks::twins(&rows, &row.text, Some(&new.text))
+        .find_map(md::row_id)?
+        .strip_prefix("ob-")?
+        .parse()
+        .ok()?;
+    let twin = waiting.get(at)?;
+    let mut joined = md::add_tag(&twin.raw, &format!("#from/{from}"));
+    let has_want = md::find_hashtags(&twin.raw)
+        .iter()
+        .any(|t| t.starts_with("want/"));
+    if let Some(want) = row.want.as_deref().filter(|_| !has_want) {
+        joined = md::add_tag(&joined, &format!("#want/{want}"));
+    }
+    Some((twin, joined))
+}
+
+/// `content` with the waiting line `twin` reading `joined` and each of `details` it lacks under
+/// it, or None when that changes nothing.
+fn joined_content(
+    content: &str,
+    twin: &sheet::InboxLine,
+    joined: &str,
+    details: &[String],
+) -> Option<String> {
+    let more: Vec<&str> = details
+        .iter()
+        .map(String::as_str)
+        .filter(|d| !d.trim().is_empty() && !twin.details.iter().any(|t| t == d.trim()))
+        .collect();
+    if joined == twin.raw && more.is_empty() {
+        return None;
+    }
+    let mut lines: Vec<&str> = content.lines().collect();
+    lines.splice(twin.last..twin.last, more);
+    lines[twin.line - 1] = joined;
+    Some(format!("{}\n", lines.join("\n")))
 }
 
 /// `notes outbox list [--json]`: TSV `line<TAB>text`, or one JSON array of
@@ -595,6 +691,58 @@ mod tests {
             project_tasks::inbox_flag(&p).exists(),
             "an add must wake the sweep"
         );
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// Two sessions file the same fault: one line waits, naming both. Negative control: with
+    /// `append`'s `waiting_twin` branch taken out, the second write adds a second line.
+    #[test]
+    fn a_repeat_from_another_session_joins_the_waiting_line() {
+        let (root, p, log) = vault("twin");
+        let fault = "fix(ci): forgejo apk add times out on the runner";
+        let by = |w: &str, rest: &str| vec![format!("- [ ] #agent #p:demo #from/{w} {rest}")];
+        let a = by("sess-a", fault);
+        assert_eq!(append(&p, &log, &a).unwrap(), Appended::Written);
+        let joined = format!("{} #from/sess-b #want/discord", a[0]);
+        let mut b = by("sess-b", &format!("#want/discord {fault}"));
+        b.push("  apk fetch: I/O error".into());
+        assert_eq!(
+            append(&p, &log, &b).unwrap(),
+            Appended::Joined(joined.clone())
+        );
+        // The same session again, and the twin already names it: nothing written.
+        assert_eq!(append(&p, &log, &b).unwrap(), Appended::Waiting);
+        let raws =
+            |p: &Profile| -> Vec<String> { lines(p).unwrap().into_iter().map(|l| l.raw).collect() };
+        assert_eq!(raws(&p), std::slice::from_ref(&joined));
+        assert_eq!(lines(&p).unwrap()[0].details, ["apk fetch: I/O error"]);
+        let rec = fs::read_to_string(ingest::path(&p)).unwrap();
+        assert!(
+            rec.lines()
+                .any(|e| e.contains(r#""action":"joined""#) && e.contains("sess-b")),
+            "a join is recorded:\n{rec}"
+        );
+
+        // Each of these stays its own line: a sibling (other words from a writer the line names,
+        // the first or a joined one), the human's own words, another project, the other lane.
+        let rest = [
+            by("sess-a", &format!("{fault} image")),
+            by("sess-b", &format!("{fault} again")),
+            vec![format!("- [ ] #agent #p:demo {fault}")],
+            vec![format!("- [ ] #agent #p:other #from/sess-c {fault}")],
+            vec![format!("- [ ] #p:demo #from/sess-c {fault}")],
+        ];
+        for block in &rest {
+            assert_eq!(
+                append(&p, &log, block).unwrap(),
+                Appended::Written,
+                "{}",
+                block[0]
+            );
+        }
+        let mut want = vec![joined];
+        want.extend(rest.iter().map(|b| b[0].clone()));
+        assert_eq!(raws(&p), want);
         let _ = fs::remove_dir_all(&root);
     }
 

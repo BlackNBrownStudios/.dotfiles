@@ -203,8 +203,10 @@ function watchesBody(d) {
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }
 function alertsWatches(d, html) {
-  const c = d.counts;
-  return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
+  const c = d.counts, look = d.strip?.watches || 0;
+  // The head counts every watch; the tab's badge counts the ones that need a look (the strip's count).
+  const said = look ? `<div class="muted">${look} of ${c.watches} need a look: tripped, failing or new (the tab's badge)</div>` : "";
+  return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", said + alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
 }
 
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
