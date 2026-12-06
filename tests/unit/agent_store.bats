@@ -1,0 +1,135 @@
+#!/usr/bin/env bats
+# The store registry (.config/agent-stores/stores.json), its shell resolver (.local/lib/agent-store.sh,
+# store_dir) and its check (.local/bin/agent-store-check). The check's run over the real tree is in
+# integ/tree_scans.bats; these are its negative controls, each on a small repo built here.
+
+setup() {
+  load '../vendor/bats-support/load'
+  load '../vendor/bats-assert/load'
+  REPO_ROOT="$(cd "${BATS_TEST_DIRNAME}/../.." && pwd)"
+  LIB="$REPO_ROOT/.local/lib/agent-store.sh"
+  CHECK="$REPO_ROOT/.local/bin/agent-store-check"
+  R="$BATS_TEST_TMPDIR/repo"
+  mkdir -p "$R/.config/agent-stores" "$R/.local/bin" "$R/.local/src/tool/tests"
+  git -C "$R" init -q
+  cat >"$R/.config/agent-stores/stores.json" <<'JSON'
+{"paths_pinned": 1, "stores": {
+  "holds": {"writer": ".local/bin/agent-hold", "holds": "one file per hold"},
+  "plans": {"writers": [".local/bin/agent-hold", ".local/bin/doc-only"], "holds": "plans", "lazy": true}}}
+JSON
+  printf '#!/usr/bin/env bash\nd="${AGENT_HOLD_DIR:-$HOME/.agent/holds}"\n' >"$R/.local/bin/agent-hold"
+  # A test file and a comment spell the home too, and neither counts.
+  printf 'x="$HOME/.agent/holds"\n' >"$R/.local/src/tool/tests/t.sh"
+  printf '#!/bin/sh\n# lives in ~/.agent/holds\n' >"$R/.local/bin/doc-only"
+  stage
+  unset AGENT_STORE_DIR AGENT_STORES_REGISTRY
+}
+
+stage() { git -C "$R" add -A; }
+
+# writer <path> -> a script at <path> in the fixture repo that resolves `holds` for writing.
+writer() {
+  mkdir -p "$(dirname "$R/$1")"
+  printf '#!/usr/bin/env bash\n. "%s"\nstore_dir holds --write\n' "$LIB" >"$R/$1"
+  chmod +x "$R/$1"
+}
+
+@test "store_dir resolves a registered store under AGENT_STORE_DIR and refuses one the registry lacks" {
+  export AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"
+  run bash -c ". '$LIB' && store_dir holds"
+  assert_success
+  assert_output "$AGENT_STORE_DIR/holds"
+  run bash -c ". '$LIB' && store_dir no-such-store"
+  assert_failure 2
+  assert_output --partial "no store 'no-such-store'"
+}
+
+@test "store_dir --write answers only the store's declared writer" {
+  export AGENT_STORES_REGISTRY="$R/.config/agent-stores/stores.json" AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"
+  writer .local/bin/agent-hold
+  run "$R/.local/bin/agent-hold"
+  assert_success
+  assert_output "$AGENT_STORE_DIR/holds"
+  writer .local/bin/other
+  run "$R/.local/bin/other"
+  assert_failure 3
+  assert_output --partial "does not write 'holds'; its writer is .local/bin/agent-hold"
+  # A file whose name only ends like the writer's is not it.
+  writer .local/bin/not-agent-hold
+  run "$R/.local/bin/not-agent-hold"
+  assert_failure 3
+}
+
+@test "the real registry refuses store_dir holds --write from a file that is not agent-hold" {
+  printf '. "%s"\nstore_dir holds --write\n' "$LIB" >"$BATS_TEST_TMPDIR/sneaky.sh"
+  run bash "$BATS_TEST_TMPDIR/sneaky.sh"
+  assert_failure 3
+  assert_output --partial "its writer is .local/bin/agent-hold"
+}
+
+@test "agent-store-check passes the fixture: one file spells the home, pinned 1" {
+  run "$CHECK" check --registry --names --paths --root "$R"
+  assert_success
+  assert_output --partial "1 files spell a store path (pinned 1)"
+}
+
+@test "a new file spelling .agent/holds fails the pin, and one fewer asks to lower it" {
+  printf 'cat "$HOME/.agent/holds/x"\n' >"$R/.local/bin/new-reader"
+  stage
+  run "$CHECK" check --paths --root "$R"
+  assert_failure
+  assert_output --partial "2 files spell a ~/.agent path, pinned 1: resolve the store with store_dir"
+  git -C "$R" rm -q --cached .local/bin/new-reader .local/bin/agent-hold
+  run "$CHECK" check --paths --root "$R"
+  assert_failure
+  assert_output --partial "lower paths_pinned"
+}
+
+@test "a store name the code spells but the registry lacks fails --names, in any spelling" {
+  printf 'd = home().join(".agent").join("ledger");\n' >"$R/.local/src/tool/a.rs"
+  printf 'p = Path.home() / ".agent" / "tally"\n' >"$R/.local/src/tool/b.py"
+  printf 'cat ~/.agent/foo/x\n' >"$R/.local/bin/c"
+  stage
+  run "$CHECK" check --names --root "$R"
+  assert_failure
+  assert_output --partial "ledger: spelled in .local/src/tool/a.rs"
+  assert_output --partial "tally: spelled in .local/src/tool/b.py"
+  assert_output --partial "foo: spelled in .local/bin/c"
+}
+
+@test "--registry fails a writer that does not exist, two writer keys, and no holds line" {
+  cat >"$R/.config/agent-stores/stores.json" <<'JSON'
+{"paths_pinned": 1, "stores": {
+  "holds": {"writer": ".local/bin/gone", "holds": "x"},
+  "both": {"writer": ".local/bin/agent-hold", "writers": [], "holds": "x"},
+  "mute": {"writers": []}}}
+JSON
+  run "$CHECK" check --registry --root "$R"
+  assert_failure
+  assert_output --partial "holds: writer .local/bin/gone does not exist"
+  assert_output --partial "both: needs exactly one of writer or writers"
+  assert_output --partial "mute: says nothing of what it holds"
+}
+
+@test "--dirs fails a new store dir with no registry line and a line with no dir, unless lazy" {
+  S="$BATS_TEST_TMPDIR/store"
+  mkdir -p "$S/holds" "$S/.sync"
+  run "$CHECK" check --dirs --root "$R" --store "$S"
+  assert_success
+  mkdir "$S/foo"
+  rmdir "$S/holds"
+  run "$CHECK" check --dirs --root "$R" --store "$S"
+  assert_failure
+  assert_output --partial "foo: in $S but not in .config/agent-stores/stores.json"
+  assert_output --partial "holds: in .config/agent-stores/stores.json but not in $S"
+  refute_output --partial "plans:"
+  run "$CHECK" check --dirs --root "$R" --store "$BATS_TEST_TMPDIR/none"
+  assert_success
+  assert_output --partial "skip dirs"
+}
+
+@test "count reads the writers: one, many, none" {
+  run "$CHECK" count --root "$R"
+  assert_success
+  assert_output "stores=2 one_writer=1 many_writers=1 no_writer=0 paths=1 paths_pinned=1"
+}
