@@ -59,7 +59,7 @@ function actionsHead(d) {
 
 function actionsBody(d) {
   return d.actions.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(d.table, ACTION_COLS)}${d.actions.map(actionRow).join("")}</table></div>`
+    ? tblPanel(tblHead(d.table, ACTION_COLS), d.actions.map(actionRow))
     : `<div class="empty">${d.table.total ? "No action matches." : "Nothing recorded in the window."}</div>`;
 }
 

@@ -6,7 +6,8 @@
 //! tags on each project's page: `POST /api/settings/project {profile, name, field, value}` writes
 //! one through `projects::set_switch`, the one writer. The Apps inner tab is `hub_core::app_flags`: the
 //! flags of home-config's apps read from Forgejo master, and one audited write, a commit that Flux
-//! rolls out.
+//! rolls out. The same read cut to one Releases app is that app's page's Flags (`?app=`), and its
+//! sizes are the counts on a project's Releases tab (`/api/settings/apps/counts`).
 
 use axum::extract::Query;
 use axum::http::StatusCode;
@@ -58,6 +59,7 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
         .route("/api/settings/quarantine", routing::post(quarantine))
         .route("/api/settings/unquarantine", routing::post(unquarantine))
         .route("/api/settings/apps", routing::get(apps))
+        .route("/api/settings/apps/counts", routing::get(counts))
         .route("/api/settings/apps/set", routing::post(flip))
 }
 
@@ -184,15 +186,55 @@ pub(crate) fn written() {
     crate::costs::outdate();
 }
 
-/// The Apps group: every app's flags on master, the rollout and the links to in-app flag screens.
-/// An unread page is answered and tried again on the next request.
-pub async fn apps() -> ApiResult<Json<app_flags::Page>> {
+/// The flags read, kept `APPS_SECS`. An unread page is answered and tried again on the next request.
+async fn flags() -> ApiResult<Arc<app_flags::Page>> {
     let read = off(|| app_flags::read(&System));
-    let p = APPS
-        .get_if((), read, |p| p.error.is_none())
+    APPS.get_if((), read, |p| p.error.is_none())
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json((*p).clone()))
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+/// The Releases read the flags are joined to (one small file, so not kept).
+async fn releases() -> ApiResult<hub_core::releases::Releases> {
+    off(|| hub_core::releases::read(&System, &[]))
+        .await
+        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))
+}
+
+#[derive(Deserialize, Default)]
+#[serde(default)]
+pub struct AppsQuery {
+    /// A Releases app (`#releases/apps/<app>`): only its flags.
+    app: String,
+}
+
+/// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
+/// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
+/// did not read.
+pub async fn apps(Query(q): Query<AppsQuery>) -> ApiResult<Json<app_flags::Page>> {
+    if q.app.is_empty() {
+        return Ok(Json((*flags().await?).clone()));
+    }
+    let (p, rel) = tokio::try_join!(flags(), releases())?;
+    match app_flags::of_app(&p, &rel, &q.app) {
+        Ok(Some(page)) => Ok(Json(page)),
+        Ok(None) => Err(bad(
+            StatusCode::NOT_FOUND,
+            format!("Releases has no app {}", q.app),
+        )),
+        Err(e) => Err(bad(StatusCode::BAD_GATEWAY, e)),
+    }
+}
+
+#[derive(Deserialize)]
+pub struct CountsQuery {
+    project: String,
+}
+
+/// A project's Releases tab: each of its apps' flag count, linking to the app's page.
+pub async fn counts(Query(q): Query<CountsQuery>) -> ApiResult<Json<app_flags::Counts>> {
+    let (p, rel) = tokio::try_join!(flags(), releases())?;
+    Ok(Json(app_flags::counts(&p, &rel, &q.project)))
 }
 
 /// Flip one flag on master: a commit that Flux rolls out, so the page reads again at once and shows
