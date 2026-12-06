@@ -273,13 +273,19 @@ load 'common'
   "$AQ" add --project game --running --slug fixer "fix the red base" >/dev/null
   sed -i '0,/^---$/s//row: game:gm-9\n---/' "$(item running fixer)"
   printf 'Fix the arena.\n\nBlocked on fixer: its red holds this PR.\n\nItem: other\nItem: fixer-2\n' > "$SANDBOX/body-7"
-  printf 'Fix the base.\n\nItem: fixer\n' > "$SANDBOX/body-8"
   printf 'Fix the base too.\r\nTask: gm-9\r\n' > "$SANDBOX/body-9"
   export AGENT_QUEUE_ITEM=other
   run "$AQ" set fixer pr=o/game#7
   assert_failure
   assert_output --partial 'no "Item: fixer" or "Task: gm-9" line'
   [ -z "$(field "$(item running fixer)" pr)" ]
+  run "$AQ" set fixer open_pr=o/game#7
+  assert_failure
+  [ -z "$(field "$(item running fixer)" open_pr)" ]
+  run "$AQ" set fixer 'pr=#7'
+  assert_failure
+  assert_output --partial 'without its <owner>/<repo>'
+  printf 'Fix the base.\n\nItem: fixer  \n' > "$SANDBOX/body-8"
   run "$AQ" set fixer pr=o/game#8
   assert_success
   [ "$(field "$(item running fixer)" pr)" = "o/game#8" ]

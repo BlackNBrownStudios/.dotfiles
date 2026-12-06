@@ -26,11 +26,11 @@ cmd_bump() {
   esac
 }
 
-# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= another item's
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
 # session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
-    pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
+    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
@@ -130,8 +130,8 @@ cmd_set() {
 }
 
 # check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
-# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR only when its body has the exact line
-# "Item: <slug>" or "Task: <the item's row id>"; a ref the item already lists passes, so trimming its own list is never
+# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR to pr: or open_pr: only when its body has the
+# line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
 # refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
 # AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
 # then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
@@ -140,14 +140,14 @@ check_pr_claim() {
   [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
   f="$(find_item "$slug" any)"
   [ -n "$f" ] || return 0
-  old=" $(fm_get "$f" pr) " row="$(item_row "$f")"
+  old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
   row=${row##*:}
   for ref in $2; do
     [[ "${old,,}" != *" ${ref,,} "* ]] || continue
     [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
     body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
       die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
-    tr -d '\r' <<<"$body" | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
     die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
   done
 }
