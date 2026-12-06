@@ -27,5 +27,5 @@ A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprc
 | A note says `views.conf missing` | The public repo is not stowed. Run `stow .` in `~/.dotfiles`. |
 | A note says `sites.conf missing` | The private overlay is not stowed. Run `stow .` in `~/.dotfiles-private`. |
 | A note says `<section> is not served yet` | The section's host is not in `gen-ha-launcher.py --list-sites`. It goes live when home-config serves it. |
-| A site opens a second window | The site was opened at another address (another path, or a hop through its Apps menu), so its app id differs. Close the extra window. |
+| A site opens a second window | The site was opened at another address (another path, or a hop through its site switcher), so its app id differs. Close the extra window. |
 | A site's window opens outside the panel | Check its app id with `hyprctl clients -j`. It has to end in `-kblab`. |
