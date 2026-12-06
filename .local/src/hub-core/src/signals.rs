@@ -347,8 +347,7 @@ mod tests {
             std::fs::write(holds.join(name), text).unwrap();
         };
         put("critical", "resource", "human", 8);
-        // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet
-        // (a hold the human set until released stands after a week, ar-7723).
+        // Negative controls: an agent's standing hold is Alerts' alone, and a fresh one stands not yet.
         put("row-x-1", "resource", "fleet-dispatch", 3);
         put("fresh", "resource", "human", 0);
         let p = Paths {

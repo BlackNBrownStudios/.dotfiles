@@ -18,7 +18,7 @@ pub const STANDING_SECS: i64 = 86400;
 
 /// How long a hold the human set until released stands before it is red: `agent-hold aged`'s
 /// `HUMAN_RELEASED_AGE_DAYS`, seven days.
-pub const HUMAN_STANDING_SECS: i64 = 7 * 86400;
+pub const HUMAN_STANDING_SECS: i64 = 7 * 86400; // mechanism: agent-hold aged's HUMAN_RELEASED_AGE_DAYS, mirrored so Home reds what the watch pages
 
 /// The `by:` a hold the human set carries.
 pub const HUMAN: &str = "human";

@@ -297,7 +297,7 @@ cmd_set() {
     [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
     if [ -n "$in_agent" ]; then
       [ -n "$quote" ] || { echo "agent-hold set: an agent session sets a hold --by human only with --quote '<their words>', typed in this session; else set it under its own name" >&2; exit 2; }
-      human_said set "$resource" "$quote" "$now"
+      quote_is_human set "$resource" "$quote" "$now"
     fi
   fi
   mkdir -p "$HOLD_ROOT" || { echo "agent-hold: cannot mkdir $HOLD_ROOT" >&2; exit 1; }
@@ -613,10 +613,10 @@ settle_grant_asks() {
 # cmd_release <resource> [--by name] [--force]: exit 1 on a claim in force the caller does not
 # hold, unless --force. keep_asks=1 is the claim path's, which takes the resource again at
 # once, so no ask about it is settled as free.
-# human_said <verb> <resource> <quote> <now>: exit unless the quote, relayed by an agent session, names
+# quote_is_human <verb> <resource> <quote> <now>: exit unless the quote, relayed by an agent session, names
 # <resource> and is words the human typed in this session in the last HUMAN_QUOTE_SECS (agent-ask said,
 # the relay's check). Set and release take the human's word the same way.
-human_said() {
+quote_is_human() {
   local verb=$1 res=$2 quote=$3 now=$4 why
   # The words must be about this hold, so a stray "the" or "yes" from any message cannot stand for it.
   names_word "$res" "$quote" || { echo "agent-hold $verb: the quote does not name $res; quote the human's words that $verb it" >&2; exit 1; }
@@ -629,7 +629,7 @@ human_said() {
 # still run the release (ar-7723). Their own shell and agent-web's Flow switch are no session, so
 # --by human is their word; a session relays it with --quote, checked as set checks it. A hold past
 # its until is over, so anyone ends it. Exits 1 or 2 with why on stderr when the release is refused;
-# prints the audit note for a relayed release.
+# sets the caller's audit note for a relayed release.
 human_release() {
   local f=$1 resource=$2 by=$3 quote=$4 quoted=$5
   if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ]; }; then
@@ -640,8 +640,8 @@ human_release() {
     { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
   caller_in_session || return 0
   [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
-  human_said release "$resource" "$quote" "$(date +%s)"
-  printf ' (on the human'"'"'s words: %s)\n' "$(cut -c1-200 <<<"$quote")"
+  quote_is_human release "$resource" "$quote" "$(date +%s)"
+  note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
 }
 
 cmd_release() {
@@ -650,11 +650,8 @@ cmd_release() {
   local by="" force="" quote="" quoted=""
   while [ $# -gt 0 ]; do
     case "$1" in
-      --by) [ $# -ge 2 ] || { echo "agent-hold release: --by needs a value" >&2; exit 2; }
-        by="$(oneline "$2")"; shift 2
-        [ -n "$by" ] || { echo "agent-hold release: --by needs a value" >&2; exit 2; } ;;
-      --quote) [ $# -ge 2 ] || { echo "agent-hold release: --quote needs a value" >&2; exit 2; }
-        quote="$(oneline "$2")" quoted=1; shift 2 ;;
+      --by) by="$(oneline "${2:-}")"; [ -n "$by" ] || { echo "agent-hold release: --by needs a value" >&2; exit 2; }; shift 2 ;;
+      --quote) quote="$(oneline "${2:-}")" quoted=1; [ -n "$quote" ] || { echo "agent-hold release: --quote needs a value" >&2; exit 2; }; shift 2 ;;
       --force) force=1; shift ;;
       *) echo "agent-hold release: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -678,8 +675,7 @@ cmd_release() {
       [ -z "$by" ] || note=" (released as $by)"
     fi
   fi
-  local said; said=$(human_release "$f" "$resource" "$by" "$quote" "$quoted") || exit $?
-  [ -z "$said" ] || note=$said
+  human_release "$f" "$resource" "$by" "$quote" "$quoted"
   local unit failed=""
   for unit in $(field "$f" lowered | tr ',' ' '); do
     # An empty CPUWeight= drops the runtime setting. A pane closed since has no scope left.
