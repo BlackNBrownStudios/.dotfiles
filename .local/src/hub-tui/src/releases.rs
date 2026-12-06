@@ -685,26 +685,7 @@ pub fn detail(
             ));
         }
     }
-    // The build runs joined to its tags, newest first, as the web's Builds table says them.
-    let live = a.builds.iter().filter(|b| b.live).count();
-    out.extend(wrapped(
-        &format!("  {:<LABEL$} ", "Builds"),
-        &builds_line(a.builds.len(), live),
-        p.dim(),
-        p,
-        w,
-    ));
-    for b in a.builds.iter().take(BUILD_LINES) {
-        let line = format!(
-            "    {}  {}  {}  {} - {}",
-            b.tag, b.workflow, b.state_text, b.started_text, b.ended_text
-        );
-        out.push(clip_line(Line::styled(line, level(b.level, p)), w));
-    }
-    if a.builds.len() > BUILD_LINES {
-        let more = a.builds.len() - BUILD_LINES;
-        out.push(Line::styled(format!("    and {more} older"), p.dim()));
-    }
+    out.extend(build_lines(a, p, w));
     let mut part = |label: &str, text: &str, style: Style| {
         out.extend(wrapped(&format!("  {label:<LABEL$} "), text, style, p, w));
     };
@@ -741,19 +722,35 @@ pub fn detail(
             }
         }
     }
-    // Its flags are Forgejo's and the cluster's reads, which only agent-web makes (flags_lines).
-    let flags = format!(
-        "on its agent-web page only, {}",
-        Link::to(Kind::App, a.project.clone()).href()
-    );
-    out.extend(wrapped(
-        &format!("  {:<LABEL$} ", "Flags"),
-        &flags,
-        p.dim(),
-        p,
-        w,
-    ));
+    out.extend(app_flags_line(a, p, w));
     out
+}
+
+/// The build runs joined to its tags, newest first, as the web's Builds table says them.
+fn build_lines(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let live = a.builds.iter().filter(|b| b.live).count();
+    let head = format!("  {:<LABEL$} ", "Builds");
+    let mut out = wrapped(&head, &builds_line(a.builds.len(), live), p.dim(), p, w);
+    for b in a.builds.iter().take(BUILD_LINES) {
+        let line = format!(
+            "    {}  {}  {}  {} - {}",
+            b.tag, b.workflow, b.state_text, b.started_text, b.ended_text
+        );
+        out.push(clip_line(Line::styled(line, level(b.level, p)), w));
+    }
+    if a.builds.len() > BUILD_LINES {
+        let more = a.builds.len() - BUILD_LINES;
+        out.push(Line::styled(format!("    and {more} older"), p.dim()));
+    }
+    out
+}
+
+/// Where the app's flags are: its agent-web page, since only agent-web reads Forgejo and the
+/// cluster for them (`flags_lines`).
+fn app_flags_line(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let to = Link::to(Kind::App, a.project.clone()).href();
+    let text = format!("on its agent-web page only, {to}");
+    wrapped(&format!("  {:<LABEL$} ", "Flags"), &text, p.dim(), p, w)
 }
 
 /// How many incidents the pane lists; the web lists `app_status::INCIDENTS_SHOWN`.
