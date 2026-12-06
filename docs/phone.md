@@ -26,7 +26,7 @@ pkg upgrade
 
 ## The extra-keys row
 
-The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (`NXT` on SES, `C-u` on UP, `C-d` on DOWN) shows only while sliding. CPY opens tmux copy mode, where those two swipes scroll half a page. There is no `-` or `/` key; type them on the soft keyboard. Volume-Up + Q hides the row when a hardware keyboard is attached.
+The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (`NXT` on SES, `C-u` on UP, `C-d` on DOWN) shows only while sliding. CPY opens tmux copy mode, where those two swipes scroll half a page. NTS opens today's daily note on the workstation's hub (Prefix+C-n); the notes icon on the home screen resumes the hub as you left it. There is no `-` or `/` key; type them on the soft keyboard. Volume-Up + Q hides the row when a hardware keyboard is attached.
 
 ## Reach the phone from the workstation
 

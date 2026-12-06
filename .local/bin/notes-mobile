@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# notes-mobile: one-tap entry into today's daily note.
+# notes-mobile: one-tap entry into the hub work session, or today's daily note.
 #
-# With a PC named in ~/.config/notes-mobile/host, a tap opens that PC's hub on today's
-# daily note (`tmx root hub`, what Prefix+C-n does there): one note, one editor, nothing to
-# sync. Without one, or when the PC cannot be reached, it pulls, opens today's `~/.notes`
-# daily note in neovim inside a persistent tmux session here, then pushes on exit.
+# With a PC named in ~/.config/notes-mobile/host, a tap resumes that PC's hub work session
+# as it was left (`tmx hop hub`); the NTS key on the Termux row then jumps to today's daily
+# note there (Prefix+C-n). One editor, nothing to sync. Without one, or when the PC cannot
+# be reached, it pulls, opens today's `~/.notes` daily note in neovim inside a persistent tmux session here, then pushes on exit.
 # Designed for the Termux:Widget home-screen shortcut (~/.shortcuts/notes) but works on
 # any machine for testing.
 #
@@ -65,14 +65,14 @@ HUB_HOST=""
 # with "the hub session's connection dropped" (both are ssh exit 255).
 hub_reachable() { ssh "${SSH_OPTS[@]}" "$HUB_HOST" true </dev/null >/dev/null 2>&1; }
 
-# The PC's hub landing (`tmx root hub`, Prefix+C-n there) inside a phone tmux session, for the
-# reason the phone copy uses one: a tap kills the previous tap's session, whose Termux client
-# then exits 0 and Termux closes it, and the fresh `tmx root` re-points the hub at today.
+# The PC's hub as it was left (`tmx hop hub`) inside a phone tmux session, for the reason the
+# phone copy uses one: a tap kills the previous tap's session, whose Termux client then exits 0
+# and Termux closes it.
 # Prefix and status off, so every key reaches the PC's tmux. A failure on the PC stays on
 # screen until Enter rather than closing the window with no word.
 open_hub() {
     # shellcheck disable=SC2016 # expanded by the inner bash, from its own arguments
-    local run='ssh -t "$@" "LC_CTYPE=C.UTF-8 ~/.local/bin/tmx root hub" && exit
+    local run='ssh -t "$@" "LC_CTYPE=C.UTF-8 ~/.local/bin/tmx hop hub" && exit
 printf "\nhub failed on %s (exit %s); Enter closes\n" "${@: -1}" "$?"; read -r _'
     if ! command -v tmux >/dev/null 2>&1; then
         bash -c "$run" _ "${SSH_OPTS[@]}" "$HUB_HOST"
