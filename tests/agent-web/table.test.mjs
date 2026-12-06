@@ -152,6 +152,20 @@ test("a cell holding a control is never hidden, whatever its column", () => {
   assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "glance"]);
 });
 
+test("a glance with nothing in it is marked empty, so a phone row does not read the same \"-\" as every other", () => {
+  const row = trOf(cells(4)), t = tableOf(["lead", "glance", "glance", "glance"], [row]);
+  row.cells[1].textContent = " - ";
+  row.cells[2].textContent = "";
+  row.cells[3].textContent = "";
+  row.cells[3].querySelector = () => ({});
+  ctx.subject = t;
+  run("tblStamp(subject)");
+  assert.deepEqual(row.cells.map((c) => "empty" in c.dataset), [false, true, true, false], "a control is never empty");
+  row.cells[1].textContent = "3";
+  run("tblStamp(subject)");
+  assert.equal("empty" in row.cells[1].dataset, false, "a redraw with a value shows it again");
+});
+
 test("a hand-written table's labels come from its header text, and a named glance cell keeps its name", () => {
   const hs = [["lead", "host"], ["glance", "temp"], ["", "where"]].map(([role, textContent], i) => ({ dataset: i === 1 ? { role, named: "" } : { role }, textContent }));
   const row = trOf(cells(3)), t = { rows: [trOf(hs), row], classList: { add() {} } };
@@ -186,14 +200,17 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
 // opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
 const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
-test("every literal hand-written table header names a lead and at most 3 glance columns, so a phone draws its rows", () => {
+test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
   let seen = 0;
   for (const f of files) for (const [h] of readFileSync(new URL(f, dir), "utf8").matchAll(/<tr><th.*?<\/tr>/g)) {
     if (KEEPS_COLUMNS(h)) continue;
     seen++;
     assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-    assert.ok((h.match(/data-role="glance"/g) || []).length <= 3, `${f}: more than 3 glance columns: ${h}`);
+    const glances = (h.match(/data-role="glance"/g) || []).length;
+    assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
+    // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
+    assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
   }
   // About two dozen literal headers today: far fewer means the pattern stopped matching, not that they went.
   assert.ok(seen >= 20, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);

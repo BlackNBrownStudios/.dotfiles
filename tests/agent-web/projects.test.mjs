@@ -81,7 +81,7 @@ function board(u) {
   const kept = mine.filter((r) => (q.startsWith("id:") ? (r.id || "").startsWith(q.slice(3)) : r.text.includes(q)));
   // totals is the whole board's, whatever the view: agent 3, never the table's 2; tiers is the scope's agent board and epics.
   // count is the server's heading sentence (hub-core tasks::count::words), drawn as sent.
-  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, playtest: 0, epic_open: 2, epic_backlog: 5 }, count: `${kept.length} row${kept.length === 1 ? "" : "s"} on ${p.get("s") || "mine"}`, tiers: scope ? "Today 1 | Release epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Release epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
+  return { today: "2026-11-05", projects, rows: kept, focus, totals: { open: 7, doing: 0, human: 4, agent: 3, epic_open: 2, epic_backlog: 5 }, count: `${kept.length} row${kept.length === 1 ? "" : "s"} on ${p.get("s") || "mine"}`, tiers: scope ? "Today 1 | Release epics 1 | Epic backlog 0" : "Sprint 2/5 | Today 3 | Release epics 2 | Epic backlog 5", table: tableOf(q, mine.length, kept) };
 }
 const read = () => ({ cards: box("p-cards").innerHTML, head: box("p-head").innerHTML, pane: box("p-pane").innerHTML + box("p-pane2").innerHTML, rows: box("b-tbl").innerHTML });
 function draw(data, open = null) {
@@ -219,7 +219,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
   assert.match(head, /<div class="cline">checks: <a class="bad" href="#releases\/apps\/demo">Partial outage: api<\/a><\/div><div class="cline">alerts:/);
   assert.match(head, /<div class="cline warn">next stage: <a href="#" data-pgo="stage">beta  4 of 12 met, 1 failing/);
   // The strip: Overview open, its count what needs the human (1 verify, 2 plans, 2 checks), Stage's the failing checks.
-  assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0">Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
+  assert.match(head, /role="tablist"><button role="tab" data-ptab="overview" class="on" aria-selected="true" tabindex="0"[^>]*>Overview <span class="pill warn">5<\/span><\/button><button role="tab" data-ptab="sprint"[^>]*>Sprint<\/button><button role="tab" data-ptab="rows" class="" aria-selected="false" tabindex="-1">Board<\/button><button role="tab" data-ptab="deliverables"[^>]*>Deliverables<\/button><button role="tab" data-ptab="releases"[^>]*>Releases<\/button><button role="tab" data-ptab="stage"[^>]*>Stage <span class="pill warn">1<\/span><\/button><button role="tab" data-ptab="activity"[^>]*>Activity<\/button><button role="tab" data-ptab="knowledge"[^>]*>Knowledge<\/button><\/div>$/);
   const over = pinOf(pane, "overview");
   assert.match(over, /^<div data-pin="overview">/, "Overview shows");
   for (const id of ["releases", "stage", "activity"]) assert.match(pinOf(pane, id), new RegExp(`^<div data-pin="${id}" hidden>`), `${id} is hidden`);
@@ -605,10 +605,10 @@ test("the strip is the list, Board and Deliverables; a count is a total once rea
   ctx.sent = [];
   vm.runInContext(`st.tab = "projects"; st.arg = ""; st.views.projects = ""; pst.open = null; TABS.projects.show();`, ctx);
   await settle(); await settle();
-  assert.match(strip(), /data-itab="all" class=""[^>]*>Board <span class="muted">9<\/span>/, "Board's count comes with the list, before its rows are read");
+  assert.match(strip(), /data-itab="all" class=""[^>]*>Board <span class="muted">9 agent<\/span>/, "Board's count comes with the list, before its rows are read");
   assert.ok(!ctx.sent.some((s) => s.u.startsWith("/api/board")));
   await onBoard();
-  assert.match(strip(), /data-itab="all" class="on"[^>]*>Board <span class="muted">3<\/span>/, "the agent board's totals.agent, not every lane's open 7 nor the rows table's 2");
+  assert.match(strip(), /data-itab="all" class="on"[^>]*>Board <span class="muted">3 agent<\/span>/, "the agent board's totals.agent, not every lane's open 7 nor the rows table's 2");
   assert.doesNotMatch(strip(), /warn/);
   ctx.answers = { "/api/projects/demo/page": "not read here" };
   vm.runInContext(`pst.data = ${JSON.stringify(list())}; pOpen("bnb/demo");`, ctx);
@@ -659,7 +659,7 @@ test("a repaint with the same counts flips the strip's marks in place, so its fo
   vm.runInContext(`pCountSet("all", 7)`, ctx);
   ctx.document.activeElement = undefined;
   delete strip.contains; delete strip.querySelector;
-  assert.match(strip.innerHTML, /Board <span class="muted">7<\/span>/);
+  assert.match(strip.innerHTML, /Board <span class="muted">7 agent<\/span>/);
   assert.equal(focused, '[data-itab="all"]');
 });
 
@@ -792,7 +792,7 @@ const ladder = (o = {}) => ({
   ],
   says: "", gate_says: "report only until 2026-11-19 (in 6 days)", gate_level: "warn",
   filer_says: "nightly, last 04:30 today: 2 filed", filer_level: "bad", kinds_says: "on fix feat; off legal", kinds_level: "",
-  failing: 2, doc: "~/.local/src/docs/stages.md", filer_href: "#schedules?q=name:=project-index",
+  failing: 2, doc: "stages.md", filer_href: "#schedules?q=name:=project-index",
   table: ladTable(["project", "type", "stage", "next", "met", "failing", "filed"], 2, [{ name: "all", n: 2 }, { name: "failing", n: 1 }]),
   ...o,
 });
@@ -814,7 +814,7 @@ test("Ladder: the gate, filer and kinds lines, projects failing in red, a check 
   assert.match(stages, /<div class="cline vital warn"><b>Gate<\/b> report only until 2026-11-19 \(in 6 days\)<\/div>/);
   assert.match(stages, /<div class="cline vital bad"><b>Filer<\/b> <a href="#schedules\?q=name:=project-index">nightly, last 04:30 today: 2 filed<\/a>/);
   assert.match(stages, /<b>Kinds<\/b> on fix feat; off legal/);
-  assert.match(stages, /<code>~\/.local\/src\/docs\/stages.md<\/code>/);
+  assert.match(stages, /<code>stages.md<\/code>/, "the doc by its name, no local path");
   assert.match(stages, /data-open="bnb\/busy" data-inner="stage">.*<td class="n bad"[^>]*>2 <span class="muted">4 todo<\/span><\/td>/s, "failing is red, not-yet rows are a TODO");
   assert.match(stages, /<td class="n bad" title="no such stage">not read<\/td>/, "a check that could not run says so, never zero");
   assert.match(box("p-strip").innerHTML, /data-itab="ladder" class="on"[^>]*>Ladder <span class="muted">2<\/span>/);
@@ -984,7 +984,7 @@ const coverage = () => ({
       tones: { product: "neutral", engineering: "neutral", ops: "neutral", design: "neutral", analytics: "neutral", marketing: "neutral", legal: "bad", support: "warn", money: "ok" } },
     { key: "personal/home-config", profile: "personal", name: "home-config", type: "infra", stage: "beta", cells: { engineering: "ok", ops: "amber" }, tones: { engineering: "ok", ops: "warn" } },
   ],
-  head: "1 red  |  2 amber  |  8 off", says: [], red: 1, amber: 2, off: 8, failing: 1,
+  head: "1 red cell  |  2 amber cells  |  8 off cells", says: [], red: 1, amber: 2, off: 8, failing: 1,
   departments: [["product", "Product"], ["engineering", "Engineering"], ["ops", "Ops"], ["design", "Design"], ["analytics", "Analytics"], ["marketing", "Marketing"], ["legal", "Legal"], ["support", "Support"], ["money", "Money"]],
   table: { ...listTable([]), total: 2, shown: 2, legend: "red: a required department has a gap", links: [{ project: "#projects/bnb%2Fdemo", legal: "#projects/bnb%2Fdemo%2Fdepartments%2Flegal" }, { project: "#projects/personal%2Fhome-config" }],
     columns: ["project", "type", "stage", "product", "engineering", "ops", "design", "analytics", "marketing", "legal", "support", "money"].map((key) => ({ key, sort: "", next_sort: key, next_dir: "desc" })) },
@@ -997,7 +997,7 @@ test("Coverage is one row per typed project, a cell its department's word linked
   await settle(); await settle();
   const cov = box("p-cov").innerHTML;
   assert.ok(ctx.sent.some((s) => s.u === "/api/coverage"), "Coverage reads only while it shows");
-  assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red  \|  2 amber  \|  8 off<\/span><\/h2>/);
+  assert.match(cov, /<h2 class="sec bad" id="sec-coverage">Coverage <span class="n">1 red cell  \|  2 amber cells  \|  8 off cells<\/span><\/h2>/);
   assert.match(cov, /data-open="bnb\/demo"><td><a class="tl" href="#projects\/bnb%2Fdemo">demo<\/a><\/td><td>game<\/td><td>beta<\/td>(<td class="muted">off<\/td>){6}<td class="bad"><a class="tl" href="#projects\/bnb%2Fdemo%2Fdepartments%2Flegal">red<\/a><\/td><td class="warn">amber<\/td><td>ok<\/td><\/tr>/);
   assert.match(cov, /data-open="personal\/home-config"><td><a class="tl" href="#projects\/personal%2Fhome-config">home-config<\/a><\/td><td>infra<\/td><td>beta<\/td><td class="muted">off<\/td><td>ok<\/td><td class="warn">amber<\/td>(<td class="muted">off<\/td>){6}<\/tr>/, "infra has engineering and ops cells and the rest off");
   assert.match(cov, /red: a required department has a gap/);

@@ -65,7 +65,7 @@ const links = (over = {}) => [
   link("dispatch", "queued", "running", { count: 660, state: "held", switch: "release", stop: HELD, held: { resource: "dispatch", by: "human", can_release: true }, owner: "fleet-dispatch", facts: ["Passes, last hour: 14 held by slots"] }),
   link("land", "review", "done", { count: 303 }),
 ].map((l) => ({ ...l, ...(over[l.key] || {}) }));
-const HEADLINE = "Bottleneck: dispatch held: human: verify.";
+const HEADLINE = "Bottleneck: dispatch held.";
 // The drawing order hub-core sends (`Rail::walk`, pinned by its flow tests).
 const ORDER = ["inbox", "intake", "backlog", "promote", "queued", "dispatch", "running", "review", "land", "done"];
 const rail = ({ nodes: n, links: l, ...o } = {}) => ({ nodes: nodes(n), links: links(l), order: ORDER, unplaced: [], moves_note: null, head: { text: HEADLINE, tone: "bad", key: "dispatch" }, open: "dispatch",
@@ -240,8 +240,12 @@ test("a stale or ageless snapshot is red, a failed read says why, and no data ye
 test("Flow is said once: the rail's head is a line over it in its tone, and a rail with nothing wrong has none", () => {
   try {
     const h = drawStrip(rail());
-    assert.match(h, /<div><div class="cline bad">Bottleneck: dispatch held: human: verify\.<\/div><div class="flow">/, "the head");
+    assert.match(h, /<div><div class="cline bad">Bottleneck: dispatch held\.<\/div><div class="flow">/, "the head");
     assert.equal((h.match(/id="sec-flow"/g) || []).length, 1, "one anchor for the page, the head's");
+    // The head names the held link; the hold's sentence is said once, in the panel the head opens.
+    const open = drawStrip(rail(), null, null);
+    assert.equal((open.match(/verify \(agent-hold release dispatch/g) || []).length, 1, "the hold once");
+    assert.match(open, /<div class="rstop">Held by human since Dec 01 10:00/, "in the open panel");
     const hot = drawStrip(rail({ head: { text: "Bottleneck: up next, 272 items.", tone: "warn", key: "queued" } }));
     assert.match(hot, /<div class="cline warn">Bottleneck: up next, 272 items\.<\/div>/, "an amber head");
     assert.match(drawStrip(rail({ head: null })), /<div><div class="flow">/, "the control: no head, no line");

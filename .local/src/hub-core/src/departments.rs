@@ -398,7 +398,7 @@ pub struct Coverage {
     pub products: Vec<Product>,
     /// stages.md's Departments table, in its order: the grid's cell columns and each tab's words.
     pub departments: Vec<Department>,
-    /// Cells in each state over the whole grid: the head's `2 red | 14 off`.
+    /// Cells in each state over the whole grid: the head's `2 red cells | 14 off cells`.
     pub red: usize,
     pub amber: usize,
     pub off: usize,
@@ -415,16 +415,19 @@ impl Coverage {
             .or_else(|| self.products.iter().find(|p| p.name == key))
     }
 
-    /// The head line both surfaces print: `2 red | 14 off`, or what could not be read.
+    /// The head line both surfaces print: `2 red cells | 14 off cells` (cells, where the state tiles count products), or what could not be read.
     pub fn head(&self) -> String {
+        let cells = |n: usize, state: &str| {
+            agent_core::fmt::plural(n, &format!("{state} cell"), &format!("{state} cells"))
+        };
         let mut parts = vec![];
         if self.red > 0 {
-            parts.push(format!("{} red", self.red));
+            parts.push(cells(self.red, "red"));
         }
         if self.amber > 0 {
-            parts.push(format!("{} amber", self.amber));
+            parts.push(cells(self.amber, "amber"));
         }
-        parts.push(format!("{} off", self.off));
+        parts.push(cells(self.off, "off"));
         parts.join("  |  ")
     }
 

@@ -282,8 +282,7 @@ fn project_type_tables_are_optional() {
     assert!(new.project_type["infra"].files.is_empty());
 }
 
-/// The shipped defaults parse, and a game carries its pitch and no playtest.md (the lane was
-/// retired 2026-12-01).
+/// The shipped defaults parse, and a game carries its pitch.
 #[test]
 fn the_default_project_types_parse() {
     let types = default_project_types();

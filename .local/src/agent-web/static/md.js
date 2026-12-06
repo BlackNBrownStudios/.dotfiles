@@ -81,14 +81,15 @@ const md = (() => {
         open.push({ indent, tag });
         html += `<${tag}${ordered && start !== 1 ? ` start="${start}"` : ""}>`;
       }
-      const task = /^\[([ xX/])\]\s+(.*)$/.exec(raw);
+      // A wrapped item's text carries its later lines after a newline, and `- [ ]` may have none.
+      const task = /^\[([ xX/])\](?:\s+([\s\S]*))?$/.exec(raw);
       const row = task && rows && Number.isInteger(rows[ln]) ? rows[ln] : null;
       const box = row != null ? ` data-ln="${row}"` : " disabled";
       const rm = row != null ? `<button class="trm" data-rm="${row}" title="Remove this row" aria-label="Remove this row">-</button>` : "";
       const act = row != null && acts && /[ /]/.test(task[1]) ? ` <button class="tact" data-act="${row}" title="This row's actions" aria-label="This row's actions">...</button>` : "";
       html += !task ? `<li>${inline(raw)}`
-        : task[1] === "/" ? `<li class="task doing">${rm}<input type="checkbox"${box}> <span class="cchip running">doing</span> ${inline(task[2])}${act}`
-        : `<li class="task${task[1] === " " ? "" : " done"}">${rm}<input type="checkbox"${box}${task[1] === " " ? "" : " checked"}> ${inline(task[2])}${act}`;
+        : task[1] === "/" ? `<li class="task doing">${rm}<input type="checkbox"${box}> <span class="cchip running">doing</span> ${inline(task[2] || "")}${act}`
+        : `<li class="task${task[1] === " " ? "" : " done"}">${rm}<input type="checkbox"${box}${task[1] === " " ? "" : " checked"}> ${inline(task[2] || "")}${act}`;
     }
     while (open.length) close();
     return html;

@@ -10,12 +10,12 @@
 use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
+// The lanes a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
+// board (lib/route.sh files `--lane agent` only for `agent`).
+use crate::tasks::LANES;
 
 /// The actions `--change` takes (lib/intake.sh `intake_change`).
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
-/// The lanes a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
-/// board (lib/route.sh files `--lane agent` only for `agent`).
-const LANES: [&str; 2] = ["human", "agent"];
 /// Why a line moved, kept on its `moved` event.
 const MOVED_WHY: &str = "picked on the intake review";
 

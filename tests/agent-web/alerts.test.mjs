@@ -79,7 +79,7 @@ test("the sections come in the layout's order, each open: the strip, then one in
   // Each fold's head is its title and count, toned by its own level; the state chips break the firing count down.
   assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
   assert.match(h, /data-ts="trip"[^>]*><span class="tl">TRIP<\/span><span class="tv">1<\/span>/);
-  assert.match(h, /<span class="cchip bad">FIRING<\/span><\/span><\/div>/, "the tab's head row is the level chip alone");
+  assert.match(h, /<div class="kb-phead"><h2 class="sec bad">Alerts<\/h2><div class="kb-pact"><span class="cchip bad">FIRING<\/span><\/div><\/div>/, "the page head, hued by the tab's level, with the level chip");
   assert.match(show(data({ tone: "ok" })), /<summary><h2 class="sec">Firing <span class="n">2<\/span><\/h2>/);
   // Health and Firing show; the rest wait behind the strip.
   assert.match(h, /<div data-in="firing"><details class="sec-d" data-k="health" id="sec-health"/);
@@ -237,12 +237,14 @@ test("history counts the older pages and sends them to Log", () => {
 });
 
 test("watches open on their inner tab with nothing tripped, no count on the label, and a fold the reader set stays", () => {
-  // The head is the title and count; the tiles say how many tripped and failed, so no line repeats it.
+  // The head is the title and every watch; one line says how many of them the tab's badge counts, and
+  // the tiles say how many tripped and failed, so no line repeats those.
   const h0 = show(data());
-  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div data-tbl="w">/);
+  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look: tripped, failing or new \(the tab's badge\)<\/div>/);
   assert.doesNotMatch(h0, /1 tripped, 1 error/);
   const quiet = data({ counts: { ...counts, watches_tripped: 0, watches_error: 0 }, strip: { ...strip, watches: 0 } });
   const h = show(quiet, "watches");
+  assert.doesNotMatch(h, /need a look: tripped/, "no badge, no line about it");
   assert.match(h, /data-k="watches" id="sec-watches" open>/);
   assert.match(h, /data-itab="watches"[^>]*>Watches<\/button>/);
   run("alertsOpen.watches = false; alst.render()");

@@ -219,7 +219,7 @@ pub fn build(all: &[Entry], today: &str) -> View {
             level: if needs.is_empty() { "" } else { "warn" },
         },
         Tile {
-            label: "today",
+            label: "filed today",
             n: reports_today,
             level: "",
         },
@@ -240,7 +240,7 @@ pub fn build(all: &[Entry], today: &str) -> View {
         tiles,
         sections: vec![
             section("needs", "Needs you", false, needs),
-            section("stream", "Today", false, stream),
+            section("stream", "Reports", false, stream),
             section("digests", "Digests", true, digests),
             section("captures", "Your notes", true, captures),
         ],
@@ -367,7 +367,7 @@ mod tests {
     fn today_holds_needs_you_then_the_stream_then_digests_and_captures() {
         let v = view();
         let titles: Vec<&str> = v.sections.iter().map(|s| s.title).collect();
-        assert_eq!(titles, ["Needs you", "Today", "Digests", "Your notes"]);
+        assert_eq!(titles, ["Needs you", "Reports", "Digests", "Your notes"]);
         assert_eq!(ids(&v.sections[0].rows), ["2026-11-24-ups-switch"]);
         assert_eq!(v.sections[0].rows[0].state, "needs you");
         assert_eq!(v.sections[0].rows[0].level, "warn");
@@ -428,7 +428,7 @@ mod tests {
             [
                 ("unread", 3),
                 ("needs you", 1),
-                ("today", 3),
+                ("filed today", 3),
                 ("digests", 1)
             ]
         );

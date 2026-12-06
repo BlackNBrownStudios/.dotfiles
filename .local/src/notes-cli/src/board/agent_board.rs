@@ -47,7 +47,6 @@ mod tests {
             let lane = match lane {
                 "agent" => "agent",
                 "human" => "human",
-                "playtest" => "playtest",
                 _ => panic!("lane: {l}"),
             };
             let mark = match state {
@@ -65,10 +64,9 @@ mod tests {
                 profile: "p",
                 project: Some("demo"),
                 lane,
-                version: (lane != "playtest").then_some("v0.3.0"),
-                game: (lane == "playtest").then_some("Arena"),
+                version: Some("v0.3.0"),
                 sheet,
-                sheet_row: lane != "playtest",
+                sheet_row: true,
                 aim: None,
             };
             let line = format!("- [{mark}] {ty}(ui): a row{gate} <!-- id:dm-{n} -->");
