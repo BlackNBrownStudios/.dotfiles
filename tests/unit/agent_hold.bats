@@ -46,15 +46,16 @@ setup() {
   assert_failure 1
   run "$HOLD" aged --days 3
   assert_success
-  # A human hold ends by its until, so its age never pages (ar-6059); one with no until line (a
-  # file from before until) is the human's to end, so it pages.
+  # A human hold ends by its until, so its age never pages (ar-6059); one with no until line (set
+  # until released, ar-7723) is the human's to end, so it pages after a week.
   back fresh 2
   run "$HOLD" aged --days 1
   refute_output --partial 'fresh'
   sed -i '/^until: /d' "$AGENT_HOLD_DIR/fresh"
+  back fresh 8
   run "$HOLD" aged
   assert_failure 1
-  assert_line --index 0 --partial 'fresh: held 2d'
+  assert_line --index 0 --partial 'fresh: held 8d'
   # An empty since is unreadable, so it shows: date -d "" alone reads as today.
   sed -i "s/^since: .*/since: /" "$AGENT_HOLD_DIR/fresh"
   run "$HOLD" aged --days 3
@@ -210,6 +211,73 @@ STUB
   assert_failure 1
   run "$HOLD" show critical
   assert_line 'reason: lockdown'
+}
+
+@test "set --by human --until released writes no end; release refuses it but --by human, from a session only on the human's words; aged pages it at 7 days (ar-7723)" {
+  cat > "$SANDBOX/bin/agent-ask" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = said ] || exit 2
+[ "\$4" = "\$(cat "$SANDBOX/said")" ] || { echo "no words of the human's contain: \$4" >&2; exit 1; }
+STUB
+  chmod +x "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK="$SANDBOX/bin/agent-ask"
+  unset CLAUDE_CODE_SESSION_ID AGENT_QUEUE_ITEM
+  run "$HOLD" set intake --kind resource --by human --until released "closed until the board is clean"
+  assert_success
+  run "$HOLD" show intake
+  assert_line 'by: human'
+  refute_output --partial 'until:'
+  run "$HOLD" check intake --no-caller
+  assert_failure 1
+  # Anyone else's release is refused and the hold stays, a session's --by human too without the words.
+  run "$HOLD" release intake
+  assert_failure 1
+  assert_output --partial 'only the human releases it'
+  run "$HOLD" release intake --by inbox-triage
+  assert_failure 1
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release intake --by human
+  assert_failure 2
+  assert_output --partial "--quote '<their words>'"
+  echo 'open intake again' > "$SANDBOX/said"
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release intake --by human --quote 'yes go ahead'
+  assert_failure 1
+  assert_output --partial 'does not name intake'
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release intake --by human --quote 'reopen intake please'
+  assert_failure 1
+  assert_output --partial 'no words of the human'
+  run "$HOLD" release intake --by coordinator --quote 'open intake again'
+  assert_failure 2
+  # Outside a session there are no relayed words to check, so --quote is refused, as set refuses it.
+  run "$HOLD" release intake --by human --quote 'open intake again'
+  assert_failure 2
+  assert_output --partial 'from inside a session'
+  [ -e "$AGENT_HOLD_DIR/intake" ]
+  # A day old it does not page; a week old it does. An agent's resource hold pages at a day.
+  sed -i "s/^since: .*/since: $(date -d '-2 days' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/intake"
+  "$HOLD" set chores --kind resource --by coordinator "parked"
+  sed -i "s/^since: .*/since: $(date -d '-2 days' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/chores"
+  run "$HOLD" aged
+  assert_failure 1
+  assert_output --partial 'chores: held 2d'
+  refute_output --partial 'intake:'
+  sed -i "s/^since: .*/since: $(date -d '-8 days' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/intake"
+  run "$HOLD" aged
+  assert_output --partial 'intake: held 8d'
+  run "$HOLD" aged --days 1
+  assert_output --partial 'intake: held 8d'
+  # The human's shell, or a session on their words: released.
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release intake --by human --quote 'open intake again'
+  assert_success
+  assert_line 'released: intake'
+  "$HOLD" set intake --kind resource --by human --until released "closed"
+  run "$HOLD" release intake --by human
+  assert_success
+  grep -F 'outside any session' "$HOME/.agent/audit/actions.jsonl"
+  # Past its until, the human's hold is over and anyone ends it.
+  "$HOLD" set critical --kind resource --by human --until '+1 hour' "lockdown"
+  sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/critical"
+  run "$HOLD" release critical
+  assert_success
 }
 
 @test "grant on the human's hold takes the human's grant answer naming the hold and each name, recorded beside it; an agent's hold grants as before (ar-6046)" {
@@ -1001,7 +1069,7 @@ systemctl_calls() { grep '^systemctl ' "$NOTES_FIXTURE/calls.log" 2>/dev/null | 
   "$HOLD" set critical --kind resource --by human --until '+12 hours' "lockdown"
   "$HOLD" set chores --kind resource --by coordinator "parked"
   # The human's own terminal: their answer.
-  script -qec "$HOLD release critical" /dev/null > "$SANDBOX/release.out"
+  script -qec "$HOLD release critical --by human" /dev/null > "$SANDBOX/release.out"
   grep -q 'released: critical' "$SANDBOX/release.out"
   grep -Eq 'answered grant \(human\): (g1 g2|g2 g1)' "$SANDBOX/release.out"
   for id in g1 g2; do
