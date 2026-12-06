@@ -931,7 +931,7 @@ fn paced() -> Costs {
             key: "pace.BURN_OVER_PCT",
             in_force: "400%".into(),
             source: "window to Tue 22:00".into(),
-            default: "200%".into(),
+            default: Some("200%".into()),
             level: "warn",
             lagging: false,
             allowed: Some(5.5),

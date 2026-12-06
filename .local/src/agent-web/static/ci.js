@@ -50,7 +50,7 @@ function runsTable(o) {
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
       `<td class="n">${when(r.started)}</td><td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
-      `<td class="wrap">${tblLink(L.workflow, r.name)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
+      `<td class="wrap">${tblLink(L.workflow, r.name || r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
       `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
     return open ? tr + `<tr class="wdet"><td colspan="11">${runDetail(r, t, folds)}</td></tr>` : tr;
@@ -139,7 +139,7 @@ function runDetail(r, o, folds) {
   const summary = `<div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>` +
     kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
     // The run's own name when it carries arguments the WORKFLOW cell drops (hub_core::builds::timed_as).
-    (r.workflow !== r.name ? kvLine("Named", esc(r.workflow)) : "") +
+    (r.name && r.workflow !== r.name ? kvLine("Named", esc(r.workflow)) : "") +
     kvLine("Event", esc(r.event)) + kvLine("Class", esc(r.class || "-")) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
     kvLine("Release", rel) + (read ? runHeader(read) : "");
   const own = o === runst ? "run" : "bld";

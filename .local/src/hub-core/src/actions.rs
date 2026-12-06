@@ -510,13 +510,11 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
             Some((lead, last)) => (lead, last),
             None => (body, body),
         };
-        // A note written as a list item (`- churn: ...`) reads without its bullet.
-        let body = body.strip_prefix("- ").unwrap_or(body);
         out.push(Action::new(
             last,
             "shepherd",
             shepherd_verb(lead),
-            body,
+            body.strip_prefix("- ").unwrap_or(body), // a list-item note drops its bullet
             "shepherd-log",
         ));
     }

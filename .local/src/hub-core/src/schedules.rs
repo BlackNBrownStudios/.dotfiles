@@ -481,30 +481,17 @@ pub fn calendar_words(spec: &str) -> String {
     if !parts.is_empty() || (day.is_some() && month_day.is_some()) {
         return s.to_string();
     }
-    let t: Vec<&str> = time.split(':').collect();
-    let (h, m) = match t[..] {
+    let (h, m) = match time.split(':').collect::<Vec<_>>()[..] {
         [h, m] | [h, m, "00"] => (h, m),
         _ => return s.to_string(),
     };
     let min = m.parse::<i32>().ok();
     if day.is_none() && month_day.is_none() {
-        match (h, m.split_once('/'), min) {
-            ("*", Some((_, n)), _) => return format!("every {}m", n.trim_start_matches('0')),
-            ("*", None, Some(min)) => return hourly(min),
-            ("*", None, None) if m.contains(',') => {
-                return format!("hourly at :{}", m.replace(',', ", :"));
-            }
-            _ => {}
+        if let Some(words) = within_day(h, m, min, &tz) {
+            return words;
         }
-        // `00/6:17` is every 6 hours at :17 from midnight; another first hour is said.
-        if let (Some((from, n)), Some(min)) = (h.split_once('/'), min) {
-            let n = n.trim_start_matches('0');
-            match from.parse::<i32>() {
-                Ok(0) if min == 0 => return format!("every {n}h"),
-                Ok(0) => return format!("every {n}h at :{min:02}"),
-                Ok(f) => return format!("every {n}h from {}{tz}", hhmm(f * 60 + min)),
-                Err(_) => return s.to_string(),
-            }
+        if h.contains('/') {
+            return s.to_string();
         }
     }
     let hours = h
@@ -522,6 +509,31 @@ pub fn calendar_words(spec: &str) -> String {
         }
         _ => s.to_string(),
     }
+}
+
+/// An `OnCalendar` time that repeats within the day, in words: `*:0/15` every 15m, `*:05` hourly at
+/// :05, `00/6:17` (or `*/6:17`) every 6h at :17 from midnight, `02/6:00` every 6h from 02:00. The
+/// hour steps name the zone; a minute step or an hourly mark is the same in any whole-hour zone.
+/// None for any other time.
+fn within_day(h: &str, m: &str, min: Option<i32>, tz: &str) -> Option<String> {
+    match (h, m.split_once('/'), min) {
+        ("*", Some((_, n)), _) => return Some(format!("every {}m", n.trim_start_matches('0'))),
+        ("*", None, Some(min)) => return Some(hourly(min)),
+        ("*", None, None) if m.contains(',') => {
+            return Some(format!("hourly at :{}", m.replace(',', ", :")));
+        }
+        _ => {}
+    }
+    let (from, n) = h.split_once('/')?;
+    let (n, min) = (n.trim_start_matches('0'), min?);
+    Some(match from {
+        "*" | "0" | "00" if min == 0 => format!("every {n}h{tz}"),
+        "*" | "0" | "00" => format!("every {n}h at :{min:02}{tz}"),
+        f => format!(
+            "every {n}h from {}{tz}",
+            hhmm(f.parse::<i32>().ok()? * 60 + min)
+        ),
+    })
 }
 
 /// `1st`, `2nd`, `3rd`, `11th`, `22nd`: a day of the month in words.

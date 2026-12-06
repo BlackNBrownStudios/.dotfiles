@@ -264,7 +264,12 @@ impl Row for Run {
             "started" => Val::Num(self.started as f64),
             "repo" => text(&self.project()),
             "forge" => text(&self.forge),
-            "workflow" => text(&self.workflow),
+            // The cell's words, so a sort or a `workflow:` term works on what the row shows.
+            "workflow" => text(if self.name.is_empty() {
+                &self.workflow
+            } else {
+                &self.name
+            }),
             "class" => Val::Text(self.class_label().to_string()),
             "branch" => text(&self.branch),
             "event" => text(&self.event),
@@ -691,20 +696,14 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
 /// The name a run is timed under: Dependabot's per-update names fold to one per ecosystem, and a
 /// run id or sha in a name drops with the `of` before it (`Tests (delta of 42614501160)` is
 /// `Tests (delta)`), as does a tag after `of` (`Release builds of v0.5.0-x7`, `of web-v1.1.0`
-/// are `Release builds`), so one workflow's runs pool. A bracket keeps only its first item: the
-/// rest are this run's arguments (`Tests (affected, only P.Yard, all red)` is `Tests (affected)`).
+/// are `Release builds`), so one workflow's runs pool, and a bracket drops this run's arguments
+/// (`without_args`).
 pub fn timed_as(workflow: &str, path: &str) -> String {
     if path.starts_with("dynamic/dependabot/") {
         let eco = workflow.split_whitespace().next().unwrap_or_default();
         return format!("Dependabot ({eco})");
     }
-    let workflow = match (workflow.find('('), workflow.rfind(')')) {
-        (Some(o), Some(c)) if o < c => match workflow[o..c].find(',') {
-            Some(k) => format!("{}{}", &workflow[..o + k], &workflow[c..]),
-            None => workflow.to_string(),
-        },
-        _ => workflow.to_string(),
-    };
+    let workflow = without_args(workflow);
     let mut out: Vec<String> = Vec::new();
     for word in workflow.split_whitespace() {
         let core = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
@@ -731,6 +730,31 @@ pub fn timed_as(workflow: &str, path: &str) -> String {
         }
     }
     out.join(" ")
+}
+
+/// A name's bracket up to its first item that is a run's argument, `only <x>` or one with a
+/// digit: `Tests (affected, only P.Yard, all red)` is `Tests (affected)`, while `Deploy (eu, us)`
+/// names a workflow and stays whole.
+fn without_args(workflow: &str) -> String {
+    let (Some(o), Some(c)) = (workflow.find('('), workflow.rfind(')')) else {
+        return workflow.to_string();
+    };
+    if o >= c {
+        return workflow.to_string();
+    }
+    let items: Vec<&str> = workflow[o + 1..c].split(',').collect();
+    let arg = |i: &&str| i.trim().starts_with("only ") || i.contains(|d: char| d.is_ascii_digit());
+    let keep = items
+        .iter()
+        .skip(1)
+        .position(arg)
+        .map_or(items.len(), |p| p + 1);
+    format!(
+        "{}({}){}",
+        &workflow[..o],
+        items[..keep].join(","),
+        &workflow[c + 1..]
+    )
 }
 
 /// The one CI pass rate's verdict on a run: `Some(true)` it succeeded, `Some(false)` it failed

@@ -100,6 +100,19 @@ fn cron_next_counts_days_and_months_from_one_and_takes_either_day_field() {
 }
 
 #[test]
+fn an_hour_step_from_any_start_is_worded_and_names_its_zone() {
+    assert_eq!(calendar_words("*-*-* */6:00:00"), "every 6h");
+    assert_eq!(calendar_words("*-*-* */2:30"), "every 2h at :30");
+    assert_eq!(calendar_words("*-*-* 00/6:17 UTC"), "every 6h at :17 UTC");
+    assert_eq!(
+        calendar_words("*-*-* 02/6:00 UTC"),
+        "every 6h from 02:00 UTC"
+    );
+    // the control: a step whose first hour is not a number stays as written
+    assert_eq!(calendar_words("*-*-* x/6:00"), "*-*-* x/6:00");
+}
+
+#[test]
 fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* 05:00:00"), "05:00 daily");
     assert_eq!(calendar_words("Sat *-*-* 08:00:00"), "08:00 Sat");
