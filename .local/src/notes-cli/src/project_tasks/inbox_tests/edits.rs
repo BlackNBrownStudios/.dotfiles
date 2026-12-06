@@ -303,8 +303,7 @@ fn done_takes_the_close_day_and_redate_moves_a_closed_rows_day() {
 
 /// nc-1: a row aimed at a later release sits in `## Tasks` like any other, so `edit` and
 /// `drop` reach it by its exact line, its words or its id, and it keeps its release tag.
-/// Seen 2026-11-04, before `--migrate-rows` folded the old `## Wave` sections into
-/// `## Tasks`: an exact `edit` on a planned row said "no open task matches".
+/// Seen 2026-11-04, when planned rows still sat in `## Wave` sections: an exact `edit` on a planned row said "no open task matches".
 #[test]
 fn edit_and_drop_reach_a_row_aimed_at_a_later_release() {
     let planned = "- [ ] fix(net): rotate the token #high #v0.2.0 <!-- id:sc-2 -->";

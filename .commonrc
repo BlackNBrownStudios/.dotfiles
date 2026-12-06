@@ -125,7 +125,7 @@ export PATH
 
 # 1a/1b. Daily-note helpers — now thin wrappers over the profile-aware `notes` CLI
 # (Rust binary at ~/.dotfiles/.local/src/notes-cli). The binary is the single
-# source of truth for paths/carry-forward; these stay for backward compatibility.
+# source of truth for paths/carry-forward.
 function link_refs_to_daily() {
     command -v notes >/dev/null 2>&1 && notes link-refs
 }
@@ -134,9 +134,8 @@ function ensure_daily_note() {
     if command -v notes >/dev/null 2>&1; then
         notes today
     else
-        # Fallback to the legacy script if the binary isn't built on this machine. It links no
-        # refs: the day index is built by `notes`, and the next `notes today` links it.
-        journal-create
+        echo "ensure_daily_note: the notes CLI is not built here; run notes-bootstrap --build-only" >&2
+        return 1
     fi
 }
 

@@ -114,17 +114,6 @@ fn a_project_tag_names_its_project_and_leaves_the_rest_of_the_line() {
 use crate::md::date as d;
 
 #[test]
-fn the_legacy_ai_tag_is_matched_as_a_whole_token() {
-    assert!(has_legacy_ai_tag("- [ ] do the thing #ai"));
-    assert!(has_legacy_ai_tag("- [ ] #ai leading"));
-    assert!(has_legacy_ai_tag("- [ ] trailing comma #ai, then more"));
-    // The trap a substring match falls into, and the reason this is not `contains`.
-    assert!(!has_legacy_ai_tag("- [ ] restock the first #aid kit"));
-    assert!(!has_legacy_ai_tag("- [ ] plain task"));
-    assert!(!has_legacy_ai_tag("- [ ] mentions ai but no tag"));
-}
-
-#[test]
 fn drop_tag_removes_only_the_whole_token() {
     assert_eq!(
         drop_tag("- [ ] a thing #ai #high", "#ai"),
@@ -1292,8 +1281,8 @@ fn a_brief_round_trips_with_its_indentation_and_blank_lines() {
         detail_lines("", &["x".into(), String::new(), "y".into()]),
         ["  x", "", "  y"]
     );
-    // a tab after the step is the brief's own (a recipe line); the inbox reader is unchanged:
-    // a blank ends its block and its details come back trimmed
+    // a tab after the step is the brief's own (a recipe line); row_block_end stops at a blank
+    // where brief_end reads past it to the deeper lines
     let lines = ["- [ ] a", "  all:", "  \tcc x"];
     assert_eq!(brief_details(&lines, 0), ["all:", "\tcc x"]);
     let lines = ["- intro", "", "  - [ ] ask one", "  - [ ] ask two"];
