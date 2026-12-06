@@ -398,7 +398,7 @@ rules_shared_heads() {
   done | sort | uniq -d
 }
 
-# rules_measure <cmd> -> REPLY the last line it printed, returning its exit (124: timed out), its stderr in rules_states'
+# rules_measure <cmd> -> rules_states' `value` the last line it printed, returning its exit (124: timed out), its stderr in rules_states'
 # $err. A shared head (rules_shared_heads) runs once a read, kept under $srcs in rules_states' `heads`, and each row's
 # filter reads its output; the head's stderr comes first, as in the one pipeline, so a rate limit it hit still reads.
 rules_measure() {
@@ -408,7 +408,7 @@ rules_measure() {
     while IFS= read -r out; do shared[$out]=1; done < <(rules_shared_heads)
   fi
   if [ -z "$head" ] || [ -z "${shared[$head]+x}" ]; then
-    REPLY=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
+    value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
     return
   fi
   if [ -z "${heads[$head]+x}" ]; then
@@ -417,10 +417,10 @@ rules_measure() {
     heads[$head]="$? $out"
   fi
   read -r hrc out <<<"${heads[$head]}"
-  REPLY=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$err.f" | tail -1; exit "${PIPESTATUS[0]}")
+  value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$err.f" | tail -1; exit "${PIPESTATUS[0]}")
   rc=$?
   cat "$out.err" "$err.f" >"$err"
-  [ "$hrc" != 124 ] || { REPLY=; return 124; }
+  [ "$hrc" != 124 ] || { value=; return 124; }
   return "$rc"
 }
 
@@ -445,7 +445,7 @@ rules_states() {
     fi
     value="" limited=false why=""
     if [ -n "$cmd" ]; then
-      rules_measure "$cmd"; rc=$? value=$REPLY
+      rules_measure "$cmd"; rc=$?
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
         || grep -i 'github\.com' "$err" | grep -qiE "$RULES_UNANSWERED_RE"; then
