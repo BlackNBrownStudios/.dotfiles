@@ -168,36 +168,44 @@ impl JobState {
 pub const NO_CREDENTIAL: &str =
     "no credential on this machine (its vault is locked, or the key is not set up here)";
 
-/// A credential cue: `no token`, `no key`, an rbw failure, a locked vault, or a secret's
-/// environment name (`FORGEJO_TOKEN`; upper case only, so `sort_key` is not one).
+/// A credential cue, in the words the tools fail with: `no token`, `no key`, an rbw failure, a
+/// locked vault, or a secret's environment name said to be unset (`FORGEJO_TOKEN unset`). A
+/// line that only mentions a key (`duplicate PRIMARY_KEY`, `rbw_helper.py`) is not one.
 static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i:\bno (?:token|key)\b|\brbw\b|vault is locked)|\b[A-Z0-9]+_(?:TOKEN|KEY|SECRET|PASSWORD)\b")
-        .expect("credential cue")
+    Regex::new(
+        r"(?i:\bno (?:token|key)\b|\brbw\b|vault is locked)|\b[A-Z0-9]+_(?:TOKEN|KEY|SECRET|PASSWORD) (?:unset|not set|is empty|missing)\b",
+    )
+    .expect("credential cue")
 });
 /// A CI job's workspace, `/__w/<repo>/<repo>/` in a container job, `/home/runner/work/...` on a
 /// hosted runner: what follows it is the path inside the repo.
 static WORKSPACE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?:/__w|/home/runner/work)/[^/\s]+/[^/\s]+/").expect("workspace")
 });
-/// A git remote: `git@host:owner/repo`, `ssh://host/owner/repo`, or an http one ending in `.git`
-/// (a web link to a page is not a remote, and stays).
+/// The `user:token@` part of a web address, which may carry a secret.
+static USERINFO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(https?://)[^\s/@]+@").expect("userinfo"));
+/// A git remote: `git@host:owner/repo` (or `:/srv/git/repo`), `ssh://host/owner/repo`, or an
+/// http one ending in `.git` (a web link to a page is not a remote, and stays).
 static REMOTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?:git@[\w.-]+:|ssh://[^\s/]+/)([\w.-]+/[\w.-]+)|https?://[^\s/]+/([\w.-]+/[\w.-]+)\.git\b")
+    Regex::new(r"(?:git@[\w.-]+:|ssh://[^\s/]+/)/?([\w./-]+)|https?://[^\s/]+/([\w./-]+?\.git)\b")
         .expect("remote")
 });
-/// A local path, `~/...` or absolute with two parts or more, after a start, a space, a quote, a
-/// bracket, `=` or `,` (so a URL's own `/` never starts one).
+/// A local path: `~/...`, or one under a root a machine's files live in (`/home`, `/tmp`, ...),
+/// after a start, a space, a quote, a bracket, `=` or `,`. An API route (`/api/v1/runs`) is not
+/// one.
 static LOCAL_PATH: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(^|[\s'"`(\[=,])(~/[^\s'"`()\[\],;]+|/[^\s'"`()\[\],;/]+/[^\s'"`()\[\],;]+)"#)
+    Regex::new(r#"(^|[\s'"`(\[=,])((?:~|/(?:home|Users|root|tmp|var|run|etc|opt|srv|mnt|media|usr|nix|private))/[^\s'"`()\[\],;]+)"#)
         .expect("local path")
 });
 
 /// A tool's failure as a surface shows it (its stderr, or an error line a snapshot kept): no
 /// local path, remote URL or secret's name reaches a page, and what went wrong still does. Line
 /// by line: a line with a credential cue becomes `NO_CREDENTIAL`, after the tool's `name:`
-/// prefix when it has one; a CI workspace path is the path inside its repo; a git remote is its
-/// `owner/repo`; any other local path is its file name. The full line stays in the tool's own
-/// output and log, for the person at a shell.
+/// prefix when it has one; a CI workspace path is the path inside its repo; a web address loses
+/// its `user:token@`; a git remote is its `owner/repo`; any other local path is its file name.
+/// The hub TUI shows the same words (dashboards.md rule 8); the full line is the tool's own,
+/// for whoever runs it at a shell.
 pub fn failure(raw: &str) -> String {
     raw.lines().map(failure_line).collect::<Vec<_>>().join("\n")
 }
@@ -213,9 +221,17 @@ fn failure_line(line: &str) -> String {
         );
     }
     let line = in_repo(line);
+    let line = USERINFO.replace_all(&line, "$1");
     let line = REMOTE.replace_all(&line, |c: &regex::Captures| {
         let r = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
-        r.strip_suffix(".git").unwrap_or(r).to_string()
+        let body = r.trim_end_matches(['.', '/']);
+        let repo = body.strip_suffix(".git").unwrap_or(body);
+        let owner_repo = repo.rsplitn(3, '/').take(2).collect::<Vec<_>>();
+        let tail = &r[body.len()..];
+        format!(
+            "{}{tail}",
+            owner_repo.into_iter().rev().collect::<Vec<_>>().join("/")
+        )
     });
     LOCAL_PATH
         .replace_all(&line, |c: &regex::Captures| {
@@ -288,6 +304,10 @@ mod tests {
             "clone Org/yard failed"
         );
         assert_eq!(
+            failure("clone https://deploy:t0k@forge.lan/Org/yard failed, git@forge.lan:/srv/git/home.git."),
+            "clone https://forge.lan/Org/yard failed, git/home."
+        );
+        assert_eq!(
             failure("jq: error: /tmp/x/state.json: no such file\nread ~/.agent/anchors/orbit.md: gone (exit 2)"),
             "jq: error: state.json: no such file\nread orbit.md: gone (exit 2)"
         );
@@ -301,6 +321,9 @@ mod tests {
             "Org/yard: exit 1",
             "sort_key is not a column",
             "release-state show: exit 2",
+            "error: duplicate PRIMARY_KEY in table x",
+            "  File \"rbw_helper.py\", line 3",
+            "request failed for /api/v1/runs/12: 404",
         ] {
             assert_eq!(failure(kept), kept);
         }

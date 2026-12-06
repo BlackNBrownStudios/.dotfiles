@@ -976,9 +976,7 @@ fn tag_end(s: &str) -> Option<usize> {
 }
 
 fn clip(s: String) -> String {
-    let mut s = crate::reading::in_repo(&s);
-    let s0 = s.trim().len();
-    s.truncate(s0);
+    let mut s = crate::reading::in_repo(&s).trim().to_string();
     if s.len() > MESSAGE_BYTES {
         let mut cut = MESSAGE_BYTES;
         while !s.is_char_boundary(cut) {
