@@ -1125,7 +1125,7 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         let found = table.split_once('/').is_some_and(|(tab, section)| {
             crate::layout::TABS
                 .iter()
-                .any(|t| t.id == tab && t.sections.iter().any(|s| *s == section))
+                .any(|t| t.id == tab && t.sections.contains(&section))
         });
         if !found {
             bad.push(format!("{id}: table {table:?} is no layout section"));
