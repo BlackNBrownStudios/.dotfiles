@@ -440,6 +440,7 @@
     "runner.*.SO_LF_PROJECT",
     "runner.*.SO_LF_URL",
     "runner.*.SOURCE",
+    "runner.*.STAGE",
     "runner.*.START_LIMIT",
     "runner.*.STEPS",
     "runner.*.TEMPERATURE",

@@ -153,6 +153,10 @@ pub struct Move {
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
+    /// The arrow whose switch governs it (flow.json `governed_by`); None for a move no arrow owns.
+    pub switch: Option<String>,
+    /// That arrow's hold stands.
+    pub held: bool,
 }
 
 /// One main state.
@@ -201,7 +205,10 @@ pub struct Link {
     pub to: String,
     /// `agent backlog -> up next`.
     pub path: String,
+    /// Who moves work along it: what its hold stops.
     pub owner: String,
+    /// What goes through while it is held (flow.json `passes`), when anything does.
+    pub passes: Option<String>,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
@@ -923,6 +930,11 @@ impl Ctx<'_> {
                         .as_ref()
                         .and_then(|t| t.first())
                         .and_then(|t| self.at(t)),
+                    switch: m.governed_by.clone(),
+                    held: m
+                        .governed_by
+                        .as_deref()
+                        .is_some_and(|g| self.stages.stop(g).is_some()),
                 });
             }
         }
@@ -963,6 +975,7 @@ impl Ctx<'_> {
             to: self.at(&r.to).unwrap_or_else(|| r.to.clone()),
             path: r.path.clone(),
             owner: r.owner.clone(),
+            passes: r.passes.clone(),
             count: s.and_then(|s| s.moves_24h),
             state,
             hold: r.hold.clone(),

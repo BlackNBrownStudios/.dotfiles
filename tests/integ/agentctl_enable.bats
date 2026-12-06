@@ -87,6 +87,29 @@ setup() {
   assert_success
 }
 
+# The stage switch (ar-7723): a oneshot whose conf names a flow stage (STAGE=) is skipped while that
+# stage's hold stands; a persistent one reads the hold itself, so the unit never skips it.
+@test "stage-free: 1 naming the hold while the conf's stage is held; free, no STAGE or persistent is 0 (negative controls)" {
+  echo 'STAGE=intake' >> "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$AGENTCTL_BIN" stage-free alpha
+  assert_success
+  "$REPO_ROOT/.local/bin/agent-hold" set intake --by test "closed" >/dev/null
+  run "$AGENTCTL_BIN" stage-free alpha
+  assert_failure 1
+  assert_output --partial 'held: intake'
+  run "$AGENTCTL_BIN" stage-free beta
+  assert_success
+  sed -i 's/^KIND=oneshot/KIND=persistent/' "$AGENTCTL_CONF_DIR/alpha.conf"
+  run "$AGENTCTL_BIN" stage-free alpha
+  assert_success
+  sed -i 's/^KIND=persistent/KIND=oneshot/' "$AGENTCTL_CONF_DIR/alpha.conf"
+  # The skipped start reports the stage's hold, not a failed gate, and adds no skip_streak.
+  SERVICE_RESULT=exec-condition run "$AGENTCTL_BIN" report --name alpha --lifecycle stop
+  assert_success
+  grep -q '^detail=held: intake ' "$AGENTCTL_STATE_DIR/alpha/status"
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/skip_streak" ]
+}
+
 @test "a malformed ENABLED override is an error, not a guess" {
   mkdir -p "$(dirname "$SETTINGS_OVERRIDES")"
   printf 'runner.alpha.ENABLED|maybe|0||x\n' > "$SETTINGS_OVERRIDES"

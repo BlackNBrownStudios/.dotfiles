@@ -398,7 +398,7 @@ fn paused_why(project: &str) -> String {
 fn closed_why(project: &str, hold: &str) -> String {
     let hold = hold.strip_prefix("held: ").unwrap_or(hold);
     format!(
-        "intake is closed for every board (the intake hold, {hold}; reopen it with `agent-hold release intake` or on the Settings tab, Switches): {project} {}",
+        "intake is closed for every board (the intake hold, {hold}; reopen it on the Flow tab, its intake switch, or with `agent-hold release intake`, which takes `--by human` on a hold the human set): {project} {}",
         still_takes(project)
     )
 }

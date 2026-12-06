@@ -492,6 +492,19 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     let promote = link_at(&r, "promote");
     assert_eq!(promote.state, LinkState::Held);
     assert!(promote.held.is_some());
+    assert_eq!(
+        promote.passes.as_deref(),
+        Some("the human's own Start on a row")
+    );
+    assert!(link_at(&r, "dispatch").passes.is_none());
+    // Each loop and exit names the arrow whose switch governs it, held while that hold stands.
+    let mv = |n: &str, id: &str| {
+        let m = node_at(&r, n).moves.iter().find(|m| m.id == id).unwrap();
+        (m.switch.clone(), m.held)
+    };
+    assert_eq!(mv("queued", "return"), (Some("promote".into()), true));
+    assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
+    assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_deref().unwrap();
     assert!(stop.contains("agent-hold release promote"), "{stop}");
     assert_eq!(
