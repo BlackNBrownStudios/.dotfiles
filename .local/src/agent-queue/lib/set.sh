@@ -26,9 +26,11 @@ cmd_bump() {
   esac
 }
 
-# check_set_enum <key> <value>: the fields whose value is one of a few words or a sha; any other key passes.
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
+# session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
+    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
@@ -61,7 +63,7 @@ cmd_set() {
     # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
     [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
     [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
-    check_set_enum "$k" "${kv#*=}"
+    check_set_enum "$k" "${kv#*=}" "$slug"
     # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
     # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
     [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
@@ -127,6 +129,29 @@ cmd_set() {
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
 
+# check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
+# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR to pr: or open_pr: only when its body has the
+# line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
+# refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
+# AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
+# then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
+check_pr_claim() {
+  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
+  [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  f="$(find_item "$slug" any)"
+  [ -n "$f" ] || return 0
+  old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
+  row=${row##*:}
+  for ref in $2; do
+    [[ "${old,,}" != *" ${ref,,} "* ]] || continue
+    [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
+    body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
+      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
+    tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
+  done
+}
+
 # takes_owner <ids> <self slug> -- refused when another live item already works or takes one of the rows
 # (<board>:<id>, as takes_resolve gives them).
 takes_owner() {
@@ -153,8 +178,9 @@ repoint_takes() {
 # set_owners <slug> <item file> <key=value>...: the owner checks of a set on a live item (live_owner): a
 # tags= with a cause: another item owns, a plan= or phases= that puts it on a phase another item holds. A claim
 # by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
-# open_pr= is never refused: agent-land and reap record the PR an item opened or merged, a fact about the
-# PR, whoever else lists it (a refusal there failed agent-land's record step). Under the lock.
+# open_pr= is never refused here for another item listing the PR: agent-land and reap record the PR an item opened
+# or merged, a fact about the PR (a refusal there failed agent-land's record step); check_pr_claim, before the lock,
+# refuses only a PR another item's session adds whose body does not name the item. Under the lock.
 set_owners() {
   local slug="$1" f="$2" kv plan ph
   shift 2
