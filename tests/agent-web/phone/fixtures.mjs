@@ -141,7 +141,7 @@ const coverageCells = (i) => {
 const coverage = {
   table: { ...table(4, ["project", "type", "stage", ...DEPTS.map(([d]) => d)], ["all", "red", "amber", "off", "ok"], { type: ["game", "app"] }), legend: "red: a required department has a gap; amber: a gap before it is due; off: no source yet" },
   rows: rows(4, (i) => ({ key: `bnb/${PROJECTS[i + 1]}`, profile: "bnb", name: PROJECTS[i + 1], type: pick(["game", "app"], i), stage: pick(["dev", "alpha", "beta"], i), ...coverageCells(i) })),
-  head: "2 red  |  14 off", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
+  head: "2 red cells  |  14 off cells", says: [], red: 2, amber: 4, off: 14, failing: 2, departments: DEPTS,
 };
 
 // Ladder: hub_core::stages, each staged project against its next stage, then stages.md's Requirements.

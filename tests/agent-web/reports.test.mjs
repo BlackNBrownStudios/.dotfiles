@@ -28,10 +28,10 @@ const row = (id, state, o = {}) => ({
 });
 const view = (unread = true) => ({
   today: "2026-11-24",
-  tiles: [{ label: "unread", n: unread ? 2 : 1, level: "" }, { label: "needs you", n: 1, level: "warn" }, { label: "today", n: 2, level: "" }, { label: "digests", n: 1, level: "" }],
+  tiles: [{ label: "unread", n: unread ? 2 : 1, level: "" }, { label: "needs you", n: 1, level: "warn" }, { label: "filed today", n: 2, level: "" }, { label: "digests", n: 1, level: "" }],
   sections: [
     { id: "needs", title: "Needs you", folded: false, rows: [row("2026-11-24-ups-switch", "needs you")] },
-    { id: "stream", title: "Today", folded: false, rows: [row("2026-11-24-board-cleanup", unread ? "unread" : "read", { unread, from: "" })] },
+    { id: "stream", title: "Reports", folded: false, rows: [row("2026-11-24-board-cleanup", unread ? "unread" : "read", { unread, from: "" })] },
     { id: "digests", title: "Digests", folded: true, rows: [row("2026-11-24-briefing", "digest", { kind: "digest", from: "" })] },
     { id: "captures", title: "Your notes", folded: true, rows: [] },
   ],
@@ -92,6 +92,8 @@ test("Today draws the tiles, Needs you hued, the stream, and Digests folded; Arc
   assert.match(html, /<td class="muted rfrom" title="digest">digest<\/td>/, "a digest has no filer, so its kind says what it is");
   assert.match(html, /id="sec-day-2026-11-20" data-rec>/, "an Archive day is a record, so the outline skips it");
   assert.equal(badge.innerHTML, `<span class="kb-badge">2</span>`);
+  assert.doesNotMatch(html, /pill warn/, "the Today button carries no count: Needs you is counted by its tile and head");
+  assert.match(html, /<h2 class="sec" id="sec-stream">Reports /, "the stream's head says reports, not the day");
   assert.ok(!asked.some(([m]) => m === "POST"), "nothing is marked read before it is opened");
 });
 
