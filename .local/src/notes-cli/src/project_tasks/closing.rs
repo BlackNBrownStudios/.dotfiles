@@ -665,19 +665,6 @@ pub fn redate(
     Ok(0)
 }
 
-/// The checks a verb that takes one row id and a `--why` makes first: `id` is a row id and `why`
-/// is not blank. Returns the trimmed why.
-pub(super) fn id_and_why<'a>(verb: &str, id: &str, why: &'a str, need: &str) -> Result<&'a str> {
-    if !md::is_row_id(id) {
-        bail!("{verb} takes a row id such as ar-142, not '{id}'");
-    }
-    let why = why.trim();
-    if why.is_empty() {
-        bail!("{verb} needs --why: {need}");
-    }
-    Ok(why)
-}
-
 /// `notes ptask <name> reopen <id> --why "<why>"` - undo a false close: the closed row with that
 /// id goes back to todo (`[ ]`), and what `done` or `drop` stamped on its marker comes off, so a
 /// proof that was never its work stops reading as delivery (2026-11-07: ucp-1207 kept pr:652,
@@ -694,7 +681,13 @@ pub fn reopen(
     why: &str,
     lane: Lane,
 ) -> Result<i32> {
-    let why = id_and_why("reopen", id, why, "what made the close false")?;
+    if !md::is_row_id(id) {
+        bail!("reopen takes a row id such as ar-142, not '{id}'");
+    }
+    let why = why.trim();
+    if why.is_empty() {
+        bail!("reopen needs --why: what made the close false");
+    }
     let closed =
         |l: &str| l.starts_with("- [") && md::is_checked(l) && md::row_id(l).as_deref() == Some(id);
     let other = match lane {

@@ -6,7 +6,8 @@ const ROWS: &str = "- [ ] feat(ui): the map, shape it first #high <!-- id:sc-1 -
      - why: no acceptance yet\n\
      - [/] fix(ui): the started one <!-- id:sc-2 -->\n\
      - [ ] feat(ui): the parent <!-- id:sc-3 -->\n\
-     - [ ] fix(ui): its child #of/sc-3 <!-- id:sc-4 -->\n";
+     - [ ] fix(ui): its child #of/sc-3 <!-- id:sc-4 -->\n\
+     - [ ] chore(ui): no id yet\n";
 
 #[test]
 fn unfile_puts_the_row_and_its_details_in_the_inbox_and_drops_it_once() {
@@ -15,7 +16,7 @@ fn unfile_puts_the_row_and_its_details_in_the_inbox_and_drops_it_once() {
         &v.p,
         &v.log,
         "scratch",
-        "sc-1",
+        &Pick::new("sc-1", false).unwrap(),
         "needs shaping",
         Lane::Human,
     )
@@ -46,7 +47,7 @@ fn unfile_puts_the_row_and_its_details_in_the_inbox_and_drops_it_once() {
         &v.p,
         &v.log,
         "scratch",
-        "sc-1",
+        &Pick::new("sc-1", false).unwrap(),
         "needs shaping",
         Lane::Human,
     )
@@ -56,20 +57,47 @@ fn unfile_puts_the_row_and_its_details_in_the_inbox_and_drops_it_once() {
 }
 
 #[test]
-fn unfile_refuses_a_started_row_and_a_parent_and_writes_nothing() {
+fn unfile_refuses_a_started_row_a_parent_and_a_row_with_no_id() {
     let v = vault("unfile-refuse", "", ROWS);
     let before = v.read();
-    let started = unfile(&v.p, &v.log, "scratch", "sc-2", "x", Lane::Human).unwrap_err();
+    let started = unfile(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::new("sc-2", false).unwrap(),
+        "x",
+        Lane::Human,
+    )
+    .unwrap_err();
     assert!(started.to_string().contains("is started"), "{started}");
-    let parent = unfile(&v.p, &v.log, "scratch", "sc-3", "x", Lane::Human).unwrap_err();
+    let parent = unfile(
+        &v.p,
+        &v.log,
+        "scratch",
+        &Pick::new("sc-3", false).unwrap(),
+        "x",
+        Lane::Human,
+    )
+    .unwrap_err();
     assert!(
         parent.to_string().contains("open child row(s) (sc-4"),
         "{parent}"
     );
+    let bare = Pick::new("no id yet", false).unwrap();
+    let no_id = unfile(&v.p, &v.log, "scratch", &bare, "x", Lane::Human).unwrap_err();
+    assert!(no_id.to_string().contains("a row with an id"), "{no_id}");
     assert_eq!(v.read(), before);
     // NEGATIVE CONTROL: the child itself has no children and goes.
     assert_eq!(
-        unfile(&v.p, &v.log, "scratch", "sc-4", "x", Lane::Human).unwrap(),
+        unfile(
+            &v.p,
+            &v.log,
+            "scratch",
+            &Pick::new("sc-4", false).unwrap(),
+            "x",
+            Lane::Human
+        )
+        .unwrap(),
         0
     );
 }
