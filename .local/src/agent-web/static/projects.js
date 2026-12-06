@@ -386,7 +386,7 @@ function pFlagCell(a, fl) {
   const err = fl.err || fl.data.error;
   if (err) return `<td class="muted" title="${esc(err)}">${NOT_READ}</td>`;
   const n = fl.data.apps.find((x) => x.app === a.app);
-  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(n.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
+  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
 }
 const pAppRow = (a, fl) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
   `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td>${pFlagCell(a, fl)}</tr>`;

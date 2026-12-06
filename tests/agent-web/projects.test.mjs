@@ -1020,7 +1020,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
     line_text: "line from v0.5.0", legacy_says: "1 version, 1 app from before the release line",
     elsewhere: [{ text: "demo-cli releases under tools", href: "#projects/tools/releases" }], errors: ["release-state: stale"],
   };
-  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags", href: "#releases/apps/demo-web" }, { app: "demo-<old>", flags: 0, text: "no flags", href: "#releases/apps/demo-%3Cold%3E" }] };
+  const counts = { error: null, apps: [{ app: "demo-web", flags: 13, text: "13 flags" }, { app: "demo-<old>", flags: 0, text: "no flags" }] };
   ctx.answers = { "/api/projects/demo/page": { ...page, release_tab }, "/api/projects": list(), "/api/settings/apps/counts?project=demo": counts };
   await drawn(list(), "bnb/demo");
   ctx.sent = [];
@@ -1040,7 +1040,7 @@ test("Releases lists the line's versions newest first, the apps with a line, and
   assert.doesNotMatch(rel.slice(0, rel.indexOf('id="sec-p-legacy"')), /v0\.1\.0/);
   assert.match(rel, /<th>line<\/th><th>flags<\/th>/);
   assert.match(rel, /from v0\.5\.0<\/td><td><a href="#releases\/apps\/demo-web">13 flags<\/a><\/td>/, "an app's flag count links to its page");
-  assert.match(fold, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-%3Cold%3E">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
+  assert.match(fold, /no line<\/td><td class="muted"><a href="#releases\/apps\/demo-&lt;old&gt;">no flags<\/a><\/td>/, "an app with none is a muted count, still a link");
   // NEGATIVE CONTROL: a failed counts read says not read with its reason, never a zero.
   ctx.answers["/api/settings/apps/counts?project=demo"] = "no token";
   vm.runInContext(`delete pst.flags.demo; pFlags("demo")`, ctx);

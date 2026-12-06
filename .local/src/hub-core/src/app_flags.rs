@@ -8,15 +8,14 @@
 //! The same read cut to one app is that app's flags on its Releases page ([`of_app`]), and its
 //! size is the flag count on the project's Releases tab ([`counts`]). Releases names an app by its
 //! project and the flags by their home-config app directory, so the join is the channels: a
-//! channel pinned in `<flags repo>:<ref>:apps/<dir>/...` makes `apps/<dir>/flags.properties` its
-//! app's. A flag directory no channel pins (mem0) shows only on Releases > Flags.
+//! channel whose pin is `apps/<dir>/...` in the flags' repo (`pinned.repo` and `pinned.path`)
+//! makes `apps/<dir>/flags.properties` its app's. A flag directory no channel pins (mem0) shows only on Releases > Flags.
 
 use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
-use crate::links::{self, Kind};
 use crate::reading::State;
 use crate::releases::{App as RelApp, Releases};
 use crate::session_actions::{argv as argv_of, Runner};
@@ -252,52 +251,44 @@ pub fn read(runner: &dyn Runner) -> Page {
     page(read_raw(runner))
 }
 
-/// The home-config app directories `a`'s channels are pinned in, `repo` being the flags' repo
-/// (`owner/home-config`), whose last part the collector names a pinned source by.
-fn dirs(repo: &str, a: &RelApp) -> BTreeSet<String> {
-    let key = format!("{}:", repo.rsplit('/').next().unwrap_or(repo));
+/// The `apps/<dir>/` prefixes `a`'s channels are pinned under in the flags' repo. `repo` is the
+/// flags' `owner/home-config`, whose last part is the registry's name for it (`pinned.repo`).
+fn prefixes(repo: &str, a: &RelApp) -> BTreeSet<String> {
+    let name = repo.rsplit('/').next().unwrap_or(repo);
     a.channels
         .iter()
+        .filter(|c| c.pinned.repo.as_deref() == Some(name))
         .filter_map(|c| {
-            let (_, path) = c.pinned.source.strip_prefix(&key)?.split_once(':')?;
-            let (dir, _) = path.strip_prefix("apps/")?.split_once('/')?;
-            Some(dir.to_string())
+            let rest = c.pinned.path.as_deref()?.strip_prefix("apps/")?;
+            let (dir, _) = rest.split_once('/')?;
+            Some(format!("apps/{dir}/"))
         })
         .collect()
 }
 
 impl Page {
-    /// The page cut to one Releases app: the flag files of the directories its channels pin and
-    /// the in-app flag screens named for it.
+    /// The flag files of the directories `a`'s channels pin, and the in-app flag screens named
+    /// for it.
+    fn mine<'a>(&'a self, a: &RelApp) -> (Vec<&'a App>, Vec<&'a Link>) {
+        let pre = prefixes(&self.repo, a);
+        let files = self
+            .apps
+            .iter()
+            .filter(|f| pre.iter().any(|d| f.path.starts_with(d.as_str())));
+        let links = self.links.iter().filter(|l| l.app == a.project);
+        (files.collect(), links.collect())
+    }
+
+    /// The page cut to one Releases app.
     pub fn of(&self, a: &RelApp) -> Page {
-        let dirs = dirs(&self.repo, a);
-        let mine = |path: &str| {
-            path.strip_prefix("apps/")
-                .and_then(|p| p.split_once('/'))
-                .is_some_and(|(d, _)| dirs.contains(d))
-        };
+        let (files, links) = self.mine(a);
         Page {
             error: self.error.clone(),
             repo: self.repo.clone(),
             git_ref: self.git_ref.clone(),
-            apps: self
-                .apps
-                .iter()
-                .filter(|f| mine(&f.path))
-                .cloned()
-                .collect(),
-            links: self
-                .links
-                .iter()
-                .filter(|l| l.app == a.project)
-                .cloned()
-                .collect(),
+            apps: files.into_iter().cloned().collect(),
+            links: links.into_iter().cloned().collect(),
         }
-    }
-
-    /// How many flags the page lists.
-    pub fn flags(&self) -> usize {
-        self.apps.iter().map(|a| a.items.len()).sum()
     }
 }
 
@@ -318,8 +309,6 @@ pub struct Count {
     pub flags: usize,
     /// `13 flags`, `11 flags, in-app flags`, `in-app flags` or `no flags`.
     pub text: String,
-    /// The app's page, where the flags are listed and flipped.
-    pub href: String,
 }
 
 /// The counts of every app the project's Releases tab lists (`version_page::owned`), or why the
@@ -334,15 +323,15 @@ pub fn counts(p: &Page, rel: &Releases, project: &str) -> Counts {
     if let Some(e) = &p.error {
         return Counts {
             error: Some(e.clone()),
-            apps: vec![],
+            ..Default::default()
         };
     }
     let apps = crate::version_page::owned(rel, project)
         .into_iter()
         .map(|a| {
-            let mine = p.of(a);
-            let flags = mine.flags();
-            let text = match (flags, mine.links.is_empty()) {
+            let (files, links) = p.mine(a);
+            let flags = files.iter().map(|f| f.items.len()).sum();
+            let text = match (flags, links.is_empty()) {
                 (0, true) => "no flags".to_string(),
                 (0, false) => "in-app flags".to_string(),
                 (n, true) => counted(n, "flag"),
@@ -352,7 +341,6 @@ pub fn counts(p: &Page, rel: &Releases, project: &str) -> Counts {
                 app: a.project.clone(),
                 flags,
                 text,
-                href: links::Link::to(Kind::App, a.project.clone()).href(),
             }
         })
         .collect();
@@ -437,33 +425,30 @@ mod tests {
         assert_eq!(p.links[0].url, "https://x.test");
     }
 
-    /// A Releases read whose `game` pins `apps/a` (twice) in the flags' repo and `apps/b` in
-    /// another repo, and whose `other` pins nothing.
+    /// A Releases read whose `game` pins `apps/a` (twice) in the flags' repo `r`, `apps/b` in
+    /// another repo and one channel no file pins, and whose `pmp` pins `apps/a` in another repo.
     fn rel() -> Releases {
-        let pinned = |source: &str| crate::releases::Release {
+        let pinned = |pin: &(&str, &str)| crate::releases::Release {
             pinned: crate::releases::Side {
-                source: source.into(),
+                repo: Some(pin.0.into()).filter(|r: &String| !r.is_empty()),
+                path: Some(pin.1.into()).filter(|p: &String| !p.is_empty()),
                 ..Default::default()
             },
             ..Default::default()
         };
-        let app = |project: &str, sources: &[&str]| RelApp {
+        let app = |project: &str, pins: &[(&str, &str)]| RelApp {
             project: project.into(),
-            channels: sources.iter().map(|s| pinned(s)).collect(),
+            channels: pins.iter().map(pinned).collect(),
             ..Default::default()
         };
+        let a = ("r", "apps/a/kustomization.yaml");
         Releases {
             apps: vec![
                 app(
                     "game",
-                    &[
-                        "r:forgejo/master:apps/a/kustomization.yaml",
-                        "r:forgejo/master:apps/a/kustomization.yaml",
-                        "platform:main:apps/b/deploy.yaml",
-                        "github deployments",
-                    ],
+                    &[a, a, ("platform", "apps/b/deploy.yaml"), ("", "")],
                 ),
-                app("pmp", &["none"]),
+                app("pmp", &[("platform", "apps/a/deploy.yaml")]),
             ],
             ..Default::default()
         }
@@ -478,10 +463,13 @@ mod tests {
             game.apps.iter().map(|a| a.app.as_str()).collect::<Vec<_>>(),
             ["a"]
         );
-        assert_eq!(game.flags(), 3);
+        assert_eq!(game.apps[0].items.len(), 3);
         assert!(game.links.is_empty());
         let pmp = of_app(&p, &r, "pmp").unwrap();
-        assert!(pmp.apps.is_empty());
+        assert!(
+            pmp.apps.is_empty(),
+            "apps/a in another repo is not the flags' apps/a"
+        );
         assert_eq!(pmp.links[0].url, "https://x.test");
         assert!(of_app(&p, &r, "nope").unwrap_err().contains("no app nope"));
         let unread = Releases {
@@ -495,12 +483,11 @@ mod tests {
     }
 
     #[test]
-    fn a_project_counts_each_app_and_links_its_page() {
+    fn a_project_counts_each_app_s_flags() {
         let c = counts(&page(Ok(raw())), &rel(), "game");
         assert_eq!(c.error, None);
         assert_eq!(c.apps.len(), 1);
         assert_eq!((c.apps[0].flags, c.apps[0].text.as_str()), (3, "3 flags"));
-        assert_eq!(c.apps[0].href, "#releases/apps/game");
         let pmp = counts(&page(Ok(raw())), &rel(), "pmp");
         assert_eq!(pmp.apps[0].text, "in-app flags");
         let down = counts(&page(Err("no token".into())), &rel(), "game");

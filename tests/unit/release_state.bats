@@ -44,6 +44,8 @@ field() { row "$1" | jq -r "$2"; }
   run "$RS" refresh
   assert_success
   [ "$(field web-preview .pinned.source)" = "infra:origin/main:apps/web/kustomization.yaml" ]
+  # The registry's repo and path ride beside source, so no reader parses it (hub_core::app_flags).
+  [ "$(field web-preview '[.pinned.repo, .pinned.path] | join(" ")')" = "infra apps/web/kustomization.yaml" ]
   [ "$(field web-preview .pinned.value)" = pre-abc ]
   [ "$(field web-preview .pinned.error)" = null ]
 }
