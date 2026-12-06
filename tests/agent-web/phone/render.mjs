@@ -423,7 +423,8 @@ async function cueCheck(browser, page0, css) {
       await page.goto(`${ORIGIN}/#${CUE.tab}`, { waitUntil: "load" });
       await page.waitForLoadState("networkidle");
       await page.waitForSelector(phone ? probe : CUE.ready, { state: "visible", timeout: WAIT_MS });
-      await page.addStyleTag({ content: (phone ? "" : WIDE_TABLE_CSS) + (css || "") });
+      const inject = (phone ? "" : WIDE_TABLE_CSS) + (css || "");
+      if (inject) await page.addStyleTag({ content: inject });
       await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
       const { uncued, pageOverflowX } = await page.evaluate(measure, { width: viewport.width, row: CUE.ready });
       for (const u of uncued) errors.push(`${name}: ${u} scrolls sideways with no cue`);
