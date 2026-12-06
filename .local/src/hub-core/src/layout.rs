@@ -306,8 +306,8 @@ pub const TABS: [Tab; 15] = [
                 sections: &["burn", "allowance", "consumers"],
             },
             Inner {
-                id: "models",
-                title: "Models",
+                id: "tokens",
+                title: "Tokens",
                 sections: &["tokens", "langfuse"],
             },
             Inner {
@@ -667,6 +667,9 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // Costs' Sections table moved from Models to Spend, beside the spend it cuts; the old two-part
     // address (`#costs/models/sections`) still opens it there.
     ("costs", "models/sections", "costs", "sections"),
+    // Costs' Models inner tab is Tokens: it holds where the tokens go and what Langfuse sees,
+    // while the per-model table is Spend's model cut (P15 of how-comd-hwen-iopen-stateless-quill).
+    ("costs", "models", "costs", "tokens"),
     // Costs' Pace config table, and the form and schedule of its Allowance: every pace number is a
     // Settings row now, edited there; Limits keeps the burn, what the allowance lets through and a
     // link (2026-11-30, P2 of settings-page.md).
@@ -745,6 +748,7 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#releases/runs", "#infra/runs?bq=release:*"),
     ("#releases/builds", "#infra/runs"),
     ("#costs/models/sections", "#costs/sections"),
+    ("#costs/models", "#costs/tokens"),
     ("#settings/settings-intake", "#settings/set-intake"),
     ("#settings/settings-projects", "#settings/set-projects"),
     ("#settings/settings-apps", "#releases/flags"),

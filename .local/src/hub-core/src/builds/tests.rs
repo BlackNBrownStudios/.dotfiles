@@ -753,6 +753,21 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
 }
 
 #[test]
+fn a_bracket_drops_the_runs_arguments_and_keeps_a_workflows_own_items() {
+    let args = "Tests (affected, only P.ShapeCityPlayTests P.HubPlayTests, all red, frame 250 ms)";
+    assert_eq!(timed_as(args, "x"), "Tests (affected)");
+    let delta = "Tests (delta of 42614501160, only P.Yard)";
+    assert_eq!(timed_as(delta, "x"), "Tests (delta)");
+    assert_eq!(
+        timed_as("Tests (affected, frame 250 ms)", "x"),
+        "Tests (affected)"
+    );
+    // the controls: items with no argument shape, and a comma outside a bracket, stay
+    assert_eq!(timed_as("Deploy (eu, us)", "x"), "Deploy (eu, us)");
+    assert_eq!(timed_as("Lint, then build", "x"), "Lint, then build");
+}
+
+#[test]
 fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
     assert_eq!(
         timed_as("Tests (delta of 42614501160)", "x"),
@@ -791,7 +806,11 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
         timed(2, "Tests (delta of 42718497697)", "success", 120),
         timed(3, "Tests (delta of 42862038016)", "failure", 180),
     ];
-    let (_, times) = timed_rows(&lines);
+    let (rows, times) = timed_rows(&lines);
+    assert!(
+        rows.iter().all(|r| r.name == "Tests (delta)"),
+        "each row is named as it pools"
+    );
     assert_eq!(times.len(), 1);
     assert_eq!(
         (times[0].workflow.as_str(), times[0].runs),

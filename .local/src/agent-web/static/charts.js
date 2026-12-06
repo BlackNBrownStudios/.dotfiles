@@ -16,14 +16,15 @@ function meter(frac, color, mark) {
   return `<span class="meter"><span style="width:${pc(frac)}%;background:${color || "var(--accent)"}"></span>${tick}</span>`;
 }
 
-// Long targets keep the tail that tells them apart, cut at a dash:
-// "unity-core-playground-agent-26:1" -> "unity-..agent-26:1".
+// Long targets keep the tail that tells them apart, cut at a dash and marked with the house cut
+// "..." (hub_core::display), so a cut label reads as cut: "unity-core-playground-agent-26:1" ->
+// "unity-...agent-26:1". The whole label is the element's title.
 function clip(s, n = 24) {
   if (s.length <= n) return s;
   let tail = s.slice(-(n - 8));
   const cut = tail.indexOf("-");
   if (cut > 0 && cut < tail.length - 4) tail = tail.slice(cut + 1);
-  return s.slice(0, 6) + ".." + tail;
+  return s.slice(0, 6) + "..." + tail;
 }
 
 // A colour key: [[label, color], ...].

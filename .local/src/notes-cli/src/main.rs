@@ -873,6 +873,17 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// An open row that is not work yet back to the project's `## Inbox` for the planner: its
+    /// text and details become an Inbox line ending `(was <id>)`, and the row is dropped
+    /// `moved: inbox (<why>)`. Refuses a started row and a row with open children
+    Unfile {
+        /// What the row needs before it is work (it goes in the drop stamp)
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        /// The row: its id, as `ar-142`, or words from it
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
+    },
     /// Add or take hashtags off the first matching open task (before its marker). A release
     /// tag is refused: move, promote and demote own it
     Tag(TagArgs),

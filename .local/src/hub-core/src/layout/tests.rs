@@ -578,8 +578,8 @@ fn an_unknown_section_in_a_group_fails_the_check() {
             sections: &["totals", "sessions", "spend", "table", "sections"],
         },
         Inner {
-            id: "models",
-            title: "Models",
+            id: "tokens",
+            title: "Tokens",
             sections: &["tokens", "langfuse"],
         },
         Inner {
@@ -600,7 +600,7 @@ fn the_inner_tab_a_word_opens() {
     let costs = resolve("costs").unwrap();
     let at = |w: Option<&str>| inner_tab(costs, w).map(|i| i.id);
     // the URL's inner tab opens
-    assert_eq!(at(Some("models")), Some("models"));
+    assert_eq!(at(Some("tokens")), Some("tokens"));
     assert_eq!(at(Some(" Spend ")), Some("spend"));
     // a missing or unknown word falls to the first, Spend
     assert_eq!(at(None), Some("spend"));
@@ -610,11 +610,14 @@ fn the_inner_tab_a_word_opens() {
     assert_eq!(at(Some("sessions")), Some("spend"));
     // an old section link opens the inner tab now holding it
     assert_eq!(at(Some("burn")), Some("limits"));
-    assert_eq!(at(Some("langfuse")), Some("models"));
+    assert_eq!(at(Some("langfuse")), Some("tokens"));
     assert_eq!(at(Some("table")), Some("spend"));
-    // a moved section still lands: fleet/tokens is costs/tokens, which Models holds
+    // a moved section still lands: fleet/tokens is costs/tokens, which Tokens holds, and the
+    // inner tab's old name, costs/models, lands there too
     let (tab, sec) = moved("fleet", "tokens").unwrap();
-    assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("models"));
+    assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("tokens"));
+    let (tab, sec) = moved("costs", "models").unwrap();
+    assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("tokens"));
     // a tab with no inner tabs has none
     assert_eq!(inner_tab(resolve("flow").unwrap(), Some("state")), None);
 }
@@ -702,6 +705,6 @@ fn a_count_shows_only_for_flagged_sections_of_that_inner_tab() {
     assert_eq!(n("limits", &[]), 0);
     assert_eq!(n("limits", &["burn"]), 1);
     assert_eq!(n("limits", &["burn", "consumers"]), 2);
-    assert_eq!(n("models", &["tokens", "langfuse", "burn"]), 2);
+    assert_eq!(n("tokens", &["tokens", "langfuse", "burn"]), 2);
     assert_eq!(n("spend", &["burn"]), 0);
 }

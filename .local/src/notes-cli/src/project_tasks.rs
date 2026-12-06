@@ -47,6 +47,9 @@ use ready::*;
 mod closing;
 pub use closing::*;
 
+mod unfile;
+pub use unfile::*;
+
 mod sweep;
 pub use sweep::*;
 
@@ -357,7 +360,10 @@ impl std::fmt::Display for Pick {
 
 /// `notes ptask <name> epics`: the open epics on the human sheet, the only sheet that holds one,
 /// in every release, as `list` prints a row. `list` leaves them out.
-pub fn list_epics(p: &Profile, name: &str) -> Result<i32> {
+pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
+    if matches!(lane, Lane::Agent) {
+        bail!("epics live on the human sheet only: drop --agent");
+    }
     let dir = lane_dir(p, name, Lane::Human)?;
     let Some(path) = task_sheet(&dir) else {
         return Ok(0);

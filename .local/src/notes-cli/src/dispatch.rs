@@ -305,10 +305,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
-        PtaskCmd::Epics if matches!(lane, Lane::Agent) => {
-            bail!("epics live on the human sheet only: drop --agent")
-        }
-        PtaskCmd::Epics => project_tasks::list_epics(prof, name),
+        PtaskCmd::Epics => project_tasks::list_epics(prof, name, lane),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
         PtaskCmd::Move {
             to,
@@ -333,6 +330,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Unfile { why, query } => {
+            project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
+        }
         PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Unstart { query } => {

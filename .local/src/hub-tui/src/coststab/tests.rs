@@ -290,7 +290,7 @@ fn the_strip_is_the_first_line_spend_opens_on_the_fleet_figure_and_the_spend_tab
     let spend = screen_of(&burning(), &v, 80);
     let lines: Vec<&str> = spend.lines().collect();
     assert!(
-        lines[0].starts_with("[Spend] Limits 1  Models") && lines[0].contains("<- -> switch"),
+        lines[0].starts_with("[Spend] Limits 1  Tokens") && lines[0].contains("<- -> switch"),
         "the strip is the first line, Spend first: {spend}"
     );
     let at = |head: &str| lines.iter().position(|l| l.trim_start().starts_with(head));
@@ -453,8 +453,8 @@ fn an_amber_section_puts_its_count_on_its_inner_tab() {
 #[test]
 fn a_link_a_key_or_a_section_word_opens_the_inner_tab_holding_it() {
     let mut v = CostsView::default();
-    v.open("models");
-    assert_eq!(v.inner, "models");
+    v.open("tokens");
+    assert_eq!(v.inner, "tokens");
     v.open("burn");
     assert_eq!(v.inner, "limits");
     v.open("table");
@@ -659,7 +659,7 @@ fn the_fleet_figure_leads_spend_and_burn_leads_limits_all_in_80_columns() {
     };
     let (spend, limits) = (page(CostsView::default()), page(on("limits")));
     assert!(
-        spend.starts_with("[Spend] Limits 1  Models")
+        spend.starts_with("[Spend] Limits 1  Tokens")
             && spend
                 .lines()
                 .nth(1)
@@ -758,7 +758,7 @@ fn the_token_folds_sit_under_burn_and_a_link_opens_them_where_the_page_says() {
     v.open("tokens");
     assert_eq!((v.tokens.open, v.q.as_str()), (Some(true), ""));
     assert_eq!(
-        v.inner, "models",
+        v.inner, "tokens",
         "a section's name opens the inner tab holding it"
     );
     v.open("langfuse");
@@ -848,7 +848,7 @@ fn sections_fold_to_a_headline_on_e_and_open_all_prs_leads_both_caveats_show() {
 
 #[test]
 fn t_sorts_the_sections_by_each_column_and_t_flips_it() {
-    let mut v = on("models");
+    let mut v = on("spend");
     v.key(KeyCode::Char('t'));
     assert_eq!(v.ssort, "section");
     // Descending by name: docs before Assets, All PRs still first.
@@ -931,7 +931,7 @@ fn paced() -> Costs {
             key: "pace.BURN_OVER_PCT",
             in_force: "400%".into(),
             source: "window to Tue 22:00".into(),
-            default: "200%".into(),
+            default: Some("200%".into()),
             level: "warn",
             lagging: false,
             allowed: Some(5.5),

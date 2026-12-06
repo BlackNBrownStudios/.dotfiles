@@ -112,7 +112,7 @@ test("a session row leads with what its plan is called, and a phone sees phase, 
   assert.doesNotMatch(html, /cost|\$3/, "a session's cost is its row on Costs Spend");
   const rows = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
   assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"], "a session with no plan says its target");
-  assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-..-playground-agent-21:1<\/td>/);
+  assert.match(html, /<td class="muted" title="lab\/unity-core-playground-agent-21:1">unity-\.\.\.-playground-agent-21:1<\/td>/);
 });
 
 test("Log reads only the inner tab it shows, and an event for a hidden one waits until it opens", () => {

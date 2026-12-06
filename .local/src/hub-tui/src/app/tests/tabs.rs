@@ -97,14 +97,18 @@ fn left_and_right_switch_costs_inner_tabs_and_hub_tab_names_one() {
     assert_eq!((a.cv.inner, a.seek), ("limits", Some("burn")));
     let (t, q) = crate::tabreq::parse("fleet tokens").unwrap();
     a.handle(Msg::Tab(t, q));
-    assert_eq!((a.cv.inner, a.seek), ("models", Some("tokens")));
+    assert_eq!((a.cv.inner, a.seek), ("tokens", Some("tokens")));
+    // the inner tab's old name, `costs models`, opens Tokens
+    let (t, q) = crate::tabreq::parse("costs models").unwrap();
+    a.handle(Msg::Tab(t, q));
+    assert_eq!(a.cv.inner, "tokens");
 }
 
 #[test]
 fn u_folds_and_opens_the_tokens_fold_on_costs_and_goes_to_it_and_big_u_switches_its_window() {
     let k = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
     let mut a = costs_app(true);
-    a.cv.inner = "models";
+    a.cv.inner = "tokens";
     let s = screen(&mut a, 100, 60);
     assert!(
         s.contains("- WHERE THE TOKENS GO") && s.contains("u folds it"),
@@ -137,7 +141,7 @@ fn u_folds_and_opens_the_tokens_fold_on_costs_and_goes_to_it_and_big_u_switches_
 fn l_opens_the_langfuse_fold_on_costs_and_typing_keeps_u_and_l_as_text() {
     let k = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
     let mut a = costs_app(true);
-    a.cv.inner = "models";
+    a.cv.inner = "tokens";
     a.handle(k(KeyCode::Char('l')));
     assert_eq!(a.cv.langfuse, Some(false), "it starts open, so l folds it");
     a.handle(k(KeyCode::Char('l')));
@@ -154,7 +158,7 @@ fn l_opens_the_langfuse_fold_on_costs_and_typing_keeps_u_and_l_as_text() {
 fn u_and_l_wait_for_a_snapshot_so_the_first_one_lands_folded() {
     let k = |c| Msg::Input(Event::Key(KeyEvent::from(c)));
     let mut a = costs_app(false);
-    a.cv.inner = "models";
+    a.cv.inner = "tokens";
     a.handle(k(KeyCode::Char('u')));
     a.handle(k(KeyCode::Char('U')));
     a.handle(k(KeyCode::Char('l')));

@@ -37,8 +37,8 @@ const relst = tblTab({
   draw: (html) => paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
-  body: (t) => releasesBody(t.data), tiles: (t) => releasesTiles(t.data),
-  wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data)),
+  body: (t) => releasesBody(t.data),
+  wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data) + relReadLine(relst.data)),
   tail: () => innerWrap("releases", "swimlanes", relFlowBlock()) + innerWrap("releases", "flags", relFlagsBlock()),
 });
 // The apps table's footer: the Release runs count, served (Releases::release_runs, hub_core::builds
@@ -212,15 +212,15 @@ function releasesBody(d) {
 
 // A snapshot older than the collector's cadence is stale (hub-core `Releases::state`).
 const relStale = (d) => d.reading?.state === "stale";
-// When the snapshot was taken, after the apps' state tiles; amber once it is stale.
-const releasesTiles = (d) =>
-  tile("REFRESHED", d.at ? clock(d.at * 1e3) : "-", relStale(d) ? "var(--b-stalled)" : "var(--c-other)", d.at ? `${ago(d.at)} ago` : "no snapshot read");
+// When the snapshot was taken, at the apps table's foot.
+const relReadLine = (d) => (d ? readLine(d.at, d.at ? `${ago(d.at)} ago` : "no snapshot read") : "");
 
 function releasesHead(d) {
   const t = d.table;
   let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), d.gaps || relStale(d) ? "warn" : "");
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
+  if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
   if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   return html;

@@ -232,7 +232,7 @@ function doneToday(ci) {
     tile("FAILED ON MAIN", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile("FAILED ON BRANCHES", t.failed_branch, "var(--b-stalled)")}${
     tile("CANCELLED", t.cancelled, "var(--c-other)")}${
-    tile("LOCAL UNITY", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && esc(ci.local.href))}</div>`;
+    tile("LOCAL GATES", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && esc(ci.local.href))}</div>`;
   const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
   return `${tiles}<div class="muted fold">${note}</div>`;
 }
@@ -263,12 +263,13 @@ function waitingCount(t) {
   return all && rows.length ? `${g}, ${jobs} job${jobs === 1 ? "" : "s"}` : g;
 }
 const waitingSection = () => secHead("waiting", "Waiting for a runner", waitingCount(ist.data?.tables?.queued), "", "h3") + INFRA_T.queued.html();
-// Local Unity: the jobs ledger holds its failures, so the section is hub_core's linked count to Jobs
-// (`hub_core::jobs::UNITY_FAILED`); a ledger that could not be read says so, never 0.
+// Local Unity: the jobs ledger holds its failures, so the head is their count and, while any
+// failed, hub_core's line links them on Jobs (`hub_core::jobs::UNITY_FAILED`); a ledger that could
+// not be read says so, never 0.
 function localSection(ci) {
   const l = ci.local;
   return secHead("local", "Local Unity", l && l.n, l && l.n ? "bad" : "", "h3") +
-    (l ? countLine(l) : `<div class="cline warn">Local Unity: ${NOT_READ}</div>`) +
+    (!l ? `<div class="cline warn">Local Unity: ${NOT_READ}</div>` : l.n ? countLine(l) : "") +
     fold("sec-d", secHead("", "CI runs finished today", null, "", "h3"), doneToday(ci), { k: "ci-more", open: secOpen(ist.open, "ci-more") });
 }
 
