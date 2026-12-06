@@ -182,12 +182,11 @@ function overview() {
   if (st.sel) markSeen(st.sel.session);
   st.sel = null; st.start = null; st.end = null;
   $("d-dot").hidden = $("v-seg").hidden = true;
-  $("d-name").textContent = "Sessions";
   $("acts").hidden = true;
   $("compose").hidden = true;
   renderPin();
   $("main").classList.remove("open");
-  $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}` +
+  $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}${pageHead("", "Sessions")}` +
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
     innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) + `</div>`;
