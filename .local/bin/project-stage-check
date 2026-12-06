@@ -284,10 +284,8 @@ file_gaps() {
     [ "$rc" -le 1 ] || exit "$rc"
     gaps="$(jq -r '.systems[] | .id as $id | .criteria[] | select(.result == "FAIL")
       | [$id, $id, .criterion, .check, "systems.md \($id), check: \(.check)"] | map(. // "" | tostring) | join("\u001f")' <<<"$check")"
-    # A row marked not applicable closes its open twin as a PASS does; the sixth field is its proof word.
     passes="$(jq -r '.systems[] | .id as $id | .criteria[] | select(.result == "PASS" or .result == "N/A")
-      | [$id, $id, .criterion, .check, "systems.md \($id), check: \(.check)", (if .result == "N/A" then "N/A" else "PASS" end)]
-      | map(. // "" | tostring) | join("\u001f")' <<<"$check")"
+      | [$id, $id, .criterion, .check, "systems.md \($id), check: \(.check)", .result] | map(. // "" | tostring) | join("\u001f")' <<<"$check")"
   else
     ladder="$(notes projects --stages 2>/dev/null)"
     LAB_STAGES="${LAB_STAGES:-$ladder}"
@@ -776,12 +774,14 @@ judge() {
   esac
 }
 
-# line <result> <tag> <text> <check>: one report line; a TODO names what checks it today.
+# line <result> <tag> <text> <check> [<why TAB until>]: one report line; a TODO names what checks it
+# today, an N/A the project's reason and the change that ends it.
 # The tag column is a stage (5 wide) or a system id (10 wide).
 line() {
   local w=5; [ -z "$SYSTEMS" ] || w=10
   case "$1" in
     TODO) printf '%-5s %-*s  %s (%s)\n' "$1" "$w" "$2" "$3" "$4" ;;
+    N/A) printf '%-5s %-*s  %s (not applicable: %s; until: %s)\n' "$1" "$w" "$2" "$3" "${5%%$'\t'*}" "${5#*$'\t'}" ;;
     *) printf '%-5s %-*s  %s\n' "$1" "$w" "$2" "$3" ;;
   esac
 }
@@ -798,9 +798,41 @@ na_marks() {
   ' "$(project_map_file)" || { echo "project-stage-check: cannot read the not_applicable marks of \"$NAME\" from $(project_map_file)" >&2; exit 2; }
 }
 
+# judge_row: set r for the row in systems' sys, crit and check: N/A, with m its `why<TAB>until`, when
+# the project marks it not applicable, else the judged result and an empty m. A marked row whose
+# check passes reads PASS and warns that the mark is stale. The marks load on the first row.
+judge_row() {
+  [ -n "${marks+x}" ] || { marks="$(na_marks)" || exit 2; na_unmatched; }
+  m="$(S="$sys" C="$crit" awk -F'\t' '$1 == ENVIRON["S"] && $2 == ENVIRON["C"] { print $3 "\t" $4; exit }' <<<"$marks")"
+  r="$(judge "$check")"
+  [ -n "$m" ] || return 0
+  if [ "$r" = PASS ]; then
+    echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but its check now passes: delete the mark" >&2; m=""
+  else r="N/A"; fi
+}
+
+# na_unmatched: warn on each mark naming no system, or a text no Criteria row this run covers has (a
+# criterion reworded or removed). The mark is then ignored, so the row it meant FAILs and is filed,
+# and every other row and consumer of the run still works.
+na_unmatched() {
+  local sys crit app check covered
+  covered="$(while IFS=$'\t' read -r sys app crit check _; do
+    case " ${ids[*]} " in *" $sys "*) ! applies "$app" || printf '%s\t%s\n' "$sys" "$crit" ;; esac
+  done < <(rows "$SYSTEMS_DOC" Criteria))"
+  while IFS=$'\t' read -r sys crit _; do
+    [ -n "$sys" ] || continue
+    case " $known " in
+      *" $sys "*) ;;
+      *) echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but \"$sys\" is no system (want: $known)" >&2; continue ;;
+    esac
+    case " ${ids[*]} " in *" $sys "*) ;; *) continue ;; esac
+    grep -qxF "$sys"$'\t'"$crit" <<<"$covered" \
+      || echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but no Criteria row that applies to it has that text" >&2
+  done <<<"$marks"
+}
+
 systems() {
-  local id app sys crit check r known="" ids=() res="" marks m used=""
-  marks="$(na_marks)" || exit 2
+  local id app sys crit check r m known="" ids=() res="" marks
   while IFS=$'\t' read -r id app _; do
     known="${known:+$known }$id"
     applies "$app" || continue
@@ -818,48 +850,16 @@ systems() {
     case " $known " in *" $sys "*) ;; *) echo "project-stage-check: a Criteria row names unknown system \"$sys\"" >&2; exit 2 ;; esac
     case " ${ids[*]} " in *" $sys "*) ;; *) continue ;; esac
     applies "$app" || continue
-    # A row the project marks not applicable is not judged: N/A, with its why and the trigger that ends it.
-    m="$(S="$sys" C="$crit" awk -F'\t' '$1 == ENVIRON["S"] && $2 == ENVIRON["C"] { print $3 "\t" $4; exit }' <<<"$marks")"
-    if [ -n "$m" ]; then
-      used+="$sys"$'\t'"$crit"$'\n'
-      # A marked row whose check now passes reads PASS: the mark is stale, and the warning names it.
-      r="$(judge "$check")"
-      if [ "$r" = PASS ]; then
-        echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but its check now passes: delete the mark" >&2
-        res+="$sys"$'\t'"$r"$'\t'"$crit"$'\t'"$check"$'\n'
-        [ -n "$JSON" ] || line "$r" "$sys" "$crit" "$check"
-        continue
-      fi
-      r="N/A"
-      res+="$sys"$'\t'"$r"$'\t'"$crit"$'\t'"$check"$'\t'"$m"$'\n'
-      [ -n "$JSON" ] || printf '%-5s %-10s  %s (not applicable: %s; until: %s)\n' "$r" "$sys" "$crit" "${m%%$'\t'*}" "${m#*$'\t'}"
-      continue
-    fi
-    r="$(judge "$check")"
-    res+="$sys"$'\t'"$r"$'\t'"$crit"$'\t'"$check"$'\n'
-    [ -n "$JSON" ] || line "$r" "$sys" "$crit" "$check"
+    judge_row
+    res+="$sys"$'\t'"$r"$'\t'"$crit"$'\t'"$check"${m:+$'\t'$m}$'\n'
+    [ -n "$JSON" ] || line "$r" "$sys" "$crit" "$check" "$m"
   done < <(rows "$SYSTEMS_DOC" Criteria)
-  # A mark naming no system, or a text no applying row has (a criterion reworded or removed), is
-  # warned on stderr and ignored: the row it meant then FAILs and is filed, and every other row and
-  # consumer of this run still works.
-  while IFS=$'\t' read -r sys crit _; do
-    [ -n "$sys" ] || continue
-    case " $known " in
-      *" $sys "*) ;;
-      *) echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but \"$sys\" is no system (want: $known)" >&2; continue ;;
-    esac
-    case " ${ids[*]} " in *" $sys "*) ;; *) continue ;; esac
-    grep -qxF "$sys"$'\t'"$crit" <<<"$used" \
-      || echo "project-stage-check: \"$NAME\" marks \"$sys: $crit\" not applicable, but no Criteria row that applies to it has that text" >&2
-  done <<<"$marks"
 
   if [ -n "$JSON" ]; then
     printf '%s' "$res" | jq -R -s --arg name "$NAME" --arg type "$TYPE" --args '
-      [split("\n")[] | select(length > 0) | split("\t")
-        | {system: .[0], result: .[1], criterion: .[2], check: .[3]} + (if .[4] then {why: .[4], until: .[5]} else {} end)] as $rows
+      [split("\n")[] | select(length > 0) | split("\t") | {system: .[0], result: .[1], criterion: .[2], check: .[3]} + (if .[4] then {why: .[4], until: .[5]} else {} end)] as $rows
       | [$ARGS.positional[] as $id | ($rows | map(select(.system == $id))) as $all | ($all | map(select(.result != "N/A"))) as $r
-          | {id: $id, met: ($r | map(select(.result == "PASS")) | length), total: ($r | length),
-             na: ($all | map(select(.result == "N/A")) | length),
+          | {id: $id, met: ($r | map(select(.result == "PASS")) | length), total: ($r | length), na: ($all | map(select(.result == "N/A")) | length),
              fail: ($r | map(select(.result == "FAIL")) | length),
              human: ($r | map(select(.result == "HUMAN")) | length),
              todo: ($r | map(select(.result == "TODO")) | length),
@@ -868,8 +868,7 @@ systems() {
          met: ([$s[].met] | add // 0), total: ([$s[].total] | add // 0), systems: $s}' "${ids[@]}"
   else
     printf '%s' "$res" | awk -F'\t' -v name="$NAME" -v order="${ids[*]}" '
-      $2 == "N/A" { next }
-      { n[$1]++; if ($2 == "PASS") m[$1]++ }
+      $2 != "N/A" { n[$1]++; if ($2 == "PASS") m[$1]++ }
       END { k = split(order, id, " "); out = ""
             for (i = 1; i <= k; i++) out = out (i > 1 ? ", " : "") id[i] " " m[id[i]] + 0 "/" n[id[i]] + 0
             print "systems: " name ": " out }'
