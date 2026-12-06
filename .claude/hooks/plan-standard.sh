@@ -121,8 +121,8 @@ fi
 
 # The doc's Owners: rule. A plan whose ## Changes names code under .local/bin, .local/lib or .local/src
 # (the private repo's bin is the same path) needs an `Owners:` line; a line that is there is checked
-# either way. A name is a row key or writer file of the Owners table, read by `fact-owners names`, its
-# one parser; `none:` carries its search. Fails open with no table or no fact-owners.
+# either way. A name is a row key or writer file of the Owners table, or a store of the registry, read by
+# `fact-owners names`, its one parser; `none:` carries its search. Fails open with no table, no fact-owners or a names that fails (a broken store registry).
 fo="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/bin/fact-owners"
 owners_doc="$HOME/.local/src/docs/fleet-states.md"
 if declare -F plan_owners_line >/dev/null && [ -x "$fo" ] && [ -r "$owners_doc" ] &&
@@ -134,14 +134,14 @@ if declare -F plan_owners_line >/dev/null && [ -x "$fo" ] && [ -r "$owners_doc" 
       grep -qE '^none:[[:space:]]+rg[[:space:]]+[^[:space:]]' <<<"$owners" ||
         gaps+=("Owners: line says \"$owners\": a none: names the search that found no owner, as \"none: rg <query>\", never free text")
     elif [ -z "$owners" ]; then
-      gaps+=("Owners: line is empty: name the Owners-table rows this plan reads or writes, or \"none: rg <query>\"")
+      gaps+=("Owners: line is empty: name the Owners-table rows and the stores this plan reads or writes, or \"none: rg <query>\"")
     else
       unknown=$(grep -vxFf <(printf '%s\n' "$known") <<<"$owners" | paste -sd, | sed 's/,/, /g')
       [ -z "$unknown" ] ||
-        gaps+=("Owners: line names $unknown, no row key or writer file of the Owners table (fact-owners names lists them): fix the name, or say \"none: rg <query>\"")
+        gaps+=("Owners: line names $unknown, no row key or writer file of the Owners table and no store (fact-owners names lists them): fix the name, or say \"none: rg <query>\"")
     fi
   elif [ -n "$touched" ]; then
-    gaps+=("## Changes names $touched but ## Reviewed has no Owners: line: name the Owners-table rows (fleet-states.md) this change reads or writes, or \"none: rg <query>\" for the search that found none")
+    gaps+=("## Changes names $touched but ## Reviewed has no Owners: line: name the Owners-table rows (fleet-states.md) and the stores (stores.json) this change reads or writes, or \"none: rg <query>\" for the search that found none")
   fi
 fi
 
