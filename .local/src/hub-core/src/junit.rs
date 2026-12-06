@@ -975,7 +975,8 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-fn clip(mut s: String) -> String {
+fn clip(s: String) -> String {
+    let mut s = crate::reading::in_repo(&s);
     let s0 = s.trim().len();
     s.truncate(s0);
     if s.len() > MESSAGE_BYTES {
@@ -1106,7 +1107,9 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                     "testsuite" => {
                         let mut s = Suite {
                             tier: tier.to_string(),
-                            suite: attr(&attrs, "name"),
+                            // bats names a suite by the path it was given: inside a CI
+                            // container that is `/__w/<repo>/<repo>/tests/...`
+                            suite: crate::reading::in_repo(&attr(&attrs, "name")),
                             time: time(&attrs),
                             ..Default::default()
                         };

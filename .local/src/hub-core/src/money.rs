@@ -49,8 +49,17 @@ pub fn apps(runner: &dyn Runner, day: &str) -> Result<Vec<Source>, String> {
     let raw = runner
         .run(&["store-sales".to_string(), day.to_string()])
         .map_err(|e| format!("store-sales: {e}"))?;
+    // A source's error reaches the briefing and the Overview, so it is worded for a person.
     serde_json::from_str::<Report>(&raw)
-        .map(|r| r.sources)
+        .map(|r| {
+            r.sources
+                .into_iter()
+                .map(|s| Source {
+                    error: s.error.as_deref().map(crate::reading::failure),
+                    ..s
+                })
+                .collect()
+        })
         .map_err(|e| format!("store-sales: {e}"))
 }
 
@@ -357,9 +366,10 @@ mod tests {
             line(&v[0]),
             "App Store: $2.10 proceeds from 3 sales (Shape City)."
         );
+        // the store's own words name its vault entry; the line names no secret
         assert_eq!(
             line(&v[1]),
-            "Google Play: not read, no rbw entry store_sales_play."
+            format!("Google Play: not read, {}.", crate::reading::NO_CREDENTIAL)
         );
         assert_eq!(line(&v[2]), "Steam: $17.98 net from 2 sales (Apociseum).");
     }

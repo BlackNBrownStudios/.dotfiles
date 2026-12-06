@@ -449,7 +449,7 @@ pub fn snapshot(date: &str, text: &str) -> Option<Snapshot> {
             .flatten()
             .filter_map(|e| e.as_str()?.strip_prefix("langfuse: "))
             .next()
-            .map(str::to_string),
+            .map(crate::reading::failure),
     })
 }
 
