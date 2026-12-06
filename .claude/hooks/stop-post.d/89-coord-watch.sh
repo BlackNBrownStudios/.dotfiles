@@ -25,8 +25,9 @@ PAYLOAD=""
 hook_context "$PAYLOAD"
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 
-LABELS="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}/labels/$SID" || exit 0
-grep -qxF coordinator "$LABELS" 2>/dev/null || exit 0
+# shellcheck source=../../../.local/lib/shepherd-stores.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/shepherd-stores.sh" || exit 0
+shepherd_has_label "$SID" coordinator || exit 0
 
 MARK="${COORD_WATCH_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/coord-watch}/session-$SID.pid"
 PID="" PLAN=""
