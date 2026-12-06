@@ -541,7 +541,7 @@ after_cleared_since() {
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
 # review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
-# as it does at once for a run that handed off awaiting that PR's checks (partial_awaits),
+# as it does at once for a run that handed off awaiting that PR's checks (awaits_checks),
 # else with its own note (PARTIAL_PARKED) and a row; "second" is read from
 # note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
@@ -587,7 +587,7 @@ settle_partial() {
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
-  [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! partial_awaits "$it" ||
+  [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! awaits_checks "$it" ||
     ! partial_own_open_pr "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
@@ -624,12 +624,20 @@ partial_own_open_pr() {
   own_parked_pr "$1" "$2" "$3" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
 }
 
-# partial_awaits <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
-# wait_handoff: end_reason handoff, awaiting: that PR), so it is parked on that PR as partial_own_open_pr parks one: a
-# requeue would start a session only to wait on the same checks. agent-queue refused that handoff for a partial, and
-# bar-231's session waited 14h on unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once
-# parked partial_owned holds it; a PR no longer open gets the run's usual requeue or park.
-partial_awaits() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
+# awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
+# wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
+# (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
+# only to wait on the same checks. agent-queue refused that handoff for a partial, and bar-231's session waited 14h on
+# unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once parked partial_owned holds it; a
+# PR no longer open gets the run's usual requeue or park.
+awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
+
+# handoff_ended <slug> <state> -- exit 0 for an item in review whose run handed it off awaiting its PR's checks
+# (awaits_checks): that run has ended whatever its pane does. Told to wind down, it may idle at its prompt for good,
+# and reap_once leaves a live session parked on a PR to itself, so own_parked_pr never owned the PR: P1 of
+# can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image job sat 14h with no
+# rerun, then behind a lost pane record that restore never consumed (ar-7748).
+handoff_ended() { [ "$2" = review ] && awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)"; }
 
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
 # parked on. A later --partial landing grows pr: (agent-land), and that stage gets its own one requeue.
@@ -1200,9 +1208,9 @@ reap_once() {
     # A session or conversation a lost pane record still holds is owed a reopen by restore, so its
     # absence is no witness, and clears any miss, until restore consumes the record (ar-2140). One
     # whose tmux session is back is read as usual.
-    gone='' lost='' live=0
-    [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
-    if [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
+    gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
+    if handoff_ended "$slug" "$state"; then gone=1
+    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In

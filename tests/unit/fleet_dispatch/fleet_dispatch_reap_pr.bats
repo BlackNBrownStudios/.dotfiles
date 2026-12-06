@@ -351,6 +351,36 @@ OUT
   assert_not_called "tmux-close -L lab session game-agent-rep"
 }
 
+# 2026-12-05: P1's session handed .dotfiles#4709 off at 19:27 and idled at its prompt; its cancelled image job sat 14h (ar-7748).
+@test "reap: a review item its run handed off on its PR gets its owner while the Claude idles in its pane, or a lost pane record holds it" {
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # NEGATIVE CONTROL: a live session parked on its PR with no handoff is idle at its PR and keeps it.
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  agent-queue set fix-crash end_reason=handoff >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  # The same handoff with its tmux server gone and a lost pane record holding the session: restore owes it nothing.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  agent-queue move fix-crash review --end handoff >/dev/null
+  printf 'OPEN - %s FAIL\n' 2222222222222222222222222222222222222222 > "$NOTES_FIXTURE/pr.state"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  mkdir -p "$FLEET_DISPATCH_DIR/panes"
+  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-1"}]}' \
+    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 222222222222'
+}
+
 # 2026-11-09: 16 of 20 PRs parked in review were red and nothing restarted them.
 @test "reap: a red PR parked in review gets a fix-ci owner twice per head, then one agent row, no page (ar-4765); a new head starts again" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
