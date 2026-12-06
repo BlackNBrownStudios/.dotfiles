@@ -94,7 +94,7 @@ defaults:
 # loads the test image from the Actions cache, as a fork does.
 jobs:
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
-  # 2026-12-06 to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
+  # 2026-12-06 UTC to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
   # 12-02 read 7.5 to 9.2, the critical chain was fast, lint, notes, rust or ui, each p90 4.6 to 6.8 min,
   # so no one cut reaches 5, and a run beside 4 or more others on the pool reads p90 9.0 against 7.5.
   # Each job's timeout-minutes is its hang guard, above that job's own p99, never a lever. tests/pick.sh lists the files, and
