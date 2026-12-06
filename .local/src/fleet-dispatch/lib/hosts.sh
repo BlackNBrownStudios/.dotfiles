@@ -158,7 +158,7 @@ harness_prep() {
 store_split_why() {
   local out
   out=$(store-sync-age --origin </dev/null 2>&1) && return 0
-  echo "the dispatcher ${FLEET_HOST:-${HOSTNAME%%.*}}'s store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
+  echo "the dispatcher $FLEET_HOST's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
 }
 
 probe_hosts() {

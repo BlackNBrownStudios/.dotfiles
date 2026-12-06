@@ -803,20 +803,20 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'merge-item %O %A %B %P'
 }
 
-# hold <machine> <since> <by> <reason>: what agent-hold set writes to holds/promote on that machine.
+# hold <machine> <since> <by> <reason> [granted]: what agent-hold set (and grant) writes to holds/promote there.
 hold() {
   mkdir -p "$SANDBOX/$1/holds"
-  printf 'resource: promote\nkind: resource\nsince: %s\nby: %s\nroster: \ngranted: \nreason: %s\n' "$2" "$3" "$4" > "$SANDBOX/$1/holds/promote"
+  printf 'resource: promote\nkind: resource\nsince: %s\nby: %s\nroster: \ngranted: %s\nreason: %s\n' "$2" "$3" "${5:-}" "$4" > "$SANDBOX/$1/holds/promote"
 }
 
 # ar-7832: the workstation and razer-laptop both set holds/promote at 14:12 on 2026-12-06, the text merge stopped the
 # lease holder's sync, and dispatch refused every worker for 20 minutes.
-@test "one hold set on two machines merges clean, the earlier since winning and both reasons kept, from either side (ar-7832)" {
+@test "one hold set on two machines merges clean, the earlier since winning with both reasons and grants kept, from either side (ar-7832)" {
   for pair in "a b" "b a"; do
     set -- $pair
     peer "e$1$2"; peer "l$1$2"
-    hold "e$1$2" 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands'
-    hold "l$1$2" 2026-12-06T14:12:40-0800 razer-coord 'ask-judge took drop'
+    hold "e$1$2" 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands' s1
+    hold "l$1$2" 2026-12-06T14:12:40-0800 razer-coord 'ask-judge took drop' s2
     if [ "$1" = a ]; then on "e$1$2" >/dev/null; run on "l$1$2"; else on "l$1$2" >/dev/null; run on "e$1$2"; fi
     assert_success
     [ ! -f "$SANDBOX/e$1$2/.sync/conflict" ] && [ ! -f "$SANDBOX/l$1$2/.sync/conflict" ] || fail "a merge conflict was recorded ($pair)"
@@ -824,10 +824,21 @@ hold() {
     assert_line 'since: 2026-12-06T14:12:11-0800'
     assert_line 'by: ws-session'
     assert_line 'reason: off until P9b lands; also set by razer-coord since 2026-12-06T14:12:40-0800: ask-judge took drop'
+    assert_line 'granted: s1,s2'
     refute_output --partial '<<<<<<<'
   done
   run cat "$SANDBOX/eab/.git/info/attributes"
   assert_line 'holds/* merge=hold'
+  # The human's hold wins over an agent's earlier one: agent-hold refuses an agent's re-set of it.
+  peer h; peer g
+  hold g 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands'
+  hold h 2026-12-06T14:12:40-0800 human 'the human paused promote'
+  on h >/dev/null
+  run on g
+  assert_success
+  run show "$ORIGIN" holds/promote
+  assert_line 'by: human'
+  assert_line 'since: 2026-12-06T14:12:40-0800'
 }
 
 @test "a hold that merges clean still leaves a real conflict beside it stopping the sync, and a hold no date reads conflicts (ar-7832)" {
