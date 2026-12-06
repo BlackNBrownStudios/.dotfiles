@@ -1355,7 +1355,7 @@ async fn schedules_list(State(s): State<Shared>, Query(q): Query<schedules::Quer
 async fn stack_list(State(s): State<Shared>, Query(q): Query<stack::Query>) -> Response {
     (
         [(header::CONTENT_TYPE, "application/json")],
-        s.stack.get(q).await,
+        stack::list(s, q).await,
     )
         .into_response()
 }

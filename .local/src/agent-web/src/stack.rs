@@ -10,11 +10,17 @@ use hub_core::stack::{self, Agent, Flow, Hook, Rule, RuleFile, Skill, Stack};
 use hub_core::table::{self, Row, Summary, View};
 use serde::{Deserialize, Serialize};
 
-use crate::cache::{failed, off, ReadCache};
+use crate::cache::{self, failed, off, within, ReadCache};
 
-/// A read lists a few hundred files and runs `fleet-bench rules` (about 3 s), and the stack
-/// changes by the PR, so tabs, reloads and each keystroke of a search share one read this long.
+/// A read lists a few hundred files and runs `fleet-bench rules`, and the stack changes by the
+/// PR, so tabs, reloads and each keystroke of a search share one read this long.
 const CACHE_SECS: u64 = 120;
+
+/// How long `/api/stack` waits on a cold read. `fleet-bench rules` re-measures each register row,
+/// and its two `fleet-bench kpi` rows run to their 20 s timeout, so a cold read takes 25 s or more
+/// (105 s before the rules read ran a shared measure head once, ar-7784). Past this the page gets
+/// "still reading" at once, and the read goes on to fill the cache and announce it.
+const COLD_WAIT: std::time::Duration = std::time::Duration::from_secs(2); // mechanism: a page answers in about this
 
 /// The view keys, as the page keeps them in its URL: Skills' bare, Flows' `f`-prefixed, Agents'
 /// `g`-prefixed, Hooks' `k`-prefixed and Rules' `r`-prefixed (static/stack.js `STACK_TABLES`).
@@ -115,14 +121,28 @@ fn render(s: &Stack, q: &Query) -> String {
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
 }
 
-impl Cache {
-    /// The view `q` asks for, over the shared read and outside its lock.
-    pub async fn get(&self, q: Query) -> String {
-        self.read()
-            .await
-            .map_or_else(|e| failed(&["rows"], e), |s| render(&s, &q))
+/// The view `q` asks for, over the shared read and outside its lock. A cold read (the server just
+/// started, before `warm::rest` filled it) is answered "still reading" past `COLD_WAIT`; when it
+/// lands, a `ready` event has the open page read again.
+pub async fn list(s: crate::Shared, q: Query) -> String {
+    let read = async move { s.stack.read().await };
+    let late = |r: &Result<Arc<Stack>, String>| {
+        if r.is_ok() {
+            cache::ready("stack");
+        }
+    };
+    match within(COLD_WAIT, read, late).await {
+        Some(Ok(Ok(st))) => render(&st, &q),
+        Some(Ok(Err(e)) | Err(e)) => failed(&["rows"], e),
+        None => failed(
+            &["rows"],
+            "still reading the stack (the server just started); it draws when the read lands"
+                .into(),
+        ),
     }
+}
 
+impl Cache {
     /// Flow `name`'s doc section, read from its file now so an edit shows on the next open, and
     /// whether it has a picture. A name the table does not list is an error.
     pub async fn flow(&self, name: String) -> Result<String, String> {
@@ -157,7 +177,7 @@ impl Cache {
             .ok_or_else(|| format!("no flow {name}"))
     }
 
-    /// The kept read the tab's views are cut from; `warm::rest` fills it at start (3.6 to 6.7 s cold).
+    /// The kept read the tab's views are cut from; `warm::rest` fills it at start.
     pub async fn read(&self) -> Result<Arc<Stack>, String> {
         let read = off(|| stack::read(&stack::Paths::from_env(), &System, hub_core::jobs::now()));
         self.0.get((), read).await

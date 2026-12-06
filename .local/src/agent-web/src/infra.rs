@@ -15,7 +15,7 @@ use hub_core::table::{Row, View};
 use serde::Serialize;
 use serde_json::{json, Map, Value};
 
-use crate::cache::{off, ReadCache};
+use crate::cache::{off, within, ReadCache};
 
 /// Prometheus evaluates the rules every minute; a second tab or a reload inside this window is
 /// served the last answer instead of asking again. Alertmanager is asked in the same gather, so
@@ -62,17 +62,18 @@ const PROVIDERS_WAIT: std::time::Duration = std::time::Duration::from_secs(2); /
 
 pub(crate) async fn providers() -> Value {
     use hub_core::providers::Providers;
-    let fill = tokio::spawn(async {
+    let fill = async {
         let read = off(|| providers_doc(&hub_core::providers::read()));
         match PROVIDERS.get_if((), read, |d| d["error"].is_null()).await {
             Ok(d) => (*d).clone(),
             Err(e) => providers_doc(&Providers::failed(e)),
         }
-    });
-    match tokio::time::timeout(PROVIDERS_WAIT, fill).await {
-        Ok(Ok(d)) => d,
-        Ok(Err(e)) => providers_doc(&Providers::failed(format!("the read failed: {e}"))),
-        Err(_) => providers_doc(&Providers::failed("still reading; the next poll shows it")),
+    };
+    // The page polls, so a late read needs no announcing.
+    match within(PROVIDERS_WAIT, fill, |_| ()).await {
+        Some(Ok(d)) => d,
+        Some(Err(e)) => providers_doc(&Providers::failed(format!("the read failed: {e}"))),
+        None => providers_doc(&Providers::failed("still reading; the next poll shows it")),
     }
 }
 

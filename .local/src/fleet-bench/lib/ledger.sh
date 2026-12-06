@@ -391,10 +391,19 @@ rules_source() {
 # rules_states -> each register row, one JSON object a line, with form, anchored, value, limited, err, holds, moved, dead, restates, state.
 rules_states() {
   [ -s "$RULES_REGISTER" ] || return 0
-  local src anchor cmd enf value anchored limited err enforcer why rc text srcs
-  local -A RULES_SRC_REF=() texts=()
+  local src anchor cmd enf value anchored limited err enforcer why rc text srcs head out hrc
+  local -A RULES_SRC_REF=() texts=() seen=() shared=() heads=()
   err=$(mktemp) || return 1
   srcs=$(mktemp -d) || { rm -f "$err"; return 1; }
+  # A plain command that heads two or more measures' pipelines (`<head> | <filter>`) runs once per
+  # read, and each row's filter reads its output: 13 hook rows ran the same 3 to 9 s
+  # `agentctl-session-outcomes worst --by hook` each, and the Stack tab's read took 105 s (ar-7784).
+  while IFS= read -r cmd; do
+    head=${cmd%% | *}
+    [ "$head" != "$cmd" ] && [[ $head =~ ^[[:alnum:]\ _./~=:,-]+$ ]] || continue
+    [ -z "${seen[$head]+x}" ] || shared[$head]=1
+    seen[$head]=1
+  done < <(jq -r '.measure // empty | gsub("\n"; " ")' "$RULES_REGISTER")
   while IFS=$'\x1f' read -r src anchor cmd enf; do
     src="${src/#\~/$HOME}"
     # Keyed with a leading @, so a row with no source is a key too.
@@ -408,9 +417,24 @@ rules_states() {
     else anchored=false
     fi
     value="" limited=false why=""
-    if [ -n "$cmd" ]; then
+    head=${cmd%% | *}
+    if [ -n "$cmd" ] && [ -n "${shared[$head]+x}" ]; then
+      if [ -z "${heads[$head]+x}" ]; then
+        out="$srcs/head.${#heads[@]}"
+        timeout "$RULES_MEASURE_TIMEOUT" bash -c "$head" >"$out" 2>"$out.err" </dev/null
+        heads[$head]="$? $out"
+      fi
+      read -r hrc out <<<"${heads[$head]}"
+      # The head's stderr comes first, as in the one pipeline, so a rate limit it hit still reads.
+      value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$err.f" | tail -1; exit "${PIPESTATUS[0]}")
+      rc=$?
+      cat "$out.err" "$err.f" >"$err"
+      if [ "$hrc" = 124 ]; then rc=124 value=""; fi
+    elif [ -n "$cmd" ]; then
       value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
       rc=$?
+    fi
+    if [ -n "$cmd" ]; then
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
         || grep -i 'github\.com' "$err" | grep -qiE "$RULES_UNANSWERED_RE"; then
@@ -459,7 +483,7 @@ rules_states() {
           elif .layer != "" then "layer"
           elif .enforcer | IN("missing", "bad", "dead") then "enforcer" else "ok" end)'
   local rc=$?
-  rm -rf "$err" "$srcs"
+  rm -rf "$err" "$err.f" "$srcs"
   return "$rc"
 }
 
