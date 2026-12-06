@@ -687,7 +687,7 @@ cmd_trainee_pool() {
   # The floor's own gate, read now: shut with its reason, or open. Its
   # room read (ACCT_ROWS), when it made one, gives the sources their slots; room --json exits 1 with no
   # account to pick, its answer still whole, so only an unreadable answer leaves the slots unknown.
-  rooms=${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}
+  rooms=$(acct_rows)
   jq -e '.sources | type == "array"' <<<"$rooms" >/dev/null 2>&1 ||
     { echo "trainee pool: claude-acct room --json gave no answer, so no source shows its slots" >&2; rooms=null; }
   trainee_floor_why
