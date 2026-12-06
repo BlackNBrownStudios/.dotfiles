@@ -278,8 +278,8 @@ cmd_sprint_stalled() {
     rm -f "$seen_f"
     echo "promote or dispatch is held (agent-hold), so no sprint row is stalled"; return 0
   fi
-  # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
   stall_reads linked board || return 2
+  # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
   jq -e 'has("sprints")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
   cands=$(VERDICTS=/dev/null SUGGEST=1 SPRINT_ONLY=1 cmd_candidates | jq -c 'select(.lane == "agent"
     and (.gate_wait // "") == "" and (.off // "") == "")')
@@ -328,7 +328,7 @@ plan_wait() {
   printf '%s' "$s"
 }
 
-# stall_reads <linked var> <board var> -- after load_gates, sets the caller's two named locals: <linked var> to one
+# stall_reads <linked var> <board var> -- loads the gates, then sets the caller's two named locals: <linked var> to one
 # "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json; the reads every
 # probe of open rows starts from. rc 2 with an `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
 stall_reads() {
@@ -394,11 +394,13 @@ cmd_requested_stalled() {
 # `row_state` gives one open agent row its state, the owner that moves it, whether that owner is live, and why: the
 # first fit of started, parent, project off, shaping, human (a kind off, an ask or rbw gate, a park), waits (a gate or a
 # scope hold) and ready; a row no state fits has state and owner none. A gate that never clears, or a human row no ask
-# puts to the human, is not live. `chain` is the least fixpoint over #after/ links between agent rows: a row waiting on
+# puts to the human, is not live; an #rbw/ gate is asked when an open ask names its entry as a whole word. Shaping by
+# size or brief skips an epic, as TOO_BIG_JQ does. `chain` is the least fixpoint over #after/ links between agent rows: a row waiting on
 # one whose owner is not live is not live either, a cycle included. The output is {board_unowned_rows, counts, rows}:
 # the rows with no live owner, the count per state and owner, and every row, those with no live owner first.
 ROW_STATE_JQ='
-($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l | $c[0] as $c | $pk[0] as $pk | $g[0] as $g | $offp[0] as $offp
+($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
+| ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $pk[0] as $pk | $g[0] as $g | $offp[0] as $offp
 | .open_of as $oo
 | def st($s; $o; $live; $why): {state: $s, owner: $o, live: $live, why: $why};
 def human($live; $why): st("human"; "the human, by one ask"; $live; $why);
@@ -407,11 +409,11 @@ def row_state:
   | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
   | ([$pk[$k][]? | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))][0]) as $park
   | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
-     if (.size // "" | ascii_downcase) | IN("l", "xl") then "size \(.size | ascii_upcase)" else empty end,
-     if .unbriefed == true then "no brief" else empty end] as $shape
+     if (.type // "") != "epic" and ((.size // "" | ascii_downcase) | IN("l", "xl")) then "size \(.size | ascii_upcase)" else empty end,
+     if (.type // "") != "epic" and .unbriefed == true then "no brief" else empty end] as $shape
   | [$open[] | if .st == "dead" then "#\(.t) never clears: \(.why)"
       elif (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and no ask puts it to the human"
-      elif (.t | startswith("rbw/")) and ((.t | split("/") | last) as $e | $asks | contains($e) | not) then "#\(.t) has no open ask for the human to add it"
+      elif (.t | startswith("rbw/")) and ($aw[.t | split("/") | last] | not) then "#\(.t) has no open ask for the human to add it"
       else empty end] as $bad
   | if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
@@ -461,7 +463,8 @@ cmd_row_state() {
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
   bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
-  [[ "${bar:=0}" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
+  [ -n "$bar" ] || { echo "unreadable: no board_unowned_rows_max in $KPI_THRESHOLDS or the settings store"; return 2; }
+  [[ "$bar" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   # shellcheck disable=SC2064
   trap "rm -rf '$facts'" RETURN

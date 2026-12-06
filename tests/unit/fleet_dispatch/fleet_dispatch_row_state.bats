@@ -7,9 +7,16 @@
 
 load 'main'
 
+# kpi_bar <n> -- the kpi-thresholds file row-state reads its bar from, with board_unowned_rows_max=<n>.
+kpi_bar() {
+  export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
+  printf 'board_unowned_rows_max=%s\n' "$1" > "$KPI_THRESHOLDS"
+}
+
 # contract_board -- game agent rows, one per state of the table with a live owner (gm-*) and one per unowned shape (go-*),
 # with what each needs: an item, an ask, rbw, verdicts, inbox-plan on; and one row of arc, a project that is off.
 contract_board() {
+  kpi_bar 0
   export DISPATCH_OFF_PROJECTS=arc
   mkdir -p "$SANDBOX/repos/arc"
   project game beta "$SANDBOX/repos/game"
@@ -40,7 +47,7 @@ contract_board() {
   row game agent go-11 "- [ ] fix(game): the other half $T #after/go-10 <!-- id:go-11 -->"
   row game agent go-12 "- [ ] fix(game): sent to improve $T <!-- id:go-12 -->"
   board_item gm-2 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
-  stub agent-ask 'printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 to rbw?\n"'
+  stub agent-ask 'printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 and infra/key20 to rbw?\n"'   # key20 is not key2: an ask names a key as a whole word
   verdict game agent gm-9 skip
   verdict game agent go-7 skip
   verdict game agent go-8 failed
@@ -96,16 +103,18 @@ contract_board() {
 }
 
 @test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) is the planner's and unowned on the board; a briefed M row is ready" {
+  kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
   row game agent gs-1 "- [ ] feat(game): the whole store #size/l $T <!-- id:gs-1 -->"
   row game agent gs-2 "- [ ] fix(game): no words on it #size/s $T <!-- id:gs-2 -->"
   row game agent gs-3 "- [ ] feat(game): split me first #size/m $T #plan <!-- id:gs-3 -->"
   row game agent gs-4 "- [ ] fix(game): a small briefed one #size/m $T <!-- id:gs-4 -->"
+  row game agent gs-5 "- [ ] epic(game): the big one #size/l $T <!-- id:gs-5 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for k in gs-1 gs-2 gs-4; do board_row game agent "$k" '[]' '["done looks like: it works"]'; done
+  for k in gs-1 gs-2 gs-4 gs-5; do board_row game agent "$k" '[]' '["done looks like: it works"]'; done
   board_row game agent gs-3 '["plan"]' '["done looks like: it works"]'
-  jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | if .id == "gs-2" then .unbriefed = true | .details = [] else . end' \
+  jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | if .id == "gs-2" then .unbriefed = true | .details = [] elif .id == "gs-5" then .type = "epic" else . end' \
     "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run cmd_row_state --dry-run
   assert_failure 1
@@ -114,10 +123,14 @@ contract_board() {
   assert_line --regexp '^  gs-3 \(game\): shaping, owner the planner: #plan, waits on inbox-plan, but inbox-plan is off .+ \[unowned\]$'
   # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
   assert_line '  gs-4 (game): ready, owner dispatch'
-  assert_line --index -1 'board_unowned_rows=3'
+  # An epic sized L is not too big, as dispatch's TOO_BIG_JQ reads it: this fixture's kind policy holds it, not its size.
+  assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, and no ask puts it to the human [unowned]'
+  assert_line '  shaping, the planner: 3 (3 unowned)'
+  assert_line --index -1 'board_unowned_rows=4'
 }
 
 @test "row-state: negative control, a healthy gated row is not flagged and the same row with a dead clearer is; the KPI bar sets the rc" {
+  kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   gate_ask a1 pending
   row game agent gm-1 "- [ ] fix(game): waits on the ask $T #ask/a1 <!-- id:gm-1 -->"
@@ -135,13 +148,14 @@ contract_board() {
   assert_line '  gm-2 (game): waits, owner the clearer of its gate: #after/gm-1, whose owner is not live [unowned]'
   assert_line --index -1 'board_unowned_rows=2'
   # At the bar it is a report, not a trip.
-  printf 'board_unowned_rows_max=2\n' > "$SANDBOX/kpi-thresholds"
-  KPI_THRESHOLDS="$SANDBOX/kpi-thresholds" run cmd_row_state --dry-run
+  kpi_bar 2
+  run cmd_row_state --dry-run
   assert_success
   assert_line --index -1 'board_unowned_rows=2'
 }
 
 @test "row-state: it takes --dry-run alone until P3, and a failed read is unreadable (rc 2), never a count" {
+  kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): plain $T <!-- id:gm-1 -->"
   run cmd_row_state
@@ -160,10 +174,15 @@ contract_board() {
   assert_failure 2
   assert_output 'unreadable: fleet-dispatch candidates failed'
   unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
-  printf 'board_unowned_rows_max=lots\n' > "$SANDBOX/kpi-thresholds"
-  KPI_THRESHOLDS="$SANDBOX/kpi-thresholds" run cmd_row_state --dry-run
+  kpi_bar lots
+  run cmd_row_state --dry-run
   assert_failure 2
   assert_output --partial 'unreadable: board_unowned_rows_max'
+  # A bar that is missing is unreadable too, never a bar of 0.
+  : > "$KPI_THRESHOLDS"
+  run cmd_row_state --dry-run
+  assert_failure 2
+  assert_output --partial 'unreadable: no board_unowned_rows_max in '
   stub agent-queue 'exit 1'
   run cmd_row_state --dry-run
   assert_failure 2
@@ -171,6 +190,7 @@ contract_board() {
 }
 
 @test "row-state: an #rbw/ gate reads the open asks, and an ask list that fails is unreadable, not every key unasked" {
+  kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   gate_rbw
   row game agent gm-1 "- [ ] fix(game): a key $T #rbw/infra/key1 <!-- id:gm-1 -->"
