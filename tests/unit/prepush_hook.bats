@@ -230,7 +230,7 @@ realrepo() {
   git -C "$W" add staged.sh
   printf '# edited\n' >>"$W/.local/lib/uncomment.sh"
   (cd "$W" && LINT_SHELLCHECK_BIN="$W/sc" tests/lint.sh --changed)
-  run grep -v '^-' "$CALLS"
+  run bash -c 'grep -v "^-" "$1" | LC_ALL=C sort' _ "$CALLS"
   assert_output $'.local/lib/uncomment.sh\ncommitted.sh\nstaged.sh'
   : >"$CALLS"
   run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh committed.sh' _ "$W"

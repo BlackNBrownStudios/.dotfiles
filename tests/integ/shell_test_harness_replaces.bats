@@ -158,6 +158,12 @@ LINT_TREE=(
     run expect deny "$w" "${LINT_TREE[@]}"
     assert_success
   done
+  run expect deny "$WT/tests" './lint.sh' 'bash lint.sh' 'lint.sh 2>&1 | tail' './docker.sh lint'
+  assert_success
+  run expect allow "$WT/tests" './lint.sh --changed' 'bash lint.sh --only a.sh' './docker.sh --image'
+  assert_success
+  run expect allow /home/u/src/app/tests './lint.sh' './docker.sh lint'
+  assert_success
   for w in /home/u/src/app /home/u/.dotfiles-private /home/u/.worktrees/dotfiles-private-x /tmp; do
     run expect allow "$w" 'make lint' 'make -C tests lint' 'tests/lint.sh'
     assert_success

@@ -58,7 +58,15 @@ metadata:
       use: "lint what the branch changes: `tests/lint.sh --changed`, or `tests/lint.sh --only <file>...`. The push lints the changed shell files too (.githooks/pre-push), and the PR's lint job runs the whole tree"
       setting: test-suite
       where: '(?:^|/)(?:\.dotfiles|dotfiles-(?!private-)[^/]+)(?:/|$)'
-      why: "a whole-tree lint is shellcheck over 630 files, 249 CPU-s on one core for 4.6 minutes (2026-12-05), and agent sessions ran it about 15 times a day while CI runs it on every PR; the changed files take seconds (ar-7708)"
+      why: &lint "a whole-tree lint is shellcheck over 630 files, 249 CPU-s on one core for 4.6 minutes (2026-12-05), and agent sessions ran it about 15 times a day while CI runs it on every PR; the changed files take seconds (ar-7708)"
+    # the same lint run from inside a dotfiles tests dir. Not covered: a command aimed at a dotfiles
+    # tests/ path from another repo's cwd, which `where` cannot see.
+    - match: |-
+        (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:\./)?(?:lint\.sh(?=[\s;&|)]|$)(?!\s+--(?:only|changed)(?=[\s;&|)]|$))|docker\.sh\s+lint(?=[\s;&|)]|$))
+      use: "lint what the branch changes: `./lint.sh --changed`, or `./lint.sh --only <file>...`. The push lints the changed shell files too (.githooks/pre-push), and the PR's lint job runs the whole tree"
+      setting: test-suite
+      where: '(?:^|/)(?:\.dotfiles|dotfiles-(?!private-)[^/]+)/tests/?$'
+      why: *lint
     # cargo test with no name filter, no --test target and no --no-run.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?cargo(?:\s+[-+][^\s;&|()`\n]+)*\s+(?:test|nextest\s+run)(?=[\s;&|)]|$)(?!(?:\s+(?:(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?=[\s=;&|)]|$))-[^\s;&|()`\n]*))*\s+(?:(?![-<>]|\d*[<>])[^\s;&|()`\n]+|--no-run(?=[\s;&|)]|$)))

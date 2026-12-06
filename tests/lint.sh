@@ -52,8 +52,11 @@ case "${1-}" in
     base=$(git merge-base HEAD origin/main) || { echo "lint: no merge base with origin/main (git fetch origin)" >&2; exit 1; }
     listed=$(tests/lint-files.sh) || exit 1
     # A diff against a commit reads the working tree, so it holds committed, staged and unstaged changes.
-    mapfile -t FILES < <(comm -12 <(git diff --name-only "$base" | sort -u) <(sort -u <<<"$listed"))
+    # quotePath off: lint-files.sh prints raw paths, and a quoted one would never match.
+    mapfile -t FILES < <(comm -12 <(git -c core.quotePath=false diff --name-only "$base" | sort -u) <(sort -u <<<"$listed"))
     echo "lint: --changed names ${#FILES[@]} shell file(s) against $(git rev-parse --short "$base")"
+    mapfile -t untracked < <(git -c core.quotePath=false ls-files --others --exclude-standard)
+    [ "${#untracked[@]}" -eq 0 ] || { echo "lint: not checked, git does not track them (git add to include):"; printf '  %s\n' "${untracked[@]}"; }
     ;;
   '')
     mapfile -t FILES < <(tests/lint-files.sh)
@@ -206,7 +209,7 @@ else
 fi
 
 if [ "${#FILES[@]}" -eq 0 ]; then
-  echo "shellcheck: no shell file named (--only)"
+  echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
   if "$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]}"; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
