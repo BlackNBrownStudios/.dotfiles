@@ -1,5 +1,5 @@
-//! The rows under the Projects tab: every project's rows (human sheet, agent board, playtest,
-//! open under their sheet sections then the closed ones, and each profile's Focus, read-only),
+//! The rows under the Projects tab: every project's rows (human sheet and agent board, open
+//! under their sheet sections then the closed ones, and each profile's Focus, read-only),
 //! and add, start, done, drop, move, edit and tag on the open ones, and reopen on a closed one.
 //!
 //! `notes` is the sheets' only writer. The read and the writes go through `hub_core::tasks`,

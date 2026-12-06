@@ -1,49 +1,8 @@
-//! the ptask, row, knowledge and playtest subcommand handlers
+//! the ptask, row and knowledge subcommand handlers
 
 use super::*;
 use config::Profile;
 use logging::Logger;
-
-/// The three verbs `ptask --playtest` takes. Everything else acts on releases, which playtest.md
-/// does not have, or adds a row, which nothing does since the lane was retired (2026-12-01), so it
-/// is refused rather than run against the sheet.
-pub(super) fn playtest_op(sub: Option<PtaskCmd>, exact: bool) -> Result<playtest::Op> {
-    Ok(match sub {
-        None
-        | Some(PtaskCmd::List {
-            version: None,
-            all: false,
-        }) => playtest::Op::List,
-        Some(PtaskCmd::Done {
-            children: Some(_), ..
-        })
-        | Some(PtaskCmd::Drop {
-            children: Some(_), ..
-        }) => bail!("--playtest rows have no children: drop --children"),
-        Some(PtaskCmd::Done { on: Some(_), .. }) => {
-            bail!("--playtest done takes no --on: a playtest row closes today")
-        }
-        Some(PtaskCmd::Done {
-            proof,
-            unverified,
-            query,
-            ..
-        }) => playtest::Op::Done {
-            proof,
-            unverified,
-            pick: Pick::new(&query.join(" "), exact)?,
-        },
-        Some(PtaskCmd::Drop {
-            why, dup, query, ..
-        }) => playtest::Op::Drop {
-            stamp: project_tasks::drop_stamp(why.as_deref(), dup.as_deref())?,
-            pick: Pick::new(&query.join(" "), exact)?,
-        },
-        _ => bail!(
-            "--playtest takes list, done and drop only (no add, releases or details: no --to, --version, --all or --detail)"
-        ),
-    })
-}
 
 /// `notes row parse|types|id` ([`row_cmd`]) is one of them.
 /// The commands that need no profile, run before one is resolved: the row grammar (agent-queue

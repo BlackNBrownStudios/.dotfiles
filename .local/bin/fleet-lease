@@ -61,7 +61,7 @@ UNITS="${FLEET_LEASE_UNITS:-agent-web.service}"
 # writer goes here or in fleet_lease.bats's every-node list, which fails until it is in one.
 TEXTFILES="${FLEET_LEASE_TEXTFILES:-fleet_bench.prom fleet_projects.prom fleet_after_merge.prom fleet_sessions.prom claude_acct.prom day_log.prom}"
 # product-metrics' outputs: its lane holds the tools lease, so a machine without it removes these.
-TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom playtest_feedback.prom}"
+TOOLS_TEXTFILES="${FLEET_LEASE_TOOLS_TEXTFILES:-store_reviews.prom store_sales.prom sentry_issues.prom}"
 # The machines `fleet` lives on, first choice first, one a line (content: the private overlay's
 # agentctl/lease-homes). A holder hands `fleet` to the first of them that is ready (fleet-node home) when
 # that is not itself; with no file, or none ready, it keeps it. `tools` has no order: it stays where the

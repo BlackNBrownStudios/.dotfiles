@@ -45,7 +45,6 @@ mod meeting;
 mod outbox;
 mod outbox_cmd;
 mod phone;
-mod playtest;
 mod project_space;
 mod project_sweep;
 mod project_tasks;
@@ -192,10 +191,6 @@ enum Cmd {
         /// before or after the verb (`ptask <name> reopen --agent ...` parses too)
         #[arg(long, global = true)]
         agent: bool,
-        /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `done` and `drop` only: the lane is retired and nothing adds a row
-        #[arg(long, conflicts_with = "agent")]
-        playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
@@ -211,8 +206,8 @@ enum Cmd {
     /// the board is one click away.
     Board {
         /// Print every open row of every project as JSON instead of writing the board:
-        /// the human and agent sheets' open-version rows and the playtest checks, across all
-        /// profiles. READ-ONLY. The feed the board UIs read; the row shape is in the README
+        /// the human and agent sheets' open-version rows, across all profiles. READ-ONLY. The
+        /// feed the board UIs read; the row shape is in the README
         #[arg(long, conflicts_with = "agent")]
         json: bool,
         /// With --json: the feed's `done` lists the rows closed in the last N days, the
@@ -1383,55 +1378,6 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ptask(args: &[&str]) -> Result<playtest::Op> {
-        let argv = ["notes", "ptask", "demo", "--playtest"].iter().chain(args);
-        match Cli::try_parse_from(argv).expect("parses").cmd {
-            Cmd::Ptask { sub, exact, .. } => playtest_op(sub, exact),
-            _ => unreachable!(),
-        }
-    }
-
-    #[test]
-    fn playtest_takes_three_verbs_and_refuses_the_rest() {
-        assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
-        assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
-        assert!(matches!(
-            ptask(&["done", "--proof", "pr:7", "arena"]),
-            Ok(playtest::Op::Done { .. })
-        ));
-        assert!(matches!(
-            ptask(&["drop", "--why", "cut", "arena"]),
-            Ok(playtest::Op::Drop { .. })
-        ));
-        for bad in [
-            &["start", "arena"][..],
-            &["sweep"],
-            &["promote", "arena"],
-            &["edit", "arena", "--text", "x"],
-            &["list", "--all"],
-            &["add", "arena"],
-            &["add", "--to", "v1.0.0", "arena"],
-            &["add", "--detail", "why", "arena"],
-        ] {
-            let e = ptask(bad).err().expect("refused").to_string();
-            assert!(
-                e.contains("--playtest takes list, done and drop only"),
-                "{bad:?}: {e}"
-            );
-        }
-        // the add flags the lane had are gone: clap refuses them
-        let argv = ["notes", "ptask", "demo", "add", "--pr", "7", "x"];
-        assert!(Cli::try_parse_from(argv).is_err());
-    }
-
-    #[test]
-    fn playtest_and_agent_are_exclusive() {
-        assert!(
-            Cli::try_parse_from(["notes", "ptask", "demo", "--playtest", "--agent", "list"])
-                .is_err()
-        );
-    }
 
     #[test]
     fn agent_parses_after_the_verb() {

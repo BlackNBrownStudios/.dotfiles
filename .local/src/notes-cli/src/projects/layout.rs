@@ -217,7 +217,6 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
     let (folded, left) = fold_loose_versions(&dir)?;
     moved += folded;
 
-    let prs = crate::playtest::fold_inline_prs(&dir)?;
     let board = align_agent_board(&dir)?;
     let windows = crate::window::migrate_sprints(&dir)?;
 
@@ -225,7 +224,7 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         "projects",
         &format!(
             "migrated {name}: relocated {relocated}, moved {moved}, \
-             playtest prs {prs}, windows {}, scores {}",
+             windows {}, scores {}",
             windows.committed, windows.scores
         ),
     );
@@ -234,7 +233,7 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         println!("{name}: {b}");
     }
     let nothing_moved = windows.committed == 0 && windows.scores == 0;
-    if relocated == 0 && moved == 0 && prs == 0 && board.is_none() && nothing_moved {
+    if relocated == 0 && moved == 0 && board.is_none() && nothing_moved {
         if left.is_empty() {
             println!("{name}: already consolidated - nothing to do");
         } else {
@@ -244,7 +243,6 @@ pub fn migrate(p: &Profile, log: &Logger, name: &str) -> Result<()> {
         println!(
             "migrated {name}: {relocated} ai/ note(s) -> agent/versions/, \
              {moved} note(s) -> versions/, \
-             {prs} playtest row(s) -> <!-- pr:N -->, \
              {} window(s) and {} score(s) -> sprints/",
             windows.committed, windows.scores
         );

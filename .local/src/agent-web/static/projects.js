@@ -452,7 +452,7 @@ function pDepartments(c) {
 // status, cadence and tracker, the lab's docs, the repo's docs, ADRs and CHANGELOG head, the agent's
 // plans, lessons, sessions and outcomes, the knowledge notes that name it, and its open asks and
 // queue items. A part with nothing says so; a source that failed is named in `errors`.
-const P_DOC_HEAD = `<tr><th data-role="lead">file</th><th>title</th><th>modified</th></tr>`;
+const P_DOC_HEAD = `<tr><th data-role="lead">file</th><th data-role="glance">title</th><th data-role="glance">modified</th></tr>`;
 const pDocRow = (d) => `<tr><td class="wrap">${esc(d.path)}</td><td class="wrap">${esc(shownFull(d.title))}</td><td class="muted">${esc(d.modified || "")}</td></tr>`;
 const pDocs = (id, title, docs, none) => secHead(id, title, docs.length) +
   (docs.length ? tblPanel(P_DOC_HEAD, docs.map(pDocRow)) : `<div class="kb-card muted">${esc(none)}</div>`);
@@ -477,7 +477,7 @@ function pKnowledge(pg) {
     secHead("p-space-lessons", "Lessons", a.lessons.count) + `<div class="kb-card muted">${esc(a.lessons.path || "No lessons file.")}</div>` +
     pDocs("p-space-sessions", "Sessions", a.sessions, "No session notes.") + pDocs("p-space-outcomes", "Outcomes", a.outcomes, "No outcomes.");
   html += secHead("p-space-notes", "Knowledge notes", s.knowledge.length) + (s.knowledge.length
-    ? tblPanel(`<tr><th data-role="lead">note</th><th>title</th><th>names it in</th></tr>`,
+    ? tblPanel(`<tr><th data-role="lead">note</th><th data-role="glance">title</th><th>names it in</th></tr>`,
       s.knowledge.map((n) => `<tr><td class="wrap">${esc(n.path)}</td><td class="wrap">${esc(shownFull(n.title))}</td><td class="muted">${esc(n.why)}</td></tr>`))
     : `<div class="kb-card muted">No knowledge note names this project.</div>`);
   // Home's Needs you is the one list of asks: the project's open asks are a count linking there.

@@ -99,7 +99,7 @@ test("what waits on you is one tile, the server's total, linking to Home, not a 
   vm.runInContext(`st.waiting = undefined`, ctx);
 });
 
-test("a session row leads with what its plan is called, and a phone sees phase and PRs, never its cost", () => {
+test("a session row leads with what its plan is called, and a phone sees phase, PRs and hours working, never its cost", () => {
   const bench = { sessions: [
     { target: "lab/unity-core-playground-agent-21:1", plan: "ucp-145", name: "ucp-145: first premium sets", phase: "5/6", prs_merged: 2, cost_usd: 3 },
     { target: "hub/dotfiles:4", phase: "1/1" },
@@ -108,7 +108,7 @@ test("a session row leads with what its plan is called, and a phone sees phase a
   assert.match(draw(rec({ bench })), /<h2 class="sec">Sessions with a time record <span class="n">2<\/span><\/h2>/);
   assert.match(draw(rec({ bench })), /with token use that day/, "the SESSIONS tile says it counts the day's usage rows, the table below only the timed ones");
   const heads = [...html.matchAll(/<th([^>]*)>([^<]*)<\/th>/g)].map((m) => [m[2], (m[1].match(/data-role="(\w+)"/) || [])[1] || "rest"]);
-  assert.deepEqual(heads.filter(([, r]) => r !== "rest").map(([l, r]) => `${l}:${r}`), ["what:lead", "phase:glance", "PRs:glance"]);
+  assert.deepEqual(heads.filter(([, r]) => r !== "rest").map(([l, r]) => `${l}:${r}`), ["what:lead", "phase:glance", "PRs:glance", "working:glance"]);
   assert.doesNotMatch(html, /cost|\$3/, "a session's cost is its row on Costs Spend");
   const rows = [...html.matchAll(/<tr><td[^>]*>([^<]*)<\/td>/g)].map((m) => m[1]);
   assert.deepEqual(rows, ["ucp-145: first premium sets", "dotfiles:4"], "a session with no plan says its target");
