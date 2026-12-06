@@ -60,7 +60,7 @@ head_runs_read() {
 # RERUN_START_BUDGET; past it, it stops at checks naming the run, the wait and its failed jobs. Status 1
 # when there is none; a job read that fails counts as none, so the caller's own wait goes on.
 rerun_stuck() {
-  local run jobs age id wf att failed what
+  local run jobs age id wf att failed what cap="$((RERUN_START_BUDGET / 60)).$((RERUN_START_BUDGET % 60 / 6))m"
   IFS=$'\t' read -r age id wf att failed < <(while IFS= read -r run; do
     gh_read jobs run view "$(jq -r .databaseId <<<"$run")" "${R[@]}" --json jobs </dev/null || continue
     jq -r --argjson r "$run" '(.jobs // []) as $j
@@ -69,8 +69,8 @@ rerun_stuck() {
          ([$j[] | select(.conclusion | IN("success", "skipped", "neutral") | not) | .name] | join(", "))] | @tsv' <<<"$jobs" 2>/dev/null || true
   done < <(jq -c '.[] | select((.status | IN("queued", "requested", "pending")) and (.databaseId // 0) > 0)' <<<"$1" 2>/dev/null) | sort -rn | awk 'NR == 1') || return 1
   what="the re-run of $wf run $id, asked for $(since "$age") ago"
-  [ "$age" -lt "$RERUN_START_BUDGET" ] || fail checks "$what, never started: it is still attempt $att with no new job, past the $(since "$RERUN_START_BUDGET") CI budget, so its failed jobs stand: ${failed:-none named}. gh run cancel $id${R[*]:+ ${R[*]}}, then gh run rerun $id${R[*]:+ ${R[*]}} --failed (or push), and re-run"
-  echo "checks: not green: $what, has not started (still attempt $att, no new job); waiting up to $(since "$RERUN_START_BUDGET")"
+  [ "$age" -lt "$RERUN_START_BUDGET" ] || fail checks "$what, never started: it is still attempt $att with no new job, past the $cap CI budget, so its failed jobs stand: ${failed:-none named}. gh run cancel $id${R[*]:+ ${R[*]}}, then gh run rerun $id${R[*]:+ ${R[*]}} --failed (or push), and re-run"
+  echo "checks: not green: $what, has not started (still attempt $att, no new job); waiting up to $cap"
   sleep "$CHECKS_QUEUED_POLL"
 }
 
