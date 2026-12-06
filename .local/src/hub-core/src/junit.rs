@@ -1107,8 +1107,6 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                     "testsuite" => {
                         let mut s = Suite {
                             tier: tier.to_string(),
-                            // bats names a suite by the path it was given: inside a CI
-                            // container that is `/__w/<repo>/<repo>/tests/...`
                             suite: crate::reading::in_repo(&attr(&attrs, "name")),
                             time: time(&attrs),
                             ..Default::default()

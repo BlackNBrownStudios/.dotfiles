@@ -228,7 +228,8 @@ fn failure_line(line: &str) -> String {
 }
 
 /// `s` with each CI workspace prefix dropped, so a test file reads as its path inside the repo
-/// (`/__w/.dotfiles/.dotfiles/tests/unit/x.bats` is `tests/unit/x.bats`).
+/// (`/__w/.dotfiles/.dotfiles/tests/unit/x.bats` is `tests/unit/x.bats`). bats names a suite by
+/// the path it was given, so inside a CI container a suite's name carries that prefix.
 pub fn in_repo(s: &str) -> String {
     WORKSPACE.replace_all(s, "").into_owned()
 }
