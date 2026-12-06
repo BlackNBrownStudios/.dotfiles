@@ -206,20 +206,9 @@ fn render(
         .find(|r| !q.sel.is_empty() && r.item.slug == q.sel);
     let sel_view = sel.map(|r| row_view(r, now));
     let old_stuck = q.s.eq_ignore_ascii_case("stuck");
-    let state = PICKS
-        .into_iter()
-        .find(|c| c.eq_ignore_ascii_case(q.s.trim()))
-        .or_else(|| old_stuck.then_some("running"))
-        .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
-        .unwrap_or("ready");
-    // Done is today's: what finished since local midnight. Log keeps the days before.
+    let state = state_of(q, old_stuck, sel);
     if state == "done" {
-        let midnight = hub_core::text::local_day_start(now.timestamp());
-        rows.retain(|r| {
-            r.item
-                .finished_at()
-                .is_some_and(|f| f.timestamp() >= midnight)
-        });
+        keep_today(&mut rows, now.timestamp());
     }
     // Up next has no stuck rows and draws no stuck tiles, so the filter is off there.
     let stuck_on = state != "ready" && (old_stuck || q.stuck == "1");
@@ -253,6 +242,27 @@ fn render(
         "needs_you": needs_you,
         "sel": sel_view,
     })
+}
+
+/// The state the table lists: the `s` asked, an old `s=stuck` as running, else the state of the
+/// item `sel` names, else up next.
+fn state_of(q: &QueueQuery, old_stuck: bool, sel: Option<&QueueRow<'_>>) -> &'static str {
+    PICKS
+        .into_iter()
+        .find(|c| c.eq_ignore_ascii_case(q.s.trim()))
+        .or_else(|| old_stuck.then_some("running"))
+        .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
+        .unwrap_or("ready")
+}
+
+/// Done is today's: what finished since local midnight. Log keeps the days before.
+fn keep_today(rows: &mut Vec<QueueRow<'_>>, now: i64) {
+    let midnight = hub_core::text::local_day_start(now);
+    rows.retain(|r| {
+        r.item
+            .finished_at()
+            .is_some_and(|f| f.timestamp() >= midnight)
+    });
 }
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items

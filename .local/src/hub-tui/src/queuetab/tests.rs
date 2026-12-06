@@ -933,7 +933,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
 #[test]
 fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     let r = hub_core::flow::Rail {
-        nodes: ["queued", "running", "review", "backlog", "done"]
+        nodes: ["queued", "running", "review", "backlog", "done", "waiting"]
             .iter()
             .map(|k| hub_core::flow::Node {
                 key: k.to_string(),
@@ -987,13 +987,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     // Done today is the table's own done chip, where Reopen is.
     v.follow(hub_core::flow::Pick::Node(&r.nodes[4]));
     assert_eq!(v.table.view.state, "done");
-    // NEGATIVE CONTROL: a view on another tab leaves the table's state as it is.
-    let mut elsewhere = r.nodes[4].clone();
-    elsewhere.table = Some(hub_core::flow::Target {
-        tab: "home",
-        state: "",
-        section: "",
-    });
-    v.follow(hub_core::flow::Pick::Node(&elsewhere));
+    // NEGATIVE CONTROL: waiting's view is Home's, so the table keeps its state.
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[5]));
     assert_eq!(v.table.view.state, "done");
 }

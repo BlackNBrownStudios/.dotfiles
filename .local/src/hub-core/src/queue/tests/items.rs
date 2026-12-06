@@ -692,6 +692,23 @@ fn a_candidate_starts_through_the_boards_start() {
     );
 }
 
+/// The repo a hold scopes: the first ref that names one, its forge name as written.
+#[test]
+fn an_items_repo_is_its_first_refs_forge_name() {
+    let pr = |p: &str| Item {
+        pr: Some(p.into()),
+        ..Default::default()
+    };
+    assert_eq!(pr("Kblack0610/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
+    assert_eq!(
+        pr("7 https://forge.example/o/game/pulls/12").repo(),
+        Some("game")
+    );
+    // Negative control: an older item's bare number names no repo.
+    assert_eq!(pr("1796").repo(), None);
+}
+
 #[test]
 fn a_done_item_shows_its_pr_its_cost_and_whether_anything_proves_it() {
     let item = |j: &str| parse(j).remove(0);
@@ -733,15 +750,6 @@ fn a_done_item_shows_its_pr_its_cost_and_whether_anything_proves_it() {
         twice.pr_link(),
         Some(("r#7".into(), Some("https://github.com/o/r/pull/7".into())))
     );
-    // The repo a hold scopes: the first ref that names one, its forge name as written.
-    assert_eq!(landed.repo(), Some(".dotfiles"));
-    assert_eq!(many.repo(), Some("home-config"));
-    assert_eq!(bare.repo(), None);
-    let page = Item {
-        pr: Some("7 https://forge.example/o/game/pulls/12".into()),
-        ..Default::default()
-    };
-    assert_eq!(page.repo(), Some("game"));
     assert!(!bare.merged() && !bare.unproven());
     assert_eq!(bare.pr_words().unwrap(), "PR #1796 merge not recorded");
     assert_eq!(landed.pr_words().unwrap(), "PR .dotfiles#1225 merged");
