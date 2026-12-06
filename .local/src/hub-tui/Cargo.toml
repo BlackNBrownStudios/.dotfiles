@@ -18,5 +18,7 @@ serde_json = "1"
 unicode-width = "0.2"
 
 [dev-dependencies]
+# The site list fixture (hub_core::sites::TEST_LIST).
+hub-core = { path = "../hub-core", features = ["fixtures"] }
 # The stage registry fixture (agent_core::stages::fixture) for the flow strip and Switches tests.
 agent-core = { path = "../agent-core", features = ["fixtures"] }

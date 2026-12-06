@@ -117,7 +117,7 @@ fn section(s: &Section, p: Palette, w: usize) -> Vec<Line<'static>> {
     if s.rows.is_empty() {
         let empty = match s.id {
             "needs" => "Nothing needs you.",
-            "stream" => "No reports today.",
+            "stream" => "No reports.",
             _ => return vec![],
         };
         let mut out = head(s.title, 0, p, w);
@@ -261,7 +261,7 @@ mod tests {
             40,
         ));
         assert!(t.contains(&"  Nothing needs you.".to_string()), "{t:?}");
-        assert!(t.contains(&"  No reports today.".to_string()), "{t:?}");
+        assert!(t.contains(&"  No reports.".to_string()), "{t:?}");
         assert!(!t.iter().any(|l| l.contains("DIGESTS")), "{t:?}");
         let t = text(&page(&view(), "today", Palette::default(), 30));
         assert!(t.iter().all(|l| l.chars().count() <= 30), "{t:?}");

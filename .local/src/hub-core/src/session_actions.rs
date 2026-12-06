@@ -357,7 +357,8 @@ pub fn argv(args: &[&str]) -> Vec<String> {
     args.iter().map(|a| a.to_string()).collect()
 }
 
-/// Runs one argv: its stdout, or its stderr (else its exit status) when it fails.
+/// Runs one argv: its stdout, or its stderr as `reading::failure` words it (else its exit status)
+/// when it fails.
 pub trait Runner {
     fn run(&self, argv: &[String]) -> Result<String, String>;
 
@@ -419,11 +420,12 @@ impl Runner for System {
         if out.status.success() || out.status.code().is_some_and(|c| ok.contains(&c)) {
             Ok(String::from_utf8_lossy(&out.stdout).into_owned())
         } else {
+            // A failure is shown on a page, so it is worded for a person there (`reading::failure`).
             let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
             Err(if err.is_empty() {
                 format!("{cmd}: {}", out.status)
             } else {
-                err
+                crate::reading::failure(&err)
             })
         }
     }

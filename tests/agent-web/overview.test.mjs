@@ -1,7 +1,7 @@
 // Unit tests for the Overview tab (.local/src/agent-web/static/overview.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
 // browser loads them; only the DOM is a stub. The read itself is hub_core::vitals, tested in Rust;
-// this checks how /api/vitals' and /api/overview's answers are drawn and that the tab reads only while it shows.
+// this checks how /api/vitals', /api/overview's and /api/directory's answers are drawn and that the tab reads only while it shows.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -18,6 +18,7 @@ const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventLis
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
+let dirNow = { sections: [], skipped: [] };
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -27,10 +28,10 @@ const ctx = vm.createContext({
   clearInterval() {},
   history: { replaceState() {} },
   location: { hash: "", pathname: "/", search: "" },
-  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : {}) }; },
+  fetch: async (path) => { reads.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (path === "/api/vitals" ? vitalsNow : path === "/api/overview" ? secsNow : path === "/api/directory" ? dirNow : {}) }; },
 });
 const page = readFileSync(new URL("../src/index.html", dir), "utf8");
-const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "cards.js", "overview.js"]);
+const scripts = new Set(["kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "cards.js", "overview.js"]);
 for (const f of [...page.matchAll(/static\/([a-z-]+\.js)/g)].map((m) => m[1]).filter((f) => scripts.has(f))) vm.runInContext(readFileSync(new URL(f === "kb-ui.js" ? "../../web-kit/kb-ui.js" : f, dir), "utf8"), ctx);
 const run = (src) => vm.runInContext(src, ctx);
 const settled = () => new Promise((r) => setImmediate(r));
@@ -46,8 +47,12 @@ const sections = () => [
   { site: "agents", title: "Agents", cards: [card("sessions", "Sessions"), card("flow", "Queue")] },
   { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
 ];
-const draw = async (d, secs = sections()) => {
-  vitalsNow = d; secsNow = secs; reads.length = 0;
+const directory = () => ({ sections: [
+  { id: "media", title: { role: "title", text: "Media" }, hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
+  { id: "ops", title: { role: "title", text: "Ops" }, hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
+], skipped: [] });
+const draw = async (d, secs = sections(), dir = { sections: [], skipped: [] }) => {
+  vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
   run("st.tab = 'kblab'");
   run("TABS.kblab").show();
   await settled(); await settled();
@@ -118,4 +123,30 @@ test("a failed vitals read says so under Agents, and the vitals show with the se
   assert.match(box.innerHTML, /<div class="cline muted" id="sec-vitals">vitals: reading\.\.\.<\/div>/);
   run(`ovst.data = ${JSON.stringify(answer(vitals()))}; ovst.secs = null; ovst.secsErr = 'boom'; drawOverview()`);
   assert.match(box.innerHTML, /id="sec-vitals".*boom/, "the vitals stay up when the sections fail");
+});
+
+test("the Directory comes last: every system under its section, each opening in a new tab", async () => {
+  const h = await draw(answer(vitals()), sections(), directory());
+  assert.ok(reads.includes("/api/directory"), reads.join(" "));
+  assert.ok(h.indexOf("sec-ops") < h.indexOf("sec-directory"), "after the cards");
+  assert.match(h, /<h2 class="sec" id="sec-directory">Directory <span class="n">3<\/span><\/h2>/);
+  assert.match(h, /<h3 class="sec">Media <span class="n">2<\/span><\/h3>.*Jellyfin.*Photos.*<h3 class="sec">Ops <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<td><a class="tl" href="https:\/\/jf.example" target="_blank" rel="noopener">Jellyfin<\/a><\/td><td class="muted">jf.example<\/td>/);
+  assert.match(h, /<th data-role="lead">system<\/th>/, "a phone keeps the name as each row's lead");
+});
+
+test("a host left out of the Directory is named, and an empty list says no data", async () => {
+  const h = await draw(answer(vitals()), sections(), { ...directory(), skipped: ["Status"] });
+  assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
+  assert.match(h, /Left out, no URL to open: Status/);
+  assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><div class="empty">no data<\/div>/);
+});
+
+test("a failed Directory read says why and keeps the last list", async () => {
+  await draw(answer(vitals()), sections(), directory());
+  run("ovst.dirErr = 'This agent-web has no site list set, so there is no Directory.'; drawOverview()");
+  assert.match(box.innerHTML, /no site list set, so there is no Directory\., showing the last read/);
+  assert.match(box.innerHTML, /Jellyfin/);
+  run("ovst.dir = null; drawOverview()");
+  assert.doesNotMatch(box.innerHTML, /Jellyfin|showing the last read/);
 });

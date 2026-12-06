@@ -231,7 +231,7 @@ fn a_product_with_no_sources_is_off_in_every_cell_and_infra_has_only_engineering
     assert_eq!(i.dept("ops").unwrap().cell, Cell::Off);
     assert!(i.dept("legal").is_none());
     assert_eq!((cov.red, cov.amber, cov.off), (1, 0, 10));
-    assert_eq!(cov.head(), "1 red  |  10 off");
+    assert_eq!(cov.head(), "1 red cell  |  10 off cells");
     let _ = std::fs::remove_dir_all(&root);
 }
 #[test]
@@ -440,7 +440,7 @@ fn a_due_department_with_nothing_of_its_own_is_red_and_numbers_feed_it() {
     );
     assert_eq!(
         cov.head(),
-        "5 red  |  4 off",
+        "5 red cells  |  4 off cells",
         "analytics, money, legal, engineering and ops are due; the other four have no row"
     );
     let series = |dept: &str, metric: &str, v: f64| Series {

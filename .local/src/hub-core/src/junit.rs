@@ -751,7 +751,10 @@ fn from_github(part: &Path, run: &PickRun) -> Result<(), String> {
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if !err.contains("no valid artifacts") {
-            return Err(format!("gh run download: {err}"));
+            return Err(format!(
+                "gh run download: {}",
+                crate::reading::failure(&err)
+            ));
         }
         std::fs::write(part.join(NONE_MARK), "").map_err(|e| e.to_string())?;
     }
@@ -975,9 +978,8 @@ fn tag_end(s: &str) -> Option<usize> {
     None
 }
 
-fn clip(mut s: String) -> String {
-    let s0 = s.trim().len();
-    s.truncate(s0);
+fn clip(s: String) -> String {
+    let mut s = crate::reading::in_repo(&s).trim().to_string();
     if s.len() > MESSAGE_BYTES {
         let mut cut = MESSAGE_BYTES;
         while !s.is_char_boundary(cut) {
@@ -1106,7 +1108,7 @@ fn parse_junit(xml: &str, tier: &str) -> Result<Vec<Suite>, String> {
                     "testsuite" => {
                         let mut s = Suite {
                             tier: tier.to_string(),
-                            suite: attr(&attrs, "name"),
+                            suite: crate::reading::in_repo(&attr(&attrs, "name")),
                             time: time(&attrs),
                             ..Default::default()
                         };

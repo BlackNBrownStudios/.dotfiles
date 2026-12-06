@@ -1214,6 +1214,40 @@ mod hosts {
     }
 
     #[tokio::test]
+    async fn the_directory_lists_the_systems_by_section_and_says_why_with_no_list() {
+        let (app, cookie) = app();
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/api/directory",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let d: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let titles: Vec<&str> = d["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["title"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
+        assert!(!body.contains("ntfy"), "an api host is not listed: {body}");
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("127.0.0.1:8799"),
+            "/api/directory",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("no site list set"), "{body}");
+    }
+
+    #[tokio::test]
     async fn a_host_not_in_the_list_is_a_404_and_builds_nothing() {
         let (app, cookie) = app();
         for host in [Some("hass.example"), Some("ops.example.evil"), None] {

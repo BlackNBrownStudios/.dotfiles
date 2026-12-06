@@ -918,13 +918,10 @@ fn projects_has_one_line_per_project_red_first_with_its_drill_down_link() {
         "beta",
         Some(("v0.5.0", "ok", NOW - 3600)),
     )]);
-    i.drill = [
-        (
-            "unity-core-playground",
-            "[[lab/projects/current/unity-core-playground/summary]]",
-        ),
-        ("orbit", "(anchor: ~/.agent/anchors/orbit.md)"),
-    ]
+    i.drill = [(
+        "unity-core-playground",
+        "[[lab/projects/current/unity-core-playground/summary]]",
+    )]
     .iter()
     .map(|(k, v)| (k.to_string(), v.to_string()))
     .collect();
@@ -933,7 +930,7 @@ fn projects_has_one_line_per_project_red_first_with_its_drill_down_link() {
             p,
             [
                 "unity-core-playground: 2 merged (1 fix), nightly Multi, Tests red. [[lab/projects/current/unity-core-playground/summary]]",
-                "orbit: 1 merged. (anchor: ~/.agent/anchors/orbit.md)",
+                "orbit: 1 merged.",
                 "shape-city: v0.5.0 beta deployed.",
             ],
             "{p:#?}"
