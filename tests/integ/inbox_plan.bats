@@ -169,7 +169,8 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   agent_sheet ''
   sheet '' '- a brand kit for the studio #from/ar-1\n- the menu lags #from/ar-1\n'
   leave 'brand kit' agent
-  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
+  # An agent board's door takes a split row only with its brief, and the planned row sized S or M.
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s", "goal": "the logos exist", "check": "the logo page shows them"}]}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
   assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"

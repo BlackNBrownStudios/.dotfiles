@@ -154,10 +154,12 @@ ANSWER_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   | [(.n | floor | tostring), (.action | s), (.id | s),
      (.line | if type == "number" then floor | tostring else "" end), (.project | s), (.lane | s),
      (if .plan == true then "1" else "" end), (.why | s), (.epic | s), (.own | s),
-     ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(",")), (if .by == "human" then "human" else "model" end)] | join("\u001f")'
+     ([.rows[]? | strings | s] | join("\u001e")), ([.projects[]? | strings | s] | join(",")), (if .by == "human" then "human" else "model" end), (.goal | s), (.check | s)] | join("\u001f")'
 
 # The exit file_line returns for the intake gate (see file_line in .local/src/inbox-triage/lib/ask.sh).
 GATE_RC=6
+# The exit `ptask file` gives when the board's door left the line in the Inbox (notes EXIT_INBOXED).
+DOOR_RC=4
 
 # An outbox line that answers an open row: `<id>: <words>`.
 # shellcheck disable=SC2016 # jq source, not shell

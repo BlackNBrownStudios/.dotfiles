@@ -72,8 +72,15 @@ STUB
 # sheet <inbox lines> <task lines>: scratch's sheet.
 sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"; }
 
-# answer <json line>...: what the model replies.
-answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
+# answer <json line>...: what the model replies, each file answer briefed.
+answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@" | briefed; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
+# briefed: the route model briefs each line it files (route.md "goal and check"), so a file answer
+# that names no goal gets one; a test of a line the model cannot brief gives `"goal": ""`.
+briefed() {
+  jq -rR '. as $l | (try fromjson catch null) as $o
+    | if ($o | type) == "object" and $o.action == "file" and ($o | has("goal") | not)
+      then $o + {goal: "the line is done as it asks", check: "a test shows it"} | tojson else $l end'
+}
 
 outbox() { printf '# Outbox\n\n## Outbox\n%b' "$1" >"$HOME/.notes/outbox.md"; }
 

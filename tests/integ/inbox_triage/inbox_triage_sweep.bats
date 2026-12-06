@@ -477,15 +477,17 @@ keyed_row_left() {
   refute_line --regexp 'show the Kelly cell on /book .*#of/sc-9'
 }
 
-@test "a split line the model calls a dup of its own #of/ parent files under that parent" {
+@test "a split line the model calls a dup of its own #of/ parent is not joined to it, and with no brief is left for the planner" {
   # ar-5549: ar-5404's split children were joined to their own parent rows as dups, so they vanished.
+  # A dup answer carries no brief, so the board's door leaves the line in the Inbox for the planner.
   sheet '- [ ] feat(ui): the stage cells on /book #of/sc-3 #size/m #normal #agent #from/ar-5404\n' \
     '- [ ] feat(ui): odds per stage on /book #pts/8 #size/l #normal <!-- id:sc-3 -->\n'
   answer '{"n": 1, "action": "dup", "id": "sc-3", "why": "same as the odds row"}'
   run "$TRIAGE"
   assert_success
   assert_output --partial 'names sc-3 as its own parent'
-  assert_output --partial 'filed 1, left 0, refused 0'
+  assert_output --partial 'left in the inbox for the planner: feat(ui): the stage cells on /book'
+  assert_output --partial 'filed 0, left 1, refused 0'
   run cat "$SHEET" "$PROJ/scratch/agent/README.md"
   assert_line --regexp '^- \[ \] feat\(ui\): the stage cells on /book .*#of/sc-3'
   assert_output --regexp 'odds per stage on /book .*id:sc-3'
@@ -802,14 +804,15 @@ keyed_row_left() {
 
 @test "--backlog: an improvement whose improvements.md write fails after the drop is reopened, not lost (ar-5182 review)" {
   sheet '' ''
-  agent_board '- [ ] c: a glow on the menu #low <!-- id:sc-3 -->\n'
+  # A ready row (typed, briefed): the reopen puts it back through the board's door.
+  agent_board '- [ ] chore(ui): a glow on the menu #low <!-- id:sc-3 -->\n  goal: the menu glows\n  check: the menu test passes\n'
   # a directory where the file goes: --check passes, the write after the drop cannot
   mkdir -p "$PROJ/scratch/improvements.md"
   answer '{"n": 1, "action": "improvement", "why": "polish"}'
   run "$TRIAGE" --backlog --project scratch
   assert_output --partial 'not written to improvements.md'
   refute_output --partial 'improvements 1'
-  grep -q '\[ \] c: a glow on the menu' "$PROJ/scratch/agent/README.md" || fail "the row is in neither place"
+  grep -q '\[ \] chore(ui): a glow on the menu' "$PROJ/scratch/agent/README.md" || fail "the row is in neither place"
 }
 
 @test "--backlog: health work is never an improvement: a stage criterion, a missing test and a CI fault with a number stay on the board, polish still leaves (ar-5401)" {

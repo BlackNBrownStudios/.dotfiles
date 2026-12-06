@@ -48,8 +48,9 @@ pub(crate) fn inbox_changed(p: &Profile) {
 /// The tag a human's want carries on the agent board, put there by the writer.
 pub(super) const WANT_TAG: &str = "#requested";
 
-/// What `ptask add` prints and exits with when it sent the row to the outbox instead of the
-/// sheet: no caller reads it as a written row (0) or a twin (3).
+/// What `ptask add` prints and exits with when it sent the row to the outbox or the Inbox instead
+/// of the sheet, and `ptask file` when the door left the line in the Inbox: no caller reads it as
+/// a written row (0) or a twin (3).
 pub const EXIT_INBOXED: i32 = 4;
 
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
@@ -918,6 +919,10 @@ pub(super) fn file_via(
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);
             }
+            Step::Unready(why) => {
+                eprintln!("{why}");
+                return Ok(EXIT_INBOXED);
+            }
         },
         (None, None) => unreachable!("a dup names its row and a skip returned above"),
     };
@@ -1074,6 +1079,8 @@ enum Step {
     Relink(Vec<String>),
     /// The intake gate refused the rows, for this reason.
     Gated(String),
+    /// The door refused them (QUEUE.md "Board contract"): the line stays in the Inbox, for this reason.
+    Unready(String),
 }
 
 /// The Rows filing on `dest`: the stamped block, then a standing link (which re-enters with the
@@ -1095,10 +1102,11 @@ fn build_rows(
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
     // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
-    // One line, the reason inbox-triage records as the refusal's why.
     if let Some((row, why)) = unready_block(dest.lane, &block) {
         let row = md::task_text(&row);
-        bail!("not ready for the agent board: {row} ({why}), so it stays in the Inbox");
+        return Ok(Step::Unready(format!(
+            "not ready for the agent board: {row} ({why}), so it stays in the Inbox"
+        )));
     }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {

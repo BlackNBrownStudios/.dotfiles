@@ -139,6 +139,7 @@ fn file_leaves_an_unready_line_in_the_inbox_and_files_a_ready_one() {
     };
     let o = file(&[]);
     refused_as_unready(&o);
+    assert_eq!(o.status.code(), Some(4), "inboxed: {}", err(&o));
     assert!(err(&o).contains("no brief"), "{}", err(&o));
     assert!(
         h.sheet().contains("- the pause menu feels slow"),

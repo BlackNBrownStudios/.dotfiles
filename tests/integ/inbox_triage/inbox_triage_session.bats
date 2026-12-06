@@ -324,10 +324,10 @@ propose() {
     '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
     >"$HOME/.local/state/notes/ingest.jsonl"
   sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
-    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/fault #size/l"], "lane": "agent"}' \
-    '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
+    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/fault #size/m"], "lane": "agent"}' \
+    '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
     '{"n": 5, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \
     '{"n": 6, "action": "file", "rows": ["fix(ui): the lobby list is slow #normal #why/fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
@@ -355,7 +355,7 @@ propose() {
 
 # The model's own dup verdict between two lines of one item is turned into a filing in code: the
 # prompt's word alone did not hold at 02:23 (ar-5824). The same words from the same item stay a dup.
-@test "session lines: a model dup of a sibling row or line of the same item files the line as its own row; a dup in the same words or from another item still joins" {
+@test "session lines: a model dup of a sibling row or line of the same item is not joined to it but left for the planner, having no brief; a dup in the same words or from another item still joins" {
   agent_board '- [ ] fix(notes): focus pass over the 32 notes rows, reds first #high <!-- id:sc-5 -->\n  was: fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n'
   sheet '- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-1\n' ''
   answer '{"n": 1, "action": "dup", "id": "sc-5", "why": "same focus pass"}' \
@@ -367,14 +367,18 @@ propose() {
   assert_output --partial 'line 1 and sc-5 are two lines of sc-9: filed as its own row, not as a dup'
   assert_output --partial 'line 2 and line 1 are two lines of sc-9: filed as its own row, not as a dup'
   agent="$PROJ/scratch/agent/README.md"
-  [ "$(grep -c '<!-- id:' "$agent")" = 3 ] || fail "not one row per pass: $(cat "$agent")"
-  grep -qE '^- \[ \] fix\(ci\): focus pass, CI: 65 rows' "$agent" || fail "the CI line was joined: $(cat "$agent")"
-  grep -qE '^- \[ \] fix\(rest\): focus pass, views: 43 rows' "$agent" || fail "the rest line was joined: $(cat "$agent")"
+  # A dup answer carries no brief, so the board's door leaves each line for the planner, unjoined.
+  [ "$(grep -c '<!-- id:' "$agent")" = 1 ] || fail "a line the door refuses was filed: $(cat "$agent")"
+  ! grep -q 'was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9' "$agent" || fail "the CI line was joined: $(cat "$agent")"
+  ! grep -q 'was: fix(rest)' "$agent" || fail "the rest line was joined: $(cat "$agent")"
+  [ "$(jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl" | grep -c '^plan: lane agent; the door: ')" = 2 ] \
+    || fail "not left for the planner: $(cat "$HOME/.local/state/notes/ingest.jsonl")"
   # NEGATIVE CONTROLS: line 3 (sc-5's own words) and line 4 (another item) join sc-5.
   [ "$(jq -r 'select(.action == "dup") | .id' "$HOME/.local/state/notes/ingest.jsonl" | uniq -c | tr -s ' ')" = ' 2 sc-5' ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
   grep -q '  was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-1' "$agent" || fail "the other item's line did not join: $(cat "$agent")"
   run inbox
-  refute_output --partial 'focus pass'
+  refute_output --partial 'notes: 32 rows'
+  refute_output --partial '#from/sc-1'
 }
 
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {
