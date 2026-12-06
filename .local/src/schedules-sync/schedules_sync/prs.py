@@ -18,7 +18,7 @@ from .ledger import job_key, newest_attempts, read_ledger, stale_why, write_ledg
 from .workflows import has_prs, read_repos
 
 
-sys.path.insert(0, LIB_DIR)
+sys.path.append(LIB_DIR)
 from agent_store import StoreError, store_dir  # noqa: E402  (.local/lib, found through config's LIB_DIR)
 
 try:

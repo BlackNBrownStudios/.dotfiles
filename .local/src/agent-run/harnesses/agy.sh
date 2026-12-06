@@ -38,9 +38,9 @@ harness_supports() {
 # harness_sandbox - build the srt settings once, before the run: the profile's, plus agy's binary,
 # its state dir (the login) and the jail's tmp. A missing srt tool or agy refuses. The settings go on exit.
 harness_sandbox() {
-  local why; why="$(sandbox_srt_refusal)"
+  local why store; why="$(sandbox_srt_refusal)"
   [ -z "$why" ] || { SANDBOX_WHY="srt cannot hold it: $why"; return 1; }
-  AGY_RUNS="${AGY_RUNS:-$(store_dir agy --write)/runs}" || { SANDBOX_WHY="no agy run dir: the store registry has none (store_dir agy)"; return 1; }
+  [ -n "${AGY_RUNS:-}" ] || { store="$(store_dir agy --write)" && AGY_RUNS="$store/runs"; } || { SANDBOX_WHY="no agy run dir: the store registry has none (store_dir agy)"; return 1; }
   mkdir -p "$AGY_RUNS/tmp" || { SANDBOX_WHY="no run dir $AGY_RUNS"; return 1; }
   AGY_SRT_SETTINGS="$(mktemp "$AGY_RUNS/srt-run.XXXXXX")" || { SANDBOX_WHY="no settings file in $AGY_RUNS"; return 1; }
   trap 'rm -f -- "$AGY_SRT_SETTINGS"' EXIT

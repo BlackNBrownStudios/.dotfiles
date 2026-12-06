@@ -513,7 +513,7 @@ rules_prose_problems() {
 # hold says so in writing, so the lesson is not silently one more prose rule). No lessons dir or CLI is no problem.
 rules_lesson_problems() {
   local lessons="${RULES_LESSONS_CMD:-$(dirname "$0")/lessons}" dir at seen enf title
-  dir="${RULES_LESSONS_DIR:-$(store_dir lessons)}" || return 2
+  dir="${RULES_LESSONS_DIR:-$(store_dir lessons)}" || { echo "lesson: no lessons store in the registry (store_dir lessons), so no lesson was checked"; return 0; }
   [ -d "$dir" ] && [ -x "$lessons" ] || return 0
   while IFS=$'\t' read -r at seen enf title; do
     [ "$enf" != - ] || enf=
