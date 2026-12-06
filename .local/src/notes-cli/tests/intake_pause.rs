@@ -378,10 +378,16 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
             .unwrap_or_else(|| panic!("no {needle}: {board}"))
             .to_string()
     };
-    let parent = line("id:dm-2 ");
+    // The write's sweep rolls a closed row off to the version note, as it does a drop's.
+    let note =
+        h.0.join("notes/projects/current/demo/agent/versions/v0.1.0.md");
+    let note = fs::read_to_string(note).unwrap_or_default();
+    assert!(!board.contains("id:dm-2 "), "{board}");
     assert!(
-        parent.starts_with("- [x]") && parent.contains("split -> dm-3, dm-4"),
-        "{board}"
+        note.lines().any(|l| l.starts_with("- [x]")
+            && l.contains("id:dm-2 ")
+            && l.contains("split -> dm-3, dm-4")),
+        "{note}"
     );
     for (id, title) in [
         ("dm-3", "the export stalls #"),
