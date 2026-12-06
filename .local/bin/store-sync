@@ -50,11 +50,11 @@ while [ $# -gt 0 ]; do
   esac
 done
 set -- "${args[@]+"${args[@]}"}"
-
 # What differs between the two stores is only here.
 case "$STORE_NAME" in
   agent)
-    STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
+    # shellcheck source=../lib/agent-store.sh
+    . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"; STORE="$(store_root)"
     CONF="${STORE_SYNC_CONF:-$HOME/.config/agentctl/store.env}"
     SSH_KEY="${STORE_SYNC_SSH_KEY:-$HOME/.ssh/id_agent_sync}"
     SYNC_DIR="$STORE/.sync"

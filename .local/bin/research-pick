@@ -24,7 +24,9 @@ set -uo pipefail
 . "${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.config/shared-hooks/project-name.sh}"
 
 : "${RESEARCH_FACETS:=$HOME/.config/agentctl/research-facets.json}"
-: "${RESEARCH_DIR:=$HOME/.agent/research}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+RESEARCH_DIR="${RESEARCH_DIR:-$(store_dir research --write)}" || exit 2
 : "${RESEARCH_MAP:=$(project_map_file)}"
 : "${RESEARCH_NEVER_DAYS:=60}"   # the staleness of a facet never picked
 : "${RESEARCH_CHURN_DAYS:=14}"   # the window recent commits are counted over

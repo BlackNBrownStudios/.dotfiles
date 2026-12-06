@@ -56,6 +56,8 @@ _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 . "$_fa_lib/prom-textfile.sh"
 # shellcheck source=../lib/prom.sh
 . "$_fa_lib/prom.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$_fa_lib/agent-store.sh"
 # shellcheck source=../lib/fleet-hosts.sh
 . "$_fa_lib/fleet-hosts.sh"
 # shellcheck source=../lib/agent-merge-proof.sh
@@ -569,7 +571,8 @@ agent_count() {
 # holder's fresh copy. Nothing, so no series, on a machine that is neither, or when that file is older than
 # FLEET_RUN_UNITS_FRESH_MIN or lacks the two numbers: a missing reading must not publish as 0 units, or as "null".
 run_units() {
-  local row hr="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/headroom.json"
+  local row hr
+  hr="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/headroom.json" || return 2
   if ! fleet-lease held >/dev/null 2>&1 && row=$(fleet_host "$FLEET_HOST"); then
     echo "$1 $(jq -r .max_live <<<"$row")"
   elif [ -n "$(find "$hr" -mmin "-$FLEET_RUN_UNITS_FRESH_MIN" 2>/dev/null)" ]; then

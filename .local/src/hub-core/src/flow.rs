@@ -157,6 +157,10 @@ pub struct Move {
     pub path: String,
     /// The main state a loop feeds, for its link; None for an exit.
     pub to: Option<String>,
+    /// The arrow whose switch governs it (flow.json `governed_by`); None for a move no arrow owns.
+    pub switch: Option<String>,
+    /// That arrow's hold stands.
+    pub held: bool,
 }
 
 /// One main state.
@@ -175,7 +179,7 @@ pub struct Node {
     pub stopped: bool,
     /// Where a click on the count goes (the chain's view): None for a count with no view of its own.
     pub to: Option<Target>,
-    /// The table its panel opens, or the tab that owns it (done to Log).
+    /// The table its panel opens: every state is a Flow section (the inbox `#flow/inbox`).
     pub table: Option<Target>,
     /// Why nothing can leave it.
     pub stop: Option<String>,
@@ -188,6 +192,9 @@ pub struct Node {
     pub moves: Vec<Move>,
     /// The flow verdict's lines about this state (`queue_verdict`), each with its Do.
     pub said: Vec<Said>,
+    /// The registry's actions on a row in this state (`flow.json` `actions`), which the Flow
+    /// table's opened row draws.
+    pub actions: Vec<String>,
 }
 
 /// One stage between two main states, drawn before the state it feeds.
@@ -202,7 +209,10 @@ pub struct Link {
     pub to: String,
     /// `agent backlog -> up next`.
     pub path: String,
+    /// Who moves work along it: what its hold stops.
     pub owner: String,
+    /// What goes through while it is held (flow.json `passes`), when anything does.
+    pub passes: Option<String>,
     /// The snapshot's 24h moves; None reads `-`.
     pub count: Option<u64>,
     pub state: LinkState,
@@ -510,14 +520,15 @@ fn sourced(
         "review" => (n(State::Review), queue_to("on a PR"), queue_to("on a PR")),
         // What waits on the human is Home's Needs you, the one place that lists and answers it.
         "waiting" => (n(State::Waiting), target("home", "", ""), None),
-        // Finished work is Log's. The count is the items shipped since local midnight
-        // (`Queue::done_today`), never the runs agent-queue's rolling `done_24h` counts.
+        // Today's finished items are the queue table's `done` chip, where Reopen is; Log keeps the
+        // days before. The count is the items shipped since local midnight (`Queue::done_today`),
+        // never the runs agent-queue's rolling `done_24h` counts.
         "done" => (
             queue
                 .and_then(|q| q.done_today(now))
                 .map(|d| d.shipped.to_string()),
-            target("log", "", ""),
-            target("log", "", ""),
+            queue_to("done"),
+            queue_to("done"),
         ),
         _ => (None, None, None),
     }
@@ -829,6 +840,7 @@ impl Ctx<'_> {
             problems,
             moves: vec![],
             said: vec![],
+            actions: st.actions.clone(),
         }
     }
 
@@ -923,6 +935,11 @@ impl Ctx<'_> {
                         .as_ref()
                         .and_then(|t| t.first())
                         .and_then(|t| self.at(t)),
+                    switch: m.governed_by.clone(),
+                    held: m
+                        .governed_by
+                        .as_deref()
+                        .is_some_and(|g| self.stages.stop(g).is_some()),
                 });
             }
         }
@@ -963,6 +980,7 @@ impl Ctx<'_> {
             to: self.at(&r.to).unwrap_or_else(|| r.to.clone()),
             path: r.path.clone(),
             owner: r.owner.clone(),
+            passes: r.passes.clone(),
             count: s.and_then(|s| s.moves_24h),
             state,
             hold: r.hold.clone(),

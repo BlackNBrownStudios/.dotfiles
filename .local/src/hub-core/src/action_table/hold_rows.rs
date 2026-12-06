@@ -9,12 +9,12 @@ pub(super) fn rows() -> [Def; 4] {
     [batch_take(), hold_set(), hold_release(), budget_raise()]
 }
 
-const HOURS: Param = Param {
+pub(super) const HOURS: Param = Param {
     name: "hours",
     kind: Kind::Word,
     required: true,
 };
-const REASON: Param = Param {
+pub(super) const REASON: Param = Param {
     name: "reason",
     kind: Kind::Text,
     required: false,
@@ -43,7 +43,8 @@ fn batch_take() -> Def {
     }
 }
 
-/// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day.
+/// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day,
+/// or with hours `released` stands until the human releases it (the Flow switch's offer, ar-7723).
 fn hold_set() -> Def {
     Def {
         name: "hold-set",
@@ -57,9 +58,15 @@ fn hold_set() -> Def {
         params: &[NAME, HOURS, REASON],
         cli: &["agent-hold set"],
         build: Build::Do(|_, a, ctx| {
-            let hours = a["hours"]
-                .parse::<u32>()
-                .map_err(|_| "hold-set: hours is not a number".to_string())?;
+            let hours = match a["hours"].as_str() {
+                settings_live::UNTIL_RELEASED => None,
+                h => Some(h.parse::<u32>().map_err(|_| {
+                    format!(
+                        "hold-set: hours is a number or {}",
+                        settings_live::UNTIL_RELEASED
+                    )
+                })?),
+            };
             let held = (ctx.holds)();
             if let Some(e) = held.error {
                 return Err(e);
@@ -72,6 +79,7 @@ fn hold_set() -> Def {
                 resource: a["target"].clone(),
                 hours,
                 reason: a.get("reason").cloned().unwrap_or_default(),
+                ..HoldReq::default()
             };
             Ok(vec![Step {
                 argv: settings_live::hold_argv(&req, (ctx.now)())?,
@@ -82,7 +90,7 @@ fn hold_set() -> Def {
     }
 }
 
-/// `agent-hold release <resource>` for a hold in force that is not a claim.
+/// `agent-hold release <resource> --by human` for a hold in force that is not a claim.
 fn hold_release() -> Def {
     Def {
         name: "hold-release",

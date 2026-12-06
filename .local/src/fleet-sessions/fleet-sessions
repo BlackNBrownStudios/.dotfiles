@@ -220,7 +220,7 @@ LEDGER="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
-ASK_ROOT="$(ask_root)"
+ASK_ROOT="$(ask_root)" || exit 2
 # The agent store: store-sync commits and pushes it every 15 minutes, so a file a session wrote
 # there (a lesson, a plan, its wind-down note) is never unlanded work. Counting it held finished
 # sessions STALLED and kept them on the pace target (2026-11-19).

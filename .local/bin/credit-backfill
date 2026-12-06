@@ -16,8 +16,10 @@
 # its last story's, so the pace counts date the work when it landed, not the day apply ran. Plan: why-is-so-litel-stateless-puppy.md, P4.
 set -uo pipefail
 
-CB_DIR="${CREDIT_BACKFILL_DIR:-$HOME/.agent/backfill}"
-CB_PLANS="${CREDIT_BACKFILL_PLANS:-$HOME/.agent/plans}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+CB_DIR="${CREDIT_BACKFILL_DIR:-$(store_dir backfill --write)}" || exit 2
+CB_PLANS="${CREDIT_BACKFILL_PLANS:-$(store_dir plans --write)}" || exit 2
 CB_LIVE_PLANS="${CREDIT_BACKFILL_LIVE_PLANS:-$HOME/.claude/plans}"
 HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 SYSTEMS_MD="${CREDIT_BACKFILL_SYSTEMS:-$HERE/../src/docs/systems.md}"

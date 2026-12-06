@@ -180,6 +180,17 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
 }
 
 #[test]
+fn each_state_carries_the_registrys_row_actions() {
+    let r = fresh();
+    assert_eq!(node_at(&r, "review").actions, ["item-requeue", "hold-repo"]);
+    assert_eq!(node_at(&r, "done").actions, ["item-reopen"]);
+    assert_eq!(
+        node_at(&r, "queued").actions,
+        ["dispatch-start", "item-return", "item-cancel"]
+    );
+}
+
+#[test]
 fn each_state_opens_its_table_and_each_link_joins_two_states() {
     let r = fresh();
     let tables: Vec<_> = r
@@ -195,7 +206,7 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
             Some(("flow", "state")),
             Some(("flow", "state")),
             Some(("flow", "state")),
-            Some(("log", ""))
+            Some(("flow", "state"))
         ]
     );
     let running = node_at(&r, "running");
@@ -481,6 +492,19 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     let promote = link_at(&r, "promote");
     assert_eq!(promote.state, LinkState::Held);
     assert!(promote.held.is_some());
+    assert_eq!(
+        promote.passes.as_deref(),
+        Some("the human's own Start on a row")
+    );
+    assert!(link_at(&r, "dispatch").passes.is_none());
+    // Each loop and exit names the arrow whose switch governs it, held while that hold stands.
+    let mv = |n: &str, id: &str| {
+        let m = node_at(&r, n).moves.iter().find(|m| m.id == id).unwrap();
+        (m.switch.clone(), m.held)
+    };
+    assert_eq!(mv("queued", "return"), (Some("promote".into()), true));
+    assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
+    assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_deref().unwrap();
     assert!(stop.contains("agent-hold release promote"), "{stop}");
     assert_eq!(
@@ -1108,9 +1132,21 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         if !found {
             bad.push(format!("{id}: table {table:?} is no layout section"));
         }
+        // The backlog is open agent board rows, so its actions are the Board's row verbs.
+        let board = if id == "backlog" {
+            crate::tasks::Row {
+                state: "open".into(),
+                lane: "agents".into(),
+                id: Some("ar-1".into()),
+                ..Default::default()
+            }
+            .actions()
+        } else {
+            Vec::new()
+        };
         for a in step["actions"].as_array().into_iter().flatten() {
             let a = a.as_str().unwrap_or_default();
-            if crate::action_table::find(a).is_none() {
+            if crate::action_table::find(a).is_none() && !board.contains(&a) {
                 bad.push(format!("{id}: action {a:?} is no action row"));
             }
         }
@@ -1136,10 +1172,13 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     let mut reg = registry_json();
     reg["states"][0]["table"] = "flow/nowhere".into();
     reg["arrows"][2]["actions"] = serde_json::json!(["dispatch-reap", "vanished"]);
+    // A Board row verb is no action on a queue item: it holds only on the backlog.
+    reg["states"][2]["actions"] = serde_json::json!(["prio"]);
     assert_eq!(
         home_problems(&reg),
         vec![
             r#"inbox: table "flow/nowhere" is no layout section"#.to_string(),
+            r#"queued: action "prio" is no action row"#.to_string(),
             r#"dispatch: action "vanished" is no action row"#.to_string(),
         ]
     );

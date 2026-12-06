@@ -217,6 +217,8 @@ fn new_state(
 
 #[tokio::main]
 async fn main() -> Result<()> {
+    // The queue table draws a `pts` column, so every list here joins the board rows' points.
+    hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
@@ -345,7 +347,6 @@ fn router(state: Shared) -> Router {
         .route("/api/reports", get(reports::get))
         .route("/api/reports/read", post(reports::read))
         .route("/api/queue", get(queue::list).post(queue::add))
-        .route("/api/queue/cancel", post(queue::cancel))
         .route("/api/queue/bump", post(queue::bump))
         .merge(settings::routes().merge(action::routes()))
         .merge(outbox::routes())

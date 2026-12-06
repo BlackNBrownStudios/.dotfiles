@@ -420,8 +420,7 @@ pub fn add_tag(line: &str, tag: &str) -> String {
 
 /// Remove `tag` from a line if it carries it. The inverse of [`add_tag`].
 ///
-/// Whole-token and comma-tolerant, matching [`has_legacy_ai_tag`]'s rule, so `#ai` never
-/// takes `#aid` with it. Only the text BEFORE a `<!-- ... -->` marker is considered: a tag
+/// Whole-token and comma-tolerant, so `#ai` never takes `#aid` with it. Only the text BEFORE a `<!-- ... -->` marker is considered: a tag
 /// inside a proof stamp is evidence someone wrote, not routing, and rewriting it would edit
 /// the record to satisfy a cosmetic rule.
 pub fn drop_tag(line: &str, tag: &str) -> String {
@@ -445,20 +444,6 @@ pub fn drop_tag(line: &str, tag: &str) -> String {
     } else {
         format!("{rebuilt} {marker}")
     }
-}
-
-/// True when the line carries a legacy `#ai` tag.
-///
-/// NOT A LANE SELECTOR. The lane is the FILE a row lives in (`<project>/agent/README.md`);
-/// nothing may route on this tag. It exists for two readers only: frozen `versions/*.md`
-/// notes, which carry the tag permanently as part of the record, and `--retire-ai-tag`,
-/// which needs to find it on the live sheets one last time.
-///
-/// Delimited deliberately: a bare `contains("#ai")` also matches `#aid`, the trap
-/// the retired task cockpit documented and then fell into anyway with its substring badge.
-pub fn has_legacy_ai_tag(line: &str) -> bool {
-    line.split_whitespace()
-        .any(|w| w.trim_end_matches(',') == "#ai")
 }
 
 /// Remove a `<!-- cu:ID -->` bridge marker from a line, collapsing the space it leaves behind.

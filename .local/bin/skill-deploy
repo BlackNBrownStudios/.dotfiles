@@ -22,9 +22,6 @@
 # name present in BOTH repos: silently preferring one would create the second
 # source of truth this whole split exists to avoid.
 #
-# The ONE exception is --adopt, and only for a directory this system provably
-# created itself: see adoptable() below.
-#
 # Layout-agnostic. A skill is "a directory containing SKILL.md", found at any
 # depth under .claude/skills, so both the flat <name>/ and the categorised
 # <category>/<name>/ layouts deploy to the same flat ~/.claude/skills/<name>.
@@ -37,20 +34,18 @@
 #   skill-deploy              create missing links, report what changed
 #   skill-deploy --dry-run    report only, touch nothing
 #   skill-deploy --quiet      print only changes and conflicts (for provisioning)
-#   skill-deploy --adopt      also replace stow-made link farms (see adoptable)
 set -uo pipefail
 
 SKILLS="${CLAUDE_SKILLS:-$HOME/.claude/skills}"
 # shellcheck source=../lib/dotfiles-repos.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/dotfiles-repos.sh"
 
-DRY=0 QUIET=0 ADOPT=0
+DRY=0 QUIET=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     --quiet)   QUIET=1 ;;
-    --adopt)   ADOPT=1 ;;
-    -h|--help) sed -n '2,38p' "$0" | sed 's/^# \?//'; exit 0 ;;
+    -h|--help) sed -n '2,36p' "$0" | sed 's/^# \?//'; exit 0 ;;
     *) printf 'skill-deploy: unknown option %s\n' "$arg" >&2; exit 2 ;;
   esac
 done
@@ -92,44 +87,7 @@ resolve_gone() {
   printf '%s%s\n' "$(readlink -f "$t")" "$tail"
 }
 
-# A real directory in $SKILLS is normally untouchable. The single exception is a
-# link farm: a directory whose every entry is a symlink resolving back into one
-# of the two repos. `stow --no-folding` produces exactly that shape when it
-# deploys .claude/skills - a real dir holding a per-file link - and it is a
-# strictly worse deployment than ours, because only the files that existed at
-# stow time are linked: add references/ to the source later and it never appears.
-#
-# Such a directory has no content of its own to lose, so replacing it with a
-# whole-directory symlink is information-preserving. Anything else - a real file,
-# a link pointing outside the repos, an empty dir - is NOT adoptable and still
-# reports CONFLICT. This is deliberately narrow: it exists to migrate a shape
-# this repo's own provisioning created, not to make --adopt a general override.
-adoptable() {
-  local d=$1 entry tgt found=0
-  [ -d "$d" ] && [ ! -L "$d" ] || return 1
-  shopt -s nullglob dotglob
-  local entries=("$d"/*)
-  shopt -u nullglob dotglob
-  [ ${#entries[@]} -gt 0 ] || return 1        # empty dir: not provably ours
-  for entry in "${entries[@]}"; do
-    [ -L "$entry" ] || return 1
-    # -m, not -f. `readlink -f` requires every component but the last to exist,
-    # so it FAILS on a farm whose target moved - which is precisely the farm most
-    # in need of adopting. After the category migration all three surviving farms
-    # pointed at <repo>/.claude/skills/<name>/SKILL.md, a directory that no longer
-    # existed, and -f rejected them as unadoptable. -m canonicalises without
-    # requiring existence, so a farm is judged on WHERE it points, not on whether
-    # that still resolves. A dangling link has even less to lose than a live one.
-    tgt=$(readlink -m "$entry" 2>/dev/null) || return 1
-    case "$tgt" in
-      "$PUB"/*|"$PRIV"/*) found=1 ;;
-      *) return 1 ;;
-    esac
-  done
-  [ "$found" = 1 ]
-}
-
-linked=0 already=0 conflict=0 adopted=0 relinked=0 removed=0
+linked=0 already=0 conflict=0 relinked=0 removed=0
 
 # Collision guard: a skill name defined in both repos is ambiguous, not a race.
 # Discovery is by SKILL.md rather than by directory so the flat and categorised
@@ -199,21 +157,8 @@ for name in $(printf '%s\n' "${!OWNER[@]}" | sort); do
   fi
 
   if [ -e "$link" ]; then
-    if adoptable "$link"; then
-      if [ "$DRY" = 1 ]; then
-        loud "WOULD ADOPT $name  (stow link farm -> whole-directory symlink)"
-        adopted=$((adopted + 1)); continue
-      elif [ "$ADOPT" = 1 ]; then
-        rm -rf -- "$link" || { loud "FAILED    $name  could not remove link farm"; conflict=$((conflict + 1)); continue; }
-        adopted=$((adopted + 1))
-      else
-        loud "CONFLICT  $name  is a stow link farm - rerun with --adopt to replace it"
-        conflict=$((conflict + 1)); continue
-      fi
-    else
-      loud "CONFLICT  $name  exists as a real path in $SKILLS - skipped"
-      conflict=$((conflict + 1)); continue
-    fi
+    loud "CONFLICT  $name  exists as a real path in $SKILLS - skipped"
+    conflict=$((conflict + 1)); continue
   fi
 
   if [ "$DRY" = 1 ]; then
@@ -249,6 +194,6 @@ for link in "$SKILLS"/*; do
   removed=$((removed + 1))
 done
 
-say "skill-deploy: $linked linked, $already already correct, $relinked relinked, $removed removed, $adopted adopted, $conflict conflict(s)"
+say "skill-deploy: $linked linked, $already already correct, $relinked relinked, $removed removed, $conflict conflict(s)"
 [ "$conflict" -gt 0 ] && exit 1
 exit 0

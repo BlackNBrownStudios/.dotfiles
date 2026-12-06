@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """sentinel-manifest — parse and validate a Sentinel watch manifest.
 
-Sentinel watches (~/.agent/watches/*.yaml) used to be parsed by a hand-rolled
+Sentinel watches (*.yaml in the `watches` store) used to be parsed by a hand-rolled
 `grep -m1 | sed` in watch-companion-loop. That parser could not read YAML block
 scalars, and it stripped one trailing quote character unconditionally. Both
 failures were silent and both were load-bearing:
@@ -19,7 +19,7 @@ failures were silent and both were load-bearing:
     2026-06-19 while both underlying systems were healthy.
 
 So: parse YAML with a YAML parser. This uses PyYAML (already installed) rather
-than `yq` (not installed on this box, and ~/.agent/lessons/dotfiles.md records
+than `yq` (not installed on this box, and the dotfiles lessons record
 the decision not to add it). A monitor that lies is worse than no monitor, and
 hand-rolled YAML is how this one came to lie.
 
@@ -62,7 +62,7 @@ Verbs
                  cannot read "could not look" as "none". stages.md's beta row "A Sentinel health watch"
                  is `[ -n "$(sentinel-manifest standing "$NAME")" ]`.
   tags [DIR]     "<watch>, TAB, <part>" for each name in each manifest's `flows:` list (DIR
-                 is ~/.agent/watches by default). `fleet-bench health` joins these with the
+                 is the `watches` store by default). `fleet-bench health` joins these with the
                  watch state; an unreadable manifest tags nothing, so its parts show
                  UNCOVERED rather than the watch vanishing without a word.
 
@@ -120,6 +120,9 @@ except ImportError:
         "  Debian: apt install python3-yaml\n"
         "  macOS:  uv pip install --python \"$(command -v python3)\" pyyaml"
     )
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from agent_store import store_dir  # noqa: E402
 
 
 # Keep ISO timestamps as plain strings — the caller passes them to `date -d`,
@@ -519,7 +522,7 @@ def cmd_parts():
 
 
 def cmd_tags(directory):
-    directory = directory or os.path.expanduser("~/.agent/watches")
+    directory = directory or store_dir("watches")
     try:
         files = sorted(f for f in os.listdir(directory) if f.endswith(".yaml"))
     except OSError as exc:
@@ -536,7 +539,7 @@ def cmd_tags(directory):
 
 
 def cmd_labels(directory):
-    directory = directory or os.path.expanduser("~/.agent/watches")
+    directory = directory or store_dir("watches")
     try:
         names = os.listdir(directory)
         # A paused twin of a live manifest is skipped, as the publisher's own watch loop reads the live one.
@@ -557,7 +560,7 @@ def cmd_labels(directory):
 
 
 def cmd_standing(project, directory):
-    directory = directory or os.path.expanduser("~/.agent/watches")
+    directory = directory or store_dir("watches")
     try:
         names = os.listdir(directory)
     except OSError as exc:

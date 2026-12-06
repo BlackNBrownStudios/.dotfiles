@@ -24,7 +24,7 @@
       verdicts of a merged PR past its window are kept in REVIEW_FINDINGS_CACHE (default
       ~/.cache/review-findings/label.json) and not read again; a --now run skips that cache.
 
-The record (REVIEW_FINDINGS, default ~/.agent/reviews/findings.jsonl) is append-only, one JSON
+The record (REVIEW_FINDINGS, default findings.jsonl in the `reviews` store) is append-only, one JSON
 object a line. A review line: {kind: "review", rid, at, reviewer, repo, root, branch, head, pr,
 level, findings}. A finding line carries the same keys but findings, plus file, line, category,
 severity, summary and ctx, ctx_n: the hash and line count of the finding's neighbourhood, the
@@ -43,8 +43,11 @@ import sys
 import time
 from datetime import datetime
 
-RECORD = os.environ.get("REVIEW_FINDINGS") or os.path.expanduser("~/.agent/reviews/findings.jsonl")
 LIB = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib")
+sys.path.insert(0, LIB)
+from agent_store import store_dir  # noqa: E402
+
+RECORD = os.environ.get("REVIEW_FINDINGS") or os.path.join(store_dir("reviews", write=True), "findings.jsonl")
 # Lines each side of a finding's line that identify it: the finding counts as fixed when any of
 # them changes. Wider over-counts an unrelated edit nearby as a fix; narrower misses a fix one
 # line over. Revisit when the lane's precision moves on a change that touched no flagged line.

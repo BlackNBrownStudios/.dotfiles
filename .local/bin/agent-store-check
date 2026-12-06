@@ -7,8 +7,8 @@
   agent-store-check list             each store: its writers, synced or local, what it holds
 
 The registry .config/agent-stores/stores.json names every store (a top-level entry of ~/.agent),
-its writer and what it holds; .local/lib/agent-store.sh (store_dir) and agent-core's `store`
-module resolve a name against it. `check` runs every part unless some are named:
+its writer and what it holds; .local/lib/agent-store.sh (store_dir), .local/lib/agent_store.py and
+agent-core's `store` module resolve a name against it. `check` runs every part unless some are named:
   --registry  each entry says what it holds and names its writer (`writer`, or `writers`, a list
               that is debt when it is not one file): a repo path that exists, `private:<path>` in
               the private overlay (skipped where it is not checked out), or `skill:<name>`
@@ -36,7 +36,7 @@ from rust_tests import is_rust_test_file  # noqa: E402
 REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 REGISTRY_REL = ".config/agent-stores/stores.json"
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
-HELPERS = {".local/lib/agent-store.sh", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
+HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
 PARTS = ["registry", "names", "paths", "dirs"]
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"

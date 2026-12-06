@@ -46,11 +46,11 @@ load 'run'
   assert_output --partial 'queued game: gm-1'
   assert_output --partial 'started game-agent-1'
   assert_called 'ptask game --exact start -- - [ ] fix crash on load'
-  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
   f=$(qitem running gm-1)
   [ -n "$f" ] || fail "the promoted item is not running"
   assert_equal "$(qfield "$f" from)" 'board:game:gm-1'
-  assert_equal "$(qfield "$f" priority) $(qfield "$f" lane) $(qfield "$f" profile) $(qfield "$f" area)" 'high human bnb fix crash on load'
+  assert_equal "$(qfield "$f" priority) $(qfield "$f" lane) $(qfield "$f" profile) $(qfield "$f" area)" 'high agent bnb fix crash on load'
   assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" model)" 'lab:game-agent-1 run opus'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   # The session lands through agent-land, which closes the item and its row: the brief names no ptask.

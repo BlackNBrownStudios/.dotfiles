@@ -7,7 +7,7 @@
 //! state its link's hold stops and amber when a gate paused it; a state is amber past its bound
 //! and red when nothing can leave it. The head, the one worst thing, leads under the title.
 
-use hub_core::flow::{Link, LinkState, Node, Pick, Rail, Toggle, Trouble};
+use hub_core::flow::{Link, LinkState, Move, Node, Pick, Rail, Toggle, Trouble};
 use ratatui::crossterm::event::KeyCode;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -231,7 +231,7 @@ fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
     for m in &n.moves {
         let c = m.count.map_or("-".to_string(), |c| c.to_string());
         out.push(Line::styled(
-            format!("  {} {} {c}: {}", m.kind, m.label, m.path),
+            format!("  {} {} {c}: {}{}", m.kind, m.label, m.path, move_switch(m)),
             p.dim(),
         ));
     }
@@ -258,10 +258,25 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
         format!("  {}, owner: {}", l.path, l.owner),
         p.dim(),
     ));
+    if let Some(g) = &l.passes {
+        out.push(Line::styled(
+            format!("  while held, gets through: {g}"),
+            p.dim(),
+        ));
+    }
     for f in &l.facts {
         out.push(Line::raw(format!("  {f}")));
     }
     trouble_lines(&l.problems, l.problems_n, v, p, out);
+}
+
+/// The switch that governs a loop or exit, after its path: `, dispatch switch (held)`.
+fn move_switch(m: &Move) -> String {
+    match &m.switch {
+        Some(s) if m.held => format!(", {s} switch (held)"),
+        Some(s) => format!(", {s} switch"),
+        None => String::new(),
+    }
 }
 
 fn detail(e: &Pick, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
@@ -450,7 +465,7 @@ pub fn lines(r: &Rail, v: &LineView, graph: bool, p: Palette, w: usize) -> Vec<L
 mod tests {
     use super::*;
     use crate::fit::plain;
-    use hub_core::flow::{Head, Move, Said, Sub, Target, Trouble};
+    use hub_core::flow::{Head, Said, Sub, Target, Trouble};
     use hub_core::vocab::Level;
 
     const P: Palette = Palette { no_color: true };
@@ -475,6 +490,7 @@ mod tests {
             problems: vec![],
             moves: vec![],
             said: vec![],
+            actions: vec![],
         }
     }
 
@@ -494,6 +510,7 @@ mod tests {
             to: to.into(),
             path: format!("{from} -> {to}"),
             owner: "fleet-dispatch".into(),
+            passes: None,
             count,
             state: LinkState::On,
             hold: key.into(),
@@ -524,6 +541,8 @@ mod tests {
             count: Some(64),
             path: "running -> up next".into(),
             to: Some("queued".into()),
+            switch: Some("dispatch".into()),
+            held: false,
         }];
         run.problems_n = 11;
         run.problems = vec![
@@ -640,7 +659,10 @@ mod tests {
             .unwrap();
         assert_eq!(t[caret - 3], t[2].replace("running", "RUNNING"));
         assert_eq!(t[caret], format!("{}^^^^^^^", " ".repeat(40)));
-        assert_eq!(t[caret + 1], "  loop requeue 64: running -> up next");
+        assert_eq!(
+            t[caret + 1],
+            "  loop requeue 64: running -> up next, dispatch switch"
+        );
         assert_eq!(t[caret + 2], "  Problems, 24h: 11");
         assert!(
             t.iter()

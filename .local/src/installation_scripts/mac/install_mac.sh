@@ -417,6 +417,8 @@ install_all() {
     step dotfiles   setup_git
     step dev        install_npm_packages
     step dotfiles   apply_dotfiles
+    # The private overlay on top: owners.private (the git hook dispatcher), Firefox's Tab Keeper policy
+    step dotfiles   setup_dotfiles_private
     step dotfiles   setup_ai_memory
 
     # System configuration

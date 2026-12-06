@@ -689,19 +689,16 @@ apply_dotfiles() {
 # linking, which is the whole reason it owns this tree alone.
 #
 # Called from BOTH apply_dotfiles and setup_dotfiles_private on purpose. Only
-# install_wsl, install_arch and the generic install_all call setup_dotfiles_private;
-# mac, debian and android call apply_dotfiles only, so hooking just the private path
+# install_wsl, install_arch, install_mac and the generic install_all call setup_dotfiles_private;
+# debian and android call apply_dotfiles only, so hooking just the private path
 # would leave those machines with no skills at all. The script is idempotent by
 # construction, so running it twice is a no-op, and it links whichever repos
 # exist - a public-only machine gets the public half and nothing dangles.
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
     [ -x "$sd" ] || return 0
-    # --adopt replaces link farms left by older revisions of this repo, when stow
-    # still owned .claude/skills. It only ever touches a directory whose every
-    # entry is a symlink into one of the two repos; a real skill directory still
-    # reports CONFLICT. Non-fatal: a conflict must not abort an install.
-    "$sd" --adopt --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
+    # Non-fatal: a conflict must not abort an install.
+    "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }
 
 # Clone + stow the PRIVATE overlay (~/.dotfiles-private) on top of the public repo.

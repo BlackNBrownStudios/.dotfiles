@@ -15,8 +15,11 @@
 # resumes, unpark_pr_waits). The 15-minute `fleet-dispatch run` stays the resync that catches a wake the rounds missed.
 #
 # Never fails and never waits: a wake that is not written is read by the next timed pass.
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 dispatch_wake() {
-  local d="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
+  local d
+  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
   [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
 }

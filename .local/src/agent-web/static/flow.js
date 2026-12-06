@@ -5,8 +5,9 @@
 // (`open`) starts picked; a click picks another, the same one again shuts it. A state is amber
 // past its bound and red when nothing can leave it; a link is red when a hold stops it and amber
 // when a gate paused it. A link's switch holds or releases its stage (`hold-set`,
-// `hold-release`), asked first and undone from its toast. The hub draws the same builder
-// (`flowline.rs`) and writes no hold.
+// `hold-release`), asked first and undone from its toast; a running link's panel also offers a hold
+// until released, for a stage the human closes until they say so (ar-7723). The hub draws the same
+// builder (`flowline.rs`) and writes no hold.
 
 // A step's view: the Flow tab's one table under its state's chip, or the tab it names on its chip.
 // A tab can carry its section (`projects/all`), so it takes the nested slot, which keeps the slash.
@@ -53,6 +54,9 @@ function railLink(l, open) {
 // The switch's own hold, never the Settings Hold form's draft: a span from HOLD_HOURS
 // (hub-core settings_live; agent-web assets.rs checks it) and a reason that says where it came from.
 const RAIL_HOLD = { hours: 4, reason: "held from Flow" };
+// The panel's other span: no end, so only a release ends it (hub-core `UNTIL_RELEASED`); the
+// hold-age watch pages it after a week (agent-hold `HUMAN_RELEASED_AGE_DAYS`).
+const RAIL_UNTIL = "released";
 // The write in flight (a link key), its refusal, and the toast of the last one with its Undo.
 const rsw = { busy: "", msg: "", toast: null };
 let railToastTimer = 0;
@@ -88,7 +92,11 @@ function railClick(t, r, paint) {
   const l = r?.links.find((k) => k.key === b.dataset.switch);
   if (!l || rsw.busy) return true;
   const held = { target: l.hold, hours: String(RAIL_HOLD.hours), reason: RAIL_HOLD.reason }, free = { target: l.hold };
-  if (l.switch === "hold") {
+  if (l.switch === "hold" && b.dataset.until === RAIL_UNTIL) {
+    railWrite(l.key, "hold-set", { ...held, hours: RAIL_UNTIL },
+      `Hold ${l.label} until you release it? Nothing moves ${l.path} until you release it here or with agent-hold release ${l.hold} --by human; the hold-age watch reminds you after 7 days.`,
+      { text: `${l.label} held until released (was on).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
+  } else if (l.switch === "hold") {
     railWrite(l.key, "hold-set", held, `Hold ${l.label} for ${RAIL_HOLD.hours} hours? Nothing moves ${l.path} until the hold ends or is released.`,
       { text: `${l.label} held for ${RAIL_HOLD.hours} hours (was on).`, undo: { key: l.key, name: "hold-release", body: free } }, paint);
   } else if (l.switch === "release") {
@@ -118,8 +126,10 @@ function railProblems(e, view) {
     (more > 0 ? `<div class="muted">and ${more} more</div>` : "") : view && `<div>${view}</div>`;
 }
 
-// A loop or exit that leaves the state: its words, 24h count (`-` unread) and path.
-const railMove = (m) => `<div>${esc(m.kind)} ${esc(m.label)} <b>${esc(m.count ?? "-")}</b>: ${esc(m.path)}</div>`;
+// A loop or exit that leaves the state: its words, 24h count (`-` unread), path, and the stage
+// switch that governs it (flow.json `governed_by`), held while that stage's hold stands.
+const railMove = (m) => `<div>${esc(m.kind)} ${esc(m.label)} <b>${esc(m.count ?? "-")}</b>: ${esc(m.path)}` +
+  (m.switch ? `, <span class="muted">${esc(m.switch)} switch${m.held ? " (held)" : ""}</span>` : "") + `</div>`;
 
 // A held link's stop is hub-core's whole sentence (`held by human since ... until ...: why`).
 const railCap = (s) => s.charAt(0).toUpperCase() + s.slice(1);
@@ -129,14 +139,18 @@ function railStop(e, isLink) {
   return `<div class="rstop">${esc(text)}</div>` + (isLink && e.switch === "locked" ? `<div class="muted">A session's claim: its holder releases it.</div>` : "");
 }
 
-// The picked entry's panel lines: why it stopped, a link's path and owner, its facts, the views
-// its subs open elsewhere, its moves (a state's loops and exits) and its problems. A view on the
-// Flow tab itself is the table under the panel, so only another page's gets an `open` link.
+// The picked entry's panel lines: why it stopped, a link's path and owner (what its hold stops)
+// with what gets through while it is held (`passes`) and its hold until released, its facts, the
+// views its subs open elsewhere, its moves (a state's loops and exits) and its problems. A view on
+// the Flow tab itself is the table under the panel, so only another page's gets an `open` link.
 function railPanel(e, isLink) {
   const off = e.table && !(e.table.tab === "flow" && e.table.section);
   const view = off ? ` <a class="glink" href="${esc(flowHref(e.table))}">open</a>` : "";
   const stop = railStop(e, isLink);
-  const where = isLink ? `<div class="muted">${esc(e.path)}${e.owner ? `, owner: ${esc(e.owner)}` : ""}</div>` : "";
+  const until = isLink && e.switch === "hold"
+    ? `<div><button class="btn sm" data-switch="${esc(e.key)}" data-until="${RAIL_UNTIL}"${rsw.busy ? " disabled" : ""}>Hold until released</button></div>` : "";
+  const where = isLink ? `<div class="muted">${esc(e.path)}${e.owner ? `, owner: ${esc(e.owner)}` : ""}</div>` +
+    (e.passes ? `<div class="muted">While held, gets through: ${esc(e.passes)}</div>` : "") + until : "";
   const subs = isLink ? "" : e.subs.filter((s) => s.to).map((s) => `<div><a class="glink" href="${esc(flowHref(s.to))}">${esc(s.text)}</a></div>`).join("");
   return `<div class="rdetail">${stop}${where}` + e.facts.map((f) => `<div>${esc(f)}</div>`).join("") + subs +
     (isLink ? "" : e.moves.map(railMove).join("")) + railProblems(e, view) + `</div>`;
