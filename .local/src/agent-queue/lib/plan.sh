@@ -418,6 +418,7 @@ phases_resolve() {
     echo "agent-queue: $(fm_get "$f" slug): a phase line it was filed for is gone from $plan, or written twice, so phases: $cur is kept (agent-queue set $(fm_get "$f" slug) phases=<N>)" >&2
   elif [ -n "$now" ] && [ "$now" != "$cur" ]; then
     fm_set "$f" phases "$now"
+    store_hook   # a show, a read verb, arms no hook of its own: this write still syncs at exit
     echo "agent-queue: $(fm_get "$f" slug): phases: $cur -> $now, where its lines sit in $plan now" >&2
   fi
 }
