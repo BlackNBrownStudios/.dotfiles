@@ -762,7 +762,7 @@ mod tests {
         red["ci"] = json!("FAILURE");
         let mut draft = pr(".dotfiles", 8, AT);
         draft["draft"] = json!(true);
-        let i = item("a", "running", json!({"pr": "Kb/.dotfiles#7"}));
+        let i = item("a", "done", json!({"status": "ok", "pr": "Kb/.dotfiles#7"}));
         let rows = work(&[i], vec![("2026-11-08", json!({"open": [red, draft]}))]);
         let row = |slugged: bool| {
             let r = rows.iter().find(|r| r.slug.is_some() == slugged).unwrap();
@@ -781,8 +781,8 @@ mod tests {
 
     #[test]
     fn a_rows_type_is_never_lost_and_an_id_only_pr_title_is_never_blank() {
-        let typed = item("fix(hub): mend the table", "running", json!({}));
-        let own = item("b", "running", json!({"type": "chore"}));
+        let typed = item("fix(hub): mend the table", "done", json!({"status": "ok"}));
+        let own = item("b", "done", json!({"status": "ok", "type": "chore"}));
         let mut ids = pr(".dotfiles", 9, AT);
         ids["title"] = json!("fix(x): ar-186");
         let mut deps = pr(".dotfiles", 10, AT);

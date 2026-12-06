@@ -660,9 +660,9 @@ mod tests {
             v["needs_you"], 1,
             "the badge counts waiting whatever the view"
         );
-        // NEGATIVE CONTROL: a chip the table does not list (waiting is Home's, done Log's)
-        // falls back to up next, never to an empty or a mixed table.
-        for s in ["done", "needs%20you", "all", "nonsense"] {
+        // NEGATIVE CONTROL: a chip the table does not list (waiting is Home's) falls back to up
+        // next, never to an empty or a mixed table.
+        for s in ["needs%20you", "all", "nonsense"] {
             let v = render(mixed(), &qs(&format!("s={s}")), now);
             assert_eq!(
                 (&v["state"], slugs(&v)),
