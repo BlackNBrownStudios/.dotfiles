@@ -50,7 +50,9 @@ pub fn env_dir(var: &str, name: &'static str) -> PathBuf {
 }
 
 /// The store `name` under a given `home` (`<home>/.agent/<name>`), for a caller that holds an
-/// injected home instead of this process's, as `paths::state_under` is for the state home.
+/// injected home instead of this process's, as `paths::state_under` is for the state home. It does
+/// not read `$AGENT_STORE_DIR`, which belongs to this process: a caller with an injected home is a
+/// test fixture or reads another user's tree, and either names its own home.
 pub fn under(home: &Path, name: &'static str) -> PathBuf {
     known(name);
     home.join(".agent").join(name)

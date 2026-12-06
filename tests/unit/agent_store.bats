@@ -114,6 +114,8 @@ writer() {
   printf 'cat ~/.agent/foo/x\n' >"$R/.local/bin/c"
   # agent-core's literal resolvers panic on an unregistered name, so --names reads their names too.
   printf 'let a = store::path("p1");\nlet b = agent_core::store::env_dir("X_DIR", "e1");\nlet c = store::under(Path::new(h), "u1");\nlet d = agent_core::store_write_dir!("w1");\nlet e = store::path("holds");\n' >"$R/.local/src/tool/d.rs"
+  # rustfmt wraps a long call's arguments onto lines of their own.
+  printf 'let f = agent_core::store::env_dir(\n    "SOME_LONG_DIR",\n    "e2",\n);\n' >"$R/.local/src/tool/f.rs"
   stage
   run "$CHECK" check --names --root "$R"
   assert_failure
@@ -121,6 +123,7 @@ writer() {
   assert_output --partial "tally: spelled in .local/src/tool/b.py"
   assert_output --partial "foo: spelled in .local/bin/c"
   for n in p1 e1 u1 w1; do assert_output --partial "$n: spelled in .local/src/tool/d.rs"; done
+  assert_output --partial "e2: spelled in .local/src/tool/f.rs"
   refute_output --partial "holds: spelled"
 }
 

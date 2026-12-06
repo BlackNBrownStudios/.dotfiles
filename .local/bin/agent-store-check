@@ -52,8 +52,11 @@ HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\})"?/\.agent(?![\w-])|["']
 NAME_RES = [
     re.compile(r"\.agent/" + NAME),
     re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
-    # agent-core's resolvers of a literal name: path("x"), dir("x"), env_dir("VAR", "x"),
-    # under(home, "x"), store_write_dir!("x").
+]
+# agent-core's resolvers of a literal name: path("x"), dir("x"), env_dir("VAR", "x"),
+# under(home, "x"), store_write_dir!("x"). Matched over a file's whole code, since rustfmt wraps a
+# long call's arguments onto lines of their own.
+RESOLVER_RES = [
     re.compile(r"\bstore::(?:path|dir)\(\s*\"" + NAME + r"\""),
     re.compile(r"\bstore::env_dir\(\s*\"[^\"]*\",\s*\"" + NAME + r"\""),
     re.compile(r"\bstore::under\([^\"]*,\s*\"" + NAME + r"\""),
@@ -117,13 +120,18 @@ def scan_tree(root):
     spelled, names = [], {}
     for rel in code_files(root):
         hit = False
-        for ln in file_code_lines(root, rel):
+        lines = file_code_lines(root, rel)
+        for ln in lines:
             if HOME_RE.search(ln):
                 hit = True
             for rx in NAME_RES:
                 for m in rx.finditer(ln):
-                    n = m.group(1).rstrip(".")
-                    names.setdefault(n, rel)
+                    names.setdefault(m.group(1).rstrip("."), rel)
+        if rel.endswith(".rs"):
+            text = "\n".join(lines)
+            for rx in RESOLVER_RES:
+                for m in rx.finditer(text):
+                    names.setdefault(m.group(1), rel)
         if hit and rel not in LITERAL:
             spelled.append(rel)
     return spelled, names

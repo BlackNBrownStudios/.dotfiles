@@ -162,7 +162,7 @@ fn u_and_l_wait_for_a_snapshot_so_the_first_one_lands_folded() {
         (a.cv.tokens.open, a.cv.tokens.day, a.cv.langfuse),
         (None, false, None)
     );
-    assert!(screen(&mut a, 100, 60).contains("no snapshot in ~/.agent/token-usage"));
+    assert!(screen(&mut a, 100, 60).contains(crate::tokens::no_snapshot().trim()));
 }
 
 #[test]

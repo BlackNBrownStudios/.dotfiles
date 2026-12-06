@@ -231,8 +231,8 @@ fn repo_part(reg: Option<&project_map::Registry>, name: &str) -> Value {
 /// and `<name>.md` in lessons, each shown relative to the store root.
 fn agent_part(name: &str) -> Value {
     let base = agent_core::store::root();
-    let listing = |kind: &'static str, newest: bool| -> Vec<Doc> {
-        let root = agent_core::store::path(kind).join(name);
+    let listing = |store: PathBuf, newest: bool| -> Vec<Doc> {
+        let root = store.join(name);
         let mut files: Vec<PathBuf> = fs::read_dir(&root)
             .into_iter()
             .flatten()
@@ -264,9 +264,9 @@ fn agent_part(name: &str) -> Value {
     let lessons = agent_core::store::path("lessons").join(format!("{name}.md"));
     let lesson_text = fs::read_to_string(&lessons).unwrap_or_default();
     json!({
-        "plans": listing("plans", true),
-        "sessions": listing("sessions", true),
-        "outcomes": listing("outcomes", true),
+        "plans": listing(agent_core::store::path("plans"), true),
+        "sessions": listing(agent_core::store::path("sessions"), true),
+        "outcomes": listing(agent_core::store::path("outcomes"), true),
         "lessons": {
             "path": lessons.is_file().then(|| lessons.strip_prefix(&base).unwrap_or(&lessons).display().to_string()),
             "count": lesson_text.lines().filter(|l| l.starts_with("- ")).count(),

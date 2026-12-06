@@ -67,6 +67,14 @@ impl TokensView {
     }
 }
 
+/// The empty state's text: where the snapshot would be, as the token-usage store resolves.
+pub fn no_snapshot() -> String {
+    format!(
+        "  no snapshot in {}",
+        agent_core::paths::tilde(&hub_core::boards::token_usage_dir())
+    )
+}
+
 /// Where the tokens go: a head line with the week's total, and open, one window's two tables.
 pub fn tokens(
     t: Option<&Tokens>,
@@ -80,13 +88,7 @@ pub fn tokens(
         return vec![clip_line(
             Line::from(vec![
                 Span::styled(format!("  {TITLE}"), p.head()),
-                Span::styled(
-                    format!(
-                        "  no snapshot in {}",
-                        agent_core::paths::tilde(&hub_core::boards::token_usage_dir())
-                    ),
-                    p.warn(),
-                ),
+                Span::styled(no_snapshot(), p.warn()),
             ]),
             w,
         )];

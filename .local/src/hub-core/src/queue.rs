@@ -28,11 +28,6 @@ mod sessions;
 use sessions::session_name;
 
 mod memo;
-
-/// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
-pub fn store_dir() -> PathBuf {
-    agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue")
-}
 pub use memo::*;
 
 mod rows;
@@ -44,6 +39,11 @@ pub use write::*;
 mod candidates;
 pub use candidates::*;
 pub use sessions::{sessions, Health};
+
+/// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
+pub fn store_dir() -> PathBuf {
+    agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue")
+}
 
 /// The harness of an item, or a session, that names none.
 pub const HARNESS_DEFAULT: &str = "claude";
