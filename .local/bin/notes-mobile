@@ -4,7 +4,8 @@
 # With a PC named in ~/.config/notes-mobile/host, a tap resumes that PC's hub work session
 # as it was left (`tmx hop hub`); the NTS key on the Termux row then jumps to today's daily
 # note there (Prefix+C-n). One editor, nothing to sync. Without one, or when the PC cannot
-# be reached, it pulls, opens today's `~/.notes` daily note in neovim inside a persistent tmux session here, then pushes on exit.
+# be reached, it pulls, opens today's `~/.notes` daily note in neovim inside a persistent
+# tmux session here, then pushes on exit.
 # Designed for the Termux:Widget home-screen shortcut (~/.shortcuts/notes) but works on
 # any machine for testing.
 #
