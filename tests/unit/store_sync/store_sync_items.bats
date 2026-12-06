@@ -803,6 +803,56 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'merge-item %O %A %B %P'
 }
 
+# hold <machine> <since> <by> <reason>: what agent-hold set writes to holds/promote on that machine.
+hold() {
+  mkdir -p "$SANDBOX/$1/holds"
+  printf 'resource: promote\nkind: resource\nsince: %s\nby: %s\nroster: \ngranted: \nreason: %s\n' "$2" "$3" "$4" > "$SANDBOX/$1/holds/promote"
+}
+
+# ar-7832: the workstation and razer-laptop both set holds/promote at 14:12 on 2026-12-06, the text merge stopped the
+# lease holder's sync, and dispatch refused every worker for 20 minutes.
+@test "one hold set on two machines merges clean, the earlier since winning and both reasons kept, from either side (ar-7832)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "e$1$2"; peer "l$1$2"
+    hold "e$1$2" 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands'
+    hold "l$1$2" 2026-12-06T14:12:40-0800 razer-coord 'ask-judge took drop'
+    if [ "$1" = a ]; then on "e$1$2" >/dev/null; run on "l$1$2"; else on "l$1$2" >/dev/null; run on "e$1$2"; fi
+    assert_success
+    [ ! -f "$SANDBOX/e$1$2/.sync/conflict" ] && [ ! -f "$SANDBOX/l$1$2/.sync/conflict" ] || fail "a merge conflict was recorded ($pair)"
+    run show "$ORIGIN" holds/promote
+    assert_line 'since: 2026-12-06T14:12:11-0800'
+    assert_line 'by: ws-session'
+    assert_line 'reason: off until P9b lands; also set by razer-coord since 2026-12-06T14:12:40-0800: ask-judge took drop'
+    refute_output --partial '<<<<<<<'
+  done
+  run cat "$SANDBOX/eab/.git/info/attributes"
+  assert_line 'holds/* merge=hold'
+}
+
+@test "a hold that merges clean still leaves a real conflict beside it stopping the sync, and a hold no date reads conflicts (ar-7832)" {
+  peer a; peer b
+  hold a 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands'
+  hold b 2026-12-06T14:12:40-0800 razer-coord 'ask-judge took drop'
+  echo 'state: a' > "$SANDBOX/a/queue/item.md"
+  echo 'state: b' > "$SANDBOX/b/queue/item.md"
+  on a >/dev/null
+  run on b
+  assert_failure
+  assert_output --partial "conflicts in queue/item.md"
+  refute_output --partial "holds/promote"
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: a"
+  # Negative control: a side the driver cannot read as a hold is a conflict, as a text merge was. Both clones hold
+  # a's hold from origin, and each rewrites it.
+  peer c; peer d
+  hold c 2026-12-06T14:12:11-0800 ws-session 'still off until P9b lands'
+  hold d 'not a time' razer-coord 'ask-judge took drop'
+  on c >/dev/null
+  run on d
+  assert_failure
+  assert_output --partial "conflicts in holds/promote"
+}
+
 @test "a HEAD whose tree an unclean shutdown lost is refetched from the remote that took it, and the write lands (ar-3439)" {
   peer a
   echo 'state: running' > "$SANDBOX/a/queue/item.md"
