@@ -407,6 +407,12 @@ mod tests {
                 "- a line"
             ])]
         );
+        assert!(ran("outbox-move", &[("target", "- x"), ("project", "--all")]).is_err());
+        assert!(ran("outbox-move", &[("target", "- x\n- y"), ("project", "p")]).is_err());
+    }
+
+    #[test]
+    fn inbox_drop_skips_the_project_line_from_its_lanes_sheet() {
         assert_eq!(
             ran(
                 "inbox-drop",
@@ -453,8 +459,6 @@ mod tests {
             &[("target", "- x"), ("project", "p"), ("lane", "sideways")]
         )
         .is_err());
-        assert!(ran("outbox-move", &[("target", "- x"), ("project", "--all")]).is_err());
-        assert!(ran("outbox-move", &[("target", "- x\n- y"), ("project", "p")]).is_err());
     }
 
     #[test]

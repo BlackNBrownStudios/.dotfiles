@@ -418,6 +418,19 @@ mod tests {
                 ("agent-runtime", "human", "an agent note", None, true),
             ]
         );
+        let at = |t: &str| crate::fleet::ts(t);
+        assert_eq!(r.lines[0].since, at("2026-11-30T10:00:00-08:00"));
+        assert_eq!(
+            r.lines[3].since,
+            at("2026-11-30T09:00:00-08:00"),
+            "its capture, not the later left"
+        );
+        assert_eq!(r.lines[2].since, None, "no record in the window");
+    }
+
+    #[test]
+    fn a_project_line_names_the_sheet_its_drop_takes_it_from() {
+        let r = read(&fake(&all_readers(Ok(KEPT))));
         let lanes: Vec<Option<&str>> = r.lines.iter().map(|l| l.lane.as_deref()).collect();
         assert_eq!(
             lanes,
@@ -431,14 +444,6 @@ mod tests {
             ],
             "a project line names the sheet its drop takes it from"
         );
-        let at = |t: &str| crate::fleet::ts(t);
-        assert_eq!(r.lines[0].since, at("2026-11-30T10:00:00-08:00"));
-        assert_eq!(
-            r.lines[3].since,
-            at("2026-11-30T09:00:00-08:00"),
-            "its capture, not the later left"
-        );
-        assert_eq!(r.lines[2].since, None, "no record in the window");
     }
 
     #[test]

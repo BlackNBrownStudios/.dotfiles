@@ -34,7 +34,10 @@ const triRead = coalesce(async () => {
   triRender();
 });
 
-const triFrom = (l) => (l.from === "outbox" ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
+// An outbox line has no sheet lane; a project's line names the sheet it waits on (hub_core
+// intake_review `lane`), so a project that happens to be named `outbox` is still a project.
+const triOutbox = (l) => l.lane == null;
+const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
 function triLine(l, i, opts) {
   const says = l.off ? `${l.held || "inbox off"}: no sweep reads it` : l.says || "no kept answer yet: Propose keeps one";
@@ -50,7 +53,7 @@ function triLine(l, i, opts) {
   ];
   // `notes outbox move` takes outbox lines; a project's inbox line moves on its board. Drop needs no
   // sweep, so it works on every line, one switched off or on an agent sheet too.
-  if (l.from === "outbox") {
+  if (triOutbox(l)) {
     acts.push(`<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${dis(can)}><option value="">Move to...</option>${opts}</select>`);
   }
   acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(!tri.busy)}>Drop</button>`);
@@ -139,10 +142,10 @@ const TRI_ACTS = {
   sheet: (l) => ["intake-change", { target: l.hash, action: "file", lane: "human" }],
   drop(l) {
     // The prompt is the drop's one ask: OK with no words drops it with no why.
-    const where = l.from === "outbox" ? "the outbox" : `${l.from}'s inbox`;
+    const where = triOutbox(l) ? "the outbox" : `${l.from}'s inbox`;
     const why = prompt(`Drop "${l.text}" from ${where}? Why (optional):`, "");
     if (why == null) return null;
-    if (l.from === "outbox") return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
+    if (triOutbox(l)) return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
     return ["inbox-drop", { target: l.raw, project: l.from, lane: l.lane || "", why: why.trim(), confirm: true }];
   },
 };
