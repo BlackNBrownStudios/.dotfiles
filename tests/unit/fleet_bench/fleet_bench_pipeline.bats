@@ -235,7 +235,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '[.doors_24h, .out_24h]' <<<"$output")" '[null,null]'
   run "$SUBJECT" pipeline
-  assert_line 'doors 24h: the ingest record is unreadable'
+  assert_line 'doors 24h: the chain event log is unreadable'
   refute_line --regexp '^out 24h'
 }
 

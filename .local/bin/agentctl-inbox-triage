@@ -13,7 +13,7 @@
 # call (the conf's MODEL; it also gets a `#p:` word that names no project, as a hint), which only proposes rows, a dup, a skip, and whether to plan first.
 # A session line (`#agent ... #from/<by>`, a session's own follow-up) never takes the typed path: the model call also gets
 # the open rows closest to it (`notes ptask <p> --agent similar`) and answers file, dup or skip; a skip drops the line
-# (`dropped` in the ingest record, with the reason), and a filed one never gets `#requested`.
+# (`dropped` in the chain event log, with the reason), and a filed one never gets `#requested`.
 # A session line that is an epic, `epic(<system>): <outcome>`, is a proposal (apply_proposal): file adds it
 # #new through epic_new, so the CLI checks it, and the line joins that epic; dup names an open epic; skip
 # and improvement need a why.
@@ -21,7 +21,7 @@
 # the judge never answers): which project, or drop it. The answer runs `--answer <id>`, which moves the
 # line to that project's inbox (the next sweep files it) or takes it out of the outbox.
 # Every write is the CLI's (`notes outbox move`, `notes ptask --exact file`), so this script never
-# edits a sheet, and a skipped or refused line stays put, recorded in the ingest record so later
+# edits a sheet, and a skipped or refused line stays put, recorded in the chain event log so later
 # sweeps pass it over until its words change (a skipped one is asked once more after this script
 # changes). --watch is the runner: a sweep after each save,
 # once INBOX_SWEEP_QUIET seconds pass with no other. --backlog re-triages the rows already on the

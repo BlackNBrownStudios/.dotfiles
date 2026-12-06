@@ -135,7 +135,7 @@ const INBOX_PLAN: &str = "inbox-plan";
 /// (agent-core `caller`: cgroup and claude ancestor), never a flag's or the environment's:
 ///
 /// - a person (a human caller with no claude ancestor) writes the row now;
-/// - the two ingest runners, inbox-triage and inbox-plan, write the row now: they are the intake,
+/// - the two intake runners, inbox-triage and inbox-plan, write the row now: they are the intake,
 ///   told by their systemd unit, which a process cannot rewrite;
 /// - fleet-bench's own shell (no session or item), the runner watch reds are filed as, writes a
 ///   row keyed `check(watch): <w>` for a watch on `ingest_bypass` now, uncapped: that red says
@@ -157,7 +157,7 @@ const INBOX_PLAN: &str = "inbox-plan";
 pub struct Writer {
     /// A queue item, a session or an agentctl runner is writing (the environment names one).
     pub(super) automated: bool,
-    /// One of the ingest runners in its own unit (inbox-triage, inbox-plan): it files directly.
+    /// One of the intake runners in its own unit (inbox-triage, inbox-plan): it files directly.
     pub(super) ingest: bool,
     /// A runner's own shell: a runner name, and no session or queue item in the environment.
     pub(super) runner: bool,
@@ -209,7 +209,7 @@ impl Writer {
         }
     }
 
-    /// Whether a derived caller is an ingest runner: a machine with no claude ancestor or queue
+    /// Whether a derived caller is an intake runner: a machine with no claude ancestor or queue
     /// item, in inbox-triage's or inbox-plan's own agentctl unit. The unit, not `AGENTCTL_NAME`,
     /// names it, so another runner that sets the name is still a runner.
     pub(crate) fn ingest_unit(c: &agent_core::caller::Caller) -> bool {
@@ -246,7 +246,7 @@ impl Writer {
     }
 
     /// [`Writer::from_env`] from its parts: the queue item, the session, the runner name, the
-    /// `--origin`, the parent's argv and whether a plan's row is being filed. No ingest runner:
+    /// `--origin`, the parent's argv and whether a plan's row is being filed. No intake runner:
     /// only the derived caller's unit makes one ([`Writer::ingest_unit`]). Triage reads on: only
     /// `from_env` asks its switch.
     pub(super) fn of(
@@ -485,7 +485,7 @@ pub(super) fn session_line(text: &str) -> bool {
 /// The intake gate's verdict on the one agent row [`intake::file`] is about to write: Some(exit
 /// code) when it refuses (printing why), None when the row may be written. The evidence gate comes
 /// first, for the writers that file their own row while triage is off ([`Writer::gated`]). The
-/// daily cap holds every writer that files new work on any agent board, the ingest runners too
+/// daily cap holds every writer that files new work on any agent board, the intake runners too
 /// ([`Writer::capped`]); a twin was refused earlier, so only a row that would be new counts.
 pub(super) fn intake_refusal(
     p: &Profile,

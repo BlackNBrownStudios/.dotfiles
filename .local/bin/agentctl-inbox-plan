@@ -10,7 +10,7 @@
 # an approach, checks, a size and a split. Every write is the CLI's: `ptask edit --exact` takes
 # #plan off and adds the plan as detail lines, `ptask tag` puts the row under the epic the plan
 # names (reparent_args), `ptask add` adds each split row. A refusal is in
-# the ingest record, so later passes skip the row until its words change; the model's own "needs
+# the chain event log, so later passes skip the row until its words change; the model's own "needs
 # info" refusal leaves the pass BLOCKED, not FAILED (ar-7443), a malformed plan fails it. `--kick` starts this
 # runner's unit, without waiting, when a row waits and its budget has room for the call; the inbox
 # sweep and fleet-dispatch's skip_exits call it after they tag rows. How it all fits: notes-cli

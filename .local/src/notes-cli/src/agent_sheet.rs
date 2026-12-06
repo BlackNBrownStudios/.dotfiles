@@ -56,7 +56,7 @@ impl Lane {
         }
     }
 
-    /// `human` or `agent`, the word `--lane` takes and the ingest record writes.
+    /// `human` or `agent`, the word `--lane` takes and the chain event log writes.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Lane::Human => "human",

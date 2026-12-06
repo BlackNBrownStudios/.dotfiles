@@ -3,7 +3,7 @@
 # epoch), JQ_EPOCH, BENCH_INGEST, BENCH_BOARD_CMD and PRIO_SAMPLE.
 
 # prio_origins -> {ids: {<row id>: {o: its filer, t: epoch of that event or null, r: epoch of its last
-# rehome or reopen}}, pass: epoch or null}. ids: the first added or filed event of each id in the ingest record: its
+# rehome or reopen}}, pass: epoch or null}. ids: the first added or filed event of each id in the chain event log: its
 # origin, else its writer ("human" for a hand write, "session" for a session id). A row a sweep runner filed
 # (inbox-triage, inbox-plan) names the runner, which carried the line in: the capture before it is not
 # recorded. r: a row moved to another project lands there after the pass read that board, so it was not
@@ -38,7 +38,7 @@ prio_origins() {
 # after the day it was written: a miss can show a day late, never be hidden. A row with neither time
 # counts (null sorts before any epoch), and with no pass in the record every row counts. Grouped by that event's origin, else its writer, "human" for a hand write, "unrecorded"
 # with no event, most first, ids sampled (PRIO_SAMPLE).
-# Nothing and rc 1 when the board feed cannot be read; an unreadable ingest record leaves every origin
+# Nothing and rc 1 when the board feed cannot be read; an unreadable chain event log leaves every origin
 # "unrecorded" and counts every row. Rows of a project with automation off are not counted, and nor is
 # an epic: notes refuses it a priority tag (it ranks as its most urgent open row) and the priority pass
 # never asks one, so no writer could clear it (287 of 820 on 2026-11-29, ar-6525).

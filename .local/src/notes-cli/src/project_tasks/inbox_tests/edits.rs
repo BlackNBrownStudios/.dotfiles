@@ -602,7 +602,7 @@ fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_b
         !Writer::of(None, None, None, None, &[], false).capped(),
         "a person"
     );
-    // NEGATIVE CONTROLS: the ingest runners, another runner and a hand session file new work, so
+    // NEGATIVE CONTROLS: the intake runners, another runner and a hand session file new work, so
     // they stay under the cap.
     assert!(run("inbox-triage").capped());
     assert!(run("fleet-bench").capped());
@@ -645,7 +645,7 @@ fn a_frozen_window_takes_an_add_next_time_unless_the_row_says_interrupt() {
     let ix = crate::epics::Index::of(&dir, Some((0, 1, 0)));
     let n = crate::window::record(&dir, "scratch", (0, 1, 0), day, None, &ix).unwrap();
     assert_eq!(n, Some(1));
-    // An ingest runner: the automated writer whose row is filed, not inboxed.
+    // An intake runner: the automated writer whose row is filed, not inboxed.
     let session = Writer {
         automated: true,
         ingest: true,

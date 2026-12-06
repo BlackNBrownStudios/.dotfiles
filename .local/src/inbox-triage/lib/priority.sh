@@ -70,7 +70,7 @@ priority_batch() {
     fi
     # An untagged started row ranks as normal, so a low answer would lower it too.
     [ "${st[n - 1]}" = open ] || [ "$(prio_sort_rank "$prio")" -le "$(prio_sort_rank "${cur[n - 1]:-normal}")" ] || continue
-    # The ingest record names the writer inbox-priority: judge-eval scores these tags as that lane's
+    # The chain event log names the writer inbox-priority: judge-eval scores these tags as that lane's
     # verdicts (SCORE=priority-kept), so the triager's own score must not count them. The pass runs as a
     # machine (agent-panel caller), so the record carries the runner, not a session or queue item.
     local -a sel=(tag --why "$why" "${ids[n - 1]}")

@@ -1,5 +1,5 @@
 "use strict";
-// Log's Intake trace: every line the ingest record saw and each step it took, from the inbox
+// Log's Intake trace: every line the chain event log saw and each step it took, from the inbox
 // through triage, the gate (admitted, or refused and why), its board row, dispatch, queue item,
 // session and PR, the refused ones first (hub_core::intake_trace, served by /api/log/intake). It
 // is read-only: the record is `notes ingest`'s; reviewing and applying triage's answers is the Intake
@@ -48,7 +48,7 @@ function intakeBody(d) {
     : `<div class="empty">${d.table.total ? "No line matches." : "No line came in during the window."}</div>`;
 }
 
-// The ingest record is the watcher's `outbox` kind.
+// The chain event log is the watcher's `outbox` kind.
 const intakeFeed = pushed("log", ["outbox"], intakeTab.refresh, () => logShows("intake"));
 LOG_PARTS.push({
   sec: "intake",

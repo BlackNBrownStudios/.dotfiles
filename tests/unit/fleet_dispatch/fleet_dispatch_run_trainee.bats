@@ -290,7 +290,7 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
   assert_success
   assert_equal "$(jq -r .eligible <<<"$output")" 1
-  # Negative control: the claude fill lists the backlog row but starts no unjudged row; it waits on the judge.
+  # Negative control: the claude fill lists the board row but starts no unjudged row; it waits on the judge.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run --json
   assert_success
   assert_equal "$(jq -r 'select(.key == "tr-ok") | .state' <<<"$output")" unjudged

@@ -281,7 +281,7 @@ repo() {
 
 # The pick's row against the real agent-queue and notes, under a locked sprint on a focus project:
 # research-pick is a runner, so its row waits in the outbox as research-pick's (not dream's), tagged
-# #interrupt; inbox-triage, the ingest runner (by its unit), files that line and the sprint takes it
+# #interrupt; inbox-triage, the intake runner (by its unit), files that line and the sprint takes it
 # into its window.
 # NEGATIVE CONTROL: the same add at --priority low without the tag, as the pick was filed before,
 # waits for the next window. The CI rust job builds notes and sets NOTES_BIN.

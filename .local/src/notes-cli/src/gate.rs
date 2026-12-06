@@ -21,7 +21,7 @@
 //! admits and every writer the gate never asks, and on every project's agent board, gated or not:
 //! a board takes at most that many new agent rows a local day, whoever filed them on whichever host,
 //! and 0 takes none. The count reads every host's intake ledger (`~/.agent/intake/<host>/<day>.jsonl`,
-//! [`ledger_note`]), which the agent store syncs: the ingest record is this machine's own, and a
+//! [`ledger_note`]), which the agent store syncs: the chain event log is this machine's own, and a
 //! count of it let each host admit a full cap a board a day (ar-7571).
 //! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
 //! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
@@ -294,7 +294,7 @@ fn ledger_dir(p: &Profile) -> Option<std::path::PathBuf> {
 /// Append `e` to this host's intake ledger, `<host>/<local day>.jsonl`, when it is an agent row
 /// added or filed on a board: the cap reads every host's ledger ([`ledger_events`]) and applies its
 /// rules there ([`counts_toward_cap`]), so a board's count is the fleet's, not this machine's. The
-/// ingest record is per machine, and with each host counting only its own rows every host admitted
+/// chain event log is per machine, and with each host counting only its own rows every host admitted
 /// a full cap a board a day (ar-7571). The first write of a day deletes this host's files past
 /// [`LEDGER_KEEP_DAYS`]. Best effort, like [`ingest::record`], which calls it.
 pub(crate) fn ledger_note(p: &Profile, e: &Event) {
@@ -471,7 +471,7 @@ fn capped_projects<'a>(events: impl IntoIterator<Item = &'a Event>) -> Vec<Strin
 /// `notes ingest cap`: the last `days` local days, oldest first and today last, of every project
 /// with a board the cap touched: new agent rows the fleet admitted ([`counts_toward_cap`], from
 /// every host's ledger, as the cap counts them) and rows the cap refused on this host ([`CAPPED`],
-/// from its ingest record). A day an ungated board did neither has no line.
+/// from its chain event log). A day an ungated board did neither has no line.
 pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
     let days = days.max(1);
     let refusals: Vec<Event> = ingest::recent(p, days)

@@ -738,7 +738,7 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
     out
 }
 
-/// The ingest record's intake steps Log lists: a capture, a split, a move, a filing or the
+/// The chain event log's intake steps Log lists: a capture, a split, a move, a filing or the
 /// reason a line stayed, and a sweep's summary. Row and queue writes have their own sources.
 const INTAKE: [&str; 12] = [
     "added",
@@ -763,7 +763,7 @@ struct Staged {
     stage: Option<String>,
 }
 
-/// Intake's steps from the ingest record, its writer as the actor (`inbox-triage`, a session,
+/// Intake's steps from the chain event log, its writer as the actor (`inbox-triage`, a session,
 /// `human`) and its `why` (how the sweep decided, or why a line stayed) in the text. A line that
 /// is no intake step is passed over before it is parsed: the record is mostly row and queue writes,
 /// and the notes CLI writes it compact, so the stage reads as written; the parsed stage decides.
