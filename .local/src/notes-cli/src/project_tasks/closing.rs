@@ -181,6 +181,107 @@ pub fn move_to_project(
     Ok(0)
 }
 
+/// `notes ptask <name> lane <agent|human> <id>` - move the open row with that id to the other
+/// lane of the same project: off the human sheet once it is agent work (an answered ask, a
+/// Board Start), or onto it when only the human can do it (dispatch's sheet exit). The row keeps
+/// its id, tags, details and children, since ids are per project across both lanes; only its
+/// `#v` tag stays too, since the release it aims at is the project's, not the lane's. It is not
+/// intake or a sprint change: the row is already filed and stays in its release, so the intake
+/// hold, a frozen sprint, the twin check and the daily cap do not apply. An active queue item on the
+/// row is re-pointed to the new lane (`agent-queue rehome --lane`). Before it, a lane change was
+/// a copy plus a drop under a new id, and the copy was refused while intake was held (ar-7495).
+pub fn move_lane(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    id: &str,
+    to: Lane,
+    details: &[String],
+) -> Result<i32> {
+    if !md::is_row_id(id) {
+        bail!("lane takes a row id such as ar-142, not '{id}'");
+    }
+    let from = match to {
+        Lane::Human => Lane::Agent,
+        Lane::Agent => Lane::Human,
+    };
+    let proj = projects::project_dir(p, name)?;
+    let (Some(src_sheet), Some(dest_sheet)) =
+        (task_sheet(&from.dir(&proj)), task_sheet(&to.dir(&proj)))
+    else {
+        bail!("'{name}' needs both a human sheet and an agent board to move a row between them");
+    };
+    let pick = Pick::new(id, false)?;
+    let src_content = fs::read_to_string(&src_sheet)?;
+    let Some(row) = find_open(&src_content, &pick) else {
+        let here = fs::read_to_string(&dest_sheet)?;
+        if find_open(&here, &pick).is_some() {
+            println!("{id} is already on the {} lane", to.name());
+            return Ok(0);
+        }
+        eprintln!("no open task {id} on {name}'s {} lane", from.name());
+        return Ok(1);
+    };
+    refuse_epic_on_board(to, &[&row])?;
+    let dest_content = fs::read_to_string(&dest_sheet)?;
+    let Some(moved) = lift_lane(&src_content, &dest_content, &pick, details)? else {
+        eprintln!("no open task {id} on {name}'s {} lane", from.name());
+        return Ok(1);
+    };
+    transfer(&src_sheet, &dest_sheet, &moved)?;
+    log.info(
+        "ptask",
+        &format!(
+            "moved {id} from {} to {} ({name})",
+            src_sheet.display(),
+            dest_sheet.display()
+        ),
+    );
+    lane_moved(p, name, id, from, to, &moved.line);
+    Ok(0)
+}
+
+/// After [`move_lane`] wrote both sheets: record the move, say it, and re-point the row's
+/// active queue item to the new lane.
+fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &str) {
+    crate::ingest::record(
+        p,
+        &crate::ingest::Event::row("rehomed", name, name, to.name(), line),
+    );
+    println!("moved {}\n  {} -> {}", line.trim(), from.name(), to.name());
+    let org = projects::project_org(p, name);
+    rehome_items(REHOME_BIN, id, name, name, org.as_deref(), to);
+}
+
+/// Pure core of [`move_lane`]: the open row `pick` names, with its detail lines and child rows,
+/// cut from `src` and put under `dest`'s `## Tasks`, plus `details` as new detail lines. Its `#v`
+/// tag and `#of/` parent stay, since both lanes are one project.
+pub(super) fn lift_lane(
+    src: &str,
+    dest: &str,
+    pick: &Pick,
+    details: &[String],
+) -> Result<Option<Lifted>> {
+    if !sheet::has_tasks(dest) {
+        bail!("no `## Tasks` section on the destination sheet");
+    }
+    let Some((cut, line, mut block)) =
+        md::cut_first_block_in_section(src, sheet::TASKS, |l| pick.hits(l))
+    else {
+        return Ok(None);
+    };
+    let line = line.trim().to_string();
+    block.extend(md::detail_lines("", details));
+    let mut landed = vec![line.clone()];
+    landed.extend(block);
+    Ok(Some(Lifted {
+        src: cut,
+        dest: md::insert_under_heading(dest, sheet::TASKS, &landed),
+        line,
+        unlinked: None,
+    }))
+}
+
 /// Settle the open children of the row a move to `dest` takes off `src`, which stay on `src`
 /// (see [`move_to_project`]): with no `children`, any open one refuses the move.
 pub(super) fn settle_left_children(

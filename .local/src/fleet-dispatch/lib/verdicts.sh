@@ -259,10 +259,10 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #    and named a capabilities.md key in `capability` (skip_exit_pick); one naming a decision class
 #    (DISPATCH_HUMAN_CLASSES) takes the ask exit, and any other such skip, one recorded before the field
 #    among them, takes the plan exit instead, then is held. An #urgent, #high,
-#    #normal, bare or #requested row a person is needed for is filed on the human sheet
-#    (file_row human), a #low one kept in improvements.md (`notes improve`) unless an open row gates
-#    #after/ on it (then the sheet, whose row follow_moved_gates moves that gate to in the same pass), its #worker/ tag off
-#    so no worker takes it there; then the agent row is dropped with a --why naming where it went.
+#    #normal, bare or #requested row a person is needed for moves to the human sheet as it is (`notes ptask
+#    lane human`, its id kept, so a gate #after/ on it still reads it), with its capability line and its #worker/
+#    tag off so no worker takes it there. A #low one is kept in improvements.md (`notes improve`) unless an open
+#    row gates #after/ on it (then the sheet), and the agent row is dropped with a --why naming where it went.
 #    An open item's unlinked story row (its `item: <slug>` names an item with no row, story_exit) takes
 #    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563); a link
 #    that fails takes its human or ask exit after all, so no row sits on the board with no exit.
@@ -308,8 +308,8 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 # nothing and prints `<exit> TAB <project> TAB <id> TAB <rule>` per row (`plan-wait` for a plan row
 # past the room), then the counts. Sets PLAN_TAGGED, EXITS_TAKEN and EXITS_HELD.
 skip_exits() {
-  local dry='' follow='' board rows room p prof id raw line dsig dj rule req prio planned d e pick body why where gate hm
-  local -a add det
+  local dry='' board rows room p prof id raw line dsig dj rule req prio planned d e pick body why gate hm g
+  local -a add det dargs
   local -A ids=() n=() gated=()
   case "${1:-}" in
     '') ;;
@@ -322,8 +322,8 @@ skip_exits() {
   room=$(jq -r "$ROW_JQ"'[.rows[]? | select(plan_tagged)] | length' <<<"$board")
   room=$(( DISPATCH_PLAN_BACKLOG - ${room:-0} ))
   while IFS= read -r id; do [ -z "$id" ] || ids[$id]=1; done < <(jq -r '.rows[]? | select(.id != null) | .id' <<<"$board")
-  # gated[<row id>]: an open row waits on it (#after/), so its exit must leave a row for that gate to
-  # follow (follow_moved_gates); improvements.md leaves none, and the gate would read dead (ar-1380).
+  # gated[<row id>]: an open row waits on it (#after/), so its exit must leave the row where that gate
+  # reads it; improvements.md leaves none, and the gate would read dead (ar-1380).
   while IFS= read -r id; do [ -z "$id" ] || gated[$id]=1; done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing")
     | (.tags_cased // .tags // [])[] | select(startswith("after/")) | .[6:]' <<<"$board")
   # A row of a kind fill turns off (KIND_ON: kinds.json under its live kinds.*.enabled settings; not epic) never
@@ -393,23 +393,21 @@ skip_exits() {
         e=$gate ;;
       hold) EXITS_HELD=$(( EXITS_HELD + 1 )) ;;
       ask) d=$(ask_exit "$prof" "$p" "$id" "$body" "$rule" "$d" "$board") || continue ;;
-      sheet | improve)
-        body=$(sheet_body "$body")
-        if [ "$e" = sheet ]; then
-          mapfile -t det < <(sheet_detail_lines "$rule" "$d")
-          where=$(file_row human "$(jq -cn --arg pr "$prof" --arg p "$p" '{profile: $pr, project: $p}')" "$body (agent row $id)" "${det[@]}")
-          case "$where" in "not filed"*) continue ;; esac
-        else
-          np "$prof" improve "$p" --why "$why" -- "$body" >/dev/null 2>&1 || { say "skip_exits: notes improve refused $p $id"; continue; }
-          where="kept in $p improvements.md"
-        fi
+      sheet)
+        # The row itself moves to the human lane, its id kept (so a row gated #after/ on it still is), its
+        # #worker/ tag off so no worker takes it there, and the capability line saying why it is the human's.
+        mapfile -t det < <(sheet_detail_lines "$rule" "$d")
+        dargs=(); for g in "${det[@]}"; do dargs+=(--detail "$g"); done
+        np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || { say "skip_exits: notes would not move $p $id to the human lane"; continue; }
+        for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
+          np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
+        done ;;
+      improve)
+        np "$prof" improve "$p" --why "$why" -- "$(sheet_body "$body")" >/dev/null 2>&1 || { say "skip_exits: notes improve refused $p $id"; continue; }
         # Filed is the exit: a drop that fails is said and its exit recorded all the same, so a later pass
         # files no second copy; the agent row stays open for a hand drop.
-        if np "$prof" ptask "$p" --agent drop "$id" --why "$where: $why" >/dev/null 2>&1; then
-          [ "$e" != sheet ] || [ -z "${gated[$id]-}" ] || follow=1
-        else
-          say "skip_exits: $p $id is $where, but the agent row would not drop: drop it by hand"
-        fi ;;
+        np "$prof" ptask "$p" --agent drop "$id" --why "kept in $p improvements.md: $why" >/dev/null 2>&1 ||
+          say "skip_exits: $p $id is kept in $p improvements.md, but the agent row would not drop: drop it by hand" ;;
     esac
     [ "$e" = hold ] || EXITS_TAKEN=$(( EXITS_TAKEN + 1 ))
     mkdir -p "$DIR"   # a kind exit can be the first verdict on record
@@ -423,11 +421,6 @@ skip_exits() {
   fi
   [ "$EXITS_TAKEN" = 0 ] || say "gave $EXITS_TAKEN skipped row(s) their exit"
   [ "$EXITS_HELD" = 0 ] || say "held $EXITS_HELD skipped row(s) where they are (a human-lane row on the human sheet): no person is needed for them"
-  # The reap's follow_moved_gates ran before this, so a gate on a row sent to the sheet here would read
-  # dead until the next pass, and queue-starved trips on it (ar-3172: ucp-3100 on ucp-3099, 2026-11-23).
-  # It reads the gates again in a subshell: the pass's copy predates the drop, and a failed read there
-  # must not blank the copy the pass's picks use (a moved gate missing from it reads as waiting).
-  [ -z "$follow" ] || ( GATES_LOADED=''; follow_moved_gates )
   [ "$PLAN_TAGGED" = 0 ] && return 0
   say "tagged $PLAN_TAGGED for a plan"
   "$HERE/agentctl-inbox-plan" --kick || say "skip_exits: could not start inbox-plan"

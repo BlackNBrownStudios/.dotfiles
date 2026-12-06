@@ -43,15 +43,16 @@ load 'common'
   refute_output --partial 'ready'
 }
 
+# promote moves a human row it queues to the agent board, id kept (ar-7495), so a hand-back or drop lands there.
 @test "a board item that ends failed or cancelled hands its row back once, recorded failed" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
-  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
   agent-queue cancel gm-1
   run cmd_reap
   assert_success
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
-  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not un-started"
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not un-started"
   assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r .verdict)" failed
   run cmd_reap
   refute_output --partial 'un-started'
@@ -62,15 +63,15 @@ load 'common'
 @test "a board item cancelled on the human's words drops its row with them, recorded nothing, and is never judged again" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
-  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
   # The record agent-queue's cancel_why writes for cancel --quote (an answered ask reads "(ask <id>)").
   agent-queue cancel gm-1 --why "no fable (the human: 'CANCLE IT NOW')"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap
   assert_success
   assert_output --partial "dropped game: gm-1 (queue item gm-1 cancelled: no fable (the human: 'CANCLE IT NOW'))"
-  grep -qF -- "- [x] fix crash on load" "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
-  grep -qF -- "dropped: no fable (the human: 'CANCLE IT NOW')" "$NOTES_FIXTURE/rows.game.human" || fail "drop lost the why"
+  grep -qF -- "- [x] fix crash on load" "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- "dropped: no fable (the human: 'CANCLE IT NOW')" "$NOTES_FIXTURE/rows.game.agent" || fail "drop lost the why"
   ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
   run cmd_reap
@@ -86,34 +87,34 @@ load 'common'
   sed -i '/^status: /a end_reason: returned' "$f"
   run cmd_reap
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled, returned)'
-  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "returned row not un-started"
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "returned row not un-started"
   # An ask named mid-why is no record of the human's answer: cancel_why ends with it.
   sed -i -e '/^end_reason: returned/d' -e 's/^cancel_why: .*/cancel_why: superseded, see (ask a1) later/' "$f"
-  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.human"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.agent"
   run cmd_reap
   refute_output --partial 'dropped'
   # The record of a cancel on an answered ask drops it.
   sed -i -e 's/^cancel_why: .*/cancel_why: dead chain (ask a1)/' "$f"
-  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.human"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.agent"
   run cmd_reap
   assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: dead chain (ask a1))'
-  grep -qF -- 'dropped: dead chain (ask a1)' "$NOTES_FIXTURE/rows.game.human" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.human")"
+  grep -qF -- 'dropped: dead chain (ask a1)' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
 }
 
 @test "a board item that ends on a usage limit hands its row back with no verdict, so the row is not held" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
-  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
   agent-queue move gm-1 done --status failed --end limit
   run cmd_reap
   assert_success
   assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended failed, limit)'
-  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not un-started"
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not un-started"
   assert_equal "$(jq -r .verdict "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort -u | paste -sd' ')" 'dispatch'
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*"')" ''
   # the started row now carries its id, so it goes back to the judge as a candidate
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill --dry-run
-  assert_output --partial 'unjudged  game (beta) human: gm-1'
+  assert_output --partial 'unjudged  game (beta) agent: gm-1'
 }
 
 @test "a usage-limit end leaves a hold earlier real failures set" {
