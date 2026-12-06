@@ -8,6 +8,7 @@
 // spends (Consumers, one row per runner or gateway key with a priority), where the tokens go and
 // what Langfuse sees; the Budget inner tab is what we pay in cash this month.
 
+const COSTS_HEAD = pageHead("", "Costs");
 // open: the folded sections' state; tokWin: the tokens section's window.
 const cost = tblTab({
   tab: "costs", id: "costs", api: "/api/costs", hint: "search, or harness:codex -model:opus project:dotfiles",
@@ -19,7 +20,7 @@ const cost = tblTab({
     for (const k of ["by", "w", "day", "sid", "g", "gv"]) if (v.get(k)) p.set(k, v.get(k));
     for (const pre of Object.keys(COST_TABLES)) for (const [k, x] of tblParams(st.views.costs, pre)) p.set(k, x);
   },
-  head: (t) => costsHead(t.data), lead: () => innerStrip("costs"),
+  head: (t) => costsHead(t.data), lead: () => innerStrip("costs") + COSTS_HEAD,
   // The table (its bar and rows) belongs to the Spend inner tab, with the switches above it.
   wrap: (html) => innerWrap("costs", "table", html),
   body: (t) => costsBody(t.data), tail: (t) => costsTail(t.data),
@@ -464,7 +465,7 @@ function costsHead(d) {
   const g = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}" target="_blank" rel="noopener">trends in Grafana</a>` : "";
   const totals = costsTiles(d) + `<div class="muted fold">as of: ${asOf}${g}</div>`;
   const switches = `<div id="sec-table">${costsSwitch("window", d.windows, d.window, "w")}${costsSwitch("by", d.cuts, d.by, "by")}</div>`;
-  let html = innerStrip("costs", d.amber) + innerWrap("costs", "totals", totals) + innerWrap("costs", "sessions", spendTable(d)) + innerWrap("costs", "spend", historySection(d)) + innerWrap("costs", "table", switches);
+  let html = innerStrip("costs", d.amber) + COSTS_HEAD + innerWrap("costs", "totals", totals) + innerWrap("costs", "sessions", spendTable(d)) + innerWrap("costs", "spend", historySection(d)) + innerWrap("costs", "table", switches);
   if (cost.err) html += `<div class="panel down">${esc(cost.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   return html;

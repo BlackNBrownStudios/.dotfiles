@@ -75,9 +75,10 @@ function reportsArchive(d) {
 
 function renderReports() {
   const el = $("reports"), d = rps.data;
-  if (!d) { paint(el, innerStrip("reports") + readPanel(rps.err, "reading the reports"), rps.open); return; }
+  const head = pageHead("", "Reports");
+  if (!d) { paint(el, innerStrip("reports") + head + readPanel(rps.err, "reading the reports"), rps.open); return; }
   const needs = d.sections.find((s) => s.id === "needs");
-  paint(el, innerStrip("reports", [], { today: needs ? needs.rows.length : 0 }) + (rps.err ? readPanel(rps.err) : "") +
+  paint(el, innerStrip("reports", [], { today: needs ? needs.rows.length : 0 }) + head + (rps.err ? readPanel(rps.err) : "") +
     reportsToday(d) + innerWrap("reports", "archive", reportsArchive(d)), rps.open);
   seekSection();
 }

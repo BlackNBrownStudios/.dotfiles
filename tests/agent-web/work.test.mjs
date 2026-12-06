@@ -56,9 +56,9 @@ test("a row reads state, time, project, the work, its PR and cost, and escapes t
   assert.match(h, />01-03 08:05<\/td>/, "an older one keeps its date");
   assert.match(h, /fix &lt;it&gt;/);
   assert.match(h, /<a href="https:\/\/x\/7"[^>]*>notes#7<\/a>/);
-  assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-work">Work <span class="n">2 of 3<\/span><\/h2>/);
+  assert.match(h, /<div id="work-head"><h2 class="sec" id="sec-work">Work <span class="n">2 of 3<\/span><\/h2>/, "a section under the Log page head");
   assert.match(h, /queue items from 2026-11-04, merged PRs from 2026-10-14/);
-  assert.match(h, /<a href="#projects\/all">Board<\/a>/);
+  assert.match(h, /<a href="#projects\/all\?s=agents">Board<\/a>/);
 });
 
 test("an unread source is an error card above the rows, and an empty window says so", () => {

@@ -244,7 +244,7 @@ function settingsRender() {
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
-  paint(el, innerStrip("settings") + settingsToast() + parts[settingsPart()](), sset.open);
+  paint(el, innerStrip("settings") + pageHead("", "Settings") + settingsToast() + parts[settingsPart()](), sset.open);
   if (f) el.querySelector(f[0])?.focus();
 }
 
