@@ -238,7 +238,6 @@ SYSTEMS_DOC="${SKILL_SYSTEMS_DOC:-$(dirname "$(readlink -f "$0")")/../src/docs/s
 # --systems: the watch manifests, and the route table's reader beside this script.
 # shellcheck source=../lib/agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
-WATCHES="${SKILL_WATCHES:-$(store_dir watches)}" || exit 2
 FLEET_TRIAGE="${SKILL_FLEET_TRIAGE:-$(dirname "$(readlink -f "$0")")/fleet-triage}"
 
 # The per-skill description budget, in bytes. Measured 2026-11-02: the listing
@@ -463,6 +462,8 @@ fi
 # are the ones whose metadata.system names it, so a typo shows here as an unknown id (and in
 # --lint as SYSTEM). A pass skill follows analysis-streams.md, which its body names.
 if [ "$MODE" = systems ]; then
+  # Only here: --lint runs from a checkout of the tool alone, with no registry beside it.
+  WATCHES="${SKILL_WATCHES:-$(store_dir watches)}" || exit 2
   [ -n "${SYSTEM_IDS// /}" ] || { echo "skill-drift --systems: no Systems table read from $SYSTEMS_DOC" >&2; exit 2; }
   rows=() keys=()
   for f in "$SKILLS"/*/SKILL.md; do

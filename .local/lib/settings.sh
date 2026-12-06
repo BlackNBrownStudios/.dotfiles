@@ -12,8 +12,17 @@
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-SETTINGS_OVERRIDES="${SETTINGS_OVERRIDES:-$(store_dir settings --write)/overrides}" || return 2
-SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
+# settings_paths -> SETTINGS_OVERRIDES, SETTINGS_HISTORY and SETTINGS_HOOK_REPORT set, or 2, naming why,
+# when the store registry cannot say where they live. Tried quietly at load, as _settings_ready is, and
+# again loudly by each reader and writer: a sourcer that touches no override (skill-drift --lint, from
+# a checkout of the tool alone with no registry beside it) still loads.
+settings_paths() {
+    local d
+    [[ -n "${SETTINGS_OVERRIDES-}" ]] || { d=$(store_dir settings --write) || return 2; SETTINGS_OVERRIDES=$d/overrides; }
+    SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
+    SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$(dirname "$SETTINGS_OVERRIDES")/hook-report.jsonl}"
+}
+settings_paths 2>/dev/null || true
 # a conf path in the registry is relative to this repo's root, which also holds the registry's fixture (settings promote changes both)
 SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"
 # a standing override older than this many days is stale: it has outlived the reason it was set, and
@@ -315,6 +324,7 @@ settings_row_ok() {
 _settings_scan() {
     local now k v f u by
     local -A win=() std=()
+    settings_paths || return 2
     [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
     now=$(settings_now)
     while IFS='|' read -r k v f u by || [[ -n "$k" ]]; do
@@ -400,6 +410,7 @@ settings_source() {
 # SETTINGS_STALE_DAYS (days is whole days old), from the overrides file; nothing when none, or when the
 # file is not there. A window is never stale: it ends by itself.
 settings_stale() {
+    settings_paths || return 2
     [[ -r "$SETTINGS_OVERRIDES" ]] || return 0
     awk -F'|' -v now="${1:-$(settings_now)}" -v max="$SETTINGS_STALE_DAYS" '
         NF && $4 == "" && $3 ~ /^[0-9]+$/ && now - $3 > max * 86400 {
@@ -484,6 +495,7 @@ settings_live_rows() { awk -F'|' -v now="${1:-$(settings_now)}" 'NF && !($4 ~ /^
 # write_state does), so a reader never sees half a write. A FILTER that fails leaves the file as it
 # was, and settings_write returns its failure.
 settings_write() {
+    settings_paths || return 2
     mkdir -p "$(dirname "$SETTINGS_OVERRIDES")" || return 1
     (
         set -o pipefail
@@ -500,6 +512,7 @@ settings_write() {
 # `settings history` reads: OP is set, end or refused (a set or end settings_refusal stopped); an empty
 # VALUE, FROM or UNTIL is null
 settings_log() {
+    settings_paths || return 2
     mkdir -p "$(dirname "$SETTINGS_HISTORY")" || return 1
     jq -cn --argjson at "$(settings_now)" --arg op "$1" --arg key "$2" --arg value "$3" \
         --arg from "$4" --arg until "$5" --arg by "$6" '
@@ -511,8 +524,8 @@ settings_log() {
 # The hook switches: hook.<name>.MODE is deny (the hook acts), report (it logs what it would have
 # denied and lets the call through) or off (it does nothing). A hook with no row, a locked row or an
 # unreadable registry or value runs as deny: a hook never relaxes by accident. The Python hooks read the
-# same file through hooklib.hook_mode (.claude/hooks/hooklib.py), which this mirrors.
-SETTINGS_HOOK_REPORT="${SETTINGS_HOOK_REPORT:-$(dirname "$SETTINGS_OVERRIDES")/hook-report.jsonl}"
+# same file through hooklib.hook_mode (.claude/hooks/hooklib.py), which this mirrors; settings_paths
+# sets SETTINGS_HOOK_REPORT.
 
 # hook_mode NAME -> deny, report or off, for hook.NAME.MODE
 hook_mode() {
@@ -525,7 +538,7 @@ hook_mode() {
 # hook_report NAME TEXT -> one line in SETTINGS_HOOK_REPORT, the denial NAME would have made in report
 # mode, kept under the hook's name (a deny is counted from the transcript, which a report never reaches)
 hook_report() {
-    mkdir -p "$(dirname "$SETTINGS_HOOK_REPORT")" 2>/dev/null || return 0
+    settings_paths 2>/dev/null && mkdir -p "$(dirname "$SETTINGS_HOOK_REPORT")" 2>/dev/null || return 0
     jq -cn --argjson at "$(settings_now)" --arg hook "$1" --arg text "${2:0:500}" \
         --arg sid "${CLAUDE_CODE_SESSION_ID:-}" '{at: $at, hook: $hook, mode: "report", session: $sid, text: $text}' \
         >> "$SETTINGS_HOOK_REPORT" 2>/dev/null || true
