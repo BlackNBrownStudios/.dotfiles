@@ -75,7 +75,7 @@ function qParams() {
 const CAND_COLS = { rank: ["#", "n"], project: ["project"], key: ["key"], task: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: "/api/queue/candidates",
-  hint: "search, or project:dotfiles", state: { msg: "", busy: null, dropping: null },
+  hint: "search, or project:dotfiles", state: { msg: "", busy: null, dropping: null, why: "" },
   // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
   got: (t) => { if (!qCandShown()) t.data = null; },
   wrap: (h) => `<div data-tbl="c">${h}</div>`,
@@ -331,11 +331,13 @@ const qActs = (state) => qfl.data?.line?.nodes?.find((n) => n.key === state)?.ac
 // that was not its work (--unland), which is no button's call.
 function qBars(i) {
   const names = qActs(i.state).filter((n) => n !== "item-reopen" || i.status === "failed");
-  const on = (k) => names.filter((n) => abRow(n)?.on === k);
-  const item = on("item"), hold = i.repo ? on("hold") : [];
-  return (item.length ? actBar(`item:${i.slug}`, item, { target: i.slug }, refreshQueue) : "") +
-    (hold.length ? actBar(`repo:${i.slug}`, hold, { target: i.repo, hours: "4" }, refreshQueue,
-      { ask: `Hold ${i.repo} for 4 hours? Dispatch skips its rows and agent-land merges no PR into it.` }) : "");
+  if (!names.length) return "";
+  // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
+  // before /api/action answers fills in when it does.
+  const label = i.state === "running" ? { label: "Stop and cancel" } : {};
+  return actBar(`item:${i.slug}`, names, { target: i.slug }, refreshQueue, { on: "item", ...label }) +
+    (i.repo ? actBar(`repo:${i.slug}`, names, { target: i.repo, hours: "4" }, refreshQueue,
+      { on: "hold", ask: `Hold ${i.repo} for 4 hours? Dispatch skips its rows and agent-land merges no PR into it.` }) : "");
 }
 
 // An opened row's History fold (hub-core item_history): read when it opens, dropped when it shuts.
@@ -447,10 +449,11 @@ function qPanelBody(h) {
 const CAND_ACTS = { start: "Start", promote: "Sooner", demote: "Later", drop: "Drop" };
 function qCandActs(c) {
   if (qcd.dropping === c.rank) {
-    return `<input data-cdropwhy="${c.rank}" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${c.rank}">Drop</button> <button class="btn sm" data-cdropno="1">Keep</button>`;
+    return `<input data-cdropwhy="${c.rank}" value="${esc(qcd.why || "")}" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${c.rank}">Drop</button> <button class="btn sm" data-cdropno="1">Keep</button>`;
   }
   const off = qcd.busy ? " disabled" : "";
-  return qActs("backlog").map((n) => n === "prio"
+  // A held row does not start: the board's own Row::actions withholds Start from it.
+  return qActs("backlog").filter((n) => n !== "start" || !c.held).map((n) => n === "prio"
     ? `<select data-cprio="${c.rank}" title="priority"${off}>${Q_PRIORITIES.map((x) => `<option${x === c.priority ? " selected" : ""}>${x}</option>`).join("")}</select>`
     : CAND_ACTS[n] ? `<button class="btn sm" data-cact="${n}" data-rank="${c.rank}"${off}>${qcd.busy === `${n}:${c.rank}` ? "..." : CAND_ACTS[n]}</button>` : "").join(" ");
 }
@@ -503,7 +506,7 @@ const qCandRead = () => { if (qCandShown() && !qcd.data) qcd.refresh(); };
 async function qBoard(rank, body) {
   const c = (qcd.data?.rows || []).find((r) => r.rank === rank);
   if (!c || qcd.busy) return;
-  qcd.busy = `${body.verb === "priority" ? "prio" : body.verb}:${rank}`; qcd.msg = ""; qcd.dropping = null;
+  qcd.busy = `${body.verb === "priority" ? "prio" : body.verb}:${rank}`; qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
   try {
     const r = await post("/api/board", { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.text });
@@ -578,11 +581,11 @@ $("flow").addEventListener("click", (e) => {
   if (point) { qRailPick(point.dataset.rail); return; }
   const stuck = t.closest("[data-qstuck]");
   if (stuck) { setQuery(tblSet(st.views.flow, { s: qst.state, stuck: stuck.dataset.qstuck })); refreshQueue(); return; }
-  if (t.dataset.cact === "drop") { qcd.dropping = Number(t.dataset.rank); qcd.render(); return; }
+  if (t.dataset.cact === "drop") { qcd.dropping = Number(t.dataset.rank); qcd.why = ""; qcd.render(); return; }
   if (t.dataset.cact) { qBoard(Number(t.dataset.rank), { verb: t.dataset.cact }); return; }
   if (t.dataset.cdropno) { qcd.dropping = null; qcd.render(); return; }
   if (t.dataset.cdropgo) {
-    const why = (t.closest("tr")?.querySelector("[data-cdropwhy]")?.value || "").trim();
+    const why = qcd.why.trim();
     if (!why) { qcd.msg = "Say why it is dropped."; qcd.render(); return; }
     qBoard(Number(t.dataset.cdropgo), { verb: "drop", why });
     return;
@@ -599,6 +602,8 @@ $("flow").addEventListener("click", (e) => {
     qst.render();
   }
 });
+// The drop reason is kept as it is typed, so a redraw of the candidates draws it again.
+$("flow").addEventListener("input", (e) => { if (e.target.dataset?.cdropwhy) qcd.why = e.target.value; });
 $("flow").addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.bump) qAct("/api/queue/bump", { slug: t.dataset.bump, priority: t.value });

@@ -8,8 +8,9 @@
 // actBar(key, names, fixed, after, opts) is the bar's HTML: key names this bar on its page
 // (`runner:inbox-triage`), names its rows, fixed the params the record supplies ({target}), after
 // what re-reads the record once a run ends. opts.ask is the confirm's words in place of the row's
-// own; opts.label a button's in place of its row's. A row's other params are inputs while it is
-// armed. The bar keeps its state by key, so a page that redraws it mid-confirm keeps the confirm.
+// own; opts.label a button's in place of its row's; opts.on keeps only the rows on that record
+// (a page that names a state's rows before they are read). A row's other params are inputs while
+// it is armed. The bar keeps its state by key, so a page that redraws it mid-confirm keeps the confirm.
 
 const AB = { rows: null, loading: false, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
 // The rows, read once; a failed read (a restart, a 401 before sign-in) is read again by the next
@@ -46,7 +47,7 @@ function abInner(key) {
       `<button class="btn sm${r.danger ? " danger" : ""}" data-abgo ${busy ? "disabled" : ""}>Yes, ${label(r).toLowerCase()}</button>`,
       `<button class="btn sm" data-abno ${busy ? "disabled" : ""}>Cancel</button>`].filter(Boolean).join(" ")}</span>`;
   } else {
-    h = b.names.map(abRow).filter(Boolean).map((r) =>
+    h = b.names.map(abRow).filter((r) => r && (!b.opts.on || r.on === b.opts.on)).map((r) =>
       `<button class="btn sm${r.danger ? " danger" : ""}" data-abn="${esc(r.name)}" title="${esc(r.describe)}" ${busy ? "disabled" : ""}>${label(r)}</button>`).join(" ");
   }
   if (m) h += m.err ? errPanel(m.text, { cls: "msg" }) : `<div class="msg">${esc(m.text)}</div>`;

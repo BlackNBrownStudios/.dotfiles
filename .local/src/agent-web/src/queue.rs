@@ -3,8 +3,9 @@
 //! agent-queue is the only writer of `~/.agent/queue` (design: `~/.config/agentctl/QUEUE.md`).
 //! The list, add and bump go through `hub_core::queue`, which the hub TUI uses too.
 //! The Candidates, the agent backlog's panel, are hub-core's `candidates` on the shared table under
-//! its own key prefix; its row verbs post to the board (`POST /api/board`), and an item's row actions go through `/api/action`. Every call is plain
-//! arguments, never a shell, and agent-queue's stderr comes back as the error the page shows.
+//! its own key prefix; its row verbs post to the board (`POST /api/board`), and an item's row
+//! actions go through `/api/action`. Every call is plain arguments, never a shell, and
+//! agent-queue's stderr comes back as the error the page shows.
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -185,7 +186,7 @@ pub async fn list(
 /// (`table`: the search and the project and priority dropdowns; the state is the rail's pick, so
 /// no chips). `all` and `stuck` count the state's rows and its stuck ones under the search, for
 /// the `[all N] [stuck M]` filter, and `stuck_on` says the filter is on. `needs_you` counts every waiting item whatever the
-/// view, for the tab's badge; `sel` is the item a link opened, a finished one included.
+/// view, for the tab's badge; `sel` is the item a link opened, from any day (the done chip lists only today's).
 fn render(
     items: Vec<Item>,
     q: &QueueQuery,
@@ -200,16 +201,13 @@ fn render(
         sessions: hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp()),
         ..Default::default()
     };
-    let mut rows = queue.rows(now);
+    let rows = queue.rows(now);
     let sel = rows
         .iter()
         .find(|r| !q.sel.is_empty() && r.item.slug == q.sel);
     let sel_view = sel.map(|r| row_view(r, now));
     let old_stuck = q.s.eq_ignore_ascii_case("stuck");
     let state = state_of(q, old_stuck, sel);
-    if state == "done" {
-        keep_today(&mut rows, now.timestamp());
-    }
     // Up next has no stuck rows and draws no stuck tiles, so the filter is off there.
     let stuck_on = state != "ready" && (old_stuck || q.stuck == "1");
     let view = View::new::<QueueRow>(&q.q, state, &q.sort, &q.dir);
@@ -253,16 +251,6 @@ fn state_of(q: &QueueQuery, old_stuck: bool, sel: Option<&QueueRow<'_>>) -> &'st
         .or_else(|| old_stuck.then_some("running"))
         .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
         .unwrap_or("ready")
-}
-
-/// Done is today's: what finished since local midnight. Log keeps the days before.
-fn keep_today(rows: &mut Vec<QueueRow<'_>>, now: i64) {
-    let midnight = hub_core::text::local_day_start(now);
-    rows.retain(|r| {
-        r.item
-            .finished_at()
-            .is_some_and(|f| f.timestamp() >= midnight)
-    });
 }
 
 /// A table row: its item (`item_view`) plus `start` (its place in the start order, ready items

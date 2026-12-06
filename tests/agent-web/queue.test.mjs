@@ -574,6 +574,9 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
     assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="panel down">No candidates: boom<\/div>$/);
     assert.match(run("qcd.err = null; qCandFold()"), /Reading candidates\.\.\./);
+    const held = run(`qCandRow(${JSON.stringify(cand(3, { held: true }))}, {})`);
+    assert.doesNotMatch(held, /data-cact="start"/, "a held row does not start, as the board's own row says");
+    assert.match(held, /data-cact="promote"/);
   } finally { run("qcd.data = null; qcd.err = null; qfl.node = null"); }
 });
 
@@ -664,14 +667,14 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
     fire("click", { type: "click", target: { id: "", dataset: { cact: "drop", rank: "2" }, closest: () => null } });
     await settle();
     assert.deepEqual(posted, [], "the first press only asks");
-    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /<input data-cdropwhy="2" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="2">Drop<\/button>/);
-    let why = "";
-    const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: "2" }, closest: (q) => (q === "tr" ? { querySelector: () => ({ value: why }) } : null) } });
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /<input data-cdropwhy="2" value="" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="2">Drop<\/button>/);
+    const go = () => fire("click", { type: "click", target: { id: "", dataset: { cdropgo: "2" }, closest: () => null } });
     go();
     await settle();
     assert.deepEqual(posted, [], "NEGATIVE CONTROL: no why, no post");
     assert.equal(run("qcd.msg"), "Say why it is dropped.");
-    why = " stale ";
+    fire("input", { type: "input", target: { dataset: { cdropwhy: "2" }, value: " stale " } });
+    assert.match(run("qCandRow(qcd.data.rows[1], {})"), /data-cdropwhy="2" value=" stale "/, "a redraw keeps what was typed");
     go();
     await settle();
     assert.deepEqual(JSON.parse(posted[0].slice(posted[0].indexOf(" ") + 1)), { verb: "drop", why: "stale", profile: "home", project: "trader", lane: "agent", raw: "- [ ] cand 2 #id/ar-2" });
@@ -841,12 +844,12 @@ test("an opened item carries the row actions its state names in flow.json, and a
     load(answer([item("a1", { state: "running" })], "running"), { sel: "a1" });
     run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { running: { actions: acts.running } } }), grafana: null })}`);
     let h = draw();
-    assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it" >Cancel<\/button><\/span>/);
+    assert.match(h, /<span class="abar" data-abar="item:a1"><button class="btn sm danger" data-abn="item-cancel" title="cancel it" >Stop and cancel<\/button><\/span>/, "a running item's Cancel says it stops the session");
     assert.doesNotMatch(h, /data-abn="stop"/, "a session's row is not an item's");
     assert.match(h, /data-bump="a1"/);
     load(answer([item("q1")], "ready"), { sel: "q1" });
     run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { queued: { actions: acts.queued } } }), grafana: null })}`);
-    assert.match(draw(), /data-abar="item:q1"><button class="btn sm" data-abn="item-return"[^>]*>Return to board<\/button> <button class="btn sm danger" data-abn="item-cancel"/);
+    assert.match(draw(), /data-abar="item:q1"><button class="btn sm" data-abn="item-return"[^>]*>Return to board<\/button> <button class="btn sm danger" data-abn="item-cancel"[^>]*>Cancel</);
     load(answer([item("p1", { state: "review", repo: "home-config" })], "on a PR"), { sel: "p1" });
     h = draw();
     assert.match(h, /data-abar="item:p1"><button class="btn sm" data-abn="item-requeue"[^>]*>Back to queue</);
@@ -858,6 +861,13 @@ test("an opened item carries the row actions its state names in flow.json, and a
     opened(item("d1", { state: "done", status: "ok", pr: "o/r#7", pr_label: "r#7", pr_merged: true, cost_label: "$6.10" }));
     h = draw();
     assert.doesNotMatch(h, /data-abar|data-bump/, "an ok finish is not reopened from here");
+    // A detail drawn before /api/action answered fills in when the rows arrive.
+    run("AB.rows = null");
+    load(answer([item("q2")], "ready"), { sel: "q2" });
+    run(`qfl.data = ${JSON.stringify({ line: rail({ nodes: { queued: { actions: acts.queued } } }), grafana: null })}`);
+    assert.match(draw(), /<span class="abar" data-abar="item:q2"><\/span>/, "the bar is there, empty, while the rows are read");
+    run(`AB.rows = ${JSON.stringify(ROWS)}`);
+    assert.match(run(`abInner("item:q2")`), /data-abn="item-return"/);
     assert.match(h, /PR r#7 merged/);
     assert.match(h, /\$6\.10/);
   } finally { run("AB.rows = null"); }

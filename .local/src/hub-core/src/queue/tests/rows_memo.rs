@@ -673,7 +673,11 @@ fn a_cancelled_chip_lists_cancels_and_the_state_hover_says_who_and_why() {
         ["b", "a"],
         "newest first, and only the cancelled"
     );
-    assert_eq!(slugs(View::new::<QueueRow>("", "done", "", "")).len(), 3);
+    assert_eq!(
+        slugs(View::new::<QueueRow>("", "done", "", "")).len(),
+        0,
+        "the done chip is done today, and these finished on 11-12"
+    );
     let why = |slug: &str| {
         rows.iter()
             .find(|r| r.item.slug == slug)
