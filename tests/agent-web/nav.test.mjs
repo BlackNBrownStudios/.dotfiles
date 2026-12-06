@@ -11,7 +11,11 @@ const el = () => new Proxy({}, {
   get: (t, k) => (k in t ? t[k] : k === "classList" ? { add() {}, remove() {}, toggle() {} } : k === "dataset" ? {} : () => el()),
   set: (t, k, v) => { t[k] = v; return true; },
 });
-const anchor = (id, title, tagName = "H2") => ({ id, tagName, open: false, scrolled: 0, matches: (q) => q === tagName.toLowerCase(), querySelector: (q) => (tagName === "H2" ? null : q === "h2" ? { firstChild: { textContent: title + " " } } : { firstChild: { textContent: title + " (3)" } }), firstChild: { textContent: title + " " }, scrollIntoView() { this.scrolled++; } });
+// A fold's title is the h2 in its summary; any other lookup finds the summary's own words, which
+// must never be read as its title.
+const anchor = (id, title, tagName = "H2") => ({ id, tagName, open: false, scrolled: 0, matches: (q) => q === tagName.toLowerCase(), querySelector: (q) => (tagName === "H2" ? null : q === ":scope > summary > h2" ? { firstChild: { textContent: title + " " } } : { firstChild: { textContent: title + " (3)" } }), firstChild: { textContent: title + " " }, scrollIntoView() { this.scrolled++; } });
+// An anchor inside a hidden group: another inner tab's, or a record page's hidden pane.
+const hiddenIn = (a, group) => Object.assign(a, { closest: (q) => (q === `[${group}][hidden]` ? {} : null) });
 const boards = {};
 const site = Object.assign(el(), { placed: 0, after() { this.placed++; } });
 const buttons = {};
@@ -36,11 +40,14 @@ const ctx = vm.createContext({
 for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "app.js", "nav.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 
 const outline = made.find((e) => e.className === "outl");
-const show = (tab, anchors) => {
+const show = (tab, anchors, arg = "") => {
   boards[tab] = { querySelectorAll: (q) => (q.startsWith("[id^=") ? anchors : []) };
-  vm.runInContext(`st.tab = ${JSON.stringify(tab)}`, ctx);
+  vm.runInContext(`st.tab = ${JSON.stringify(tab)}; st.arg = ${JSON.stringify(arg)}`, ctx);
   observed();
 };
+// The outline's entries in order, as [kind, id, title, marked].
+const entries = () => [...outline.innerHTML.matchAll(/<button([^>]*) data-(inner|sec)="([^"]*)"([^>]*)>([^<]*)</g)]
+  .map((m) => [m[2], m[3], m[5], /aria-current/.test(m[4])]);
 
 test("the open tab's anchors are listed under its button, by their own headings", () => {
   show("infra", [anchor("sec-red", "Red now"), anchor("sec-ci", "CI")]);
@@ -59,6 +66,44 @@ test("a site of one tab hides its button, and the outline goes under the switche
 test("a fold is listed by its heading's title, without the count beside it", () => {
   show("log", [anchor("sec-work", "Work"), anchor("sec-history", "History", "DETAILS")]);
   assert.match(outline.innerHTML, /data-sec="history">History</);
+});
+
+test("a fold whose summary is a line, not a heading (the Overview's vitals tally), is not a section", () => {
+  const vitals = Object.assign(anchor("sec-vitals", "vitals: 3 of 4 off target", "DETAILS"), { querySelector: (q) => (q === ":scope > summary > h2" ? null : { firstChild: { textContent: "vitals: 3 of 4 off target" } }) });
+  show("kblab", [anchor("sec-work", "Work"), anchor("sec-agents", "Agents"), vitals, anchor("sec-ops", "Ops")]);
+  assert.deepEqual(entries().map((e) => e[2]), ["Work", "Agents", "Ops"]);
+});
+
+test("a tab with inner tabs lists them by title in strip order, the open one marked with its own sections under it", () => {
+  // Infra on Tests: Machines' and Runners' anchors are in hidden groups and drawn in another order.
+  const other = (id, title) => hiddenIn(anchor(id, title), "data-in");
+  show("infra", [other("sec-ci", "Runners"), other("sec-pools", "Job kinds"), anchor("sec-tests", "Tests"), anchor("sec-quarantine", "Quarantine"), other("sec-machines", "Machines")], "tests");
+  const inner = vm.runInContext("INNER_TABS.infra.tabs.map((t) => t[1])", ctx);
+  const at = inner.indexOf("Tests");
+  assert.deepEqual(entries().map((e) => e[2]), [...inner.slice(0, at + 1), "Tests", "Quarantine", ...inner.slice(at + 1)]);
+  assert.deepEqual(entries().filter((e) => e[3]).map((e) => e[1]), ["tests"]);
+  assert.doesNotMatch(outline.innerHTML, /Job kinds|data-sec="machines"/);
+});
+
+test("Reports on Archive lists Today and Archive, never Today's sections", () => {
+  const today = (id, title) => hiddenIn(anchor(id, title), "data-in");
+  show("reports", [today("sec-needs", "Needs you"), today("sec-stream", "Unread"), anchor("sec-archive", "Archive")], "archive");
+  assert.deepEqual(entries(), [["inner", "today", "Today", false], ["inner", "archive", "Archive", true]]);
+});
+
+test("an inner tab with no anchor of its own is still listed (Releases' Flow)", () => {
+  show("releases", [anchor("sec-releases", "Releases")]);
+  const want = vm.runInContext("INNER_TABS.releases.tabs.map((t) => t[1])", ctx);
+  assert.ok(want.includes("Flow"));
+  assert.deepEqual(entries().map((e) => e[2]), want);
+});
+
+test("a click on an inner tab opens it, from the top of the board", () => {
+  show("reports", [anchor("sec-needs", "Needs you"), anchor("sec-archive", "Archive")]);
+  boards.reports.scrollTop = 500;
+  outline.onclick({ target: { closest: (q) => (q === "[data-inner]" ? { dataset: { inner: "archive" } } : null) } });
+  assert.equal(vm.runInContext("st.arg", ctx), "archive");
+  assert.equal(boards.reports.scrollTop, 0);
 });
 
 test("a record's anchor (an Archive day) is not listed, only the sections around it", () => {
@@ -82,14 +127,14 @@ test("a section repainted away before the click leaves nothing pending", () => {
 });
 
 test("a section in a hidden pane of a record's page is left to its strip tab", () => {
-  const hid = Object.assign(anchor("sec-p-legal-needs", "Needs you"), { closest: (q) => (q === "[data-pin][hidden]" ? {} : null) });
+  const hid = hiddenIn(anchor("sec-p-legal-needs", "Needs you"), "data-pin");
   show("projects", [anchor("sec-p-needs", "Needs you"), anchor("sec-p-flight", "In flight"), hid]);
   assert.match(outline.innerHTML, /data-sec="p-flight">In flight</);
   assert.doesNotMatch(outline.innerHTML, /p-legal-needs/);
 });
 
 test("one anchor is no outline", () => {
-  show("releases", [anchor("sec-builds", "Builds")]);
+  show("home", [anchor("sec-needs", "Needs you")]);
   assert.equal(outline.innerHTML, "");
 });
 
