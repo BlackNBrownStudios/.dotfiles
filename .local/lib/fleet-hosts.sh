@@ -209,6 +209,20 @@ fleet_cap_hosts() {
   FLEET_HOSTS_GROUP=all _fh_parse "$inv" | jq -c 'select(.agent_cpus != "")'
 }
 
+# fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
+# machine's name; rc 1 when no holder is known. Only a machine `fleet-node tools` passes (rbw, the admin
+# cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;
+# both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
+# holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
+# fleet-dispatch places a needs:cluster item there (cluster_login_why), agent-queue reads an rbw gate there (rbw_listing).
+fleet_tools_host() {
+  local h
+  fleet-lease held --lease tools >/dev/null 2>&1 && return 0
+  # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
+  h=$(fleet-lease holder --lease tools 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
+  printf '%s' "$h"
+}
+
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
 
