@@ -40,8 +40,9 @@ TRANSCRIPT=$(echo "$STDIN_JSON" | jq -r '.transcript_path // empty' 2>/dev/null)
 hook_project_name
 # A worktree reaped before this Stop (`wt done`) cannot be collapsed to its repo any more,
 # so its basename would mint a namespace; the project an earlier Stop recorded stands.
+SESSIONS_STORE="$(store_dir sessions --write)" || exit 0
 if [ ! -d "$PROJECT_DIR" ]; then
-  PRIOR=$(grep -l -F "\"session_id\":\"$SID\"" "$HOME"/.agent/sessions/*/sessions.jsonl 2>/dev/null \
+  PRIOR=$(grep -l -F "\"session_id\":\"$SID\"" "$SESSIONS_STORE"/*/sessions.jsonl 2>/dev/null \
           | grep -v -F "/$PROJECT_NAME/sessions.jsonl" | awk 'NR==1')
   [ -n "$PRIOR" ] && PROJECT_NAME=$(basename "$(dirname "$PRIOR")")
 fi
@@ -116,7 +117,7 @@ fi
 . "${FLEET_HOSTS_LIB:-$HOME/.local/lib/fleet-hosts.sh}" 2>/dev/null || true
 HOST="${FLEET_HOST:-}"
 
-REG_DIR="$HOME/.agent/sessions/$PROJECT_NAME"
+REG_DIR="$SESSIONS_STORE/$PROJECT_NAME"
 REG="$REG_DIR/sessions.jsonl"
 mkdir -p "$REG_DIR" 2>/dev/null || exit 0
 

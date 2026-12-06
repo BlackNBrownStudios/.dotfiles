@@ -27,16 +27,23 @@ PN="$(dirname "$0")/project-name.sh"
 . "$PN" || { echo "compact-prep: cannot read $PN" >&2; exit 1; }
 
 PROJECT="$(resolve_project "${CLAUDE_PROJECT_DIR:-$PWD}")"
-AGENT="$HOME/.agent"
-MARKER="$AGENT/compact/$PROJECT.pending"
+# The stores resolve through agent-store.sh. One that cannot be resolved ends the run, said on
+# stderr by store_dir; precompact still exits 0.
+quit() { [ "${VERB:-}" = precompact ] && exit 0; exit 1; }
+VERB="${1:-paths}"
+# shellcheck source=../../.local/lib/agent-store.sh
+. "$(dirname "$(readlink -f "$0")")/../../.local/lib/agent-store.sh" || { echo "compact-prep: cannot read agent-store.sh" >&2; quit; }
+MARKER="$(store_dir compact --write)/$PROJECT.pending" || quit
 
 cmd_paths() {
+  local anchors plans lessons
+  anchors="$(store_dir anchors)" && plans="$(store_dir plans)" && lessons="$(store_dir lessons)" || return 1
   cat <<EOF
 PROJECT=$PROJECT
-ANCHOR=$AGENT/anchors/$PROJECT.md
-PLAN_DIR=$AGENT/plans/$PROJECT
+ANCHOR=$anchors/$PROJECT.md
+PLAN_DIR=$plans/$PROJECT
 CLAUDE_PLAN_DIR=$HOME/.claude/plans
-LESSONS=$AGENT/lessons/$PROJECT.md
+LESSONS=$lessons/$PROJECT.md
 MARKER=$MARKER
 EOF
 }
@@ -91,7 +98,7 @@ cmd_precompact() {
   exit 0
 }
 
-case "${1:-paths}" in
+case "$VERB" in
   precompact) shift; cmd_precompact "$@" ;;
   paths)      shift; cmd_paths "$@" ;;
   marker)     shift; cmd_marker "$@" ;;
