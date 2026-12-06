@@ -165,7 +165,7 @@ esac
 : "${FLEET_STATE_FILE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DISPATCH_PROC_STAT:=/proc/stat}"   # the CPU busy the load pace reads (cpu_busy)
 : "${DISPATCH_CPUS_ALLOWED:=}"   # the CPUs cpu_busy sums ("2-11,18-27"); empty reads this process's Cpus_allowed_list
-: "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never ~/.agent, which syncs: the minute record's /proc/stat samples (cpu_sample)
+: "${DISPATCH_CPU_SAMPLES:=$HOME/.cache/fleet-dispatch/cpu-samples}"   # this machine's, never the agent store, which syncs: the minute record's /proc/stat samples (cpu_sample)
 : "${DISPATCH_FEED_CACHE:=$HOME/.cache/fleet-dispatch/promote-feed.json}"   # promote_feed: the board feed a loop of promotes shares, this machine's
 : "${DISPATCH_FEED_TTL:=20}"   # mechanism: how long a loop of promotes reuses one board read, a cache bound; 0 reads every time (the tests)
 : "${DISPATCH_CANARY_IDLE_MIN:=60}"   # mechanism: how long a canary top-up that queued nothing holds in its week (canary_idle), a cache bound; 0 asks every pass (the tests)
@@ -217,6 +217,8 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 . "${FLEET_HOSTS_LIB:-$HERE/../lib/fleet-hosts.sh}"
 # shellcheck source=../lib/cpu-temp.sh
 . "$HERE/../lib/cpu-temp.sh"   # FLEET_CRIT_TCTL, the mark host_why skips a worker at
+# shellcheck source=../lib/agent-store.sh
+. "$HERE/../lib/agent-store.sh"   # store_dir: the stores below, each by its registry name
 # shellcheck source=../lib/pr-slug.sh
 . "$HERE/../lib/pr-slug.sh"   # pr_item_slug, validate_item_slug: the slugs adopt-prs and validate file items under
 : "${DISPATCH_WORKERS:=$HOME/.config/fleet-dispatch/workers.json}"
@@ -225,7 +227,7 @@ WATCH_KEY_JQ=$(jq -rn --arg e "$WATCH_KEY_ERE" '$e | tojson')   # a watch red's 
 : "${DISPATCH_LOADAVG:=/proc/loadavg}"
 : "${DISPATCH_SANDBOX_PROFILE:=}"   # a lane sandbox profile (agent-run docs/contract.md "Lane sandbox") every claude start runs under; empty is off, and a start that cannot hold the profile is refused (lane_sandbox)
 : "${DISPATCH_SANDBOX_GH_TOKEN_FILE:=}"   # the sandboxed session's own repo-scoped GitHub token file, as GH_TOKEN_FILE is for a runner; empty gives it no token
-: "${PARKED_DIR:=${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}}"   # claude-acct park: a parked pane is never reaped and holds no run unit
+PARKED_DIR="${PARKED_DIR:-${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}}" || exit 2   # claude-acct park: a parked pane is never reaped and holds no run unit
 # The machine-mode level scales the limits that bind starts; the conf holds the mid numbers.
 # Scaled into names of their own, never back into the exported DISPATCH_* a child would scale again.
 # shellcheck source=../lib/machine-mode.sh
@@ -257,7 +259,7 @@ LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || read -r PER_PASS MAX_LOAD < <(level_scale DISPATCH_PER_PASS "$DISPATCH_PER_PASS" DISPATCH_MAX_LOAD "$DISPATCH_MAX_LOAD")
 # The tier-3 and cleanup regexes (human-merge list, observer rows, shared-infrastructure words) are policy data in classes.json `tier3`.
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
-DIR="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
+DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
 APPROVED_HELD="$DIR/approved-held.tsv"   # take_approved_rows: each answered human row it holds or promote refuses, and why, so a reason is said once
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
@@ -273,14 +275,14 @@ CODEX_ROLLOUT_JQ="${DISPATCH_CODEX_ROLLOUT_JQ:-$HOME/.local/lib/codex-rollout.jq
 OC_SESSION_JQ="${DISPATCH_OPENCODE_SESSION_JQ:-$HOME/.local/lib/opencode-session.jq}"
 OC_DB="${DISPATCH_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}"   # the shared opencode.db, where item_end reads why a go or nim run ended
 NOTES_INGEST="${DISPATCH_NOTES_INGEST:-$HOME/.local/state/notes/ingest.jsonl}"   # notes' record of every row write, who and by which channel: where asker_map reads whose words a #requested row is
-LANE_RUNS="${DISPATCH_LANE_RUNS:-$HOME/.agent/model-lane/runs.jsonl}"   # model-lane's run log: trainee_load reads which slugs a ladder run took, rollup its trainee reject reasons
-LANE_EVENTS="${DISPATCH_LANE_EVENTS:-$HOME/.agent/model-lane/demotions.jsonl}"   # model-lane's demote, promote and retire events: rollup files a row for each demote or retire left standing
-AGY_RUNS="${DISPATCH_AGY_RUNS:-$HOME/.agent/agy/runs}"   # each agy run's log (agent-agy), srt settings and tmp: where item_end reads why it ended
+LANE_RUNS="${DISPATCH_LANE_RUNS:-$(store_dir model-lane)/runs.jsonl}" || exit 2   # model-lane's run log: trainee_load reads which slugs a ladder run took, rollup its trainee reject reasons
+LANE_EVENTS="${DISPATCH_LANE_EVENTS:-$(store_dir model-lane)/demotions.jsonl}" || exit 2   # model-lane's demote, promote and retire events: rollup files a row for each demote or retire left standing
+AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy run's log (agent-agy), srt settings and tmp: where item_end reads why it ended
 AGY_RESULT_JQ="${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}"
 HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the gateway harnesses: model map, timeout, key files
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
-CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted ~/.agent
+CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice

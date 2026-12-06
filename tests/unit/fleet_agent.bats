@@ -96,7 +96,7 @@ STUB
 @test "the smoke reads probe_hosts' readiness probe out of fleet-dispatch" {
   run "$REPO_ROOT/tests/fleet-agent-smoke.sh" --probe
   assert_success
-  assert_output --partial 'test -f "$HOME/.agent/.sync/peer" && echo 1 || echo 0'
+  assert_output --partial 'test -f "$st/.sync/peer" && echo 1 || echo 0'
   assert_output --partial 'echo kit; [ "$0" = kept ] || fleet-dispatch kit'   # the smoke runs it as _, the full probe
   refute_output --partial "'\\''"
 }

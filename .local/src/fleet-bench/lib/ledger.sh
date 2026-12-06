@@ -512,13 +512,14 @@ rules_prose_problems() {
 # enforced_by marker is neither a test, hook or ci that resolves nor an explicit `review` (a lesson no check can
 # hold says so in writing, so the lesson is not silently one more prose rule). No lessons dir or CLI is no problem.
 rules_lesson_problems() {
-  local lessons="${RULES_LESSONS_CMD:-$(dirname "$0")/lessons}" at seen enf title
-  [ -d "${RULES_LESSONS_DIR:-$HOME/.agent/lessons}" ] && [ -x "$lessons" ] || return 0
+  local lessons="${RULES_LESSONS_CMD:-$(dirname "$0")/lessons}" dir at seen enf title
+  dir="${RULES_LESSONS_DIR:-$(store_dir lessons)}" || return 2
+  [ -d "$dir" ] && [ -x "$lessons" ] || return 0
   while IFS=$'\t' read -r at seen enf title; do
     [ "$enf" != - ] || enf=
     [ "$(rules_enforcer "$enf")" != ok ] && [ "$enf" != review ] || continue
     echo "lesson: ${at##*/}: seen $seen times, enforced_by ${enf:-missing}; add <!-- enforced_by:test:<path> --> (or hook:, ci:) once a check holds it: $title"
-  done < <("$lessons" seen --min "$RULES_LESSON_SEEN" "${RULES_LESSONS_DIR:-$HOME/.agent/lessons}")
+  done < <("$lessons" seen --min "$RULES_LESSON_SEEN" "$dir")
 }
 
 # rules_summary <states array> -> the counts, key=value.

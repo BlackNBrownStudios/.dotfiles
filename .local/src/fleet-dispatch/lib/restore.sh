@@ -6,7 +6,8 @@
 # PLANNED_REBOOT_WINDOW_S old. Bounded both ways, so a down with no reboot yet, or a marker an `up`
 # never cleared, still lets a real server death page.
 planned_reboot() {
-  local m="${AGENT_MAINTENANCE:-$HOME/.agent/maintenance}" boot
+  local m boot
+  m="${AGENT_MAINTENANCE:-$(store_dir maintenance)}" || return 1
   [ -e "$m" ] || return 1
   boot=${FLEET_BOOT_TIME:-$(awk '/^btime/ {print $2}' /proc/stat)}
   [ "$(stat -c %Y "$m")" -lt "$boot" ] && [ $(( $(date +%s) - boot )) -lt "$PLANNED_REBOOT_WINDOW_S" ]
@@ -208,7 +209,7 @@ record_here() {
 
 # wound_down <id> -- it asked to close: armed, or fired since its window last showed in a record.
 # wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.
-wound_down() { compgen -G "$HOME/.agent/spin-down/$1.[rf]*" >/dev/null || compgen -G "$HOME/.agent/spin-down/*__$1.[rf]*" >/dev/null; }
+wound_down() { local d; d="$(store_dir spin-down)" || return 1; compgen -G "$d/$1.[rf]*" >/dev/null || compgen -G "$d/*__$1.[rf]*" >/dev/null; }
 
 # restore_tree <pane> <cwd> <conversation> <gone 1|''> -- put back the tree a conversation resumes
 # in, or say why it is skipped (rc 1). A reaped worktree is revived (wt revive, as agent-ask reopen

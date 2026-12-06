@@ -6,7 +6,11 @@
 # the AI Pro plan, so its calls.jsonl lines carry tokens and no cost_usd: MAX_CALLS_HOUR binds it.
 
 # Where the srt settings and the jail's TMPDIR go, fleet-dispatch's agy run dir: outside the jail.
-AGY_RUNS="${AGY_RUNS:-$HOME/.agent/agy/runs}"
+# Empty when the store registry cannot say (store_dir names why), and harness_sandbox refuses.
+# shellcheck source=../../../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../lib/agent-store.sh"
+AGY_RUNS="${AGY_RUNS:-$(store_dir agy --write)/runs}" || AGY_RUNS=''
+
 # One argv string is capped at 128 KiB, and agy takes its prompt only as -p's value.
 AGY_PROMPT_MAX=120000
 
@@ -37,6 +41,7 @@ harness_supports() {
 harness_sandbox() {
   local why; why="$(sandbox_srt_refusal)"
   [ -z "$why" ] || { SANDBOX_WHY="srt cannot hold it: $why"; return 1; }
+  [ -n "$AGY_RUNS" ] || { SANDBOX_WHY="no agy run dir: the store registry has none (store_dir agy)"; return 1; }
   mkdir -p "$AGY_RUNS/tmp" || { SANDBOX_WHY="no run dir $AGY_RUNS"; return 1; }
   AGY_SRT_SETTINGS="$(mktemp "$AGY_RUNS/srt-run.XXXXXX")" || { SANDBOX_WHY="no settings file in $AGY_RUNS"; return 1; }
   trap 'rm -f -- "$AGY_SRT_SETTINGS"' EXIT

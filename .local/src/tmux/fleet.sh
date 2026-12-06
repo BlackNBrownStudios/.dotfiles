@@ -46,7 +46,9 @@ _WATCH_LIB="${SENTINEL_WATCH_LIB:-$HOME/.local/lib/sentinel-watch.sh}"
 [ -r "$_WATCH_LIB" ] || _WATCH_LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/sentinel-watch.sh"
 # shellcheck source=/dev/null
 . "$_WATCH_LIB"
-WATCH_DIR="${WATCH_DIR:-$HOME/.agent/watches}"
+# shellcheck source=../../lib/agent-store.sh
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/agent-store.sh"   # store_dir: the watches store
+WATCH_DIR="${WATCH_DIR:-$(store_dir watches)}" || exit 2
 WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 
 # Same palette as panel-lib.sh so the surfaces read as one system.

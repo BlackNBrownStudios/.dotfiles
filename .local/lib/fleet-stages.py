@@ -27,7 +27,6 @@ import statistics
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
 
 LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d)  (\S+)  (.*)$")
 STAGE = re.compile(r"stage ([A-Z]+) -> ([A-Z]+)(?:,.*?)?(?: \((.*)\))?$")
@@ -344,7 +343,7 @@ def text(r):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet-sessions stages")
-    ap.add_argument("--log", default=str(Path.home() / ".agent/shepherd/watch.log"))
+    ap.add_argument("--log", required=True, help="the shepherd ledger's watch.log (fleet-sessions passes $LEDGER/watch.log)")
     ap.add_argument("--state", required=True, help="fleet-sessions' state.json, which carries vocab.finished")
     ap.add_argument("--from", dest="start", type=int)
     ap.add_argument("--to", dest="end", type=int)

@@ -12,13 +12,19 @@ import sys
 from datetime import timezone
 
 from .base import GhDeferred, GhError, iso, older, parse_iso, read_sync, when, write_json
-from .config import FAILED, FJ_PAGE, HOME, JOBS_LEDGER, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
+from .config import FAILED, FJ_PAGE, JOBS_LEDGER, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
 from .forge import fj, gh, gh_page
 from .ledger import job_key, newest_attempts, read_ledger, stale_why, write_ledger
 from .workflows import has_prs, read_repos
 
 
-PRS_DIR = os.environ.get("SCHEDULES_PRS_DIR", os.path.join(HOME, ".agent/prs"))
+sys.path.insert(0, LIB_DIR)
+from agent_store import StoreError, store_dir  # noqa: E402  (.local/lib, found through config's LIB_DIR)
+
+try:
+    PRS_DIR = os.environ.get("SCHEDULES_PRS_DIR") or store_dir("prs", write=True)
+except StoreError as e:
+    sys.exit(f"schedules-sync: {e}")
 PRS_SYNC = os.path.join(PRS_DIR, "sync.json")
 PR_PAGES = int(os.environ.get("SCHEDULES_PR_PAGES", "100"))  # a cold read of a repo's whole PR history
 # The shape of a PR row. A store whose sync entry names another reads its whole history once more,
@@ -203,7 +209,7 @@ def newest_prs(name, rows, last):
 
 def dispatch_wake(why):
     """Wake a fleet-dispatch kick through the one wake signal, dispatch-wake.sh's dispatch_wake (it writes
-    ~/.agent/dispatch/.wake). Never fails: a wake not written is read by the next timed pass."""
+    .wake in the dispatch store). Never fails: a wake not written is read by the next timed pass."""
     try:
         subprocess.run(["bash", "-c", '. "$1" && dispatch_wake "$2"', "_", WAKE_LIB, why], timeout=10, check=False)
     except (OSError, subprocess.TimeoutExpired):

@@ -86,7 +86,7 @@ cmd_done() {
   # kill and the reap to the Stop pipeline, last in line, and `fire` runs `reap --after-kill`.
   if wt_done_arm "$path" "$name"; then
     printf 'done: armed %s; its session closes at the next clean Stop, then its worktree is reaped unless something still holds it (log: %s)\n' \
-      "$name" "$HOME/.agent/spin-down/fire.log"
+      "$name" "$(store_dir spin-down)/fire.log"
     return
   fi
 

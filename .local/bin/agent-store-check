@@ -40,8 +40,9 @@ HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src
 PARTS = ["registry", "names", "paths", "dirs"]
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
-# The store's home itself: ~/.agent, $HOME/.agent, ${HOME:-...}/.agent, or a ".agent" path segment.
-HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\})/\.agent(?![\w-])|["']\.agent["']""")
+# The store's home itself: ~/.agent, $HOME/.agent, "$HOME"/.agent, ${HOME:-...}/.agent, or a ".agent"
+# path segment, alone or leading a string (".agent/prs").
+HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\})"?/\.agent(?![\w-])|["']\.agent["'/]""")
 NAME_RES = [
     re.compile(r"\.agent/" + NAME),
     re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
