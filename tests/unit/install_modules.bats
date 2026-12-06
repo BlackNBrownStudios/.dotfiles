@@ -111,6 +111,16 @@ overlay_install() {
   PATH="$BATS_TEST_TMPDIR/bin:$PATH" run setup_dotfiles_private
 }
 
+@test "the Mac install attaches the private overlay right after the public stow" {
+  # The mac-mini ran no committed hook of its work clones: install_mac never called this step, so
+  # it had no ~/.dotfiles-private and no owners.private for the git hook dispatcher (ar-7726).
+  run bash -c 'source "$1/.local/src/installation_scripts/mac/install_mac.sh" && INSTALL_MODE=dry-run install_all' _ "$REPO_ROOT"
+  assert_success
+  local order
+  order=$(printf '%s\n' "$output" | awk '{print $2}' | grep -nxE 'apply_dotfiles|setup_dotfiles_private|setup_firefox' | cut -d: -f2 | paste -sd' ')
+  [ "$order" = "apply_dotfiles setup_dotfiles_private setup_firefox" ]
+}
+
 @test "the private overlay gets its hooks wired by the installer" {
   overlay_install
   assert_success
