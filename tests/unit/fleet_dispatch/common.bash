@@ -271,7 +271,7 @@ case "${args[0]}" in
     # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
     # and, on its second line, the reason notes says on stderr
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
-    [ -f "$f" ] || exit 0
+    [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
       # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
@@ -311,6 +311,12 @@ case "${args[0]}" in
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+      lane)   # lane <agent|human> [--detail LINE]... <id>: the open row moves to the other lane's rows, id kept (calls.log has the details)
+        to="${args[3]}"; Q="${args[-1]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+        hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
+        [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
+        printf '%s\n' "$hit" >> "$F/rows.$p.$to"
+        Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src" ;;
       tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
           Q="${args[-1]}" OP="${args[k]}" T="${args[k + 1]}" awk -F'\t' -v OFS='\t' '

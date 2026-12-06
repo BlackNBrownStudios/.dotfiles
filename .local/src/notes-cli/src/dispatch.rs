@@ -351,6 +351,14 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Redate { on, dry_run, id } => {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
+        PtaskCmd::Lane { to, details, id } => {
+            let to = if to == "agent" {
+                Lane::Agent
+            } else {
+                Lane::Human
+            };
+            project_tasks::move_lane(prof, log, name, &id, to, &details, writer)
+        }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
         PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
