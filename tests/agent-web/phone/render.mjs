@@ -407,8 +407,6 @@ async function dialogCheck(browser, page0, css) {
   return errors;
 }
 
-// The shell at phone width, closed then open then Escaped, and at a desktop width. Each failed
-// expectation is one error line; screenshots go beside the tabs' (nav-*.png).
 // The scroll cue (web-kit .kb-scroll) on Infra > Runs. At 1280px a table wider than its card (WIDE_TABLE_CSS,
 // since the fixture rows fit) scrolls inside the card with its edge shaded, its last column scrolls into view,
 // and the page never scrolls sideways. At phone width the inner tab strip, wider than the screen, does the same.
@@ -456,6 +454,8 @@ async function cueCheck(browser, page0, css) {
   return errors;
 }
 
+// The shell at phone width, closed then open then Escaped, and at a desktop width. Each failed
+// expectation is one error line; screenshots go beside the tabs' (nav-*.png).
 async function navCheck(browser, page0) {
   const errors = [];
   const expect = (ok, what) => { if (!ok) errors.push(what); };

@@ -3,7 +3,7 @@
    gives these names no other meaning. A tone is data-tone="ok|warn|bad", the status hues (ui.md rule 4). */
 
 /* A card: one opened record or one block of text on the page (ui.md rule 9). */
-.kb-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; margin: 0 auto 12px; --kb-scroll-bg: var(--panel); }
+.kb-card { background-color: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; margin: 0 auto 12px; --kb-scroll-bg: var(--panel); }
 
 /* A sideways scroller: a box whose content can be wider than it (a table, a strip of tabs or tiles)
    scrolls instead of clipping, and shades each edge that has more beyond it, since a phone or an

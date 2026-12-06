@@ -110,8 +110,8 @@ textarea { flex: 1; min-height: 40px; max-height: 160px; resize: vertical; font:
 #asks { grid-column: 1 / -1; overflow-y: auto; padding: 16px; }
 .kb-card .meta { font-size: var(--fs-sm); color: var(--muted); margin-bottom: 6px; font-family: var(--mono); }
 .kb-card .q:not(.md) { white-space: pre-wrap; margin-bottom: 10px; }
-.kb-card .q.planq { max-height: 24em; overflow-y: auto; font-size: var(--fs-md); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); }
-.planpeek { flex-basis: 100%; margin: 4px 0; font-size: var(--fs-sm); background: var(--fill); padding: 6px 8px; border-radius: var(--radius); }
+.kb-card .q.planq { max-height: 24em; overflow-y: auto; font-size: var(--fs-md); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
+.planpeek { flex-basis: 100%; margin: 4px 0; font-size: var(--fs-sm); background: var(--fill); padding: 6px 8px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
 .kb-card .opts { display: flex; flex-wrap: wrap; gap: 6px; }
 .kb-card input { flex: 1; min-width: 140px; font: inherit; color: var(--ink); background: var(--fill); border: 1px solid var(--line); border-radius: var(--radius); padding: 5px 8px; }
 /* Board tabs */
@@ -133,7 +133,7 @@ pre.instr { margin: 6px 0 0; font: var(--fs-xs)/1.45 var(--mono); white-space: p
 #daily pre.raw { font: var(--fs-sm)/1.45 var(--mono); background: var(--fill); padding: 8px 10px; border-radius: var(--radius); white-space: pre-wrap; overflow-wrap: anywhere; }
 #daily #f-edit { display: block; width: 100%; box-sizing: border-box; min-height: 60vh; max-height: none; margin: 8px 0; font: var(--fs-sm)/1.45 var(--mono); }
 .brow .q { white-space: pre-wrap; overflow-wrap: anywhere; }
-.qitem .q { margin-bottom: 6px; max-height: 24em; overflow-y: auto; font-size: var(--fs-sm); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); }
+.qitem .q { margin-bottom: 6px; max-height: 24em; overflow-y: auto; font-size: var(--fs-sm); background: var(--fill); padding: 6px 10px; border-radius: var(--radius); --kb-scroll-bg: var(--fill); }
 /* Card pieces (ui.js cardHead, cchip, cardLine, cfold), shared by Queue and Waiting: title and
    chips, one quiet line, then what the human must do; the rest folds. */
 details.csec > summary { cursor: pointer; }
@@ -346,6 +346,8 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .fr:last-child { border-bottom: 0; }
 /* Log tab */
 .stiles { margin-bottom: 10px; }
+/* At desk width the tiles wrap, so the strip never scrolls: no scroller there to clip an edge tile's focus ring. */
+@media (min-width: 761px) { .stiles.kb-scroll { overflow: visible; background: none; } }
 /* A table's head (table.js tblBar): its state tiles in their hue (hub-core Chip.tone, rule 5), a
    tile at zero dimmed, then the query bar fused to the top of the table under it. */
 .kb-tile.zero:not(.on) { opacity: .55; }
@@ -631,7 +633,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 .need .q.planq { max-height: none; overflow: visible; margin: 10px 0; }
 .need .opts { margin-bottom: 8px; }
 /* An ask's options: each one its letter, what it does, and why when it is the recommendation. */
-.actx { font-size: var(--fs-sm); color: var(--muted); background: var(--fill); border-radius: var(--radius); padding: 6px 10px; margin: 0 0 10px; }
+.actx { font-size: var(--fs-sm); color: var(--muted); background: var(--fill); border-radius: var(--radius); padding: 6px 10px; margin: 0 0 10px; --kb-scroll-bg: var(--fill); }
 .aprev { display: flex; flex-wrap: wrap; gap: 8px; margin: 0 0 10px; }
 .aprev img { max-width: 100%; max-height: 240px; border: 1px solid var(--line); border-radius: var(--radius); }
 .aopts { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
@@ -673,7 +675,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 .kb-pact .seg button:first-child { border-radius: var(--radius) 0 0 var(--radius); }
 .kb-pact .seg button:last-child { border-radius: 0 var(--radius) var(--radius) 0; border-left: 0; }
 .dlc { font-size: var(--fs-xs); font-weight: 700; min-width: 18px; padding: 0 6px; border-radius: var(--radius-pill); text-align: center; background: var(--fill); color: var(--muted); }
-.dlane { --k: var(--line); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); margin-bottom: 10px; padding: 0 14px; }
+.dlane { --k: var(--line); --kb-scroll-bg: var(--panel); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); margin-bottom: 10px; padding: 0 14px; }
 .dlane.urgent { --k: var(--b-needs); } .dlane.high { --k: var(--b-stalled); } .dlane.done { --k: var(--b-done); }
 .dlh { display: flex; align-items: center; gap: 8px; padding: 10px 0; cursor: pointer; list-style: none; }
 .dlh::-webkit-details-marker { display: none; }
@@ -711,7 +713,7 @@ pre.joblog { font: var(--fs-sm)/1.4 var(--mono); white-space: pre-wrap; overflow
 .dlane.empty > .md .tadd { border-top: 0; padding: 0 0 4px; }
 .tundo { margin: 0 0 10px; }
 .ntag { display: inline-block; text-indent: 0; font: 600 var(--fs-xs) var(--mono); padding: 0 6px; border-radius: var(--radius-pill); background: var(--fill); color: var(--muted); }
-#daily details.cfold { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 8px 14px; margin: 0 auto 10px; }
+#daily details.cfold { --kb-scroll-bg: var(--panel); background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 8px 14px; margin: 0 auto 10px; }
 /* Costs > Spend: the 30-day chart beside the month bars on a wide screen, stacked on a phone. */
 .spendcharts { display: grid; gap: 8px; }
 @media (min-width: 900px) { .spendcharts { grid-template-columns: 3fr 1fr; } }
