@@ -41,7 +41,8 @@ pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -
 /// of the sheet, so the work is never on the board twice or not at all. One `--as` is a rewrite in
 /// place under a new id. Each `--as` value is a typed row line, and any later lines of the value
 /// are that row's own detail lines (its brief); `details` go under every row after them. Each row
-/// gets the parent's `#of/` when it names none, and `#from/<id>`.
+/// gets the parent's `#of/` when it names none, and `#from/<id>`; the CLI takes no id without a
+/// `--as`.
 ///
 /// Before anything is written each row must pass what any row on the board passes
 /// ([`checked_block`]). A split replaces work already on the board, so it is no new want: the
@@ -62,22 +63,14 @@ pub fn split_row(
     if !md::is_row_id(&id) {
         bail!("split takes the id of an open row (like ar-142), not '{id}'");
     }
-    if rows.is_empty() {
-        bail!("split needs at least one --as \"<type(area): title #tags>\" row to put in {id}'s place");
-    }
     let Some((path, content)) = sheet_and_content(p, name, lane)? else {
         eprintln!("'{name}' has no {} sheet", lane.name());
         return Ok(1);
     };
-    let pick = Pick::Id(id.clone());
-    let Some((n, parent)) = sheet::open_rows(&content)
-        .into_iter()
-        .find(|(_, l)| pick.hits(l))
-    else {
+    let Some((n, parent)) = open_row(&content, &id) else {
         eprintln!("no open row {id} on {name}'s {} lane", lane.name());
         return Ok(1);
     };
-    let parent = parent.to_string();
     let dir = projects::project_dir(p, name)?;
     refuse_parent(&dir, &id, &parent)?;
     let children = rows
@@ -114,6 +107,15 @@ pub fn split_row(
         println!("  {l}");
     }
     Ok(0)
+}
+
+/// The open row `id` of `content`: its line number (1-based) and its line.
+fn open_row(content: &str, id: &str) -> Option<(usize, String)> {
+    let pick = Pick::Id(id.to_string());
+    sheet::open_rows(content)
+        .into_iter()
+        .find(|(_, l)| pick.hits(l))
+        .map(|(n, l)| (n, l.to_string()))
 }
 
 /// Refuse to split `parent` (id `id`, in the project at `dir`): an epic is split by filing rows
