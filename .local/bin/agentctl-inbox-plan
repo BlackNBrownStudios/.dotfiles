@@ -75,6 +75,9 @@ GATE_RC=6   # `ptask file` and `add`: the board's intake gate or its daily cap (
 # The board's daily cap as inbox-triage reads it (cap_load, cap_full), so a line its board has no
 # room for today costs no model call. CAP_TAKEN: the rows this pass filed, by board.
 declare -A CAP_TAKEN=()
+# shellcheck source=../src/agent-queue/lib/admission-table.sh
+. "$HERE/../src/agent-queue/lib/admission-table.sh"   # admission_exempt: held.sh's urgent_rows
+REASONS_TSV="$HERE/../../.config/inbox-triage/rules/priority-reasons.tsv"   # the reason list urgent_rows reads, as triage's
 # shellcheck source=../src/inbox-triage/lib/held.sh
 . "$HERE/../src/inbox-triage/lib/held.sh"
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
@@ -507,9 +510,11 @@ load_rows() {
   return "$rc"
 }
 
-# cap_blocked <line json>: its new agent row has no room under its board's daily cap today.
+# cap_blocked <line json>: its new agent row has no room under its board's daily cap today; a fault
+# happening now (urgent_rows) always has room.
 cap_blocked() {
-  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" && cap_full "$(jq -r .project <<<"$1")" 1
+  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" \
+    && ! urgent_rows "$(jq -r .text <<<"$1")" && cap_full "$(jq -r .project <<<"$1")" 1
 }
 
 # kick_wants <rows> <blind> <slots>: whether a pass has work: a line its board's daily cap has room

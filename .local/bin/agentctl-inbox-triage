@@ -96,7 +96,7 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/fmt.sh
 . "$LIB/fmt.sh"   # JQ_EPOCH: held.sh record_seen reads a record time with its offset
 # shellcheck source=../src/inbox-triage/lib/held.sh
-. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, record_seen: a daily quota holds a line
+. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, urgent_rows, reason_priority, record_seen: a daily quota holds a line
 # shellcheck source=../lib/board-keys.sh
 . "$LIB/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench finds by their prefix, which --backlog leaves alone
 # shellcheck source=../../.config/shared-hooks/project-name.sh
@@ -180,7 +180,7 @@ BACKLOG_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
   | [(.n | floor | tostring), (.action | s), (.id | s), (.project | s), (.row | s), (.why | s), (.epic | s), (.priority | s)] | join("\u001f")'
 
 # shellcheck source=../src/inbox-triage/lib/priority.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, reason_priority, PRIORITY_JQ
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ
 
 # The --size rubric, in SIZE_PROMPT: what each point count means, the one rubric the --size pass
 # scores by and a session filing a row reads (notes-cli README, "points"). The scale and its s/m/l

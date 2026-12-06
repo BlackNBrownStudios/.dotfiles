@@ -76,8 +76,9 @@ setup() {
   [ ! -e "$LOG/left" ] || fail "held: $(cat "$LOG/left")"
   run cat "$LOG/filed"
   assert_output --partial 'the board is down'
-  # NEGATIVE CONTROLS: a #why/ at high, and an urgent tag with no reason, wait for room.
-  for t in 'fix(x): main is red #high #why/red-main #agent' 'fix(x): a line #urgent #agent'; do
+  # NEGATIVE CONTROLS: a #why/ at high, a verify pass's quick-fault (urgent in the list, refused by
+  # notes on a new row), and an urgent tag with no reason, wait for room.
+  for t in 'fix(x): main is red #high #why/red-main #agent' 'fix(x): a slip #urgent #why/quick-fault #agent' 'fix(x): a line #urgent #agent'; do
     rm -f "$LOG/left"
     file_routed outbox "$t" "$t" scratch '' 0 --lane agent --want outbox || true
     run cat "$LOG/left"
@@ -88,6 +89,21 @@ setup() {
   file_routed outbox 'two faults' 'two faults' scratch '' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --lane agent --want outbox || true
   run cat "$LOG/left"
   assert_output --regexp '^held: cap scratch: no room today for 2 '
+}
+
+@test "the planner's cap check plans a fault happening now on a full board; a plain line waits (ar-7823)" {
+  run bash -c '
+    . "$1"
+    notes() { [ "$1 $2" = "ingest cap" ] && printf "%s\n" "{\"project\":\"scratch\",\"cap\":5,\"admitted\":5}"; return 0; }
+    BACKFILL=0; cap_load
+    line() { jq -cn --arg t "$1" "{project: \"scratch\", lane: \"agent\", requested: false, text: \$t}"; }
+    cap_blocked "$(line "the board is down #why/outage.")" && echo "urgent blocked"
+    cap_blocked "$(line "the menu lags")" || echo "plain passed"
+    echo done' _ "$REPO_ROOT/.local/bin/agentctl-inbox-plan"
+  assert_success
+  assert_output --partial done
+  refute_output --partial 'urgent blocked'
+  refute_output --partial 'plain passed'
 }
 
 @test "an urgent line is held like any other once notes-cap-urgent is off, as notes holds it" {
