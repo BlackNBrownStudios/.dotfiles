@@ -13,7 +13,7 @@
 # (`sessions:`), and one started from a plain shell may record neither; both come out with an empty
 # server and session, and only reap reads them (settle_sessionless for the second).
 item_sessions() {
-  agent-queue list --json --state active 2>/dev/null | jq -r --arg me "${FLEET_HOST:-}" '
+  active_items | jq -r --arg me "${FLEET_HOST:-}" '
     select(.state != "queued" and (.mode // "") != "job")
     | ((.session // "") | index(":")) as $i
     | [.slug, (if $i then .session[:$i] else "" end), (if $i then .session[$i + 1:] else "" end),
