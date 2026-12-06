@@ -86,7 +86,7 @@ function tblTiles(t, extra = "") {
     const cls = `kb-tile${on ? " on" : ""}${c.n ? "" : " zero"}`;
     return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
-  return tiles || extra ? `<div class="kb-tiles stiles">${tiles}${extra}</div>` : "";
+  return tiles || extra ? `<div class="kb-tiles stiles kb-scroll">${tiles}${extra}</div>` : "";
 }
 
 // A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
@@ -165,7 +165,7 @@ function tblTable(head, rows, cls = "", id = "") {
 // attributes (`{ tbl: "sp" }`), and `table` and `id` are tblTable's `cls` and `id`.
 function tblPanel(head, rows, cls = "", o = {}) {
   const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
-  return `<div class="panel scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+  return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,

@@ -153,7 +153,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
-  assert.ok(main.startsWith('<div class="seg fseg istrip" role="tablist">'), main);
+  assert.ok(main.startsWith('<div class="seg fseg istrip kb-scroll" role="tablist">'), main);
   for (const gone of ['id="sec-red"', 'id="sec-fixes"', 'id="sec-health"', 'data-itab="reds"']) assert.equal(at(gone), -1, `${gone} moved to Alerts`);
   // The count: the red CI line on Runners; none on Machines or Jobs.
   assert.match(main, /data-itab="runners" [^>]*>Runners <span class="pill warn">1<\/span>/);
@@ -193,7 +193,7 @@ test("the strip leads Infra on the loading, failed-read and Prometheus-down path
     return els["infra-main"].innerHTML;
   };
   for (const [name, state] of [["loading", { data: null, err: null }], ["read failed", { data: null, err: "fetch failed" }], ["prometheus down", { data: { ok: false, error: "no answer" }, err: null }]]) {
-    assert.ok(lead(state).startsWith('<div class="seg fseg istrip" role="tablist">'), name);
+    assert.ok(lead(state).startsWith('<div class="seg fseg istrip kb-scroll" role="tablist">'), name);
   }
   assert.match(lead({ data: null, err: "fetch failed" }), /role="tablist">[\s\S]*fetch failed/, "the error under the strip");
   ist.data = null; ist.err = null;

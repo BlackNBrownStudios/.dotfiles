@@ -52,7 +52,7 @@ test("lists nest by indent, ordered lists keep their start, task boxes render", 
 
 test("a pipe table with alignment; an escaped pipe stays in its cell, as in GFM", () => {
   assert.equal(md("| a | b |\n|---|--:|\n| 1 | `x\\|y` |"),
-    '<div class="md-table"><table><thead><tr><th>a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td>1</td><td style="text-align:right"><code>x|y</code></td></tr></tbody></table></div>');
+    '<div class="md-table kb-scroll"><table><thead><tr><th>a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td>1</td><td style="text-align:right"><code>x|y</code></td></tr></tbody></table></div>');
 });
 
 test("empty and null input render nothing", () => {

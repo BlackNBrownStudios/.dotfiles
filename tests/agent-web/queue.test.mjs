@@ -353,7 +353,7 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
 test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
   load(answer(running, "running"));
   let h = draw();
-  assert.match(h, /<div class="kb-tiles stiles"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
+  assert.match(h, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
   assert.match(h, /<tr class="qr warn" data-slug="s1"><td class="btitle"><div class="c1" title="title s1"><span class="bt">title s1<\/span><\/div><div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "a stuck row is amber, its why under the title");
   assert.match(h, /<tr class="qr" data-slug="r1">/, "the control: a fine row is not");
   asked = [];

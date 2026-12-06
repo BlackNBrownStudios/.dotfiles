@@ -198,7 +198,7 @@ test("an app's page reads its app, heads it with the way back and its Projects c
   await page();
   assert.deepEqual(asked, ["/api/releases?s=attention&app=binks", "/api/releases/changelog?project=binks"]);
   const b = box.innerHTML;
-  assert.match(b, /^<div class="seg fseg istrip" role="tablist">/, "the strip stays on top");
+  assert.match(b, /^<div class="seg fseg istrip kb-scroll" role="tablist">/, "the strip stays on top");
   assert.match(b, /<div class="bhead"><span>Releases \/ <b>binks<\/b> <span class="bad">drift<\/span><\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div>/);
   assert.doesNotMatch(b, /rel-q|<tr class="jr"|Release runs:/, "no search bar, list or Release runs line under a page");
   assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="warn">alpha: no alpha target deployed<\/span><\/div>/);
@@ -258,13 +258,13 @@ test("a fold of other envs the reader closed stays closed across a repaint", asy
 test("the strip is the first element of the page, before the first read and after it", () => {
   Object.assign(relst, { data: null, err: null, sel: null });
   run("st.tab = 'releases'; st.arg = ''; relst.render()");
-  assert.match(box.innerHTML, /^<div class="seg fseg istrip" role="tablist">.*Loading/, "loading");
+  assert.match(box.innerHTML, /^<div class="seg fseg istrip kb-scroll" role="tablist">.*Loading/, "loading");
   Object.assign(relst, { err: "fetch failed" });
   run("relst.render()");
-  assert.match(box.innerHTML, /^<div class="seg fseg istrip" role="tablist">.*fetch failed/, "a failed read");
+  assert.match(box.innerHTML, /^<div class="seg fseg istrip kb-scroll" role="tablist">.*fetch failed/, "a failed read");
   relst.err = null;
   show();
-  assert.match(box.innerHTML, /^<div id="rel-head"><div class="seg fseg istrip" role="tablist">/, "read");
+  assert.match(box.innerHTML, /^<div id="rel-head"><div class="seg fseg istrip kb-scroll" role="tablist">/, "read");
 });
 
 
