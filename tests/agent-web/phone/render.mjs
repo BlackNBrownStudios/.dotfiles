@@ -500,8 +500,10 @@ async function oneMenuCheck(browser, page0) {
 // grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
 // At phone and desk width each card starts one gap under the card above it in its column (cards.js
 // packCards), never under the tallest card of a grid row. `css` is the --control breakage: one card
-// per row on the phone and the unpacked grid on the desk, each of which must be reported.
-const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; }";
+// per row on the phone and the unpacked grid on the desk, each of which must be reported. A count
+// line cut mid-word ("Domains w") is the old nowrap line in a narrow card, which must be reported too.
+const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; } " +
+  "#home .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #home .kp { flex-shrink: 0 !important; }";
 const PACK_CONTROL_CSS = "#home .kgrid.packed { grid-auto-rows: auto !important; row-gap: 10px !important; } #home .kcard { grid-row-end: auto !important; }";
 async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
   const errors = [];
@@ -525,7 +527,16 @@ async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
         return above.length ? { card: x.card, px: Math.round(x.b.top - Math.max(...above.map((o) => o.b.bottom))) } : null;
       }).filter((g) => g && g.px > gap + 1.5);
       const need = document.getElementById("home-need-head");
-      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps,
+      // A count in sight that runs past its line's right or bottom edge, or whose value is narrower than its text, is
+      // cut; one that wrapped wholly under the line is out of sight, not cut.
+      const cut = all.flatMap((card) => [...card.querySelectorAll(".kparts")].flatMap((line) => {
+        const lb = box(line);
+        return [...line.querySelectorAll(".kp")].filter((p) => {
+          const pb = box(p), v = p.querySelector("b");
+          return pb.height > 0 && pb.top < lb.bottom - 0.5 && (pb.right > lb.right + 0.5 || pb.bottom > lb.bottom + 0.5 || (v && v.scrollWidth > v.clientWidth));
+        }).map((p) => `${card.dataset.card} "${p.textContent.trim()}"`);
+      }));
+      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps, cut,
         bottom: shown.length ? Math.round(Math.max(...shown.map((x) => x.b.bottom + window.scrollY))) : null,
         need: need ? Math.round(box(need).bottom + window.scrollY) : null };
     });
@@ -544,6 +555,7 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
   ...(c.shown > 1 && c.cols !== 2 ? [`${c.shown} cards in ${c.cols} column(s), not two across`] : []),
   ...(c.bottom > VIEWPORT.height ? [`the cards end at ${c.bottom}px, past the first screen (${VIEWPORT.height}px)`] : []),
   ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
+  ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
 const packCheck = (browser, page0, css = null) => homeCards(browser, page0, DESK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
@@ -656,6 +668,7 @@ async function main() {
   if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
   if (control && !menuErrors.some((e) => e.includes("second menu"))) { console.log("FAIL: --control: the one-menu check did not report the injected second menu"); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
+  if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
@@ -668,7 +681,7 @@ async function main() {
   if (!control && menuErrors.length) fail.push(`one-menu check, ${menuErrors.length} error(s)`);
   else if (!control && !wide) console.log(`one menu ok: a host's bar has one nav and one button; its first group is ${SITES.join(", ")}, Ops marked, at ${VIEWPORT.width}px and ${WIDE.width}px`);
   if (!control && cardErrors.length) fail.push(`Home cards check, ${cardErrors.length} error(s)`);
-  else if (!control && !wide) console.log("cards ok: Home's cards show two across, they and the Needs you head inside the first screen, each one gap under the card above it");
+  else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);

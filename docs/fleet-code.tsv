@@ -1429,7 +1429,6 @@ fleet-bench	cmd_rules	.local/src/fleet-bench/lib/ledger.sh
 fleet-bench	wants_stats	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	lead_time_json	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	lead_untrusted	.local/src/fleet-bench/lib/chain.sh
-fleet-bench	playtest_blame	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	oldest_requested	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	chain_notes	.local/src/fleet-bench/lib/chain.sh
 fleet-bench	release_kpis	.local/src/fleet-bench/lib/chain.sh

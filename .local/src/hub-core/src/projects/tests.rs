@@ -942,10 +942,6 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
             row("open", ""),
             row("done", "high"),
             Row {
-                lane: "playtest".into(),
-                ..row("open", "high")
-            },
-            Row {
                 version: Some("v0.1.0".into()),
                 ..row("doing", "high")
             },
@@ -957,7 +953,7 @@ fn a_card_counts_its_board_slice_and_its_queue_slice() {
     assert_eq!(
         (c.doing, c.hot),
         (2, 2),
-        "a done, playtest or later-release row counts neither"
+        "a done or later-release row counts neither"
     );
     assert_eq!(
         (c.queued, c.today),
