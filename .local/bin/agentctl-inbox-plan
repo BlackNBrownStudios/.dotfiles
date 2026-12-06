@@ -67,7 +67,7 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "$HERE/../../.config/shared-hooks/project-name.sh"
 
-DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""
+DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
 GATE_RC=6   # `ptask file` and `add`: the board's intake gate or its daily cap (QUEUE.md "Admission") did not take the row
 # shellcheck source=../lib/say.sh
@@ -322,13 +322,26 @@ plan_words() {
   printf '%s' "${out[*]}"
 }
 
+# plan_parent <project> <line text> <answer json> <board json> <epics>: the planned row's parent. The
+# line's own #of/ when it names an open row of the board (a session splitting an L row files its
+# children under it), unless reparent_args moves it onto the epic the plan names: an unparented line
+# takes any open epic of its project, one under its standing epic only a feature epic.
+plan_parent() {
+  local parent epic
+  parent="$(parent_word "$2")"
+  jq -e --arg id "$parent" --arg p "$1" 'any(.rows[]?; .id == $id and .project == $p and .state != "done")' >/dev/null <<<"$4" || parent=""
+  epic="$(jq -r '.epic // "" | tostring' <<<"$3")"
+  ! reparent_args "$1" "$parent" "$epic" "$5" >/dev/null || parent="$epic"
+  printf '%s' "$parent"
+}
+
 # file_planned <line json> <answer json> <board json> <epics>: the Inbox line off `## Inbox` as the
 # planned row (`ptask file --as`), its plan in the caller's dets, sized, under its parent, its split
 # rows under it; a held line (the person's #plan, no #go) is not split, and its row goes to a
 # plan-mode session for their review (hold_row). Returns 3 when the gate or the daily cap kept the
 # line in the Inbox, or a held row waits on a gate.
 file_planned() {
-  local row="$1" ans="$2" board="$3" epics="$4" p from lane text raw size as parent epic hold why out err errf rc id
+  local row="$1" ans="$2" board="$3" epics="$4" p from lane text raw size as parent hold why out err errf rc id
   local -a rows=() args=()
   p="$(jq -r .project <<<"$row")"; from="$(jq -r .from <<<"$row")"; lane="$(jq -r .lane <<<"$row")"
   text="$(jq -r .text <<<"$row")"; raw="$(jq -r .raw <<<"$row")"; hold="$(jq -r .hold <<<"$row")"
@@ -343,13 +356,7 @@ file_planned() {
   # The person's own #plan stays on a held row, so dispatch starts it in plan mode (the board's
   # mode) even when the hold below fails or waits on a gate: their review is never skipped.
   [ "$hold" != true ] || as="$as #plan"
-  # The line's own parent when it names an open row of the board (a session splitting an L row files
-  # its children under it), unless reparent_args moves it onto the epic the plan names: an unparented
-  # line takes any open epic of its project, one under its standing epic only a feature epic.
-  parent="$(parent_word "$text")"
-  jq -e --arg id "$parent" --arg p "$p" 'any(.rows[]?; .id == $id and .project == $p and .state != "done")' >/dev/null <<<"$board" || parent=""
-  epic="$(jq -r '.epic // "" | tostring' <<<"$ans")"
-  ! reparent_args "$p" "$parent" "$epic" "$epics" >/dev/null || parent="$epic"
+  parent="$(plan_parent "$p" "$text" "$ans" "$board" "$epics")"
   as="$as${parent:+ #of/$parent}"
   args=(--as "$as" "${dets[@]}" --why "inbox-plan: $why")
   [ "$lane" = agent ] && args+=(--lane agent)
@@ -458,6 +465,28 @@ waiting_lines() {
   return "$rc"
 }
 
+# load_rows <board json>: the rows this pass plans into ROWS: the open rows a --backfill briefs, else
+# the Inbox lines left for the planner (waiting_lines), with the daily cap read (cap_load) for a pass
+# that plans them. Fails when an Inbox that holds one could not be read.
+load_rows() {
+  local rc=0
+  if [ "$BACKFILL" = 1 ]; then
+    ROWS="$( { seen; printf '%s\n' "$1"; } | jq -cn --arg only "$ONLY" 'input as $seen | input | '"$BACKFILL_JQ")"
+    return 0
+  fi
+  ROWS="$(waiting_lines "$1")" || rc=1
+  [ -z "$ROWS" ] || [ "$KICK" = 1 ] || cap_load
+  return "$rc"
+}
+
+# cap_waits <line json>: a line whose new agent row its board's daily cap has no room for today waits
+# in the Inbox (KEPT) and costs no call.
+cap_waits() {
+  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" && cap_full "$(jq -r .project <<<"$1")" 1 || return 1
+  say "$(jq -r '.from + ": the daily cap of board " + .project + " is full today; it waits in the Inbox: " + .text' <<<"$1")"
+  KEPT=$((KEPT + 1))
+}
+
 # parse_args <arg>...: the flags into DRY, ONLY, KICK, BACKFILL (and FEED) and INBOX_PLAN_MAX; returns 2 on a
 # bad one, and 1 after --help, which main ends the run on with 0.
 parse_args() {
@@ -488,12 +517,8 @@ main() {
     return 1
   fi
   board="$BOARD"
-  if [ "$BACKFILL" = 1 ]; then
-    rows="$( { seen; printf '%s\n' "$board"; } | jq -cn --arg only "$ONLY" 'input as $seen | input | '"$BACKFILL_JQ")"
-  else
-    rows="$(waiting_lines "$board")" || rc=1
-    [ -z "$rows" ] || [ "$KICK" = 1 ] || cap_load
-  fi
+  load_rows "$board" || rc=1
+  rows="$ROWS"
   if grep -q '"hold":true' <<<"$rows"; then
     if open="$(agent-queue list --json --state active 2>/dev/null | jq -s "$REVIEWS_JQ" 2>/dev/null)" && [ -n "$open" ]; then
       slots=$((INBOX_PLAN_REVIEW_MAX - open))
@@ -536,11 +561,7 @@ main() {
     # A held line past the cap of open plan items waits in the Inbox, and costs no call.
     if [ "$hold" = true ] && [ "$holds" -ge "$slots" ]; then KEPT=$((KEPT + 1)); continue; fi
     [ "$tries" -lt "$INBOX_PLAN_MAX" ] || continue
-    # A new agent row its board has no room for today waits in the Inbox, and costs no call.
-    if [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$row" && cap_full "$(jq -r .project <<<"$row")" 1; then
-      say "$(jq -r '.from + ": the daily cap of board " + .project + " is full today; it waits in the Inbox: " + .text' <<<"$row")"
-      KEPT=$((KEPT + 1)); continue
-    fi
+    ! cap_waits "$row" || continue
     tries=$((tries + 1))
     # A start that fails takes its slot too, so a broken start is tried once a pass, not per line.
     [ "$hold" = true ] && holds=$((holds + 1))

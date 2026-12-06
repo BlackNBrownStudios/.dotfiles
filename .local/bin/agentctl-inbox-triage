@@ -306,11 +306,9 @@ pass() {
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")"
 
-  # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file`
-  # with no --as files it as written. A session's follow-up is never filed this way: the typed
-  # path skips the twin check, so it goes to the model with the rows closest to it.
-  # Nor is a line the person typed #plan on: it needs a plan before any board, so the model's
-  # answer leaves it in the Inbox for the planner (leave_for_plan).
+  # Typed already (the CLI reads the row grammar, so this script holds no copy of it): `file` with no
+  # --as files it as written. The model takes a session's follow-up instead (the typed path skips the
+  # twin check) and a line the person typed #plan on (it waits in the Inbox for the planner).
   # A line a dry run kept an answer for is filed by it, with no model (lib/intake.sh).
   intake_replayed "$all" "$board" || rc=1; all="$INTAKE_REST"
   while IFS=$'\x1f' read -r -d '' from raw text; do file_typed "$from" "$raw" "$text"; done < <(jq -j '.[] | select(.typed and (.session | not) and (.plan | not)) | .from, "\u001f", .raw, "\u001f", .text, "\u0000"' <<<"$all")
