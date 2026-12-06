@@ -130,6 +130,9 @@ const td = (cls, html) => `<td${cls ? ` class="${cls}"` : ""}>${html}</td>`;
 // `l` is the row's links (tblLinks). A label's second field is its header's class.
 // hub_core::host_now::HOT_C, kept equal by its test: a sensor this hot or hotter shows amber.
 const HOT_C = 85;
+// A bar and its percent on one line: the bar takes what the cell leaves, so the number never runs
+// into the next column ("48%67C" when a 100%-wide meter pushed it out).
+const barPct = (bar, v) => `<span class="mp">${bar}<span>${pct(v)}</span></span>`;
 const MACH_COLS = { machine: ["machine"], state: ["state"], booked: ["booked", "n"], cpu: ["cpu now"], "6h": ["6h", "n"], load: ["load", "n"],
   mem: ["mem"], temp: ["temp", "n"], disk: ["disk free", "n"], running: ["running"], next: ["next"], up: ["up since", "n"] };
 const MACH_CELLS = {
@@ -138,10 +141,10 @@ const MACH_CELLS = {
   state: (m) => td(m.rebooted ? "warn" : m.state === "up" ? "" : m.state === NO_DATA ? "muted" : "warn",
     esc(m.rebooted ? `${m.state}, ${m.rebooted}` : m.state)),
   booked: (m) => `<td class="n${lvl(m.level.booked)}"${m.split.length ? ` title="${esc(m.split.join("\n"))}"` : ""}>${m.booked ? `${meter(bookedShare(m.booked), "var(--c1)")} ` : ""}${bookedCell(m)}${m.off ? ` +${m.off} off` : ""}</td>`,
-  cpu: (m) => td("m", `${m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)")} ${pct(m.cpu)}`),
+  cpu: (m) => td("m", barPct(m.core_busy.length ? coreStrip(m.core_busy) : meter(m.cpu, m.level.cpu === "warn" ? "var(--b-stalled)" : "var(--c1)"), m.cpu)),
   "6h": (m) => td("n", pct(m.cpu6h)),
   load: (m) => td(`n${lvl(m.level.load)}`, m.load == null ? "-" : `${m.load.toFixed(1)}/${m.cores ?? "?"}`),
-  mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${meter(m.mem, m.level.mem === "warn" ? "var(--b-stalled)" : "var(--c3)")} ${pct(m.mem)}</td>`,
+  mem: (m) => `<td class="m" title="${esc(`mem ${gbOf(m.mem_used, m.mem_total)}`)}">${barPct(meter(m.mem, m.level.mem === "warn" ? "var(--b-stalled)" : "var(--c3)"), m.mem)}</td>`,
   temp: (m) => td(`n${lvl(m.level.temp)}`, degC(m.temp)),
   disk: diskCell,
   running: (m) => td("wrap", esc(m.running.join(", ")) || "-"),
