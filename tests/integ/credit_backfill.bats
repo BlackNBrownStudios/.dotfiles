@@ -121,6 +121,14 @@ lines() { grep -v '^#' "$CREDIT_BACKFILL_DIR/game.tsv" | cut -f1-9 | tr '\t' '|'
   run "$CB" propose game
   run grep '^schedules-sync' "$NOTES_FIXTURE/calls.log"
   assert_output 'schedules-sync prs git.example.test/acme/game --state merged'
+  # a Forgejo-canonical checkout whose origin is its GitHub mirror reads under its Forgejo key
+  git -C "$REPO" remote set-url origin https://github.com/acme/game.git
+  git -C "$REPO" remote add forgejo https://git.example.test/acme/game.git
+  mkdir -p "$REPO/.forgejo/workflows" && : >"$REPO/.forgejo/workflows/mirror-to-github.yaml"
+  : >"$NOTES_FIXTURE/calls.log"
+  SO_FORGEJO_HOSTS=git.example.test run "$CB" propose game
+  run grep '^schedules-sync' "$NOTES_FIXTURE/calls.log"
+  assert_output 'schedules-sync prs git.example.test/acme/game --state merged'
 }
 
 @test "propose stops with the store's reason when the PR store cannot answer, so no size reads as unknown" {

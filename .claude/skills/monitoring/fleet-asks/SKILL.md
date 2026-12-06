@@ -57,7 +57,7 @@ A proposal is a decision an analysis stream or dream filed with `agent-propose`:
 2. Check each premise now, not as filed: `git log` since `created` in the repo it cites, the cited file:line at HEAD, the live state (`kubectl`, `systemctl --user`), mem0 `/search` per candidate (`mem0-ops`; a hit near 0.7 stating the same fact is a duplicate), `~/.agent/lessons/<project>.md`, `~/.claude/CLAUDE.md` and the owning skill.
 3. Every row ends accepted or rejected, so nothing is left to expire. Each row is the id, the pick and one line of evidence:
    - Accept (`mem0`): true today, about the human or cross-project, not in mem0, and the arg reads well as written.
-   - Accept (`queue`, `row`, `none`): a lever still live, not already queued (`agent-queue list`), on the board or merged (`schedules-sync prs <owner/repo> --state all --since <asked, UTC ...Z> | jq -r '.[] | "#\(.number) \(.title)"'`, read for the lever; exit 1 or 3 reads unchecked), within the standing rules.
+   - Accept (`queue`, `none`): a lever still live, not already queued (`agent-queue list`), on the board or merged (`schedules-sync prs <owner/repo> --state all --since <asked, UTC ...Z> | jq -r '.[] | "#\(.number) \(.title)"'`, read for the lever; exit 1 or 3 reads unchecked), within the standing rules.
    - Reword: right fact, stale detail or meta text ("Block 1 -", "post this instead") in the arg; write the corrected text.
    - Reject, with the reason: stale (fixed, retired, refuted), duplicate (name the one kept), already homed (a lesson, skill or repo rule holds it), or not worth doing.
    - A live defect filed as a memory is rejected and becomes a queue item or board row; a security one is a high queue item the same turn.
