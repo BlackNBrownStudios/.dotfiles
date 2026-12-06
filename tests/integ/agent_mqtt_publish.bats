@@ -919,7 +919,7 @@ seed_projects() {
   : > "$PUBLOG"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
-  ! grep -q "^agents/testhost/summary/projects"$'\t' "$PUBLOG"
+  [ -z "$(grep "^agents/testhost/summary/projects"$'\t' "$PUBLOG")" ]
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
   # Every --full run reads hub, even one right after the last; a diff run between them does not hold it off

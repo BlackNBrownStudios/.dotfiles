@@ -286,8 +286,8 @@ projects_lines() {
 }
 
 # holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
-# (summary/projects). Only a --full run (the 5-min timer, 60s to run) reads `hub projects --json`, about
-# 9 CPU-s; a diff run repeats the last send while it is younger than EXPIRE_AFTER. Why: agentctl's status
+# (summary/projects). Only a --full run (the 5-min timer, 60s to run) or a --dry-run reads `hub projects
+# --json`, about 9 CPU-s, a failing call included (once per tick); a diff run repeats the last send while it is younger than EXPIRE_AFTER. Why: agentctl's status
 # hook cuts a diff run at 5s (AGENTCTL_MQTT_BUDGET), before any read lands, and when a diff run stamped a
 # try that stamp held every --full run off hub: the chip showed one document for 30m (2026-12-06).
 holder_readers() {
