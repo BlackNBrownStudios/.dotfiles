@@ -9,16 +9,17 @@ metadata:
   reviewed: "2026-11-30"
   # The local test-suite runs CI replaces, in any repo: hand_methods.py denies them in an agent
   # session (a human terminal never reaches the hook). Each row denies a suite and passes one named
-  # test file, so a session iterates on a file here and CI runs the rest; lint is in no row. The
+  # test file, so a session iterates on a file here and CI runs the rest; a whole-tree lint is one
+  # row, and lint of the changed files passes. The
   # rows are the guard's data list: a suite runner found in another repo (plan P7) is one more row
   # or one more name in a row's group. All rows share one command-position prefix (after a
   # separator, a shell, sudo, xargs, a loop or if keyword, or VAR=x): change them together.
   # `where` leaves out playtest-bot, which has no pre-merge CI, so its local run is the only one.
   replaces:
-    # make test and every test-* target but test-files, the next row; lint is not one.
+    # make test and every test-* target but test-files, the next row.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?g?make(?=\s)[^;&|()`\n]{0,300}?\stest(?:-(?!files(?=[\s;&|)]|$))[\w-]+)?(?=[\s;&|)]|$)
-      use: &ci "push the branch and let the PR's CI run the suite. To iterate here, name one test file, which passes, and so does lint: `bats <file>.bats`, `tests/run-bats.sh <file>.bats`, `make -C tests test-files FILES=<file>.bats` (unquoted: the guard cannot count files inside quotes), `vitest <file>.test.ts`, `pytest <file>.py`, `cargo test -p <crate> <name>`, `make -C tests lint`, and in the private repo `bash tests/<name>.sh` or `tests/ci-uncovered.sh --list`. In dotfiles `tests/pick.sh unit origin/main` (and `integ`, `rust`) lists what the PR's `shell tests` job will pick, and agent-land waits for those checks. A negative control is a pushed commit that breaks the subject, read red in CI, then reverted (shell-test-harness section 3)"
+      use: &ci "push the branch and let the PR's CI run the suite. To iterate here, name one test file, which passes, and so does the lint of what the branch changes: `bats <file>.bats`, `tests/run-bats.sh <file>.bats`, `make -C tests test-files FILES=<file>.bats` (unquoted: the guard cannot count files inside quotes), `vitest <file>.test.ts`, `pytest <file>.py`, `cargo test -p <crate> <name>`, `tests/lint.sh --changed`, and in the private repo `bash tests/<name>.sh` or `tests/ci-uncovered.sh --list`. In dotfiles `tests/pick.sh unit origin/main` (and `integ`, `rust`) lists what the PR's `shell tests` job will pick, and agent-land waits for those checks. A negative control is a pushed commit that breaks the subject, read red in CI, then reverted (shell-test-harness section 3)"
       setting: test-suite
       where: &has_ci '^(?!.*/playtest-bot(?:-[^/]*)?(?:/|$))'
       why: &load "agent test-suite runs held the workstation at load 40 on 28 cores, about 500% CPU of bats in dotfiles worktrees, which holds dispatch (2026-11-23, epic ar-4846); CI runs the same suites off it, and one named file takes seconds of one core"
@@ -37,7 +38,7 @@ metadata:
       where: *has_ci
       why: *load
     # the dotfiles harness scripts that run suites, by a tests/ path or after a cd into tests, the
-    # private repo's ci-uncovered.sh included (ar-4853); docker.sh lint and ci-uncovered.sh --list pass.
+    # private repo's ci-uncovered.sh included (ar-4853); ci-uncovered.sh --list passes, and docker.sh lint is the lint row's.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:[^\s=]*/)?tests/|cd\s+\S*tests/?\s*(?:&&|;)\s*(?:\./)?)(?:docker\.sh(?=[\s;&|)]|$)(?!\s+(?:lint|--image|--build|--shell)(?=[\s;&|)]|$))|(?:rust|rust-crates|fleet-agent-smoke)\.sh(?=[\s;&|)]|$)|ci-uncovered\.sh(?=[\s;&|)]|$)(?!\s+--list(?=[\s;&|)]|$)))
       use: *ci
@@ -50,6 +51,14 @@ metadata:
       setting: test-suite
       where: '(?:^|/)tests/?$'
       why: *load
+    # whole-tree lint in a dotfiles checkout: make's lint target, and lint.sh or docker.sh lint by a tests/
+    # path or after a cd into tests; lint.sh --only and --changed pass.
+    - match: |-
+        (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:(?:[^\s=]*/)?g?make(?=\s)[^;&|()`\n]{0,300}?\slint(?=[\s;&|)]|$)|(?:(?:[^\s=]*/)?tests/|cd\s+\S*tests/?\s*(?:&&|;)\s*(?:\./)?)(?:lint\.sh(?=[\s;&|)]|$)(?!\s+--(?:only|changed)(?=[\s;&|)]|$))|docker\.sh\s+lint(?=[\s;&|)]|$)))
+      use: "lint what the branch changes: `tests/lint.sh --changed`, or `tests/lint.sh --only <file>...`. The push lints the changed shell files too (.githooks/pre-push), and the PR's lint job runs the whole tree"
+      setting: test-suite
+      where: '(?:^|/)(?:\.dotfiles|dotfiles-(?!private-)[^/]+)(?:/|$)'
+      why: "a whole-tree lint is shellcheck over 630 files, 249 CPU-s on one core for 4.6 minutes (2026-12-05), and agent sessions ran it about 15 times a day while CI runs it on every PR; the changed files take seconds (ar-7708)"
     # cargo test with no name filter, no --test target and no --no-run.
     - match: |-
         (?:^|[;&|(){}`\n!])\s*(?:(?:sudo(?:\s+-\S+)*|nice(?:\s+-n\s*\S+)?|time|env|exec|command|xargs(?:\s+-\S+)*|timeout\s+\S+|(?:ba|z|da)?sh(?:\s+-(?!n(?=\s))\S+)*|do|then|else|if|while|until|!|[A-Za-z_][A-Za-z0-9_]*=\S*)\s+)*(?:[^\s=]*/)?cargo(?:\s+[-+][^\s;&|()`\n]+)*\s+(?:test|nextest\s+run)(?=[\s;&|)]|$)(?!(?:\s+(?:(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?:\s+|=)[^\s;&|()`\n]+|(?!(?:-p|--package|-F|--features|--manifest-path|--target|--target-dir|-j|--jobs|--color|--profile|--config|-Z|--bin|--example|--bench|--exclude|--message-format)(?=[\s=;&|)]|$))-[^\s;&|()`\n]*))*\s+(?:(?![-<>]|\d*[<>])[^\s;&|()`\n]+|--no-run(?=[\s;&|)]|$)))
@@ -86,7 +95,7 @@ The founding incident: writing the tmux UI tests destroyed every live tmux sessi
                    container-only?                   (not optional)
 ```
 
-**CI is the gate, and the only place an agent session runs a suite.** The PR's CI run of what `tests/pick.sh` picks is the test run. To iterate, a session may run one named test file here (`tests/run-bats.sh tests/unit/x.bats`, or `make -C tests test-files FILES=unit/x.bats`, unquoted) and the lint; every suite-level form (`make -C tests test-pr`, `test-fast`, `test-unit`, `test-integ`, `test-rust`, `test-ui`, a bats run over a directory or a glob, `tests/docker.sh` but its `lint`, `tests/rust.sh`, `cargo test` with no filter, a whole `vitest`, `jest` or `pytest` run) is one of this skill's `metadata.replaces` rows, which `hand_methods.py` denies in an agent session in any repo but those with no pre-merge CI; a human's own terminal never reaches the hook. Why: on 2026-11-23 agent test runs held the workstation at load 40 on 28 cores (about 500% CPU of bats), which held dispatch, while CI already ran the same files (epic ar-4846); one file takes seconds of one core. `tests/pick.sh unit origin/main` (and `integ`, `rust`) prints what the PR will pick without running it.
+**CI is the gate, and the only place an agent session runs a suite.** The PR's CI run of what `tests/pick.sh` picks is the test run. To iterate, a session may run one named test file here (`tests/run-bats.sh tests/unit/x.bats`, or `make -C tests test-files FILES=unit/x.bats`, unquoted) and the lint of what the branch changes (`tests/lint.sh --changed`, or `--only <file>...`); every suite-level form (`make -C tests test-pr`, `test-fast`, `test-unit`, `test-integ`, `test-rust`, `test-ui`, a bats run over a directory or a glob, `tests/docker.sh`, `tests/rust.sh`, in a dotfiles checkout a whole-tree lint (`make -C tests lint`, a bare `tests/lint.sh`, `tests/docker.sh lint`), `cargo test` with no filter, a whole `vitest`, `jest` or `pytest` run) is one of this skill's `metadata.replaces` rows, which `hand_methods.py` denies in an agent session in any repo but those with no pre-merge CI; a human's own terminal never reaches the hook. Why: on 2026-11-23 agent test runs held the workstation at load 40 on 28 cores (about 500% CPU of bats), which held dispatch, while CI already ran the same files (epic ar-4846); one file takes seconds of one core. `tests/pick.sh unit origin/main` (and `integ`, `rust`) prints what the PR will pick without running it.
 
 ## Scope and triggers
 

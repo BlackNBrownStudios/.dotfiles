@@ -220,6 +220,25 @@ realrepo() {
   [[ "$stderr" == *"NOT INSTALLED, and this run requires it"* && "$stderr" == *"pacman -S shellcheck"* ]]
 }
 
+@test "lint.sh --changed checks only the shell files the branch changes, and a bare file list is refused before any lint (ar-7708)" {
+  realrepo
+  export CALLS
+  stub sc 'printf "%s\n" "$@" >>"$CALLS"'
+  printf '#!/usr/bin/env bash\necho committed\n' >"$W/committed.sh"
+  git -C "$W" add committed.sh && git -C "$W" commit -qm branch
+  printf '#!/usr/bin/env bash\necho staged\n' >"$W/staged.sh"
+  git -C "$W" add staged.sh
+  printf '# edited\n' >>"$W/.local/lib/uncomment.sh"
+  (cd "$W" && LINT_SHELLCHECK_BIN="$W/sc" tests/lint.sh --changed)
+  run grep -v '^-' "$CALLS"
+  assert_output $'.local/lib/uncomment.sh\ncommitted.sh\nstaged.sh'
+  : >"$CALLS"
+  run --separate-stderr bash -c 'cd "$1" && LINT_SHELLCHECK_BIN="$1/sc" tests/lint.sh committed.sh' _ "$W"
+  assert_failure 2
+  [[ "$stderr" == *"usage: tests/lint.sh"* ]]
+  [ ! -s "$CALLS" ]
+}
+
 @test "a shellcheck error is refused" {
   command -v shellcheck >/dev/null || skip "shellcheck is not installed on this host; CI runs it"
   realrepo

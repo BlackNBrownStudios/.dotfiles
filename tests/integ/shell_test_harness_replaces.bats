@@ -3,7 +3,7 @@
 # in an agent session in any repo, a test-suite run on the workstation (make test targets,
 # test-files with no single unquoted file, a bats or run-bats.sh run naming no .bats file, the
 # harness's docker.sh and rust.sh, cargo test with no filter, a whole vitest, jest or pytest run) is
-# denied and pointed at the PR's CI; one named test file, lint, the picker, a build, a search and
+# denied and pointed at the PR's CI, and so is a whole-tree lint in a dotfiles checkout; one named test file, lint of the changed files, the picker, a build, a search and
 # quoted text naming the forms pass, and so does every run in playtest-bot, which has no pre-merge CI. A human
 # terminal never reaches the hook, so there is nothing of it to test here (epic ar-4846).
 
@@ -73,14 +73,14 @@ ONE_FILE=(
 )
 
 LINT_AND_OTHER=(
-  'make -C tests lint' 'tests/lint.sh' 'tests/docker.sh lint' 'tests/docker.sh --image' 'make -C tests bootstrap'
+  'tests/lint.sh --changed' 'tests/lint.sh --only a.sh b.sh' 'tests/docker.sh --image' 'make -C tests bootstrap'
   'make -C tests help' 'make -C tests clean' 'make -C tests' 'make build' 'tests/pick.sh unit origin/main'
   'cargo build --release' 'cargo check' 'cargo clippy --tests' 'ls tests/unit/*.bats' 'grep -rn bats tests'
   'rg -n docker.sh .' 'rg test-pr .' 'git log --grep test' 'git diff tests/run-bats.sh' 'vim tests/unit/x.bats'
   'echo make test' 'git commit -m "make -C tests test-pr is denied"' $'cat <<EOF\nbats tests/unit\nEOF'
   'gh pr checks 12' 'cat ~/.dotfiles/tests/run-bats.sh' 'rg bats ~/.dotfiles/tests'
   'f=tests/run-bats.sh; cp x $f' 'x=~/.dotfiles/tests/vendor/bats-core/bin/bats' 'bash -n tests/run-bats.sh'
-  'cd tests && ./lint.sh' 'cd tests && ./docker.sh lint' 'tests/ci-uncovered.sh --list' 'bash tests/ci-uncovered.sh --list' 'cd tests && ./ci-uncovered.sh --list'
+  'cd tests && ./lint.sh --changed' 'tests/ci-uncovered.sh --list' 'bash tests/ci-uncovered.sh --list' 'cd tests && ./ci-uncovered.sh --list'
 )
 
 @test "the rows parse with no lint problem" {
@@ -143,6 +143,27 @@ ONE_PER_ROW=('make -C tests test-pr' 'make test-files' 'bats tests/unit' 'tests/
 @test "negative control: lint, the picker, a build, a search and quoted text pass" {
   run expect allow "$WT" "${LINT_AND_OTHER[@]}"
   assert_success
+}
+
+# The whole-tree lint forms: 249 CPU-s each (ar-7708).
+LINT_TREE=(
+  'make -C tests lint' 'tests/lint.sh' 'bash tests/lint.sh' 'tests/lint.sh 2>&1 | tail -5' 'timeout 500 make -C tests lint'
+  'cd tests && make lint' 'cd tests && ./lint.sh' 'tests/docker.sh lint' 'cd tests && ./docker.sh lint'
+  'make -C ~/.dotfiles/tests lint'
+)
+
+@test "a whole-tree lint is denied in a dotfiles checkout and passes in any other repo" {
+  local w
+  for w in "$WT" /home/u/.dotfiles /home/u/.dotfiles/tests; do
+    run expect deny "$w" "${LINT_TREE[@]}"
+    assert_success
+  done
+  for w in /home/u/src/app /home/u/.dotfiles-private /home/u/.worktrees/dotfiles-private-x /tmp; do
+    run expect allow "$w" 'make lint' 'make -C tests lint' 'tests/lint.sh'
+    assert_success
+  done
+  run bash -c "jq -nc --arg w '$WT' '{tool_name:\"Bash\", cwd:\$w, tool_input:{command:\"make -C tests lint\"}}' | python3 '$GUARD' | jq -r .hookSpecificOutput.permissionDecisionReason"
+  assert_output --partial 'tests/lint.sh --changed'
 }
 
 @test "the harness scripts run from inside a tests dir are denied there and nowhere else" {
