@@ -697,6 +697,9 @@ LIB
   fin_at 600
   check 'merged_open_rows 1 (max 0)'
   rm -f "$BENCH_DISPATCH_CONF"
+  # with no grace in the conf it is the strict count: one finished a second ago counts
+  fin_at 1
+  check 'merged_open_rows 1 (max 0)'
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
