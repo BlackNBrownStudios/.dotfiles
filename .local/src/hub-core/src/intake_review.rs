@@ -458,7 +458,8 @@ mod tests {
             ]
         );
         assert!(render(&r).contains("\n-           human      game            jump (inbox off)\n"));
-        assert!(render(&r).ends_with("-           human      agent-runtime   an agent note (agent sheet)"));
+        assert!(render(&r)
+            .ends_with("-           human      agent-runtime   an agent note (agent sheet)"));
     }
 
     #[test]
