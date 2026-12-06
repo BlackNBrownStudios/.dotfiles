@@ -128,6 +128,16 @@ impl Waiting {
 mod tests {
     use super::*;
 
+    fn line(t: &str) -> InboxLine {
+        InboxLine {
+            line: 1,
+            raw: t.into(),
+            text: t.into(),
+            details: vec![],
+            last: 1,
+        }
+    }
+
     #[test]
     fn a_text_filed_twice_in_the_outbox_waits_once() {
         let got = outbox_in("# Outbox\n\n## Outbox\n- same\n- other\n- same\n");
@@ -137,12 +147,6 @@ mod tests {
 
     #[test]
     fn the_total_is_the_outbox_plus_every_sheet_and_nothing_else() {
-        let line = |t: &str| InboxLine {
-            line: 1,
-            raw: t.into(),
-            text: t.into(),
-            details: vec![],
-        };
         let mut w = Waiting::default();
         w.add_outbox("a", vec![line("x"), line("y")]);
         w.add_sheet(("a", "p"), Lane::Human, vec![line("z")]);
@@ -156,12 +160,6 @@ mod tests {
 
     #[test]
     fn one_outbox_read_through_two_profiles_waits_once() {
-        let line = |t: &str| InboxLine {
-            line: 1,
-            raw: t.into(),
-            text: t.into(),
-            details: vec![],
-        };
         let mut w = Waiting::default();
         w.add_outbox("a", vec![line("x"), line("y")]);
         w.add_outbox("b", vec![line("x"), line("y")]);
