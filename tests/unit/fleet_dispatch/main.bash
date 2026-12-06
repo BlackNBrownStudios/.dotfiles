@@ -26,7 +26,7 @@ item_tags() { sed -n 's/^tags: //p' "$AGENT_QUEUE_DIR"/*/*-"$1".md; }
 # that none is, unless SKIPV_AO and SKIPV_CAP say
 skipv() {
   local ao=true cap=''
-  [[ " design needs-person release prod-write compliance personal " != *" $2 "* ]] || { ao=false cap=physical; }
+  [[ " design needs-person money prod-write compliance personal " != *" $2 "* ]] || { ao=false cap=physical; }
   verdict game agent "$1" skip
   jq -c --arg k "$1" --arg r "$2" --arg why "${3:-r}" --argjson c "${4:-true}" --argjson ao "${SKIPV_AO:-$ao}" --arg cap "${SKIPV_CAP-$cap}" \
     'if .key == $k then .rule = $r | .reason = $why | .clear = $c | .agent_only = $ao | .capability = $cap else . end' \

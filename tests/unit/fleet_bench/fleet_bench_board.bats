@@ -137,7 +137,7 @@ tree_fixture() {
     {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-3", type: "fix", priority: "high", prio_why: "fault", parent: "g-100", text: "fix(c): live item #high"},
     {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-7", type: "feat", priority: "low", prio_why: "upkeep", parent: "g-3", text: "feat(g): sub | row <!-- id:g-7 -->"},
     {profile: "personal", project: "game", lane: "human", state: "open", id: "g-5", type: "run", priority: "normal", requested: true, prio_why: "feature", parent: "g-100",
-     details: ["capability: release-button ; step: press it"], text: "run(r): a human row"},
+     details: ["capability: physical ; step: press it"], text: "run(r): a human row"},
     {profile: "bnb", project: "other", lane: "agent", state: "open", id: "o-2", type: "fix", priority: "normal", parent: "g-100", text: "fix(o): other board row"},
     {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-10", type: "fix", priority: "high", parent: "g-11", text: "fix(l): loop a"},
     {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-11", type: "fix", priority: "high", parent: "g-10", text: "fix(l): loop b"},
@@ -159,7 +159,7 @@ tree_fixture() {
   assert_line '| g-100 | epic(a): the epic | open | high | agent, you | - |'
   assert_line '| g-3 | + fix(c): live item | doing | high | agent: g-3-item | fault |'
   assert_line '| g-7 | + + feat(g): sub / row | open | low | agent | upkeep |'
-  assert_line '| g-5 | + run(r): a human row | open | normal | you: release-button | feature, requested |'
+  assert_line '| g-5 | + run(r): a human row | open | normal | you: physical | feature, requested |'
   assert_line '| g-200 | epic(b): empty epic | open | normal | - | - |'
   assert_line '| - | (no open epic) | | | | |'
   assert_line '| g-1 | + fix(a): epic closed | open | urgent | agent | - |'

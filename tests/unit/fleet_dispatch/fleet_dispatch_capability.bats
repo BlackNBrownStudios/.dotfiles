@@ -3,7 +3,7 @@
 # only when its verdict names the person's part (`capability`), and an answered human row moves back to the agent board.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 10 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 12 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -198,4 +198,30 @@ approved_fixture() {
   GATES_LOADED=''; load_gates
   run take_approved_rows
   grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a taste skip with an answered ask was not moved: $output"
+}
+
+@test "skip_exits: a release is no person's act (ar-7792): no shipped rule or key names one; a money skip naming pay and a compliance skip still take the sheet" {
+  # the shipped policy and capabilities.md: CD ships a release, so neither has a release rule or key
+  run judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md"
+  assert_line money
+  refute_line release
+  run capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md"
+  assert_line pay
+  refute_line release-button
+  printf '%s\n' '- (money) a payment' '- (compliance) privacy' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/board.rows"
+  local k
+  for k in gm-1 gm-2 gm-3; do row game agent "$k" "- [ ] feat(game): ship it $k $T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'; done
+  SKIPV_CAP=pay skipv gm-1 money
+  skipv gm-2 compliance
+  # a money skip naming no person (a release read as a payment) is agent work: the Inbox, never the sheet
+  SKIPV_CAP='' skipv gm-3 money
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  DISPATCH_ROUTE='' run skip_exits --dry-run   # route off: the Inbox exit reads inbox-wait
+  assert_success
+  assert_output 'sheet	game	gm-1	money
+sheet	game	gm-2	compliance
+inbox-wait	game	gm-3	money
+exits: inbox-wait 1 sheet 2'
 }

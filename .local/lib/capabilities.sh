@@ -5,7 +5,7 @@
 # capability_acts <doc>: each row of the human-only table in <doc> (its `## The human's` section) as `<key>: <action>`,
 # one per line; nothing when <doc> cannot be read (awk given no file reads stdin). The dispatch judge reads these
 # lines, so a key means the act its row names and not whatever its name suggests (a SOPS secret is not
-# `store-credential`, a git tag is not `release-button`; ar-7495).
+# `store-credential`; ar-7495).
 capability_acts() {
   [ -r "$1" ] || return 0
   awk -F'|' '/^## / { on = ($0 ~ /^## The human/); next }
