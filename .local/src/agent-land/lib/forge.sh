@@ -223,7 +223,7 @@ fj_open_prs() {
     [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break
     page=$((page + 1))
   done
-  printf '%s' "$all" | jq -cs .
+  printf '%s' "$all" | jq -cs . || { echo "Forgejo issues/search on $host: could not join the pages"; return 1; }
 }
 
 # pr_runs: the workflow runs on HEAD as gh's JSON. GitHub only: Forgejo has no run list a script reads here.

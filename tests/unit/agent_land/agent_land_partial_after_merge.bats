@@ -438,6 +438,20 @@ add --project r --priority high --from item:ship --slug $(s time-sync) --tags ne
   assert_line 'item: ship done with pr:o/r#42'
 }
 
+@test "a full page of open Forgejo PRs with long bodies is read past ARG_MAX, and the PR naming the item still refuses" {
+  # NEGATIVE CONTROL: before ar-7690 each page was joined by passing every body so far back to jq as
+  # --argjson; 50 bodies of 3 KB passed the 128 KB argument limit, so landing .dotfiles-private#209
+  # failed "Argument list too long" (2026-12-05).
+  forgejo
+  jq -nc '[range(49) | {number: (. + 100), repository: {full_name: "o/p"}, body: ("x" * 3000)}] + [{number: 7, repository: {full_name: "o/p"}, body: ("x" * 3000 + "\nItem: ship")}]' >"$NOTES_FIXTURE/fj.search.json"
+  run "$LAND" 42 --item ship
+  assert_failure 2
+  refute_output --partial 'Argument list too long'
+  assert_output --partial 'o/p#7 is open and names ship'
+  run grep -c '^curl GET issues/search?type=pulls&state=open&owner=o&limit=50&page=2$' "$LOG"
+  assert_output 1
+}
+
 @test "an open Forgejo PR the item's plan names, with no Item: line, refuses a full landing; --partial lands" {
   # NEGATIVE CONTROL: before ar-7466 the split search read only Item: lines, so public #3979 closed hc-730
   # while Forgejo .dotfiles-private#1, named in its plan with no Item: line, was still open (2026-11-30).
