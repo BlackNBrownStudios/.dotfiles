@@ -9,7 +9,8 @@
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::{get, post};
+use axum::{Json, Router};
 use hub_core::layout;
 use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow, Stats};
 use hub_core::session_actions::System;
@@ -163,6 +164,17 @@ pub(crate) async fn verdict() -> hub_core::queue_verdict::Verdict {
             error: Some(format!("the verdict read died: {e}")),
             ..Default::default()
         })
+}
+
+/// The queue's routes, the Needs you read of a waiting item (`need`) among them.
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/queue", get(list).post(add))
+        .route("/api/queue/bump", post(bump))
+        .route("/api/queue/projects", get(projects))
+        .route("/api/queue/candidates", get(candidates))
+        .route("/api/queue/history", get(history))
+        .route("/api/home/need", get(need))
 }
 
 /// Every active item plus those finished in the last `DONE_DAYS` days, read through hub-core,
