@@ -17,21 +17,8 @@ kb-shell { display: flex; align-items: center; gap: 12px; padding: 10px 16px; pa
 @media (hover: hover) { .kb-nav > :is(a, button):hover { background: var(--fill); } }
 /* The open tab: the accent's light fill with accent text (ui.md rule 3), never a solid block. */
 .kb-nav > [aria-current] { background: var(--accent-bg); border-color: transparent; color: var(--accent); font-weight: 600; }
-
-/* The apps block (README.md): a site's links to its sibling apps. No script: a wrapped strip of
-   chips on the bar. With the script: hidden behind the Apps button until [apps-open], then a
-   dropdown under the bar. Any width. Only a direct child is upgraded, so only a direct child is hidden. The bar loses the chip row when the script runs, so content below moves up one row. */
-.kb-apps-btn { flex: none; border: 1px solid var(--line); background: transparent; color: var(--ink); border-radius: var(--radius); height: 34px; padding: 0 12px; cursor: pointer; font: inherit; font-size: var(--fs-md); }
-.kb-apps { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
-.kb-apps > a { flex: none; border: 1px solid var(--line); color: var(--ink); padding: 4px 10px; border-radius: var(--radius); font-size: var(--fs-md); text-decoration: none; }
-@media (hover: hover) { .kb-apps > a:hover { background: var(--fill); } }
-.kb-apps > [aria-current] { background: var(--accent-bg); border-color: transparent; color: var(--accent); font-weight: 600; }
-kb-shell:not(:defined):has(> .kb-apps) { flex-wrap: wrap; }
-kb-shell:not(:defined) > .kb-apps { flex-basis: 100%; }
-kb-shell:defined:has(> .kb-apps) { position: relative; }
-kb-shell:defined > .kb-apps { display: none; }
-kb-shell[apps-open] > .kb-apps { display: flex; flex-direction: column; align-items: stretch; gap: 2px; position: absolute; z-index: 30; top: 100%; right: 0; min-width: 200px; max-width: 100%; box-sizing: border-box; padding: 8px; background: var(--panel); border: 1px solid var(--line); max-height: calc(100dvh - 56px); overflow-y: auto; }
-kb-shell[apps-open] .kb-apps > a { padding: 11px 12px; font-size: var(--fs-lg); border-color: transparent; }
+/* The open site in a site switcher (README.md): accent text and no fill, so the open tab stays the one filled item. */
+.kb-nav > [aria-current="true"] { background: transparent; }
 
 @media (max-width: 899px) {
   kb-shell { position: relative; flex-wrap: wrap; gap: 10px; padding: 8px 12px; padding-top: calc(8px + env(safe-area-inset-top, 0px)); }

@@ -22,7 +22,6 @@ const VERSION_MARK: &str = "{{v}}";
 /// Where the page takes its tab list.
 const NAV_MARK: &str = "{{nav}}";
 const BRAND_MARK: &str = "{{brand}}";
-const APPS_MARK: &str = "{{apps}}";
 const META_MARK: &str = "{{site_meta}}";
 /// The brand with no site list: the page names itself, and goes nowhere.
 const BRAND: &str = "<h1 class=\"kb-brand\">Agents</h1>";
@@ -136,7 +135,7 @@ struct Built {
 fn built() -> &'static Built {
     static BUILT: OnceLock<Built> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let page = page(&nav_html(None), BRAND, "", "");
+        let page = page(&nav_html(None), BRAND, "");
         let mut h = fnv(FNV_OFFSET, page.as_bytes());
         for (name, _, body) in FILES {
             h = fnv(fnv(h, name.as_bytes()), body);
@@ -162,24 +161,25 @@ fn built() -> &'static Built {
     })
 }
 
-/// The app page with its four site-dependent parts filled in.
-fn page(nav: &str, brand: &str, apps: &str, meta: &str) -> String {
+/// The app page with its three site-dependent parts filled in.
+fn page(nav: &str, brand: &str, meta: &str) -> String {
     INDEX
         .replace(META_MARK, meta)
         .replace(BRAND_MARK, brand)
         .replace(NAV_MARK, nav)
-        .replace(APPS_MARK, apps)
 }
 
 /// The sidebar's tabs under their site headings, from `hub_core::layout`; a site of one tab (the
 /// Overview) has no heading above itself. Four tabs carry a count that their own script fills in.
 /// With `only` a site id, the tabs of the other sites stay in the page (app.js wires every tab)
-/// but hidden, and have no heading: each host shows its own site's tabs and no other.
+/// but hidden, and have no heading: each host shows its own site's tabs and no other. The site
+/// switcher above them names `only` already, so a site of one tab hides that tab too, rather than
+/// list the same name twice.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
     let mut site = "";
     for t in &hub_core::layout::TABS {
-        let shown = only.is_none_or(|o| o == t.site);
+        let shown = only.is_none_or(|o| o == t.site && site_heading(o).is_some());
         if t.site != site {
             site = t.site;
             if let Some(h) = site_heading(site).filter(|_| shown) {
@@ -224,10 +224,11 @@ pub fn index() -> &'static str {
     &built().index
 }
 
-/// The app page for the site `id` of `list`: only its tabs, the brand back to the front site, the
-/// Apps menu of every site, and the `kb-site` meta app.js reads to send a tab to its own host.
-/// `stale` is why the last read of the list failed, shown in the menu: a list that is the last
-/// good copy never passes for a fresh one.
+/// The app page for the site `id` of `list`: the site switcher (every site, the open one marked)
+/// as the nav's first group, then only that site's tabs, the brand back to the front site, and the
+/// `kb-site` meta app.js reads to send a tab to its own host. `stale` is why the last read of the
+/// list failed, shown under the switcher: a list that is the last good copy never passes for a
+/// fresh one.
 pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -> String {
     let Some(site) = list.site(id) else {
         return index().to_string();
@@ -242,23 +243,6 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
             esc(&front.title)
         )
     };
-    let mut apps = String::from("  <nav class=\"kb-apps\" aria-label=\"Apps\">\n");
-    for a in list.apps(id) {
-        let cur = if a.current {
-            " aria-current=\"page\""
-        } else {
-            ""
-        };
-        apps += &format!(
-            "    <a href=\"{}\"{cur}>{}</a>\n",
-            esc(&a.url),
-            esc(&a.name)
-        );
-    }
-    if stale.is_some() {
-        apps += "    <span>Site list not read: showing the last copy</span>\n";
-    }
-    apps += "  </nav>\n";
     let origins: serde_json::Map<String, serde_json::Value> = list
         .origins()
         .into_iter()
@@ -269,7 +253,32 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
         "<meta name=\"kb-site\" content=\"{}\">\n",
         esc(&meta.to_string())
     );
-    page(&nav_html(Some(id)), &brand, &apps, &meta).replace(VERSION_MARK, &built().version)
+    let nav = switcher_html(list, id, stale.is_some()) + &nav_html(Some(id));
+    page(&nav, &brand, &meta).replace(VERSION_MARK, &built().version)
+}
+
+/// The nav's first group: a link to each site of `list` by its `layout::SITES` title, the one
+/// `id` names marked `aria-current="true"` (the open tab keeps `"page"`, and the bar's label with
+/// it: web-kit README, Site switcher).
+fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
+    let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
+    for s in list.sites() {
+        let title = hub_core::layout::site(&s.id).map_or(s.title.as_str(), |l| l.title);
+        let cur = if s.id == id {
+            " aria-current=\"true\""
+        } else {
+            ""
+        };
+        html += &format!(
+            "<a href=\"{}\"{cur}>{}</a>\n",
+            esc(&list.origin(s)),
+            esc(title)
+        );
+    }
+    if stale {
+        html += "<div class=\"cline warn\">Site list not read: showing the last copy</div>\n";
+    }
+    html
 }
 
 /// `s` as HTML text or a double-quoted attribute.
@@ -337,21 +346,24 @@ mod tests {
 
     #[test]
     fn a_site_title_with_a_placeholder_in_it_stays_text() {
-        let text =
-            crate::sites::TEST_LIST.replace(r#""title": "Work""#, r#""title": "{{nav}}{{apps}}""#);
+        let text = crate::sites::TEST_LIST
+            .replace(r#""title": "kblab""#, r#""title": "{{nav}}{{brand}}""#);
         let list = crate::sites::SiteList::parse(&text, "https").unwrap();
         let page = index_for(&list, "ops", None);
         assert!(!page.contains("{{"), "a placeholder was left in the page");
         assert_eq!(page.matches("id=\"tab-infra\"").count(), 1);
     }
 
-    /// The phone render harness (tests/agent-web/phone/render.mjs) serves exactly this page and CSP.
+    /// The phone render harness (tests/agent-web/phone/render.mjs) serves exactly these pages and CSP.
     #[test]
     #[ignore = "writes files; run by the phone render harness"]
     fn dump_index_for_phone_harness() {
         let out =
             std::env::var("AGENT_WEB_INDEX_OUT").expect("AGENT_WEB_INDEX_OUT is the output path");
         std::fs::write(&out, index()).unwrap();
+        // One host's page: the ops site of the test list, for the one-menu check.
+        let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
+        std::fs::write(format!("{out}.site"), index_for(&list, "ops", None)).unwrap();
         std::fs::write(format!("{out}.csp"), CSP).unwrap();
         let roles = serde_json::to_string(&hub_core::table::phone_tables()).unwrap();
         std::fs::write(format!("{out}.roles"), roles).unwrap();

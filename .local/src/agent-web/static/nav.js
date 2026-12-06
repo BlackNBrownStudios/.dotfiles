@@ -22,7 +22,9 @@ function drawOutline() {
   if (key === outlineKey) return; // a live repaint rarely changes the sections
   outlineKey = key;
   outline.innerHTML = shown.map(([id, title]) => `<button data-sec="${esc(id)}">${esc(title)}</button>`).join("");
-  $("tab-" + st.tab).after(outline);
+  // A site of one tab hides its button: the site switcher's marked link stands for it (assets.rs nav_html).
+  const tab = $("tab-" + st.tab);
+  (tab.hidden && document.querySelector('#tabs > [aria-current="true"]') || tab).after(outline);
 }
 
 outline.onclick = (e) => {

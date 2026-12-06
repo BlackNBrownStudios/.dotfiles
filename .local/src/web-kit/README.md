@@ -8,7 +8,7 @@ What the tokens should look like, and how a site uses them, is `../docs/ui.md`; 
 |---|---|
 | `tokens.css` | `:root` surface, accent and status hues with their soft tints, radii, the content cap, type scale, dark mode, the two `@font-face` rules, and the body base |
 | `shell.css` | The bar, the sidebar, and the phone dropdown. 900px is the one nav breakpoint |
-| `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button, the open tab's name and, for a `.kb-apps` block, the Apps button |
+| `kb-shell.js` | The `<kb-shell>` custom element: adds the menu button and the open tab's name |
 | `ui.css` | The look of what `kb-ui.js` draws: `.sec` head, `.err` block, `details.cfold`, the clamped cells `.c2`, `.c1`, `.c12`, and `table.rec`. Needs `tokens.css` |
 | `components.css` | The primitives a page draws by class: `.kb-card`, `.kb-tiles` and `.kb-tile`, `.kb-badge`, with their tones and phone layout. Needs `tokens.css` |
 | `kb-ui.js` | A plain script (not a module) defining one global, `kbUi`: `secHead`, `pageHead`, `errPanel`, `fold`, `tblRec`, `clamp2`, `clamp1`, `rec2`, `dialog` and its calls, `esc` |
@@ -39,34 +39,32 @@ The site renders the whole nav as HTML. The element only adds the phone menu, so
 ```
 
 - Items are the direct `<a>` or `<button>` children of `.kb-nav`. Use links for a multi-page site and buttons for a hash-routed one.
-- The open tab is the item with `aria-current`. A page that switches tabs without a load moves the attribute, and the name on the bar follows it.
+- The open tab is the item with `aria-current` (`"page"`; any value but `"true"`, which marks a site switcher's open site). A page that switches tabs without a load moves the attribute, and the name on the bar follows it.
 - The bar label is the item's `data-title`, else its first text node, so a count after the name is not read as part of it.
 - Other children under `.kb-nav` (agent-web's section outline) are allowed. Style them in the site.
 - `.kb-foot` sits at the bottom of the sidebar.
 - From 900px `.kb-main` sits left, beside the sidebar, up to `--page-max` wide. A site does not centre its content again inside it.
 - `tokens.css` names the fonts relative to itself (`url(inter.woff2?v={{v}})`), so serve the fonts beside it. A site that versions its assets substitutes `{{v}}`; one that does not serves the literal query, which is ignored.
 
-### Apps menu
+### Site switcher
 
-A site that links to its sibling apps renders them as a `.kb-apps` block. It is optional: with no `.kb-apps` the element does nothing, so a site without one is unchanged.
+A site served on several hosts (agent-web: the front host, `work.`, `agents.`, `ops.`) lists its sites as the first group of `.kb-nav`, so a phone has one menu button and a desktop one sidebar. There is no second menu: the kit has no Apps dropdown.
 
 ```html
-<kb-shell>
-  <a class="kb-brand" href="/">trader</a>
-  <nav class="kb-apps" aria-label="Apps">
-    <a href="https://hub.example/">Hub</a>
-    <a href="https://notes.example/" aria-current="true">Notes</a>
-  </nav>
-  <nav class="kb-nav" aria-label="Sections">...</nav>
-</kb-shell>
+<nav class="kb-nav" aria-label="Sections">
+  <div class="kb-group">Sites</div>
+  <a href="https://kblab.example">Overview</a>
+  <a href="https://ops.example" aria-current="true">Ops</a>
+  <div class="kb-group">Ops</div>
+  <button aria-current="page">Infra</button>
+  ...
+</nav>
 ```
 
-- `.kb-apps` is a direct child of `<kb-shell>`. Its items are plain `<a href>` children, and the site writes the names and URLs. The kit holds no app list.
-- Without JS the links show as a wrapped strip of chips on the bar. When the script runs the strip collapses behind the button, so content below moves up one row.
-- With JS the element inserts an `Apps` button before `.kb-apps`, with `aria-expanded` and `aria-controls`. The links hide until the button opens them as a dropdown under the bar, at any width. A pick, a tap outside, tabbing out of the bar, or Escape closes it, and a pick or Escape returns focus to the button. Opening it closes the phone menu, and the other way round.
-- The element marks the open state with `apps-open` on `<kb-shell>`, the way `open` marks the phone menu.
-- A link with `aria-current` shows as the current app.
-- One app on several hosts (agent-web: the front host, `work.`, `agents.`, `ops.`) renders the block per host from one site list, with the open site's link marked `aria-current` and the brand an `<a>` to the front site. Keep a session cookie host-only (`__Host-` name, no `Domain`): every host of one parent domain is the same site, so `SameSite` does not keep them apart, and a parent-domain cookie reaches every service under it. Check a write's `Origin` against its own host exactly.
+- Each site is a plain `<a href>` item, rendered by the site from its one site list. The kit holds no site list.
+- The open site is marked `aria-current="true"`: accent text, no fill, and never the bar's label. The open tab keeps `aria-current="page"`.
+- The brand is an `<a>` to the front site. Keep a session cookie host-only (`__Host-` name, no `Domain`): every host of one parent domain is the same site, so `SameSite` does not keep them apart, and a parent-domain cookie reaches every service under it. Check a write's `Origin` against its own host exactly.
+- An outside tool (Grafana, a status page) is not a site and goes in no menu: a site lists it on a page of its own.
 
 ## Renderers
 
@@ -134,4 +132,4 @@ A change that breaks the markup contract updates every site in the list above: a
 
 `tests/agent-web/kit.test.mjs` runs the renderers in a vm, checks that each class they draw has a rule in `ui.css`, and that `ui.css` holds no colour or font of its own. It checks that `components.css` defines each primitive and tone from the tokens alone with its phone block, and that agent-web loads it before `app.css` and never draws or styles the old unprefixed names. `tests/agent-web/text.test.mjs` refuses a hand-built list, error block or fold in agent-web's scripts.
 
-`tests/agent-web/phone/render.mjs` renders agent-web at 390px and 1280px and checks the nav: at 390px the menu shows and opens every group and tab, and Escape closes it; at 1280px the sidebar shows; at both widths there is no sideways scroll. `--wide` shoots every tab at 1280px and `--dark` in the dark scheme, for the before-and-after a token change carries. `--no-kit` serves no `kb-shell.js`, and must fail on "no menu button". It also injects a `.kb-apps` block and checks both widths with and without the script: no script shows every link as an anchor, and with it Tab reaches the Apps button, Enter opens the list, Escape closes it and returns focus, and `aria-expanded` follows.
+`tests/agent-web/phone/render.mjs` renders agent-web at 390px and 1280px and checks the nav: at 390px the menu shows and opens every group and tab, and Escape closes it; at 1280px the sidebar shows; at both widths there is no sideways scroll. `--wide` shoots every tab at 1280px and `--dark` in the dark scheme, for the before-and-after a token change carries. `--no-kit` serves no `kb-shell.js`, and must fail on "no menu button". The one-menu check renders a host's page (`index_for`, the ops site of the test list) at both widths: the bar holds one nav and one button, the switcher's four sites show first in the open menu and the sidebar with Ops marked, and the bar names the open tab. Under `--control` it injects a second menu (an old `.kb-apps` block) and must fail on "second menu".

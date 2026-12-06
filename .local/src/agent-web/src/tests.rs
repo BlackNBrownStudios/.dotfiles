@@ -1263,9 +1263,23 @@ mod hosts {
             "ops hides Work's Needs you"
         );
         assert!(ops.contains(r#"<a class="kb-brand" href="https://kblab.example">kblab</a>"#));
-        assert!(ops.contains(r#"<nav class="kb-apps" aria-label="Apps">"#));
-        assert!(ops.contains(r#"<a href="https://ops.example" aria-current="page">Ops</a>"#));
-        assert!(ops.contains(r#"<a href="https://status.example">Status</a>"#));
+        // One nav: the site switcher is its first group, the open site marked, and no second menu
+        // (no Apps dropdown, no outside system from the list's `hosts`).
+        let switcher = concat!(
+            "<div class=\"kb-group\">Sites</div>\n",
+            "<a href=\"https://kblab.example\">Overview</a>\n",
+            "<a href=\"https://work.example\">Work</a>\n",
+            "<a href=\"https://agents.example\">Agents</a>\n",
+            "<a href=\"https://ops.example\" aria-current=\"true\">Ops</a>\n",
+        );
+        let nav = &ops[ops.find("<nav class=\"kb-nav\"").unwrap()..];
+        assert!(
+            nav.contains(&format!("aria-label=\"Tabs\">\n{switcher}")),
+            "{nav}"
+        );
+        assert!(!ops.contains("kb-apps") && !ops.contains("status.example"));
+        let shell = &ops[ops.find("<kb-shell").unwrap()..ops.find("</kb-shell>").unwrap()];
+        assert_eq!(shell.matches("<nav").count(), 1, "one nav in the bar");
         assert!(
             ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
         );
@@ -1277,8 +1291,13 @@ mod hosts {
         // The front's brand stays on its own page.
         let front = page("kblab.example").await;
         assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
+        // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
         assert!(
-            front.contains(r#"id="tab-kblab">"#) && front.contains(r#"id="tab-infra" hidden>"#)
+            front.contains(r#"<a href="https://kblab.example" aria-current="true">Overview</a>"#)
+        );
+        assert!(
+            front.contains(r#"id="tab-kblab" hidden>"#)
+                && front.contains(r#"id="tab-infra" hidden>"#)
         );
     }
 
@@ -1347,7 +1366,7 @@ mod hosts {
         .await;
         assert_eq!(code, StatusCode::OK);
         assert!(body.contains(r#"id="tab-infra">"#) && body.contains(r#"id="tab-flow">"#));
-        assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains("kb-apps"));
+        assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains(">Sites</div>"));
         assert!(body.contains(r#"<h1 class="kb-brand">Agents</h1>"#));
     }
 }
