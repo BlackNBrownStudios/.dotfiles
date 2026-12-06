@@ -283,7 +283,7 @@ EOF
     # commits the file and the phone picks it up. Termux reads its own copy in
     # ~/.termux, so termux-style copies the new file there and reloads.
     if command -v termux-reload-settings &>/dev/null; then
-        "$PUB/.local/bin/termux-style" || caution "termux: termux-style failed"
+        "$SCRIPT_DIR/../../bin/termux-style" || caution "termux: termux-style failed"
     fi
 }
 
