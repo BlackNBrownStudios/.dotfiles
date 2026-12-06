@@ -1127,7 +1127,7 @@ ptask game --agent tag --add plan --add go ga-7'
   assert_output 1
 }
 
-@test "skip_exits: a row sized L or XL takes the plan exit with no verdict; an epic, a parent, a gated row, a failed one, a draft project's and a human skip keep theirs, and a planned one still L takes the human exit with its plan lines, a planned parent none (ar-7215)" {
+@test "skip_exits: a row sized L or XL takes the plan exit with no verdict; an epic, a parent, a gated row, a failed one, a draft project's and a human skip keep theirs, and a planned one still L takes the ask exit with its plan lines, a planned parent none (ar-7215, ar-7699)" {
   printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
   sized_fixture
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
@@ -1150,21 +1150,26 @@ tag --add plan gs-6'
   run skip_exits --dry-run
   assert_output --regexp '^exits: *$'
   # inbox-plan planned gs-1 and left it L: a second plan would not help and a hold is a silent wait, so it
-  # goes to the human sheet with its plan lines, once. gs-8 was planned too and is still L, but its open
-  # child gs-9 makes it a parent, which takes no exit.
+  # stays on the agent board behind one gate ask carrying its plan lines, once. gs-8 was planned too and is
+  # still L, but its open child gs-9 makes it a parent, which takes no exit.
   jq -cn '{project: "game", lane: "agent", key: "gs-8", verdict: "skip", rule: "too-big", exit: "plan"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   : > "$NOTES_FIXTURE/board.rows"
   board_row game agent gs-1 '[]' '["goal: split it", "done: the store ships"]'
   board_row game agent gs-8 '[]' '["goal: split it"]'; board_row game agent gs-9 '["of/gs-8"]' '[]'
   jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | .type = "feat"' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
-  assert_output 'sheet	game	gs-1	too-big
-exits: sheet 1'
+  assert_output 'ask	game	gs-1	too-big
+exits: ask 1'
   : > "$NOTES_FIXTURE/calls.log"
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
   skip_exits
-  grep -qF -- '(agent row gs-1) --detail goal: split it --detail done: the store ships --origin fleet-dispatch' "$NOTES_FIXTURE/calls.log" ||
-    fail "gs-1 not on the sheet with its plan lines: $(grep 'gs-1' "$NOTES_FIXTURE/calls.log")"
-  grep -qE 'drop gs-1 --why .*still too big' "$NOTES_FIXTURE/calls.log" || fail "gs-1 not dropped with its why"
+  local post; post=$(grep '^agent-ask post' "$NOTES_FIXTURE/calls.log")
+  [[ $post == *'inbox-plan planned it (goal: split it; done: the store ships)'* ]] || fail "plan lines not in the ask: $post"
+  [[ $post == *'Start board row gs-1 as one session, though it is still size L after its plan?'* ]] || fail "question: $post"
+  grep -q '#ask/ask-1/start.*<!-- id:gs-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "gs-1 not gated on its ask"
+  # it stays on the agent board: nothing filed on the sheet, no drop
+  run grep -E 'ptask game add|drop gs-1' "$NOTES_FIXTURE/calls.log"
+  assert_failure
   # NEGATIVE CONTROL: the parent files nothing and is not dropped
   run grep -E 'gs-8' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -1172,7 +1177,7 @@ exits: sheet 1'
   assert_output --regexp '^exits: *$'
 }
 
-@test "skip_exits: a row inbox-plan planned that is sized L later takes the human exit, whatever verdict or rehome came after its plan (ar-5230, ar-7215)" {
+@test "skip_exits: a row inbox-plan planned that is sized L later takes the ask exit, whatever verdict or rehome came after its plan (ar-5230, ar-7215, ar-7699)" {
   sized_fixture
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
   # gs-1 was sent to plan in another project (a rehome keeps the id), and a judge's dispatch verdict here
@@ -1182,14 +1187,15 @@ exits: sheet 1'
   jq -c 'if .id == "gs-1" then .details = ["goal: the plan inbox-plan wrote"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
   assert_success
-  assert_line 'sheet	game	gs-1	too-big'
+  assert_line 'ask	game	gs-1	too-big'
   assert_line 'plan	game	gs-6	too-big'
   : > "$NOTES_FIXTURE/calls.log"
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
   skip_exits
   run grep -c 'tag --add plan gs-1' "$NOTES_FIXTURE/calls.log"
   assert_output 0
   # negative control: with no plan exit on record for gs-1, its goal reads as a person's, so it plans
-  jq -c 'select(.exit != "plan" and .exit != "sheet")' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'select(.exit != "plan" and .exit != "ask")' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
   assert_line 'plan	game	gs-1	too-big'
 }
