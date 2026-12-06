@@ -139,7 +139,10 @@ INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live un
 # shellcheck source=../lib/runners-hold.sh
 . "$LIB/runners-hold.sh"   # runners_held, RUNNERS_HELD, RUNNERS_HOLD_DIR
 [ -n "$RUNNERS_HOLD_DIR" ] || RUNNERS_HOLD_DIR="$(store_dir holds)" || exit 2
-HOLD_WAKE=""   # epoch the held runners hold's until ends it, which no save announces
+# shellcheck source=../lib/stage-hold.sh
+. "$LIB/stage-hold.sh"   # stage_held, stage_hold: the intake stage's switch
+INBOX_STAGE=${STAGE:-intake}   # the flow stage this runner is (its conf's STAGE); its hold stops the watcher's sweeps
+HOLD_WAKE=""   # epoch the hold's until ends it (a runners hold or the stage's), which no save announces
 SAY_PREFIX='inbox-triage'; . "$HERE/../lib/say.sh"   # say
 
 # One model answer line -> n, action, id, line, project, lane, plan (1 or empty), why, epic, own,
@@ -345,10 +348,21 @@ sweep() {
     local held=0 until
     runners_held >/dev/null || held=$?   # a failed check names itself on stderr
     [ "$held" != 2 ] || say "a runners hold check failed; the sweep runs"
+    local res=""
     if [ "$held" = 0 ]; then
-      until=$(sed -n 's/^until: //p' "$RUNNERS_HOLD_DIR/$RUNNERS_HELD" 2>/dev/null)
+      res=$RUNNERS_HELD
+    # The stage's hold is its one switch (stage-hold.sh): agentctl@.service skips a held stage's oneshot
+    # starts, and this persistent watcher is never skipped, so it reads the hold here. A switch that
+    # cannot be read (no hold in the registry, or no hold file behind a failed check) holds the stage, but
+    # no save announces its repair, so the sweep fails and the retry backoff runs it again.
+    elif STAGE_HOLD_BIN=$RUNNERS_HOLD_BIN stage_held "$INBOX_STAGE" --no-caller >/dev/null; then
+      res=$(stage_hold "$INBOX_STAGE" 2>/dev/null) && [ -f "$RUNNERS_HOLD_DIR/$res" ] ||
+        { say "the $INBOX_STAGE stage's switch cannot be read; the sweep holds and retries"; return 1; }
+    fi
+    if [ -n "$res" ]; then
+      until=$(sed -n 's/^until: //p' "$RUNNERS_HOLD_DIR/$res" 2>/dev/null)
       [ -z "$until" ] || HOLD_WAKE=$(date -d "$until" +%s 2>/dev/null) || HOLD_WAKE=""
-      say "the $RUNNERS_HELD hold is set; the sweep waits for its release${HOLD_WAKE:+ or its until}"; return 0
+      say "the $res hold is set; the sweep waits for its release${HOLD_WAKE:+ or its until}"; return 0
     fi
   fi
   for ((k = 1; k <= INBOX_TRIAGE_PASSES; k++)); do
@@ -411,12 +425,21 @@ answer_ask() {
 }
 
 # The directories whose saves wake a sweep: the outbox's, each project's (its human sheet holds
-# the inbox; agent boards have none), and the holds directory, for a runners hold going away.
+# the inbox; agent boards have none), and the holds directory, for a runners or stage hold going away.
 watch_dirs() {
   mkdir -p "$RUNNERS_HOLD_DIR"
   { dirname "$OUTBOX"; printf '%s\n' "$RUNNERS_HOLD_DIR"
     notes board --json 2>/dev/null | jq -r '.projects[].dir'
   } | while IFS= read -r d; do [ -d "$d" ] && printf '%s\n' "$d"; done | sort -u
+}
+
+# watch_include: the inotifywait --include regex for the saves that wake a sweep: a sheet, the outbox,
+# a runners hold, and the stage's hold file, so its release starts the sweep it held back.
+watch_include() {
+  local res
+  res=$(stage_hold "$INBOX_STAGE" 2>/dev/null) || res=""
+  res=$(printf '%s' "$res" | sed 's/[][\.*^$+?(){}|/]/\\&/g')
+  printf '%s\n' "/(README\\.md|outbox\\.md|runners(\\.[^/]*)?${res:+|$res})\$"
 }
 
 # watch_sweep: one sweep, then WAIT for --watch: 0 after a clean sweep, else the backoff from
@@ -451,7 +474,7 @@ watch() {
     dirs="$(watch_dirs)"
     mapfile -t d <<<"$dirs"
     exec {fd}< <(exec inotifywait -m -q -e close_write,moved_to,delete --format '%w%f' \
-      --include '/(README\.md|outbox\.md|runners(\.[^/]*)?)$' "${d[@]}")
+      --include "$(watch_include)" "${d[@]}")
     pid=$!
     watch_sweep
     got=0

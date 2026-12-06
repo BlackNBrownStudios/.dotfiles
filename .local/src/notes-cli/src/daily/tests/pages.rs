@@ -726,7 +726,7 @@ fn the_inbox_page_shows_where_each_line_went_and_what_waits() {
 "
         );
     assert!(page.stat.unwrap().ends_with(
-            ": 2 filed, 1 joined, 1 planned, 1 added by sessions, 2 left, 1 asked you, 2 refused, 4 in the outbox, 0 captured; triage score 87% untouched (7d, 7 of 8 right, 1 pending, triage-untouched)"
+            ": 2 filed, 1 joined, 1 planned, 1 added by sessions, 2 left, 1 asked you, 2 refused, 5 waiting (4 in the outbox), 0 captured; triage score 87% untouched (7d, 7 of 8 right, 1 pending, triage-untouched)"
         ));
     assert!(
         out.contains("\nfiled: made a new row - joined:"),

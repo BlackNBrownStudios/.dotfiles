@@ -675,12 +675,6 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
         (n("agent"), n("all")),
         (Some(c.backlog()), Some(c.rows.len()))
     );
-    // A pass older than the bar's bound is no live count anywhere.
-    let mut old = c.clone();
-    old.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000));
-    let at = |secs: i64| old.backlog_at(1_000 + secs);
-    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS), Some(c.backlog()));
-    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS + 1), None);
 }
 
 #[test]

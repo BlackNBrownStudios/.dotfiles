@@ -116,7 +116,7 @@ bats_require_minimum_version 1.5.0
 
 @test "pipeline: an unreadable inbox or a record with no inbox count leaves inbox drift null" {
   pipeline_fixture
-  export BENCH_INBOX_CMD=false
+  jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_success
   run jq -c '[.drift, .inbox_drift]' <<<"$output"
@@ -125,7 +125,7 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
   assert_output 'unreadable: chain_inbox_drift could not be counted'
   # a record from before notes printed open is no count either
-  export BENCH_INBOX_CMD=inbox-stub
+  pipeline_fixture
   jq -c '(.steps[] | select(.step == "inbox")) |= del(.open)' "$RJSON" > "$RJSON.new" && mv "$RJSON.new" "$RJSON"
   run "$SUBJECT" pipeline --json
   [ "$(jq '.inbox_drift' <<<"$output")" = null ]
@@ -149,44 +149,41 @@ bats_require_minimum_version 1.5.0
   [ "$(jq '.drift' <<<"$output")" = null ]
 }
 
-@test "pipeline: inbox_lines counts an outbox past one argument's 128 KB cap plus each project's ## Inbox (ar-7260)" {
+@test "pipeline: the inbox is the board feed's one count, an outbox past one argument's 128 KB cap included (ar-7260, ar-7720)" {
   pipeline_fixture
-  # the real reader, over a notes stub: 2000 outbox lines of about 130 bytes (260 KB), and one ## Inbox line on game
-  export BENCH_INBOX_CMD=inbox_lines BENCH_NOTES_CMD=notes-stub BENCH_PROJECTS_CMD=names-stub
+  # 2000 outbox lines of about 130 bytes (260 KB) and one ## Inbox line on game, all in the feed's .inbox
   OUTBOX="$SANDBOX/outbox.txt"
-  seq 1 2000 | awk '{ printf "%d\t%0120d %d\n", $1, 0, $1 }' > "$OUTBOX"
+  seq 1 2000 | awk '{ printf "%0120d %d\n", 0, $1 }' > "$OUTBOX"
   [ "$(wc -c < "$OUTBOX")" -gt 131072 ]
-  printf '#!/usr/bin/env bash\ncase "$1 $3" in\n  "outbox ") cat "%s" ;;\n  "ptask inbox") [ "$2" = game ] && echo %q || echo [] ;;\n  *) exit 1 ;;\nesac\n' \
-    "$OUTBOX" '[{"text":"a project inbox line"}]' > "$SANDBOX/bin/notes-stub"
-  printf '#!/usr/bin/env bash\necho %q\n' '[{"name":"game"},{"name":"tools"}]' > "$SANDBOX/bin/names-stub"
-  chmod +x "$SANDBOX/bin/notes-stub" "$SANDBOX/bin/names-stub"
+  jq -c --rawfile out "$OUTBOX" '.inbox = {total: 2001, outbox: 2000, sheets: 1, projects: [{project: "game", lane: "human", count: 1}],
+    lines: (($out | split("\n") | map(select(. != "") | {source: "outbox", text: .})) + [{source: "sheet", project: "game", text: "a project inbox line"}])}' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   # the intake record saw the first outbox line 2h ago and the ## Inbox line 1h ago, so oldest is 120 minutes
   ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts} + $2"; }
-  { ev 7200 "{action: \"added\", stage: \"intake\", text: \"$(cut -f2 "$OUTBOX" | head -1)\"}"
+  { ev 7200 "{action: \"added\", stage: \"intake\", text: \"$(head -1 "$OUTBOX")\"}"
     ev 3600 '{action: "added", stage: "intake", text: "a project inbox line"}'; } > "$BENCH_INGEST"
   run "$SUBJECT" pipeline --json
   assert_success
-  # before the fix the outbox went to jq as --arg, jq could not start, and wip and oldest read null
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | [.wip, .oldest_min]' <<<"$output")" '[2001,120]'
-  # NEGATIVE CONTROL: an outbox that cannot be read is no count, never the ## Inbox lines alone
-  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/notes-stub"
+  # NEGATIVE CONTROL: a feed with no .inbox is no count, never the rows alone
+  jq -c 'del(.inbox)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
   run "$SUBJECT" pipeline --json
   assert_success
   assert_equal "$(jq -c '.steps[] | select(.step == "inbox") | .wip' <<<"$output")" null
 }
 
-@test "pipeline: backlog counts the agent board rows of the profile with automation on that no live item holds, as room does (ar-4991)" {
+@test "pipeline: backlog is the board feed's one count of agent rows no item has picked up, never counted again here (ar-4991, ar-7720)" {
   pipeline_fixture
   run "$SUBJECT" pipeline --json
   assert_success
-  # g-1 and the doing g-3; g-2 is q1's, and the human-lane, automation-off and work-profile rows are not the board's
+  # the fixture feed's totals.backlog, whatever rows it lists
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" 2
-  # room counts the same rows with g-2 in them
-  run "$SUBJECT" room
-  assert_output --partial 'board_open 3'
-  # NEGATIVE CONTROL: with no profile the backlog cannot be counted, so it reads null, never every profile
+  # NEGATIVE CONTROL: with no profile the ages cannot be read, so the step reads null, never a bare count
   run env BENCH_PROFILE= "$SUBJECT" pipeline --json
   assert_success
+  assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
+  # NEGATIVE CONTROL: a feed that carries no totals.backlog is no count either, never the rows counted here
+  jq -c 'del(.totals)' "$BJSON" > "$BJSON.new" && mv "$BJSON.new" "$BJSON"
+  run "$SUBJECT" pipeline --json
   assert_equal "$(jq -c '.steps[] | select(.step == "backlog") | .wip' <<<"$output")" null
 }
 

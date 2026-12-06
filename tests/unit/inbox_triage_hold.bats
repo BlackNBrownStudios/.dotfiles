@@ -2,7 +2,7 @@
 # agentctl-inbox-triage file_routed: the board's daily quota (intake.daily_cap)
 # holds a line in its inbox and never sends it to improvements.md; an evidence-gate refusal with room
 # left still does (ar-6777). Sourced with notes stubbed, so it runs without a built notes; the whole
-# sweep against a real notes is tests/integ/inbox_triage/*.bats. The last case is the watcher waiting on the runners hold.
+# sweep against a real notes is tests/integ/inbox_triage/*.bats. The last cases are the watcher waiting on the runners hold and on its stage's.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -106,4 +106,32 @@ setup() {
   "$REPO_ROOT/.local/bin/agent-hold" release "$RUNNERS_HOLD_HOST" >/dev/null
   watch_sweep
   [ -e "$LOG/pass" ] || fail "no sweep with the hold free"
+}
+
+# The intake stage's hold is the watcher's own switch (ar-7723): the unit's stage check skips only oneshots,
+# so the persistent watcher reads it here, and its file wakes the watch when the human releases it.
+@test "a watched sweep waits while its stage's hold stands; a hold on another stage does not stop it (negative control)" {
+  pass() { echo ran >>"$LOG/pass"; }
+  flag_state() { :; }
+  WATCH=1 DRY=1 WAIT=0
+  local hold="$REPO_ROOT/.local/bin/agent-hold"
+  "$hold" set intake --by test --until '+2 hours' "closed" >/dev/null
+  watch_sweep
+  [ ! -e "$LOG/pass" ] || fail "swept under the intake hold"
+  [ "$WAIT" -gt 7100 ] && [ "$WAIT" -le 7200 ] || fail "WAIT=$WAIT, not the hold's until"
+  assert_regex "$(watch_include)" '\|intake\)\$$'
+  "$hold" release intake >/dev/null
+  "$hold" set dispatch --by test "paused" >/dev/null
+  watch_sweep
+  [ -e "$LOG/pass" ] || fail "no sweep with only another stage held"
+  assert_equal "$WAIT" 0
+}
+
+@test "a stage switch that cannot be read holds the sweep and fails it, so the retry backoff runs it again" {
+  pass() { echo ran >>"$LOG/pass"; }
+  flag_state() { :; }
+  WATCH=1 DRY=1 WAIT=0
+  AGENT_FLOW_FILE="$BATS_TEST_TMPDIR/missing.json" watch_sweep || :  # errexit off inside, as the watch loop runs it
+  [ ! -e "$LOG/pass" ] || fail "swept with the switch unread"
+  assert_equal "$WAIT" "$INBOX_RETRY_S"
 }

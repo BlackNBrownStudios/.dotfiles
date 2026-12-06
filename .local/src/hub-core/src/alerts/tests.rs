@@ -95,10 +95,11 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
         Ok(Reds::default()),
         Ok(String::new()),
         Ok(vec![
-            hold("critical", "resource", "human", 2 * 86400),
+            // A hold by the human with no until is one set until released: it stands after a week.
+            hold("critical", "resource", "human", 8 * 86400),
             hold("unity", "load", "fleet-pace", 9 * 86400),
             hold("mac-desktop", "claim", "agent-7", 9 * 86400),
-            hold("fresh", "resource", "human", 3600),
+            hold("fresh", "resource", "human", 2 * 86400),
         ]),
         NOW,
     );
@@ -112,9 +113,9 @@ fn a_standing_hold_is_a_red_row_in_place_of_the_hold_age_watch_and_a_load_hold_i
     let r = &a.firing[0];
     assert_eq!(r.hue(), Level::Red);
     assert!(r.unfixed());
-    assert_eq!(r.since, Some(NOW - 2 * 86400));
+    assert_eq!(r.since, Some(NOW - 8 * 86400));
     assert!(r.place.contains("agent-hold show critical"), "{}", r.place);
-    assert_eq!(r.evidence, "held 2d by human");
+    assert_eq!(r.evidence, "held 8d by human");
     assert_eq!(a.level, Level::Red);
     // Negative control: with no standing hold the watch's own row stays, and a hold read
     // that fails is an error line, never a green tab.

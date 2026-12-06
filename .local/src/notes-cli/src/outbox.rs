@@ -69,7 +69,7 @@ pub fn tags(json: bool) -> Result<i32> {
     Ok(0)
 }
 
-fn read(p: &Profile) -> Result<String> {
+pub(crate) fn read(p: &Profile) -> Result<String> {
     match fs::read_to_string(&p.outbox) {
         Ok(s) => Ok(s),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(skeleton()),
@@ -131,7 +131,7 @@ fn show_json(p: &Profile, content: &str) -> serde_json::Value {
         "path": p.outbox,
         "hash": hash(&items),
         "text": items.join("\n"),
-        "waiting": sheet::lines_in(content, HEADING).len(),
+        "waiting": crate::waiting::outbox_in(content).len(),
         "tags": tags_json(),
     })
 }
