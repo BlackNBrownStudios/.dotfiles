@@ -1107,3 +1107,66 @@ fn drain_is_added_against_finished_over_six_hours() {
     assert_eq!(drain(&r(60, 10)), "6h +60/-10 growing");
     assert_eq!(drain(&r(5, 5)), "6h +5/-5 steady");
 }
+
+/// Each problem with the homes `flow.json` names for its states and arrows: a `table` that is no
+/// section of its layout tab, an action no action row is (plan can-we-do-a-frolicking-mitten P2).
+fn home_problems(reg: &serde_json::Value) -> Vec<String> {
+    let mut bad = Vec::new();
+    let mut steps = Vec::new();
+    for k in ["states", "arrows"] {
+        match reg[k].as_array() {
+            Some(list) if !list.is_empty() => steps.extend(list),
+            _ => bad.push(format!("{k} is no list of steps")),
+        }
+    }
+    for step in steps {
+        let id = step["id"].as_str().unwrap_or("?");
+        let table = step["table"].as_str().unwrap_or_default();
+        let found = table.split_once('/').is_some_and(|(tab, section)| {
+            crate::layout::TABS
+                .iter()
+                .any(|t| t.id == tab && t.sections.iter().any(|s| *s == section))
+        });
+        if !found {
+            bad.push(format!("{id}: table {table:?} is no layout section"));
+        }
+        for a in step["actions"].as_array().into_iter().flatten() {
+            let a = a.as_str().unwrap_or_default();
+            if crate::action_table::find(a).is_none() {
+                bad.push(format!("{id}: action {a:?} is no action row"));
+            }
+        }
+    }
+    bad
+}
+
+fn registry_json() -> serde_json::Value {
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/flow/flow.json"
+    );
+    serde_json::from_str(&std::fs::read_to_string(path).unwrap()).unwrap()
+}
+
+#[test]
+fn every_step_table_is_a_layout_section_and_every_action_an_action_row() {
+    assert_eq!(home_problems(&registry_json()), Vec::<String>::new());
+}
+
+#[test]
+fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
+    let mut reg = registry_json();
+    reg["states"][0]["table"] = "flow/nowhere".into();
+    reg["arrows"][2]["actions"] = serde_json::json!(["dispatch-reap", "vanished"]);
+    assert_eq!(
+        home_problems(&reg),
+        vec![
+            r#"inbox: table "flow/nowhere" is no layout section"#.to_string(),
+            r#"dispatch: action "vanished" is no action row"#.to_string(),
+        ]
+    );
+    // A renamed list is reported, never read as no steps to check.
+    let mut reg = registry_json();
+    reg["moves"] = reg["arrows"].take();
+    assert_eq!(home_problems(&reg), vec!["arrows is no list of steps"]);
+}
