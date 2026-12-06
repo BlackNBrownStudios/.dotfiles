@@ -116,12 +116,13 @@ loose_gate() {
 
 # stack_gate: an item whose after: names an item that has not closed ok was started on that item's open
 # PR (fleet-dispatch cmd_start, a stacked phase) and does not merge before it: this PR carries the
-# dependency's commits, so merging first would land them unreviewed. Exit 4 with the blocker named; a
-# re-run once it closed ok catches up on <base> (catch_up) and lands; the dependency was squash-merged, so
-# where the phase touched lines its commits touched that catch-up conflicts (exit 3): resolve it as any
-# exit 3. A dependency that closed any other
-# way never releases: the same refusal says so. Its own `open_pr:` is set first, so a phase stacked on
-# this item can start while these checks run.
+# dependency's commits, so merging first would land them unreviewed. Exit 4 with the blocker named.
+# While the blocker is live, the session winds down: reap parks the item on its PR, and own_parked_pr
+# (stack_held) starts its lander once the blocker closed ok (a session that waited in place stalled,
+# ar-5878). That lander catches up on <base> (catch_up) and lands. The dependency was squash-merged, so
+# where the phase touched lines its commits touched, that catch-up conflicts (exit 3): resolve it as any
+# exit 3. A dependency that closed any other way never releases, and the refusal says so. Its own
+# `open_pr:` is set first, so a phase stacked on this item can start while these checks run.
 # gate: al-stack-gate
 stack_gate() {
   local s dep st
@@ -132,7 +133,11 @@ stack_gate() {
     [ -n "$dep" ] || { echo "agent-land: could not read $s, which $item is after, so that dependency is not checked" >&2; continue; }
     st=$(jq -r '"\(.state // "") \(.status // "")"' <<<"${dep:-null}")
     [ "$st" != "done ok" ] || continue
-    printf 'agent-land: #%s is stacked on %s (%s), so it does not merge before it: re-run once agent-queue show %s reads done ok\n' "$pr" "$s" "${st# }" "$s" >&2
+    if [ "${st%% *}" = done ]; then
+      printf 'agent-land: #%s is stacked on %s, which closed %s, so it never releases: no lander will merge #%s. Rebuild the work on <base> in a new PR, or close #%s\n' "$pr" "$s" "${st#done }" "$pr" "$pr" >&2
+    else
+      printf 'agent-land: #%s is stacked on %s (%s), so it does not merge before it. Do not wait for it: end this session (/wind-down, not auto); reap parks this item on #%s and starts its lander once %s closes ok\n' "$pr" "$s" "${st# }" "$pr" "$s" >&2
+    fi
     exit 4
   done
 }
