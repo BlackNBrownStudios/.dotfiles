@@ -20,6 +20,10 @@ pub struct StateDef {
     /// chain: `waiting` is Needs', so it has no chip.
     #[serde(default)]
     pub chip: String,
+    /// The action rows a row in this state offers (hub-core `action_table`, or the Board's row
+    /// verbs for the backlog), in the order its panel draws them.
+    #[serde(default)]
+    pub actions: Vec<String>,
 }
 
 /// One fleet-owned arrow: from a state (or a point, `want`) to a state, switched by its `hold`.

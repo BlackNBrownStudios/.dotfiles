@@ -837,6 +837,7 @@ fn project_and_setting_rows() -> Vec<Def> {
 }
 
 mod hold_rows;
+mod item_rows;
 
 /// Every action, in the order a page lists them.
 pub fn table() -> Vec<Def> {
@@ -845,6 +846,7 @@ pub fn table() -> Vec<Def> {
     t.extend(hold_rows::rows());
     t.extend(agentctl_rows());
     t.extend(dispatch_rows());
+    t.extend(item_rows::rows());
     t.extend(shepherd_rows());
     t.extend(sentinel_rows());
     t.extend(project_and_setting_rows());
@@ -956,6 +958,7 @@ pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String,
 mod tests {
     mod hints;
     mod hold_rows;
+    mod item_rows;
 
     use super::*;
     use std::cell::RefCell;
