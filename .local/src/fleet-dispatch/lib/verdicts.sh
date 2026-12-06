@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/verdicts.sh: The judge's model call and its verdict cache, and what a skip does next: exits to the plan inbox or the human sheet and asks on stale skips (report, verdicts, suggest, exits, stale).
+# fleet-dispatch lib/verdicts.sh: The judge's model call and its verdict cache, and what a skip does next: exits to a shaping session, the human sheet or a gate (report, verdicts, suggest, exits).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # judge <candidates> -- one model call for the unjudged rows; every verdict lands in the cache. Each
@@ -220,7 +220,7 @@ human_merge_set() {
 # HUMAN_ROW_JQ: human_skip_row($d; $n) -> skip_exits' record for a human-lane row whose current verdict is $d (none: no record).
 # A human-lane skip takes `hold` whatever its rule (skip_exit_pick): the row is already on the person's sheet, which
 # every other exit would send it to, and the hold keeps its skip from expiring, so the judge reads the row again only
-# when it changes. Its `planned` field is false: an inbox exit is never taken.
+# when it changes. Its `planned` field is false.
 HUMAN_ROW_JQ='def human_skip_row($d; $n): if $d == null then empty else
   "\(.profile)\t\(.project)\t\(.id)\t\($d.line // "-")\t\($d.dsig // "-")\t\(details_json($n))\t\($d.rule)\t\(.requested == true)\tfalse\t\($d | tojson)\t\(.raw)" end;
 '
@@ -235,46 +235,39 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 '
 # skip_exits [--dry-run] -- give each open agent row whose latest verdict is a skip, still current
 # for the row's text, the exit its rule names (policy.md "Always skip"), so no skip parks a row: each
-# exit hands the row to its owner (QUEUE.md "Board contract"): the planner by the Inbox, the human by
-# their sheet or one ask, a gate's clearer, or its queue item.
+# exit hands the row to its owner (QUEUE.md "Board contract"): one shaping session, the human by their sheet,
+# a gate's clearer, or its queue item. No exit asks about a row or drops one: only the human drops a board row,
+# and on 2026-12-06 ask-judge took drop on 29 start-or-drop asks this code posted (mighty-dawn P9).
 # A check(epics) row takes none: reconcile_epics queues its verify item, the judge never needs to.
 # Nor does a row fleet-triage triage filed by key (BOARD_KEY_ERE: check(watch), check(alert), fix(hold) and
 # the rest): triage's route (agent or human:<sheet>) is the one writer of its lane, and a sheet exit
 # here was undone by triage on its next pass, an add and a drop on every pass (ar-6265: board-chain).
 # A keyed red that needs a person gets a human:<sheet> route in triage-routes, not an exit here.
-#  - inbox (DISPATCH_PLAN_RULES): the row is not work yet, so it goes back to its project's `## Inbox`
-#    (`notes ptask --agent unfile`: its text and details as an Inbox line `(was <id>)`, the row dropped
-#    `moved: inbox (<why>)`), where inbox-triage leaves it for inbox-plan, which files it again planned (a
-#    `goal:` line). Only while DISPATCH_ROUTE is on: off, the row keeps its skip and no exit is stamped
-#    (--dry-run says `inbox-wait`). A row already planned that the judge, reading that plan, still skips by
-#    such a rule takes the ask exit instead: a second plan would not help, and an L row nobody splits is a
-#    decision, never a silent hold (ar-7215), and a decision is an ask, not a sheet row (ar-7699).
+#  - shape (DISPATCH_PLAN_RULES): the row is not work yet (unclear, too big, a bundle, more than one area), so
+#    one shaping session gets it (shape_exit), its plan on the record as `plan`. The row stays where it is, so
+#    an #after/ gate on it still reads (ar-1380). A row planned (a `goal:` line) since a verdict that dsig
+#    cannot date waits a pass, since the judge may not have read that plan yet.
 #  - human (DISPATCH_HUMAN_RULES): a rule names a person only when the judge also set agent_only false
-#    and named a capabilities.md key in `capability` (skip_exit_pick); one naming a decision class
-#    (DISPATCH_HUMAN_CLASSES) takes the ask exit, and any other such skip, one recorded before the field
-#    among them, takes the inbox exit instead. A row a person is needed for moves to the human sheet as it
-#    is (`notes ptask lane human`, its id kept, so a gate #after/ on it still reads it), with its capability
-#    line and its #worker/ tag off so no worker takes it there.
+#    and named a capabilities.md key or a decision class (DISPATCH_HUMAN_CLASSES) in `capability`
+#    (skip_exit_pick); any other such skip, one recorded before the field among them, takes the shape exit
+#    instead. A row a person is needed for moves to the human sheet as it is (`notes ptask lane human`,
+#    its id kept, so a gate #after/ on it still reads it), with its capability line and its #worker/ tag off
+#    so no worker takes it there.
 #    An open item's unlinked story row (its `item: <slug>` names an item with no row, story_exit) takes
 #    `link` instead: linked and started where it is, since a drop leaves that item with no row (ar-7563); a link
-#    that fails takes its human or ask exit after all, so no row sits on the board with no exit.
-#  - ask: a decision dispatch cannot make (above) stays on the agent board, gated #ask/<id>/start on one
-#    gate ask (skip_ask): start or drop, which the judge of asks answers by policy before any reaches the
-#    human. start clears the gate and picks takes the row as committed work, drop settles it, and any other
-#    answer sends the row to its Inbox (settle_answered_gates). The ask's id rides on the exit record as `ask`.
+#    that fails takes the sheet exit after all, so no row sits on the board with no exit.
 #  - waits: gated #after/<row> on the first open row its verdict's reason, else its text, names (its
 #    own id and #of/ links aside) or #pr/<owner>/<repo>/<N> on a PR named so, when the judge read the
 #    rest of it as one it would start (S or M, clear, agent-only, one area): a cleared gate starts a
-#    row with no verdict. Any other waits skip takes the inbox exit.
+#    row with no verdict. Any other waits skip takes the shape exit.
 #  - kind: a row of a kind kinds.json turns off (epic aside, and not a parent) never reaches the judge,
 #    so with no verdict it takes the human exit, as rule `kind`: no worker or judge reads it on the lane.
-#  - size: a row sized L or XL (`#size/`) takes the inbox exit as rule `too-big` whatever the judge has
+#  - size: a row sized L or XL (`#size/`) takes the shape exit as rule `too-big` whatever the judge has
 #    said or not yet said (it judges only the rows a pass reaches, and one no worker takes never gets there):
 #    a skip that names a human rule or a gate keeps its own exit. Not an epic, a parent, a row gated
 #    #after/ or #pr/, one whose session failed, one in a project the judge does not cover, or one whose
-#    verdict already carries another exit. A sized row already planned (a `goal:` line) that is still L
-#    takes the ask exit: the planner only wrote the same plan again (ar-5230: 15 of 46 inbox-plan misses in
-#    a week).
+#    verdict already carries another exit (an inbox or plan exit from before the shape exit counts only when
+#    the row has had no plan since).
 #  - human-merge: a row no worker takes whose text names a DISPATCH_T3_SKIP word (nobody_why's "tier3
 #    skip") is never judged, since t3_rows leaves it out, so with no verdict it takes the human exit as rule
 #    `human-merge`: the human-merge list never starts unattended, and on the agent lane such a row stalled
@@ -292,12 +285,12 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 # the row off the board ends its record (IN_FORCE_JQ), so a row back on the board is judged afresh. At most
 # DISPATCH_EXIT_MAX exits a pass (0 is no cap), so a backlog of skips drains over passes, not in one. A
 # row already started is left alone. --dry-run writes nothing and prints `<exit> TAB <project> TAB <id> TAB
-# <rule>` per row (`inbox-wait` for an inbox exit while DISPATCH_ROUTE is off), then the counts. Sets
+# <rule>` per row, then the counts. Sets
 # EXITS_TAKEN and EXITS_HELD.
 skip_exits() {
-  local dry='' board rows p prof id raw line dsig dj rule req planned d e pick body why gate hm g
+  local dry='' board rows p prof id raw line dsig dj rule req planned d e body gate hm g
   local -a det dargs
-  local -A ids=() n=() gated=()
+  local -A ids=() n=()
   case "${1:-}" in
     '') ;;
     --dry-run) dry=1 ;;
@@ -307,10 +300,6 @@ skip_exits() {
   board=$(notes board --json 2>/dev/null) || { say "skip_exits: notes board --json failed"; return 0; }
   human_merge_set "$board"; hm=$HM
   while IFS= read -r id; do [ -z "$id" ] || ids[$id]=1; done < <(jq -r '.rows[]? | select(.id != null) | .id' <<<"$board")
-  # gated[<row id>]: an open row waits on it (#after/), so its exit must leave the row where that gate
-  # reads it; a drop to the Inbox leaves none, and the gate would read dead (ar-1380).
-  while IFS= read -r id; do [ -z "$id" ] || gated[$id]=1; done < <(jq -r '.rows[]? | select(.state == "open" or .state == "doing")
-    | (.tags_cased // .tags // [])[] | select(startswith("after/")) | .[6:]' <<<"$board")
   # A row of a kind fill turns off (KIND_ON: kinds.json under its live kinds.*.enabled settings; not epic) never
   # reaches the judge, so it has no verdict: it takes the human exit as rule `kind`, its line `-` (no verdict to
   # hold), unless it is a parent or its latest raw verdict already carries an exit, of any rule (a move that failed,
@@ -353,32 +342,21 @@ skip_exits() {
     body=${raw#- \[?\] }; body=${body%%<!--*}; body=${body%"${body##*[![:space:]]}"}
     e=$(skip_exit_pick ids "$rule" "$id" "$body" "$d" "$planned" "$dsig" "$line")
     [ -n "$e" ] || continue
-    gate=${e#*$'\t'}; e=${e%%$'\t'*}; pick=$e
-    case "$e" in
-      human | ask) e=$(story_exit "$p" "$id" "$board") || e=$(owner_exit "$pick") ;;
-      # a row an open row gates #after/ on stays where that gate reads it: a drop would leave the gate dead (ar-1380)
-      inbox) [ -z "${gated[$id]-}" ] || e=ask ;;
-    esac
-    if [ "$e" = inbox ] && [ "$DISPATCH_ROUTE" != 1 ]; then
-      [ -z "$dry" ] || { printf 'inbox-wait\t%s\t%s\t%s\n' "$p" "$id" "$rule"; n[inbox-wait]=$(( ${n[inbox-wait]:-0} + 1 )); }
-      continue
-    fi
+    gate=${e#*$'\t'}; e=${e%%$'\t'*}
+    [ "$e" != human ] || e=$(story_exit "$p" "$id" "$board") || e=sheet
     if [ -n "$dry" ]; then
       printf '%s\t%s\t%s\t%s\n' "${gate:-$e}" "$p" "$id" "$rule"
       n[$e]=$(( ${n[$e]:-0} + 1 ))
       continue
     fi
     [ "$e" = hold ] || [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$EXITS_TAKEN" -lt "$DISPATCH_EXIT_MAX" ] || break
-    [ "$e" != link ] || story_link "$prof" "$p" "$id" "$board" || e=$(owner_exit "$pick")
+    [ "$e" != link ] || story_link "$prof" "$p" "$id" "$board" || e=sheet
     case "$e" in
-      inbox)
-        why=$(exit_why "$rule" "$d")
-        np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1 || { say "skip_exits: notes would not unfile $p $id to its Inbox"; continue; } ;;
       gate)
         np "$prof" ptask "$p" --agent tag --add "$gate" "$id" >/dev/null 2>&1 || { say "skip_exits: could not gate $p $id #$gate"; continue; }
         e=$gate ;;
       hold) EXITS_HELD=$(( EXITS_HELD + 1 )) ;;
-      ask) d=$(ask_exit "$prof" "$p" "$id" "$body" "$rule" "$d" "$board" "$planned") || continue ;;
+      shape) d=$(shape_exit "$p" "$id" "$body" "$rule" "$d" "$board" "$planned") || continue ;;
       sheet)
         # The row itself moves to the human lane, its id kept (so a row gated #after/ on it still is), its
         # #worker/ tag off so no worker takes it there, and the capability line saying why it is the human's.
@@ -403,14 +381,6 @@ skip_exits() {
   [ "$EXITS_HELD" = 0 ] || say "held $EXITS_HELD skipped row(s) where they are (a human-lane row on the human sheet): no person is needed for them"
   return 0
 }
-
-# owner_exit <pick> -> where a row skip_exit_pick sent `human` or `ask` goes when it is no story row to link:
-# the human sheet for a person's act, one ask for a decision.
-owner_exit() { if [ "$1" = human ]; then echo sheet; else echo ask; fi; }
-
-# exit_why <rule> <verdict json> -> the why an inbox exit records on the row's drop: "dispatch skipped it", which
-# judge-eval's skip_move reads, then the judge's reason on one line of plain ASCII, no # (a tag) or <> (a marker end).
-exit_why() { echo "dispatch skipped it ($1): $(jq -r '.reason // ""' <<<"$2" | tr -cd ' -~\n' | tr '\n' ' ' | tr -d '#<>' | sed 's/ *$//')"; }
 
 # story_slug <project> <row id> <board json> -> the queue item the row's last `item: <slug>` line names (file_story
 # writes it last), when that item is open and has no row of its own; nothing, and exit 1, otherwise.
@@ -447,14 +417,13 @@ sheet_detail_lines() {
 
 # skip_exit_pick <ids array name> <rule> <id> <body> <verdict json> <planned> <dsig> <line> -> "<exit> TAB <gate>"
 # for the exit a skip takes, or nothing when it takes none this pass. A waits skip gates on what it names
-# when that is safe, else takes the inbox exit; a plan rule takes it; a human rule is a person's act only when
-# the judge also set agent_only false and named a capabilities.md key in `capability`; one naming a decision
-# class (DISPATCH_HUMAN_CLASSES) takes `ask`, a decision the judge of asks answers by policy first; any other
-# (none named, or a verdict recorded before the field) takes the inbox exit, so the planner shapes it: on
+# when that is safe, else takes the shape exit; a plan rule takes it; a human rule is a person's act only when
+# the judge also set agent_only false and named a capabilities.md key or a decision class (DISPATCH_HUMAN_CLASSES)
+# in `capability`; any other (none named, or a verdict recorded before the field) takes the shape exit: on
 # 2026-12-03, 214 of the 422 human sheet rows were agent rows a human rule had moved there (plan
-# id-like-to-go-fluffy-pelican). A row already planned takes `ask` in place of the inbox: a second plan would
-# not help, and a row nobody can start or split is a decision, never a silent hold (ar-7215), and not the
-# person's act (ar-7699).
+# id-like-to-go-fluffy-pelican). A row planned since a verdict dsig cannot date takes none this pass: the
+# judge may not have read that plan yet (a sized row has no verdict to read it: its plan is made and the row
+# is still L).
 skip_exit_pick() {
   [ "$(jq -r '.lane' <<<"$5")" != human ] || { printf 'hold\t\n'; return; }
   local -n _ids=$1
@@ -463,178 +432,76 @@ skip_exit_pick() {
     gate=$(waits_gate "$id" "$(jq -r '.reason // ""' <<<"$d")" "$body")
     if [ -n "$gate" ] && [[ $gate == after/* ]] && [ -z "${_ids[${gate#after/}]:-}" ]; then gate=''; fi
     [ -n "$gate" ] && jq -e '(.size | IN("S", "M")) and .clear == true and .agent_only == true and ((.area // "") != "")' <<<"$d" >/dev/null || gate=''
-    if [ -n "$gate" ]; then e=gate; else e=inbox; fi
-  elif [[ " $DISPATCH_PLAN_RULES " == *" $rule "* ]]; then e=inbox
+    if [ -n "$gate" ]; then e=gate; else e=shape; fi
+  elif [[ " $DISPATCH_PLAN_RULES " == *" $rule "* ]]; then e=shape
   elif [ "$rule" = kind ] || [ "$rule" = human-merge ]; then e=human
   elif [[ " $DISPATCH_HUMAN_RULES " == *" $rule "* ]]; then
     cap=$(jq -r 'if .agent_only == true then "" else .capability // "" end' <<<"$d")
-    if [ -z "$cap" ]; then e=inbox
-    elif [[ " $DISPATCH_HUMAN_CLASSES " == *" $cap "* ]]; then e=ask
-    else e=human; fi
+    if [ -z "$cap" ]; then e=shape; else e=human; fi
   fi
   [ -n "$e" ] || return 0
-  if [ "$e" = inbox ] && [ "$planned" = true ]; then
-    # a plan made before the verdict that dsig cannot date: the judge may not have read it yet (a
-    # sized row has no verdict to read it: its plan is made and the row is still L)
-    [ "$dsig" != - ] || [ "$line" = - ] || return 0
-    e=ask
-  fi
+  [ "$e" != shape ] || [ "$planned" != true ] || [ "$dsig" != - ] || [ "$line" = - ] || return 0
   printf '%s\t%s\n' "$e" "$gate"
 }
 
-# ask_gate_row <profile> <project> <row id> <options> <recommend> <why> <context> <question> -> the id of a gate
-# ask posted for the agent row, which is gated #ask/<id>/start on it: start clears the gate, so picks takes the row
-# as committed work; drop settles it, and any other answer sends the row to its Inbox (settle_answered_gates).
-# Exit 1 when the ask did not post, 2 when the row would not take the gate (the ask is cancelled, its id printed).
-ask_gate_row() {
-  local aid
-  aid=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind gate --project "$2" ${1:+--profile "$1"} \
-      --options "$4" --recommend "$5" --why "$6" --context "$7" -- "$8" </dev/null 2>/dev/null | tail -n 1)
-  [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-  echo "$aid"
-  np "$1" ptask "$2" --agent tag --add "ask/$aid/start" "$3" </dev/null >/dev/null 2>&1 && return 0
-  agent-ask cancel "$aid" "fleet-dispatch could not gate row $3 on it" </dev/null >/dev/null 2>&1
-  return 2
-}
-
-# skip_ask <profile> <project> <row id> <body> <rule> <verdict json> <board json> <planned> -- the `ask` exit's gate
-# ask (ask_gate_row): start the row as it reads now, or drop it. A decision (a DISPATCH_HUMAN_CLASSES capability)
-# recommends start, and its class makes the ask the human's (.config/agent-ask/policy.md "The human's"). Any other
-# row is one the judge cannot start that the Inbox cannot take: planned already (its ask carries its plan lines),
-# or gated on by an open row. That ask says a split or rewrite is the new rows filed and then drop, and recommends
-# drop, so the judge of asks never starts it on a recommendation. Prints the ask id; exits as ask_gate_row.
-skip_ask() {
-  local text reason cap ctx q rec why
-  text=$(sed -E 's/[^ -~]|[#"]//g' <<<"$4" | cut -c1-120)
-  reason=$(jq -r '.reason // "" | gsub("[^ -~]|[#\"]"; "") | .[0:300]' <<<"$6")
-  cap=$(jq -r '.capability // ""' <<<"$6")
-  if [ -n "$cap" ] && [[ " $DISPATCH_HUMAN_CLASSES " == *" $cap "* ]]; then
-    ctx="$3 is a row on the $2 board: \"$text\". The dispatch judge skipped it ($5) as a $cap decision it cannot make${reason:+: $reason}."
-    q="Board row $3 waits on a $cap decision: start it as it reads, or drop it?"
-    rec=start why="the rest of the row is agent work; the $cap call is the only step dispatch cannot take"
+# shape_exit <project> <row id> <body> <rule> <verdict json> <board json> <planned> -> the verdict json with the
+# shaping plan it queued (`plan`), the shape exit's record. A row the judge cannot start as it reads goes to one
+# shaping session, never a start-or-drop ask: on 2026-12-06 ask-judge took drop live on 29 such asks, rows the
+# human's sheet said to start (mighty-dawn P9). The
+# plan, DISPATCH_SHAPE_PLANS/<project>/shape-<id>-<day>.md, has one board-only phase, queued with agent-queue add
+# --plan (which the intake hold does not stop). It takes no row: a phase that takes its row closes it on done, and a
+# row rewritten in place stays open work; stall_reads reads the plan back as the row's owner. The row stays where
+# it is, so an #after/ gate on it still reads; reshaped, it reads new to the judge, and split, it is a parent.
+# Exits 1, the plan file removed, when the add fails, so a later pass tries again.
+shape_exit() {
+  local p=$1 id=$2 text reason ctx f out rc=0
+  text=$(sed -E 's/[^ -~]|[#"]//g' <<<"$3" | cut -c1-120)
+  reason=$(jq -r '.reason // "" | gsub("[^ -~]|[#\"]"; "") | .[0:300]' <<<"$5")
+  if [ "${7:-}" = true ]; then
+    ctx=$(jq -r --arg p "$p" --arg id "$id" '[.rows[]? | select(.project == $p and .id == $id) | .details[]?] | join("; ")
+      | gsub("[^ -~]|[#\"]"; "") | .[0:400]' <<<"$6")
+    ctx="it has a plan already${ctx:+ ($ctx)}, and the judge still skips it"
   else
-    if [ "${8:-}" = true ]; then
-      ctx=$(jq -r --arg p "$2" --arg id "$3" '[.rows[]? | select(.project == $p and .id == $id) | .details[]?] | join("; ")
-        | gsub("[^ -~]|[#\"]"; "") | .[0:400]' <<<"$7")
-      ctx="$3 is a row on the $2 board: \"$text\". inbox-plan planned it${ctx:+ ($ctx)} and"
-    else
-      ctx="$3 is a row on the $2 board: \"$text\". Open rows wait on it (#after/), so it stays on the board, and"
-    fi
-    if [ "$5" = too-big ]; then
-      ctx+=" dispatch still reads it as too big for one session${reason:+: $reason}."
-      q="Start board row $3 as one session, though it is size L?"
-      why="one session on an L row rarely lands; split parts read clearer to the judge"
-    else
-      ctx+=" the dispatch judge still skips it ($5)${reason:+: $reason}."
-      q="Start board row $3 as it reads, though the dispatch judge skips it ($5)?"
-      why="a row the judge cannot start reads clearer rewritten or split, and the judge reads the new rows afresh"
-    fi
-    ctx+=" To split or rewrite it, file the new rows and answer drop."
-    rec=drop
+    ctx="it has no plan yet"
   fi
-  ctx+=" Dispatch holds it until this is answered; any other answer sends it to the $2 Inbox to be reshaped."
-  ask_gate_row "$1" "$2" "$3" "start=start the row as it reads now, past the judge's skip|drop=drop the row from the board" \
-    "$rec" "$why" "$ctx" "$q"
+  f="$DISPATCH_SHAPE_PLANS/$p/shape-$id-$(date +%Y%m%d).md"
+  mkdir -p "${f%/*}" || { say "skip_exits: could not make ${f%/*} for the shaping plan of $p $id" >&2; return 1; }
+  cat > "$f" <<PLAN || { rm -f "$f"; say "skip_exits: could not write $f" >&2; return 1; }
+# Shape $p row $id so dispatch can start it
+
+Why: fleet-dispatch skipped board row $id on the $p agent board ($4${reason:+: $reason}); $ctx. A row the judge cannot start goes to one shaping session, never a start-or-drop ask: only the human drops a board row (mighty-dawn P9).
+
+Row: $id: "$text"
+
+Shape it on the board only (notes ptask $p --agent edit/add); write no product code. Read the row, its detail lines and what they point at (report, plan, PR, code at HEAD), then:
+- one sitting of agent work: give it a brief (goal:, check: 1-3 lines saying what done looks like) with \`edit --brief\`, size it #size/s or #size/m, and remove any #plan tag;
+- too big, a bundle or more than one area: add S/M child rows under it (\`#of/$id\`), each with its own brief, and leave it as their parent;
+- a wait on another row, a PR or a date: gate it #after/<id>, #pr/<owner>/<repo>/<N> or #at/<date>;
+- done already or a duplicate: close it with its proof (done --proof pr:<N>), or name the row it duplicates;
+- a call only the human can make (prod data, money, legal, a design choice, a release, a secret): post one ask (agent-ask post) naming $id, and leave the row as it is.
+Never drop the row. Done: it is size S or M with a goal: and check: line, or the parent of such rows; fleet-dispatch judges it again on its next pass. This phase is board work and opens no PR: tick its box with "board only" and a Results line saying what the row became, then close its item with agent-queue move <slug> done.
+
+## Phases
+
+- [ ] P1 shape $p row $id into S/M rows (independent)
+PLAN
+  out=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME -u AGENT_QUEUE_ITEM AGENT_QUEUE_START=0 \
+    agent-queue add --plan "$f" --project "$p" --from auto:shape </dev/null 2>&1) || rc=$?
+  if [ "$rc" != 0 ] && [ "$rc" != "$AQ_EX_HELD" ]; then
+    rm -f "$f"
+    say "skip_exits: could not queue the shaping plan of $p $id (rc $rc): $(tail -n 1 <<<"$out")" >&2
+    return 1
+  fi
+  logline "skip_exits: queued a shaping session for $p agent row $id ($4): $f"
+  jq -c --arg f "$f" '. + {plan: $f}' <<<"$5"
 }
 
-# ask_exit <profile> <project> <row id> <body> <rule> <verdict json> <board json> <planned> -> the verdict json with the id
-# of the gate ask skip_ask posted for the row, the ask exit's record; says why and exits 1 when the ask did not
-# post or the row could not be tagged (that ask cancelled), so a later pass asks again.
-ask_exit() {
-  local aid rc=0
-  aid=$(skip_ask "$@") || rc=$?
-  case "$rc" in
-    0) logline "skip_exits: asked about $2 agent row $3 ($5): ask $aid"; jq -c --arg a "$aid" '. + {ask: $a}' <<<"$6" ;;
-    1) say "skip_exits: the ask for $2 $3 did not post" >&2; return 1 ;;
-    *) say "skip_exits: could not gate $2 $3 on ask $aid, so a later pass asks again" >&2; return 1 ;;
-  esac
-}
-
-# route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names: route_rows
-# over a fresh report. A pass runs route_rows over its own record when DISPATCH_ROUTE=1 (row_state_write).
-cmd_route() {
-  local dry='' f out rc=0
-  case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-dispatch route [--dry-run]"; return 2 ;; esac
-  out=$(cmd_row_state --dry-run --json) || rc=$?
-  [ "$rc" != 2 ] || { echo "$out"; return 2; }
-  f=$(mktemp) || return 2
-  printf '%s\n' "$out" > "$f"
-  route_rows "$f" ${dry:+--dry-run}; rc=$?
-  rm -f "$f"
-  return "$rc"
-}
-
-# exits_pass -- the run pass's exits: each skip takes the exit its rule names (skip_exits: the Inbox, the human, a gate)
-# unless promote is held; then the pass records each row's owner (row_state_write), which starved reads, and route_rows
-# moves the unowned ones only when DISPATCH_ROUTE=1 and promote is not held.
+# exits_pass -- the run pass's exits, after its starts (main) so no start waits on them: each skip takes the exit its
+# rule names (skip_exits: one shaping session, the human, a gate) unless promote is held; then the pass records each
+# row's owner (row_state_write), which starved reads.
 exits_pass() {
   stage_held promote >/dev/null || skip_exits; pass_mark exits
-  row_state_write || return 0
-  [ "$DISPATCH_ROUTE" = 1 ] || return 0
-  stage_held promote >/dev/null || route_rows "$ROW_STATE"
-}
-
-# route_rows <row-state json file> [--dry-run] -- each row the record reads unowned taken to its owner (QUEUE.md, Board
-# contract): a shaping row unfiled to its project's Inbox, where the planner shapes it; a human row with no gate of its
-# own (a kind turned off, a park), and a shaping row the planner already planned (a goal: line) or an open row gates
-# #after/ on (an unfile would leave that gate dead, ar-1380), put to the human by one start/drop gate ask (ask_gate_row),
-# any other answer to which sends it to the Inbox (settle_answered_gates). A #requested shaping row is never unfiled
-# unasked: the human asked for it, so its ask offers inbox or drop instead, since a start would leave it unshaped
-# (mighty-dawn P5). A row behind an #rbw/ gate no ask names is asked once, the ask naming each entry, which is the
-# open ask the gate's owner reads. A row is asked once ($ROUTE_ASKED), so one a
-# start answer did not free is left for starved, not asked again. An epic, a row on an open ask, a row behind another
-# gate (an #hold/row- that a start would not clear) and a row of any other state stay, for starved to name
-# (stuck_rows). At most DISPATCH_EXIT_MAX moves a run (0 is no cap), as skip_exits. --dry-run prints
-# `<inbox|ask|shape> TAB <project> TAB <id> TAB <why>` per row (shape: the inbox|drop ask) and moves nothing.
-route_rows() {
-  local dry='' board rows to prof p id why body text aid q opts rec ctx moved=0
-  [ "${2:-}" != --dry-run ] || dry=1
-  board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
-  rows=$(jq -r --slurpfile b <(printf '%s\n' "$board") --rawfile asked <(cat "$ROUTE_ASKED" 2>/dev/null) '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent")) | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
-    | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
-        | {key: .[6:], value: true}] | from_entries) as $gated
-    | ($asked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $was
-    | .rows[]? | select((.live | not) and (.state | IN("shaping", "human"))) | . as $r | $by["\(.project)\t\(.key)"] as $row
-    | select($row != null and ($row.type // "") != "epic" and (($row.tags_cased // $row.tags // []) | any(startswith("ask/")) | not))
-    | (if $r.state == "shaping" and (any($row.details[]?; test("^goal:"; "i")) | not) and ($gated[$r.key] | not) then (if $row.requested == true then "shape" else "inbox" end)
-       elif ($r.state == "human" and ($r.why | startswith("#")) and ($r.why | startswith("#rbw/") | not)) or $was["\($r.project)\t\($r.key)"] then empty
-       else "ask" end) as $to
-    | [$to, $row.profile // "-", .project, .key, (.why | gsub("[\t\n]"; " ")), $row.raw] | join("\u001f")' "$1") ||
-    { say "route: the row-state record $1 did not parse"; return 1; }
-  while IFS=$'\x1f' read -r to prof p id why body; do
-    [ -n "$id" ] || continue
-    [ "$prof" != - ] || prof=''
-    [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || break
-    [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$to" "$p" "$id" "$why"; continue; }
-    # An #rbw/ row's ask names each entry as a whole word, which is what makes its gate's owner live (ROW_STATE_JQ $aw).
-    q="Start board row $id as agent work, or drop it?"
-    opts="start=start the row as agent work as it reads now|drop=drop the row from the board" rec=drop
-    ctx="Dispatch holds it until this is answered; any other answer sends it to the $p Inbox to be reshaped."
-    [[ "$why" != '#rbw/'* ]] || { q=$(grep -o '#rbw/[^ ;,]*' <<<"$why" | cut -c6- | paste -sd' ')
-      q="Add the rbw entry ${q// /, the rbw entry } and start board row $id as agent work, or drop it?"; }
-    [ "$to" != shape ] || { q="Send board row $id to the $p Inbox to be shaped, or drop it?"; rec=inbox
-      opts="inbox=send it to the Inbox, where the planner shapes it|drop=drop the row from the board"
-      ctx="Dispatch holds it until this is answered; inbox, or any answer but drop, sends it to the $p Inbox to be shaped."; }
-    # The why goes into a drop stamp or an ask: one line of plain ASCII, no # (a tag), <> (a marker end) or ".
-    why=$(tr -cd ' -~' <<<"$why" | tr -d '#<>"' | cut -c1-300)
-    if [ "$to" = inbox ]; then
-      np "$prof" ptask "$p" --agent unfile --why "dispatch routes it to the planner: $why" "$id" </dev/null >/dev/null 2>&1 ||
-        { say "route: notes would not unfile $p $id to its Inbox"; continue; }
-      logline "route: unfiled $p agent row $id to its Inbox ($why)"
-    else
-      body=${body#- \[?\] }; body=${body%%<!--*}
-      text=$(sed -E 's/[^ -~]|[#"]//g' <<<"$body" | cut -c1-120)
-      aid=$(ask_gate_row "$prof" "$p" "$id" "$opts" "$rec" \
-        "a row dispatch does not start as it reads is not agent work until someone says it is" \
-        "$id is a row on the $p board: \"$text\". Dispatch does not start it ($why). $ctx" "$q") || { say "route: the ask for $p $id did not post or gate the row"; continue; }
-      mkdir -p "${ROUTE_ASKED%/*}" && printf '%s\t%s\n' "$p" "$id" >> "$ROUTE_ASKED"
-      logline "route: asked about $p agent row $id ($why): ask $aid"
-    fi
-    moved=$(( moved + 1 ))
-  done <<<"$rows"
-  [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
-  return 0
+  row_state_write || :
 }
 
 # waits_gate <own id> <text>... -> the gate a waits skip waits behind: `pr/<owner>/<repo>/<N>` for the

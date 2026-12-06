@@ -209,30 +209,19 @@ cmd_starved() {
 # what trips cmd_starved on a return nothing else trips.
 starved_side() {
   [ -n "$1" ] || return 0
-  if [ "$DISPATCH_ROUTE" = 1 ]; then
-    echo "board rows no owner moved on two passes in a row: (fleet-dispatch row-state --dry-run says why; route moves a shaping or human row, the rest wait on a person)"
-  else
-    echo "board rows gated on what can never clear: (notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
-  fi
+  echo "board rows gated on what can never clear: (notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
   sed 's/^/  /' <<<"$1"
   return 1
 }
 
 # stuck_rows -> one `<id> (<project>, <state>): <why>` line per open agent row the last pass's row-state record
-# ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: with DISPATCH_ROUTE off, a row behind a
-# gate `agent-queue gate` calls dead (load_gates: an #after/ on a row dropped or never filed, an #ask/ cancelled,
-# gone or answered with another option), which nothing promotes; with it on, a row unowned in that record and the
-# one before ($ROW_STATE_PREV), so route had a pass to move it and did not. Nothing with no record. On 2026-11-07
+# ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: a row behind a gate `agent-queue gate`
+# calls dead (load_gates: an #after/ on a row dropped or never filed, an #ask/ cancelled, gone or answered with
+# another option), which nothing promotes. Nothing with no record. On 2026-11-07
 # trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them.
 stuck_rows() {
   [ -f "$ROW_STATE" ] || return 0
-  if [ "$DISPATCH_ROUTE" = 1 ]; then
-    [ -f "$ROW_STATE_PREV" ] || return 0
-    jq -r --slurpfile prev "$ROW_STATE_PREV" '($prev[0].rows // [] | map(select(.live | not) | {key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
-      | .rows[]? | select((.live | not) and $was["\(.project)\t\(.key)"]) | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
-  else
-    jq -r '.rows[]? | select((.live | not) and (.why | contains(" never clears: "))) | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
-  fi
+  jq -r '.rows[]? | select((.live | not) and (.why | contains(" never clears: "))) | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
 
@@ -331,14 +320,16 @@ plan_wait() {
 }
 
 # stall_reads <linked var> <board var> -- loads the gates, then sets the caller's two named locals: <linked var> to one
-# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json; the reads every
+# "<project>\t<key>" line per row a live queue item names in row: or takes:, or shapes (its plan is the row's shape exit
+# plan, SHAPE_PLAN_RE), <board var> to notes board --json; the reads every
 # probe of open rows starts from. rc 2 with an `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
 stall_reads() {
   local -n sr_linked=$1 sr_board=$2
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
   sr_linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  sr_linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$sr_linked")
+  sr_linked=$(jq -r --arg re "$SHAPE_PLAN_RE" 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]
+    + [(.plan // "") | capture($re)? | "\(.p):\(.id)"]) | .[] | sub(":"; "\t")' <<<"$sr_linked")
   sr_board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$sr_board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
   [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
 }
@@ -429,7 +420,7 @@ def row_state:
         else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif $shape == ["#plan"] then st("shaping"; "the planner"; ($pw | contains(", but") | not); $pw)
-    elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), which the planner does from the Inbox, not the board")
+    elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), which a shaping session does once the shape exit queues one")
     elif ($off | startswith("kind ")) then human(false; "\($off), and no ask puts it to the human")
     elif $off != "" and ($off | startswith("held by the ") | not) then st("none"; "none"; false; $off)
     elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then st("none"; "none"; false; "no worker takes it: \($r.nobody)")
@@ -458,14 +449,14 @@ def chain:
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
 # whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
 # {board_unowned_rows, counts, rows} alone, which the KPI reads and dispatch and the hub will. rc 1 above the
-# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
-# `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
+# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report
+# that moves nothing (skip_exits moves skipped rows), so the verb takes --dry-run alone.
 cmd_row_state() {
   local linked board facts out bar a p r dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
-  [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
+  [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: it moves nothing)"; return 2; }
   stall_reads linked board || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
@@ -495,15 +486,13 @@ cmd_row_state() {
   [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
 }
 
-# row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
-# $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows). rc 1, said, when the report
-# is unreadable; the records stay as they were.
+# row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, which starved reads
+# (stuck_rows). rc 1, said, when the report is unreadable; the record stays as it was.
 row_state_write() {
   local out rc=0
   out=$(cmd_row_state --dry-run --json) || rc=$?
   [ "$rc" != 2 ] || { say "row-state: ${out##*$'\n'}"; return 1; }
   mkdir -p "${ROW_STATE%/*}"
-  [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
   printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
 }
 

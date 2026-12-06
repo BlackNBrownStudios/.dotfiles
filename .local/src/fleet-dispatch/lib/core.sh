@@ -530,7 +530,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | exits | route | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | exits | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
   case "${1:-}" in
     run)
@@ -552,6 +552,8 @@ main() {
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || { load_pool_idle; top_up_fill; judge_once; } || true
       pass_mark judge
+      # The exits after the starts and the judge, so no start waits on them (a 2026-12-06 pass started nothing for 17 min).
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass
       # After the pass, so it counts what the pass left: stats reads this, never the gates itself.
       [ "$DRY" = 1 ] || { cmd_headroom --json > "$HEADROOM.$$" 2>/dev/null && mv -f "$HEADROOM.$$" "$HEADROOM" || rm -f "$HEADROOM.$$"; }
       # The candidates and hosts snapshots too, but only from the pass that holds the lock: a skipped pass would
@@ -571,7 +573,7 @@ main() {
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
-    exits) shift; skip_exits "$@" ;; route) shift; cmd_route "$@" ;;   # one line: main() is at its shape-grow limit
+    exits) shift; skip_exits "$@" ;;
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;

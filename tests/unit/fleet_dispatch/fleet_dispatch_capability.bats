@@ -24,25 +24,26 @@ cap_fixture() {
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
 }
 
-@test "skip_exits: a needs-person skip naming no capability takes the inbox exit (a wait while route is off); one naming physical takes the sheet" {
+@test "skip_exits: a needs-person skip naming no capability takes the shape exit; one naming physical takes the sheet" {
   cap_fixture
   run skip_exits --dry-run
   assert_success
-  assert_output 'inbox-wait	game	gc-1	needs-person
+  assert_output 'shape	game	gc-1	needs-person
 sheet	game	gc-2	needs-person
-inbox-wait	game	gc-3	needs-person
-exits: inbox-wait 2 sheet 1'
-  # negative control: the same verdict with its key removed is agent work, so it goes to the Inbox
+shape	game	gc-3	needs-person
+exits: shape 2 sheet 1'
+  # negative control: the same verdict with its key removed is agent work, so one shaping session gets it
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_line 'inbox-wait	game	gc-2	needs-person'
-  # a verdict recorded before the field existed (no capability key) goes to the Inbox, so the planner reads it again (ar-7699)
+  assert_line 'shape	game	gc-2	needs-person'
+  # a verdict recorded before the field existed (no capability key) is shaped too, so it is read again (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_line 'inbox-wait	game	gc-2	needs-person'
+  assert_line 'shape	game	gc-2	needs-person'
   # the row itself moves to the human lane, id kept, saying which step is the person's (ar-7495): no copy, no drop
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  shape_stub
   skip_exits
   grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
@@ -54,54 +55,37 @@ exits: inbox-wait 2 sheet 1'
   assert_failure
 }
 
-@test "skip_exits: a needs-person skip naming a decision class takes the ask exit, gated on one gate ask; an act key still takes the sheet (ar-7699)" {
+@test "skip_exits: a needs-person skip naming a decision class takes the sheet with its class named, and no exit posts an ask (ar-7699, P9)" {
   cap_fixture
   row game agent gc-4 "- [ ] check(game): run it gc-4 #low $T <!-- id:gc-4 -->"; board_row game agent gc-4 '[]' '[]'
   SKIPV_CAP=taste skipv gc-1 needs-person 'how the menu should feel'
   SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; echo ask-1; exit 0'
+  shape_stub
   run skip_exits --dry-run
   assert_success
-  assert_output 'ask	game	gc-1	needs-person
+  assert_output 'sheet	game	gc-1	needs-person
 sheet	game	gc-2	needs-person
-inbox-wait	game	gc-3	needs-person
-ask	game	gc-4	needs-person
-exits: ask 2 inbox-wait 1 sheet 1'
+shape	game	gc-3	needs-person
+sheet	game	gc-4	needs-person
+exits: shape 1 sheet 3'
   : > "$NOTES_FIXTURE/calls.log"
   skip_exits
-  # one ask each for gc-1 and gc-4 (a #low row is asked too: no improvements.md exit any more)
-  [ "$(grep -c '^agent-ask post' "$NOTES_FIXTURE/calls.log")" = 2 ] || fail "two asks: $(grep '^agent-ask post' "$NOTES_FIXTURE/calls.log")"
-  local post; post=$(grep '^agent-ask post.*gc-1' "$NOTES_FIXTURE/calls.log")
-  [[ $post == *'--kind gate --project game'* ]] || fail "not a gate for game: $post"
-  [[ $post == *"start=start the row as it reads now, past the judge's skip|drop=drop the row from the board"* ]] || fail "options: $post"
-  [[ $post == *'as a taste decision it cannot make: how the menu should feel'* ]] || fail "context: $post"
-  [[ $post == *'Board row gc-1 waits on a taste decision: start it as it reads, or drop it?'* ]] || fail "question: $post"
-  grep -q '#ask/ask-1/start <!-- id:gc-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "gc-1 not gated on its ask"
-  # it stays on the agent board: no sheet row and no drop for gc-1
-  run grep -E 'ptask game lane human .*gc-1$|drop gc-1' "$NOTES_FIXTURE/calls.log"
+  # each decision row moves to the human lane as it is, id kept, its class the capability line (a #low row too)
+  local k
+  for k in 'taste gc-1' 'external gc-4'; do
+    grep -qxF "notes --profile bnb ptask game lane human --detail capability: ${k% *} ${k#* }" "$NOTES_FIXTURE/calls.log" ||
+      fail "${k#* } not on the sheet: $(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
+    grep -q "id:${k#* } " "$NOTES_FIXTURE/rows.game.human" || fail "${k#* } not on the human lane"
+  done
+  # NEGATIVE CONTROL (P9): no ask, no #ask/ gate and no drop, for any row
+  run grep -E '^agent-ask|tag --add ask/|--agent drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  assert_equal "$(jq -r 'select(.key == "gc-1" and .exit != null) | "\(.exit) \(.ask)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'ask ask-1'
-  # NEGATIVE CONTROL: the act key (physical) still files gc-2 on the sheet
-  grep -qF 'ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
-    fail "gc-2 not on the sheet: $(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
-  # the exits are on record, so a second pass asks nothing again; gc-3 still waits for route
+  assert_equal "$(jq -r 'select(.exit != null) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" \
+    'gc-1=sheet,gc-2=sheet,gc-3=shape,gc-4=sheet'
+  # the exits are on record, so a second pass moves nothing again
   run skip_exits --dry-run
-  assert_output 'inbox-wait	game	gc-3	needs-person
-exits: inbox-wait 1'
-}
-
-@test "skip_exits: a decision ask that would not gate its row is cancelled and records no exit, so a later pass asks again" {
-  cap_fixture
-  SKIPV_CAP=taste skipv gc-1 needs-person 'how the menu should feel'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
-  stub notes '[[ " $* " == *" tag --add ask/"* ]] && exit 1; exec notes-real "$@"'
-  run skip_exits
-  assert_success
-  assert_output --partial 'skip_exits: could not gate game gc-1 on ask ask-1, so a later pass asks again'
-  grep -q '^agent-ask cancel ask-1' "$NOTES_FIXTURE/calls.log" || fail "ask not cancelled"
-  run jq -r 'select(.key == "gc-1" and .exit != null) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  assert_output ''
+  assert_output --regexp '^exits: *$'
 }
 
 @test "judge: capability is one of the capabilities.md keys, the decision classes or empty; anything else is recorded empty" {

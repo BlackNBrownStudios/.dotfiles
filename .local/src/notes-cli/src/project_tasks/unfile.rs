@@ -6,7 +6,7 @@ use super::*;
 /// id, as fleet-dispatch passes it, or words from it) back to the project sheet's `## Inbox` as an
 /// unfiled line, its text and detail lines kept and its id named as `(was <id>)`, then the row
 /// dropped `moved: inbox (<why>); reopen <id> to take it back`. The one way a row that needs
-/// shaping leaves a board for the planner (fleet-dispatch's inbox exit and `route`). The Inbox is
+/// shaping leaves a board for the planner. The Inbox is
 /// written first, so a failed drop leaves the work in both places, never in neither; a second run
 /// does not write the Inbox line twice. A row with no id (reopen could not take it back), a
 /// started row (its queue item owns it) and a row with open children are refused before anything

@@ -503,7 +503,7 @@ load 'run'
   assert_equal "$(outcome)" WORKED
 }
 
-@test "a run pass says one pass steps line naming the reap's steps and the pass's, which add up to its total (ar-6530)" {
+@test "a run pass says one pass steps line naming the reap's steps and the pass's, which add up to its total (ar-6530), its exits after its starts (P9a)" {
   game_ready
   stub wt 'echo "wt $* :: $WT_NEW_CMD" >> "$NOTES_FIXTURE/calls.log"; echo "game-agent-1"'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
@@ -512,9 +512,11 @@ load 'run'
   line=$(grep 'pass steps: ' <<<"$output")
   for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap ask-held' 'reap landed' 'reap sessions' 'reap replays' 'reap orphans' \
       'reap held rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
-      exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
+      beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge exits; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
   done
+  # The exits run after the starts, so no start waits on them (P9a): the marks are in pass order.
+  [[ "$line" == *'rest (1 started) '*'judge '*', exits '* ]] || fail "the exits ran before the start: $line"
   # The line is on stderr, which fleet-triage triage greps with TRIAGE_ERR_RE: a step name that matches it
   # files a false red (K0u6wr, "reap failed rows"). Step labels differ from their function names for this.
   err_re=$(sed -nE 's/^: "\$\{TRIAGE_ERR_RE:=([^}]*)\}".*/\1/p' "$REPO_ROOT/.local/bin/fleet-bench")

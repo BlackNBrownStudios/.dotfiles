@@ -33,6 +33,14 @@ skipv() {
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
+# shape_stub [rc] -- the shape exit's door: shaping plans under $SANDBOX/plans, and agent-queue add --plan logged to
+# calls.log and exiting rc (default 0); any other agent-queue call runs the real one.
+shape_stub() {
+  DISPATCH_SHAPE_PLANS="$SANDBOX/plans"
+  stub agent-queue "if [ \"\$1 \$2\" = 'add --plan' ]; then printf '%s\\n' \"agent-queue \$*\" >> \"\$NOTES_FIXTURE/calls.log\"; exit ${1:-0}; fi
+exec $(printf %q "$SANDBOX/src/agent-queue/agent-queue") \"\$@\""
+}
+
 # exits_fixture -- one game agent row per exit, a dispatch, and the open row a waits skip names
 exits_fixture() {
   printf '%s\n' '- (design) a product call' '- (needs-person) a device run' '- (waits) waits on another' >> "$DISPATCH_POLICY"
