@@ -344,8 +344,15 @@ not_an_answer() {
 }
 
 bare_yes() {
-  [[ "$1" != *"?"* ]] || return 1
-  BARE_YES_MSG="$1" awk -v yes="$AGENT_ASK_YES_WORDS" -v fill="$AGENT_ASK_YES_FILLER" '
+  [[ "$1" != *"?"* ]] && words_only "$1" "$AGENT_ASK_YES_WORDS" "$AGENT_ASK_YES_FILLER"
+}
+
+# words_only <text> <must> <may>: true when every word of <text> is one of <must> or <may>, and,
+# when <must> is not empty, one is of <must>. Case, apostrophes and punctuation are ignored. A word
+# of 4+ letters also matches a listed word of 3+ with its first letter and the same letters or one
+# letter more or fewer (bare_yes: "suer thansk"). An empty text with an empty <must> is true.
+words_only() {
+  WORDS_ONLY_MSG="$1" awk -v must="$2" -v may="$3" '
     function srt(s,   n, i, j, c, t) {
       n = length(s); for (i = 1; i <= n; i++) c[i] = substr(s, i, 1)
       for (i = 2; i <= n; i++) { t = c[i]; for (j = i - 1; j >= 1 && c[j] > t; j--) c[j + 1] = c[j]; c[j + 1] = t }
@@ -367,11 +374,11 @@ bare_yes() {
       return 0
     }
     BEGIN {
-      m = tolower(ENVIRON["BARE_YES_MSG"]); gsub(/\047/, "", m); gsub(/[[:space:][:punct:]]+/, " ", m)
-      n = split(m, tok, " "); hit = 0
+      m = tolower(ENVIRON["WORDS_ONLY_MSG"]); gsub(/\047/, "", m); gsub(/[[:space:][:punct:]]+/, " ", m)
+      n = split(m, tok, " "); hit = (must == "")
       for (i = 1; i <= n; i++) {
-        if (inlist(tok[i], yes)) hit = 1
-        else if (!inlist(tok[i], fill)) exit 1
+        if (inlist(tok[i], must)) hit = 1
+        else if (!inlist(tok[i], may)) exit 1
       }
       exit !hit
     }'
@@ -404,9 +411,52 @@ agrees() {
   return 1
 }
 
+# picked_option <options> <message>: the one option a message to the session picks; nothing when it
+# picks none. A pick is a reply, not a mention. A message holding a "?" or reading as a question or
+# a slash command (not_an_answer) picks nothing. Inside a clause (split at a ( or ), at . , ; : !
+# before a space, or at a line break, so an option such as 0.5.3 stays whole) an option picks only
+# when it leads the clause: every word before it is an approval, filler or pick word (words_only;
+# AGENT_ASK_PICK_WORDS), so "ok b", "i think b" and "no, wait for the row" pick, and "still many
+# rows" only names rows. When the message names no option, a clause that is a card number with only
+# such words around it ("2", "option 2") picks that option, 1 the first. Clauses that pick two
+# different options pick none. 2026-12-06: "ok waht happenenig? still many rows.. seesm liike queu
+# eis low?" was recorded as option `rows` of the decision sheet ZxtnXD (ar-7791).
+picked_option() {
+  local m="${2,,}" t clause pick n at c rest opts=() picks=() any nl=$'\n'
+  local lead="$AGENT_ASK_YES_WORDS $AGENT_ASK_YES_FILLER $AGENT_ASK_PICK_WORDS"
+  [[ "$m" != *"?"* ]] && ! not_an_answer "$m" || return 0
+  IFS='|' read -ra opts <<< "$1"
+  t="${m#"${m%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
+  while [[ "$t" == *[.!] ]]; do t="${t%[.!]}"; done
+  for pick in "${opts[@]}"; do
+    [ -n "$pick" ] && [ "${pick,,}" = "$t" ] && { printf '%s' "$pick"; return 0; }
+  done
+  named_options_into "$1" "$m"; any="${#NAMED_OPTIONS[@]}"
+  t="${m//[()]/$nl}"; t="${t//$'\t'/ }"
+  for c in . , ';' : '!'; do t="${t//"$c "/$nl}"; done
+  while IFS= read -r clause; do
+    named_options_into "$1" "$clause"
+    if [ "${#NAMED_OPTIONS[@]}" -eq 1 ]; then
+      pick="${NAMED_OPTIONS[0]}"
+      word_in "${pick,,}" "$clause" at && words_only "${clause:0:at}" "" "$lead" && picks+=("$pick")
+    elif [ "$any" -eq 0 ] && [ "${#NAMED_OPTIONS[@]}" -eq 0 ] &&
+         [[ "$clause" =~ (^|[^[:alnum:]])([0-9]{1,2})([^[:alnum:].]|$) ]]; then
+      # The words around the matched number, cut at its own position.
+      rest="${clause%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]} ${BASH_REMATCH[3]}${clause#*"${BASH_REMATCH[0]}"}"
+      n=$((10#${BASH_REMATCH[2]}))
+      [ "$n" -ge 1 ] && [ "$n" -le "${#opts[@]}" ] && words_only "$rest" "" "$lead" && picks+=("${opts[n-1]}")
+    fi
+  done <<< "$t"
+  [ "${#picks[@]}" -gt 0 ] || return 0
+  for pick in "${picks[@]}"; do [ "$pick" = "${picks[0]}" ] || return 0; done
+  printf '%s' "${picks[0]}"
+}
+
 # settle-session <claude_session> answered [text...]: the human typed into the session (the
 # UserPromptSubmit hook), so every pending ask it owns leaves the human's list: the conversation
-# now holds the question. A message naming exactly one option answers with that option; an ask
+# now holds the question. A message picking an option (picked_option) answers with it; one that
+# names exactly one option without picking it leaves the ask pending and tells the session, which
+# answers the human in chat and relays a pick it reads there (`answer --by human --quote`); an ask
 # with no options takes the message as its answer unless it is a question or a slash command
 # (not_an_answer); a reply that agrees (agrees: a bare yes, or a yes phrase with no veto word) and
 # names no option, to the session's only pending ask, one with a recommend and no other session on
@@ -445,11 +495,11 @@ cmd_settle_session() {
     review_judge_answer "$f" "$text" "in session"
     [ "$(field "$f" status)" = pending ] || continue
     opts="$(field "$f" options)"
-    if [ -n "$opts" ] && pick="$(named_option "$opts" "$text")" && [ -n "$pick" ]; then
+    if [ -n "$opts" ] && pick="$(picked_option "$opts" "$*")" && [ -n "$pick" ]; then
       fm_set "$f" answer_note "in session: $text"
       record_answer "$f" human "$pick"
     elif is_parked "$f"; then
-      # Parked: only a named option settles it; other talk in the session leaves it until its date.
+      # Parked: only a picked option settles it; other talk in the session leaves it until its date.
       continue
     elif [ -n "$yes" ] && [ -n "$opts" ] && pick="$(field "$f" recommend)" && [ -n "$pick" ] &&
          [ "$(ask_sessions "$f" | wc -l)" -eq 1 ] && [ -z "$(named_options "$opts" "$full")" ]; then
@@ -467,6 +517,10 @@ cmd_settle_session() {
       # A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
       detach_session "$f" "$owner"
       echo "agent-ask: this session no longer waits on blocker ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\"); it stays pending for the other sessions on it. Answer the human's message in chat; post it again with the same --blocker only when a later step changes what you need."
+    elif [ -n "$opts" ] && pick="$(named_option "$opts" "$full")" && [ -n "$pick" ]; then
+      # A mention is no pick, and no cancel either: the message is about the ask, so it stays for
+      # the session to settle with the human in chat.
+      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") stays pending: the message just sent names its option '$pick' but does not pick it (a question, or the word inside a sentence about something else). Answer the human in chat; if they pick an option there, relay it with: agent-ask answer --by human --quote '<their words>' $(field "$f" id) <option>"
     else
       # stdout is what ask-settle.sh hands the session: without it the session keeps saying "this
       # is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
@@ -480,9 +534,9 @@ cmd_settle_session() {
 }
 
 # review_judge_answer <file> <text> <where>: a human message read as the review of what the judge
-# answered, or is waiting to assume, on this ask. <where> is "in session" or "from a board". Naming
-# one other option records judge_override (the label judge-eval scores) and runs the demote check.
-# Naming the judge's own records `kept`, the only review judge-eval scores as agreement. On a
+# answered, or is waiting to assume, on this ask. <where> is "in session" or "from a board". Picking
+# one other option (picked_option: a mention is no pick) records judge_override (the label
+# judge-eval scores) and runs the demote check. Picking the judge's own records `kept`, the only review judge-eval scores as agreement. On a
 # pending ask, a message naming no option changes nothing: the answer stays armed until the human
 # answers that ask (a message about other work is no answer to it).
 #
@@ -505,7 +559,7 @@ review_judge_answer() {
   else
     return 0
   fi
-  pick="$(named_option "${ASK[options]:-}" "$text")"
+  pick="$(picked_option "${ASK[options]:-}" "$text")"
   if [ -n "$pick" ] && [ "${pick,,}" != "${said,,}" ]; then
     fm_set "$f" judge_override "$pick" judge_override_note "$where: $text" judge_override_at "$(now_iso)"
     queue_changed
