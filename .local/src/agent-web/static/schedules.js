@@ -11,10 +11,8 @@ const SCHEDULE_RUNS_OPEN = 2;
 const schst = tblTab({
   tab: "schedules", id: "sched", el: "schedules", api: "/api/schedules", hint: "search, or kind:ci state:failing -name:dream",
   head: (t) => schedulesHead(t.data), body: (t) => schedulesBody(t.data),
-  tiles: (t) => schedulesTiles(t.data),
+  tail: (t) => readLine(t.data?.at),
 });
-// When the schedules were read, after the state tiles.
-const schedulesTiles = (d) => tile("READ", d.at ? clock(d.at * 1e3) : "-", "var(--c-other)");
 
 const schedKey = (r) => `${r.kind}|${r.name}`;
 

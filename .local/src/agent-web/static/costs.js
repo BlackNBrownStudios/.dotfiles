@@ -353,7 +353,7 @@ function costsAllowance(d) {
   const lag = a.lagging ? `<span class="warn">claude-acct's figures are for the allowance before this one (wrote them ${when(a.as_of)}); they catch up on its next run</span>`
     : a.as_of ? esc(`claude-acct wrote the figures ${when(a.as_of)}; a change shows there on its next run`) : esc(d.burn?.no_data || "");
   const over = a.level;
-  const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force)} (${esc(a.source)}), default ${esc(a.default)}</div>` +
+  const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force)} (${esc(a.source)})${a.default ? `, default ${esc(a.default)}` : ""}</div>` +
     `<div><span class="muted">Lets through</span> <span class="burn ${over}">${paceRate(a.burn)}/h now</span> against ${paceRate(a.sustain)}/h sustainable and ${paceRate(a.allowed)}/h allowed` +
     `${a.spare != null ? `, ${a.spare} spare sessions` : ""}</div><div class="muted fold">${lag}. ${esc(a.note)}</div>` +
     `<div class="muted fold">Change it, or end a window, in <a href="${hrefTo("tab", "settings")}">Settings</a>.</div></div>`;
@@ -460,7 +460,7 @@ function costsSections(d) {
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): the strip first, then
 // each section inside its inner tab's group in the layout's order (Spend: the tile row, the spend table,
 // the history chart and period rows, the outcomes table, the sections table; Limits: burn, allowance,
-// consumers; Models: tokens, langfuse; Budget).
+// consumers; Tokens: tokens, langfuse; Budget).
 function costsHead(d) {
   const asOf = (d.sources || []).map((s) => `<span class="${s.stale ? "warn" : "muted"}">${esc(s.name)} ${s.as_of ? when(s.as_of) : NO_DATA}</span>`).join(" &middot; ");
   const g = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}" target="_blank" rel="noopener">trends in Grafana</a>` : "";
@@ -478,7 +478,7 @@ function costsTail(d) {
     ? ` Landed, redo, rev and $/PR are fleet-bench models${d.eval_days ? ` over ${d.eval_days}d` : ""}, per family (opus), queue items only.` : "";
   const note = `<div class="muted fold">${d.unpriced ? `<span class="warn">${esc(d.unpriced)}.</span> ` : ""}Rows: ${esc(d.source)}.${ev} ` +
     `${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}.</div>`;
-  // Sections sits under the table on Spend, then the Limits and Models sections, as the layout lists them.
+  // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.
   return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "allowance", costsAllowance(d)) + innerWrap("costs", "consumers", costsConsumers(d)) +
     innerWrap("costs", "tokens", tokensSection(d)) +
     innerWrap("costs", "langfuse", langfuseSection(d)) +

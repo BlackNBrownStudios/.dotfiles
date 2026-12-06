@@ -100,6 +100,19 @@ fn cron_next_counts_days_and_months_from_one_and_takes_either_day_field() {
 }
 
 #[test]
+fn an_hour_step_from_any_start_is_worded_and_names_its_zone() {
+    assert_eq!(calendar_words("*-*-* */6:00:00"), "every 6h");
+    assert_eq!(calendar_words("*-*-* */2:30"), "every 2h at :30");
+    assert_eq!(calendar_words("*-*-* 00/6:17 UTC"), "every 6h at :17 UTC");
+    assert_eq!(
+        calendar_words("*-*-* 02/6:00 UTC"),
+        "every 6h from 02:00 UTC"
+    );
+    // the control: a step whose first hour is not a number stays as written
+    assert_eq!(calendar_words("*-*-* x/6:00"), "*-*-* x/6:00");
+}
+
+#[test]
 fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* 05:00:00"), "05:00 daily");
     assert_eq!(calendar_words("Sat *-*-* 08:00:00"), "08:00 Sat");
@@ -110,7 +123,31 @@ fn calendar_words_read_the_shapes_agentctl_and_systemd_write() {
     assert_eq!(calendar_words("*-*-* *:00,30:00"), "hourly at :00, :30");
     assert_eq!(calendar_words("*-*-* *:00/15:00"), "every 15m");
     assert_eq!(calendar_words("*-*-* 00/6:00:00"), "every 6h");
-    assert_eq!(calendar_words("*-*-01 03:00:00"), "*-*-01 03:00:00");
+    // P1's walk found these three left as written beside the worded rows.
+    assert_eq!(calendar_words("*-*-* 00/6:17"), "every 6h at :17");
+    assert_eq!(calendar_words("*-*-* 00/6:17:00"), "every 6h at :17");
+    assert_eq!(calendar_words("*-*-* 02/6:00:00"), "every 6h from 02:00");
+    assert_eq!(calendar_words("*-*-* 10:00:00 UTC"), "10:00 UTC daily");
+    assert_eq!(
+        calendar_words("*-*-02 01:30:00"),
+        "01:30 monthly on the 2nd"
+    );
+    assert_eq!(
+        calendar_words("*-*-01 03:00:00"),
+        "03:00 monthly on the 1st"
+    );
+    assert_eq!(
+        calendar_words("*-*-23 03:00:00"),
+        "03:00 monthly on the 23rd"
+    );
+    assert_eq!(
+        calendar_words("*-*-11 03:00:00"),
+        "03:00 monthly on the 11th"
+    );
+    // the controls: a shape with no short wording still stays as written
+    assert_eq!(calendar_words("*-12-01 03:00:00"), "*-12-01 03:00:00");
+    assert_eq!(calendar_words("Mon *-*-02 03:00:00"), "Mon *-*-02 03:00:00");
+    assert_eq!(calendar_words("*-*-40 03:00:00"), "*-*-40 03:00:00");
 }
 
 #[test]

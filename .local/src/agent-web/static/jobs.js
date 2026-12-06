@@ -14,10 +14,8 @@ const jst = tblTab({
   state: { hist: "", log: null },
   params: (p) => { if (jobName()) p.set("name", jobName()); },
   head: (t) => jobsHead(t.data), body: (t) => jobsBody(t.data), tail: () => jobsTail(),
-  tiles: (t) => jobsTiles(t.data),
 });
 // When the list was read and the window it covers, after the state tiles.
-const jobsTiles = (d) => tile("READ", d.at ? clock(d.at * 1e3) : "-", "var(--c-other)", `last ${Math.round((d.window_secs || 86400) / 3600)}h`);
 
 const jobKey = (j) => `${j.source}|${j.name}|${j.started ?? ""}|${j.finished ?? ""}|${j.state}`;
 
@@ -32,15 +30,15 @@ function resultCell(j) {
 function jobRow(j, n) {
   const k = jobKey(j), L = tblLinks(jst.data.table, n);
   const dur = j.state === "queued" ? `wait ${secs(j.secs)}` : secs(j.secs);
-  const runs = j.runs > 1 && L.history ? ` <a href="${esc(L.history)}" class="muted" title="every run of this job">${j.runs} runs</a>` : "";
+  const runs = j.runs > 1 && L.history ? `<a href="${esc(L.history)}" title="every run of this job">${j.runs}</a>` : esc(j.runs ?? 1);
   const link = j.url ? ` <a href="${esc(j.url)}" target="_blank" rel="noopener">Open run</a>` : "";
   return `<tr class="jr${k === jst.sel ? " sel" : ""}${j.log ? " haslog" : ""}" data-key="${esc(k)}">` +
-    `<td>${j.state === "queued" ? "waiting" : esc(j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${runs}${link}</td>` +
-    `<td class="n">${when(j.started)}</td><td class="n">${dur}</td>${resultCell(j)}` +
+    `<td>${j.state === "queued" ? "waiting" : esc(j.state)}</td><td class="muted">${esc(j.source)}</td><td class="wrap">${tblLink(L.name, j.name)}${link}</td>` +
+    `<td class="n">${runs}</td><td class="n">${when(j.started)}</td><td class="n">${dur}</td>${resultCell(j)}` +
     `<td class="muted">${tblLink(L.host, j.host)}</td><td class="wrap muted">${esc(j.detail || "")}</td></tr>`;
 }
 
-const JOB_COLS = { state: ["state"], source: ["source"], name: ["name"], started: ["started", "n"], took: ["took", "n"], result: ["result"], host: ["host"], detail: ["detail"] };
+const JOB_COLS = { state: ["state"], source: ["source"], name: ["name"], runs: ["runs", "n"], started: ["started", "n"], took: ["took", "n"], result: ["result"], host: ["host"], detail: ["detail"] };
 
 // A job's page names the job it lists, with the way back to every job. Unity gates alone finish
 // about a thousand runs a day, so the server sends one page (Jobs' size in hub_core::layout) and
@@ -62,7 +60,8 @@ function jobsHead(d) {
   return html;
 }
 
-const jobsTail = () => `<div class="muted fold">A runner or timer that ran more than once shows its latest run plus every failure; its N runs lists them all. Click a row for its log.</div>` +
+const jobsTail = () => (jst.data ? readLine(jst.data.at, `over the last ${Math.round((jst.data.window_secs || 86400) / 3600)}h`) : "") +
+  `<div class="muted fold">A runner or timer that ran more than once shows its latest run plus every failure; its RUNS count lists them all. Click a row for its log.</div>` +
   (jst.log ? `${secHead("", "Log")}<div class="panel">${pageRow("Job", esc(jst.log.title))}<pre class="joblog">${esc(jst.log.text)}</pre></div>` : "");
 
 // A job's log through /api/jobs/log (its byte range for an agentctl run), or why it has none.

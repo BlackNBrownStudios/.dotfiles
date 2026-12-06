@@ -188,7 +188,7 @@ impl State {
 /// The Jobs table on both surfaces: Infra's Jobs section in the hub and on agent-web.
 impl crate::table::Row for Job {
     const COLUMNS: &'static [&'static str] = &[
-        "state", "source", "name", "started", "took", "result", "host", "detail",
+        "state", "source", "name", "runs", "started", "took", "result", "host", "detail",
     ];
     const STATES: &'static [&'static str] = &["all", "running", "waiting", "done", "failed"];
     const FACETS: &'static [&'static str] = &["state", "source", "result", "host"];
@@ -204,6 +204,7 @@ impl crate::table::Row for Job {
             "state" => text(self.state.name()),
             "source" => text(self.source.name()),
             "name" => text(&self.name),
+            "runs" => Val::Num(f64::from(self.runs)),
             "started" => num(self.started),
             "took" => num(self.secs),
             "result" => Val::word(&self.result),

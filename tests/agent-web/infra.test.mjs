@@ -56,7 +56,7 @@ test("the Runners inner tab lists no runs and no finished table: they are Runs a
   assert.ok(!h.includes("Recent runs"), "the runs are ci.js's");
   assert.doesNotMatch(h, /Finished 24h|Failed, last 24h/, "the finished table is Pipelines', the failed list Runs' red chip");
   assert.doesNotMatch(h, /releases\/builds/, "no link to the retired Releases Builds section");
-  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity [\s\S]*<div class="cline"><a href="#infra\/jobs\?q=source%3Aunity%20result%3Afail">Local Unity: 0 failed in 24h<\/a><\/div>/);
+  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/, "none failed: the head's count, no line");
 });
 
 test("Runners' head links the runs that failed in 24h to Runs' red chip, once the Runs read is in", () => {
@@ -112,6 +112,10 @@ test("Local Unity is a count linking to the Jobs view of its failures, and an un
   const unread = section({ ...base, local: undefined });
   assert.match(unread, new RegExp(`Local Unity: ${run("NOT_READ")}`));
   assert.doesNotMatch(unread, /0 failed/);
+  // None failed: the head's 0 says it once, with no line repeating it.
+  const ok = section({ ...base, local: LOCAL_OK });
+  assert.match(ok, /id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/);
+  assert.doesNotMatch(ok, /0 failed in 24h/);
 });
 
 const slot = (o) => ({ host: "razer", slot: "1", state: "busy", pool: "unity", job: "PlayMode", repo: "unity", pr: "412", branch: "feat", ran: 7000, usual: 600, late: true, note: "", ...o });

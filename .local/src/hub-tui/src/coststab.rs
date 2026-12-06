@@ -8,7 +8,7 @@
 //! Sections block is folded to its headline: `e` opens it, `t` steps its sort column and `T`
 //! flips it. Spend charts the fleet's last 30 days and ranks the picked day's sessions: `,` and `.`
 //! pick the day, `v` opens a session's own days, `y` opens the year, month and day rows.
-//! The sections sit in inner tabs (`hub_core::layout`, Spend, Limits, Models, Budget); Spend opens
+//! The sections sit in inner tabs (`hub_core::layout`, Spend, Limits, Tokens, Budget); Spend opens
 //! first, on the 24h fleet figure and the totals, with burn per session per day last. Left/Right switch
 //! them, and a key for a section on another one switches to it. Budget is the one cash view
 //! (`hub_core::budget`); every other figure here is list price.
@@ -640,10 +640,10 @@ fn allowance(v: &settings::View, b: &Burn, p: Palette, w: usize) -> Vec<Line<'st
     let mut out = vec![clip_line(
         Line::from(vec![
             dim("ALLOWANCE  "),
-            Span::raw(format!(
-                "{} ({}), default {}",
-                a.in_force, a.source, a.default
-            )),
+            Span::raw(match &a.default {
+                Some(d) => format!("{} ({}), default {d}", a.in_force, a.source),
+                None => format!("{} ({})", a.in_force, a.source),
+            }),
         ]),
         w,
     )];
