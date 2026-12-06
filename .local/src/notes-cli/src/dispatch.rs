@@ -5,8 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting,
-    outbox, phone, playtest, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps, tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
+    phone, playtest, project_space, project_tasks, projects, propose, report, shipped, show,
+    standing, steps, tags, zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
