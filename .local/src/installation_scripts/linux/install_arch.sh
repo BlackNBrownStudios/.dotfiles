@@ -544,6 +544,58 @@ setup_fingerprint() {
     log_info "Fingerprint setup complete — see .config/fprintd/README.md"
 }
 
+# Host side of a Windows 11 VM (libvirt + virt-manager, swtpm for the TPM 2.0
+# Windows 11 requires, virtio-win drivers). Opt-in: --with vm. The Windows ISO,
+# the install and the license need a human, so they are a log_warn.
+VM_IMAGE_DIR=/var/lib/libvirt/images
+setup_windows_vm() {
+    log_section "Setting up a Windows VM host (libvirt + virt-manager)"
+
+    local pkg
+    for pkg in qemu-full edk2-ovmf libvirt virt-manager virt-install swtpm dnsmasq; do
+        install_pacman_package "$pkg"
+    done
+    install_aur_package "virtio-win"
+
+    $SUDO systemctl enable --now libvirtd.socket
+
+    if id -nG "$USER" | grep -qw libvirt; then
+        log_info "$USER already in the libvirt group"
+    else
+        $SUDO usermod -aG libvirt "$USER"
+        log_warn "Added $USER to libvirt; log out and back in for virt-manager to use it without sudo"
+    fi
+
+    # The default NAT network ships defined but not autostarted.
+    if $SUDO virsh -c qemu:///system net-info default 2>/dev/null | grep -q '^Autostart: *yes'; then
+        log_info "libvirt default network already autostarts"
+    else
+        $SUDO virsh -c qemu:///system net-autostart default
+        $SUDO virsh -c qemu:///system net-start default 2>/dev/null || true
+    fi
+
+    # On btrfs, copy-on-write fragments a qcow2 image under VM writes. +C only
+    # applies to files created after it is set, so it goes on the empty dir.
+    $SUDO mkdir -p "$VM_IMAGE_DIR"
+    if [[ "$(stat -f -c %T "$VM_IMAGE_DIR")" != btrfs ]]; then
+        log_info "$VM_IMAGE_DIR is not on btrfs; nodatacow not needed"
+    elif lsattr -d "$VM_IMAGE_DIR" 2>/dev/null | awk '{print $1}' | grep -q C; then
+        log_info "$VM_IMAGE_DIR already nodatacow"
+    elif [[ -n "$($SUDO ls -A "$VM_IMAGE_DIR")" ]]; then
+        log_warn "$VM_IMAGE_DIR has images already; +C would not cover them, leaving it"
+    else
+        $SUDO chattr +C "$VM_IMAGE_DIR"
+    fi
+
+    if $SUDO virsh -c qemu:///system dominfo win11 &>/dev/null; then
+        log_info "win11 VM already defined"
+    else
+        log_warn "No win11 VM yet: download the Windows 11 ISO and run the virt-install command in docs/operations/windows-vm.md"
+    fi
+
+    log_info "Windows VM host ready - see docs/operations/windows-vm.md"
+}
+
 # Install Tailscale VPN
 install_tailscale() {
     log_section "Installing Tailscale VPN"
@@ -869,6 +921,8 @@ install_all() {
     step powerkey    setup_power_key
     step journal     setup_journal
     step fingerprint setup_fingerprint
+    # Windows 11 VM host (opt-in: --with vm)
+    step vm          setup_windows_vm
     step tailscale   install_tailscale
 
     step desktop     install_gui
