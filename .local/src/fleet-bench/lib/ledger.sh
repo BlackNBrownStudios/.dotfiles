@@ -417,9 +417,9 @@ rules_measure() {
     heads[$head]="$? $out"
   fi
   read -r hrc out <<<"${heads[$head]}"
-  value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$err.f" | tail -1; exit "${PIPESTATUS[0]}")
+  value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$srcs/filter.err" | tail -1; exit "${PIPESTATUS[0]}")
   rc=$?
-  cat "$out.err" "$err.f" >"$err"
+  cat "$out.err" "$srcs/filter.err" >"$err"
   [ "$hrc" != 124 ] || { value=; return 124; }
   return "$rc"
 }
@@ -494,7 +494,7 @@ rules_states() {
           elif .layer != "" then "layer"
           elif .enforcer | IN("missing", "bad", "dead") then "enforcer" else "ok" end)'
   local rc=$?
-  rm -rf "$err" "$err.f" "$srcs"
+  rm -rf "$err" "$srcs"
   return "$rc"
 }
 

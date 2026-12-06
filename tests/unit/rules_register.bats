@@ -166,7 +166,7 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   run "$SUBJECT" rules --json
   assert_success
   assert_equal "$(jq -c 'map(.value)' <<<"$output")" '[3,11,4]'
-  assert_equal "$(wc -l < "$SANDBOX/runs")" 1
+  assert_equal "$(grep -c run "$SANDBOX/runs")" 1
   # Its stderr still reads: a shared gh head that hit the rate limit leaves both rows limited.
   : > "$RULES_REGISTER"
   gh_stub 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
@@ -174,6 +174,14 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   row 'force push' high "gh run list | wc -l" 10
   run "$SUBJECT" rules --json
   assert_equal "$(jq -c 'map([.state, .limited])' <<<"$output")" '[["absent",true],["absent",true]]'
+  # A shared head past the bound times every row it heads out, with no number, even from a filter that prints one.
+  : > "$RULES_REGISTER"
+  printf '#!/bin/sh\nsleep 5\n' > "$SANDBOX/slow"
+  chmod +x "$SANDBOX/slow"
+  row 'under ten' high "$SANDBOX/slow | wc -l" 10
+  row 'force push' high "$SANDBOX/slow | wc -l" 10
+  RULES_MEASURE_TIMEOUT=1 run "$SUBJECT" rules --json
+  assert_equal "$(jq -c 'map([.value, .err])' <<<"$output")" '[[null,"timed out after 1s"],[null,"timed out after 1s"]]'
 }
 
 @test "rules --check: a bound copied from the file its measure reads restates it, whatever the number" {

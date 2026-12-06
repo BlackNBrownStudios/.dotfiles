@@ -125,9 +125,16 @@ fn render(s: &Stack, q: &Query) -> String {
 /// started, before `warm::rest` filled it) is answered "still reading" past `COLD_WAIT`; when it
 /// lands, a `ready` event has the open page read again.
 pub async fn list(s: crate::Shared, q: Query) -> String {
+    // Each request that gave up waits behind the one read and gets the same fill: one `ready` for
+    // that fill, not one each. The Weak keeps its address from being reused by a later fill.
+    static TOLD: std::sync::Mutex<std::sync::Weak<Stack>> =
+        std::sync::Mutex::new(std::sync::Weak::new());
     let read = async move { s.stack.read().await };
     let late = |r: &Result<Arc<Stack>, String>| {
-        if r.is_ok() {
+        let Ok(st) = r else { return };
+        let mut told = TOLD.lock().unwrap_or_else(|p| p.into_inner());
+        if !std::ptr::eq(told.as_ptr(), Arc::as_ptr(st)) {
+            *told = Arc::downgrade(st);
             cache::ready("stack");
         }
     };
