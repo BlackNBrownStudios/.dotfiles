@@ -280,7 +280,7 @@ EOF
   export SHAPE_GROW="$SANDBOX/bin/shape-grow"
 }
 
-# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id) and the chain's chain event log lines
+# board_calls -> the notes calls that write a board, leaving out board reads (whole or by --id) and the chain's `notes ingest record` lines
 board_calls() { grep '^notes' "$LOG" | grep -v -e '^notes ingest record ' -e '^notes board --json\( \|$\)' || true; }
 # ran -> the call log without the read that picks the forge (fj_detect), which runs before any step
 ran() { grep -v -x -E 'git( -C [^ ]+)? rev-parse --show-toplevel' "$LOG" || true; }
