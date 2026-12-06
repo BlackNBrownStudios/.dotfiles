@@ -337,7 +337,10 @@ fn plan_part(live: Option<&Value>, item: Option<&Item>) -> Part {
     let file = live
         .and_then(|s| known(&s["plan_file"]))
         .or_else(|| item.and_then(|i| i.extra.get("plan")).and_then(known));
-    let mut text = file.map_or_else(|| "no plan file".to_string(), tilde);
+    let mut text = file.map_or_else(
+        || "no plan file".to_string(),
+        |f| agent_core::paths::tilde(Path::new(f)),
+    );
     if let Some(s) = live {
         if let (Some(d), Some(t)) = (s["phases_done"].as_i64(), s["phases_total"].as_i64()) {
             text += &format!("  phases {d}/{t}");

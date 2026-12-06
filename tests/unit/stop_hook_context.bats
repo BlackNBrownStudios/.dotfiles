@@ -58,6 +58,8 @@ ctx() {
 @test "negative control: without the basename fallback the dotted-directory case fails" {
   local bad="$SANDBOX/no-fallback.sh"
   sed -e 's/^    PROJECT_NAME=$(basename.*/    PROJECT_NAME=/' -e '/PROJECT_NAME#\./d' "$LIB" > "$bad"
+  # The copy sources its sibling agent-store.sh, as the lib does.
+  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$SANDBOX/agent-store.sh"
   bash -n "$bad"
   export CLAUDE_PROJECT_DIR="$SANDBOX/.dotted"
   run ctx "$bad" '{}'
