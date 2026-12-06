@@ -209,15 +209,21 @@ pub struct AppsQuery {
 }
 
 /// Every app's flags on master, the rollout and the links to in-app flag screens; with `app`, only
-/// that Releases app's (`app_flags::of_app`), a 404 when Releases has no such app.
+/// that Releases app's (`app_flags::of_app`): a 404 when Releases has no such app, a 502 when it
+/// did not read.
 pub async fn apps(Query(q): Query<AppsQuery>) -> ApiResult<Json<app_flags::Page>> {
     if q.app.is_empty() {
         return Ok(Json((*flags().await?).clone()));
     }
     let (p, rel) = tokio::try_join!(flags(), releases())?;
-    app_flags::of_app(&p, &rel, &q.app)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))
+    match app_flags::of_app(&p, &rel, &q.app) {
+        Ok(Some(page)) => Ok(Json(page)),
+        Ok(None) => Err(bad(
+            StatusCode::NOT_FOUND,
+            format!("Releases has no app {}", q.app),
+        )),
+        Err(e) => Err(bad(StatusCode::BAD_GATEWAY, e)),
+    }
 }
 
 #[derive(Deserialize)]

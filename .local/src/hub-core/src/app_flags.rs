@@ -292,13 +292,13 @@ impl Page {
     }
 }
 
-/// `#releases/apps/<app>`'s Flags: the page cut to `app`, or why it cannot be (Releases did not
-/// read, or has no such app).
-pub fn of_app(p: &Page, rel: &Releases, app: &str) -> Result<Page, String> {
+/// `#releases/apps/<app>`'s Flags: the page cut to `app`, None when Releases has no such app, or
+/// why Releases did not read.
+pub fn of_app(p: &Page, rel: &Releases, app: &str) -> Result<Option<Page>, String> {
     match rel.apps.iter().find(|a| a.project == app) {
-        Some(a) => Ok(p.of(a)),
+        Some(a) => Ok(Some(p.of(a))),
         None if rel.apps.is_empty() && !rel.errors.is_empty() => Err(rel.errors.join("; ")),
-        None => Err(format!("Releases has no app {app}")),
+        None => Ok(None),
     }
 }
 
@@ -307,7 +307,8 @@ pub fn of_app(p: &Page, rel: &Releases, app: &str) -> Result<Page, String> {
 pub struct Count {
     pub app: String,
     pub flags: usize,
-    /// `13 flags`, `11 flags, in-app flags`, `in-app flags` or `no flags`.
+    /// `13 flags`, `11 flags, in-app flags`, `in-app flags` or `no flags`; `, shared` when another
+    /// of the project's apps pins the same flag file, so a flip there changes both.
     pub text: String,
 }
 
@@ -326,16 +327,29 @@ pub fn counts(p: &Page, rel: &Releases, project: &str) -> Counts {
             ..Default::default()
         };
     }
-    let apps = crate::version_page::owned(rel, project)
-        .into_iter()
-        .map(|a| {
-            let (files, links) = p.mine(a);
+    let owned = crate::version_page::owned(rel, project);
+    let mine: Vec<_> = owned.iter().map(|a| p.mine(a)).collect();
+    let apps = owned
+        .iter()
+        .zip(&mine)
+        .map(|(a, (files, links))| {
             let flags = files.iter().map(|f| f.items.len()).sum();
+            let shared = files.iter().any(|f| {
+                mine.iter()
+                    .filter(|(o, _)| o.iter().any(|g| g.path == f.path))
+                    .count()
+                    > 1
+            });
             let text = match (flags, links.is_empty()) {
                 (0, true) => "no flags".to_string(),
                 (0, false) => "in-app flags".to_string(),
                 (n, true) => counted(n, "flag"),
                 (n, false) => format!("{}, in-app flags", counted(n, "flag")),
+            };
+            let text = if shared {
+                format!("{text}, shared")
+            } else {
+                text
             };
             Count {
                 app: a.project.clone(),
@@ -426,7 +440,8 @@ mod tests {
     }
 
     /// A Releases read whose `game` pins `apps/a` (twice) in the flags' repo `r`, `apps/b` in
-    /// another repo and one channel no file pins, and whose `pmp` pins `apps/a` in another repo.
+    /// another repo and one channel no file pins, whose `pmp` pins `apps/a` in another repo, and
+    /// whose `pmp-web` and `pmp-api` (repo `o/pmp`) both pin `apps/a` in the flags' repo.
     fn rel() -> Releases {
         let pinned = |pin: &(&str, &str)| crate::releases::Release {
             pinned: crate::releases::Side {
@@ -449,6 +464,14 @@ mod tests {
                     &[a, a, ("platform", "apps/b/deploy.yaml"), ("", "")],
                 ),
                 app("pmp", &[("platform", "apps/a/deploy.yaml")]),
+                RelApp {
+                    repo: "o/pmp".into(),
+                    ..app("pmp-api", &[a])
+                },
+                RelApp {
+                    repo: "o/pmp".into(),
+                    ..app("pmp-web", &[a])
+                },
             ],
             ..Default::default()
         }
@@ -458,20 +481,20 @@ mod tests {
     fn an_app_gets_the_flag_files_its_channels_pin_in_the_flags_repo_and_its_links() {
         let p = page(Ok(raw()));
         let r = rel();
-        let game = of_app(&p, &r, "game").unwrap();
+        let game = of_app(&p, &r, "game").unwrap().unwrap();
         assert_eq!(
             game.apps.iter().map(|a| a.app.as_str()).collect::<Vec<_>>(),
             ["a"]
         );
         assert_eq!(game.apps[0].items.len(), 3);
         assert!(game.links.is_empty());
-        let pmp = of_app(&p, &r, "pmp").unwrap();
+        let pmp = of_app(&p, &r, "pmp").unwrap().unwrap();
         assert!(
             pmp.apps.is_empty(),
             "apps/a in another repo is not the flags' apps/a"
         );
         assert_eq!(pmp.links[0].url, "https://x.test");
-        assert!(of_app(&p, &r, "nope").unwrap_err().contains("no app nope"));
+        assert!(matches!(of_app(&p, &r, "nope"), Ok(None)));
         let unread = Releases {
             errors: vec!["release-state show: gone".into()],
             ..Default::default()
@@ -489,7 +512,20 @@ mod tests {
         assert_eq!(c.apps.len(), 1);
         assert_eq!((c.apps[0].flags, c.apps[0].text.as_str()), (3, "3 flags"));
         let pmp = counts(&page(Ok(raw())), &rel(), "pmp");
-        assert_eq!(pmp.apps[0].text, "in-app flags");
+        let texts: Vec<_> = pmp
+            .apps
+            .iter()
+            .map(|a| (a.app.as_str(), a.text.as_str()))
+            .collect();
+        assert_eq!(
+            texts,
+            [
+                ("pmp", "in-app flags"),
+                ("pmp-api", "3 flags, shared"),
+                ("pmp-web", "3 flags, shared")
+            ],
+            "two apps pinning one flag file say so; game's file is its own"
+        );
         let down = counts(&page(Err("no token".into())), &rel(), "game");
         assert_eq!(down.error.as_deref(), Some("no token"));
         assert!(down.apps.is_empty());

@@ -502,8 +502,9 @@ function pPanes(c) {
 // The opened page's flag counts (/api/settings/apps/counts): Forgejo's and the cluster's reads,
 // so made once per open, when its Releases tab first shows.
 pst.flags = {};
+// A failed read is tried again the next time the tab shows.
 async function pFlags(name) {
-  if (pst.flags[name]) return;
+  if (pst.flags[name] && !pst.flags[name].err) return;
   const mine = pst.flags[name] = {};
   let got;
   try { got = { data: await api(`/api/settings/apps/counts?project=${encodeURIComponent(name)}`) }; } catch (e) { got = { err: e.message }; }

@@ -749,7 +749,7 @@ fn build_lines(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
 /// cluster for them (`flags_lines`).
 fn app_flags_line(a: &App, p: Palette, w: usize) -> Vec<Line<'static>> {
     let to = Link::to(Kind::App, a.project.clone()).href();
-    let text = format!("on its agent-web page only, {to}");
+    let text = format!("in agent-web only: Releases > Apps > {} ({to})", a.project);
     wrapped(&format!("  {:<LABEL$} ", "Flags"), &text, p.dim(), p, w)
 }
 
