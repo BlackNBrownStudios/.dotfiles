@@ -562,6 +562,7 @@ EOS
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_failure 4
   assert_output --partial 'is stacked on base'
+  assert_output --partial 'end this session (/wind-down, not auto)'
   run grep -c 'pr merge\|pr checks' "$LOG"
   assert_output 0
   run agent-queue show tidy-loader --json

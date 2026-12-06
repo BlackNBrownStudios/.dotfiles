@@ -708,7 +708,7 @@ stack_line() {
   [ -n "$on" ] && [[ "$on" != *" "* ]] || return 0
   s=${on%%=*} ref=${on#*=}
   echo "This item is stacked on $s's open PR $ref: dispatch cut your worktree from that PR's head, so $s's change is already in your base and the after: gate in the task is met. Do not wait for $ref to merge."
-  [ -z "${2:-}" ] || echo "Build on it now and open your own PR: agent-land merges it only once $s closes ok, and exits 4 until then (one-shot step 6, Exit 4)."
+  [ -z "${2:-}" ] || echo "Build on it now and open your own PR: agent-land exits 4 until $s closes ok. On exit 4 end this session (/wind-down, not auto): reap starts your PR's lander once $s closes ok."
 }
 
 # resume_brief <item json> -- the prompt a resumed run (resume_thread) continues on: its thread already
