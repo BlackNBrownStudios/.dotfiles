@@ -727,15 +727,6 @@ pub fn reopen(
         }
         // A row rolled off its sheet is in an agent note, under its lane's section.
         if let Some((note, kept, block)) = archived(p, name, lane, &closed)? {
-            let lines: Vec<&str> = block.iter().map(String::as_str).collect();
-            door(
-                p,
-                name,
-                lane,
-                &block[0],
-                &md::brief_details(&lines, 0),
-                "reopened",
-            )?;
             // The board first: a failure between the two writes leaves the row in both, never
             // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
             // the sheet is tidied once the note is written.
@@ -759,6 +750,7 @@ pub fn reopen(
 
 /// The first closed row `closed` matches in an agent note of `name`, under `lane`'s archive
 /// section: the note, its text without the row, and the row reopened with its detail lines.
+/// Err when the board's [`door`] refuses the reopened row.
 fn archived(
     p: &Profile,
     name: &str,
@@ -772,6 +764,15 @@ fn archived(
             md::cut_first_block_in_section(&text, archive_section(lane), closed)
         {
             let block = [vec![unclose_now(&row)], detail].concat();
+            let lines: Vec<&str> = block.iter().map(String::as_str).collect();
+            door(
+                p,
+                name,
+                lane,
+                &block[0],
+                &md::brief_details(&lines, 0),
+                "reopened",
+            )?;
             return Ok(Some((note, kept, block)));
         }
     }
