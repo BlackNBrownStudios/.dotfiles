@@ -399,7 +399,7 @@ fn needs(args: Vec<String>) -> i32 {
         // `figures` are the Needs you card's whole numbers (`widget_doc::figures` names them the
         // same). They are counted over what was read, so a failed read leaves them in
         // and lists itself in `errors`: a reader that must not show a clean 0 checks that.
-        let mut card = hub_core::cards::needs(&home, chrono::Utc::now().timestamp());
+        let mut card = hub_core::cards::needs(&home);
         card.error = None;
         let figures = hub_core::widget_doc::figures(&[card]);
         let out =

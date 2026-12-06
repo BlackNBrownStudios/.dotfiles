@@ -1,8 +1,9 @@
 "use strict";
 // The answer cards for what waits on you: a live session's open dialog or permission prompt
 // (read from its transcript by the server) and a pending ask, the one record of a question to
-// the human. Home (home.js) draws them on its Needs you rows, and a session's conversation pins
-// its dialog; each answers in place. Answering a session's card types the answer into its pane.
+// the human. Home (home.js) draws them on its Needs you rows, the Flow tab (queue.js) on an opened
+// waiting item from the row that stands for it, and a session's conversation pins its dialog; each
+// answers in place. Answering a session's card types the answer into its pane.
 
 // Which folds are open, by data-k: a section (`sec:<name>`) or a card's details. `sending` holds
 // the answer in flight per card key (`ask:<id>`, `ses:<target>`), so a redraw mid-send keeps the
@@ -132,6 +133,17 @@ function askCard(n) {
     ["judge", a.judge], ["rule", a.rule], ["reason", a.reason], ["answered by", a.answered_by], ["answer note", a.answer_note]]) + log, askst.open);
   return `<div class="kb-card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
     `${body ? `<div class="q md">${md(body)}</div>` : ""}${tail}${more}${statusLine(`ask:${a.id}`)}</div>`;
+}
+
+// The answer card a Needs you row `n` draws: its ask's, else its session's open dialog while the
+// session shows one; "" for a row with nothing to answer in place. Home and Flow pick it here.
+function needAnswer(n) {
+  if (n.ask) return askCard(n);
+  if (n.kind === "session") {
+    const a = st.agents.find((x) => x.target === n.target && x.question);
+    if (a) return sessionCard({ ...a, need: { kind: n.need, label: n.label } });
+  }
+  return "";
 }
 
 // A session card answers through the session's own pane, so the answer lands in that

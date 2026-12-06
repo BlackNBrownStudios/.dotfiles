@@ -224,7 +224,12 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
     );
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 waiting"]);
-    assert_eq!(running.subs[0].to.map(|t| t.tab), Some("home"));
+    // The waiting part opens the running table's WAITING filter, never Home.
+    let to = running.subs[0].to.expect("waiting opens somewhere");
+    assert_eq!(
+        (to.tab, to.state, to.section, to.only),
+        ("flow", "running", "state", "waiting")
+    );
     let paths: Vec<_> = r
         .links
         .iter()

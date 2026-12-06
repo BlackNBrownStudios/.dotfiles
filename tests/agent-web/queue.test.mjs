@@ -53,7 +53,7 @@ const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "daily", state: "", section: "" } }),
   node("backlog", "agent backlog", { count: "312", actions: ["start", "promote", "demote", "prio", "drop"], to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
   node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h", "Wait median 12m"], table: state("ready") }),
-  node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
+  node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "flow", state: "running", section: "state", only: "waiting" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
     moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }], table: state("running") }),
   node("review", "on a PR", { count: "22", table: state("on a PR"), actions: ["item-requeue", "hold-repo"] }),
   node("done", "done today", { count: "27", table: state("done"), actions: ["item-reopen"] }),
@@ -184,7 +184,7 @@ test("amber is a state past its bound, red one nothing can leave, and a problem 
 test("a picked state opens its moves, the subline another page owns and its problems, five at most behind a count", () => {
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
-  assert.match(html, /<div><a class="glink" href="#home">7 waiting<\/a><\/div>/, "waiting is running's part and links Home");
+  assert.match(html, /<div><a class="glink" href="#flow\/state\?s=running&amp;only=waiting">7 waiting<\/a><\/div>/, "waiting is running's part: it opens running filtered to it");
   assert.match(html, /<div>loop requeue <b>64<\/b>: running -&gt; up next<\/div>/);
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
   assert.match(html, /<div class="rphead">Problems, 24h: 11<\/div>/, "the table is under the panel, so the problems link nothing");
@@ -244,13 +244,13 @@ const running = [
   item("s1", { state: "running", stuck: true, state_word: "stalled", state_why: "STALLED 42m idle: PR #7 CI red", timing: { run: 130 } }),
 ];
 // What /api/queue sends: one state's page of rows and its counts.
-const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, state: st, table: tab(list.length, { state: st, ...o.table }), items: list, all: list.length, stuck: list.filter((i) => i.stuck).length, stuck_on: false, needs_you: 1, sel: null, ...o.rest });
+const answer = (list, st = "ready", o = {}) => ({ at: 1793942700, state: st, table: tab(list.length, { state: st, ...o.table }), items: list, all: list.length, stuck: list.filter((i) => i.stuck).length, waiting: null, only: "", needs_you: 1, sel: null, ...o.rest });
 const data = answer(items);
 // `load(d)` seats a read and the rail, with the URL on the read's state, so the table is the pick.
 const load = (d = data, over = {}, view = `s=${encodeURIComponent(d.state)}`) => {
   run(`st.tab = 'flow'; st.arg = ''; st.section = null; st.views.flow = ${JSON.stringify(view)}; Object.assign(qcd, { data: null, err: null, msg: '', busy: null, dropping: null })`);
   run(`qfl.data = ${JSON.stringify({ line: rail(), grafana: null })}; qfl.err = null; qfl.node = null`);
-  Object.assign(run("qst"), { table: d.table, items: d.items, state: d.state, all: d.all, stuck: d.stuck, stuckOn: d.stuck_on, needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, ...over });
+  Object.assign(run("qst"), { table: d.table, items: d.items, state: d.state, all: d.all, stuck: d.stuck, waiting: d.waiting ?? null, only: d.only || "", needs: d.needs_you, sel: "", selRow: null, err: null, msg: "", bad: false, open: {}, hist: {}, need: {}, ...over });
 };
 const opened = (i) => load(answer([]), { sel: i.slug, selRow: i });
 const draw = () => { run("qst.render()"); return parts["q-list"].innerHTML; };
@@ -309,7 +309,7 @@ test("the page is one table, the picked state's, under its panel: no section per
   assert.doesNotMatch(h, /qdone|shipped|Done \d/, "finished work is the done state's, on Log");
   assert.match(h, /<div id="sec-state" class="spanel"><h3 class="sec warn">up next <span class="n">272<\/span><\/h3><div class="rdetail"><div>p90 23m, oldest 23m, limit 7h<\/div><div>Wait median 12m<\/div>/, "the picked state's panel heads the table, its median among its facts");
   assert.ok(h.indexOf('id="sec-state"') < h.indexOf('id="qt-q"'), "the panel, then the table");
-  assert.doesNotMatch(h, /data-qstuck|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
+  assert.doesNotMatch(h, /data-qonly|data-ts=|class="kb-tile/, "up next has no stuck filter and the table no chips");
   assert.deepEqual(heads(h), ["#", "title", "project", "priority", "waited"]);
   assert.match(h, /<tr class="qr" data-slug="q2"><td class="n">2<\/td>.*?<td class="n">1h05<\/td><\/tr>/);
 });
@@ -332,24 +332,24 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
 test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
   load(answer(running, "running"));
   let h = draw();
-  assert.match(h, /<div class="kb-tiles stiles"><button class="kb-tile on" data-qstuck="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qstuck="1" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
+  assert.match(h, /<div class="kb-tiles stiles"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
   assert.match(h, /<tr class="qr warn" data-slug="s1"><td class="btitle"><div class="c1" title="title s1"><span class="bt">title s1<\/span><\/div><div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "a stuck row is amber, its why under the title");
   assert.match(h, /<tr class="qr" data-slug="r1">/, "the control: a fine row is not");
   asked = [];
-  reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, stuck_on: true } });
+  reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, only: "stuck" } });
   try {
-    fire("click", { target: { dataset: {}, closest: (q) => (q === "[data-qstuck]" ? { dataset: { qstuck: "1" } } : null) } });
+    fire("click", { target: { dataset: {}, closest: (q) => (q === "[data-qonly]" ? { dataset: { qonly: "stuck" } } : null) } });
     await settle();
-    assert.equal(run("st.views.flow"), "s=running&stuck=1");
-    assert.ok(asked.includes("/api/queue?s=running&stuck=1"), asked.join(" "));
+    assert.equal(run("st.views.flow"), "s=running&only=stuck");
+    assert.ok(asked.includes("/api/queue?s=running&only=stuck"), asked.join(" "));
     h = parts["q-list"].innerHTML;
-    assert.match(h, /data-qstuck="1" aria-pressed="true"><span class="tl">STUCK<\/span><span class="tv">1<\/span>/);
+    assert.match(h, /data-qonly="stuck" aria-pressed="true"><span class="tl">STUCK<\/span><span class="tv">1<\/span>/);
     assert.doesNotMatch(h, /data-slug="r1"/);
     // NEGATIVE CONTROL: nothing stuck is said so, and zero tiles are muted.
-    load(answer([], "on a PR", { rest: { stuck_on: true } }));
+    load(answer([], "on a PR", { rest: { only: "stuck" } }));
     h = draw();
     assert.match(h, /<div class="kb-card muted">Nothing stuck on a PR\.<\/div>/);
-    assert.match(h, /class="kb-tile on zero" data-qstuck="1"/);
+    assert.match(h, /class="kb-tile on zero" data-qonly="stuck"/);
   } finally { reply = {}; }
 });
 
@@ -359,7 +359,7 @@ test("#flow/stuck opens running with the stuck filter on", async () => {
   load(answer([]), {}, "s=stuck");
   assert.equal(run("qPicked()"), "running", "an old s=stuck picks running");
   asked = [];
-  reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, stuck_on: true } });
+  reply = answer([running[1]], "running", { rest: { all: 2, stuck: 1, only: "stuck" } });
   try {
     run("refreshQueue()");
     await settle(); await settle();
@@ -367,7 +367,31 @@ test("#flow/stuck opens running with the stuck filter on", async () => {
     assert.equal(run("st.views.flow"), "s=stuck", "the read's state is the server's to work out: no second read");
     const h = parts["q-list"].innerHTML;
     assert.match(h, /<h3 class="sec">running/);
-    assert.match(h, /data-qstuck="1" aria-pressed="true"/);
+    assert.match(h, /data-qonly="stuck" aria-pressed="true"/);
+  } finally { reply = {}; }
+});
+
+test("running filters to its waiting part: the rail's waiting opens it, with what each row waits on", async () => {
+  load(answer(running, "running", { rest: { waiting: 1 } }));
+  let h = draw();
+  assert.match(h, /<button class="kb-tile" data-tone="warn" data-qonly="waiting" aria-pressed="false"><span class="tl">WAITING<\/span><span class="tv">1<\/span><\/button>/);
+  asked = [];
+  const w1 = item("w1", { state: "waiting", waits_for: "ask A1", timing: { in_state: 30 } });
+  reply = answer([w1], "running", { rest: { all: 2, stuck: 1, waiting: 1, only: "waiting" } });
+  try {
+    fire("click", { target: { dataset: {}, closest: (q) => (q === "[data-qonly]" ? { dataset: { qonly: "waiting" } } : null) } });
+    await settle();
+    assert.equal(run("st.views.flow"), "s=running&only=waiting");
+    assert.ok(asked.includes("/api/queue?s=running&only=waiting"), asked.join(" "));
+    h = parts["q-list"].innerHTML;
+    assert.match(h, /data-qonly="waiting" aria-pressed="true"/);
+    assert.deepEqual(heads(h), ["title", "project", "waiting on", "waited"], "a waiting row's own columns");
+    assert.match(h, /data-slug="w1">.*?<td title="ask A1">ask A1<\/td><td class="n">30m<\/td>/);
+    load(answer([], "running", { rest: { waiting: 0, only: "waiting" } }));
+    assert.match(draw(), /<div class="kb-card muted">Nothing waiting on you\.<\/div>/);
+    // NEGATIVE CONTROL: a state with no waiting part (on a PR: the server's count is null) has no tile.
+    load(answer([], "on a PR"));
+    assert.doesNotMatch(draw(), /data-qonly="waiting"/);
   } finally { reply = {}; }
 });
 
@@ -810,20 +834,36 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   reply = {};
 });
 
-test("a waiting item a link opened links the server's count of what waits on you; it draws no answer card of its own", () => {
+test("an opened waiting item draws its Needs you row's answer card, Answer and Park as on Home; unread, it links Home's count", async () => {
   run(`st.agents = [{ target: "lab:w-1", session: "sid-1", items: ["w1"], short: "agent-1", question: { kind: "tool", text: "Run it?" } }]; st.waiting = { count: 2, href: "#home" }`);
   try {
     opened(item("w1", { state: "waiting", session: "lab:w-1" }));
     let h = draw();
-    assert.match(h, /<div class="qhold" title="tmux session lab:w-1">Waiting on you: <a href="#home">2 on Home<\/a><\/div>/);
-    assert.doesNotMatch(h, /class="kb-card need|data-id="A1"|data-k="1"/, "the answers are Home's, not a second set here");
+    assert.match(h, /<div class="qhold" title="tmux session lab:w-1">Waiting on you: <a href="#home">2 on Home<\/a><\/div>/, "before its row is read");
     run(`st.waiting = null`);
     assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
-    run(`st.waiting = { count: 0, href: "#home" }`);
-    assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: <a href="#home">0 on Home<\/a><\/div>/, "the server's 0 is shown as it is");
+    // The row Home lists for it (GET /api/home/need): an ask draws the ask's card, Answer and Park.
+    const ask = { id: "A1", title: { role: "title", text: "Ship it?" }, question: "Ship it?", options: ["yes", "no"], recommend: "yes", project: "dotfiles", kind: "question" };
+    asked = [];
+    reply = (url) => (url.startsWith("/api/home/need") ? { kind: "ask", label: "Question", ask } : {});
+    run("readNeed()");
+    await settle(); await settle();
+    assert.ok(asked.includes("/api/home/need?item=w1"), asked.join(" "));
+    h = draw();
+    assert.match(h, /<div class="kb-card need k-ask" data-id="A1">/);
+    assert.match(h, /<button class="btn" data-send>Answer<\/button><button class="btn" data-park /);
+    assert.doesNotMatch(h, /Waiting on you/, "the card stands for the row, not a count beside it");
+    // A session row draws the session's open dialog.
+    run(`qst.need.w1 = { row: { kind: "session", need: "turn", label: "Your turn", target: "lab:w-1" } }`);
+    assert.match(draw(), /<div class="kb-card need k-turn" data-t="lab:w-1" data-kind="tool">/);
+    // NEGATIVE CONTROL: a row Home does not list (null) keeps the count line, and a failed read says so.
+    run(`qst.need.w1 = { row: null, err: "home: timed out" }; st.waiting = { count: 0, href: "#home" }`);
+    h = draw();
+    assert.match(h, /<div class="qhold"[^>]*>Waiting on you: <a href="#home">0 on Home<\/a><\/div>/, "the server's 0 is shown as it is");
+    assert.match(h, /Needs you not read: home: timed out/);
     load(answer(running, "running"), { sel: "r1" });
-    assert.doesNotMatch(draw(), /Waiting on you/, "an item that is not waiting says nothing of it");
-  } finally { run("st.agents = []; st.waiting = undefined"); }
+    assert.doesNotMatch(draw(), /Waiting on you|kb-card need/, "an item that is not waiting says nothing of it");
+  } finally { reply = {}; run("st.agents = []; st.waiting = undefined"); }
 });
 
 // What GET /api/action serves for the rows the queue states name, and one session row.

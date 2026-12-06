@@ -296,6 +296,10 @@ pub struct Need {
     /// and never finds it again in a second list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<boards::Ask>,
+    /// The queue item the row stands for (an ask's, a session's, a waiting item's own), so a
+    /// surface that lists the item draws this row's card for it (`Home::need_for`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
 }
 
 /// A row as the pages receive it: the row, and the words every surface draws it with, so no page
@@ -314,14 +318,20 @@ struct NeedRow<'a> {
     what: &'static str,
 }
 
+impl<'a> NeedRow<'a> {
+    fn of(need: &'a Need) -> NeedRow<'a> {
+        NeedRow {
+            need,
+            label: need.need.label(),
+            holds: need.holds(),
+            holds_line: need.holds_line(),
+            what: need.kind.what(),
+        }
+    }
+}
+
 fn need_rows<S: serde::Serializer>(needs: &[Need], s: S) -> Result<S::Ok, S::Error> {
-    s.collect_seq(needs.iter().map(|need| NeedRow {
-        need,
-        label: need.need.label(),
-        holds: need.holds(),
-        holds_line: need.holds_line(),
-        what: need.kind.what(),
-    }))
+    s.collect_seq(needs.iter().map(NeedRow::of))
 }
 
 /// A session's open dialog as a Needs you kind, for the pane that shows it outside Home.
@@ -716,6 +726,17 @@ impl Home {
         }
     }
 
+    /// The Needs you row that stands for queue item `slug`, as the pages receive a row, for a
+    /// surface that lists the item and answers it in place (the Flow tab's waiting part); None
+    /// when no row stands for it.
+    pub fn need_for(&self, slug: &str) -> Option<Value> {
+        let n = self
+            .needs
+            .iter()
+            .find(|n| n.item.as_deref() == Some(slug))?;
+        serde_json::to_value(NeedRow::of(n)).ok()
+    }
+
     /// The kind split of that count, one `(label, rows)` per kind that has rows, in chip order:
     /// the one split every surface words ("33 Question, 6 Blocked").
     pub fn split(&self) -> Vec<(&'static str, usize)> {
@@ -933,6 +954,7 @@ fn ask_need(
     }
     let recommend = str_of(a, "recommend");
     Need {
+        item: item.map(|i| i.slug.clone()),
         kind: Kind::Ask,
         need: NeedKind::Ask,
         rank: 0,
@@ -1133,6 +1155,7 @@ fn hold_needs(state: &Value) -> Vec<Need> {
     rows.map(|h| {
         let resource = str_of(h, "resource");
         Need {
+            item: None,
             kind: Kind::Hold,
             need: NeedKind::of_condition(Kind::Hold),
             rank: 0,

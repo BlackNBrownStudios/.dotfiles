@@ -1060,6 +1060,7 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
     crate::home::Need {
+        item: None,
         kind,
         need: crate::home::NeedKind::Turn,
         rank: 0,
@@ -1075,7 +1076,7 @@ fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home:
 }
 
 #[test]
-fn needs_counts_home_and_looks_first_at_the_oldest() {
+fn needs_counts_home_and_links_to_it_without_a_copy() {
     use crate::home::{Home, Kind};
     let home = Home {
         needs: vec![
@@ -1088,7 +1089,7 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
         routed: vec![need(Kind::Nightly, "nightly", Some(0))],
         ..Home::default()
     };
-    let c = needs(&home, 10_000);
+    let c = needs(&home);
     assert_eq!((c.big.as_str(), c.level), ("4", Level::Warn));
     assert_eq!(c.big, home.waiting().count.to_string());
     // A bar of one segment would only repeat the big number.
@@ -1099,32 +1100,31 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
         .map(|p| (p.label.as_str(), p.value.as_str()))
         .collect();
     assert_eq!(parts, [("Your turn", "4"), ("Only you", "4")]);
-    let first: Vec<_> = c.lists[0].rows.iter().map(|f| f.text.as_str()).collect();
-    assert_eq!(first, ["old session", "budget", "new ask"]);
-    assert_eq!(c.lists[0].rows[0].sub, "2h dotfiles");
-    // Each count opens Home's list filtered to its kind, as its tile does; a session and a
-    // queue item open their own record, anything else its kind's filtered list.
+    // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
+    assert!(c.lists.is_empty());
+    assert_eq!(c.link.href(), "#home");
+    // Each count opens Home's list filtered to its kind, as its tile does.
     let to = |l: &Option<Link>| l.as_ref().map(Link::href);
     assert_eq!(
         to(&c.parts[0].link).as_deref(),
         Some("#home?ns=Your%20turn")
     );
-    let opens: Vec<_> = c.lists[0]
-        .rows
-        .iter()
-        .map(|f| to(&f.link).unwrap())
-        .collect();
+    // A session and a queue item open their own record, anything else its kind's filtered list.
     assert_eq!(
-        opens,
-        [
-            "#sessions/sessions/old%20session",
-            "#home?ns=Your%20turn",
-            "#home/ask/new%20ask"
-        ]
+        to(&Some(need(Kind::Session, "s1", None).link())).as_deref(),
+        Some("#sessions/sessions/s1")
     );
     assert_eq!(
         to(&Some(need(Kind::Queue, "q1", None).link())).as_deref(),
         Some("#flow/q1")
+    );
+    assert_eq!(
+        to(&Some(need(Kind::Ask, "a1", None).link())).as_deref(),
+        Some("#home/ask/a1")
+    );
+    assert_eq!(
+        to(&Some(need(Kind::Budget, "b1", None).link())).as_deref(),
+        Some("#home?ns=Your%20turn")
     );
     // Negative control: a card with no view of its own keeps the plain part, which opens its tab.
     assert_eq!(
@@ -1133,9 +1133,9 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
     );
     // Negative control: nothing waiting is a green zero, and an unread Home is never green.
     let mut empty = Home::default();
-    assert_eq!(needs(&empty, 0).level, Level::Ok);
+    assert_eq!(needs(&empty).level, Level::Ok);
     empty.errors = vec!["asks: timed out".into()];
-    assert_eq!(needs(&empty, 0).level, Level::Warn);
+    assert_eq!(needs(&empty).level, Level::Warn);
 }
 
 #[test]

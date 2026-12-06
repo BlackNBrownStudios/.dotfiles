@@ -254,7 +254,7 @@ test("an opened project is a header and an inner tab strip over Overview, never 
 });
 
 test("Knowledge draws the project's docs, notes, asks and queue, says so for a part with nothing, and names a space that could not be read", () => {
-  const base = { status: { headline: shown("note", "beta next"), date: "2026-11-20" }, cadence: { target_days: 14, measured_days: 16, cuts: 8, due_on: "2026-12-02", due: true },
+  const base = { project: "demo", status: { headline: shown("note", "beta next"), date: "2026-11-20" }, cadence: { target_days: 14, measured_days: 16, cuts: 8, due_on: "2026-12-02", due: true },
     tracker: { system: "github", urls: ["https://example.test/demo"] }, lab: { core: [], docs: [{ path: "docs/briefs/a.md", title: shown("title", "A <brief>"), modified: "2026-11-01" }] },
     repo: null, agent: { plans: [], sessions: [], outcomes: [], lessons: { path: null, count: 0 } }, knowledge: [],
     asks: [{ id: "ask-1", title: shown("title", "pick one") }], queue: [{ slug: "ar-1", state: "running" }], errors: ["agent-queue list: down"] };
@@ -265,7 +265,9 @@ test("Knowledge draws the project's docs, notes, asks and queue, says so for a p
   assert.match(k, /No repo cloned here\./);
   assert.match(k, /No ADRs\.|No plans\./);
   assert.match(k, /No knowledge note names this project\./);
-  assert.match(k, /<b>ask-1<\/b> pick one/);
+  // Home's Needs you is the one list of asks: the space counts the project's and links there.
+  assert.match(k, /<a href="#home\?nq=kind%3Aask\+project%3Ademo">1 open ask on Home's Needs you<\/a>/);
+  assert.doesNotMatch(k, /pick one/, "no copy of the ask");
   assert.match(k, /<b>ar-1<\/b> <span class="muted">running<\/span> <\/div>/, "an untitled item is not 'undefined'");
   assert.match(k, /<div class="panel down"><div>agent-queue list: down<\/div><\/div>/);
   assert.doesNotMatch(k, /undefined/);

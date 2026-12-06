@@ -277,6 +277,7 @@ fn a_trip_in_the_window_is_named_and_a_loud_one_is_bad() {
 
 fn need(kind: Kind, id: &str, text: &str) -> Need {
     Need {
+        item: None,
         kind,
         need: home::NeedKind::Ask,
         rank: 0,

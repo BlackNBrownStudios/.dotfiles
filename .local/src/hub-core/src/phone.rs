@@ -492,7 +492,7 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
         state,
         rows,
         as_of: i.state["generated_epoch"].as_i64(),
-        needs: (!i.state.is_null()).then(|| crate::cards::needs(home, i.now)),
+        needs: (!i.state.is_null()).then(|| crate::cards::needs(home)),
     }
 }
 

@@ -7,7 +7,7 @@
     {"id": "queued", "label": "up next", "chip": "󰉻", "store": "~/.agent/queue/queued/", "bound": "step_age_p90_queued_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["dispatch-start", "item-return", "item-cancel"]},
     {"id": "running", "label": "running", "chip": "\udb81\udea9", "store": "~/.agent/queue/running/", "bound": "step_age_p90_running_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["interrupt", "park", "stop", "item-cancel"]},
     {"id": "review", "label": "on a PR", "chip": "󰒋", "store": "~/.agent/queue/review/", "bound": "step_age_p90_review_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["item-requeue", "hold-repo"]},
-    {"id": "waiting", "label": "waiting", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "home/needs", "switch": null, "actions": []},
+    {"id": "waiting", "label": "waiting", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": []},
     {"id": "done", "label": "done today", "chip": "󰗠", "store": "~/.agent/queue/done/", "bound": null, "doc": "~/.config/agentctl/QUEUE.md#work-ledger", "table": "flow/state", "switch": null, "actions": ["item-reopen"]}
   ],
   "points": ["want"],

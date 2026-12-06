@@ -298,6 +298,7 @@ fn router(state: Shared) -> Router {
         .route("/api/log/history", get(log_history))
         .route("/api/home", get(home_board))
         .route("/api/home/waiting", get(home_waiting))
+        .route("/api/home/need", get(home_need))
         .route("/api/home/proposals", get(proposals::list))
         .merge(head_routes())
         .route("/api/briefing", get(briefing_night))
@@ -1001,6 +1002,24 @@ async fn home_waiting(State(s): State<Shared>) -> ApiResult<Json<hub_core::home:
     home_read(&s)
         .await
         .map(|h| Json(h.waiting()))
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
+#[derive(Deserialize)]
+struct ItemQuery {
+    item: String,
+}
+
+/// The Needs you row that stands for one queue item (`Home::need_for`), null when none does: the
+/// Flow tab's waiting part draws that row's card on the opened item, so it answers and parks
+/// through the same routes as Home, from the one list.
+async fn home_need(
+    State(s): State<Shared>,
+    Query(q): Query<ItemQuery>,
+) -> ApiResult<Json<Option<serde_json::Value>>> {
+    home_read(&s)
+        .await
+        .map(|h| Json(h.need_for(&q.item)))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 

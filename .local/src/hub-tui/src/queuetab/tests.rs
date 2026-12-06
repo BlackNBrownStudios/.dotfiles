@@ -953,6 +953,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     tab,
                     state,
                     section,
+                    only: "",
                 }),
                 stop: None,
                 facts: vec![],

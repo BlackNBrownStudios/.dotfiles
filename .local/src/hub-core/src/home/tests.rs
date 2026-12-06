@@ -510,6 +510,21 @@ fn an_ask_stands_for_its_session_and_its_queue_item_once() {
     // The session row takes its queue item's words, and its age from the idle minutes.
     assert_eq!(h.needs[1].text, "Do dialog");
     assert_eq!(h.needs[1].since, Some(NOW - 180));
+    // Each waiting item finds the one row that stands for it, as the pages receive a row (the
+    // Flow tab's waiting part draws its card from it).
+    let row_for = |slug| {
+        h.need_for(slug)
+            .map(|v| (v["kind"].clone(), v["id"].clone(), v["label"].is_string()))
+    };
+    assert_eq!(row_for("asked"), Some((json!("ask"), json!("a1"), true)));
+    assert_eq!(
+        row_for("dialog"),
+        Some((json!("session"), json!("hub/dotfiles:2"), true))
+    );
+    assert_eq!(row_for("lone"), Some((json!("queue"), json!("lone"), true)));
+    // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
+    assert_eq!(row_for("busy"), None);
+    assert_eq!(row_for("nope"), None);
     let run = running(&state(), &q, None);
     assert_eq!(run.len(), 1);
     let p = run[0].phases.as_ref().unwrap();

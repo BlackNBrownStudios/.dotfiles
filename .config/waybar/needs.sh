@@ -6,8 +6,8 @@
 # agents/<host>/summary/overview from every host with `hub`; a host off the fleet lease counts from a
 # state file that stopped, so the newest `as_of` (the fleet state's generated_epoch) wins.
 # Bar: "!:N" coloured by the card's level (green 0, amber above). The hover: the count and its kind
-# split, the oldest rows, and when and where it was counted. No card, or one older than STALE_SECS,
-# reads "!:?" in amber, never a 0 (dashboards.md rule 6). Click opens the hub on Home.
+# split, and when and where it was counted (Home's Needs you is the one list; click opens it). No card, or one older than STALE_SECS,
+# reads "!:?" in amber, never a 0 (dashboards.md rule 6).
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -53,13 +53,6 @@ case "$level" in ok) lv=0 ;; red) lv=2 ;; *) lv=1 ;; esac
 tip="<b>Needs you</b>  $count waiting on you"
 [ -n "$split" ] && tip+=$'\n'"$(pango_esc "$split")"
 [ -n "$error" ] && tip+=$'\n'"$(paint "$C_YEL" "$(pango_esc "not all read: $error")")"
-rows="$(jq -r '.doc.needs.lists[]? | select(.head == "Oldest") | .rows[] | "\(.text)\t\(.sub)"' <<< "$best")"
-if [ -n "$rows" ]; then
-  tip+=$'\n\n'"<b>Oldest</b>"
-  while IFS=$'\t' read -r text sub; do
-    tip+=$'\n'"$(pango_esc "$text")$([ -n "$sub" ] && printf '  %s' "$(paint "$C_DIM" "$(pango_esc "$sub")")")"
-  done <<< "$rows"
-fi
 tip+=$'\n\n'"$(paint "$C_DIM" "counted $(date -d "@$as_of" +%H:%M) on $(pango_esc "$host"); click for the hub")"
 
 emit "$(paint "${LEVEL_COLOUR[$lv]}" "!:$count")" "$tip" "${LEVEL_CLASS[$lv]}"

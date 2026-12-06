@@ -406,14 +406,18 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
     ));
     out.push(Line::raw(""));
-    out.push(sec_head("OPEN ASKS", &s.asks.len().to_string(), "", p, w));
-    for hub_core::boards::Ask { id, title, .. } in s.asks.iter().take(KNOWLEDGE_SHOWN) {
-        out.extend(wrapped(&format!("  {id}  "), title.full(), p.dim(), p, w));
-    }
-    out.extend(crate::fmt::older(
-        s.asks.len(),
-        s.asks.len().min(KNOWLEDGE_SHOWN),
+    // Home's Needs you is the one list of asks: the project's open asks are a count pointing there.
+    let on_home = if s.asks.is_empty() {
+        ""
+    } else {
+        "  on Home's Needs you"
+    };
+    out.push(sec_head(
+        "OPEN ASKS",
+        &s.asks.len().to_string(),
+        on_home,
         p,
+        w,
     ));
     out.push(Line::raw(""));
     out.push(sec_head("QUEUE", &s.queue.len().to_string(), "", p, w));

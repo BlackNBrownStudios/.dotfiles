@@ -123,8 +123,9 @@ impl Cache {
 
 /// The view over the list: the keys the page keeps in its URL (`#flow/state?s=ready&q=`): the
 /// search, the picked state's chip (`s`: ready, running or on a PR, the rail's pick), its sort,
-/// direction and page, `stuck=1` (only the stuck rows of that state), and `sel`, an item a link
-/// opens: with no `pg`, the page that holds it is the one served.
+/// direction and page, `only` (the one filter on that state's rows: `stuck`, or `waiting`, the
+/// running state's waiting part), and `sel`, an item a link opens: with no `pg`, the page that
+/// holds it is the one served.
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct QueueQuery {
@@ -133,22 +134,22 @@ pub struct QueueQuery {
     pub sort: String,
     pub dir: String,
     pub pg: String,
-    pub stuck: String,
+    pub only: String,
     pub sel: String,
 }
 
 /// The states whose items the Flow tab's one table lists, by their chip: the rail's up next,
-/// running, on a PR and done today. What waits on the human is Home's, the days before today Log's.
+/// running (its waiting part under `only=waiting`), on a PR and done today. The days before today
+/// are Log's.
 pub(crate) const PICKS: [&str; 4] = ["ready", "running", "on a PR", "done"];
 
-/// The chip of the state an item is in, when the table lists that state.
-fn pick_of(state: hub_queue::State) -> Option<&'static str> {
+/// The chip of the state an item is in: a waiting item is running's waiting part.
+fn pick_of(state: hub_queue::State) -> &'static str {
     match state {
-        hub_queue::State::Queued => Some("ready"),
-        hub_queue::State::Running => Some("running"),
-        hub_queue::State::Review => Some("on a PR"),
-        hub_queue::State::Done => Some("done"),
-        _ => None,
+        hub_queue::State::Queued => "ready",
+        hub_queue::State::Running | hub_queue::State::Waiting => "running",
+        hub_queue::State::Review => "on a PR",
+        hub_queue::State::Done => "done",
     }
 }
 
@@ -181,12 +182,14 @@ pub async fn list(
 }
 
 /// The picked state's rows (`state`, one of `PICKS`: the `s` asked, else the state of the item
-/// `sel` names, else up next; an old `s=stuck` is running with `stuck`) under the shared view,
-/// sorted stuck first and paged at `layout`'s `flow/state` size, with the controls that drew them
-/// (`table`: the search and the project and priority dropdowns; the state is the rail's pick, so
-/// no chips). `all` and `stuck` count the state's rows and its stuck ones under the search, for
-/// the `[all N] [stuck M]` filter, and `stuck_on` says the filter is on. `needs_you` counts every waiting item whatever the
-/// view, for the tab's badge; `sel` is the item a link opened, from any day (the done chip lists only today's).
+/// `sel` names, else up next; an old `s=stuck` is running with `only=stuck`) under the shared
+/// view, sorted stuck first and paged at `layout`'s `flow/state` size, with the controls that drew
+/// them (`table`: the search and the project and priority dropdowns; the state is the rail's pick,
+/// so no chips). `all` and `stuck` count the state's rows and its stuck ones under the search, and
+/// on running `waiting` counts its waiting part (the `needs you` view's rows), for the
+/// `[all N] [stuck M] [waiting K]` filter; `only` is the filter on (`Only::of`). `needs_you` counts
+/// every waiting item whatever the view, for the tab's badge; `sel` is the item a link opened, from
+/// any day (the done chip lists only today's), and a waiting one opens under running's waiting part.
 fn render(
     items: Vec<Item>,
     q: &QueueQuery,
@@ -208,16 +211,21 @@ fn render(
     let sel_view = sel.map(|r| row_view(r, now));
     let old_stuck = q.s.eq_ignore_ascii_case("stuck");
     let state = state_of(q, old_stuck, sel);
-    // Up next has no stuck rows and draws no stuck tiles, so the filter is off there.
-    let stuck_on = state != "ready" && (old_stuck || q.stuck == "1");
+    let only = Only::of(q, old_stuck, state, sel);
     let view = View::new::<QueueRow>(&q.q, state, &q.sort, &q.dir);
     let (mut shown, mut table) = view.summary(&rows);
     let stuck = shown.iter().filter(|r| r.stuck()).count();
     let all = shown.len();
-    if stuck_on {
-        shown.retain(|r| r.stuck());
-        table.shown = shown.len();
+    // Running's waiting part: the rows waiting on the human, under the same search and sort.
+    let waits = (state == "running")
+        .then(|| View::new::<QueueRow>(&q.q, "needs you", &q.sort, &q.dir).apply(&rows));
+    let waiting = waits.as_ref().map(Vec::len);
+    match only {
+        Only::All => {}
+        Only::Stuck => shown.retain(|r| r.stuck()),
+        Only::Waiting => shown = waits.unwrap_or_default(),
     }
+    table.shown = shown.len();
     table.states.clear();
     table.legend = None;
     table.links = table::links(&shown);
@@ -236,10 +244,45 @@ fn render(
         "items": shown.iter().map(|r| row_view(r, now)).collect::<Vec<_>>(),
         "all": all,
         "stuck": stuck,
-        "stuck_on": stuck_on,
+        "waiting": waiting,
+        "only": only.word(),
         "needs_you": needs_you,
         "sel": sel_view,
     })
+}
+
+/// The one filter on the picked state's rows, the page's `[all N] [stuck M] [waiting K]` tiles.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Only {
+    All,
+    Stuck,
+    Waiting,
+}
+
+impl Only {
+    /// The `only` asked, where the state has that tile: stuck on any state but up next, which has
+    /// no stuck rows; waiting on running alone. An old `s=stuck` is stuck, and with no `s` a link
+    /// to a waiting item opens the waiting part it is in.
+    fn of(q: &QueueQuery, old_stuck: bool, state: &str, sel: Option<&QueueRow<'_>>) -> Only {
+        let sel_waits =
+            q.s.trim().is_empty() && sel.is_some_and(|r| r.item.state == hub_queue::State::Waiting);
+        match q.only.as_str() {
+            _ if old_stuck => Only::Stuck,
+            "stuck" if state != "ready" => Only::Stuck,
+            "waiting" if state == "running" => Only::Waiting,
+            _ if sel_waits => Only::Waiting,
+            _ => Only::All,
+        }
+    }
+
+    /// The word the URL and the page carry: "" for no filter.
+    fn word(self) -> &'static str {
+        match self {
+            Only::All => "",
+            Only::Stuck => "stuck",
+            Only::Waiting => "waiting",
+        }
+    }
 }
 
 /// The state the table lists: the `s` asked, an old `s=stuck` as running, else the state of the
@@ -249,7 +292,7 @@ fn state_of(q: &QueueQuery, old_stuck: bool, sel: Option<&QueueRow<'_>>) -> &'st
         .into_iter()
         .find(|c| c.eq_ignore_ascii_case(q.s.trim()))
         .or_else(|| old_stuck.then_some("running"))
-        .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
+        .or_else(|| sel.map(|r| pick_of(r.item.state)))
         .unwrap_or("ready")
 }
 
@@ -581,7 +624,7 @@ mod tests {
                 "sort" => q.sort = v,
                 "dir" => q.dir = v,
                 "pg" => q.pg = v,
-                "stuck" => q.stuck = v,
+                "only" => q.only = v,
                 "sel" => q.sel = v,
                 _ => panic!("the page sends no {k}"),
             }
@@ -648,8 +691,8 @@ mod tests {
             v["needs_you"], 1,
             "the badge counts waiting whatever the view"
         );
-        // NEGATIVE CONTROL: a chip the table does not list (waiting is Home's) falls back to up
-        // next, never to an empty or a mixed table.
+        // NEGATIVE CONTROL: a chip the table does not list (waiting is running's part, under
+        // `only=waiting`) falls back to up next, never to an empty or a mixed table.
         for s in ["needs%20you", "all", "nonsense"] {
             let v = render(mixed(), &qs(&format!("s={s}")), now);
             assert_eq!(
@@ -717,12 +760,12 @@ mod tests {
             "the chip counts what the filter keeps"
         );
         assert_eq!(all["table"]["shown"], 2);
-        assert_eq!(all["stuck_on"], false);
-        let on = render(items.clone(), &qs("s=running&stuck=1"), now);
+        assert_eq!(all["only"], "");
+        let on = render(items.clone(), &qs("s=running&only=stuck"), now);
         assert_eq!(slugs(&on), stuck);
         assert_eq!(
-            (&on["table"]["shown"], &on["stuck_on"]),
-            (&stuck.len().into(), &true.into())
+            (&on["table"]["shown"], &on["only"]),
+            (&stuck.len().into(), &"stuck".into())
         );
         assert_eq!(
             (&on["stuck"], &on["all"]),
@@ -732,13 +775,59 @@ mod tests {
         // An old `#flow/stuck` link (`s=stuck`) is running with the filter on.
         let old = render(items, &qs("s=stuck"), now);
         assert_eq!(
-            (&old["state"], &old["stuck_on"]),
-            (&"running".into(), &true.into())
+            (&old["state"], &old["only"]),
+            (&"running".into(), &"stuck".into())
         );
         assert_eq!(slugs(&old), stuck);
         // NEGATIVE CONTROL: up next draws no stuck tiles, so the filter cannot strand it empty.
-        let ready = render(vec![], &qs("s=ready&stuck=1"), now);
-        assert_eq!(ready["stuck_on"], false);
+        let ready = render(vec![], &qs("s=ready&only=stuck"), now);
+        assert_eq!(ready["only"], "");
+    }
+
+    #[test]
+    fn running_filters_to_its_waiting_part_and_a_waiting_item_opens_there() {
+        let now = at("2026-11-06T12:00:00Z");
+        let all = render(mixed(), &qs("s=running"), now);
+        assert_eq!(
+            slugs(&all),
+            ["r1"],
+            "ALL is the running rows, the rail's running count"
+        );
+        assert_eq!((&all["all"], &all["waiting"]), (&1.into(), &1.into()));
+        let w = render(mixed(), &qs("s=running&only=waiting"), now);
+        assert_eq!(slugs(&w), ["w1"]);
+        assert_eq!(
+            (&w["state"], &w["only"], &w["table"]["shown"]),
+            (&"running".into(), &"waiting".into(), &1.into())
+        );
+        assert_eq!(w["all"], 1, "the counts are taken before the filter");
+        // The search reaches the waiting part too.
+        let none = render(
+            mixed(),
+            &qs("s=running&only=waiting&q=project:dotfiles"),
+            now,
+        );
+        assert!(slugs(&none).is_empty());
+        assert_eq!(none["waiting"], 0);
+        // A link to a waiting item (`#flow/w1`) opens running's waiting part, where it is listed.
+        let linked = render(mixed(), &qs("sel=w1"), now);
+        assert_eq!(
+            (&linked["state"], &linked["only"], slugs(&linked)),
+            (&"running".into(), &"waiting".into(), vec!["w1".to_string()])
+        );
+        // NEGATIVE CONTROL: only running has a waiting part; another state keeps its own rows and
+        // counts none, and a link that names its state keeps the filter it asked for.
+        let pr = render(mixed(), &qs("s=on%20a%20PR&only=waiting"), now);
+        assert_eq!(
+            (&pr["only"], slugs(&pr)),
+            (&"".into(), vec!["p1".to_string()])
+        );
+        assert!(pr["waiting"].is_null());
+        let asked = render(mixed(), &qs("sel=w1&s=running"), now);
+        assert_eq!(
+            (&asked["only"], slugs(&asked)),
+            (&"".into(), vec!["r1".to_string()])
+        );
     }
 
     #[test]
@@ -747,7 +836,7 @@ mod tests {
         let v = render(mixed(), &qs("q=project:playground"), now);
         assert!(
             slugs(&v).is_empty(),
-            "w1 waits on the human: Home's, not this table's"
+            "w1 is running's waiting part, not up next's"
         );
         let items = hub_queue::parse(concat!(
             r#"{"slug":"a","state":"queued","project":"x","queued":"2026-11-06T09:00:00Z","task":"feat: a"}"#,

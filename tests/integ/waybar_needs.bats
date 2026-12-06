@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
 # needs.sh: the waybar Needs you chip, Home's one count of what only the human can do, read from the
 # `needs` card that rides the retained agents/<host>/summary/overview (`hub phone --json`). What these
-# pin: the bar is "!:N" coloured by the card's level, the hover its kind split and oldest rows; the
+# pin: the bar is "!:N" coloured by the card's level, the hover its kind split and no copy of the list; the
 # newest as_of wins over a host whose state stopped; a count of 0 is a green 0 that still shows; no
 # card, or one older than STALE_SECS, reads "!:?" in amber, never a 0; a card that could not read
 # every source is amber and says what.
@@ -36,7 +36,7 @@ send() {
     "$1" "$2" "$3" "$4" "$err" "$3" "$4" >> "$FX/msgs"
 }
 
-@test "the bar is the card's count in its level's colour, and the hover its split and oldest rows" {
+@test "the bar is the card's count in its level's colour, and the hover its split, never a copy of the list" {
   send main 99940 55 warn
   run "$MODULE"
   assert_success
@@ -45,8 +45,9 @@ send() {
   run tip
   assert_line --index 0 "<b>Needs you</b>  55 waiting on you"
   assert_line --index 1 "Question 55"
-  assert_line --index 2 "<b>Oldest</b>"
-  assert_line --index 3 "Answer the &lt;deploy&gt; ask  <span color='#7f7f7f'>2h dotfiles</span>"
+  # Home's Needs you is the one list: a card that still carries rows (an older host) draws none.
+  refute_output --partial "Oldest"
+  refute_output --partial "deploy"
   assert_output --partial "on main; click for the hub"
   grep -q -- "-t agents/+/summary/overview --retained-only" "$FX/sub.args"
 }
