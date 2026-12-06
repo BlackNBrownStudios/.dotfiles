@@ -979,6 +979,28 @@ gate_ledger() {
   assert_output --partial 'not merged: feat/a x5'
 }
 
+@test "gate_line: a Forgejo-canonical worktree proves on its forgejo remote, not a lagging GitHub origin" {
+  slot_fixture
+  editor_parents
+  gate_rows() { :; }
+  gate_ledger
+  # wt-b's squash is on the forgejo remote only; origin is the GitHub mirror, still at the base.
+  local b="$WORKTREE_ROOT/wt-b" base
+  base="$(git -C "$b" rev-parse origin/main~1)"
+  git -C "$b" remote rename origin forgejo
+  git -C "$b" remote set-url forgejo https://git.example.test/o/r.git
+  git -C "$b" remote add origin https://github.com/o/r.git
+  git -C "$b" update-ref refs/remotes/origin/main "$base"
+  mkdir -p "$b/.forgejo/workflows" && : > "$b/.forgejo/workflows/mirror-to-github.yaml"
+  SO_FORGEJO_HOSTS=git.example.test run gate_line
+  assert_output --partial 'not merged: feat/a x5'
+  refute_output --partial 'feat/b'
+  # the same worktree with no marker and no listed host proves on origin, where feat/b is not merged
+  rm "$b/.forgejo/workflows/mirror-to-github.yaml"
+  SO_FORGEJO_HOSTS= run gate_line
+  assert_output --partial 'feat/b x5'
+}
+
 @test "gate_line: --gate runs it from main, and no seat file prints no gate line" {
   slot_fixture
   editor_parents

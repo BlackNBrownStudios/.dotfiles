@@ -210,10 +210,12 @@ row_last() {
       .[$e.k] = ([.[$e.k] // 0, $e.t] | max))'
 }
 
-# orphan_grace -> the seconds the reap's orphan pass leaves a started row alone (DISPATCH_REAP_GRACE), which a row
-# must stay orphaned across counts before board_orphan_started counts it (orphans_held). Unset or unreadable is 0,
-# the strict count: an over-count, never a hidden orphan (ar-6517).
-orphan_grace() {
+# reap_grace -> the seconds the reap leaves a landing's two writes alone (DISPATCH_REAP_GRACE): a row must stay orphaned
+# across counts that long before board_orphan_started counts it (orphans_held), and an item must have finished that long
+# ago before merged_open_rows counts its open row, since every landing moves its item to done before it closes the row
+# (agent-land, agent-queue close_row_on_item, fleet-dispatch close_row) and a count between the two read a landing still
+# running as a lost close (ar-6521). Unset or unreadable is 0, the strict count: an over-count, never a hidden one (ar-6517).
+reap_grace() {
   local g
   g=$(dispatch_conf_value "$BENCH_DISPATCH_CONF" DISPATCH_REAP_GRACE 2>/dev/null) && [[ "$g" =~ ^[0-9]+$ ]] || g=0
   echo "$g"
@@ -252,7 +254,7 @@ orphan_sight() {
 }
 
 # orphans_held <now>: chain_links' lines through, with board_orphan_started's rows (a JSON array) turned into the count
-# of those seen orphaned on every count for orphan_grace or longer, the orphan pass's own first-sighting rule
+# of those seen orphaned on every count for reap_grace or longer, the orphan pass's own first-sighting rule
 # (unstart_orphans; orphan_sight keeps the sightings), so a row that stops being one drops out. The KPI joins the queue
 # and the board, each written and synced on its own, so one read can catch a row between two writes (a close after its
 # item's move to done, a start before its add, a gated owner missing from one read of a board a sync is rewriting); each
@@ -264,7 +266,7 @@ orphans_held() {
   rows=$(sed -n 's/^board_orphan_started=\(\[.*\]\)$/\1/p' <<<"$links")
   if [ -n "$rows" ]; then
     firsts=$(orphan_sight "$t" "$rows") \
-      && n=$(jq --argjson t "$t" --argjson g "$(orphan_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
+      && n=$(jq --argjson t "$t" --argjson g "$(reap_grace)" '[.[] | select(. <= $t - $g)] | length' <<<"$firsts") || n='?'
     links=$(sed "s/^board_orphan_started=.*/board_orphan_started=$n/" <<<"$links")
   fi
   printf '%s\n' "$links"
@@ -299,7 +301,7 @@ orphans_unless_behind() {
 }
 
 # orphan_started_rows <now> -> "<project>:<id>" of each row board_orphan_started counts, one a line: orphaned now and
-# first seen orphaned orphan_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the
+# first seen orphaned reap_grace or more before <now> ($DIR/chain.orphans.tsv, read only); rc 1 when the board or the
 # queue cannot be read
 orphan_started_rows() {
   local t=$1 board items rows
@@ -307,7 +309,7 @@ orphan_started_rows() {
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || return 1
   rows=$(jq -c --slurpfile a <(printf '%s' "$items") --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ"'
      .rows | orphan_started($a[0]; $g) | map("\(.project):\(.id)")' <<<"$board") || return 1
-  orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(orphan_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
+  orphan_firsts "$t" "$rows" | jq -r --argjson t "$t" --argjson g "$(reap_grace)" 'to_entries[] | select(.value <= $t - $g) | .key'
 }
 
 # chain_links <now> -> the link KPIs read from the queue, the board, the projects and the CI rows
@@ -323,7 +325,7 @@ chain_links() {
     'map(select(.merged_epoch > ([$t - $d * 86400, $fix] | max) and .merged_epoch <= $t))')
   links=$(jq -rn --argjson t "$t" --argjson days "$CHAIN_DAYS" --slurpfile a <(printf '%s' "$active") --slurpfile d <(printf '%s' "$done") \
      --slurpfile b <(printf '%s' "$board") --slurpfile p <(printf '%s' "$projects") \
-     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
+     --slurpfile c <(printf '%s' "$ci") --slurpfile r <(printf '%s' "$reopens") --argjson fix "$FIX_SINCE" --argjson grace "$(reap_grace)" --slurpfile g <(plan_gated_rows "$board") "$JQ_LIB$ROW_OWNED_JQ$ORPHAN_STARTED_JQ$rt"'
     # ? is a source it could not read; - is a share over nothing (an empty window), read but empty
     def n($v): if $v == null then "?" else $v end;
     def share($a; $b): ratio($a; $b) // "-";
@@ -351,7 +353,7 @@ chain_links() {
         else ($a | map((rowkey | strings), ((.takes // "") | split(" ")[] | select(. != ""))) | map(ascii_downcase) | INDEX(.)) as $worked
           | $d | map(select(landed)
             | ((.finished // "") | fromdateiso8601? // null) as $f
-            | select($f == null or $f >= $fix)
+            | select($f == null or ($f >= $fix and $f <= $t - $grace))
             | select(any(rowkey | strings; $open[.] != null and $worked[ascii_downcase] == null and $parents[split(":")[-1] | ascii_downcase] == null
                 and ($f == null or (([$reopens[.] // 0, ($open[.] | reopened_at)] | max) <= $f
                   and ($open[.].requested != true

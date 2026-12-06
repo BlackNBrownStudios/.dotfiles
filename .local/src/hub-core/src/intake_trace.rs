@@ -100,6 +100,10 @@ pub struct Line {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
     pub steps: Vec<Step>,
+    /// Each of its events' words folded (`fold_line`), the key a waiting line finds it by
+    /// (`intake_review`); not shown.
+    #[serde(skip)]
+    pub words: Vec<String>,
 }
 
 /// What a read gives: the lines, attention first, and what went wrong reading.
@@ -626,6 +630,10 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
+        words: evs
+            .iter()
+            .map(|(e, _)| agent_core::lines::fold_line(&e.text))
+            .collect(),
     }
 }
 
