@@ -388,22 +388,49 @@ rules_source() {
   [ ! -f "$real" ] || REPLY=$real
 }
 
+# rules_shared_heads -> each plain command that heads two or more measures' pipelines (`<head> | <filter>`), one a line.
+# 13 hook rows each ran the same 3 to 9 s `agentctl-session-outcomes worst --by hook`, and the Stack read took 105 s (ar-7784).
+rules_shared_heads() {
+  local cmd head
+  jq -r '.measure // empty | gsub("\n"; " ")' "$RULES_REGISTER" | while IFS= read -r cmd; do
+    head=${cmd%% | *}
+    [ "$head" != "$cmd" ] && [[ $head =~ ^[[:alnum:]\ _./~=:,-]+$ ]] && printf '%s\n' "$head"
+  done | sort | uniq -d
+}
+
+# rules_measure <cmd> -> REPLY the last line it printed, returning its exit (124: timed out), its stderr in rules_states'
+# $err. A shared head (rules_shared_heads) runs once a read, kept under $srcs in rules_states' `heads`, and each row's
+# filter reads its output; the head's stderr comes first, as in the one pipeline, so a rate limit it hit still reads.
+rules_measure() {
+  local cmd=$1 head=${1%% | *} out hrc rc
+  if [ -z "$shared_read" ]; then
+    shared_read=1
+    while IFS= read -r out; do shared[$out]=1; done < <(rules_shared_heads)
+  fi
+  if [ -z "$head" ] || [ -z "${shared[$head]+x}" ]; then
+    REPLY=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
+    return
+  fi
+  if [ -z "${heads[$head]+x}" ]; then
+    out="$srcs/head.${#heads[@]}"
+    timeout "$RULES_MEASURE_TIMEOUT" bash -c "$head" >"$out" 2>"$out.err" </dev/null
+    heads[$head]="$? $out"
+  fi
+  read -r hrc out <<<"${heads[$head]}"
+  REPLY=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$err.f" | tail -1; exit "${PIPESTATUS[0]}")
+  rc=$?
+  cat "$out.err" "$err.f" >"$err"
+  [ "$hrc" != 124 ] || { REPLY=; return 124; }
+  return "$rc"
+}
+
 # rules_states -> each register row, one JSON object a line, with form, anchored, value, limited, err, holds, moved, dead, restates, state.
 rules_states() {
   [ -s "$RULES_REGISTER" ] || return 0
-  local src anchor cmd enf value anchored limited err enforcer why rc text srcs head out hrc
-  local -A RULES_SRC_REF=() texts=() seen=() shared=() heads=()
+  local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
+  local -A RULES_SRC_REF=() texts=() shared=() heads=()
   err=$(mktemp) || return 1
   srcs=$(mktemp -d) || { rm -f "$err"; return 1; }
-  # A plain command that heads two or more measures' pipelines (`<head> | <filter>`) runs once per
-  # read, and each row's filter reads its output: 13 hook rows ran the same 3 to 9 s
-  # `agentctl-session-outcomes worst --by hook` each, and the Stack tab's read took 105 s (ar-7784).
-  while IFS= read -r cmd; do
-    head=${cmd%% | *}
-    [ "$head" != "$cmd" ] && [[ $head =~ ^[[:alnum:]\ _./~=:,-]+$ ]] || continue
-    [ -z "${seen[$head]+x}" ] || shared[$head]=1
-    seen[$head]=1
-  done < <(jq -r '.measure // empty | gsub("\n"; " ")' "$RULES_REGISTER")
   while IFS=$'\x1f' read -r src anchor cmd enf; do
     src="${src/#\~/$HOME}"
     # Keyed with a leading @, so a row with no source is a key too.
@@ -417,24 +444,8 @@ rules_states() {
     else anchored=false
     fi
     value="" limited=false why=""
-    head=${cmd%% | *}
-    if [ -n "$cmd" ] && [ -n "${shared[$head]+x}" ]; then
-      if [ -z "${heads[$head]+x}" ]; then
-        out="$srcs/head.${#heads[@]}"
-        timeout "$RULES_MEASURE_TIMEOUT" bash -c "$head" >"$out" 2>"$out.err" </dev/null
-        heads[$head]="$? $out"
-      fi
-      read -r hrc out <<<"${heads[$head]}"
-      # The head's stderr comes first, as in the one pipeline, so a rate limit it hit still reads.
-      value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$err.f" | tail -1; exit "${PIPESTATUS[0]}")
-      rc=$?
-      cat "$out.err" "$err.f" >"$err"
-      if [ "$hrc" = 124 ]; then rc=124 value=""; fi
-    elif [ -n "$cmd" ]; then
-      value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
-      rc=$?
-    fi
     if [ -n "$cmd" ]; then
+      rules_measure "$cmd"; rc=$? value=$REPLY
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
         || grep -i 'github\.com' "$err" | grep -qiE "$RULES_UNANSWERED_RE"; then
