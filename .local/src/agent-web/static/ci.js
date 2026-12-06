@@ -50,7 +50,7 @@ function runsTable(o) {
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
       `<td class="n">${when(r.started)}</td><td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
-      `<td class="wrap">${tblLink(L.workflow, r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
+      `<td class="wrap">${tblLink(L.workflow, r.name)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
       `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
     return open ? tr + `<tr class="wdet"><td colspan="11">${runDetail(r, t, folds)}</td></tr>` : tr;
@@ -138,6 +138,8 @@ function runDetail(r, o, folds) {
   const d = read && read.d, page = d && d.page;
   const summary = `<div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>` +
     kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
+    // The run's own name when it carries arguments the WORKFLOW cell drops (hub_core::builds::timed_as).
+    (r.workflow !== r.name ? kvLine("Named", esc(r.workflow)) : "") +
     kvLine("Event", esc(r.event)) + kvLine("Class", esc(r.class || "-")) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
     kvLine("Release", rel) + (read ? runHeader(read) : "");
   const own = o === runst ? "run" : "bld";
@@ -501,16 +503,20 @@ function laneRuns(d, l) {
   const dflt = `<option value="${others.join(",")}"${l.pinned ? "" : " selected"}>default (latest nightly)</option>`;
   const opts = dflt + l.runs.map((r) => `<option value="${[...others, r.id].join(",")}"${l.pinned && r.id === l.run.id ? " selected" : ""}>${esc(`${r.branch} ${r.sha} ${r.event === "schedule" ? "nightly " : ""}${r.state}, ${ago(r.started)} ago`)}</option>`).join("");
   const link = /^https:/.test(l.run.url || "") ? ` <a href="${esc(l.run.url)}" target="_blank" rel="noopener">Open run</a>` : "";
-  return `<div class="cline"><select data-twin="run" aria-label="CI run of ${esc(l.workflow)}">${opts}</select>${link}</div>`;
+  return `<div class="cline"><select data-twin="run" aria-label="CI run of ${esc(laneName(l))}">${opts}</select>${link}</div>`;
 }
 
+// A lane's name: its workflow file without the `.github/workflows/` path or the extension.
+const laneName = (l) => l.workflow.replace(/^.*\//, "").replace(/\.ya?ml$/, "");
+
 // One lane: its workflow, its run and what it counted, then its suites. A lane with no run, or
-// none that left results, still shows its name and says why.
+// none that left results, still shows its name and says why. A lone lane's counts are the TESTS
+// tile's, so only a lane among several says its own.
 function laneBlock(d, l, i) {
   const t = l.table, rows = l.rows || [];
-  let html = secHead(`tests-${i}`, l.workflow, l.run ? tblCount(t) : null, l.totals.failed_suites > 0 ? "bad" : "", "h3");
+  let html = secHead(`tests-${i}`, laneName(l), l.run ? tblCount(t) : null, l.totals.failed_suites > 0 ? "bad" : "", "h3");
   if (!l.run) return html + `<div class="panel muted">${esc(l.note)}</div>`;
-  html += laneRuns(d, l) + `<div class="cline ${l.totals.failed ? "bad" : ""}">${esc(l.says)}</div>`;
+  html += laneRuns(d, l) + ((d.lanes || []).length > 1 ? `<div class="cline ${l.totals.failed ? "bad" : ""}">${esc(l.says)}</div>` : "");
   if ((l.errors || []).length) html += `<div class="panel down">${l.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
   const note = l.note ? `<div class="panel muted">${esc(l.note)}</div>` : "";
   if (l.fold) return html + `<div class="panel"><button class="btn sm" data-ts="passed" title="list the passing suites">${esc(l.fold)}</button></div>`;

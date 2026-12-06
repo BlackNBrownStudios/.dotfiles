@@ -348,6 +348,8 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 .ci { font-weight: 600; }
 .ci.pass { color: var(--b-done); } .ci.fail { color: var(--b-needs); } .ci.pending { color: var(--b-stalled); }
 .feed { max-height: 420px; overflow-y: auto; padding: 6px 10px; }
+/* A feed that is its inner tab's whole page grows with the page instead of scrolling in a box. */
+.feed.whole { max-height: none; overflow-y: visible; }
 .fr { display: grid; grid-template-columns: 44px minmax(100px, 220px) minmax(0, 1fr); gap: 10px; padding: 3px 0; border-bottom: 1px solid var(--line); font-size: var(--fs-sm); }
 .fr:last-child { border-bottom: 0; }
 /* Log tab */

@@ -103,6 +103,10 @@ pub struct Run {
     pub id: u64,
     pub attempt: u32,
     pub workflow: String,
+    /// The workflow it pools under (`timed_as`), set by `time`: the WORKFLOW cell, so a run's
+    /// own arguments in its name (`only P.Yard`, a run id) stay on its record, not the table.
+    #[serde(skip_deserializing)]
+    pub name: String,
     /// The workflow's file in the repo (`.github/workflows/tests.yml`), when the forge gives one.
     pub path: String,
     #[serde(deserialize_with = "crate::display::read::name")]
@@ -687,12 +691,20 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
 /// The name a run is timed under: Dependabot's per-update names fold to one per ecosystem, and a
 /// run id or sha in a name drops with the `of` before it (`Tests (delta of 42614501160)` is
 /// `Tests (delta)`), as does a tag after `of` (`Release builds of v0.5.0-x7`, `of web-v1.1.0`
-/// are `Release builds`), so one workflow's runs pool.
+/// are `Release builds`), so one workflow's runs pool. A bracket keeps only its first item: the
+/// rest are this run's arguments (`Tests (affected, only P.Yard, all red)` is `Tests (affected)`).
 pub fn timed_as(workflow: &str, path: &str) -> String {
     if path.starts_with("dynamic/dependabot/") {
         let eco = workflow.split_whitespace().next().unwrap_or_default();
         return format!("Dependabot ({eco})");
     }
+    let workflow = match (workflow.find('('), workflow.rfind(')')) {
+        (Some(o), Some(c)) if o < c => match workflow[o..c].find(',') {
+            Some(k) => format!("{}{}", &workflow[..o + k], &workflow[c..]),
+            None => workflow.to_string(),
+        },
+        _ => workflow.to_string(),
+    };
     let mut out: Vec<String> = Vec::new();
     for word in workflow.split_whitespace() {
         let core = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
@@ -914,7 +926,7 @@ pub fn time_of<'a>(runs: impl IntoIterator<Item = &'a Run>) -> RunTime {
     }
 }
 
-/// Each row's usual time and, running, its ETA, from its workflow's runs in `rows`; it returns
+/// Each row's name (`timed_as`), usual time and, running, its ETA, from its workflow's runs in `rows`; it returns
 /// those per-workflow times (`RunTime`), which only its tests read now. Only a run `verdict` counts is timed: a cancelled or skipped run
 /// stopped early and would pull the median down. A running run past its workflow's p90 turns amber.
 pub fn time(rows: &mut [Run]) -> Vec<RunTime> {
@@ -960,7 +972,9 @@ pub fn time(rows: &mut [Run]) -> Vec<RunTime> {
         })
         .collect();
     for r in rows.iter_mut() {
-        r.usual = usual.get(&key(r)).copied();
+        let k = key(r);
+        r.usual = usual.get(&k).copied();
+        r.name = k.2;
         if r.state != "running" {
             continue;
         }

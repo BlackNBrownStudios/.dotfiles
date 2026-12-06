@@ -308,7 +308,8 @@ pub struct Allowance {
     pub in_force: String,
     /// `default`, `override` or `window to Tue 22:00`.
     pub source: String,
-    pub default: String,
+    /// The default, None when it is the value in force (its source says `default` already).
+    pub default: Option<String>,
     /// `ok`, `warn` (burning over the sustainable rate, within the allowance) or `bad` (over the
     /// allowance): the one verdict both surfaces draw for the burn figure beside it.
     pub level: &'static str,
@@ -375,7 +376,7 @@ pub fn view(s: Result<Settings, String>, burn: &Burn) -> View {
         key: ALLOWANCE_KEY,
         in_force: pct_text(&k.value),
         source: source_text(k),
-        default: pct_text(&k.default),
+        default: (k.source != "default").then(|| pct_text(&k.default)),
         level: level(f.allowed, f.sustain, burn.stale.is_none().then_some(f.burn)),
         lagging: burn.allowance.as_ref().is_some_and(|a| a.lagging),
         allowed: f.allowed,
@@ -651,7 +652,7 @@ mod tests {
         burn.fleet.spare = Some(3);
         let v = view(Ok(conf()), &burn);
         let a = v.allowance.unwrap();
-        assert_eq!((a.in_force.as_str(), a.default.as_str()), ("300%", "400%"));
+        assert_eq!((a.in_force.as_str(), a.default.as_deref()), ("300%", Some("400%")));
         assert_eq!(a.source, format!("window to {}", at(1795586400)));
         assert_eq!((a.level, a.lagging), ("warn", false));
         assert_eq!((a.allowed, a.spare), (Some(6.3), Some(3)));
@@ -665,6 +666,8 @@ mod tests {
         .unwrap();
         let a = view(Ok(c.clone()), &Burn::default()).allowance.unwrap();
         assert_eq!(a.source, "default");
+        // Its source says default, so the default is not said a second time ("400% (default)").
+        assert_eq!(a.default, None);
         let n = c.named().unwrap();
         assert_eq!((n.pct, n.source.as_str()), (400.0, "default"));
     }

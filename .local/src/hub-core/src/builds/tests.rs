@@ -775,6 +775,19 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
         "Steam (dodginballs)"
     );
     assert_eq!(
+        timed_as(
+            "Tests (affected, only P.ShapeCityPlayTests P.HubPlayTests, all red, frame 250 ms)",
+            "x"
+        ),
+        "Tests (affected)",
+        "a bracket's later items are the run's arguments"
+    );
+    assert_eq!(
+        timed_as("Tests (delta of 42614501160, only P.Yard)", "x"),
+        "Tests (delta)"
+    );
+    assert_eq!(timed_as("Lint, then build", "x"), "Lint, then build", "a comma outside a bracket stays");
+    assert_eq!(
         timed_as("Deploy v2", "x"),
         "Deploy v2",
         "a tag folds only after of"
@@ -791,7 +804,8 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
         timed(2, "Tests (delta of 42718497697)", "success", 120),
         timed(3, "Tests (delta of 42862038016)", "failure", 180),
     ];
-    let (_, times) = timed_rows(&lines);
+    let (rows, times) = timed_rows(&lines);
+    assert!(rows.iter().all(|r| r.name == "Tests (delta)"), "each row is named as it pools");
     assert_eq!(times.len(), 1);
     assert_eq!(
         (times[0].workflow.as_str(), times[0].runs),

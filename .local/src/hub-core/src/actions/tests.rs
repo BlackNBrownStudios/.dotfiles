@@ -140,6 +140,20 @@ fn dispatch_times_are_local_and_the_verb_is_the_first_word() {
 }
 
 #[test]
+fn a_labelled_dispatch_line_names_its_verb_once_and_a_bulleted_note_drops_its_bullet() {
+    let a = parse_dispatch(
+        "- 2026-11-04 08:28 reap: queue item x done (merged)\n- 2026-11-04 08:29 adopt-prs: none\n- 2026-11-04 08:30 : odd\n",
+        &pst(),
+    )
+    .0;
+    assert_eq!(verbs(&a), ["reap", "adopt-prs", ":"]);
+    assert_eq!(a[0].text, "queue item x done (merged)");
+    assert_eq!(a[2].text, ": odd", "a bare colon is not a label");
+    let n = parse_shepherd("## 2026-12-06 10:00 UTC pass\n- 10:01 UTC 12-06: - churn: 52 sessions closed\n").0;
+    assert_eq!(n[0].text, "churn: 52 sessions closed");
+}
+
+#[test]
 fn a_notify_ref_is_the_fifth_field_and_a_four_field_row_has_none() {
     let a = parse_notify(
         "2026-11-05T10:00:00-08:00\tnormal\task: x\tSession is free.\ttmux:hub/x-agent-3:1

@@ -159,7 +159,7 @@ test("Consumers start open after Burn, green or red, and the reader's fold stays
   const quiet = show(board({ consumers: consumers() }));
   assert.match(quiet, /<details class="csec" data-k="consumers" id="sec-consumers" open><summary><h2 class="sec">Consumers <span class="n">2<\/span><\/h2><\/summary>/, "green is open, its head a count");
   assert.doesNotMatch(quiet, /MISMATCH:/, "no mismatch, no line");
-  assert.ok(quiet.indexOf("sec-burn") < quiet.indexOf("sec-consumers") && quiet.indexOf("sec-consumers") < quiet.indexOf('data-in="models"'), "after Burn, before Models");
+  assert.ok(quiet.indexOf("sec-burn") < quiet.indexOf("sec-consumers") && quiet.indexOf("sec-consumers") < quiet.indexOf('data-in="tokens"'), "after Burn, before Tokens");
   for (const h of ["consumer", "pri", "runs on", "budget", "spent", "fallback", "status"]) assert.match(quiet, new RegExp(`data-tsort="[a-z_]+" data-tdir="desc" title="sort by ${h}">${h}</button>`), `header ${h}`);
   assert.match(quiet, /<div data-tbl="c"><div id="costs-cons-tiles"><\/div><div class="tqbar"><input id="costs-cons-q" data-tsearch placeholder="search, or priority:low -status:ok"/, "its own search bar, flush on its rows");
   assert.match(quiet, /<div id="costs-cons-body"><div class="panel kb-scroll"><table class="tbl">/);
@@ -428,7 +428,7 @@ test("the burn table ends on hub-core's total row, and has none without one", ()
   assert.doesNotMatch(show(board({ burn: burn() })), /class="tot"/, "the control: no total, no row");
 });
 
-test("the token and Langfuse folds follow the Spend sections, in the Models inner tab", () => {
+test("the token and Langfuse folds follow the Spend sections, in the Tokens inner tab", () => {
   run("cost.open = {}");
   const h = show(board({ tokens: tokens({ langfuse: { figures: lfFigures(), why: null } }), sections: null }));
   const at = (id) => h.indexOf(`id="${id}"`);
@@ -783,10 +783,10 @@ const innerOn = (arg) => { run(`st.arg = ${JSON.stringify(arg)}; st.section = nu
 const shown = (h, id) => !new RegExp(`data-in="${id}" hidden`).test(h) && new RegExp(`data-in="${id}"`).test(h);
 
 test("a URL that names an inner tab opens it, and the others stay hidden", () => {
-  assert.equal(ctx.route("#costs/models").arg, "models");
-  const h = innerOn("models");
-  assert.ok(shown(h, "models") && !shown(h, "spend") && !shown(h, "limits"));
-  assert.match(h, /data-itab="models" class="on" aria-selected="true"/);
+  assert.equal(ctx.route("#costs/tokens").arg, "tokens");
+  const h = innerOn("tokens");
+  assert.ok(shown(h, "tokens") && !shown(h, "spend") && !shown(h, "limits"));
+  assert.match(h, /data-itab="tokens" class="on" aria-selected="true"/);
   assert.match(h, /data-itab="spend" class="" aria-selected="false"/);
 });
 
@@ -796,7 +796,7 @@ test("a missing or unknown inner tab opens Spend, and the fleet figure shows on 
   assert.deepEqual([fleet.arg, fleet.section], ["", undefined], "the retired fleet link opens Spend, which holds the table now");
   run("st.arg = ''; st.section = null");
   const h = show(board({ fleet_cost: { why: null, usd: "$9", cash: "$0", burn: "$9", as_of: 1700000000, stale: false, coverage: "", unpriced: [], foot: "" }, day: liveDay() }));
-  assert.ok(shown(h, "spend") && !shown(h, "limits") && !shown(h, "models"));
+  assert.ok(shown(h, "spend") && !shown(h, "limits") && !shown(h, "tokens"));
   const groupOf = (needle) => { const at = h.indexOf(needle); return h.slice(h.lastIndexOf("data-in=", at), at).match(/data-in="([a-z]+)"/)[1]; };
   assert.equal(groupOf("FLEET 24H"), "spend", "the tile is in Spend's group");
   assert.equal(groupOf('id="sec-sessions"'), "spend", "the spend table is in Spend's group");
@@ -806,16 +806,20 @@ test("a missing or unknown inner tab opens Spend, and the fleet figure shows on 
 });
 
 test("the strip is the first element of the page, on every inner tab", () => {
-  for (const arg of ["", "spend", "models"]) assert.match(innerOn(arg), /^<div id="costs-head"><div class="seg fseg istrip kb-scroll" role="tablist">/, arg || "first");
+  for (const arg of ["", "spend", "tokens"]) assert.match(innerOn(arg), /^<div id="costs-head"><div class="seg fseg istrip kb-scroll" role="tablist">/, arg || "first");
 });
 
 test("an old section link opens the inner tab that holds the section, and still scrolls to it", () => {
   const burn = ctx.route("#costs/burn");
   assert.deepEqual([burn.arg, burn.section], ["limits", "burn"]);
+  // an inner id that is also a section id (tokens) is the inner tab holding it, with no scroll
   const tok = ctx.route("#costs/TOKENS");
-  assert.deepEqual([tok.arg, tok.section], ["models", "tokens"]);
+  assert.deepEqual([tok.arg, tok.section], ["tokens", undefined]);
+  // the inner tab's old name opens it, at its first section
+  const old = ctx.route("#costs/models");
+  assert.deepEqual([old.tab, old.arg, old.section], ["costs", "tokens", "tokens"]);
   const moved = ctx.route("#fleet/tokens");
-  assert.deepEqual([moved.tab, moved.arg, moved.section], ["costs", "models", "tokens"]);
+  assert.deepEqual([moved.tab, moved.arg, moved.section], ["costs", "tokens", "tokens"]);
   assert.equal(ctx.route("#fleet/accounts").arg, "limits");
   // an inner id that is also a section id (spend) is the inner tab holding it
   assert.equal(ctx.route("#costs/spend").arg, "spend");
@@ -827,7 +831,7 @@ test("a count shows beside an inner tab only when above zero", () => {
   assert.doesNotMatch(run(`innerStrip("costs")`), /pill/);
   const h = strip(["burn", "tokens", "langfuse"]);
   assert.match(h, />Limits <span class="pill warn">1<\/span>/);
-  assert.match(h, />Models <span class="pill warn">2<\/span>/);
+  assert.match(h, />Tokens <span class="pill warn">2<\/span>/);
   assert.doesNotMatch(h, />Spend <span/);
 });
 
@@ -835,28 +839,28 @@ test("a link can name an inner tab and a section on another one, and the page sw
   innerOn("limits");
   run("st.tab = 'costs'; st.section = 'langfuse'");
   run("seekSection()");
-  assert.equal(run("st.arg"), "models", "a section on a hidden inner tab opens its tab first");
+  assert.equal(run("st.arg"), "tokens", "a section on a hidden inner tab opens its tab first");
   run("st.section = null; st.arg = ''");
 });
 
 test("switching an inner tab flips the groups in place, with no repaint", () => {
   const mk = (id) => ({ dataset: { in: id }, hidden: id !== "limits" });
-  const groups = ["limits", "spend", "models"].map(mk);
+  const groups = ["limits", "spend", "tokens"].map(mk);
   const btn = (id) => ({ dataset: { itab: id }, classList: { toggle() {} }, setAttribute() {}, tabIndex: 0 });
-  const board = { querySelectorAll: (q) => (q === "[data-in]" ? groups : q === "[data-itab]" ? ["limits", "spend", "models"].map(btn) : []) };
+  const board = { querySelectorAll: (q) => (q === "[data-in]" ? groups : q === "[data-itab]" ? ["limits", "spend", "tokens"].map(btn) : []) };
   const prev = doc.getElementById;
   doc.getElementById = (id) => (id === "costs" ? Object.assign(box, board) : prev(id));
   run("st.tab = 'costs'");
-  run("innerGo('costs', 'models')");
+  run("innerGo('costs', 'tokens')");
   doc.getElementById = prev;
   assert.deepEqual(groups.map((g) => g.hidden), [true, true, false]);
-  assert.equal(run("st.arg"), "models");
+  assert.equal(run("st.arg"), "tokens");
 });
 
 test("a tab button brings back the inner tab that tab last showed; a link without one opens the first", () => {
-  run("lastInner.costs = 'models'");
+  run("lastInner.costs = 'tokens'");
   run("setTab('costs')");
-  assert.equal(run("st.arg"), "models");
+  assert.equal(run("st.arg"), "tokens");
   run("setTab('costs', '')");
   assert.equal(run("st.arg"), "", "a link to #costs names no inner tab");
   run("setTab('costs')");

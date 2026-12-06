@@ -448,7 +448,8 @@ fn timer_every(t: &Listed) -> Option<i64> {
     Some(secs(t.next)? - secs(t.last)?).filter(|e| *e > 0)
 }
 
-/// A systemd `OnCalendar` in words: it is already local. Shapes with no short wording stay as
+/// A systemd `OnCalendar` in words: it is already local, unless it names its zone last, which the
+/// words then name after the time (`10:00 UTC daily`). Shapes with no short wording stay as
 /// written.
 pub fn calendar_words(spec: &str) -> String {
     let s = spec.trim();
@@ -456,14 +457,28 @@ pub fn calendar_words(spec: &str) -> String {
         return s.to_string();
     }
     let mut parts: Vec<&str> = s.split_whitespace().collect();
+    let zone = parts.last().copied().filter(|z| {
+        parts.len() > 1 && z.starts_with(|c: char| c.is_ascii_alphabetic()) && !z.contains(':')
+    });
+    if zone.is_some() {
+        parts.pop();
+    }
+    let tz = zone.map(|z| format!(" {z}")).unwrap_or_default();
     let Some(time) = parts.pop() else {
         return s.to_string();
     };
-    if parts.last().is_some_and(|d| d.contains('-')) && parts.pop() != Some("*-*-*") {
-        return s.to_string();
+    // `*-*-*` is every day; `*-*-02` the 2nd of each month; any other date stays as written.
+    let mut month_day = None;
+    if let Some(date) = parts.last().filter(|d| d.contains('-')) {
+        match date.strip_prefix("*-*-").map(|d| (d, d.parse::<u32>())) {
+            Some(("*", _)) => {}
+            Some((_, Ok(n))) if (1..=31).contains(&n) => month_day = Some(n),
+            _ => return s.to_string(),
+        }
+        parts.pop();
     }
     let day = parts.pop();
-    if !parts.is_empty() {
+    if !parts.is_empty() || (day.is_some() && month_day.is_some()) {
         return s.to_string();
     }
     let t: Vec<&str> = time.split(':').collect();
@@ -472,7 +487,7 @@ pub fn calendar_words(spec: &str) -> String {
         _ => return s.to_string(),
     };
     let min = m.parse::<i32>().ok();
-    if day.is_none() {
+    if day.is_none() && month_day.is_none() {
         match (h, m.split_once('/'), min) {
             ("*", Some((_, n)), _) => return format!("every {}m", n.trim_start_matches('0')),
             ("*", None, Some(min)) => return hourly(min),
@@ -481,8 +496,15 @@ pub fn calendar_words(spec: &str) -> String {
             }
             _ => {}
         }
-        if let (Some((_, n)), Some(0)) = (h.split_once('/'), min) {
-            return format!("every {}h", n.trim_start_matches('0'));
+        // `00/6:17` is every 6 hours at :17 from midnight; another first hour is said.
+        if let (Some((from, n)), Some(min)) = (h.split_once('/'), min) {
+            let n = n.trim_start_matches('0');
+            match from.parse::<i32>() {
+                Ok(0) if min == 0 => return format!("every {n}h"),
+                Ok(0) => return format!("every {n}h at :{min:02}"),
+                Ok(f) => return format!("every {n}h from {}{tz}", hhmm(f * 60 + min)),
+                Err(_) => return s.to_string(),
+            }
         }
     }
     let hours = h
@@ -492,10 +514,26 @@ pub fn calendar_words(spec: &str) -> String {
     match (hours, min) {
         (Some(hours), Some(min)) => {
             let times: Vec<String> = hours.iter().map(|x| hhmm(x * 60 + min)).collect();
-            format!("{} {}", times.join(", "), day.unwrap_or("daily"))
+            let when = match month_day {
+                Some(n) => format!("monthly on the {}", ordinal(n)),
+                None => day.unwrap_or("daily").to_string(),
+            };
+            format!("{}{tz} {when}", times.join(", "))
         }
         _ => s.to_string(),
     }
+}
+
+/// `1st`, `2nd`, `3rd`, `11th`, `22nd`: a day of the month in words.
+fn ordinal(n: u32) -> String {
+    let suffix = match (n % 10, n % 100) {
+        (_, 11..=13) => "th",
+        (1, _) => "st",
+        (2, _) => "nd",
+        (3, _) => "rd",
+        _ => "th",
+    };
+    format!("{n}{suffix}")
 }
 
 /// `schedules-sync`'s state.json: the one parse of it, which the Schedules rows and

@@ -136,9 +136,10 @@ test("the head counts the apps, names what it could not read under it, and folds
   assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Releases <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
-  // When the snapshot was taken is a tile after the state tiles (the Releases tblTab's tiles).
-  const t = run("releasesTiles")(data());
-  assert.match(t, /^<div class="kb-tile" style="--c:var\(--c-other\)"><span class="tl">REFRESHED<\/span><span class="tv">\d\d:\d\d<\/span><span class="ts1">2m ago<\/span>/);
+  // When the snapshot was taken is a quiet line at the apps table's foot, never a tile.
+  assert.match(h, /<div class="muted fold">Read \d\d:\d\d, 2m ago\.<\/div>/);
+  assert.doesNotMatch(h, /REFRESHED/, "a time is not a count");
+  assert.doesNotMatch(h, /older than the collector's cadence/, "a fresh snapshot draws no stale line");
 });
 
 test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {
@@ -146,7 +147,7 @@ test("a snapshot older than the collector's cadence is amber, and a full read dr
   show(data({ ...old, gaps: "" }));
   assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Releases /, "a stale snapshot hues the head");
   assert.doesNotMatch(box.innerHTML, /not read:/);
-  assert.match(run("releasesTiles")(data(old)), /--c:var\(--b-stalled\)/);
+  assert.match(box.innerHTML, /<div class="cline warn">Snapshot taken 2h00m ago, older than the collector's cadence\.<\/div>/, "and says why while it holds");
   show(data({ gaps: "" }));
   assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Releases /, "fresh and fully read: a plain head");
 });
@@ -154,7 +155,7 @@ test("a snapshot older than the collector's cadence is amber, and a full read dr
 test("no snapshot names the error instead of drawing a stale table", () => {
   show(data({ at: 0, rows: [], gaps: "", errors: ["release-state show: no snapshot yet"], table: { ...table, total: 0 } }));
   assert.match(box.innerHTML, /release-state show: no snapshot yet/);
-  assert.match(run("releasesTiles")(data({ at: 0 })), /<span class="tv">-<\/span><span class="ts1">no snapshot read<\/span>/);
+  assert.match(box.innerHTML, /Read -, no snapshot read\./);
   assert.match(box.innerHTML, /No apps\./);
 });
 
@@ -837,4 +838,11 @@ test("Flags is read only while its inner tab shows", async () => {
   await settled();
   assert.ok(asked.includes("/api/settings/apps"), asked.join(" "));
   run("st.arg = ''");
+});
+
+test("a long Flow lane label is cut with the house ellipsis, keeping its tail, and whole in its title", () => {
+  const h = run(`swimlanes([{ label: "sample-mobile-app-android tags", sub: "3 tags", segs: [] }], 0, 1, () => "")`);
+  assert.match(h, /title="sample-mobile-app-android tags">sample\.\.\.android tags <i>3 tags<\/i>/);
+  assert.doesNotMatch(h, /[^.]\.\.[^.]/, "no two-dot cut");
+  assert.match(run(`swimlanes([{ label: "agent-web tags", segs: [] }], 0, 1, () => "")`), />agent-web tags<\/span>/);
 });
