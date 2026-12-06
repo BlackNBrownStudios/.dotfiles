@@ -428,6 +428,9 @@ function innerRoute(r) {
 const SITE = (() => {
   try { return JSON.parse(document.querySelector('meta[name="kb-site"]')?.content || "null"); } catch (e) { return null; }
 })();
+// The site's name as the server wrote it in <title> (assets.rs `page`), read before setTab
+// prefixes the open tab's.
+const SITE_NAME = document.title;
 // The tab a bare address opens: the first of this site's tabs.
 const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.site)) || TAB_NAMES[0];
 const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
@@ -615,6 +618,9 @@ function setTab(t, arg, query, page) {
     else $("tab-" + n).removeAttribute("aria-current");
     if (n !== "sessions") $(n).hidden = t !== n;
   }
+  // The browser tab reads "<Tab> - <Site>": the button's name as <kb-shell> reads it.
+  const b = $("tab-" + t), name = b && (b.dataset.title || b.firstChild?.textContent || "").trim();
+  document.title = name ? name + " - " + SITE_NAME : SITE_NAME;
   $("detail").hidden = t !== "sessions";
   drawnReset();
   if (TABS[t]) TABS[t].show();

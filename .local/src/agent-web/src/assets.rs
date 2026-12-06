@@ -24,8 +24,11 @@ const NAV_MARK: &str = "{{nav}}";
 const BRAND_MARK: &str = "{{brand}}";
 const APPS_MARK: &str = "{{apps}}";
 const META_MARK: &str = "{{site_meta}}";
-/// The brand with no site list: the page names itself, and goes nowhere.
-const BRAND: &str = "<h1 class=\"kb-brand\">Agents</h1>";
+/// Where the page takes its browser title: the site's name, which app.js `setTab` puts after the
+/// open tab's.
+const TITLE_MARK: &str = "{{title}}";
+/// The page's name with no site list: its brand and its browser title.
+const BARE_SITE: &str = "Agents";
 
 const JS: &str = "text/javascript; charset=utf-8";
 const CSS: &str = "text/css; charset=utf-8";
@@ -136,7 +139,8 @@ struct Built {
 fn built() -> &'static Built {
     static BUILT: OnceLock<Built> = OnceLock::new();
     BUILT.get_or_init(|| {
-        let page = page(&nav_html(None), BRAND, "", "");
+        let brand = format!("<h1 class=\"kb-brand\">{BARE_SITE}</h1>");
+        let page = page(&nav_html(None), &brand, "", "", BARE_SITE);
         let mut h = fnv(FNV_OFFSET, page.as_bytes());
         for (name, _, body) in FILES {
             h = fnv(fnv(h, name.as_bytes()), body);
@@ -162,13 +166,14 @@ fn built() -> &'static Built {
     })
 }
 
-/// The app page with its four site-dependent parts filled in.
-fn page(nav: &str, brand: &str, apps: &str, meta: &str) -> String {
+/// The app page with its five site-dependent parts filled in; `title` is HTML text.
+fn page(nav: &str, brand: &str, apps: &str, meta: &str, title: &str) -> String {
     INDEX
         .replace(META_MARK, meta)
         .replace(BRAND_MARK, brand)
         .replace(NAV_MARK, nav)
         .replace(APPS_MARK, apps)
+        .replace(TITLE_MARK, title)
 }
 
 /// The sidebar's tabs under their site headings, from `hub_core::layout`; a site of one tab (the
@@ -224,7 +229,8 @@ pub fn index() -> &'static str {
     &built().index
 }
 
-/// The app page for the site `id` of `list`: only its tabs, the brand back to the front site, the
+/// The app page for the site `id` of `list`: its name as the title, only its tabs, the brand back
+/// to the front site, the
 /// Apps menu of every site, and the `kb-site` meta app.js reads to send a tab to its own host.
 /// `stale` is why the last read of the list failed, shown in the menu: a list that is the last
 /// good copy never passes for a fresh one.
@@ -269,7 +275,8 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
         "<meta name=\"kb-site\" content=\"{}\">\n",
         esc(&meta.to_string())
     );
-    page(&nav_html(Some(id)), &brand, &apps, &meta).replace(VERSION_MARK, &built().version)
+    page(&nav_html(Some(id)), &brand, &apps, &meta, &esc(&site.title))
+        .replace(VERSION_MARK, &built().version)
 }
 
 /// `s` as HTML text or a double-quoted attribute.
