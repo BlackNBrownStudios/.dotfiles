@@ -33,9 +33,10 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # systems_of: the board's system ids, the area vocabulary its rows are filed in.
 # shellcheck source=/dev/null
 . "$HERE/../lib/inbox-epics.sh"
-# pr_store: merged PR titles come from the PR store, never gh pr list (ar-1703).
+# pr_store: merged PR titles come from the PR store, never gh pr list (ar-1703), under the key of the
+# forge each repo lands on (so_checkout_store_key).
 # shellcheck source=/dev/null
-. "$HERE/../lib/origin-repo.sh"
+. "$HERE/../lib/session-outcomes.sh"
 # shellcheck source=/dev/null
 . "$HERE/../lib/main-state.sh"
 # HARNESS_PREFIXES: the harness-notice table harness_text reads.
@@ -135,14 +136,15 @@ human_messages() {
 }
 
 # merged_titles <repo dirs, one a line> <since ISO>: the titles of the PRs merged since, from the PR store
-# (its --since is "updated since", so merged_at is filtered here).
+# (its --since is "updated since", so merged_at is filtered here). The key is the forge the repo lands on,
+# not origin: home-config has no origin, and a Forgejo-canonical clone's origin may be its GitHub mirror.
 # A repo the store cannot answer for (stale, or not synced) adds no titles and is said, so the model's
 # "already merged" list is short, never silently so.
 merged_titles() {
   local r key
   while IFS= read -r r; do
     [ -d "$r" ] || continue
-    key="$(origin_store_name "$r")" || { say "$r: no origin, its merged PRs are not read"; continue; }
+    key="$(so_checkout_store_key "$r")" || { say "$r: no remote on the forge it lands on, its merged PRs are not read"; continue; }
     pr_store "$key" --state merged --since "$2" 2>/dev/null | jq -r --arg t "$2" '.[] | select(.merged_at >= $t) | .title' \
       || say "$key: the PR store cannot answer, its merged PRs are not read"
   done <<<"$1"
