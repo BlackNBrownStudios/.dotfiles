@@ -260,6 +260,8 @@ fn main() {
         );
         return;
     }
+    // The TUI draws the Queue tab's `pts` column; none of the verbs above shows points.
+    hub_core::queue::join_points();
     while let Some(a) = it.next() {
         match a.as_str() {
             "--once" => once = true,

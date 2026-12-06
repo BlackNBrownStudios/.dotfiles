@@ -7,12 +7,14 @@
 # project's agent rows with its 7-day net.
 #
 # It computes nothing: `hub projects --json` is hub-core's join (projects::gather), the same cards
-# the hub Projects tab, agent-web and the phone read, and its `figures` are the Projects card's
+# the hub Projects tab, agent-web and the phone read. The fleet lease holder's agent-mqtt-publish sends
+# it retained as agents/<host>/summary/projects (every few minutes; a call here every minute cost
+# about 9 CPU-s on each bar, ar-7707), and the newest `as_of` wins. Its `figures` are the Projects card's
 # (in flight, the project count), which hub drops on a partial read, so those then read -. The
 # board figures are the notes feed's `totals` as hub passes them: `board_open` (agent),
 # `board_human`, `board_profiles` (both per org), `board_running`, `board_queued`,
 # `board_waiting`, `board_epics` and `board_7d`; a project's rows are its `agent_tiers.board`.
-# An unread feed reads A:? H:? in amber; hub unreadable reads ? in amber.
+# An unread feed reads A:? H:? in amber; no document, or one older than STALE_SECS, reads ? in amber.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -23,9 +25,29 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 ICON=$'\uf0ae'
 title="<b>Projects</b>"
 
-err="$(mktemp)"; trap 'rm -f "$err"' EXIT
-raw="$(timeout "$HUB_TIMEOUT" "$HUB" projects --json 2>"$err")" || waybar_unknown "$ICON" "$title" "hub projects failed: $(head -c 200 "$err")"
-jq -e '.cards | type == "array"' <<< "$raw" > /dev/null 2>&1 || waybar_unknown "$ICON" "$title" "hub projects: not JSON"
+# The broker agent-mqtt-publish sends to, from the same env file it reads (needs.sh reads it the same way).
+CONF="${AGENT_MQTT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agent-mqtt.env}"
+# shellcheck disable=SC1090
+[ -r "$CONF" ] && . "$CONF"
+MQTT_HOST="${AGENT_MQTT_HOST:-}" MQTT_PORT="${AGENT_MQTT_PORT:-1883}"
+# How long mosquitto_sub reads after connecting: the retained message arrives on connect (about 1s on the LAN).
+MQTT_WAIT_SECS=2
+# The publisher re-reads the document every PROJECTS_TTL (4 minutes) and keeps a cut-off read's last send
+# 15 minutes, so a document past that is a stopped publisher or a hub that keeps failing.
+STALE_SECS=900
+NOW="${PROJECTS_NOW:-$(date +%s)}"
+
+[ -n "$MQTT_HOST" ] || waybar_unknown "$ICON" "$title" "no broker: AGENT_MQTT_HOST is unset (~/.config/agent-mqtt.env)"
+msgs="$(timeout $((MQTT_WAIT_SECS + 3)) mosquitto_sub -h "$MQTT_HOST" -p "$MQTT_PORT" \
+  -t 'agents/+/summary/projects' --retained-only -W "$MQTT_WAIT_SECS" \
+  -F '{"topic":"%t","doc":%p}' 2>/dev/null)"
+# Each line parsed alone, so one host's unreadable payload does not hide another's document.
+best="$(jq -Rcn '[inputs | fromjson? | select(type == "object" and (.doc.cards | type) == "array")]
+  | max_by(.doc.as_of // 0) // empty' <<< "$msgs" 2>/dev/null)"
+[ -n "$best" ] || waybar_unknown "$ICON" "$title" "no host sent agents/+/summary/projects (the lease holder's agent-mqtt-publish sends hub projects --json)"
+age=$((NOW - $(jq -r '.doc.as_of // 0' <<< "$best")))
+((age <= STALE_SECS)) || waybar_unknown "$ICON" "$title" "the newest document is $((age / 60))m old (from $(jq -r '.topic | split("/")[1]' <<< "$best")): agent-mqtt-publish stopped or hub projects fails"
+raw="$(jq -c '.doc' <<< "$best")"
 
 # The hover body: one row per project in flight (running or waiting), in hub's order, with its
 # counts and, when it is due (on track, at risk, late), its state in its hue and its window; then one line of its

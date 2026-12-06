@@ -790,6 +790,44 @@ SH
   [[ "$stderr" == *"no live session sid-w"* ]]
 }
 
+# ar-7707: the holder's close --self ran a whole pass, a queue listing among it, about 10 s each time.
+@test "close --self on the lease holder: its own tick's now answers it with no pass; any other answer runs the fresh collect (ar-7707)" {
+  bats_require_minimum_version 1.5.0
+  export CLAUDE_CODE_SESSION_ID=sid-h FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
+  tick_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
+  # Every agent-queue run is logged: a pass lists the queue, the tick's row does not.
+  printf '#!/usr/bin/env bash
+echo "$*" >> %q
+exec %q "$@"
+' "$SANDBOX/aq.calls" "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  tick_doc "$now" '{"session_id":"sid-h","bucket":"DONE","idle_min":0,"blockers":[]}'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  [ ! -e "$SANDBOX/aq.calls" ] || ! grep -q '^list' "$SANDBOX/aq.calls"
+  # NEGATIVE CONTROL: a tick row that keeps it is not the answer: the fresh collect is, and this
+  # sandbox's pass has no such session.
+  tick_doc "$now" '{"session_id":"sid-h","bucket":"WORKING","blockers":["PR #9 open"]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 2
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  grep -q '^list' "$SANDBOX/aq.calls"
+  # Nor is a stale tick, or one with no row for this session.
+  tick_doc "$(( now - 1200 ))" '{"session_id":"sid-h","bucket":"DONE","blockers":[]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  tick_doc "$now" '{"session_id":"other","bucket":"DONE","blockers":[]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  # Nor a tick that could not read a source: its rows kept their last cells (ar-2839).
+  jq -nc --argjson t "$now" '{generated_epoch: $t, unreadable: ["agent-queue"], sessions: [{session_id: "sid-h", bucket: "DONE", blockers: []}]}' > "$f"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+}
+
 @test "close --self on a fleet worker: a PR merged since the holder's store polled reads merged here (ar-5947)" {
   rm -f "$SANDBOX/lease-held"
   bats_require_minimum_version 1.5.0
