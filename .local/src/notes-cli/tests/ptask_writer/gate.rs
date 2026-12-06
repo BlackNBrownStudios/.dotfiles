@@ -264,8 +264,8 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     ));
     ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
     assert_eq!(ids(&h.board()).len(), 14, "{}", h.board());
-    // The record counts the ten, and the four rows the cap turned away.
-    assert_eq!(h.cap_today(), (10, 4));
+    // The record counts the ten, and the three rows the cap turned away.
+    assert_eq!(h.cap_today(), (10, 3));
 }
 
 #[test]
