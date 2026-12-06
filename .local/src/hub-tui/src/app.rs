@@ -694,8 +694,6 @@ pub struct App {
     /// Every project's open rows, for the Projects tab; None until the first read.
     pub tasks: Option<Result<Feed, String>>,
     pub proposals: Option<Result<Vec<Proposal>, String>>,
-    /// The Overview's Directory, from agent-web's kept site list; None until the first read.
-    pub directory: Option<Result<hub_core::sites::Directory, String>>,
     pub night: Option<hub_core::briefing::Night>,
     night_read: Read,
     night_at: Option<std::time::Instant>,
@@ -906,7 +904,6 @@ impl App {
             queue_dir: hub_core::queue::store_dir(),
             tasks: None,
             proposals: None,
-            directory: None,
             night: None,
             night_read: Read::default(),
             night_at: None,
