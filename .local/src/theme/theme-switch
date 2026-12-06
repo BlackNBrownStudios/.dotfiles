@@ -230,9 +230,9 @@ apply_kitty() {
 
 apply_termux() {
     # The phone's terminal. Generated from the palette rather than kept as four
-    # per-theme templates, so a palette edit reaches Android with nothing to sync
-    # by hand. Termux reads this at ~/.termux/colors.properties; termux-style
-    # links it there.
+    # per-theme templates, so a palette edit reaches Android through git alone.
+    # Termux reads this at ~/.termux/colors.properties; termux-style copies it
+    # there after a pull.
     local dst="$PUB/.termux/colors.properties"
 
     if [[ ! -d "$(dirname "$dst")" ]]; then
