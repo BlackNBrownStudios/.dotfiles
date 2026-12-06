@@ -398,10 +398,10 @@ skip_exits() {
         # #worker/ tag off so no worker takes it there, and the capability line saying why it is the human's.
         mapfile -t det < <(sheet_detail_lines "$rule" "$d")
         dargs=(); for g in "${det[@]}"; do dargs+=(--detail "$g"); done
+        np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || { say "skip_exits: notes would not move $p $id to the human lane"; continue; }
         for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
-          np "$prof" ptask "$p" --agent tag --remove "$g" "$id" >/dev/null 2>&1 || true
-        done
-        np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || { say "skip_exits: notes would not move $p $id to the human lane"; continue; } ;;
+          np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
+        done ;;
       improve)
         np "$prof" improve "$p" --why "$why" -- "$(sheet_body "$body")" >/dev/null 2>&1 || { say "skip_exits: notes improve refused $p $id"; continue; }
         # Filed is the exit: a drop that fails is said and its exit recorded all the same, so a later pass

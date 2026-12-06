@@ -688,7 +688,7 @@ take_approved_rows() {
     | ((.tags_cased // .tags // []) | map(select(startswith("ask/")))) as $a | select($a | length > 0)
     | "\(.id)\t\((.tags_cased // .tags // []) | join(" "))\t\({profile: (.profile // ""), project, raw: (.raw // .text // "")} | tojson)"' <<<"$board")
   [ -n "$rows" ] || return 0
-  v=$(latest_verdicts | jq -c 'select(.lane == "human")')
+  v=$(latest_verdicts)
   keys=$(capability_keys "$DISPATCH_CAPABILITIES_DOC" | jq -Rsc 'split("\n") | map(select(length > 0))')
   while IFS=$'\t' read -r -u 3 id tags c; do
     raw=$(jq -r .raw <<<"$c"); pj=$(jq -r .project <<<"$c"); prof=$(jq -r .profile <<<"$c")

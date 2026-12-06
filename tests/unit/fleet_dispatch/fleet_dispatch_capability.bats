@@ -8,13 +8,16 @@
 load 'main'
 
 # cap_fixture -- three game agent rows a needs-person skip covers: the judge named no person (gc-1), named the
-# physical step (gc-2), and named it but marked the row agent_only (gc-3)
+# physical step (gc-2, assigned #worker/razer), and named it but marked the row agent_only (gc-3)
 cap_fixture() {
   printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
   local k
   : > "$NOTES_FIXTURE/board.rows"
-  for k in gc-1 gc-2 gc-3; do row game agent "$k" "- [ ] check(game): run it $k $T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'; done
+  for k in gc-1 gc-2 gc-3; do
+    local w=''; [ "$k" != gc-2 ] || w='#worker/razer '
+    row game agent "$k" "- [ ] check(game): run it $k $w$T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'
+  done
   SKIPV_CAP='' skipv gc-1 needs-person
   skipv gc-2 needs-person
   SKIPV_AO=true skipv gc-3 needs-person
@@ -43,6 +46,9 @@ exits: plan 2 sheet 1'
   skip_exits
   grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
     fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
+  # its #worker/ tag comes off on the human lane, after the move, so a refused move leaves the agent row as it was
+  run grep -nE 'ptask game (lane human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
+  [[ ${lines[0]} == *'lane human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
   grep -q 'id:gc-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gc-2 not on the human lane"
   run grep -E 'ptask game (add|--agent drop)' "$NOTES_FIXTURE/calls.log"
   assert_failure

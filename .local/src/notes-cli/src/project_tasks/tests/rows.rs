@@ -833,14 +833,18 @@ fn a_row_going_to_started_gets_its_id_once() {
 }
 
 #[test]
-fn a_lane_move_keeps_the_id_parent_and_details_and_adds_the_new_ones() {
-    let src = "# demo\nVersion: v0.4.0\n\n## Tasks\n- [ ] fix(api): the bug #v0.4.0 #of/dm-1 <!-- id:dm-7 -->\n  goal: it works\n- [ ] other row <!-- id:dm-8 -->\n";
+fn a_lane_move_keeps_the_id_release_parent_and_details_and_adds_the_new_ones() {
+    let src = "# demo\nVersion: v0.4.0\n\n## Tasks\n- [ ] fix(api): the bug #v0.5.0 #of/dm-1 <!-- id:dm-7 -->\n  goal: it works\n- [ ] other row <!-- id:dm-8 -->\n";
     let dest =
         "# demo - agent board\nVersion: v0.4.0\n\n## Tasks\n- [ ] agent row <!-- id:dm-9 -->\n";
     let m = lift_lane(src, dest, &w("dm-7"), &["capability: physical".into()])
         .unwrap()
         .unwrap();
-    assert_eq!(m.line, "- [ ] fix(api): the bug #of/dm-1 <!-- id:dm-7 -->");
+    // a row aimed at a later release keeps that aim on the other lane
+    assert_eq!(
+        m.line,
+        "- [ ] fix(api): the bug #v0.5.0 #of/dm-1 <!-- id:dm-7 -->"
+    );
     assert!(m
         .dest
         .contains("<!-- id:dm-7 -->\n  goal: it works\n  capability: physical\n"));

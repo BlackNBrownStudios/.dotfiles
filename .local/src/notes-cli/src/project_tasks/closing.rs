@@ -185,8 +185,9 @@ pub fn move_to_project(
 /// lane of the same project: off the human sheet once it is agent work (an answered ask, a
 /// Board Start), or onto it when only the human can do it (dispatch's sheet exit). The row keeps
 /// its id, tags, details and children, since ids are per project across both lanes; only its
-/// `#v` tag goes, as on any move between sheets. It is not intake: the row is already filed, so
-/// the intake hold, the twin check and the daily cap do not apply. An active queue item on the
+/// `#v` tag stays too, since the release it aims at is the project's, not the lane's. It is not
+/// intake or a sprint change: the row is already filed and stays in its release, so the intake
+/// hold, a frozen sprint, the twin check and the daily cap do not apply. An active queue item on the
 /// row is re-pointed to the new lane (`agent-queue rehome --lane`). Before it, a lane change was
 /// a copy plus a drop under a new id, and the copy was refused while intake was held (ar-7495).
 pub fn move_lane(
@@ -196,7 +197,6 @@ pub fn move_lane(
     id: &str,
     to: Lane,
     details: &[String],
-    writer: &Writer,
 ) -> Result<i32> {
     if !md::is_row_id(id) {
         bail!("lane takes a row id such as ar-142, not '{id}'");
@@ -223,13 +223,6 @@ pub fn move_lane(
         return Ok(1);
     };
     refuse_epic_on_board(to, &[&row])?;
-    crate::window::refuse_held(
-        &proj,
-        version_in(&from.dir(&proj), &src_content),
-        &row,
-        writer,
-        &format!("moving to the {} lane", to.name()),
-    )?;
     let dest_content = fs::read_to_string(&dest_sheet)?;
     let Some(moved) = lift_lane(&src_content, &dest_content, &pick, details)? else {
         eprintln!("no open task {id} on {name}'s {} lane", from.name());
@@ -262,7 +255,7 @@ fn lane_moved(p: &Profile, name: &str, id: &str, from: Lane, to: Lane, line: &st
 
 /// Pure core of [`move_lane`]: the open row `pick` names, with its detail lines and child rows,
 /// cut from `src` and put under `dest`'s `## Tasks`, plus `details` as new detail lines. Its `#v`
-/// tag goes, as on [`lift_into`]; its `#of/` parent stays, since both lanes are one project.
+/// tag and `#of/` parent stay, since both lanes are one project.
 pub(super) fn lift_lane(
     src: &str,
     dest: &str,
@@ -277,7 +270,7 @@ pub(super) fn lift_lane(
     else {
         return Ok(None);
     };
-    let line = md::split_version(line.trim()).0;
+    let line = line.trim().to_string();
     block.extend(md::detail_lines("", details));
     let mut landed = vec![line.clone()];
     landed.extend(block);

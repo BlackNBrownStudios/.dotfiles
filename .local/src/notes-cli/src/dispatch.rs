@@ -311,7 +311,7 @@ fn cmd_ptask(
             } else {
                 Lane::Human
             };
-            project_tasks::move_lane(prof, log, &name, &id, to, &details, &writer)
+            project_tasks::move_lane(prof, log, &name, &id, to, &details)
         }
         _ => cmd_ptask_verb(&ctx, sub),
     }
