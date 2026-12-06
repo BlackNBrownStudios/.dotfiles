@@ -1,0 +1,249 @@
+#!/usr/bin/env python3
+"""agent-store-check - every ~/.agent store has one registry line, and code reaches it by name.
+
+  agent-store-check [check] [--registry] [--names] [--paths] [--dirs] [--root DIR] [--store DIR]
+  agent-store-check count [--json]   stores, how many name one writer, many or none, and the pin
+  agent-store-check files            the files still spelling a store path by hand (P3's worklist)
+  agent-store-check list             each store: its writers, synced or local, what it holds
+
+The registry .config/agent-stores/stores.json names every store (a top-level entry of ~/.agent),
+its writer and what it holds; .local/lib/agent-store.sh (store_dir) and agent-core's `store`
+module resolve a name against it. `check` runs every part unless some are named:
+  --registry  each entry says what it holds and names its writer (`writer`, or `writers`, a list
+              that is debt when it is not one file): a repo path that exists, `private:<path>` in
+              the private overlay (skipped where it is not checked out), or `skill:<name>`
+  --names     each store name the code spells (`.agent/<name>`, `.join(".agent").join("<name>")`,
+              `".agent" / "<name>"`) is in the registry
+  --paths     the files that spell the store's home outside the helpers number exactly
+              `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
+              fewer (lower the pin), so the count only falls
+  --dirs      every top-level entry of the live store (--store, $AGENT_STORE_DIR, else ~/.agent)
+              is in the registry, and every entry exists unless it is `lazy`; skipped with no store
+The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines.
+Data is the registry; this file is the mechanism. How to add a store: ARCHITECTURE.md, "Stores".
+"""
+import glob
+import json
+import os
+import re
+import subprocess
+import sys
+
+HOME = os.path.expanduser("~")
+REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
+REGISTRY_REL = ".config/agent-stores/stores.json"
+TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
+# The helpers are the files allowed to spell the home; this check spells it in its patterns.
+HELPERS = {".local/lib/agent-store.sh", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
+PARTS = ["registry", "names", "paths", "dirs"]
+
+NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
+# The store's home itself: ~/.agent, $HOME/.agent, ${HOME:-...}/.agent, or a ".agent" path segment.
+HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\})/\.agent(?![\w-])|["']\.agent["']""")
+NAME_RES = [
+    re.compile(r"\.agent/" + NAME),
+    re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
+]
+COMMENT_RE = re.compile(r"^\s*(#|//)")
+
+
+def die(msg, code=2):
+    print(f"agent-store-check: {msg}", file=sys.stderr)
+    sys.exit(code)
+
+
+def private_root():
+    p = os.environ.get("DOTFILES_PRIVATE") or os.path.join(HOME, ".dotfiles-private")
+    r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
+    return p if r.returncode == 0 and os.path.realpath(r.stdout.strip()) == os.path.realpath(p) else None
+
+
+def load_registry(root):
+    path = os.path.join(root, REGISTRY_REL)
+    try:
+        with open(path) as f:
+            return json.load(f)
+    except (OSError, ValueError) as e:
+        die(f"cannot read the registry {path}: {e}")
+
+
+def writers_of(entry):
+    w = entry.get("writers")
+    if isinstance(w, list):
+        return w
+    return [entry["writer"]] if isinstance(entry.get("writer"), str) else []
+
+
+def is_test(rel):
+    parts = rel.split("/")
+    return "tests" in parts[:-1] or "test" in parts[:-1] or parts[-1] in ("tests.rs", "test.rs")
+
+
+def code_files(root):
+    """The tracked files the scans read, repo-relative."""
+    r = subprocess.run(["git", "-C", root, "ls-files", "--"] + TREES, capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"git ls-files failed in {root}: {r.stderr.strip()}")
+    out = []
+    for rel in r.stdout.splitlines():
+        full = os.path.join(root, rel)
+        if rel.endswith(".md") or rel in HELPERS or is_test(rel) or os.path.islink(full) or not os.path.isfile(full):
+            continue
+        out.append(rel)
+    return out
+
+
+def code_lines(root, rel):
+    try:
+        with open(os.path.join(root, rel), encoding="utf-8") as f:
+            text = f.read()
+    except (OSError, UnicodeDecodeError):
+        return []
+    return [ln for ln in text.splitlines() if not COMMENT_RE.match(ln)]
+
+
+def scan(root):
+    """(files spelling the home, {store name: first file spelling it})."""
+    spelled, names = [], {}
+    for rel in code_files(root):
+        hit = False
+        for ln in code_lines(root, rel):
+            if HOME_RE.search(ln):
+                hit = True
+            for rx in NAME_RES:
+                for m in rx.finditer(ln):
+                    n = m.group(1).rstrip(".")
+                    names.setdefault(n, rel)
+        if hit:
+            spelled.append(rel)
+    return spelled, names
+
+
+def check_registry(root, reg):
+    bad = []
+    if not isinstance(reg.get("paths_pinned"), int):
+        bad.append("paths_pinned is missing or not a number")
+    stores = reg.get("stores")
+    if not isinstance(stores, dict) or not stores:
+        return bad + ["no stores"]
+    priv = private_root()
+    for name, e in stores.items():
+        if not isinstance(e, dict):
+            bad.append(f"{name}: not an object")
+            continue
+        if not str(e.get("holds", "")).strip():
+            bad.append(f"{name}: says nothing of what it holds")
+        if ("writer" in e) == ("writers" in e):
+            bad.append(f"{name}: needs exactly one of writer or writers")
+        for w in writers_of(e):
+            if w.startswith("skill:"):
+                hits = [d for d in (root, priv) if d and glob.glob(os.path.join(d, ".claude/skills/**", w[6:], "SKILL.md"), recursive=True)]
+                if not hits and priv:
+                    bad.append(f"{name}: writer {w} names no skill")
+            elif w.startswith("private:"):
+                if priv and not os.path.exists(os.path.join(priv, w[8:])):
+                    bad.append(f"{name}: writer {w} is not in the private repo")
+            elif not os.path.exists(os.path.join(root, w)):
+                bad.append(f"{name}: writer {w} does not exist")
+    return bad
+
+
+def check_names(reg, names):
+    stores = reg.get("stores", {})
+    return [f"{n}: spelled in {f} but not in {REGISTRY_REL}" for n, f in sorted(names.items())
+            if not n.startswith(".") and n not in stores]
+
+
+def check_paths(reg, spelled):
+    pin, n = reg.get("paths_pinned"), len(spelled)
+    if not isinstance(pin, int) or n == pin:
+        return []
+    if n > pin:
+        return [f"{n} files spell a ~/.agent path, pinned {pin}: resolve the store with store_dir "
+                f"(.local/lib/agent-store.sh) or agent_core::store::dir; `agent-store-check files` lists them"]
+    return [f"{n} files spell a ~/.agent path, pinned {pin}: lower paths_pinned in {REGISTRY_REL} to {n}"]
+
+
+def store_path(arg):
+    return arg or os.environ.get("AGENT_STORE_DIR") or os.path.join(HOME, ".agent")
+
+
+def check_dirs(reg, store):
+    if not os.path.isdir(store):
+        print(f"skip dirs: no store at {store}")
+        return []
+    stores = reg.get("stores", {})
+    present = {e for e in os.listdir(store) if not e.startswith(".")}
+    bad = [f"{e}: in {store} but not in {REGISTRY_REL}: add its line, naming its writer" for e in sorted(present - set(stores))]
+    bad += [f"{n}: in {REGISTRY_REL} but not in {store}: delete the line, or mark it lazy when its writer makes it on first use"
+            for n in sorted(set(stores) - present) if not stores[n].get("lazy")]
+    return bad
+
+
+def synced(store, name):
+    r = subprocess.run(["git", "-C", store, "check-ignore", "-q", name], capture_output=True)
+    return "local" if r.returncode == 0 else "synced"
+
+
+def main(argv):
+    args = list(argv)
+    verb = args.pop(0) if args and not args[0].startswith("-") else "check"
+    root, store, parts, as_json = REPO, None, [], False
+    while args:
+        a = args.pop(0)
+        if a in ("--root", "--store"):
+            if not args:
+                die(f"{a} needs a directory")
+            v = args.pop(0)
+            root, store = (os.path.realpath(v), store) if a == "--root" else (root, v)
+        elif a.startswith("--") and a[2:] in PARTS:
+            parts.append(a[2:])
+        elif a == "--json":
+            as_json = True
+        elif a in ("-h", "--help"):
+            print(__doc__.strip())
+            return 0
+        else:
+            die(f"unknown argument {a} (see --help)")
+    reg = load_registry(root)
+    stores = reg.get("stores") or {}
+
+    if verb == "check":
+        parts = parts or PARTS
+        bad = []
+        spelled, names = scan(root) if {"names", "paths"} & set(parts) else ([], {})
+        if "registry" in parts:
+            bad += check_registry(root, reg)
+        if "names" in parts:
+            bad += check_names(reg, names)
+        if "paths" in parts:
+            bad += check_paths(reg, spelled)
+        if "dirs" in parts:
+            bad += check_dirs(reg, store_path(store))
+        for b in bad:
+            print(f"FAIL {b}")
+        if not bad:
+            print(f"ok: {len(stores)} stores, {len(spelled)} files spell a store path (pinned {reg.get('paths_pinned')})"
+                  if spelled else f"ok: {len(stores)} stores")
+        return 1 if bad else 0
+    if verb == "count":
+        spelled, _ = scan(root)
+        ws = [len(writers_of(e)) for e in stores.values()]
+        c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
+             "no_writer": ws.count(0), "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}
+        print(json.dumps(c) if as_json else " ".join(f"{k}={v}" for k, v in c.items()))
+        return 0
+    if verb == "files":
+        print("\n".join(scan(root)[0]))
+        return 0
+    if verb == "list":
+        s = store_path(store)
+        for n, e in sorted(stores.items()):
+            sync = synced(s, n) if os.path.isdir(s) else "-"
+            print(f"{n}\t{','.join(writers_of(e)) or 'none'}\t{sync}\t{e.get('holds', '')}")
+        return 0
+    die(f"unknown verb {verb} (see --help)")
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
