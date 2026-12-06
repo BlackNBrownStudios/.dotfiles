@@ -29,63 +29,6 @@ pub(crate) fn inbox_put(
     Ok(path)
 }
 
-/// An untyped add on the human lane: it waits in the sheet's `## Inbox` for `ptask file`, its
-/// `--to` as a version tag and its details under it, and records `added` with its `--want`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn inbox_untyped(
-    p: &Profile,
-    log: &Logger,
-    proj_dir: &Path,
-    name: &str,
-    typed: &str,
-    to: Option<V>,
-    details: &[String],
-    want: Option<&str>,
-) -> Result<i32> {
-    let block = inbox_block(
-        p,
-        log,
-        proj_dir,
-        name,
-        &format!("- [ ] {typed}"),
-        to,
-        details,
-        "",
-    )?;
-    let mut ev = crate::ingest::Event::row("added", name, "", Lane::Human.name(), &block[0]);
-    ev.want = want.map(str::to_string);
-    crate::ingest::record(p, &ev);
-    Ok(0)
-}
-
-/// Put `line` in `name`'s `## Inbox` with its `--to` as a version tag and `details` under it, log
-/// it (`note` after the project) and print it; the block it wrote.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn inbox_block(
-    p: &Profile,
-    log: &Logger,
-    proj_dir: &Path,
-    name: &str,
-    line: &str,
-    to: Option<V>,
-    details: &[String],
-    note: &str,
-) -> Result<Vec<String>> {
-    let mut line = line.to_string();
-    if let Some(v) = to {
-        line = md::add_tag(&line, &projects::fmt_version(v));
-    }
-    let mut block = vec![line];
-    block.extend(md::detail_lines("", details));
-    let path = inbox_put(p, proj_dir, name, &block)?;
-    log.info(
-        "ptask",
-        &format!("inboxed in {} ({name}){note}", path.display()),
-    );
-    println!("inbox: {}", block.join("\n"));
-    Ok(block)
-}
-
 /// The file every inbox writer touches, the event the triager's path unit waits on:
 /// `<state_dir>/inbox.changed` (`~/.local/state/notes/inbox.changed` by default). A path
 /// unit takes no glob, so one flag stands in for every sheet.
