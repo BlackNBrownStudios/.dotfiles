@@ -202,7 +202,7 @@ pr_open_listed() {
 # Any other failure, including an unanswered lookup, goes on to the search, which refuses loudly, never passes on an empty list.
 # One host: the listed hosts are one instance under its LAN and public names, and a Forgejo landing asks the host it already holds a token for.
 fj_open_prs() {
-  local host out all='' page=1
+  local host out rows all='' page=1
   host=${fj%%/*}
   [ -n "$host" ] || read -r host _ <<<"$(so_forgejo_hosts)"
   [ -n "$host" ] || { echo '[]'; return 0; }
@@ -215,13 +215,15 @@ fj_open_prs() {
     # out holds curl's stderr, then the body: the message is read from the JSON line.
     out=$(so_forgejo_get "$host/issues" "search?type=pulls&state=open&owner=$1&limit=$SO_FORGEJO_PAGE&page=$page" 2>&1) ||
       { echo "Forgejo issues/search on $host: $(lastline "$out")"; return 1; }
-    # One JSON line per PR, slurped once at the end: a page list passed back to jq as an argument passes ARG_MAX on long bodies (bk-306).
-    all+=$(jq -c 'if type == "array" then .[] | {number, repository: {nameWithOwner: .repository.full_name}, body} else error end' <<<"$out")$'\n' ||
+    # Each page's rows join a shell string and are slurped once at the end: passed back to jq as
+    # --argjson, every PR body so far rode in argv, past ARG_MAX once the owner had enough open PRs.
+    rows=$(jq -c 'if type == "array" then .[] | {number, repository: {nameWithOwner: .repository.full_name}, body} else error end' <<<"$out") ||
       { echo "Forgejo issues/search on $host: not a PR list"; return 1; }
+    all+=${rows:+$rows$'\n'}
     [ "$(jq length <<<"$out")" -ge "$SO_FORGEJO_PAGE" ] || break
     page=$((page + 1))
   done
-  jq -cs . <<<"$all"
+  printf '%s' "$all" | jq -cs . || { echo "Forgejo issues/search on $host: could not join the pages"; return 1; }
 }
 
 # pr_runs: the workflow runs on HEAD as gh's JSON. GitHub only: Forgejo has no run list a script reads here.
