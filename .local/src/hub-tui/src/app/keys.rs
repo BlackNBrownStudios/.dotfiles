@@ -231,42 +231,43 @@ impl App {
         }
         let took = (!typing && self.rail_key(k))
             || match self.qv.key(
-            k,
-            self.queue.as_ref(),
-            cands_of(&self.candidates),
-            self.page,
-            jobs::now(),
-        ) {
-            queuetab::Ask::Pass => false,
-            queuetab::Ask::Done => true,
-            queuetab::Ask::Menu(arm) => {
-                self.open_menu(arm);
-                true
-            }
-            queuetab::Ask::Switch => {
-                self.open_switch();
-                true
-            }
-            queuetab::Ask::Run(label, run) => {
-                self.run_menu(label, run);
-                true
-            }
-            queuetab::Ask::Bump(slug, prio) => {
-                let e = entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
-                self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
-                    hub_core::queue::bump(r, &slug, prio)
-                });
-                true
-            }
-            queuetab::Ask::Promote(label, w) => {
-                let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
-                true
-            }
-            queuetab::Ask::Follow(l) => {
-                self.follow(&l);
-                true
-            }
+                k,
+                self.queue.as_ref(),
+                cands_of(&self.candidates),
+                self.page,
+                jobs::now(),
+            ) {
+                queuetab::Ask::Pass => false,
+                queuetab::Ask::Done => true,
+                queuetab::Ask::Menu(arm) => {
+                    self.open_menu(arm);
+                    true
+                }
+                queuetab::Ask::Switch => {
+                    self.open_switch();
+                    true
+                }
+                queuetab::Ask::Run(label, run) => {
+                    self.run_menu(label, run);
+                    true
+                }
+                queuetab::Ask::Bump(slug, prio) => {
+                    let e =
+                        entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
+                    self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
+                        hub_core::queue::bump(r, &slug, prio)
+                    });
+                    true
+                }
+                queuetab::Ask::Promote(label, w) => {
+                    let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
+                    self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+                    true
+                }
+                queuetab::Ask::Follow(l) => {
+                    self.follow(&l);
+                    true
+                }
             };
         // The rail's inbox and `I` open the fold; an open fold with no read reads now.
         if self.qv.wants_inbox() {

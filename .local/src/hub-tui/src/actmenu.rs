@@ -228,7 +228,11 @@ impl Menu {
     }
 
     fn typed(&mut self, at: usize, code: KeyCode) -> Took {
-        let Some(f) = self.entries.get_mut(self.sel).and_then(|e| e.fields.get_mut(at)) else {
+        let Some(f) = self
+            .entries
+            .get_mut(self.sel)
+            .and_then(|e| e.fields.get_mut(at))
+        else {
             self.step = Step::Pick;
             return Took::Done;
         };
@@ -335,7 +339,9 @@ fn label(e: &Entry) -> String {
         Run::Board(w) => format!("{} row", w.project),
         Run::Switch { project, .. } => project.clone(),
     };
-    format!("{} {on}", e.label.to_lowercase()).trim_end().to_string()
+    format!("{} {on}", e.label.to_lowercase())
+        .trim_end()
+        .to_string()
 }
 
 /// The entry's run with each typed field put where its run takes it; an empty optional field is
@@ -402,40 +408,70 @@ mod tests {
 
     #[test]
     fn a_once_row_asks_then_runs_with_its_record() {
-        let mut m = Menu::new("item ar-1", vec![table("item-requeue", Confirm::Once, vec![])]);
+        let mut m = Menu::new(
+            "item ar-1",
+            vec![table("item-requeue", Confirm::Once, vec![])],
+        );
         assert_eq!(m.key(KeyCode::Enter), Took::Done, "Enter arms the confirm");
-        assert!(text(&m).iter().any(|l| l == "item-requeue? This will do item-requeue."));
+        assert!(text(&m)
+            .iter()
+            .any(|l| l == "item-requeue? This will do item-requeue."));
         let Took::Run(label, Run::Table { name, args }) = m.key(KeyCode::Char('y')) else {
             panic!("y runs it");
         };
-        assert_eq!((label.as_str(), name), ("item-requeue ar-1", "item-requeue"));
+        assert_eq!(
+            (label.as_str(), name),
+            ("item-requeue ar-1", "item-requeue")
+        );
         assert_eq!(args["target"], "ar-1");
     }
 
     #[test]
     fn a_twice_row_asks_sure_before_it_runs_and_n_goes_back() {
-        let mut m = Menu::new("item ar-1", vec![table("item-cancel", Confirm::Twice, vec![])]);
-        assert_eq!(keys(&mut m, &[KeyCode::Enter, KeyCode::Char('y')]), Took::Done);
+        let mut m = Menu::new(
+            "item ar-1",
+            vec![table("item-cancel", Confirm::Twice, vec![])],
+        );
+        assert_eq!(
+            keys(&mut m, &[KeyCode::Enter, KeyCode::Char('y')]),
+            Took::Done
+        );
         assert!(text(&m).iter().any(|l| l.starts_with("Sure? item-cancel?")));
         assert_eq!(m.key(KeyCode::Char('n')), Took::Done);
         assert_eq!(m.step, Step::Pick, "n goes back to the list, nothing run");
-        let ran = keys(
-            &mut m,
-            &[KeyCode::Enter, KeyCode::Enter, KeyCode::Enter],
-        );
-        assert!(matches!(ran, Took::Run(_, Run::Table { name: "item-cancel", .. })));
+        let ran = keys(&mut m, &[KeyCode::Enter, KeyCode::Enter, KeyCode::Enter]);
+        assert!(matches!(
+            ran,
+            Took::Run(
+                _,
+                Run::Table {
+                    name: "item-cancel",
+                    ..
+                }
+            )
+        ));
     }
 
     #[test]
     fn a_required_field_is_typed_before_the_confirm_and_goes_in_the_args() {
         let why = Field::new("why", "why", true);
-        let mut m = Menu::new("item ar-1", vec![table("item-return", Confirm::Once, vec![why])]);
+        let mut m = Menu::new(
+            "item ar-1",
+            vec![table("item-return", Confirm::Once, vec![why])],
+        );
         m.key(KeyCode::Enter);
         m.key(KeyCode::Enter);
-        assert!(text(&m).iter().any(|l| l == "why is needed"), "an empty required field stays");
+        assert!(
+            text(&m).iter().any(|l| l == "why is needed"),
+            "an empty required field stays"
+        );
         let typed: Vec<KeyCode> = "stale".chars().map(KeyCode::Char).collect();
         keys(&mut m, &typed);
-        assert_eq!(m.key(KeyCode::Enter), Took::Done, "Enter after the field asks the confirm");
+        assert_eq!(
+            m.key(KeyCode::Enter),
+            Took::Done,
+            "Enter after the field asks the confirm"
+        );
         let Took::Run(_, Run::Table { args, .. }) = m.key(KeyCode::Char('y')) else {
             panic!("y runs it");
         };
@@ -449,7 +485,9 @@ mod tests {
         let mut m = Menu::new("item ar-1", vec![e]);
         assert_eq!(m.key(KeyCode::Enter), Took::Done);
         assert_eq!(m.step, Step::Pick);
-        assert!(text(&m).iter().any(|l| l == "hold-repo: no PR names a repo"));
+        assert!(text(&m)
+            .iter()
+            .any(|l| l == "hold-repo: no PR names a repo"));
         assert_eq!(m.key(KeyCode::Esc), Took::Close);
     }
 
@@ -480,8 +518,14 @@ mod tests {
         let Ok(Run::Board(set)) = filled(&entry("high")) else {
             panic!("high is a priority");
         };
-        assert_eq!(set.verb, hub_core::tasks::set_priority("- [ ] x", "high").unwrap());
-        assert_eq!(filled(&entry("soon")), Err(hub_core::tasks::NOT_A_PRIORITY.into()));
+        assert_eq!(
+            set.verb,
+            hub_core::tasks::set_priority("- [ ] x", "high").unwrap()
+        );
+        assert_eq!(
+            filled(&entry("soon")),
+            Err(hub_core::tasks::NOT_A_PRIORITY.into())
+        );
     }
 
     #[test]
@@ -489,11 +533,18 @@ mod tests {
         let m = Menu::new(
             "item ar-1",
             vec![
-                table("item-return", Confirm::Once, vec![Field::new("why", "why", true)]),
+                table(
+                    "item-return",
+                    Confirm::Once,
+                    vec![Field::new("why", "why", true)],
+                ),
                 table("item-cancel", Confirm::Twice, vec![]),
             ],
         );
-        let armed = m.clone().armed("item-cancel").expect("the menu has a cancel");
+        let armed = m
+            .clone()
+            .armed("item-cancel")
+            .expect("the menu has a cancel");
         assert_eq!((armed.sel, armed.step), (1, Step::Sure(false)));
         assert!(m.armed("item-reopen").is_none());
     }

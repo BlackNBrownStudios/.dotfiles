@@ -72,11 +72,8 @@ pub fn item(i: &Item, actions: &[String]) -> Menu {
             Record::Item | Record::Session => Entry::row(&def, args(&[("target", &i.slug)])),
             Record::Hold => match i.repo() {
                 Some(repo) => {
-                    let mut e = Entry::row(
-                        &def,
-                        args(&[("target", repo), ("hours", HOLD_HOURS)]),
-                    )
-                    .named(format!("Hold {repo} {HOLD_HOURS}h"));
+                    let mut e = Entry::row(&def, args(&[("target", repo), ("hours", HOLD_HOURS)]))
+                        .named(format!("Hold {repo} {HOLD_HOURS}h"));
                     e.describe = format!(
                         "hold {repo} for {HOLD_HOURS} hours: dispatch skips its rows and agent-land merges no PR into it"
                     );
@@ -96,10 +93,15 @@ pub fn item(i: &Item, actions: &[String]) -> Menu {
 /// still gets the table's, so `c` cancels any item it is pressed on (the tab refuses a done one).
 pub fn cancel(i: &Item, actions: &[String]) -> Result<Menu, String> {
     let mut m = item(i, actions);
-    let has = m
-        .entries
-        .iter()
-        .any(|e| matches!(&e.run, Run::Table { name: "item-cancel", .. }));
+    let has = m.entries.iter().any(|e| {
+        matches!(
+            &e.run,
+            Run::Table {
+                name: "item-cancel",
+                ..
+            }
+        )
+    });
     if !has {
         m.entries.extend(row("item-cancel", &[("target", &i.slug)]));
     }
@@ -311,13 +313,23 @@ pub fn link(l: &Link) -> Result<Menu, String> {
     let ask = |mut e: Entry, label: String| {
         e.label = label;
         e.confirm = Confirm::Once;
-        e.describe = format!("hold {}: nothing moves {} until it ends or is released", l.label, l.path);
+        e.describe = format!(
+            "hold {}: nothing moves {} until it ends or is released",
+            l.label, l.path
+        );
         e
     };
     let entries = match l.switch {
         Toggle::Hold => [
-            row("hold-set", &[("target", &l.hold), ("hours", HOLD_HOURS), ("reason", RAIL_REASON)])
-                .map(|e| ask(e, format!("Hold {HOLD_HOURS} hours"))),
+            row(
+                "hold-set",
+                &[
+                    ("target", &l.hold),
+                    ("hours", HOLD_HOURS),
+                    ("reason", RAIL_REASON),
+                ],
+            )
+            .map(|e| ask(e, format!("Hold {HOLD_HOURS} hours"))),
             row(
                 "hold-set",
                 &[
@@ -331,7 +343,9 @@ pub fn link(l: &Link) -> Result<Menu, String> {
         .into_iter()
         .flatten()
         .collect(),
-        Toggle::Release => row("hold-release", &[("target", &l.hold)]).into_iter().collect(),
+        Toggle::Release => row("hold-release", &[("target", &l.hold)])
+            .into_iter()
+            .collect(),
         Toggle::Locked => {
             return Err(format!(
                 "{}: a session's claim holds it, and its holder releases it",
@@ -379,32 +393,62 @@ mod tests {
         let Run::Table { args, .. } = &m.entries[1].run else {
             panic!("a table row");
         };
-        assert_eq!((args["target"].as_str(), args["hours"].as_str()), (".dotfiles", "4"));
+        assert_eq!(
+            (args["target"].as_str(), args["hours"].as_str()),
+            (".dotfiles", "4")
+        );
         assert!(
             m.entries[1].fields.iter().all(|f| !f.required),
             "only the optional reason is typed"
         );
-        let bare = item(&item_in(State::Review, None, Some("12")), &acts(&["hold-repo"]));
+        let bare = item(
+            &item_in(State::Review, None, Some("12")),
+            &acts(&["hold-repo"]),
+        );
         assert_eq!(bare.entries[0].off.as_deref(), Some("its PR names no repo"));
     }
 
     #[test]
     fn running_cancel_reads_stop_and_cancel_and_reopen_shows_only_for_a_failed_close() {
-        let run = item(&item_in(State::Running, None, None), &acts(&["interrupt", "item-cancel"]));
+        let run = item(
+            &item_in(State::Running, None, None),
+            &acts(&["interrupt", "item-cancel"]),
+        );
         assert_eq!(names(&run)[1], "Stop and cancel");
-        let ok = item(&item_in(State::Done, Some("ok"), None), &acts(&["item-reopen"]));
+        let ok = item(
+            &item_in(State::Done, Some("ok"), None),
+            &acts(&["item-reopen"]),
+        );
         assert!(ok.entries.is_empty());
-        let failed = item(&item_in(State::Done, Some("failed"), None), &acts(&["item-reopen"]));
+        let failed = item(
+            &item_in(State::Done, Some("failed"), None),
+            &acts(&["item-reopen"]),
+        );
         assert_eq!(names(&failed), ["Reopen"]);
-        assert_eq!(failed.entries[0].fields.iter().map(|f| f.name).collect::<Vec<_>>(), ["why"]);
+        assert_eq!(
+            failed.entries[0]
+                .fields
+                .iter()
+                .map(|f| f.name)
+                .collect::<Vec<_>>(),
+            ["why"]
+        );
     }
 
     #[test]
     fn c_arms_cancel_even_where_flow_json_lists_none() {
         let m = cancel(&item_in(State::Waiting, None, None), &[]).expect("a waiting item cancels");
         assert_eq!(names(&m), ["Cancel"]);
-        let m = cancel(&item_in(State::Review, None, None), &acts(&["item-requeue"])).unwrap();
-        assert_eq!(names(&m), ["Back to queue", "Cancel"], "the rest of the menu stays under Esc");
+        let m = cancel(
+            &item_in(State::Review, None, None),
+            &acts(&["item-requeue"]),
+        )
+        .unwrap();
+        assert_eq!(
+            names(&m),
+            ["Back to queue", "Cancel"],
+            "the rest of the menu stays under Esc"
+        );
     }
 
     #[test]
@@ -455,22 +499,48 @@ mod tests {
         let m = inbox(&r, Some(&l), &BTreeSet::new());
         assert_eq!(
             names(&m),
-            ["File as", "Dup of", "Skip", "To sheet", "Move", "Drop", "Propose", "Apply 0 approved", "lab inbox on"]
+            [
+                "File as",
+                "Dup of",
+                "Skip",
+                "To sheet",
+                "Move",
+                "Drop",
+                "Propose",
+                "Apply 0 approved",
+                "lab inbox on"
+            ]
         );
-        assert_eq!(m.entries[0].fields[0].value, "a want", "File as starts from the line");
-        assert!(m.entries[7].off.is_some(), "nothing approved, nothing to apply");
+        assert_eq!(
+            m.entries[0].fields[0].value, "a want",
+            "File as starts from the line"
+        );
+        assert!(
+            m.entries[7].off.is_some(),
+            "nothing approved, nothing to apply"
+        );
         let unread = waiting("lab", Some("human"), None, false);
         let m = inbox(&r, Some(&unread), &BTreeSet::from(["abc".to_string()]));
         assert_eq!(
             m.entries[0].off.as_deref(),
             Some("no kept answer yet: Propose keeps one")
         );
-        let drop = m.entries.iter().find(|e| e.label == "Drop").expect("a project line drops");
+        let drop = m
+            .entries
+            .iter()
+            .find(|e| e.label == "Drop")
+            .expect("a project line drops");
         let Run::Table { name, args } = &drop.run else {
             panic!("a table row");
         };
-        assert_eq!((*name, args["project"].as_str(), args["lane"].as_str()), ("inbox-drop", "lab", "human"));
-        assert!(m.entries.iter().any(|e| e.label == "Apply 1 approved" && e.off.is_none()));
+        assert_eq!(
+            (*name, args["project"].as_str(), args["lane"].as_str()),
+            ("inbox-drop", "lab", "human")
+        );
+        assert!(m
+            .entries
+            .iter()
+            .any(|e| e.label == "Apply 1 approved" && e.off.is_none()));
     }
 
     #[test]

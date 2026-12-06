@@ -718,7 +718,10 @@ pub fn page(
     let top = out.len();
     out.extend(more);
     let cand_at = cand_at.map(|a| a + top);
-    let above = rows.len() + cands.and_then(|c| c.as_ref().ok()).map_or(0, |c| v.shown_cands(c.shown()).len());
+    let above = rows.len()
+        + cands
+            .and_then(|c| c.as_ref().ok())
+            .map_or(0, |c| v.shown_cands(c.shown()).len());
     out.push(Line::raw(""));
     let top = out.len();
     let (inbox, inbox_at) = inbox_fold(above, v, p, w);
@@ -775,7 +778,10 @@ fn inbox_fold(
             let says = match (&l.says, l.off) {
                 (_, true) => cell(acts::unkept(l).unwrap_or_default(), p.dim()),
                 (Some(s), _) => s.clone().into(),
-                (None, _) => cell(l.held.clone().unwrap_or_else(|| "no kept answer".into()), p.dim()),
+                (None, _) => cell(
+                    l.held.clone().unwrap_or_else(|| "no kept answer".into()),
+                    p.dim(),
+                ),
             };
             vec![
                 (if ok { "[x]" } else { "[ ]" }).into(),
@@ -799,7 +805,12 @@ fn inbox_fold(
     }
     .fit(w, p.head());
     let mut sel_at = None;
-    if let Some(at) = v.table.sel.checked_sub(above).filter(|i| *i < r.lines.len()) {
+    if let Some(at) = v
+        .table
+        .sel
+        .checked_sub(above)
+        .filter(|i| *i < r.lines.len())
+    {
         t[at + 1].style = p.sel();
         sel_at = Some(out.len() + at + 1);
     }

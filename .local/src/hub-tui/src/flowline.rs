@@ -220,8 +220,7 @@ fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
     }
     // The inbox's lines and their triage are the Flow tab's Inbox fold (queuetab), as they are
     // agent-web's `#flow/inbox` section.
-    if n
-        .table
+    if n.table
         .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
     {
         out.push(Line::styled(INBOX_POINTER, p.dim()));
@@ -643,10 +642,7 @@ mod tests {
         });
         r.open = "inbox".into();
         let t = text(&r, &LineView::default(), 80);
-        assert!(
-            t.iter().any(|l| l == INBOX_POINTER),
-            "{t:?}"
-        );
+        assert!(t.iter().any(|l| l == INBOX_POINTER), "{t:?}");
         // NEGATIVE CONTROL: another state open names no table.
         r.open = "running".into();
         let t = text(&r, &LineView::default(), 80);

@@ -686,16 +686,17 @@ fn c_asks_for_the_cancel_menu_which_waits_on_y_twice_and_bump_steps_the_selected
     let q = fixture();
     let mut v = all();
     assert_eq!(v.selected(&q, now()).unwrap().slug, "pick-sides");
-    assert_eq!(
-        press(&mut v, &q, &[], 'c'),
-        Ask::Menu(Some("item-cancel"))
-    );
+    assert_eq!(press(&mut v, &q, &[], 'c'), Ask::Menu(Some("item-cancel")));
     let i = v.selected(&q, now()).unwrap();
     v.menu = Some(acts::cancel(i, &[]).unwrap());
     assert!(text(&q, &v, 200).contains("Cancel? This will close this item cancelled"));
     assert_eq!(press(&mut v, &q, &[], 'y'), Ask::Done, "Cancel asks twice");
     assert!(text(&q, &v, 200).contains("Sure? Cancel?"));
-    assert_eq!(press(&mut v, &q, &[], 'n'), Ask::Done, "n goes back to the list");
+    assert_eq!(
+        press(&mut v, &q, &[], 'n'),
+        Ask::Done,
+        "n goes back to the list"
+    );
     assert_eq!(press(&mut v, &q, &[], 'q'), Ask::Done, "q closes it");
     assert!(v.menu.is_none());
     v.menu = Some(acts::cancel(i, &[]).unwrap());
@@ -745,7 +746,11 @@ fn c_asks_for_the_cancel_menu_which_waits_on_y_twice_and_bump_steps_the_selected
 
     v.running = Some("cancel x".into());
     for ch in ['a', 'c', 'H'] {
-        assert_eq!(press(&mut v, &q, &[], ch), Ask::Done, "no second action while one runs");
+        assert_eq!(
+            press(&mut v, &q, &[], ch),
+            Ask::Done,
+            "no second action while one runs"
+        );
     }
     assert_eq!(press(&mut v, &q, &[], 'o'), Ask::Pass);
     for _ in 0..10 {

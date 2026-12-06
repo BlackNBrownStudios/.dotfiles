@@ -1154,10 +1154,9 @@ impl App {
             Run::Table { name, args } => {
                 let def = action_table::find(name);
                 let target = args.get("target").cloned().unwrap_or_default();
-                let action = def.as_ref().map_or_else(
-                    || "action.refused".into(),
-                    action_table::audit_action,
-                );
+                let action = def
+                    .as_ref()
+                    .map_or_else(|| "action.refused".into(), action_table::audit_action);
                 let e = entry(&action, &target).to(serde_json::json!(args));
                 self.queue_act(label, e, move |r| {
                     let def = def.ok_or_else(|| format!("no action {name}"))?;
@@ -1183,9 +1182,8 @@ impl App {
                 field,
                 value,
             } => {
-                let e = entry("settings.project-set", &project).to(
-                    serde_json::json!({ "profile": profile, "field": field, "value": value }),
-                );
+                let e = entry("settings.project-set", &project)
+                    .to(serde_json::json!({ "profile": profile, "field": field, "value": value }));
                 self.queue_act(label, e, move |r| {
                     hub_core::projects::set_switch(r, &profile, &project, field, value)
                 });
