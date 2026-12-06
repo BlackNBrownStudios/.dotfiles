@@ -1263,6 +1263,31 @@ mod hosts {
             "ops hides Work's Needs you"
         );
         assert!(ops.contains(r#"<a class="kb-brand" href="https://kblab.example">kblab</a>"#));
+        assert!(
+            ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
+        );
+        assert!(!ops.contains("{{"), "a placeholder was left in the page");
+        let agents = page("agents.example").await;
+        assert!(
+            agents.contains(r#"id="tab-flow">"#) && agents.contains(r#"id="tab-infra" hidden>"#)
+        );
+        // The front's brand stays on its own page.
+        let front = page("kblab.example").await;
+        assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
+        assert!(front.contains(r#"id="tab-infra" hidden>"#));
+        // Each host names its own site in the browser title; app.js `setTab` puts the tab first.
+        for (body, site) in [(&ops, "Ops"), (&agents, "Agents"), (&front, "kblab")] {
+            assert!(body.contains(&format!("<title>{site}</title>")), "{site}");
+        }
+        assert!(page("work.example").await.contains("<title>Work</title>"));
+    }
+
+    #[tokio::test]
+    async fn the_site_switcher_is_the_navs_first_group_and_marks_the_open_site() {
+        let (app, cookie) = app();
+        let ops = send(&app, "GET", Some(OPS), "/", &[("cookie", &cookie)])
+            .await
+            .2;
         // One nav: the site switcher is its first group, the open site marked, and no second menu
         // (no Apps dropdown, no outside system from the list's `hosts`).
         let switcher = concat!(
@@ -1280,30 +1305,20 @@ mod hosts {
         assert!(!ops.contains("kb-apps") && !ops.contains("status.example"));
         let shell = &ops[ops.find("<kb-shell").unwrap()..ops.find("</kb-shell>").unwrap()];
         assert_eq!(shell.matches("<nav").count(), 1, "one nav in the bar");
-        assert!(
-            ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
-        );
-        assert!(!ops.contains("{{"), "a placeholder was left in the page");
-        let agents = page("agents.example").await;
-        assert!(
-            agents.contains(r#"id="tab-flow">"#) && agents.contains(r#"id="tab-infra" hidden>"#)
-        );
-        // The front's brand stays on its own page.
-        let front = page("kblab.example").await;
-        assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
+        let front = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/",
+            &[("cookie", &cookie)],
+        )
+        .await
+        .2;
         // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
         assert!(front.contains(
             r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
         ));
-        assert!(
-            front.contains(r#"id="tab-kblab" hidden>"#)
-                && front.contains(r#"id="tab-infra" hidden>"#)
-        );
-        // Each host names its own site in the browser title; app.js `setTab` puts the tab first.
-        for (body, site) in [(&ops, "Ops"), (&agents, "Agents"), (&front, "kblab")] {
-            assert!(body.contains(&format!("<title>{site}</title>")), "{site}");
-        }
-        assert!(page("work.example").await.contains("<title>Work</title>"));
+        assert!(front.contains(r#"id="tab-kblab" hidden>"#));
     }
 
     #[tokio::test]
