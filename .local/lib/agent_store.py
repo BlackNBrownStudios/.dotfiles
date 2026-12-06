@@ -12,9 +12,9 @@ that writer. How to add a store: ARCHITECTURE.md, "Stores".
 The writer is the file whose code calls store_dir, matched by its path inside its repo, as in the
 shell helper: `private:<path>` names one in the private overlay, and `skill:<name>` no script.
 """
-import inspect
 import json
 import os
+import sys
 
 _LIB = os.path.dirname(os.path.realpath(__file__))
 
@@ -49,7 +49,7 @@ def _writers(name):
 def store_dir(name, write=False):
     ws = _writers(name)
     if write:
-        caller = os.path.realpath(inspect.stack()[1].filename)
+        caller = os.path.realpath(sys._getframe(1).f_code.co_filename)
         mine = [w.removeprefix("private:") for w in ws if not w.startswith("skill:")]
         if not any(caller.endswith("/" + w) for w in mine):
             raise StoreError(f"{caller} does not write '{name}'; its writer is {','.join(ws) or 'none'} ({registry_path()})")

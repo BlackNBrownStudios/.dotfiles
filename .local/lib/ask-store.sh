@@ -16,12 +16,15 @@
 
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-ask_root() { if [ -n "${AGENT_ASK_ROOT-}" ]; then printf '%s\n' "$AGENT_ASK_ROOT"; else store_dir asks; fi; }
+# Resolved once a process, since ask_file runs per lookup; rc 2 and no path when the registry cannot say.
+_ASK_STORE="$(store_dir asks)"
+ask_root() { local r="${AGENT_ASK_ROOT:-$_ASK_STORE}"; [ -n "$r" ] || return 2; printf '%s\n' "$r"; }
 
 ask_file() {
-  local f
+  local f r
   case "$1" in ''|*/*) return 1 ;; esac
-  for f in "$(ask_root)"/*/"$1".md; do [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }; done
+  r="$(ask_root)" || return 1
+  for f in "$r"/*/"$1".md; do [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }; done
   return 1
 }
 

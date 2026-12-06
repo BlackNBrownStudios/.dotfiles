@@ -104,7 +104,7 @@ SCHEDULES="${SCHEDULES_SYNC:-$LIB_DIR/../bin/schedules-sync}"
 . "$LIB_DIR/agent-proof.sh"
 # shellcheck source=/dev/null
 . "$LIB_DIR/ask-store.sh"
-SO_ASKS="$(ask_root)"  # the ask judge's verdicts
+SO_ASKS="$(ask_root)" || exit 2  # the ask judge's verdicts
 # shellcheck source=/dev/null
 . "$LIB_DIR/langfuse.sh"
 # shellcheck source=/dev/null

@@ -19,7 +19,7 @@
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 dispatch_wake() {
   local d
-  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write)}" || return 0
+  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write 2>/dev/null)}" || return 0
   [ -d "$d" ] || mkdir -p "$d" 2>/dev/null || return 0
   printf '%(%s)T %s\n' -1 "$*" > "$d/.wake" 2>/dev/null || true
 }

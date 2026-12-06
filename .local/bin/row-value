@@ -671,7 +671,7 @@ def plan_action(r, row, ctx):
 
 class Ctx:
     def __init__(self, a, board):
-        self.notes, self.project, self.plans = a.notes, a.project, os.path.expanduser(a.plans)
+        self.notes, self.project, self.plans = a.notes, a.project, os.path.expanduser(a.plans or store_dir("plans"))
         self.retag = a.retag
         if not os.path.isdir(self.plans):
             die(f"--plans {self.plans} is not a directory", 1)
@@ -1136,7 +1136,7 @@ def main():
     ap = sub.add_parser("apply")
     ap.add_argument("--project", default="agent-runtime")
     ap.add_argument("--board", help="a saved `notes board --json`, instead of calling notes")
-    ap.add_argument("--plans", default=store_dir("plans"), help="where plan files live")
+    ap.add_argument("--plans", help="where plan files live (default: the plans store)")
     ap.add_argument("--queue-cmd", default="agent-queue list --json --state active",
                     help="prints the active queue items, one JSON object a line")
     ap.add_argument("--notes", default="notes", help="the notes binary")

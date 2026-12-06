@@ -110,8 +110,9 @@ watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quaranti
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
 watch_uncovered() {
-  local keys l
-  keys=$(watch_red_lines "$(watch_quarantine_dir)/$2.quarantine.covers" | watch_red_key)
+  local keys l q
+  q="$(watch_quarantine_dir)" || return 0
+  keys=$(watch_red_lines "$q/$2.quarantine.covers" | watch_red_key)
   [ -n "$keys" ] || return 0
   watch_red_lines "$1/$2.out" | while IFS= read -r l; do
     grep -qxF -- "$(watch_red_key <<<"$l")" <<<"$keys" || printf '%s\n' "$l"
@@ -123,7 +124,8 @@ watch_uncovered() {
 # written by `watch-companion-loop quarantine`) is ahead of now, whatever it covers.
 watch_quarantine_open() {
   local until="" now="${2:-$(date +%s)}" f
-  f="$(watch_quarantine_dir)/$1.quarantine"
+  f="$(watch_quarantine_dir)" || return 1
+  f="$f/$1.quarantine"
   [ -r "$f" ] && read -r until _ < "$f"
   [[ "$until" =~ ^[0-9]+$ ]] && (( 10#$until > 10#$now ))
 }

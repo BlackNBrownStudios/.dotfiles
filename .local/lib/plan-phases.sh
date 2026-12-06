@@ -6,6 +6,8 @@
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 PLAN_STORE="${PLAN_STORE:-$(store_dir plans --write)}" || return 2
+# Once a load, not per plan: plan_carried and plan_held_today run once each plan in a reconcile pass.
+_PP_DISPATCH="$(store_dir dispatch)" || return 2
 
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
@@ -721,7 +723,7 @@ plan_board_rows() {
 # fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
 plan_carried() {
   local plan="$1" rows="$2" slug open filed
-  filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/plans-filed}" || return 2
+  filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}"
   slug=${plan##*/}; slug=$(sed 's/[^A-Za-z0-9_-]/\\&/g' <<<"${slug%.md}")
   grep -qE -- "/${slug}\\.md([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_./-])${slug} P[0-9]" <<<"$rows" && return 0
   [ -s "$filed" ] || return 1
@@ -740,7 +742,7 @@ plan_carried() {
 # hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
 plan_held_today() {
   local held
-  held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/plans-held}" || return 2
+  held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-held}"
   [ -s "$held" ] || return 1
   awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
     n == b && ($2 == d || $2 == y) { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"

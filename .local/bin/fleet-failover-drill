@@ -50,10 +50,10 @@ pass() { say "PASS: $*"; }
 on_taker() { fleet_host_run "$taker" "$@"; }
 # on_taker_sh '<script>' -> the script run by bash on the taker, so its $HOME is the taker's (fleet_host_run quotes each argument).
 on_taker_sh() { on_taker bash -c "$1"; }
-# on_taker_marker touch|rm -> the taker's own no-lease marker, in the store its agent-store.sh (beside its
-# fleet-lease) resolves.
+# on_taker_marker <command> -> run `<command> <marker>` on the taker for its own no-lease marker, in the store
+# its agent-store.sh (beside its fleet-lease) resolves.
 # shellcheck disable=SC2016 # it expands on the taker
-on_taker_marker() { on_taker_sh '. "$(dirname "$(readlink -f "$(command -v fleet-lease)")")/../lib/agent-store.sh" && '"$1"' -f "$(store_root)/.sync/no-lease"'; }
+on_taker_marker() { on_taker_sh 'l=$(command -v fleet-lease) || { echo "no fleet-lease on PATH" >&2; exit 2; }; . "$(dirname "$(readlink -f "$l")")/../lib/agent-store.sh" && '"$1"' "$(store_root)/.sync/no-lease"'; }
 
 # holder -> who holds the lease on origin, per `fleet-lease status --json`.
 holder() { fleet-lease status --json 2>/dev/null | jq -r '[.remotes[] | select(.reached and .live) | .holder] | first // empty'; }
@@ -69,7 +69,7 @@ wait_holder() {
 }
 
 cleanup() {
-  [ "$wrote_taker" -eq 0 ] || { on_taker_marker rm >/dev/null 2>&1 || say "WARN: could not remove $taker's no-lease marker: remove it by hand"; }
+  [ "$wrote_taker" -eq 0 ] || { on_taker_marker 'rm -f' >/dev/null 2>&1 || say "WARN: could not remove $taker's no-lease marker: remove it by hand"; }
   [ "$wrote_mine" -eq 0 ] || rm -f "$MARKER"
 }
 trap cleanup EXIT
