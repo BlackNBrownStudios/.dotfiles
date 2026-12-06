@@ -241,7 +241,7 @@
         "tooltip": true
     },
     // Projects: A: the agent board's rows and H: the human sheets' rows, every org summed; the hover has the running sprints,
-    // each project in flight, the rows per org and per project (projects.sh, from `hub projects --json`). Click opens Projects, right-click Flow.
+    // each project in flight, the rows per org and per project (projects.sh, from the retained agents/+/summary/projects, the lease holder's `hub projects --json`). Click opens Projects, right-click Flow.
     "custom/projects": {
         "format": "{}",
         "return-type": "json",

@@ -51,6 +51,13 @@ judge() {
   verdict_errors "$(judge_missing "$missing" "$JUDGE_VERDICTS")" "neither the reply nor its retry had a verdict for this row" "$cid" >> "$VERDICTS"
 }
 
+# judge_acts -> the prompt block that lists each human-only key with its act (capability_acts), so a verdict's
+# `capability` is the act a row's step is, never a key whose name sounds near it (ar-7495); nothing without the doc.
+judge_acts() {
+  local a; a=$(capability_acts "$DISPATCH_CAPABILITIES_DOC")
+  [ -z "$a" ] || printf '\n\n## Human-only acts (capabilities.md)\n\n%s' "$(sed 's/^/- /' <<<"$a")"
+}
+
 # judge_ask <rows> <call id> <policy rule ids> <capability names> -- one model call for <rows>; on success sets
 # JUDGE_VERDICTS to the reply's verdict lines for <rows> (a rule the policy lacks is an `error` line, a
 # capability not among the names is recorded empty;
@@ -69,7 +76,7 @@ judge_ask() {
   n=$(grep -c . <<<"$rows")
   prompt="## Rows to judge
 
-$rows
+$rows$(judge_acts)
 
 ## Answer
 

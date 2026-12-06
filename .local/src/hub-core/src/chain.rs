@@ -389,12 +389,11 @@ impl Chain {
 
     /// The strip over the live registry and fleet-bench's snapshot, for a surface that holds
     /// neither (agent-web's Home head, `hub phone`). A surface that already holds them (the
-    /// hub's Flow line) builds the Rail once and calls `strip`. `backlog` is the caller's
-    /// Candidates read (`Candidates::backlog_at`), so every surface counts the backlog one way.
-    pub fn live(queue: &Queue, backlog: Option<usize>, now: i64) -> Chain {
+    /// hub's Flow line) builds the Rail once and calls `strip`.
+    pub fn live(queue: &Queue, now: i64) -> Chain {
         let pipeline = crate::pipeline::read();
         let stages = Stages::read();
-        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, backlog, now);
+        let rail = Rail::build(Some(queue), Some(&pipeline), &stages, now);
         Chain::strip(&rail, &stages, queue, now)
     }
 
@@ -476,9 +475,8 @@ impl Chain {
     }
 }
 
-/// A node's tone and why: unread, stopped or held, past its age bound, a stale snapshot (inbox and
-/// backlog read one), else ok.
-// Only the inbox counts from the pipeline snapshot; the backlog's own staleness reads `-`.
+/// A node's tone and why: unread, stopped or held, past its age bound, a stale snapshot (the inbox
+/// and the backlog both count from it), else ok.
 fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Option<String>) {
     if r.count.is_none() {
         (Level::Bad, Some(crate::reading::NOT_READ.to_string()))
@@ -486,7 +484,7 @@ fn tone_of(id: &str, r: &Node, held: Option<String>, stale: bool) -> (Level, Opt
         (Level::Bad, Some(s))
     } else if r.hot {
         (Level::Warn, Some("past its age bound".to_string()))
-    } else if id == "inbox" && stale {
+    } else if matches!(id, "inbox" | "backlog") && stale {
         (Level::Warn, Some("the snapshot is stale".to_string()))
     } else {
         (Level::Ok, None)

@@ -360,23 +360,20 @@ pub fn build(
     bar.errors.extend(session_table::silent(state));
 
     bar.ready = ready(&queue, now);
-    let (sent, backlog) = candidates_of(candidates, now, &mut bar.errors);
-    bar.candidates = sent;
+    bar.candidates = candidates_of(candidates, now, &mut bar.errors);
     let slots = slots_of(workers, now, &mut bar.errors);
     bar.hosts = hosts(&bar.sessions, &slots, now);
-    bar.chain = chain_of(&bar, &queue, reads, backlog, now);
+    bar.chain = chain_of(&bar, &queue, reads, now);
     bar
 }
 
-/// The cleared candidates the bar sends and the agent backlog the chain counts (the snapshot's
-/// agent rows, unread while it is stale), or none and why in `errors`.
+/// The cleared candidates the bar sends, or none and why in `errors`.
 fn candidates_of(
     candidates: Result<Candidates, String>,
     now: i64,
     errors: &mut Vec<String>,
-) -> (Vec<BarCandidate>, Option<usize>) {
-    let backlog = candidates.as_ref().ok().and_then(|c| c.backlog_at(now));
-    let sent = match candidates {
+) -> Vec<BarCandidate> {
+    match candidates {
         Ok(c) if stale(c.written_epoch(), now) => {
             errors.push(format!(
                 "dispatch candidates: the snapshot was written {} ago, so its rows are not shown",
@@ -400,8 +397,7 @@ fn candidates_of(
             errors.push(format!("dispatch candidates: {e}"));
             vec![]
         }
-    };
-    (sent, backlog)
+    }
 }
 
 /// The workers' slots, or none and why in `errors` when the snapshot is stale or unreadable.
@@ -423,20 +419,8 @@ fn slots_of(workers: Result<Workers, String>, now: i64, errors: &mut Vec<String>
 }
 
 /// The chain over the Rail of the live queue, with the bar's sessions, ready items and candidates.
-fn chain_of(
-    bar: &Bar,
-    queue: &Queue,
-    reads: &ChainReads,
-    backlog: Option<usize>,
-    now: i64,
-) -> crate::chain::Chain {
-    let rail = flow::Rail::build(
-        Some(queue),
-        Some(&reads.pipeline),
-        &reads.stages,
-        backlog,
-        now,
-    );
+fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::chain::Chain {
+    let rail = flow::Rail::build(Some(queue), Some(&reads.pipeline), &reads.stages, now);
     crate::chain::Chain::build(
         &rail,
         &reads.stages,

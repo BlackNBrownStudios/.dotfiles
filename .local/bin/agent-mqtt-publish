@@ -6,8 +6,9 @@
 #   agent-mqtt-publish --dry-run  print `topic<TAB>payload` lines, touch nothing
 #   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's skip report)
 #
-# Two topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
-# hovers, and agents/<host>/summary/feed, whether this host holds the fleet lease (feed_lines).
+# Three topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
+# hovers, agents/<host>/summary/projects, its `hub projects --json` for the projects chip (projects_lines), and
+# agents/<host>/summary/feed, whether this host holds the fleet lease (feed_lines).
 # Entities use HA MQTT discovery: runners, watches, open asks, the dispatch queue, the pager, live sessions, the fleet overview and the fleet cards (hub's widget document) appear as
 # sensors with no HA-side config, and one that disappears is deleted, not left as a ghost.
 # mqtt2prom keeps only numeric and boolean keys, so each text fact Prometheus needs has a
@@ -36,6 +37,9 @@ CACHE="${AGENT_MQTT_CACHE:-$HOME/.local/state/agent-mqtt}"
 READER_TIMEOUT="${AGENT_MQTT_READER_TIMEOUT:-25}" # mechanism: a guard that fits the unit's TimeoutStartSec
 [[ "$READER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || READER_TIMEOUT=25
 READER_TTL=45 # seconds: under fleet-state.timer's minute, so the slow readers render at least once a tick
+# seconds: `hub projects --json` costs about 9 CPU-s (2026-12-05), and the board and sheets it joins move
+# slower than a tick; under the timer's 5 minutes, so each --full run reads it fresh (ar-7707).
+PROJECTS_TTL=240
 # The manifest reader: next to this script unless a test or a host names another.
 SENTINEL_MANIFEST="${SENTINEL_MANIFEST:-$(dirname "$(realpath "$0")")/sentinel-manifest}"
 # Same staleness rule fleet.sh uses (one lib, so the two never disagree).
@@ -208,11 +212,17 @@ sent_within() { [ "$mode" != dry ] && [ -f "$1" ] && (($(date +%s) - $(date -r "
 # a dry run, the last payload sent on that topic when it is younger than READER_TTL. A reader cut off
 # yields that last payload while it is younger than EXPIRE_AFTER, so a slow pass keeps the HA entity
 # instead of deleting it; one that keeps hanging past that drops the topic. A failed reader yields nothing.
+# With READER_TRIED=<file>, a run is stamped there, and a reader that failed or hung is not run again
+# until the stamp is READER_TTL old: it yields what a cut-off read would, so a costly command that keeps
+# failing runs once per TTL, not once per run (ar-7707).
 slow_reader() {
     local var="$1" sent fd; sent="$(tfile "agents/$HOST_ID/$2")"; shift 2
     if sent_within "$sent" "$READER_TTL"; then
         exec {fd}< "$sent"
+    elif [ -n "${READER_TRIED:-}" ] && sent_within "$READER_TRIED" "$READER_TTL"; then
+        if sent_within "$sent" "$EXPIRE_AFTER"; then exec {fd}< "$sent"; else exec {fd}< /dev/null; fi
     else
+        [ -z "${READER_TRIED:-}" ] || [ "$mode" = dry ] || : > "$READER_TRIED"
         exec {fd}< <(out="$(timeout -k 2 "$READER_TIMEOUT" "$@" 2>/dev/null)"; rc=$?
             if [ "$rc" = 0 ]; then printf '%s' "$out"
             elif [ "$rc" -ge 124 ] && sent_within "$sent" "$EXPIRE_AFTER"; then cat "$sent"; fi)
@@ -226,7 +236,7 @@ slow_reader() {
 # fleet-dispatch reads the lease the same way.
 dispatch_here() { command -v fleet-dispatch >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1; }
 
-# bar_here -> rc 0 when this machine reads the lease holder's views, summary/bar and summary/cards: `hub bar --json`
+# bar_here -> rc 0 when this machine reads the lease holder's views, summary/bar, summary/projects and summary/cards: `hub bar --json`
 # reads its queue, fleet state and dispatch snapshot (ar-4362), and the cards chip takes only its figures.
 bar_here() { command -v hub >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1; }
 
@@ -268,6 +278,32 @@ bar_lines() {
     bar="$(cat <&"$fd")"; exec {fd}<&-
     jq -e '.sessions | arrays' <<< "$bar" >/dev/null 2>&1 &&
         printf '%s\t%s\n' "agents/$HOST_ID/summary/bar" "$(jq -c . <<< "$bar")"
+}
+
+# projects_lines <fd> -> the summary/projects line for `hub projects --json` read from <fd>, which the waybar
+# projects chip lays out. Each waybar host ran it every minute, about 9 CPU-s a call (ar-7707); the lease
+# holder now reads it once per PROJECTS_TTL. Retained with no HA discovery, like summary/bar. hub stamps no
+# time, so the line adds `as_of` (epoch) when it read the document, and a repeat of the last send keeps that
+# send's: the chip reads an old one as stale. A hub that fails or prints no cards sends nothing. Closes <fd>.
+projects_lines() {
+    local fd="$1" doc
+    doc="$(cat <&"$fd")"; exec {fd}<&-
+    jq -e '.cards | arrays' <<< "$doc" >/dev/null 2>&1 &&
+        printf '%s\t%s\n' "agents/$HOST_ID/summary/projects" "$(jq -c 'if .as_of then . else . + {as_of: (now | floor)} end' <<< "$doc")"
+}
+
+# holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
+# (summary/projects, on its own PROJECTS_TTL, tried at most once per TTL: a failing call costs 9 CPU-s).
+# The stamp sits outside sent/, which main's retraction loop walks.
+holder_readers() {
+    slow_reader bfd summary/bar hub bar --json
+    READER_TTL=$PROJECTS_TTL READER_TRIED="$CACHE/projects.tried" slow_reader pfd summary/projects hub projects --json
+}
+
+# holder_lines: the lines of the readers holder_readers started; none on a machine that started none.
+holder_lines() {
+    [ -z "$bfd" ] || bar_lines "$bfd"
+    [ -z "$pfd" ] || projects_lines "$pfd"
 }
 
 # cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
@@ -352,15 +388,15 @@ runner_lines() {
 }
 
 snapshot() {
-    local f name dfd='' ofd='' cfd='' bfd=''
+    local f name dfd='' ofd='' cfd='' bfd='' pfd=''
 
-    # The slow readers (fleet-dispatch stats, hub phone, hub bar, agent-web's cards: 2s to 21s at load, each capped
+    # The slow readers (fleet-dispatch stats, hub phone, hub bar, hub projects, agent-web's cards: 2s to 21s at load, each capped
     # at READER_TIMEOUT) start here and run while the runner and watch loops do, so a run costs the slowest,
     # not the sum (ar-1753). A run within READER_TTL of a reader's last send repeats that send: hooks fire
     # many times a minute, and each re-running the readers under the lock starved the --full run (ar-2310).
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
-    bar_here && slow_reader bfd summary/bar hub bar --json
+    bar_here && holder_readers
     bar_here && [ "${#WEB_AUTH[@]}" -gt 0 ] && slow_reader cfd summary/cards curl -sSf "${WEB_AUTH[@]}" "$AGENT_WEB/widget.json?figures=true"
 
     # Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
@@ -439,7 +475,7 @@ snapshot() {
     fi
 
     [ -n "$ofd" ] && overview_lines "$ofd"
-    [ -n "$bfd" ] && bar_lines "$bfd"
+    holder_lines
     # The cards document is read once: it is a summary of its own and the Sessions figures below.
     local cards=''
     [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }

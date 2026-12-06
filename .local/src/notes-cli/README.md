@@ -9,7 +9,7 @@ Linux: no GNU-vs-BSD `date`/`sed`/`stat` divergence, no Python-on-Mac drift.
 
 ## Why it exists
 
-The old journal logic was split across `journal-create` (bash), two Python scripts,
+The old journal logic was split across a bash script, two Python scripts,
 and shell aliases, each with its **own hardcoded path**, so per-machine roots were
 impossible and failures (a missing note, a mistyped heading) were silent. This binary
 unifies all of it behind one config and adds a `doctor` command so problems are
@@ -300,9 +300,10 @@ Keep it short: a brief is a few lines. A session does not rewrite its own row's 
 
 ### The task feed
 
-`notes board --json` prints one object, `{"today": "YYYY-MM-DD", "projects": [...], "rows": [...], "done": [...], "totals": {...}}`, covering every project in every profile. It is the one shape the board UIs read. It is a view and nothing more: each call re-reads the sheets, and nothing gets written.
+`notes board --json` prints one object, `{"today": "YYYY-MM-DD", "projects": [...], "rows": [...], "done": [...], "totals": {...}, "inbox": {...}}`, covering every project in every profile. It is the one shape the board UIs read. It is a view and nothing more: each call re-reads the sheets, and nothing gets written.
 
-- A project is `{profile, project, dir, version, open, agent_open, playtest_open, inbox, tiers, automation}`, `inbox` the lines waiting in the sheet's `## Inbox`. `agent_open` counts the agent board alone, Today's rows. `tiers` is the project's tiers line in words, and the feed's own `tiers` is `totals`' line: notes formats it once and every surface shows those words. A project with no rows is still listed, so a UI can offer `add` on it.
+- A project is `{profile, project, dir, version, open, agent_open, playtest_open, inbox, tiers, automation}`, `inbox` the lines waiting in the project's two sheets' `## Inbox` (human and agent). `agent_open` counts the agent board alone, Today's rows. `tiers` is the project's tiers line in words, and the feed's own `tiers` is `totals`' line: notes formats it once and every surface shows those words. A project with no rows is still listed, so a UI can offer `add` on it.
+- The feed's `inbox` is the one count of what waits on the human, `{total, outbox, sheets, projects, lines}`: the outbox's lines (deduped by text) plus every sheet's `## Inbox` lines, `lines` each `{source, profile, project, lane, text}`. Captures and reports are not in it. `notes outbox show --json`'s `waiting`, the daily page's `waiting` stat and fleet-bench's inbox WIP all read this count (`src/waiting.rs`). `totals.backlog` is the agent rows no item has picked up (`agent` less `agent_running` and `agent_queued`), the Flow rail's backlog node.
 - A row is one open task, from the sheet's open version (`lane: "human"`), the agent sheet's open version (`"agent"`), `playtest.md` (`"playtest"`), or the `## Focus` section of a profile's today note (`"focus"`). Its fields are `{profile, project, lane, version, game, state, priority, tier, worker, requested, id, type, area, size, text, tags, marker, since, filed, sheet, line, raw, details, automation, untriaged, unbriefed, section, rank, due, release_due, parent, weight, closed, prs}`.
 - A focus row has `project: null`: Focus belongs to the profile. The feed only reads it; `notes focus` stays its writer.
 - `state` is `open` or `doing` (`[/]`).

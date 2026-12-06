@@ -170,7 +170,7 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     let items = list(&fake, "all").unwrap();
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --points --state all"
+        "agent-queue list --json --state all"
     );
     let slugs: Vec<&str> = items.iter().map(|i| i.slug.as_str()).collect();
     assert_eq!(slugs, ["w", "q", "d"], "no state is not an item");
@@ -351,9 +351,25 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     assert_eq!(list_since(&fake, "all", "2026-10-30").unwrap().len(), 3);
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --points --state all --since 2026-10-30"
+        "agent-queue list --json --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
+    // Points are joined only in a process that draws them (join_points, ar-7707).
+    assert_eq!(
+        list_argv(true, &["--state", "all"]),
+        [
+            "agent-queue",
+            "list",
+            "--json",
+            "--points",
+            "--state",
+            "all"
+        ]
+    );
+    assert_eq!(
+        list_argv(false, &["--state", "all"]),
+        ["agent-queue", "list", "--json", "--state", "all"]
+    );
     assert_eq!(days_ago(0).len(), 10);
 }
 
@@ -659,12 +675,6 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
         (n("agent"), n("all")),
         (Some(c.backlog()), Some(c.rows.len()))
     );
-    // A pass older than the bar's bound is no live count anywhere.
-    let mut old = c.clone();
-    old.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000));
-    let at = |secs: i64| old.backlog_at(1_000 + secs);
-    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS), Some(c.backlog()));
-    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS + 1), None);
 }
 
 #[test]

@@ -73,9 +73,11 @@
 #              default. Needs the private conf, so it is environmental.
 #   LINEREF    a `path:N` whose file exists and has fewer than N lines. The file is
 #              often outside the checkout (~/.agent, another repo), so it is environmental.
-#   WORDS      --docs only. A word the Words section of ARCHITECTURE.md retires (its `not:`)
-#              used in a doc's prose, or an entry point its `code:` names that does not exist.
-#              The section is the one home, so a new word is a doc edit and needs no change here.
+#   WORDS      A word the Words section of ARCHITECTURE.md retires (its `not:`) used in a doc's
+#              prose, or an entry point its `code:` names that does not exist (--docs only). Also a
+#              name .config/skill-drift/retired lists (a removed command, variable or function)
+#              in any file git tracks: --words DIR for one checkout, in the PR gate (tests/lint.sh),
+#              and --docs for both repos. Each list is the one home: a new entry needs no change here.
 #   UNDEPLOYED a skill dir exists in a repo but has no link in ~/.claude/skills,
 #              so it is documented and unreachable.
 #   GHOST      CLAUDE.md bullets a skill that is not on disk (retired but still
@@ -163,6 +165,9 @@
 #                                finding names the doc and its first line. Override
 #                                the set with DRIFT_DOCS (newline-separated paths).
 #                                The nightly docs-cleanup runner reads --docs --json.
+#   skill-drift --words [DIR]    the retired names of .config/skill-drift/retired (SKILL_RETIRED overrides)
+#                                in every file git tracks in DIR (default .): exit 1 with findings, 2 when
+#                                the list names none, so a broken read never passes. tests/lint.sh runs it.
 #   skill-drift --dups [--json] [--check | --file PATH]
 #                                RESTATED instructions: a line of 90+ chars in one home
 #                                that shares 4-word shingles (Jaccard >= 0.3) with a line
@@ -253,6 +258,8 @@ SKILL_MAX=500
 LISTING_MAX="${SKILL_LISTING_MAX:-24576}"
 # The fix for each finding type, printed after the report.
 FIXES="$(dirname "$(readlink -f "$0")")/../../.config/skill-drift/fixes.txt"
+# The retired names WORDS checks in code (load_names in lib/refs.sh), from the same repo.
+RETIRED_LIST="$(readlink -m -- "${SKILL_RETIRED:-$(dirname "$(readlink -f "$0")")/../../.config/skill-drift/retired}")"
 
 # The one heading every skill carries (the majority form when the standard was written).
 HEADING='## Scope and triggers'
@@ -264,6 +271,7 @@ case "${1:-}" in
   --write-lint-baseline) MODE=write_lint_baseline ;;
   --ratchet)             MODE=ratchet ;;
   --docs)           MODE=docs; [ "${2:-}" = --json ] && DOCS_JSON=1 ;;
+  --words)          MODE=words; LINT_DIR="${2:-.}" ;;
   --dups)           MODE=dups ;;
   --overrides)      MODE=overrides; [ "${2:-}" = --json ] && DOCS_JSON=1 ;;
   --systems)        MODE=systems; [ "${2:-}" = --json ] && DOCS_JSON=1 ;;
@@ -346,6 +354,9 @@ KNOBS_LOADED=0
 # The Words section of ARCHITECTURE.md, parsed on first use (load_words in lib/refs.sh).
 declare -A WORD_NOT=() WORD_CODE=() WORD_LINE=()
 WORDS_LOADED=0 WORDS_STATE=absent WORD_BAD=()
+# The retired names, parsed on first use (load_names in lib/refs.sh).
+declare -A NAME_SAY=()
+NAMES_LOADED=0 NAME_BAD=() NAME_EXEMPT=()
 
 # A knob named with a number right after it: "`NAME` (N)", "NAME (default N)", "NAME is N".
 # A unit after the number (`TRIAGE_WATCH_AFTER` (30m) for 1800 seconds) is a
@@ -425,6 +436,18 @@ if [ "$MODE" = overrides ]; then
   exit 0
 fi
 
+if [ "$MODE" = words ]; then
+  load_names
+  [ ${#NAME_SAY[@]} -gt 0 ] || { echo "skill-drift --words: no retired name read from $RETIRED_LIST - refusing to report success" >&2; exit 2; }
+  check_names "$LINT_DIR"
+  for f in ${FINDINGS[@]+"${FINDINGS[@]}"}; do
+    IFS='|' read -r t s p d <<< "$f"
+    printf '  %-6s %-60s %-30s %s\n' "$t" "$s" "$p" "$d"
+  done
+  printf 'skill-drift --words: %s finding(s), %s retired name(s), in %s\n' "${#FINDINGS[@]}" "${#NAME_SAY[@]}" "$LINT_DIR"
+  [ ${#FINDINGS[@]} -eq 0 ] && exit 0 || exit 1
+fi
+
 if [ "$MODE" = docs ]; then
   ndocs=0
   check_words_defs
@@ -438,6 +461,12 @@ if [ "$MODE" = docs ]; then
     check_lineref "$label" "$f"
     check_words "$label" "$f"
   done < <(doc_set)
+  # The retired names in both repos' tracked files; a fixture run (DRIFT_DOCS) reads only its docs.
+  if [ -z "${DRIFT_DOCS:-}" ]; then
+    load_names
+    [ ${#NAME_SAY[@]} -gt 0 ] || add WORDS "${RETIRED_LIST/#$HOME/\~}" list "no retired name was read, so no name is checked in code"
+    for r in "$PUB" "$PRIV"; do is_repo_root "$r" && check_names "$r"; done
+  fi
   # A run that scanned nothing is a failure, never a clean report.
   [ "$ndocs" -gt 0 ] || { echo "skill-drift --docs: no docs found - refusing to report success" >&2; exit 2; }
   n=${#FINDINGS[@]}
