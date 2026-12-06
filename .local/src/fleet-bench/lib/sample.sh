@@ -362,6 +362,26 @@ pipeline_snapshot() {
   return 1
 }
 
+# pipeline_push: on the fleet lease holder, every peer on the roster gets the snapshot just written, as its
+# own pipeline.json (fleet_put, the one write path a push uses, beside worker_state_push's state.json).
+# fleet-bench runs only on the holder, so without it each peer's Flow and Home read the copy from the last
+# time it held the lease (ar-7718). Off the holder (a hand run) nothing leaves. A peer that does not answer
+# keeps its last copy, whose as_of marks it stale, and the tick goes on.
+pipeline_push() {
+  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || return 0
+  # shellcheck source=/dev/null
+  declare -F fleet_put >/dev/null || . "${BENCH_LIB_DIR:-$HOME/.local/lib}/fleet-hosts.sh" || return 0
+  local h pids=()
+  fleet_hosts >/dev/null
+  while IFS= read -r h; do
+    [ -n "$h" ] || continue
+    fleet_put "$h" agentctl/pipeline/pipeline.json <"$PIPELINE_SNAPSHOT" >/dev/null 2>&1 &
+    pids+=("$!")
+  done < <(fleet_peers 2>/dev/null)
+  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || :
+  return 0
+}
+
 # publish_window <now>: one pipeline_json for the snapshot and the gauges, so the line and Grafana
 # cannot disagree, then bench_prom where node_exporter reads it. The snapshot comes first: it does
 # not depend on the session progress the gauges need, and neither does fleet_projects.prom, which
@@ -371,7 +391,7 @@ pipeline_snapshot() {
 publish_window() {
   local pl d
   if pl=$(pipeline_json "$1"); then
-    pipeline_snapshot "$pl" || say "could not write $PIPELINE_SNAPSHOT"
+    if pipeline_snapshot "$pl"; then pipeline_push; else say "could not write $PIPELINE_SNAPSHOT"; fi
   else
     say "pipeline: the rollup failed; the last snapshot stays"
     pl='{"steps": []}'

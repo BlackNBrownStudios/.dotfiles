@@ -678,6 +678,44 @@ pipeline_flow_fixture() {
   [ "$(cat "$PIPELINE_SNAPSHOT")" = "$before" ]
 }
 
+@test "pipeline: the lease holder pushes its snapshot to every peer, so a peer reads the holder's (ar-7718)" {
+  pipeline_fixture
+  source "$SUBJECT"
+  export FLEET_HOST=holder FLEET_INVENTORY="$SANDBOX/inventory.yml" XDG_STATE_HOME="$SANDBOX/peer-state" FLEET_LEASE=lease-stub
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
+  printf '#!/usr/bin/env bash\n[ -e "%s/lease-held" ]\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
+  # ssh runs the command here, so the peer's state dir is XDG_STATE_HOME
+  cat > "$SANDBOX/bin/ssh" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ssh.log"
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+shift
+exec bash -c "\$*"
+SH
+  chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/ssh"
+  local got="$XDG_STATE_HOME/agentctl/pipeline/pipeline.json"
+  # Not the holder (a hand run on a peer): the snapshot is written here and nothing leaves.
+  publish_window "$T0"
+  [ -s "$PIPELINE_SNAPSHOT" ]
+  [ ! -e "$SANDBOX/ssh.log" ]
+  [ ! -e "$got" ]
+  # The holder: the peer's snapshot is the holder's, byte for byte, and the holder never calls itself.
+  : > "$SANDBOX/lease-held"
+  publish_window "$T0"
+  cmp "$PIPELINE_SNAPSHOT" "$got"
+  [ ! -e "$got.tmp" ]
+  run grep -c 192.0.2 "$SANDBOX/ssh.log"
+  assert_output 1
+  run grep -c 192.0.2.2 "$SANDBOX/ssh.log"
+  assert_output 1
+  # A peer that does not answer keeps its last copy, whose as_of shows its age, and the tick goes on.
+  printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
+  run publish_window "$((T0 + 600))"
+  assert_success
+  [ "$(jq .as_of "$PIPELINE_SNAPSHOT")" = "$((T0 + 600))" ]
+  [ "$(jq .as_of "$got")" = "$T0" ]
+}
+
 @test "pipeline: a rollup that fails leaves the last snapshot, as_of and all" {
   pipeline_fixture
   source "$SUBJECT"
