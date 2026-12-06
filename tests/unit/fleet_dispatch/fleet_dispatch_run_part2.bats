@@ -525,3 +525,13 @@ load 'run'
   # The marks telescope, so total - sum is only the process start before the pass: bounding it would time the runner.
   [ "$sum" -le "$total" ] || fail "the steps add to ${sum}s of ${total}s: $line"
 }
+
+# 2026-12-06: the skip exits ran before the starts and held every start of the 13:31 pass for 17 minutes.
+@test "a pass takes its skip exits after its starts: the route step follows the starts' rest in its pass steps" {
+  two_items
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  local steps; steps=$(grep -o 'pass steps: .*' <<<"$output") || fail "no pass steps line: $output"
+  [[ $steps == *"rest ("*"route "* ]] || fail "route is not after the starts: $steps"
+  # NEGATIVE CONTROL: the route step comes once, never ahead of triage
+  [[ $steps != *"route "*"triage "* ]] || fail "route ran before triage: $steps"
+}
