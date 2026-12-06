@@ -109,30 +109,15 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         "Dialogue is important #urgent",
         "#agent #p:scratch #from/ar-3 not a typed row",
     ] {
-        let block = [format!("- [ ] {line}")];
-        let briefed = md::detail_lines("", &brief());
-        let block = if line.contains("#agent") {
-            [&block[..], &briefed].concat()
-        } else {
-            block.to_vec()
-        };
-        crate::outbox::append(&v.p, &v.log, &block).unwrap();
+        put_briefed(&v, line);
     }
-    // NEGATIVE CONTROL: an automated line with no brief is not ready for the board, so it leaves the
-    // outbox for its project's Inbox.
-    crate::outbox::add(
-        &v.p,
-        &v.log,
-        "#agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s",
-    )
-    .unwrap();
     assert_eq!(
         crate::outbox::file_lines(&v.p, &v.log, true, None).unwrap(),
         0
     );
     assert_eq!(
         crate::outbox::lines(&v.p).unwrap().len(),
-        7,
+        6,
         "a dry run writes nothing"
     );
     assert_eq!(
@@ -171,14 +156,52 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
             "Dialogue is important #urgent",
             "#agent #p:scratch #from/ar-3 not a typed row",
         ],
-        "filed, twin and unready lines dropped, the human's words and an untyped line left"
+        "filed and twin lines dropped, the human's words and an untyped line left"
     );
-    assert!(!board.contains("a bare row"), "{board}");
+}
+
+/// An outbox line with a brief under it, as a session files a follow-up (`--detail goal: ...`).
+fn put_briefed(v: &Vault, line: &str) {
+    let block = [
+        vec![format!("- [ ] {line}")],
+        md::detail_lines("", &brief()),
+    ]
+    .concat();
+    crate::outbox::append(&v.p, &v.log, &block).unwrap();
+}
+
+#[test]
+fn outbox_file_sends_a_line_that_is_not_ready_to_its_projects_inbox() {
+    let v = vault("triage-off-unready", "", "## Tasks\n");
+    crate::outbox::add(
+        &v.p,
+        &v.log,
+        "#agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s",
+    )
+    .unwrap();
+    // NEGATIVE CONTROL: the same row with its brief is filed on the board.
+    put_briefed(
+        &v,
+        "#agent #p:scratch #from/ar-5 fix(cli): a briefed row #size/s",
+    );
+    assert_eq!(
+        crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
+        0
+    );
+    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
+    assert!(
+        !board.contains("a bare row") && board.contains("a briefed row"),
+        "{board}"
+    );
     let sheet = v.read();
     let inbox = sheet.split("## Tasks").next().unwrap();
     assert!(
         inbox.contains("fix(cli): a bare row #size/s #agent"),
         "{sheet}"
+    );
+    assert!(
+        crate::outbox::lines(&v.p).unwrap().is_empty(),
+        "both lines left the outbox"
     );
 }
 

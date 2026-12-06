@@ -165,11 +165,8 @@ fn propose(
     if writer.checks_epic_system() {
         refuse_unknown_system(d.text, &canon, systems)?;
     }
-    // The door (QUEUE.md "Board contract"): a row that is not ready waits in the Inbox instead.
-    if d.lane == Lane::Agent {
-        if let Some((_, why)) = unready_row(&block) {
-            return inbox_unready(p, log, d, &reasons(&why));
-        }
+    if let Some(rc) = inbox_unready(p, log, d, &block)? {
+        return Ok(rc);
     }
     if let Some(rc) = intake_refusal(p, &canon, &block[0], writer, d.lane, d.want)? {
         return Ok(rc);
@@ -189,11 +186,16 @@ fn propose(
     write_row(p, log, d, writer, block)
 }
 
-/// A row the ready check turned away from the agent board ([`unready`]): it waits in the project's
-/// `## Inbox` as the writer typed it, with `#agent` so a filing puts it on the board once it is
-/// shaped, its `--to` as a version tag and its details under it. The why goes to stderr and to a
-/// `refused` intake event, and the exit is [`EXIT_INBOXED`], as for a row sent to the outbox.
-fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, why: &str) -> Result<i32> {
+/// The door (QUEUE.md "Board contract") for `d`'s stamped `block`: an agent-lane row that is not
+/// ready ([`unready`]) waits in the project's `## Inbox` as the writer typed it, with `#agent` so
+/// a filing puts it on the board once it is shaped, its `--to` as a version tag and its details
+/// under it. The why goes to stderr and to a `refused` intake event, and the exit is
+/// [`EXIT_INBOXED`], as for a row sent to the outbox; None when the row may go on.
+fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, block: &[String]) -> Result<Option<i32>> {
+    let Some((_, why)) = unready_row(block).filter(|_| d.lane == Lane::Agent) else {
+        return Ok(None);
+    };
+    let why = reasons(&why);
     let mut line = md::add_tag(&format!("- [ ] {}", d.text), "#agent");
     if let Some(v) = d.to {
         line = md::add_tag(&line, &projects::fmt_version(v));
@@ -201,7 +203,7 @@ fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, why: &str) -> Result<i32>
     let mut block = vec![line];
     block.extend(md::detail_lines("", &d.details));
     let path = inbox_put(p, &d.proj_dir, d.name, &block)?;
-    record_refusal(p, d.name, &block[0], why);
+    record_refusal(p, d.name, &block[0], &why);
     log.info(
         "ptask",
         &format!(
@@ -215,7 +217,7 @@ fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, why: &str) -> Result<i32>
         d.name
     );
     println!("inbox: {}", block.join("\n"));
-    Ok(EXIT_INBOXED)
+    Ok(Some(EXIT_INBOXED))
 }
 
 /// Write `d`'s checked `block` on its sheet, print it and record its `added` event.

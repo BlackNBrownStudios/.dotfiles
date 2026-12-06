@@ -64,6 +64,32 @@ pub(super) fn row_with_brief(content: &str, id: &str) -> Option<(String, Vec<Str
     })
 }
 
+/// The detail lines of `row` (found by its id) in `content`'s `## Tasks`; none when it has no id.
+pub(super) fn brief_of(content: &str, row: &str) -> Vec<String> {
+    md::row_id(row)
+        .and_then(|id| row_with_brief(content, &id))
+        .map(|(_, d)| d)
+        .unwrap_or_default()
+}
+
+/// The door for a verb that writes a filed `row`, with its `details`, onto `name`'s sheet in
+/// `lane`: the agent board refuses an epic ([`refuse_epic_on_board`]) and a row that is not ready
+/// ([`refuse_unready`]); the human sheet takes either.
+pub(super) fn door(
+    p: &Profile,
+    name: &str,
+    lane: Lane,
+    row: &str,
+    details: &[String],
+    verb: &str,
+) -> Result<()> {
+    refuse_epic_on_board(lane, &[row])?;
+    if lane == Lane::Agent {
+        refuse_unready(p, name, row, details, verb)?;
+    }
+    Ok(())
+}
+
 /// Why a row fails the check, as one clause: the reasons joined.
 pub(crate) fn reasons(why: &[String]) -> String {
     why.join("; ")

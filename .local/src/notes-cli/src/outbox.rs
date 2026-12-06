@@ -477,14 +477,15 @@ pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
 /// [`file_waiting`] once triage reads off, `queue` the agent-queue its rows ask for overlapping
 /// live work (`project_tasks::overlap`): a test calls it directly, with none.
 pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&str>) -> Result<i32> {
-    let (mut filed, mut joined, mut inboxed, mut left) = (0, 0, 0, 0);
+    // Lines filed, joined to a twin and sent to their Inbox (see `outcome`), and lines left.
+    let (mut n, mut left) = ([0; 3], 0);
     for l in lines(p)? {
         let Some(w) = waiting(&l) else {
             continue;
         };
         if dry {
             println!("file\t{}\t{}\t{}", w.project, w.lane.name(), w.text);
-            filed += 1;
+            n[0] += 1;
             continue;
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
@@ -502,40 +503,43 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             &writer,
             Some(crate::standing::SYSTEMS_BIN),
         );
-        let why = match rc {
-            Ok(0) => "filed on its board: inbox-triage is off",
-            Ok(3) => "joined its open twin: inbox-triage is off",
-            // The board's ready check sent the row to its project's Inbox (project_tasks/ready.rs),
-            // which holds it now; a writer that inboxes put it back in the outbox instead.
-            Ok(project_tasks::EXIT_INBOXED) if !writer.inboxes() => {
-                "not ready for its board: it waits in its project's Inbox"
-            }
-            Ok(rc) => {
-                eprintln!("left (exit {rc}): {}", l.raw);
-                left += 1;
-                continue;
+        match rc
+            .map_err(|e| e.to_string())
+            .and_then(|rc| outcome(rc, writer.inboxes()).ok_or_else(|| format!("exit {rc}")))
+        {
+            Ok((i, why)) => {
+                drop_line(p, log, &l.raw, Some(why))?;
+                n[i] += 1;
             }
             Err(e) => {
                 eprintln!("left ({e}): {}", l.raw);
                 left += 1;
-                continue;
             }
-        };
-        drop_line(p, log, &l.raw, Some(why))?;
-        if why.starts_with("filed") {
-            filed += 1;
-        } else if why.starts_with("joined") {
-            joined += 1;
-        } else {
-            inboxed += 1;
         }
     }
+    let [filed, joined, inboxed] = n;
     if dry {
         println!("outbox file: {filed} line(s) to file");
     } else {
         println!("outbox file: filed {filed}, joined {joined} to an open twin, {inboxed} not ready to its Inbox, left {left}");
     }
     Ok(0)
+}
+
+/// What `intake::file`'s exit `rc` for an outbox line means while inbox-triage is off: the count
+/// it adds to (0 filed, 1 joined, 2 sent to its Inbox) and the why its line leaves the outbox
+/// with, or None when the line stays. A row the board's ready check turned away (ready.rs) waits
+/// in its project's Inbox, unless its writer inboxes, which put it back in the outbox instead.
+fn outcome(rc: i32, inboxes: bool) -> Option<(usize, &'static str)> {
+    match rc {
+        0 => Some((0, "filed on its board: inbox-triage is off")),
+        3 => Some((1, "joined its open twin: inbox-triage is off")),
+        project_tasks::EXIT_INBOXED if !inboxes => Some((
+            2,
+            "not ready for its board: it waits in its project's Inbox",
+        )),
+        _ => None,
+    }
 }
 
 #[cfg(test)]
