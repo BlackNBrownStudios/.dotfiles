@@ -33,6 +33,7 @@ def deny(reason):
 
 
 _STORE = {}
+_WARNED = []
 
 
 def _settings_store(name, write=False):
@@ -45,7 +46,9 @@ def _settings_store(name, write=False):
         import agent_store
         return os.path.join(agent_store.store_dir("settings", write=write), name)
     except Exception as e:  # ImportError, or agent_store.StoreError for a registry it cannot read
-        print(f"hooklib: no settings store ({e})", file=sys.stderr)
+        if not _WARNED:
+            _WARNED.append(1)
+            print(f"hooklib: no settings store ({e})", file=sys.stderr)
         return None
 
 

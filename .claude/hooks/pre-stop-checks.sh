@@ -99,7 +99,8 @@ emit() {
 ARMED_RETRY=""
 # shellcheck source=/dev/null
 . "$HOME/.local/lib/agent-store.sh" 2>/dev/null
-SPIN_DIR="$(declare -F store_dir >/dev/null && store_dir spin-down)"
+SPIN_DIR="$(declare -F store_dir >/dev/null && store_dir spin-down)" ||
+  note "pre-stop-checks: no spin-down store (~/.local/lib/agent-store.sh), so an armed wind-down is not seen"
 if command -v jq >/dev/null 2>&1 \
    && [ "$(echo "$PAYLOAD" | jq -r '.stop_hook_active // false' 2>/dev/null)" = "true" ]; then
   if [ -n "$SID" ] && [ -n "$SPIN_DIR" ] && [ -f "$SPIN_DIR/$SID.request" ] && [ "${1:-}" != --checks-only ]; then
