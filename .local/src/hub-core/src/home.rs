@@ -297,7 +297,7 @@ pub struct Need {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<boards::Ask>,
     /// The queue item the row stands for (an ask's, a session's, a waiting item's own), so a
-    /// surface that lists the item draws this row's card for it (`Home::need_for`).
+    /// surface that lists the item draws this row's card for it (`Home::needs_for`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
 }
@@ -726,15 +726,14 @@ impl Home {
         }
     }
 
-    /// The Needs you row that stands for queue item `slug`, as the pages receive a row, for a
-    /// surface that lists the item and answers it in place (the Flow tab's waiting part); None
-    /// when no row stands for it.
-    pub fn need_for(&self, slug: &str) -> Option<Value> {
-        let n = self
-            .needs
-            .iter()
-            .find(|n| n.item.as_deref() == Some(slug))?;
-        serde_json::to_value(NeedRow::of(n)).ok()
+    /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
+    /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
+    pub fn needs_for(&self, slug: &str) -> Vec<Value> {
+        (self.needs.iter())
+            .filter(|n| n.item.as_deref() == Some(slug))
+            .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
+            .collect()
     }
 
     /// The kind split of that count, one `(label, rows)` per kind that has rows, in chip order:

@@ -37,8 +37,8 @@ const qst = tblTab({
     projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
-    // need: an opened waiting row's Needs you row, by slug: {row} once read (null when none
-    // stands for it), {err} when the read failed.
+    // need: an opened waiting row's Needs you rows, by slug: {rows} once read (empty when none
+    // stands for it), {rows: [], err} when the read failed.
     need: {},
     open: {},
   },
@@ -180,8 +180,8 @@ function qAgent(i) {
 // of what waits on the human (Home::waiting, the badge's number).
 function qNeeds(i) {
   if (i.state !== "waiting") return "";
-  const n = qst.need[i.slug], card = n?.row && needAnswer(n.row);
-  if (card) return card;
+  const n = qst.need[i.slug], cards = (n?.rows || []).map(needAnswer).filter(Boolean).join("");
+  if (cards) return cards;
   const w = st.waiting;
   const count = w === null ? NOT_READ : w ? `<a href="${esc(w.href)}">${w.count} on Home</a>` : "";
   return `<div class="qhold"${i.session ? ` title="tmux session ${esc(i.session)}"` : ""}>Waiting on you${count ? `: ${count}` : ""}</div>` +
@@ -381,15 +381,15 @@ async function readHist(slug) {
   if (qst.hist[slug] === h) qst.render();
 }
 
-// The opened row's Needs you row, read when a waiting row opens and on each queue read while it
-// is open (an answer moves it), so its card is the list's row as it stands now. A failed read keeps
-// the last row it had.
+// The opened row's Needs you rows, read when a waiting row opens and on each queue read while it
+// is open (an answer here or on another surface moves them), so its cards are the list's rows as
+// they stand now. A failed read drops the cards, so none answers an ask that may have closed.
 const readNeed = coalesce(async () => {
   const i = qst.items.find((x) => x.slug === qst.sel) || (qst.selRow?.slug === qst.sel ? qst.selRow : null);
   if (!i || i.state !== "waiting") return;
-  const slug = i.slug, was = qst.need[slug];
-  try { qst.need[slug] = { row: await api(`/api/home/need?slug=${encodeURIComponent(slug)}`) }; }
-  catch (e) { qst.need[slug] = { row: was?.row, err: e.message }; }
+  const slug = i.slug;
+  try { qst.need[slug] = { rows: await api(`/api/home/need?slug=${encodeURIComponent(slug)}`) }; }
+  catch (e) { qst.need[slug] = { rows: [], err: e.message }; }
   if (st.tab === "flow" && qst.sel === slug) qst.render();
 });
 

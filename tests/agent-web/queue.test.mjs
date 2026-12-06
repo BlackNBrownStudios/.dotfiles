@@ -834,7 +834,7 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   reply = {};
 });
 
-test("an opened waiting item draws its Needs you row's answer card, Answer and Park as on Home; unread, it links Home's count", async () => {
+test("an opened waiting item draws its Needs you rows' answer cards, Answer and Park as on Home; unread, it links Home's count", async () => {
   run(`st.agents = [{ target: "lab:w-1", session: "sid-1", items: ["w1"], short: "agent-1", question: { kind: "tool", text: "Run it?" } }]; st.waiting = { count: 2, href: "#home" }`);
   try {
     opened(item("w1", { state: "waiting", session: "lab:w-1" }));
@@ -842,25 +842,30 @@ test("an opened waiting item draws its Needs you row's answer card, Answer and P
     assert.match(h, /<div class="qhold" title="tmux session lab:w-1">Waiting on you: <a href="#home">2 on Home<\/a><\/div>/, "before its row is read");
     run(`st.waiting = null`);
     assert.match(draw(), /<div class="qhold"[^>]*>Waiting on you: not read<\/div>/, "a count that was not read says so, never 0");
-    // The row Home lists for it (GET /api/home/need): an ask draws the ask's card, Answer and Park.
+    // The rows Home lists for it (GET /api/home/need): each ask draws its card, Answer and Park.
     const ask = { id: "A1", title: { role: "title", text: "Ship it?" }, question: "Ship it?", options: ["yes", "no"], recommend: "yes", project: "dotfiles", kind: "question" };
     asked = [];
-    reply = (url) => (url.startsWith("/api/home/need") ? { kind: "ask", label: "Question", ask } : {});
+    reply = (url) => (url.startsWith("/api/home/need") ? [{ kind: "ask", label: "Question", ask }, { kind: "ask", label: "Question", ask: { ...ask, id: "A2" } }] : {});
     run("readNeed()");
     await settle(); await settle();
     assert.ok(asked.includes("/api/home/need?slug=w1"), asked.join(" "));
     h = draw();
-    assert.match(h, /<div class="kb-card need k-ask" data-id="A1">/);
+    assert.match(h, /<div class="kb-card need k-ask" data-id="A1">[\s\S]*<div class="kb-card need k-ask" data-id="A2">/, "a second ask for the item draws too");
     assert.match(h, /<button class="btn" data-send>Answer<\/button><button class="btn" data-park /);
     assert.doesNotMatch(h, /Waiting on you/, "the card stands for the row, not a count beside it");
     // A session row draws the session's open dialog.
-    run(`qst.need.w1 = { row: { kind: "session", need: "turn", label: "Your turn", target: "lab:w-1" } }`);
+    run(`qst.need.w1 = { rows: [{ kind: "session", need: "turn", label: "Your turn", target: "lab:w-1" }] }`);
     assert.match(draw(), /<div class="kb-card need k-turn" data-t="lab:w-1" data-kind="tool">/);
-    // NEGATIVE CONTROL: a row Home does not list (null) keeps the count line, and a failed read says so.
-    run(`qst.need.w1 = { row: null, err: "home: timed out" }; st.waiting = { count: 0, href: "#home" }`);
+    // NEGATIVE CONTROL: a failed read drops the cards (the ask may have closed), keeps the count
+    // line and says so.
+    run(`st.waiting = { count: 0, href: "#home" }`);
+    reply = () => { throw new Error("home: timed out"); };
+    run("readNeed()");
+    await settle(); await settle();
     h = draw();
+    assert.doesNotMatch(h, /kb-card need/, "no card from the last read answers");
     assert.match(h, /<div class="qhold"[^>]*>Waiting on you: <a href="#home">0 on Home<\/a><\/div>/, "the server's 0 is shown as it is");
-    assert.match(h, /Needs you not read: home: timed out/);
+    assert.match(h, /Needs you not read: [^<]*timed out/);
     load(answer(running, "running"), { sel: "r1" });
     assert.doesNotMatch(draw(), /Waiting on you|kb-card need/, "an item that is not waiting says nothing of it");
   } finally { reply = {}; run("st.agents = []; st.waiting = undefined"); }

@@ -453,16 +453,22 @@ pub async fn history(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// The Needs you row that stands for one queue item (`Home::need_for`), null when none does: an
-/// opened waiting item draws that row's card, so it answers and parks through the same routes as
-/// Home, from the one list.
+/// The Needs you rows that stand for one queue item (`Home::needs_for`), empty when none does: an
+/// opened waiting item draws a card for each, so it answers and parks through the same routes as
+/// Home, from the one list. Home is built from its cached reads, as `/api/home` builds it.
 pub async fn need(
     State(s): State<Shared>,
     Query(q): Query<SlugQuery>,
-) -> ApiResult<Json<Option<serde_json::Value>>> {
+) -> ApiResult<Json<Vec<serde_json::Value>>> {
+    if !hub_queue::is_slug(&q.slug) {
+        return Err(bad(
+            StatusCode::BAD_REQUEST,
+            format!("not a queue slug: {}", q.slug),
+        ));
+    }
     crate::home_read(&s)
         .await
-        .map(|h| Json(h.need_for(&q.slug)))
+        .map(|h| Json(h.needs_for(&q.slug)))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
