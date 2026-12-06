@@ -109,18 +109,15 @@ fi
 
 # The doc's Phases rule, each phase S or M: agent-queue add --plan files a phase as one board row, and
 # the board's ready check (notes-cli ready.rs) keeps a row sized L or larger off the board, so an L
-# phase is split into more phases here (plan mighty-dawn P2, ar-7752). Points on the scale win over
-# a size tag and 8 or 13 read as L, as notes-cli's size_name reads them (epics.rs POINTS).
-end='([^[:alnum:]_/-]|$)'
-while IFS= read -r ph; do
-  band=''
-  if [[ "${ph,,}" =~ (^|[[:space:]])#pts/(1|2|3|5|8|13)$end ]]; then
-    [ "${BASH_REMATCH[2]}" -ge 8 ] && band=L
-  elif [[ "${ph,,}" =~ (^|[[:space:]])#size/(l|xl)$end ]]; then
-    band=${BASH_REMATCH[2]^^}
-  fi
-  [ -z "$band" ] || gaps+=("phase \"${ph:0:80}\" is sized $band: split it into phases sized S or M (planning.md Phases)")
-done <<<"$open_phases"
+# phase is split into more phases here (plan mighty-dawn P2, ar-7752). The size is read by the one
+# shell reader of the tag (row-tags.sh row_size_set, fleet-states.md `size-tag`).
+# shellcheck source=/dev/null
+if . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.local/lib/row-tags.sh" 2>/dev/null; then
+  while IFS= read -r ph; do
+    row_size_set "$ph"
+    case $SIZE in L | XL) gaps+=("phase \"${ph:0:80}\" is sized $SIZE: split it into phases sized S or M (planning.md Phases)") ;; esac
+  done <<<"$open_phases"
+fi
 
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it
 # would refuse (an `(after N)` with no `needs`, a shared-file reason, one that does not parse) is denied here

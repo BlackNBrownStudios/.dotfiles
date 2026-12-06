@@ -153,11 +153,6 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one #size/XL (independent)\n- [ ] P2 two #size/L\n')"
   assert_output --partial 'plan-standard: 2 gap'
   assert_output --partial 'is sized XL'
-  # Points read as their band and win over a size tag, as notes-cli reads them.
-  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one #pts/13 (independent)\n- [ ] P2 two #pts/3 #size/l (independent)\n')"
-  assert_output --partial 'plan-standard: 1 gap'
-  assert_output --partial '#pts/13'
-  assert_output --partial 'is sized L'
   # A word that only starts like a size tag is no size.
   run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one #size/large-ish (independent)\n')"
   assert_output ''

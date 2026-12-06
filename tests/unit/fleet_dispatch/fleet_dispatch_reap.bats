@@ -635,7 +635,7 @@ echo "agent-queue: something else broke" >&2; exit 1'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-1-1'
   # NEGATIVE CONTROL: a gap row under the epic is a leaf, so its landing keys the next verify
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s #of/gm-1' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the back button goes back' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s #of/gm-1' >/dev/null
   notes --profile personal ptask game --agent done gm-4 --proof pr:8 >/dev/null
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug | paste -sd,)" 'verify-gm-1-1,verify-gm-1-2'
