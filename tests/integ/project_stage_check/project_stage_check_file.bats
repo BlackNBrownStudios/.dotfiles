@@ -510,6 +510,19 @@ notes ptask shooter --agent drop sh-8 --dup sh-7"
   assert_called 'add chore(docs): A contributor guide that says how to build, run and test every part of the #of/sh-5 #size/s --detail A contributor guide that says how to build, run and test every part of the project from a fresh clone --detail'
 }
 
+@test "file: a systems row marked not applicable is not filed, and its open agent row closes with N/A as proof" {
+  write_systems_doc
+  jq '.trackers.shooter.not_applicable = [{"system":"docs","criterion":"An architecture doc","why":"w","until":"u"}]' "$PROJECT_MAP_FILE" > "$HOME/map.tmp" && mv "$HOME/map.tmp" "$PROJECT_MAP_FILE"
+  local row='- [ ] chore(docs): An architecture doc #size/s <!-- id:sh-2 -->'
+  board "$row"
+  parses "$row" 'An architecture doc' docs
+  run "$CHECK" shooter --systems --file
+  assert_success
+  assert_line --regexp '^met +sh-2 +An architecture doc$'
+  assert_called "notes ptask shooter --agent done sh-2 --proof check:project-stage-check shooter --systems N/A $(date +%F)"
+  assert_not_called 'add chore(docs): An architecture doc'
+}
+
 @test "file: a systems row with no open epic is filed bare, for notes ptask add to link its standing epic" {
   write_systems_doc
   run "$CHECK" shooter --systems --file
