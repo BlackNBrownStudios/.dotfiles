@@ -422,6 +422,11 @@ mod tests {
             "its capture, not the later left"
         );
         assert_eq!(r.lines[2].since, None, "no record in the window");
+    }
+
+    #[test]
+    fn each_switch_counts_its_own_profiles_lines_and_the_render_says_why_held() {
+        let r = read(&fake(&all_readers(Ok(KEPT))));
         let held: Vec<Option<&str>> = r.lines.iter().map(|l| l.held.as_deref()).collect();
         assert_eq!(
             held,
@@ -434,11 +439,6 @@ mod tests {
                 Some("agent sheet"),
             ]
         );
-    }
-
-    #[test]
-    fn each_switch_counts_its_own_profiles_lines_and_the_render_says_why_held() {
-        let r = read(&fake(&all_readers(Ok(KEPT))));
         let inboxes: Vec<(&str, &str, usize, bool)> = r
             .inboxes
             .iter()
