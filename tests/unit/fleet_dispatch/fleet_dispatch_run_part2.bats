@@ -531,7 +531,8 @@ load 'run'
   two_items
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   local steps; steps=$(grep -o 'pass steps: .*' <<<"$output") || fail "no pass steps line: $output"
-  [[ $steps == *"rest ("*"route "* ]] || fail "route is not after the starts: $steps"
-  # NEGATIVE CONTROL: the route step comes once, never ahead of triage
-  [[ $steps != *"route "*"triage "* ]] || fail "route ran before triage: $steps"
+  # exits_pass marks `exits` itself, so the mark proves it ran, and ran after the starts
+  [[ $steps == *"rest ("*", exits "*", route "* ]] || fail "the exits did not run after the starts: $steps"
+  # NEGATIVE CONTROL: no exits step ahead of the starts
+  [[ $steps != *"exits "*"rest ("* ]] || fail "the exits ran before the starts: $steps"
 }
