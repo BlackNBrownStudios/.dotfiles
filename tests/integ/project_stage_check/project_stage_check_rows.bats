@@ -460,18 +460,34 @@ na() { jq --argjson m "$1" '.trackers.shooter.not_applicable = $m' "$PROJECT_MAP
   assert_equal "$(jq -c '.systems[0].criteria[1] | [.result, .why, .until]' <<<"$output")" '["N/A","no docs tree","the first doc"]'
 }
 
-@test "systems: a not_applicable mark with no until, or one matching no row, exits 2; --system skips marks on other systems" {
+@test "systems: a mark with no until exits 2; one naming no system or no row warns and is ignored, so the row FAILs" {
   write_systems_doc
   na '[{"system":"docs","criterion":"An architecture doc","why":"no docs tree"}]'
   run "$CHECK" shooter --systems
   assert_failure 2
   assert_output --partial 'a not_applicable entry needs system, criterion, why and until'
-  na '[{"system":"docs","criterion":"A reworded doc","why":"no docs tree","until":"the first doc"}]'
+  na '[{"system":"docs","criterion":"An architecture doc","why":"two\tcells","until":"the first doc"}]'
   run "$CHECK" shooter --systems
   assert_failure 2
+  na '[{"system":"docs","criterion":"A reworded doc","why":"w","until":"u"},{"system":"dcos","criterion":"An architecture doc","why":"w","until":"u"}]'
+  run "$CHECK" shooter --systems
+  assert_failure 1
+  assert_output --regexp 'FAIL +docs +An architecture doc'
   assert_output --partial '"shooter" marks "docs: A reworded doc" not applicable, but no Criteria row that applies to it has that text'
+  assert_output --partial '"shooter" marks "dcos: An architecture doc" not applicable, but "dcos" is no system'
+  # NEGATIVE CONTROL: --system runs only its own system, so a docs mark is not checked there.
   run "$CHECK" shooter --system netcode
   assert_success
+  refute_output --partial 'A reworded doc'
+}
+
+@test "systems: a marked row whose check now passes reads PASS and says to delete the stale mark" {
+  write_systems_doc
+  na '[{"system":"docs","criterion":"A README","why":"w","until":"u"}]'
+  run "$CHECK" shooter --system docs
+  assert_failure 1
+  assert_output --regexp 'PASS +docs +A README'
+  assert_output --partial '"shooter" marks "docs: A README" not applicable, but its check now passes: delete the mark'
 }
 
 @test "systems: an unknown system, one that does not apply, or a Criteria row naming no system exits 2" {
