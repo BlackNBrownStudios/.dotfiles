@@ -128,16 +128,26 @@ fj_json() { printf '{"workflow_runs":[{"id":900,"index_in_repo":42,"status":"%s"
   assert_failure 1
 }
 
-@test "a Forgejo run not listed yet is a failed read, and a host not in SO_FORGEJO_HOSTS gets no token" {
+@test "a Forgejo run not listed yet, or a reply for another run, is a failed read" {
   replies '{"workflow_runs":[],"total_count":0}' "$(fj_json success)"
   GH_REPO=git.example/o/r run "$WAIT" 42
   assert_success
   assert_equal "$(grep -c . "$BATS_TEST_TMPDIR/sleep.log")" 1
-  rm -f "$BATS_TEST_TMPDIR/curl.log"
-  GH_REPO=evil.example/o/r run "$WAIT" 42
+  # A server that ignored run_number would answer with its newest run: 42 is never read as 57's result.
+  rm -f "$BATS_TEST_TMPDIR/n"
+  replies "$(fj_json success | sed 's/"index_in_repo":42/"index_in_repo":57/')"
+  GH_REPO=git.example/o/r run "$WAIT" 42
   assert_failure 3
-  assert_output --partial 'evil.example is not in SO_FORGEJO_HOSTS'
+  refute_output --partial success
+}
+
+@test "a HOST/OWNER/REPO on a host SO_FORGEJO_HOSTS does not list is gh's, and no Forgejo token goes there" {
+  replies '{"status":"completed","conclusion":"success","url":"https://github.com/o/r/actions/runs/7"}'
+  GH_REPO=github.com/o/r run "$WAIT" 7
+  assert_success
+  assert_output --partial 'run 7 success https://github.com/o/r/actions/runs/7'
   assert [ ! -e "$BATS_TEST_TMPDIR/curl.log" ]
+  grep -q 'run view 7' "$BATS_TEST_TMPDIR/gh.log"
 }
 
 @test "with no GH_REPO, a checkout that lands on Forgejo is read there" {

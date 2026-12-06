@@ -62,21 +62,23 @@ family() { local r; r="$(project_repo_name "$1")"; { project_field "$r" owner; p
 # shellcheck source=../lib/main-state.sh
 . "$HERE/../lib/main-state.sh"   # SCHEDULES_SYNC, pr_store
 # gh_slug <project> -> owner/repo of the project's checkout on the forge it lands on (so_forgejo_repo,
-# without its host), else origin's (origin_repo), or nothing.
+# without its host), else origin's (origin_repo); nothing for a Forgejo-canonical checkout with no
+# Forgejo remote (rc 2), whose origin is only the mirror.
 gh_slug() {
-  local dir fj
+  local dir fj rc=0
   dir="$(project_repo_path "$1")"
-  if fj="$(so_forgejo_repo "$dir")"; then printf '%s\n' "${fj#*/}"; else origin_repo "$dir"; fi
+  fj="$(so_forgejo_repo "$dir")" || rc=$?
+  case "$rc" in 0) printf '%s\n' "${fj#*/}" ;; 1) origin_repo "$dir" ;; esac
 }
 
-# store_load <project> <owner/repo> -> the repo's merged PRs from the PR store (`schedules-sync prs`, keyed by
+# store_load <project> -> the repo's merged PRs from the PR store (`schedules-sync prs`, keyed by
 # the forge the checkout lands on: so_checkout_store_key), read once per run into CB_PRS (number, merge sha, merged at), and its checkout into CB_GIT; dies when the
 # store cannot answer (stale, or the repo not in its list), since every size and day would read as unknown.
 CB_PRS="" CB_GIT=""
 store_load() {
   local json key
   CB_GIT="$(project_repo_path "$1")"
-  key="$(so_checkout_store_key "$CB_GIT")" || key="$2"
+  key="$(so_checkout_store_key "$CB_GIT")" || die "$1: its checkout has no remote on the forge it lands on"
   json="$(pr_store "$key" --state merged 2>/dev/null)" ||
     die "PR store: $(pr_store "$key" --state merged 2>&1 >/dev/null)"
   CB_PRS="$(jq -r '.[] | [.number, .merge_sha // "", .merged_at // ""] | @tsv' <<<"$json")" || die "PR store: unreadable rows for $key"
@@ -149,7 +151,7 @@ cmd_propose() {
   local top="$1" slug dflt fam items out
   [ -n "$(project_repo_path "$top")" ] || die "unknown project: $top (no checkout for it in $AQ_MAP)"
   slug="$(gh_slug "$top")"; [ -n "$slug" ] || die "$top: its checkout has no remote on the forge it lands on"
-  store_load "$top" "$slug"
+  store_load "$top"
   dflt="$(project_field "$top" owner)"; dflt="${dflt:-$top}"
   mapfile -t fam < <(family "$top")
   items="$(agent-queue list --json --state all --since 2000-01-01 2>/dev/null |
@@ -334,7 +336,7 @@ cmd_apply() {
   slug="$(gh_slug "$1")"
   [ -f "$f" ] || die "no proposal at $f: run credit-backfill propose $1 first"
   [ -n "$slug" ] || die "$1: its checkout has no remote on the forge it lands on, so no PR can be dated"
-  store_load "$1" "$slug"
+  store_load "$1"
   bad="$(awk -F'\t' '$1 == "epic" && $4 == "?" && $10 == "" { print $2 }' "$f")"
   [ -z "$bad" ] || die "name a system for these epics first (column 4 is ?): $(paste -sd' ' <<<"$bad")"
   declare -A ids=() epic_sys=()
@@ -423,7 +425,7 @@ redate_propose() {
   [ -f "$f" ] || die "no applied proposal at $f"
   [ ! -e "$out" ] || die "$out exists: apply it, or delete it to propose again (a rerun would bring back lines you removed)"
   slug="$(gh_slug "$1")"; [ -n "$slug" ] || die "$1: its checkout has no remote on the forge it lands on"
-  store_load "$1" "$slug"
+  store_load "$1"
   {
     printf '# credit-backfill redate for %s, %s. Delete lines you do not want, then: credit-backfill redate apply %s <project>\n' "$1" "$(date +%F)" "$1"
     printf '# project\tid\told\tnew\tproof\tapplied\n'
