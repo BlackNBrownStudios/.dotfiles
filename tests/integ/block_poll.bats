@@ -209,3 +209,18 @@ rd() { jq -nc --arg f "$1" '{tool_name:"Read", tool_input:{file_path:$f}}' | pyt
   run fg 'git commit -m "while pgrep -f x; do sleep 1; done"'
   allowed
 }
+
+@test "code review cases: a quoted substitution and a shell after the marker are denied; a one-off kill loop and a file write are not" {
+  run bg 'while [ -n "$(pgrep -f x)" ]; do sleep 1; done'
+  denied
+  run bg $'cat <<EOF | ssh host bash -s\nwhile pgrep -f probe; do sleep 5; done\nEOF'
+  denied
+  run bg $'/bin/bash <<EOF\nwhile pgrep -f probe; do sleep 5; done\nEOF'
+  denied
+  run fg 'for p in $(pgrep -f chrome); do kill $p; done'
+  allowed
+  run bg 'while pgrep -fx "make all"; do sleep 1; done'
+  allowed
+  run bg $'ssh host \'cat > /tmp/w.sh\' <<EOF\nwhile pgrep -f probe; do sleep 5; done\nEOF'
+  allowed
+}

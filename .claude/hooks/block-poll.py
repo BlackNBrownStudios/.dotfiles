@@ -42,8 +42,15 @@ SHELL_C = re.compile(SEP + r"(?:ba|z|da|k)?sh(?:\s+-\S+)*\s+-[a-z]*c\s*$")
 TASK_OUTPUT = re.compile(r"""([^\s'"]*/tasks/([\w.-]+)\.output)""")
 WRAPPER = re.compile(SEP + r"(?:eval|ssh|watch|xargs|su|parallel|pkexec)(?:\s[^;&|(\n]*)?$")
 HEREDOC = re.compile(r"(?<!<)<<(?!<)-?\s*(['\"]?)([A-Za-z_]\w*)\1")
-PGREP_F = re.compile(SEP + r"(?:pgrep|pidwait)\s(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
-SHELL_FED = re.compile(r"(?:^|[\s;&|(])(?:ssh|(?:ba|z|da|k)?sh)(?=[\s'\"]|$)")
+# a pgrep or pidwait on the full command line (-f, --full), unless -x/--exact pins it to one whole line
+PGREP_F = re.compile(r"(?:^|[;&|(){}\s`])(?:pgrep|pidwait)(?![^;&|\n]*?\s(?:-[A-Za-z]*x|--exact))\s"
+                     r"(?:[^;&|\n]*?\s)?(?:-[A-Za-z]*f[A-Za-z]*|--full)" + END)
+# a shell that reads its script from stdin: `bash`, `bash -s`, `/bin/sh`, quoted or not, never `bash -c`;
+# or an ssh with no remote command (the remote login shell reads it)
+STDIN_SHELL = re.compile(r"(?:^|[\s;&|('\"/])(?:ba|z|da|k)?sh(?!\s+-[a-z]*c)(?:\s+-[a-z]*s[a-z]*)?(?=[\s'\";&|)]|$)")
+SSH_BARE = re.compile(r"(?:^|[\s;&|(])ssh(?:\s+-\S+)*\s+[\w.@-]+\s*(?=[;&|)]|$)")
+# a quoted string that is one command substitution: its body runs, so it is code
+SUBST_QUOTED = re.compile(r'"(\$\([^()"]*\)|`[^`"]*`)"')
 
 LOOP_MSG = (
     "This foreground loop polls: it blocks the turn, and every re-check re-reads the whole "
@@ -56,8 +63,9 @@ LOOP_MSG = (
 )
 PGREP_MSG = (
     "This loop waits on `pgrep -f`, which matches its own shell (the name is in that shell's command "
-    "line) and any other session's process of that name, so it never ends and the session sits STALLED "
-    "on it (ar-5878: ten such stalls since 2026-11-07). Wait on the one PID you started: "
+    "line) and any other session's process of that name: a wait for the process to end never ends, and "
+    "a wait for it to start ends at once, so the session sits STALLED on it or runs on too early "
+    "(ar-5878: ten such stalls since 2026-11-07). Wait on the one PID you started: "
     "`cmd & pid=$!; wait $pid`, or `tail --pid=<pid> -f /dev/null` (inside the same ssh on a remote "
     "host), or run the command itself with run_in_background and act on its completion notice."
 )
@@ -183,11 +191,15 @@ def polls(text):
 
 
 def pgrep_waits(text):
-    """True when a loop in text waits on a full-command-line pgrep: in its condition, or in its body
-    beside a break or exit."""
+    """True when a loop in text waits (its body sleeps) on a full-command-line pgrep: in a while or
+    until condition, or in its body beside a break or exit. A for over `$(pgrep -f ...)` that kills or
+    lists each match waits on nothing."""
     for k in KEYWORD.finditer(text):
         m = LOOP.match(text, k.start(1))
-        if m and (PGREP_F.search(m.group(2)) or (PGREP_F.search(m.group(3)) and BREAK.search(m.group(3)))):
+        if not m or not SLEEP.search(m.group(3)):
+            continue
+        kind, cond, body = m.group(1), m.group(2), m.group(3)
+        if (kind != "for" and PGREP_F.search(cond)) or (PGREP_F.search(body) and BREAK.search(body)):
             return True
     return False
 
@@ -195,9 +207,10 @@ def pgrep_waits(text):
 def shell_texts(cmd):
     """code_texts of cmd (heredoc bodies dropped) plus each heredoc body a shell or ssh reads as code
     (`ssh host bash -s <<EOF`); a body written to a file (`cat > x.sh <<EOF`) is not run here."""
-    texts = code_texts(strip_heredocs(cmd), True)
+    texts = code_texts(SUBST_QUOTED.sub(r" \1 ", strip_heredocs(cmd)), True)
     for _, line, m, body in heredoc_lines(cmd):
-        if m and SHELL_FED.search(line[: m.start()]):
+        rest = line[: m.start()] + " " + line[m.end():] if m else ""
+        if m and (STDIN_SHELL.search(rest) or SSH_BARE.search(line[: m.start()])):
             texts += shell_texts("\n".join(body))
     return texts
 
