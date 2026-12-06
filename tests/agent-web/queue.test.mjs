@@ -848,7 +848,7 @@ test("an opened waiting item draws its Needs you row's answer card, Answer and P
     reply = (url) => (url.startsWith("/api/home/need") ? { kind: "ask", label: "Question", ask } : {});
     run("readNeed()");
     await settle(); await settle();
-    assert.ok(asked.includes("/api/home/need?item=w1"), asked.join(" "));
+    assert.ok(asked.includes("/api/home/need?slug=w1"), asked.join(" "));
     h = draw();
     assert.match(h, /<div class="kb-card need k-ask" data-id="A1">/);
     assert.match(h, /<button class="btn" data-send>Answer<\/button><button class="btn" data-park /);

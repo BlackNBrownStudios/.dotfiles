@@ -313,6 +313,12 @@ pub(super) const KNOWLEDGE_SHOWN: usize = 12;
 /// Knowledge (`hub_core::space`, agent-web's Knowledge tab): the project's lab docs, repo docs and
 /// ADRs, agent plans, lessons, sessions, knowledge notes, open asks and queue items in one place,
 /// then its cadence and tracker. A section with nothing says `0`, never an error.
+/// Home's Needs you is the one list of asks: the project's open asks are a count pointing there.
+fn asks_head(n: usize, p: Palette, w: usize) -> Line<'static> {
+    let on_home = if n == 0 { "" } else { "  on Home's Needs you" };
+    sec_head("OPEN ASKS", &n.to_string(), on_home, p, w)
+}
+
 pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     let Some(s) = &pg.space else {
         return vec![Line::styled(
@@ -406,19 +412,7 @@ pub(super) fn knowledge(pg: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         p,
     ));
     out.push(Line::raw(""));
-    // Home's Needs you is the one list of asks: the project's open asks are a count pointing there.
-    let on_home = if s.asks.is_empty() {
-        ""
-    } else {
-        "  on Home's Needs you"
-    };
-    out.push(sec_head(
-        "OPEN ASKS",
-        &s.asks.len().to_string(),
-        on_home,
-        p,
-        w,
-    ));
+    out.push(asks_head(s.asks.len(), p, w));
     out.push(Line::raw(""));
     out.push(sec_head("QUEUE", &s.queue.len().to_string(), "", p, w));
     for i in s.queue.iter().take(KNOWLEDGE_SHOWN) {

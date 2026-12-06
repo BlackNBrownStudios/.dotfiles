@@ -432,13 +432,13 @@ pub async fn candidates(Query(q): Query<CandQuery>) -> ApiResult<Json<serde_json
 }
 
 #[derive(Deserialize)]
-pub struct HistoryQuery {
+pub struct SlugQuery {
     slug: String,
 }
 
 /// One item's history (hub-core `item_history`), read when its row's History fold opens.
 pub async fn history(
-    Query(q): Query<HistoryQuery>,
+    Query(q): Query<SlugQuery>,
 ) -> ApiResult<Json<hub_core::item_history::History>> {
     if !hub_queue::is_slug(&q.slug) {
         return Err(bad(
@@ -450,6 +450,19 @@ pub async fn history(
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(Json)
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
+/// The Needs you row that stands for one queue item (`Home::need_for`), null when none does: an
+/// opened waiting item draws that row's card, so it answers and parks through the same routes as
+/// Home, from the one list.
+pub async fn need(
+    State(s): State<Shared>,
+    Query(q): Query<SlugQuery>,
+) -> ApiResult<Json<Option<serde_json::Value>>> {
+    crate::home_read(&s)
+        .await
+        .map(|h| Json(h.need_for(&q.slug)))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 

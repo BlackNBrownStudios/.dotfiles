@@ -388,7 +388,7 @@ const readNeed = coalesce(async () => {
   const i = qst.items.find((x) => x.slug === qst.sel) || (qst.selRow?.slug === qst.sel ? qst.selRow : null);
   if (!i || i.state !== "waiting") return;
   const slug = i.slug, was = qst.need[slug];
-  try { qst.need[slug] = { row: await api(`/api/home/need?item=${encodeURIComponent(slug)}`) }; }
+  try { qst.need[slug] = { row: await api(`/api/home/need?slug=${encodeURIComponent(slug)}`) }; }
   catch (e) { qst.need[slug] = { row: was?.row, err: e.message }; }
   if (st.tab === "flow" && qst.sel === slug) qst.render();
 });

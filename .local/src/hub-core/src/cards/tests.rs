@@ -1109,23 +1109,6 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
         to(&c.parts[0].link).as_deref(),
         Some("#home?ns=Your%20turn")
     );
-    // A session and a queue item open their own record, anything else its kind's filtered list.
-    assert_eq!(
-        to(&Some(need(Kind::Session, "s1", None).link())).as_deref(),
-        Some("#sessions/sessions/s1")
-    );
-    assert_eq!(
-        to(&Some(need(Kind::Queue, "q1", None).link())).as_deref(),
-        Some("#flow/q1")
-    );
-    assert_eq!(
-        to(&Some(need(Kind::Ask, "a1", None).link())).as_deref(),
-        Some("#home/ask/a1")
-    );
-    assert_eq!(
-        to(&Some(need(Kind::Budget, "b1", None).link())).as_deref(),
-        Some("#home?ns=Your%20turn")
-    );
     // Negative control: a card with no view of its own keeps the plain part, which opens its tab.
     assert_eq!(
         Card::new("x", "X", "").part("a", 1, Level::Ok).parts[0].link,
@@ -1136,6 +1119,17 @@ fn needs_counts_home_and_links_to_it_without_a_copy() {
     assert_eq!(needs(&empty).level, Level::Ok);
     empty.errors = vec!["asks: timed out".into()];
     assert_eq!(needs(&empty).level, Level::Warn);
+}
+
+#[test]
+fn a_need_opens_its_own_record_or_its_kinds_list() {
+    use crate::home::Kind;
+    // A session and a queue item open their own record, anything else its kind's filtered list.
+    let to = |k, id| need(k, id, None).link().href();
+    assert_eq!(to(Kind::Session, "s1"), "#sessions/sessions/s1");
+    assert_eq!(to(Kind::Queue, "q1"), "#flow/q1");
+    assert_eq!(to(Kind::Ask, "a1"), "#home/ask/a1");
+    assert_eq!(to(Kind::Budget, "b1"), "#home?ns=Your%20turn");
 }
 
 #[test]
