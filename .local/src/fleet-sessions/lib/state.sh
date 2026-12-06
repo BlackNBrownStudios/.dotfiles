@@ -633,7 +633,7 @@ held_item_now() {
 }
 
 # worker_state_push <state document>: on the lease holder, every fleet worker this pass reached (the roster less
-# `silent`) gets the whole document as its own state.json, over the one ssh path: its rows lose their "<host>@"
+# `silent`) gets the whole document as its own state.json, over the one ssh path (fleet_put): its rows lose their "<host>@"
 # prefix and host, the holder's rows gain them, `host` names the worker and `written_by` the holder. A worker's
 # own pass is blind (on_worker), so this is how its views (tmx pick, the hub Sessions tab, list_view) and
 # close --self (close_self_held) read the fleet. A worker that does not answer keeps its last file, which ages out.
@@ -642,9 +642,7 @@ worker_state_push() {
   local h pids=()
   while IFS= read -r h; do
     [ -n "$h" ] && [ "$h" != "$FLEET_HOST" ] || continue
-    worker_view "$h" "$1" \
-      | FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'd=${XDG_STATE_HOME:-$HOME/.local/state}/fleet
-        mkdir -p "$d" && cat > "$d/state.json.tmp" && [ -s "$d/state.json.tmp" ] && mv -f "$d/state.json.tmp" "$d/state.json" && rm -f "$d/holder-state.json"' >/dev/null 2>&1 &
+    worker_view "$h" "$1" | fleet_put "$h" fleet/state.json fleet/holder-state.json >/dev/null 2>&1 &
     pids+=("$!")
   done < <(fleet_hosts 2>/dev/null | jq -r --slurpfile d "$1" '.name | select(IN($d[0].silent[]?.host) | not)')
   # A worker that refused or missed the push keeps its last file; the pass goes on either way.
