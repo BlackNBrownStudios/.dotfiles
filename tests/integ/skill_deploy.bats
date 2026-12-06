@@ -198,7 +198,7 @@ mkskill() {
   assert [ ! -e "$SKILLS/moved" ]
 }
 
-# ── a real directory in the way is never replaced ────────────────────────────
+# -- a real directory in the way is never replaced --
 
 # NEGATIVE CONTROL. A directory holding a real file has content of its own to lose, so it
 # is a CONFLICT and stays as it is.
