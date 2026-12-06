@@ -328,8 +328,10 @@ repo() {
   [[ "$r" == *'#interrupt'* && "$r" != *'#v1.0.1'* ]] || fail "the research row did not join the sprint: $r"
 
   # negative control: the old add, #low and untagged
+  # Its task carries a brief, so its kept row passes the board's door (notes-cli ready.rs).
+  local old_task=$'a review filed the old way\ngoal: the old review is read\ncheck: its findings are rows'
   AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run agent-queue add --project hot --priority low \
-    --from research:cold --tags research --slug research-old --title "research(old)" -- "a review filed the old way"
+    --from research:cold --tags research --slug research-old --title "research(old)" -- "$old_task"
   assert_failure 5
   id="$(sed -n 's/^held research-old -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
   r="$(row "$id")"
@@ -339,7 +341,7 @@ repo() {
   # A #low row aimed at the next window is no twin of a pick with its words, so the pick's own
   # #interrupt row files, and the sprint takes it.
   AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run agent-queue add --project hot \
-    --from research:cold --tags "research interrupt" --slug research-old2 --title "research(old)" -- "a review filed the old way"
+    --from research:cold --tags "research interrupt" --slug research-old2 --title "research(old)" -- "$old_task"
   assert_failure 5
   id2="$(sed -n 's/^held research-old2 -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
   [ -n "$id2" ] || fail "no held row: $output"
