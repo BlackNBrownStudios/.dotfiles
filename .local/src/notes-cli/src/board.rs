@@ -730,6 +730,8 @@ struct Totals {
     /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
     agent_running: usize,
     agent_queued: usize,
+    /// Open human-sheet rows that wait on the human: every one but a `doing` row whose item has
+    /// started (`run:` in the marker, [`running`]), which an agent session is working.
     human: usize,
     agent: usize,
     playtest: usize,
@@ -795,8 +797,13 @@ impl Totals {
             // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
                 "human" => {
-                    t.human += 1;
-                    t.profile(&r.profile).human += 1;
+                    // A human row an agent item runs waits on no one: `human` is the rows that
+                    // wait on the human, so it leaves that one out. Open, doing and the running
+                    // split still count it.
+                    if !r.is_running() {
+                        t.human += 1;
+                        t.profile(&r.profile).human += 1;
+                    }
                 }
                 "agent" => {}
                 "playtest" => t.playtest += 1,
