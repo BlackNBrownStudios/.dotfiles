@@ -363,9 +363,9 @@ async function queueFix(name) {
 }
 
 function drawHome() {
-  const el = $("home"), h = hst.data;
+  const el = $("home"), h = hst.data, head = pageHead("", "Home");
   el.inert = !!hst.kept;
-  if (!h) { paint(el, hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', askst.open); return; }
+  if (!h) { paint(el, head + (hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>'), askst.open); return; }
   const errs = (hst.kept ? `<div class="cline muted">Showing Home as read ${keptAge(hst.kept.at)}${hst.err ? "" : ", reading it now"}.</div>` : "") +
     [hst.err, ...h.errors].filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
   const t = h.table;
@@ -378,7 +378,7 @@ function drawHome() {
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
   packCards(el);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
