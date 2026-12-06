@@ -85,15 +85,20 @@ writer() {
   assert_output --partial "lower paths_pinned"
 }
 
-@test "the paths count catches \"\$HOME\"/.agent and a \".agent/<store>\" string, and passes a plain .agent word" {
+@test "the paths count catches \"\$HOME\"/.agent, an interpolated home and a \".agent/<store>\" string, and passes a plain .agent word" {
   printf 'ls "$HOME"/.agent/holds/*.md\n' >"$R/.local/bin/quoted-home"
   printf 'p = os.path.join(HOME, ".agent/holds")\n' >"$R/.local/src/tool/joined.py"
   printf 'echo "an .agent dir"\n' >"$R/.local/bin/word-only"
+  # An interpolated home: a Python f-string and a Rust format!.
+  printf 'd = env.get("X", f"{home}/.agent/holds")\n' >"$R/.local/src/tool/fstring.py"
+  printf 'let d = format!("{}/.agent/holds", home);\n' >"$R/.local/src/tool/fmt.rs"
   stage
   run "$CHECK" files --root "$R"
   assert_success
   assert_output --partial ".local/bin/quoted-home"
   assert_output --partial ".local/src/tool/joined.py"
+  assert_output --partial ".local/src/tool/fstring.py"
+  assert_output --partial ".local/src/tool/fmt.rs"
   refute_output --partial ".local/bin/word-only"
 }
 
@@ -125,6 +130,18 @@ writer() {
   for n in p1 e1 u1 w1; do assert_output --partial "$n: spelled in .local/src/tool/d.rs"; done
   assert_output --partial "e2: spelled in .local/src/tool/f.rs"
   refute_output --partial "holds: spelled"
+}
+
+@test "--names fails a panicking resolver called with a name that is not a literal, and passes dir with one" {
+  printf 'let a = store::path(NAME);\nlet b = agent_core::store::env_dir("X_DIR", name);\nlet c = store::under(\n    home,\n    STORE,\n);\nlet d = store::dir(name)?;\nlet e = store::path("holds");\n' >"$R/.local/src/tool/g.rs"
+  stage
+  run "$CHECK" check --names --root "$R"
+  assert_failure
+  assert_output --partial ".local/src/tool/g.rs:1: a store resolver called with a name that is not a string literal"
+  assert_output --partial ".local/src/tool/g.rs:2: a store resolver"
+  assert_output --partial ".local/src/tool/g.rs:3: a store resolver"
+  refute_output --partial "g.rs:6"
+  refute_output --partial "g.rs:7"
 }
 
 @test "a Rust file's test module is test text: its store paths count for neither --paths nor --names" {
