@@ -693,7 +693,10 @@ shift
 XDG_STATE_HOME="$SANDBOX/peer-state" exec bash -c "\$*"
 SH
   chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/ssh"
+  # The peer holds the copy from its own last tenure, 6h old: what its Flow read before (ar-7718).
   local got="$SANDBOX/peer-state/agentctl/pipeline/pipeline.json"
+  mkdir -p "${got%/*}"
+  jq -nc --argjson t "$((T0 - 21600))" '{as_of: $t, steps: []}' > "$got"
   # A snapshot off the default path (a hand run with a scratch PIPELINE_SNAPSHOT) never reaches a peer.
   : > "$SANDBOX/lease-held"
   publish_window "$T0"
@@ -705,10 +708,11 @@ SH
   publish_window "$T0"
   [ -s "$PIPELINE_SNAPSHOT" ]
   [ ! -e "$SANDBOX/ssh.log" ]
-  [ ! -e "$got" ]
+  assert_equal "$(jq .as_of "$got")" "$((T0 - 21600))"
   # The holder: the peer's snapshot is the holder's, byte for byte, and the holder never calls itself.
   : > "$SANDBOX/lease-held"
   publish_window "$T0"
+  assert_equal "$(jq .as_of "$got")" "$T0"
   cmp "$PIPELINE_SNAPSHOT" "$got"
   [ ! -e "$got.tmp" ]
   run grep -c 192.0.2 "$SANDBOX/ssh.log"
