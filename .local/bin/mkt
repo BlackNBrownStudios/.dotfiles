@@ -26,7 +26,9 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$SELF_DIR/../../.config/shared-hooks/proje
 # shellcheck source=../lib/fmt.sh
 . "$SELF_DIR/../lib/fmt.sh"
 
-LEDGER="${MKT_LEDGER_DIR:-$HOME/.agent/outbound}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+LEDGER="${MKT_LEDGER_DIR:-$(store_dir outbound --write)}" || exit 2
 # Each product's posting mode per channel; the schema is in docs/operations/mkt.md.
 CHANNELS="${MKT_CHANNELS:-$HOME/.notes/lab/bnb/projects/current/marketing/docs/channels.yaml}"
 # The kinds the plan names; a new one is a new word here and in the Marketing tab's docs.

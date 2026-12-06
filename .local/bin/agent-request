@@ -14,7 +14,9 @@
 # --dir defaults to $PWD; the repo is its git toplevel, so each worktree has its own draft.
 set -euo pipefail
 
-REQUESTS_ROOT="$HOME/.agent/requests"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+REQUESTS_ROOT="$(store_dir requests --write)" || exit 2
 # The most source lines quoted under one note; a long selection is cut, not pasted whole.
 QUOTE_MAX=8
 # The registry's own resolver, beside this script in the repo, as fleet-dispatch reads it.

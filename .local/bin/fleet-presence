@@ -24,8 +24,10 @@ IDLE_FILE="$RUN_DIR/fleet-desktop-idle"
 # One file per publishing machine in the store, "<epoch> <source>", which store-sync carries to
 # every peer. A file is rewritten only when its input moved this far or its source changed, so an
 # active human costs one store commit per machine per 5 minutes, small against AWAY_AFTER_MIN.
-STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
-REPORT_DIR="$STORE/presence"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+STORE="$(store_root)"
+REPORT_DIR="$(store_dir presence --write)" || exit 2
 PUBLISH_STEP_S=300
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 

@@ -69,8 +69,10 @@
 
 set -uo pipefail
 
-SESSIONS="${SO_SESSIONS:-$HOME/.agent/sessions}"
-OUT="${SO_OUT:-$HOME/.agent/outcomes}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+SESSIONS="${SO_SESSIONS:-$(store_dir sessions)}" || exit 2
+OUT="${SO_OUT:-$(store_dir outcomes --write)}" || exit 2
 NOW="${SO_NOW:-$(date +%s)}"
 FINAL_DAYS="${SO_FINAL_DAYS:-7}"
 RBW="${SO_RBW:-rbw}"
@@ -80,7 +82,7 @@ QUEUE="${SO_QUEUE:-agent-queue}"
 ROADMAP="${SO_ROADMAP:-notes projects --roadmap}"   # given <project> --json: leaf rows with size and kind
 OC_DB="${SO_OPENCODE_DB:-$HOME/.local/share/opencode/opencode.db}"
 CX_DIR="${SO_CODEX_SESSIONS:-$HOME/.codex/sessions}"
-AGY_DIR="${SO_AGY_RUNS:-$HOME/.agent/agy/runs}"   # the logs agent-agy keeps of fleet-dispatch's agy runs
+AGY_DIR="${SO_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # the logs agent-agy keeps of fleet-dispatch's agy runs
 HARNESSES="${SO_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"
 WORKERS="${SO_WORKERS:-fleet_peers}"   # prints the fleet workers whose headless rows `run` reads, one a line
 WORKER_RUN="${SO_WORKER_RUN:-fleet_host_run}"   # given <worker> <command...>: runs it there (fleet-hosts.sh)
@@ -92,7 +94,7 @@ FMT_DEF='def usd: if . == null then "-" else "$\(. * 100 | round / 100)" end;'
 LF_URL="${SO_LF_URL:-}"   # set by the private runner conf; this repo is public
 LF_ENTRY="${SO_LF_ENTRY:-langfuse-api}"
 LF_TTL_DAYS=90    # Langfuse keeps traces 90 days; a score on a session older than that has nothing to point at
-SO_VERDICTS="${SO_VERDICTS:-$HOME/.agent/dispatch/verdicts.jsonl}"  # the dispatch judge's
+SO_VERDICTS="${SO_VERDICTS:-$(store_dir dispatch)/verdicts.jsonl}" || exit 2  # the dispatch judge's
 NAME=session-outcomes
 
 LIB_DIR="${SO_LIB_DIR:-$HOME/.local/lib}"
@@ -1160,7 +1162,8 @@ cmd_lessons() {
     esac
   done
   $cached || lessons_refresh "$days" >/dev/null || { echo "$NAME lessons: scan failed" >&2; return 1; }
-  local dir="${SO_LESSONS_DIR:-$HOME/.agent/lessons}" dream sigd sigs
+  local dir dream sigd sigs
+  dir="${SO_LESSONS_DIR:-$(store_dir lessons)}" || return 2
   dream=$(cat "$dir"/*.md 2>/dev/null | grep -c 'dream sweep')
   sigd=$(cat "$dir"/*.md 2>/dev/null | grep 'dream sweep' | grep -c '<!-- sig:')
   sigs=$(so_lesson_sigs) || return 1

@@ -31,6 +31,7 @@ setup() {
   cp "$REPO_ROOT/.config/shared-hooks/"{project-name.sh,stop-session-changes.py} "$HOME/.config/shared-hooks/"
   mkdir -p "$HOME/.local/lib"
   cp "$REPO_ROOT/.local/lib/settings.sh" "$HOME/.local/lib/"
+  ln -s "$REPO_ROOT/.local/lib/agent-store.sh" "$HOME/.local/lib/agent-store.sh"   # settings.sh resolves its store through it
   export SETTINGS_OVERRIDES="$SANDBOX/overrides" SETTINGS_HOOK_REPORT="$SANDBOX/hook-report.jsonl"
 
   # resolve_project_name falls back to the basename, so the project is "alpha".

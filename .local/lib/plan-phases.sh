@@ -3,7 +3,9 @@
 # fleet-sessions (live sessions), fleet-dispatch (plans whose session has gone) and regen-anchor (Active plans).
 
 # The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
-: "${PLAN_STORE:=$HOME/.agent/plans}"
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+PLAN_STORE="${PLAN_STORE:-$(store_dir plans --write)}" || return 2
 
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
@@ -718,7 +720,8 @@ plan_board_rows() {
 # phase set (written before ar-4900) covers whatever is open. reconcile_plans files a plan this passes over;
 # fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
 plan_carried() {
-  local plan="$1" rows="$2" slug open filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-filed}"
+  local plan="$1" rows="$2" slug open filed
+  filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/plans-filed}" || return 2
   slug=${plan##*/}; slug=$(sed 's/[^A-Za-z0-9_-]/\\&/g' <<<"${slug%.md}")
   grep -qE -- "/${slug}\\.md([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_./-])${slug} P[0-9]" <<<"$rows" && return 0
   [ -s "$filed" ] || return 1
@@ -736,7 +739,8 @@ plan_carried() {
 # it held do not count between midnight and that pass; an older one holds nothing. Keyed by file name, as plan_carried is. fleet-bench's plans_unqueued leaves such a plan out: a
 # hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
 plan_held_today() {
-  local held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/plans-held}"
+  local held
+  held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/plans-held}" || return 2
   [ -s "$held" ] || return 1
   awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
     n == b && ($2 == d || $2 == y) { w = ($3 == "" ? "day" : $3) } END { if (w == "") exit 1; print w }' "$held"

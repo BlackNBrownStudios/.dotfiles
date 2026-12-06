@@ -94,6 +94,9 @@ import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "lib"))
+from agent_store import store_dir  # noqa: E402
+
 RUBRIC = os.path.join(HERE, "..", "..", ".config", "row-value", "rubric.md")
 SCORECARD = "~/.notes/lab/projects/current/{project}/docs/bench/latest.md"
 FIELDS = ["id", "target", "ref", "kind", "verdict", "into", "bucket", "system", "project", "evidence", "why"]
@@ -1133,7 +1136,7 @@ def main():
     ap = sub.add_parser("apply")
     ap.add_argument("--project", default="agent-runtime")
     ap.add_argument("--board", help="a saved `notes board --json`, instead of calling notes")
-    ap.add_argument("--plans", default="~/.agent/plans", help="where plan files live")
+    ap.add_argument("--plans", default=store_dir("plans"), help="where plan files live")
     ap.add_argument("--queue-cmd", default="agent-queue list --json --state active",
                     help="prints the active queue items, one JSON object a line")
     ap.add_argument("--notes", default="notes", help="the notes binary")

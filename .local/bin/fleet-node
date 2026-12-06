@@ -59,8 +59,10 @@ set -euo pipefail
 : "${FLEET_IMAGE_MAX_AGE_S:=864000}"
 # home reads no record older than this: publish rewrites one at least every refresh, on a 10-minute timer.
 : "${FLEET_READY_FRESH_S:=$((FLEET_READY_REFRESH_S + 600))}"
-STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
-READY_DIR="$STORE/lease-ready"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+STORE="$(store_root)"
+READY_DIR="$(store_dir lease-ready --write)" || exit 2
 NOLEASE="$STORE/.sync/no-lease"
 HOST="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
 

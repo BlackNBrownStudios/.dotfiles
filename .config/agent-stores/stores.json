@@ -1,6 +1,6 @@
 {
   "_doc": "The ~/.agent stores: each top-level entry, the file that writes it, and what it holds. One line per store; a store with more than one writer lists them under writers, which is debt. agent-store-check checks this file; ARCHITECTURE.md, Stores, says how to add one.",
-  "paths_pinned": 98,
+  "paths_pinned": 55,
   "stores": {
     "DREAMS.md": {"writers": [], "holds": "the old dream diary, dropped 2026-11-21"},
     "_archive": {"writers": [], "holds": "old stores moved aside by hand, and tarballs"},

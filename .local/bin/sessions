@@ -21,7 +21,9 @@ set -uo pipefail
 # reliable there (relative invocation, symlink on PATH, shell function wrapper).
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
-SESS_ROOT="$HOME/.agent/sessions"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+SESS_ROOT="$(store_dir sessions --write)" || exit 2
 # Every Claude account's transcript dirs, as claude-recall (by path beside this script) reads them.
 projects_roots() { "$(dirname "$SELF")/claude-recall" roots | cut -f1; }
 # find_transcripts <name glob> [find actions] -> the matching transcripts across those dirs, one find
@@ -1003,10 +1005,10 @@ are read from the transcript, so closed sessions have them too.
 `show` is read straight from the transcript - no model call. For a written
 summary, `sessions compact <id>` is the explicit LLM escalation.
 
-Registry:    ~/.agent/sessions/{project}/sessions.jsonl
+Registry:    {project}/sessions.jsonl in the sessions store (agent-store-check list)
 Live state:  ~/.claude*/sessions/<pid>.json (every account, running pids only)
-Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
-Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of ~/.agent/plans/*/*.md, for `plans`)
+Index:       index.tsv in the sessions store  (built by `claude-recall cards`)
+Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of */*.md in the plans store, for `plans`)
 EOF
 }
 

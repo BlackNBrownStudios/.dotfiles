@@ -101,7 +101,9 @@ watch_red_key() {
 # one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
 # and reads SENTINEL_QUARANTINE the same way.
 # watch_quarantine_dir -> that directory.
-watch_quarantine_dir() { printf '%s' "${SENTINEL_QUARANTINE:-$HOME/.agent/quarantine}"; }
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quarantine)}" || return 2; printf '%s' "$d"; }
 
 # watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
 # this machine's probe output) whose key (watch_red_key) no red line of <name>.quarantine.covers has,

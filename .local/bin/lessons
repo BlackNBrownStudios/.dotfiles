@@ -44,7 +44,9 @@
 # caller: ~/.config/agentctl/DREAMING.md "Lesson delivery and archive".
 set -euo pipefail
 
-LESSONS_DIR_DEFAULT="$HOME/.agent/lessons"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+LESSONS_DIR_DEFAULT="$(store_dir lessons --write)" || exit 2
 
 usage() { sed -n '2,38p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
 
@@ -571,7 +573,8 @@ cmd_archive() {
   done
   dir="${1:-$LESSONS_DIR_DEFAULT}"
   local deliv="${LESSONS_DELIVERED_DIR:-$dir/_delivered}"
-  local outcomes="${LESSONS_OUTCOMES_DIR:-$HOME/.agent/outcomes}"
+  local outcomes
+  outcomes="${LESSONS_OUTCOMES_DIR:-$(store_dir outcomes)}" || return 2
   local cutoff since=''
   cutoff=$(date -d "-$days days" +%F)
 

@@ -16,7 +16,9 @@ _mm_conf="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../.config/machine-
 : "${MACHINE_MODE_MODES:=$_mm_conf/modes}"
 : "${MACHINE_MODE_LEVELS:=$_mm_conf/levels}"
 : "${MACHINE_MODE_HOURS:=$_mm_conf/hours}"
-: "${MACHINE_MODE_STATE:=$HOME/.agent/machine-mode.env}"
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+MACHINE_MODE_STATE="${MACHINE_MODE_STATE:-$(store_dir machine-mode.env)}" || return 2
 unset _mm_conf
 
 mode_rows() { grep -Ev '^[[:space:]]*(#|$)' "$MACHINE_MODE_MODES"; }

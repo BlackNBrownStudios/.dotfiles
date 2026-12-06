@@ -22,7 +22,9 @@ here=$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)
 # shellcheck source=../lib/fleet-kubeconfig.sh
 . "$here/../lib/fleet-kubeconfig.sh"
 ME="${FLEET_HOST:-$(uname -n | cut -d. -f1)}"
-STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
+# shellcheck source=../lib/agent-store.sh
+. "$here/../lib/agent-store.sh"
+STORE="$(store_root)"
 MARKER="$STORE/.sync/no-lease"
 # The lease lapses TTL after the holder's last renew (fleet-lease, 300 s) and the taker's timer takes it
 # within a minute: both waits are that plus a minute of slack.
@@ -49,6 +51,10 @@ pass() { say "PASS: $*"; }
 on_taker() { fleet_host_run "$taker" "$@"; }
 # on_taker_sh '<script>' -> the script run by bash on the taker, so its $HOME is the taker's (fleet_host_run quotes each argument).
 on_taker_sh() { on_taker bash -c "$1"; }
+# on_taker_marker touch|rm -> the taker's own no-lease marker, in the store its agent-store.sh (beside its
+# fleet-lease) resolves.
+# shellcheck disable=SC2016 # it expands on the taker
+on_taker_marker() { on_taker_sh '. "$(dirname "$(readlink -f "$(command -v fleet-lease)")")/../lib/agent-store.sh" && '"$1"' -f "$(store_root)/.sync/no-lease"'; }
 
 # holder -> who holds the lease on origin, per `fleet-lease status --json`.
 holder() { fleet-lease status --json 2>/dev/null | jq -r '[.remotes[] | select(.reached and .live) | .holder] | first // empty'; }
@@ -64,7 +70,7 @@ wait_holder() {
 }
 
 cleanup() {
-  [ "$wrote_taker" -eq 0 ] || { on_taker_sh 'rm -f "${AGENT_STORE_DIR:-$HOME/.agent}/.sync/no-lease"' >/dev/null 2>&1 || say "WARN: could not remove $taker's no-lease marker: remove it by hand"; }
+  [ "$wrote_taker" -eq 0 ] || { on_taker_marker rm >/dev/null 2>&1 || say "WARN: could not remove $taker's no-lease marker: remove it by hand"; }
   [ "$wrote_mine" -eq 0 ] || rm -f "$MARKER"
 }
 trap cleanup EXIT
@@ -123,7 +129,7 @@ pass "a test page left $taker: confirm it reached the phone"
 say "hand back: $taker steps out, $ME takes the lease"
 rm -f "$MARKER"; wrote_mine=0
 fleet-lease renew >/dev/null 2>&1 || true
-on_taker_sh 'touch "${AGENT_STORE_DIR:-$HOME/.agent}/.sync/no-lease"' && wrote_taker=1
+on_taker_marker touch && wrote_taker=1
 wait_holder "$ME" "$DRILL_LEASE_WAIT_S" || fail "$ME did not take the lease back within ${DRILL_LEASE_WAIT_S}s (holder: $(holder))"
 pass "$ME holds the lease again after $(($(date +%s) - t0))s in all"
 say "DONE: both failovers held; $taker may hold the lease again (its marker is removed on exit)"

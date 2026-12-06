@@ -20,6 +20,8 @@ SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 . "$SO_LIB/edit-tools.sh" || return 1
 # shellcheck source=claude-end.sh
 . "$SO_LIB/claude-end.sh" || return 1
+# shellcheck source=agent-store.sh
+. "$SO_LIB/agent-store.sh" || return 1
 
 # SO_PR_JQ - the jq defs every harness's scan shares: the PR scan, and time_use_class (below), which counts a
 # session's test runs and CI polls. pr_cmd: a command that opens or merges
@@ -506,7 +508,8 @@ so_agy_rows() {
 # session that wrote it is not its first recurrence. The same sig in several files is one lesson,
 # dated by its first writing; a lesson's claim is its first bold span, without `#` (a tag on a row).
 so_lesson_sigs() {
-  local dir="${1:-${SO_LESSONS_DIR:-$HOME/.agent/lessons}}"
+  local dir
+  dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2
   { grep -H -- '<!-- sig:' "$dir"/*.md 2>/dev/null || true; } | jq -nR "$SO_CLAIM_JQ"'
     [inputs | capture("^(?<file>[^:]+):(?<line>.*)<!-- sig:(?<since>[0-9]{4}-[0-9]{2}-[0-9]{2}) (?<sig>.+?) -->")
      | {sig, since, file: (.file | split("/")[-1]), claim: (.line | claim)}]
@@ -525,7 +528,8 @@ SO_CLAIM_JQ='def claim: sub("^\\s*-\\s*"; "") | sub("^\\*\\*[0-9-]+\\*\\*:?\\s*"
 # in a lesson wins (the later one on a tie). The title drops inline markers, so a marker edit never
 # changes it; one entry per file and title. Fails when that listing does.
 so_lesson_seen() {
-  local dir="${1:-${SO_LESSONS_DIR:-$HOME/.agent/lessons}}" f starts rows
+  local dir f starts rows
+  dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2
   rows=$(for f in "$dir"/*.md; do
     [ -f "$f" ] && grep -q -- '<!-- seen:' "$f" || continue
     starts=$("${SO_LESSONS_CMD:-$SO_LIB/../bin/lessons}" fat --max 0 "$f") || return 1

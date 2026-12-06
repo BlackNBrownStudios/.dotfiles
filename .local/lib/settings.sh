@@ -10,7 +10,9 @@
 # (a read-time expiry). The `settings` CLI sets and ends overrides; nothing else writes the file.
 # Usage and troubleshooting: .local/src/docs/settings.md.
 SETTINGS_REGISTRY="${SETTINGS_REGISTRY:-$HOME/.config/agentctl/settings.json}"
-SETTINGS_OVERRIDES="${SETTINGS_OVERRIDES:-$HOME/.agent/settings/overrides}"
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+SETTINGS_OVERRIDES="${SETTINGS_OVERRIDES:-$(store_dir settings --write)/overrides}" || return 2
 SETTINGS_HISTORY="${SETTINGS_HISTORY:-$(dirname "$SETTINGS_OVERRIDES")/history.jsonl}"
 # a conf path in the registry is relative to this repo's root, which also holds the registry's fixture (settings promote changes both)
 SETTINGS_REPO="${SETTINGS_REPO:-$(readlink -f "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../..")}"

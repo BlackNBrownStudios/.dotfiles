@@ -4,7 +4,7 @@
 # agent-store.sh - the one place a shell tool gets the path of a ~/.agent store. The registry
 # .config/agent-stores/stores.json names every store and the file that writes it; this resolves a
 # name against it, so a store nobody registered has no path, and a write goes only through its
-# writer. agent-core's `store` module is the Rust side, `agent-store-check` the check that counts
+# writer. agent-core's `store` module is the Rust side, agent_store.py the Python one, `agent-store-check` the check that counts
 # every file still spelling a store path by hand. How to add a store: ARCHITECTURE.md, "Stores".
 #
 #   store_root                    the store: $AGENT_STORE_DIR, else ~/.agent
