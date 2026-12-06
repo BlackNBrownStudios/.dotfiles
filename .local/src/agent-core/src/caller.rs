@@ -186,7 +186,7 @@ fn item_origin(queue_dir: &Path, slug: &str) -> String {
 
 /// The caller that started process `start` (normally this process), read from `proc_root`.
 pub fn derive(proc_root: &Path, start: u32, home: &Path, human_units: &[&str]) -> Caller {
-    let queue_dir = home.join(".agent").join("queue");
+    let queue_dir = crate::store::under(home, "queue");
     let mut c = Caller {
         kind: Kind::Unknown,
         item: String::new(),
@@ -344,7 +344,7 @@ mod tests {
             self.dir.path().join("proc")
         }
         fn queue(&self) -> PathBuf {
-            self.dir.path().join(".agent").join("queue")
+            crate::store::under(self.dir.path(), "queue")
         }
         /// One process: its comm, parent, argv, cgroup and environment.
         fn add(&self, pid: u32, comm: &str, ppid: u32, argv: &[&str], cgroup: &str, env: &[&str]) {

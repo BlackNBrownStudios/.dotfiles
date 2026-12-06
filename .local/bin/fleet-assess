@@ -56,10 +56,14 @@ _fa_lib="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib"
 . "$_fa_lib/prom-textfile.sh"
 # shellcheck source=../lib/prom.sh
 . "$_fa_lib/prom.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$_fa_lib/agent-store.sh"
 # shellcheck source=../lib/fleet-hosts.sh
 . "$_fa_lib/fleet-hosts.sh"
 # shellcheck source=../lib/agent-merge-proof.sh
 . "$_fa_lib/agent-merge-proof.sh"   # merge_proof_ref, the base branch_merged reads
+# shellcheck source=../lib/origin-repo.sh
+. "$_fa_lib/origin-repo.sh"         # so_forge_remote, the remote branch_merged proves on
 # shellcheck source=../lib/cpu-temp.sh
 . "$_fa_lib/cpu-temp.sh"            # read_tctl
 # shellcheck source=../lib/agent-units.sh
@@ -428,14 +432,16 @@ ledger_repeats() {
     END { for (k in n) if (n[k] >= min) { split(k, p, "\t"); print n[k], p[1], p[2] } }' "$f" | sort -rn
 }
 
-# branch_merged <worktree> <branch> -> 0 when the branch adds nothing to origin's default branch:
-# its merge into it leaves that tree unchanged, which holds for a squash merge too (the tip of a
-# squashed branch is never an ancestor). A worktree that is gone was reaped after its landing, and
-# a branch the worktree no longer has cannot be judged: both read merged, so the line stays quiet
-# rather than naming a branch it cannot check. The ref is the last fetched origin, never a fetch.
+# branch_merged <worktree> <branch> -> 0 when the branch adds nothing to the default branch of the
+# forge it lands on (so_forge_remote: home-config's forgejo remote, else origin): its merge into it
+# leaves that tree unchanged, which holds for a squash merge too (the tip of a squashed branch is never
+# an ancestor). A worktree that is gone was reaped after its landing, and a branch the worktree no
+# longer has cannot be judged: both read merged, so the line stays quiet rather than naming a branch
+# it cannot check. The ref is the last fetched one, never a fetch.
 branch_merged() {
-  local dir="$WORKTREE_ROOT/$1" base tree
+  local dir="$WORKTREE_ROOT/$1" base tree r MERGE_PROOF_REMOTE=origin
   [ -d "$dir" ] || return 0
+  r="$(so_forge_remote "$dir")" && MERGE_PROOF_REMOTE=${r%% *}
   base="$(merge_proof_ref "$dir")" || return 0
   git -C "$dir" rev-parse -q --verify "$2^{commit}" >/dev/null 2>&1 || return 0
   git -C "$dir" rev-parse -q --verify "$base^{commit}" >/dev/null 2>&1 || return 0
@@ -569,7 +575,8 @@ agent_count() {
 # holder's fresh copy. Nothing, so no series, on a machine that is neither, or when that file is older than
 # FLEET_RUN_UNITS_FRESH_MIN or lacks the two numbers: a missing reading must not publish as 0 units, or as "null".
 run_units() {
-  local row hr="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/headroom.json"
+  local row hr
+  hr="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/headroom.json" || return 2
   if ! fleet-lease held >/dev/null 2>&1 && row=$(fleet_host "$FLEET_HOST"); then
     echo "$1 $(jq -r .max_live <<<"$row")"
   elif [ -n "$(find "$hr" -mmin "-$FLEET_RUN_UNITS_FRESH_MIN" 2>/dev/null)" ]; then

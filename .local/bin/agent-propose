@@ -21,7 +21,9 @@ set -uo pipefail
 # shellcheck source=../lib/settings.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/settings.sh"   # settings_get: propose.max
 
-AP_DIR="${AGENT_PROPOSE_DIR:-$HOME/.agent/proposals}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+AP_DIR="${AGENT_PROPOSE_DIR:-$(store_dir proposals --write)}" || exit 2
 AP_TTL_DAYS="${AGENT_PROPOSE_TTL_DAYS:-30}"   # an unread proposal is stale: dream's block expiry
 AP_KEEP_DAYS="${AGENT_PROPOSE_KEEP_DAYS:-90}" # a decided record, long enough to stop a repeat
 # Open per stream and project: AGENT_PROPOSE_MAX for a test, else the setting propose.max (its registry row holds

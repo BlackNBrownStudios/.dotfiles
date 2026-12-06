@@ -48,9 +48,11 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/uncomment.sh"
 NAME=release-state   # the runner refresh publishes under, never an inherited AGENTCTL_NAME
 
-STATE_DIR="${RELEASE_STATE_DIR:-$HOME/.agent/releases}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+STATE_DIR="${RELEASE_STATE_DIR:-$(store_dir releases --write)}" || exit 2
 STATE="$STATE_DIR/state.json"
-WATCH_DIR="${WATCH_DIR:-$HOME/.agent/watches}"
+WATCH_DIR="${WATCH_DIR:-$(store_dir watches)}" || exit 2
 WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 KUBECTL="${KUBECTL:-kubectl}"
 # Timeout guard on every external call (git fetch, kubectl, curl), in seconds.

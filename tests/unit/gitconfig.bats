@@ -46,3 +46,12 @@ flushes() { # <name> <kind> [git -c args...]
   run flushes batch writeout-only -c core.fsyncMethod=batch
   assert_output 2
 }
+
+@test "the GitHub credential helpers find gh on PATH, which is /opt/homebrew/bin on macOS" {
+  local host
+  for host in github.com gist.github.com; do
+    run git config --global --get-all "credential.https://$host.helper"
+    assert_line '!gh auth git-credential'
+    refute_output --partial /usr/bin/gh
+  done
+}

@@ -138,6 +138,21 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' <<<"$1" >/dev/null; }
 }
 
+# stack_held <slug> <item json> <color> -- own_parked_pr's lander waits: the item is after: a live item
+# (queued, running, waiting, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
+# lander now spends a try for nothing. Its session wound down on that exit 4; the first pass after the
+# after: item closes ok starts the lander. Says it once on the item's note. Fails when no after: item is live.
+stack_held() {
+  local a on='' note
+  for a in $(jq -r '.after // ""' <<<"$2"); do
+    [[ ! "$(item_state "$a")" =~ ^(queued|running|waiting|review)$ ]] || { on=$a; break; }
+  done
+  [ -n "$on" ] || return 1
+  note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"
+  [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
+  return 0
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -158,7 +173,9 @@ human_merges_pr() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
-# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner.
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
+# conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
+# stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note trn held where twin why='' clear=()
   # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
@@ -184,7 +201,7 @@ own_parked_pr() {
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}

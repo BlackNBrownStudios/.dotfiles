@@ -575,14 +575,45 @@ PY
   refute_output --partial "$t/d.rs"
 }
 
-@test "fact-owners names lists each row key and writer file, a private writer by its path, for a plan's Owners: line" {
+@test "fact-owners names lists each row key and writer file, a private writer by its path, and each registry store, for a plan's Owners: line" {
   cat > "$BATS_TEST_TMPDIR/doc.md" <<'MD'
 | Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
 | --- | --- | --- | --- | --- | --- | --- |
 | `kinds`: a row kind | `.local/bin/a:fn` | `h` | `x` | - | `t` | - |
 | plain fact | `private:.local/bin/b:fn` | `h` | `y` | - | `t` | - |
 MD
-  run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  echo '{"stores":{"holds":{"writer":".local/bin/agent-hold"}}}' > "$BATS_TEST_TMPDIR/stores.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/stores.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  assert_success
+  assert_output $'.local/bin/a\n.local/bin/b\nholds\nkinds'
+  # an unreadable registry leaves the table's names standing
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/none.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
   assert_success
   assert_output $'.local/bin/a\n.local/bin/b\nkinds'
+  # a registry that is there but broken is named, never read as no stores
+  echo '{"stores":[' > "$BATS_TEST_TMPDIR/bad.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  assert_failure
+  assert_output --partial "cannot read the store registry $BATS_TEST_TMPDIR/bad.json"
+  echo '{"stores":[{"holds":1}]}' > "$BATS_TEST_TMPDIR/bad.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  assert_failure
+  assert_output --partial "stores is not an object"
+}
+
+@test "fact-owners count prints rows=N beside unowned, so zero unowned never reads as the whole project; --json keeps its two keys" {
+  cat > "$BATS_TEST_TMPDIR/doc.md" <<'MD'
+| Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
+| --- | --- | --- | --- | --- | --- | --- |
+| `kinds`: a row kind | `.local/bin/a:fn` | `h` | `zz-no-such-copy-a` | - | `t` | - |
+| plain fact | `.local/bin/b:fn` | `h` | `zz-no-such-copy-b` | - | `t` | - |
+
+Debt pinned: 0
+MD
+  : > "$BATS_TEST_TMPDIR/empty.sh"
+  run FACT_OWNERS count --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_success
+  assert_output 'rows=2 owner_debt=0 unowned=0'
+  run FACT_OWNERS count --json --doc "$BATS_TEST_TMPDIR/doc.md" "$BATS_TEST_TMPDIR/empty.sh"
+  assert_output '{"owner_debt": 0, "unowned": 0}'
 }

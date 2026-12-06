@@ -603,12 +603,17 @@ mod tests {
 
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
-        // The rail picks a state and one table lists it: the layout keeps the rail, that table
-        // and the candidates, and the table's page size is `flow/state`'s.
+        // The rail picks a state and one table lists it: the layout keeps the rail, that table,
+        // the inbox's waiting lines and the candidates, and the table's page size is `flow/state`'s.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         assert_eq!(
             tab.sections,
-            ["flow", hub_core::flow::STATE_TABLE, "candidates"]
+            [
+                "flow",
+                hub_core::flow::STATE_TABLE,
+                hub_core::flow::INBOX_TABLE,
+                "candidates"
+            ]
         );
         assert!(hub_core::layout::PAGE_ROWS
             .iter()

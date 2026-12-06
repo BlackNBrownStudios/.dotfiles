@@ -100,7 +100,7 @@ wt_archive_tree() {
     git -C "$main" update-ref "$ref" "$snap" ||
     { panel_fail "kept $name: could not commit its uncommitted work"; return 2; }
 
-  dir="${WT_ARCHIVE_DIR:-$HOME/.agent/archive/worktrees}"
+  dir="${WT_ARCHIVE_DIR:-$(store_dir archive --write)/worktrees}" || { panel_fail "kept $name: no archive store"; return 2; }
   mkdir -p "$dir/$repo" && chmod 700 "$dir" || { panel_fail "kept $name: cannot create $dir/$repo"; return 2; }
   file="$dir/$repo/$name@$(date -u +%Y%m%dT%H%M%SZ).bundle"
   out=$(git -C "$main" bundle create "$file" "$ref" --not --remotes 2>&1) &&

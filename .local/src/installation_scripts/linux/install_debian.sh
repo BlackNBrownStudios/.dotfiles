@@ -18,7 +18,9 @@ PKG_INSTALL=install_apt_package PKG_OS=debian
 install_apt_package() {
     local package="$1"
     
-    if dpkg -l | grep -q "^ii.*$package"; then
+    # The package itself, by exact name: the old `dpkg -l | grep "^ii.*$package"` matched any line holding the
+    # name, so the fleet-agent image logged "jq already installed" and had no jq.
+    if dpkg-query -W -f='${Status}' "$package" 2>/dev/null | grep -q 'ok installed'; then
         log_info "$package already installed"
         return 0
     fi

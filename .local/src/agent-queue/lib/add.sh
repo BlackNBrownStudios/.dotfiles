@@ -954,7 +954,8 @@ cmd_add() {
 # dispatch_log <text> -- one line in the dispatch log, in fleet-dispatch's own shape, so a start that did
 # not happen is told where the ones that did are. Before it, the reason reached only the filer's stderr.
 dispatch_log() {
-  local d="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}"
+  local d
+  d="${FLEET_DISPATCH_DIR:-$(store_dir dispatch --write)}" || return 2
   mkdir -p "$d" && printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$d/log.md"
 }
 

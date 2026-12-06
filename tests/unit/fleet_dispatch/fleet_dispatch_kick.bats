@@ -231,9 +231,10 @@ tail --pid="$(cat "$FLEET_DISPATCH_DIR/.beside-open")" -f /dev/null >/dev/null 2
   grep -qxF 'PathChanged=%h/.agent/dispatch/.wake' "$u/fleet-dispatch-kick.path"
   grep -qxF 'Unit=agentctl@fleet-dispatch-kick.service' "$u/fleet-dispatch-kick.path"
   [ "$(readlink "$u/default.target.wants/fleet-dispatch-kick.path")" = ../fleet-dispatch-kick.path ] || fail "the .path is not wanted by default.target"
-  # The writer and the watcher agree on the file.
-  grep -qF '.agent/dispatch}' "$REPO_ROOT/.local/lib/dispatch-wake.sh"
-  grep -qF '.wake' "$REPO_ROOT/.local/lib/dispatch-wake.sh"
+  # The writer and the watcher agree on the file: a wake on a bare HOME lands where the .path looks.
+  local h="$BATS_TEST_TMPDIR/wake-home"
+  (unset AGENT_STORE_DIR FLEET_DISPATCH_DIR; HOME="$h"; . "$REPO_ROOT/.local/lib/dispatch-wake.sh"; dispatch_wake test)
+  [ -f "$h/.agent/dispatch/.wake" ] || fail "dispatch_wake did not write the %h/.agent/dispatch/.wake the .path watches"
 }
 
 # systemd drops a wake that lands while the kick runs, so a kick reads the queue again when .wake moved.

@@ -7,19 +7,23 @@
   agent-store-check list             each store: its writers, synced or local, what it holds
 
 The registry .config/agent-stores/stores.json names every store (a top-level entry of ~/.agent),
-its writer and what it holds; .local/lib/agent-store.sh (store_dir) and agent-core's `store`
-module resolve a name against it. `check` runs every part unless some are named:
+its writer and what it holds; .local/lib/agent-store.sh (store_dir), .local/lib/agent_store.py and
+agent-core's `store` module resolve a name against it. `check` runs every part unless some are named:
   --registry  each entry says what it holds and names its writer (`writer`, or `writers`, a list
               that is debt when it is not one file): a repo path that exists, `private:<path>` in
               the private overlay (skipped where it is not checked out), or `skill:<name>`
   --names     each store name the code spells (`.agent/<name>`, `.join(".agent").join("<name>")`,
-              `".agent" / "<name>"`) is in the registry
+              `".agent" / "<name>"`) or passes to agent-core's literal resolvers (`store::path`,
+              `store::dir`, `store::env_dir`, `store::under`, `store_write_dir!`) is in the
+              registry; those resolvers panic on a name it lacks, so this is their check, and a
+              call to `store::path`, `env_dir` or `under` with a name that is not a literal fails
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
-              fewer (lower the pin), so the count only falls
+              fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
   --dirs      every top-level entry of the live store (--store, $AGENT_STORE_DIR, else ~/.agent)
               is in the registry, and every entry exists unless it is `lazy`; skipped with no store
-The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines.
+The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines; a
+Rust file ends at its test module (rust_tests.heads_test_module), as in fact-owners.
 Data is the registry; this file is the mechanism. How to add a store: ARCHITECTURE.md, "Stores".
 """
 import glob
@@ -31,21 +35,69 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from dotfiles_tree import HOME, TREES, code_lines, private_root  # noqa: E402
-from rust_tests import is_rust_test_file  # noqa: E402
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 REGISTRY_REL = ".config/agent-stores/stores.json"
 # The helpers are the files allowed to spell the home; this check spells it in its patterns.
-HELPERS = {".local/lib/agent-store.sh", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
+HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src/agent-core/src/store.rs", ".local/bin/agent-store-check"}
+# Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
+# path glob. Its store names still count for --names; only the --paths count skips it.
+LITERAL = {".claude/settings.json"}
 PARTS = ["registry", "names", "paths", "dirs"]
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
-# The store's home itself: ~/.agent, $HOME/.agent, ${HOME:-...}/.agent, or a ".agent" path segment.
-HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\})/\.agent(?![\w-])|["']\.agent["']""")
+# The store's home itself: ~/.agent, $HOME/.agent, "$HOME"/.agent, ${HOME:-...}/.agent, an interpolated
+# home (Python f"{HOME}/.agent", Rust format!("{}/.agent")), or a ".agent" path segment, alone or
+# leading a string (".agent/prs").
+HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\}|\{\w*\})"?/\.agent(?![\w-])|["']\.agent["'/]""")
 NAME_RES = [
     re.compile(r"\.agent/" + NAME),
     re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
 ]
+# agent-core's resolvers of a store name: path("x"), dir("x"), env_dir(VAR, "x"), under(home, "x"),
+# store_write_dir!("x"); the name is the call's last argument. Read over a file's whole code, since
+# rustfmt wraps a long call's arguments onto lines of their own.
+RESOLVER_RE = re.compile(r"\b(?:store::(path|dir|env_dir|under)\(|store_write_dir!\()")
+LITERAL_NAME_RE = re.compile(r'"' + NAME + r'"')
+# path, env_dir and under panic on an unregistered name, so one called with a name that is not a
+# string literal (a const, a variable) is a call --names cannot read, and it fails --names instead.
+# dir and store_write_dir! return a Result, so any name is safe there.
+PANICS = {"path", "env_dir", "under"}
+
+
+def last_arg(text, i):
+    """The last top-level argument of the call whose `(` ends just before `i`, stripped; None when
+    the call does not close."""
+    depth, quoted, arg_start = 0, False, i
+    for j in range(i, len(text)):
+        c = text[j]
+        if quoted:
+            quoted = c != '"' or text[j - 1] == "\\"
+        elif c == '"':
+            quoted = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return text[arg_start:j].strip().rstrip(",").strip()
+            depth -= 1
+        elif c == "," and depth == 0 and text[j + 1:].lstrip()[:1] not in (")", ""):
+            arg_start = j + 1
+    return None
+
+
+def resolver_names(text):
+    """([store names passed as literals], [offsets of panicking calls whose name is not one])."""
+    names, unread = [], []
+    for m in RESOLVER_RE.finditer(text):
+        arg = last_arg(text, m.end())
+        lit = LITERAL_NAME_RE.fullmatch(arg or "")
+        if lit:
+            names.append(lit.group(1))
+        elif m.group(1) in PANICS:
+            unread.append(m.start())
+    return names, unread
 
 
 def die(msg, code=2):
@@ -91,26 +143,36 @@ def code_files(root):
 def file_code_lines(root, rel):
     try:
         with open(os.path.join(root, rel), encoding="utf-8") as f:
-            return code_lines(f.read().splitlines())
+            lines = f.read().splitlines()
     except (OSError, UnicodeDecodeError):
         return []
+    if rel.endswith(".rs"):
+        lines = lines[:next((i for i in range(len(lines)) if heads_test_module(lines, i)), len(lines))]
+    return code_lines(lines)
 
 
 def scan_tree(root):
-    """(files spelling the home, {store name: first file spelling it})."""
-    spelled, names = [], {}
+    """(files spelling the home, {store name: first file spelling it}, [file:line of a resolver call
+    whose name is not a literal])."""
+    spelled, names, unread = [], {}, []
     for rel in code_files(root):
         hit = False
-        for ln in file_code_lines(root, rel):
+        lines = file_code_lines(root, rel)
+        for ln in lines:
             if HOME_RE.search(ln):
                 hit = True
             for rx in NAME_RES:
                 for m in rx.finditer(ln):
-                    n = m.group(1).rstrip(".")
-                    names.setdefault(n, rel)
-        if hit:
+                    names.setdefault(m.group(1).rstrip("."), rel)
+        if rel.endswith(".rs"):
+            text = "\n".join(lines)
+            found, offsets = resolver_names(text)
+            for n in found:
+                names.setdefault(n, rel)
+            unread += [f"{rel}:{text.count(chr(10), 0, at) + 1}" for at in offsets]
+        if hit and rel not in LITERAL:
             spelled.append(rel)
-    return spelled, names
+    return spelled, names, unread
 
 
 def check_registry(root, reg):
@@ -142,10 +204,12 @@ def check_registry(root, reg):
     return bad
 
 
-def check_names(reg, names):
+def check_names(reg, names, unread):
     stores = reg.get("stores", {})
     return [f"{n}: spelled in {f} but not in {REGISTRY_REL}" for n, f in sorted(names.items())
-            if not n.startswith(".") and n not in stores]
+            if not n.startswith(".") and n not in stores] + \
+        [f"{at}: a store resolver called with a name that is not a string literal, which --names cannot read"
+         for at in sorted(unread)]
 
 
 def check_paths(reg, spelled):
@@ -205,11 +269,11 @@ def main(argv):
     if verb == "check":
         parts = parts or PARTS
         bad = []
-        spelled, names = scan_tree(root) if {"names", "paths"} & set(parts) else ([], {})
+        spelled, names, unread = scan_tree(root) if {"names", "paths"} & set(parts) else ([], {}, [])
         if "registry" in parts:
             bad += check_registry(root, reg)
         if "names" in parts:
-            bad += check_names(reg, names)
+            bad += check_names(reg, names, unread)
         if "paths" in parts:
             bad += check_paths(reg, spelled)
         if "dirs" in parts:
@@ -221,7 +285,7 @@ def main(argv):
                   if spelled else f"ok: {len(stores)} stores")
         return 1 if bad else 0
     if verb == "count":
-        spelled, _ = scan_tree(root)
+        spelled, _, _ = scan_tree(root)
         ws = [len(writers_of(e)) for e in stores.values()]
         c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
              "no_writer": ws.count(0), "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}

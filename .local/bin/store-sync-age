@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # store-sync-age - is the ~/.agent store sync current, and with --notes the ~/.notes one?
 #
-#   store-sync-age [--max-min N] [--origin] [--peers] [--notes] [sync.log]
+#   store-sync-age [--max-min N] [--origin] [--peers] [--notes] [--if-peer] [sync.log]
 #
 # store-sync logs a COMPLETE line each time origin (Forgejo) took HEAD, pushed or already up to
 # date; BACKUP, SKIP and ERROR lines mean it did not reach Forgejo. Exit 0 when the newest COMPLETE
@@ -13,12 +13,16 @@
 # the watch sees a stuck worker; one that does not answer is fleet-liveness's. --notes also judges
 # this machine's notes store (store-sync --store notes keeps its log outside the vault) the same
 # way: on 2026-11-20 a zero-byte object stopped every notes sync for a day while this read ~/.agent only.
+# --if-peer exits 0 at once, saying nothing, on a machine that never joined the store (no `peer`
+# beside the log): what --peers asks each worker, whose store only it can resolve.
 # --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not red:
 # fleet-dispatch reads it before placing on a worker and before counting a worker miss (ar-7271).
 set -uo pipefail
 
-max_min=30 peers=0 notes=0 origin=0
-log="${AGENT_SYNC_LOG:-$HOME/.agent/.sync/sync.log}"
+max_min=30 peers=0 notes=0 origin=0 if_peer=0
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+log="${AGENT_SYNC_LOG:-$(store_root)/.sync/sync.log}"
 notes_log="${NOTES_SYNC_LOG:-$HOME/.local/state/notes-sync/sync.log}"
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -26,11 +30,13 @@ while [ $# -gt 0 ]; do
     --origin) origin=1; shift ;;
     --peers) peers=1; shift ;;
     --notes) notes=1; shift ;;
+    --if-peer) if_peer=1; shift ;;
     -*) echo "store-sync-age: unknown flag $1" >&2; exit 2 ;;
     *) log="$1"; shift ;;
   esac
 done
 case "$max_min" in ''|*[!0-9]*) echo "store-sync-age: --max-min wants whole minutes" >&2; exit 2 ;; esac
+[ "$if_peer" = 0 ] || [ -f "$(dirname "$log")/peer" ] || exit 0
 
 # local_age [what]: this machine's verdict line on $log; return 0 current, 1 stuck, stale or
 # unreadable. <what> ("notes ") leads a verdict so two stores' lines tell apart; an unreadable line
@@ -92,8 +98,7 @@ agent_verdict() {
   while read -r name; do
     # A worker that never joined the store (no .sync/peer) has no sync to judge; one that joined
     # and cannot be read is as stuck as a stale one. Its last line, stderr too, says why.
-    # shellcheck disable=SC2016 # $HOME and $1 expand on the worker
-    out="$(fleet_host_run "$name" sh -c 'test -f "$HOME/.agent/.sync/peer" || exit 0; exec store-sync-age --max-min "$1"' sh "$max_min" 2>&1)"
+    out="$(fleet_host_run "$name" store-sync-age --if-peer --max-min "$max_min" 2>&1)"
     case $? in
       0) ;;
       255) quiet+=("$name") ;;

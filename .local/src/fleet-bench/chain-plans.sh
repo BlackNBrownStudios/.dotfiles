@@ -3,7 +3,7 @@
 # naming the plans plans_unqueued leaves out. Sourced by fleet-bench, whose bench_read and BENCH_BOARD_CMD it uses, with
 # plan-phases.sh's readers and dispatch-conf.sh's dispatch_conf_value; split out because fleet-bench is at its file cap (shape-grow).
 
-: "${BENCH_DISPATCH_CONF:=${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}}"   # orphan_grace reads it too
+: "${BENCH_DISPATCH_CONF:=${DISPATCH_CONF:-$HOME/.config/agentctl/agents/fleet-dispatch.conf}}"   # reap_grace reads it too
 
 # plans_reconcile_off -> the DISPATCH_PLAN_RECONCILE value that switches reconcile_plans off (anything but 1, the test
 # reconcile_plans makes); rc 1 when it is on, or the conf cannot be read or does not set it

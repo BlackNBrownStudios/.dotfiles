@@ -20,7 +20,9 @@
 set -uo pipefail
 
 HOST=${BOOT_CAUSE_HOST:-$(uname -n)}
-DIR=${BOOT_CAUSE_DIR:-$HOME/.agent/boots}
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+DIR="${BOOT_CAUSE_DIR:-$(store_dir boots --write)}" || exit 2
 STATE=${BOOT_CAUSE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/boot-cause}
 PSTORE=${BOOT_CAUSE_PSTORE:-/var/lib/systemd/pstore}
 POWER=${BOOT_CAUSE_POWER:-/sys/class/power_supply}

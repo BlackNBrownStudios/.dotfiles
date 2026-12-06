@@ -876,15 +876,15 @@ seed_bar() {
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
 }
 
-# ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read once
-# per PROJECTS_TTL; each waybar host ran it every minute before.
+# ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read by
+# its --full run alone; each waybar host ran it every minute before.
 seed_projects() {
   printf '%s\n' '{"cards":[{"name":"web"}],"board_open":12,"errors":[]}' > "$NOTES_FIXTURE/projects.json"
 }
 
 @test "projects: the lease holder sends hub projects' document stamped with as_of on summary/projects, with no HA entity; a peer sends none" {
   seed_projects
-  run "$PUB" --quiet
+  run "$PUB" --full --quiet
   assert_success
   p="$(payload agents/testhost/summary/projects)"
   assert_equal "$(jq -r '.cards[0].name, .board_open' <<< "$p" | paste -sd' ')" 'web 12'
@@ -894,48 +894,52 @@ seed_projects() {
   # NEGATIVE CONTROL: a machine off the lease reads no hub and retracts what it sent.
   rm -f "$NOTES_FIXTURE/projects.runs"
   : > "$PUBLOG"
-  FLEET_LEASE_RC=1 run "$PUB" --quiet
+  FLEET_LEASE_RC=1 run "$PUB" --full --quiet
   assert_success
   [ ! -e "$NOTES_FIXTURE/projects.runs" ]
   grep -qxF "agents/testhost/summary/projects"$'\t' "$PUBLOG"
 }
 
 @test "projects: a failed hub or a document with no cards publishes no topic" {
-  run "$PUB" --quiet
+  run "$PUB" --full --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/projects)" ]
   echo '{"board_open":1}' > "$NOTES_FIXTURE/projects.json"
-  run "$PUB" --quiet
+  run "$PUB" --full --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/projects)" ]
 }
 
-@test "projects: a run inside PROJECTS_TTL repeats the sent document and its as_of; an older one reads hub again" {
+@test "projects: a diff run never reads hub and repeats the last send with its as_of; each --full run reads hub" {
   seed_projects
-  "$PUB" --quiet
+  "$PUB" --full --quiet
   sent="$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%projects"
   as_of="$(jq -r .as_of "$sent")"
-  # Past bar's 45s READER_TTL but inside the 240s PROJECTS_TTL.
-  touch -d "3 minutes ago" "$sent"
-  "$PUB" --full --quiet
-  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
-  assert_equal "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" "$as_of"
-  touch -d "5 minutes ago" "$sent" "$HOME/.local/state/agent-mqtt/projects.tried"
+  touch -d "5 minutes ago" "$sent"
+  : > "$PUBLOG"
   "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  [ -z "$(grep "^agents/testhost/summary/projects"$'\t' "$PUBLOG")" ]
+  "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  # Every --full run reads hub, even one right after the last; a diff run between them does not hold it off
+  # (2026-12-06: diff runs cut at agentctl's 5s budget stamped a try that held every --full run off hub for 30m).
+  "$PUB" --quiet
+  "$PUB" --full --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 3
+  [ "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" -ge "$as_of" ]
 }
 
-@test "projects: a hub that fails is tried once per PROJECTS_TTL, not on every run" {
-  "$PUB" --quiet
+@test "projects: a diff run retracts a sent document older than EXPIRE_AFTER instead of reading hub" {
+  seed_projects
   "$PUB" --full --quiet
+  touch -d "20 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%projects"
+  : > "$PUBLOG"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
-  [ -z "$(payload agents/testhost/summary/projects)" ]
-  # NEGATIVE CONTROL: once the last try is past the TTL, hub runs again and its document goes out.
-  seed_projects
-  touch -d "5 minutes ago" "$HOME/.local/state/agent-mqtt/projects.tried"
-  "$PUB" --quiet
-  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  grep -qxF "agents/testhost/summary/projects"$'\t' "$PUBLOG"
+  # NEGATIVE CONTROL: the next --full run reads hub and sends the document again.
+  "$PUB" --full --quiet
   assert_equal "$(jq -r '.cards[0].name' <<< "$(payload agents/testhost/summary/projects)")" web
 }
 

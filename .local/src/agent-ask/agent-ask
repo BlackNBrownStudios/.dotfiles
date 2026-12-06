@@ -270,7 +270,7 @@ JQ_MONEY='def money: (. * 100 | round) as $c | "$\($c / 100 | floor).\($c % 100 
 . "$ASK_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/caller.sh
 . "$ASK_BIN/../lib/caller.sh"   # caller_is, caller_in_session, caller_session: agent-panel caller
-ASKS_ROOT="$(ask_root)"
+ASKS_ROOT="$(ask_root)" || exit 2
 # shellcheck source=../lib/dispatch-wake.sh
 . "$ASK_BIN/../lib/dispatch-wake.sh"
 # The panels' palette (C_*): a card reads like the panel that shows it and follows a theme swap.
@@ -299,7 +299,7 @@ ASKS_ROOT="$(ask_root)"
 : "${AGENT_ASK_RBW_CMD:=rbw}"
 : "${AGENT_ASK_HOLD_CMD:=agent-hold}"
 : "${AGENT_ASK_LESSONS_CMD:=lessons}"
-: "${AGENT_ASK_LESSONS_DIR:=$HOME/.agent/lessons}"
+AGENT_ASK_LESSONS_DIR="${AGENT_ASK_LESSONS_DIR:-$(store_dir lessons)}" || exit 2
 # STANDING ORDERS (post, after route_knowledge). The human answering one ask shape the same way
 # STANDING_BAR times running is a precedent: `standing --propose` files it as one agent-propose, and
 # accepting that queues a row in standing-orders.conf, which settles later asks of the shape.
@@ -447,7 +447,7 @@ JQ_SHAPE='def shape: ascii_downcase | gsub("\"[^\"]*\"|`[^`]*`"; "Q") | gsub("[0
 # A write here reaches the other machines at once: store-sync pushes the queue and asks (it does
 # nothing when they are clean, or when these asks are not the store's). AGENT_STORE_HOOK: as in
 # agent-queue, a write under the hook's own sync starts none.
-[[ "$ASKS_ROOT/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+[[ "$ASKS_ROOT/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
   trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 2>/dev/null' EXIT
 sub="${1:-list}"; shift 2>/dev/null || true
 case "$sub" in

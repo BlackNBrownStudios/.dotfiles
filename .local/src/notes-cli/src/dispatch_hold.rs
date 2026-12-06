@@ -10,10 +10,7 @@ use std::sync::OnceLock;
 
 /// `fleet-dispatch`'s dir (its `FLEET_DISPATCH_DIR`), where `verdicts.jsonl` lives.
 fn dir() -> PathBuf {
-    match std::env::var_os("FLEET_DISPATCH_DIR").filter(|v| !v.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/dispatch"),
-    }
+    agent_core::store::env_dir("FLEET_DISPATCH_DIR", "dispatch")
 }
 
 /// The human's hold on one row (`agent-hold`'s `row-<id>`, which `agent-hold release` lifts): an

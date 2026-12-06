@@ -332,7 +332,7 @@ pub fn silent_hosts(doc: &Value) -> Vec<String> {
 
 /// The session registry's root, `~/.agent/sessions`.
 pub fn registry() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".agent/sessions")
+    agent_core::store::path("sessions")
 }
 
 /// Every row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, oldest first

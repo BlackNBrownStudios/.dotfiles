@@ -45,13 +45,14 @@ TRANSCRIPT=$(jq -r '.transcript_path // empty' <<<"$PAYLOAD" 2>/dev/null)
 case "$SID" in ''|*/*|.|..) exit 0 ;; esac
 [ -f "$TRANSCRIPT" ] || exit 0
 
-LABELS="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}/labels/$SID"
+# shellcheck source=../../../.local/lib/shepherd-stores.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/shepherd-stores.sh" || exit 0
 
 PAGED="$EMPTY_WAKE_STATE/$SID.paged"
 # Set on this run's first block: a page means a block was given and the session kept spinning.
 BLOCKED="$EMPTY_WAKE_STATE/$SID.blocked"
 spinning=0
-grep -qxF spinning "$LABELS" 2>/dev/null && spinning=1
+shepherd_has_label "$SID" spinning && spinning=1
 end_run() {
   [ "$spinning" = 1 ] && fleet-sessions label "$SID" -spinning >/dev/null 2>&1
   rm -f "$PAGED" "$BLOCKED"
@@ -90,7 +91,7 @@ if [ "$n" -ge $((EMPTY_WAKE_MAX * 2)) ] && [ -e "$BLOCKED" ] && [ ! -e "$PAGED" 
 fi
 
 coord=false
-grep -qxF coordinator "$LABELS" 2>/dev/null && coord=true
+shepherd_has_label "$SID" coordinator && coord=true
 mkdir -p "$EMPTY_WAKE_STATE" && : > "$BLOCKED"
 # gate: hook-stop-empty-wakes
 jq -n --argjson n "$n" --argjson coord "$coord" '{decision: "block", reason: (

@@ -629,7 +629,10 @@ pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf
     };
     let home = Path::new(home);
     (
-        dir("SENTINEL_WATCHES", home.join(".agent/watches")),
+        dir(
+            "SENTINEL_WATCHES",
+            agent_core::store::under(home, "watches"),
+        ),
         dir(
             "SENTINEL_STATE",
             agent_core::paths::state_under(home).join("watch-companion"),
@@ -644,7 +647,7 @@ pub fn quarantine_dir(home: &str, var: impl Fn(&str) -> String) -> PathBuf {
     Some(var("SENTINEL_QUARANTINE"))
         .filter(|v| !v.is_empty())
         .map(PathBuf::from)
-        .unwrap_or_else(|| Path::new(home).join(".agent/quarantine"))
+        .unwrap_or_else(|| agent_core::store::under(Path::new(home), "quarantine"))
 }
 
 /// How much of a red watch's probe output a row carries.

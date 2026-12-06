@@ -176,10 +176,11 @@ session_alive() { live_session_alive "$1"; }
 # session_titles: Claude session ids on stdin -> "<id><TAB><title>", the newest titled registry
 # row per id. The card's request line and the questions panel's rows both read it here.
 session_titles() {
-  local ids
+  local ids reg
   ids="$(grep . | sed 's/.*/"session_id":"&"/')"
   [ -n "$ids" ] || return 0
-  grep -hF -f <(printf '%s\n' "$ids") "$HOME"/.agent/sessions/*/sessions.jsonl 2>/dev/null |
+  reg="$(store_dir sessions)" || return 2
+  grep -hF -f <(printf '%s\n' "$ids") "$reg"/*/sessions.jsonl 2>/dev/null |
     jq -r 'select((.title // "") != "") | [.session_id, .title] | @tsv' 2>/dev/null |
     awk -F'\t' '{ t[$1] = $2 } END { for (s in t) print s "\t" t[s] }'
 }

@@ -499,14 +499,8 @@ pub fn build(home: &Home, i: &Inputs) -> Phone {
 /// The project of each PR merged today, from the day-log record (`DAYLOG_DIR`); None when there
 /// is no record yet.
 pub fn merged_today() -> Option<Vec<String>> {
-    let dir = std::env::var("DAYLOG_DIR").unwrap_or_else(|_| {
-        format!(
-            "{}/.agent/daylog",
-            std::env::var("HOME").unwrap_or_default()
-        )
-    });
     let day = chrono::Local::now().format("%F");
-    merged_in(Path::new(&format!("{dir}/{day}.json")))
+    merged_in(&crate::boards::daylog_dir().join(format!("{day}.json")))
 }
 
 /// The last record read, by path and modification time: the Done card reads it on every

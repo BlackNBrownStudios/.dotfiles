@@ -93,7 +93,8 @@ impl Default for QueueView {
 impl QueueView {
     /// A request for the tab (`hub --tab "queue running"`): an old section id (`next`, `pr`,
     /// `stuck`) or a state chip (`ready`, `on a PR`) opens the table on that chip, `candidates`
-    /// opens that fold, `flow`, `state` and `table` are the page as it is, and any other word is
+    /// opens that fold, `flow`, `state`, `table` and `inbox` (agent-web's section, which the rail
+    /// names) are the page as it is, and any other word is
     /// the query, over every row (a slug names a done item as often as a live one). The table
     /// starts from its own view.
     pub fn open(&mut self, query: &str) {
@@ -110,7 +111,7 @@ impl QueueView {
             _ if q.is_empty() => {}
             Some(chip) => self.table.view.state = chip.into(),
             None if q.eq_ignore_ascii_case("candidates") => self.cands_open = true,
-            None if ["flow", "state", "table"]
+            None if ["flow", "state", "table", hub_core::flow::INBOX_TABLE]
                 .iter()
                 .any(|s| q.eq_ignore_ascii_case(s)) => {}
             None => {
