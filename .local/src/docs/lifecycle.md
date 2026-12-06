@@ -14,7 +14,7 @@ Work enters at any step. A small fix is a row and never needs a brief. The table
 | landed | every leaf closed with merge proof | `~/.local/bin/agent-land` | `~/.local/lib/agent-merge-proof.sh` |
 | verified | the epic closed on proof of its outcome | `notes ptask <p> done --proof` | `ptask done` refuses a PR alone |
 
-These steps run on the work flow of `ARCHITECTURE.md` "Words" (inbox, intake, board row, promote, queue item, dispatch, session, land, ledger): the `rows` step is the board, and `landed` is the land arrow.
+These steps map onto the arrows of the work flow (`ARCHITECTURE.md` "Words", the list in `flow.json`): idea, brief, plan and epic come before it or enter it as wants through the inbox and the `intake` arrow; `rows` is the board (`QUEUE.md` "Board"), which the `promote` arrow turns into queue items that `dispatch` starts; `landed` is the `land` arrow; and `verified` follows done, when the epic closes on proof.
 
 ## What an epic is
 
