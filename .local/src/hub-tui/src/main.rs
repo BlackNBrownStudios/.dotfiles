@@ -282,7 +282,7 @@ fn main() {
     let start = tabreq::take(&tabreq::dir())
         .or(tab)
         .unwrap_or((Tab::Home, None));
-    if let Err(e) = run(start, popup) {
+    if let Err(e) = tui(start, popup) {
         die(&format!("hub: {e}"));
     }
 }
@@ -911,6 +911,8 @@ fn read_projects_once(a: &mut App, section: Option<String>) {
 
 /// The pages as plain text, for tests, capture-pane and a quick look over ssh.
 fn print_once(req: Option<tabreq::Req>) -> i32 {
+    // The Queue tab draws a `pts` column; none of the verbs in main shows points (ar-7707).
+    hub_core::queue::join_points();
     let section = req.as_ref().and_then(|r| r.1.clone());
     let section = section.as_deref();
     let tab = req.map(|r| r.0);
@@ -931,6 +933,12 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
         return code;
     }
     printonce::print_default_tabs(&mut a, o, &mut out)
+}
+
+/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707).
+fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
+    hub_core::queue::join_points();
+    run(start, popup)
 }
 
 fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
