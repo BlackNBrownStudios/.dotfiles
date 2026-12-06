@@ -4,19 +4,20 @@
 //! that puts a row on an agent board asks [`unready`] first: `ptask add` and an outbox line filed
 //! while triage is off ([`intake::file`], which sends the row to the project's `## Inbox`),
 //! triage's `ptask file` (the line stays in the Inbox), and the verbs that move a filed row onto a
-//! board, `reopen`, `lane agent` and `move --project` ([`refuse_unready`], the row stays where it
+//! board, `reopen`, `lane agent` and `move --project` ([`door`], the row stays where it
 //! is). The queue's return and hand-back paths write through those verbs. A row a live queue item
 //! works is in the contract's queued or running state, so it passes.
 
 use super::*;
 
-/// The sizes a ready row may carry: anything larger is split into rows of these first.
-const READY_SIZES: [&str; 2] = ["#size/s", "#size/m"];
+/// The size bands too large to wait on the board ([`projects::size_name`], which reads `#pts/`
+/// before `#size/`): a row this large is split into rows sized S or M first.
+const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
 
 /// Why `line`, with its own detail lines `details`, may not wait on an agent board: one reason per
 /// rule it fails, empty when it is ready. A row with an `item:` detail is its queue item's story
 /// row, owned by that item, so it is ready whatever it says.
-pub(crate) fn unready(line: &str, details: &[String]) -> Vec<String> {
+pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
     if details.iter().any(|d| d.starts_with("item: ")) {
         return Vec::new();
     }
@@ -29,19 +30,22 @@ pub(crate) fn unready(line: &str, details: &[String]) -> Vec<String> {
             "no brief (a `goal:` and a `check:` detail line, README \"The brief\")".to_string(),
         );
     }
-    if let Some(s) = size_tag(line).filter(|s| !READY_SIZES.contains(&s.to_lowercase().as_str())) {
-        why.push(format!("{s}: split it into rows sized S or M"));
+    if let Some(s) = projects::size_name(line).filter(|s| SPLIT_SIZES.contains(&s.as_str())) {
+        why.push(format!("#size/{s}: split it into rows sized S or M"));
     }
-    let head = line.find("<!--").map_or(line, |i| &line[..i]);
-    if md::find_hashtags(head).iter().any(|t| t == "plan") {
+    if md::find_hashtags(line).iter().any(|t| t == "plan") {
         why.push("#plan: it is planned before it reaches the board".to_string());
     }
     why
 }
 
-/// The first open row of `block` (stamped rows with their detail lines, as a writer is about to
-/// write them) that is not ready, with why.
-pub(crate) fn unready_row(block: &[String]) -> Option<(String, Vec<String>)> {
+/// For a `block` of stamped rows (with their detail lines, as a writer is about to write them) on
+/// `lane`: the first open row that may not wait on the agent board, with why as one clause. None
+/// on the human lane, which takes any row.
+pub(super) fn unready_block(lane: Lane, block: &[String]) -> Option<(String, String)> {
+    if lane != Lane::Agent {
+        return None;
+    }
     let text = block.join("\n");
     let lines: Vec<&str> = text.lines().collect();
     lines.iter().enumerate().find_map(|(i, l)| {
@@ -49,7 +53,7 @@ pub(crate) fn unready_row(block: &[String]) -> Option<(String, Vec<String>)> {
             return None;
         }
         let why = unready(l.trim_start(), &md::brief_details(&lines, i));
-        (!why.is_empty()).then(|| (l.trim().to_string(), why))
+        (!why.is_empty()).then(|| (l.trim().to_string(), why.join("; ")))
     })
 }
 
@@ -72,9 +76,10 @@ pub(super) fn brief_of(content: &str, row: &str) -> Vec<String> {
         .unwrap_or_default()
 }
 
-/// The door for a verb that writes a filed `row`, with its `details`, onto `name`'s sheet in
-/// `lane`: the agent board refuses an epic ([`refuse_epic_on_board`]) and a row that is not ready
-/// ([`refuse_unready`]); the human sheet takes either.
+/// The door for a verb (`verb` says which) that writes a filed `row`, with its `details`, onto
+/// `name`'s sheet in `lane`. The human sheet takes any row; the agent board refuses an epic
+/// ([`refuse_epic_on_board`]) and a row that is not ready unless a live queue item works it, so
+/// the verb writes nothing and the row stays where it is. Each ready refusal is a `refused` event.
 pub(super) fn door(
     p: &Profile,
     name: &str,
@@ -84,41 +89,20 @@ pub(super) fn door(
     verb: &str,
 ) -> Result<()> {
     refuse_epic_on_board(lane, &[row])?;
-    if lane == Lane::Agent {
-        refuse_unready(p, name, row, details, verb)?;
-    }
-    Ok(())
-}
-
-/// Why a row fails the check, as one clause: the reasons joined.
-pub(crate) fn reasons(why: &[String]) -> String {
-    why.join("; ")
-}
-
-/// The door for a verb that moves a filed row onto the agent board of project `name` (`verb` says
-/// which): Err, naming why, when the row is not ready and no live queue item works it, so the verb
-/// writes nothing and the row stays where it is. Each refusal is a `refused` intake event.
-pub(super) fn refuse_unready(
-    p: &Profile,
-    name: &str,
-    line: &str,
-    details: &[String],
-    verb: &str,
-) -> Result<()> {
-    let why = unready(line, details);
-    if why.is_empty() || owned(line, QUEUE_BIN) {
+    let why = unready(row, details);
+    if lane == Lane::Human || why.is_empty() || owned(row, QUEUE_BIN) {
         return Ok(());
     }
-    let why = reasons(&why);
-    record_refusal(p, name, line, &why);
+    let why = why.join("; ");
+    record_refusal(p, name, row, &why);
     bail!(
         "{}: not ready for the agent board ({why}), so it was not {verb}; give it what it lacks (`notes ptask {name} edit <id> --brief`, a split, no #plan), or file the work through the project's Inbox (QUEUE.md \"Board contract\")",
-        md::row_id(line).unwrap_or_else(|| line.trim().to_string()),
+        md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
     )
 }
 
 /// One `refused` intake event for a row the ready check turned away, its why the reasons.
-pub(crate) fn record_refusal(p: &Profile, name: &str, line: &str, why: &str) {
+pub(super) fn record_refusal(p: &Profile, name: &str, line: &str, why: &str) {
     let mut ev = crate::ingest::Event::row("refused", name, "", Lane::Agent.name(), line);
     ev.why = Some(format!("not ready: {why}"));
     crate::ingest::record(p, &ev);
@@ -174,6 +158,13 @@ mod tests {
         assert!(why[3].starts_with("#plan"));
         let xl = unready("- [ ] fix(door): big #size/xl", &d(&BRIEF));
         assert_eq!(xl.len(), 1, "{xl:?}");
+        let pts = unready("- [ ] fix(door): big #pts/8", &d(&BRIEF));
+        assert!(
+            pts[0].starts_with("#size/l"),
+            "points read as their band: {pts:?}"
+        );
+        let xs = "- [ ] fix(door): tiny #size/xs";
+        assert!(unready(xs, &d(&BRIEF)).is_empty(), "xs is small enough");
     }
 
     #[test]
@@ -201,17 +192,18 @@ mod tests {
     }
 
     #[test]
-    fn unready_row_reads_each_rows_own_brief() {
+    fn unready_block_reads_each_rows_own_brief() {
         let block = d(&[
             "- [ ] fix(a): ready #size/s <!-- id:dm-6 -->",
             "  goal: one",
             "  check: two",
             "- [ ] fix(a): bare #size/s <!-- id:dm-7 -->",
         ]);
-        let (row, why) = unready_row(&block).expect("dm-7 is not ready");
+        let (row, why) = unready_block(Lane::Agent, &block).expect("dm-7 is not ready");
         assert!(row.contains("dm-7"), "{row}");
-        assert!(why[0].contains("no brief"), "{why:?}");
-        assert!(unready_row(&block[..3]).is_none());
+        assert!(why.starts_with("no brief"), "{why}");
+        assert!(unready_block(Lane::Agent, &block[..3]).is_none());
+        assert!(unready_block(Lane::Human, &block).is_none());
     }
 
     #[test]

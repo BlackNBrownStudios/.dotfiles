@@ -477,7 +477,7 @@ pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
 /// [`file_waiting`] once triage reads off, `queue` the agent-queue its rows ask for overlapping
 /// live work (`project_tasks::overlap`): a test calls it directly, with none.
 pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&str>) -> Result<i32> {
-    // Lines filed, joined to a twin and sent to their Inbox (see `outcome`), and lines left.
+    // Lines counted by their `Fate`, and lines left.
     let (mut n, mut left) = ([0; 3], 0);
     for l in lines(p)? {
         let Some(w) = waiting(&l) else {
@@ -485,7 +485,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         };
         if dry {
             println!("file\t{}\t{}\t{}", w.project, w.lane.name(), w.text);
-            n[0] += 1;
+            n[Fate::Filed as usize] += 1;
             continue;
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
@@ -507,9 +507,9 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             .map_err(|e| e.to_string())
             .and_then(|rc| outcome(rc, writer.inboxes()).ok_or_else(|| format!("exit {rc}")))
         {
-            Ok((i, why)) => {
+            Ok((fate, why)) => {
                 drop_line(p, log, &l.raw, Some(why))?;
-                n[i] += 1;
+                n[fate as usize] += 1;
             }
             Err(e) => {
                 eprintln!("left ({e}): {}", l.raw);
@@ -526,16 +526,24 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
     Ok(0)
 }
 
-/// What `intake::file`'s exit `rc` for an outbox line means while inbox-triage is off: the count
-/// it adds to (0 filed, 1 joined, 2 sent to its Inbox) and the why its line leaves the outbox
-/// with, or None when the line stays. A row the board's ready check turned away (ready.rs) waits
-/// in its project's Inbox, unless its writer inboxes, which put it back in the outbox instead.
-fn outcome(rc: i32, inboxes: bool) -> Option<(usize, &'static str)> {
+/// Where an outbox line filed while inbox-triage is off went; its index counts it.
+#[derive(Clone, Copy)]
+enum Fate {
+    Filed,
+    Joined,
+    Inboxed,
+}
+
+/// What `intake::file`'s exit `rc` for an outbox line means while inbox-triage is off: its fate
+/// and the why its line leaves the outbox with, or None when the line stays. A row the board's
+/// ready check turned away (ready.rs) waits in its project's Inbox, unless its writer inboxes,
+/// which put it back in the outbox instead.
+fn outcome(rc: i32, inboxes: bool) -> Option<(Fate, &'static str)> {
     match rc {
-        0 => Some((0, "filed on its board: inbox-triage is off")),
-        3 => Some((1, "joined its open twin: inbox-triage is off")),
+        0 => Some((Fate::Filed, "filed on its board: inbox-triage is off")),
+        3 => Some((Fate::Joined, "joined its open twin: inbox-triage is off")),
         project_tasks::EXIT_INBOXED if !inboxes => Some((
-            2,
+            Fate::Inboxed,
             "not ready for its board: it waits in its project's Inbox",
         )),
         _ => None,

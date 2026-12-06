@@ -192,31 +192,17 @@ fn propose(
 /// under it. The why goes to stderr and to a `refused` intake event, and the exit is
 /// [`EXIT_INBOXED`], as for a row sent to the outbox; None when the row may go on.
 fn inbox_unready(p: &Profile, log: &Logger, d: &Draft, block: &[String]) -> Result<Option<i32>> {
-    let Some((_, why)) = unready_row(block).filter(|_| d.lane == Lane::Agent) else {
+    let Some((_, why)) = unready_block(d.lane, block) else {
         return Ok(None);
     };
-    let why = reasons(&why);
-    let mut line = md::add_tag(&format!("- [ ] {}", d.text), "#agent");
-    if let Some(v) = d.to {
-        line = md::add_tag(&line, &projects::fmt_version(v));
-    }
-    let mut block = vec![line];
-    block.extend(md::detail_lines("", &d.details));
-    let path = inbox_put(p, &d.proj_dir, d.name, &block)?;
-    record_refusal(p, d.name, &block[0], &why);
-    log.info(
-        "ptask",
-        &format!(
-            "inboxed in {} ({}): not ready: {why}",
-            path.display(),
-            d.name
-        ),
-    );
+    let line = md::add_tag(&format!("- [ ] {}", d.text), "#agent");
+    let note = format!(": not ready: {why}");
+    let (dir, name) = (&d.proj_dir, d.name);
+    let block = inbox_block(p, log, dir, name, &line, d.to, &d.details, &note)?;
+    record_refusal(p, name, &block[0], &why);
     eprintln!(
-        "not ready for the agent board ({why}), so it waits in {}'s Inbox (QUEUE.md \"Board contract\")",
-        d.name
+        "not ready for the agent board ({why}), so it waits in {name}'s Inbox (QUEUE.md \"Board contract\")"
     );
-    println!("inbox: {}", block.join("\n"));
     Ok(Some(EXIT_INBOXED))
 }
 

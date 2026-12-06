@@ -111,13 +111,18 @@ impl Home {
     /// `project-stage-check` on this HOME's PATH: `--list --json` prints `json`, or exits 2 as
     /// for an unknown project when `json` is None.
     fn systems(&self, json: Option<&str>) {
-        let bin = self.0.join("bin");
-        fs::create_dir_all(&bin).unwrap();
         let body = match json {
             Some(j) => format!("#!/bin/sh\ncat <<'JSON'\n{j}\nJSON\n"),
             None => "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n".to_string(),
         };
-        let stub = bin.join("project-stage-check");
+        self.stub("project-stage-check", &body);
+    }
+
+    /// An executable `name` on this HOME's PATH that runs the shell script `body`.
+    fn stub(&self, name: &str, body: &str) {
+        let bin = self.0.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let stub = bin.join(name);
         fs::write(&stub, body).unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();

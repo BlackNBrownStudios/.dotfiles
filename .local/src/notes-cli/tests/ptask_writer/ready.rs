@@ -35,12 +35,7 @@ impl Home {
 
     /// `agent-queue` on this HOME's PATH: `overlaps` prints `holds` (`<row id>\t<slug>` lines).
     fn queue(&self, holds: &str) {
-        let bin = self.0.join("bin");
-        fs::create_dir_all(&bin).unwrap();
-        let stub = bin.join("agent-queue");
-        fs::write(&stub, format!("#!/bin/sh\nprintf '{holds}'\n")).unwrap();
-        use std::os::unix::fs::PermissionsExt;
-        fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
+        self.stub("agent-queue", &format!("#!/bin/sh\nprintf '{holds}'\n"));
     }
 
     fn write_board(&self, rows: &str) {

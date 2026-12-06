@@ -42,19 +42,48 @@ pub(super) fn inbox_untyped(
     details: &[String],
     want: Option<&str>,
 ) -> Result<i32> {
-    let mut line = format!("- [ ] {typed}");
+    let block = inbox_block(
+        p,
+        log,
+        proj_dir,
+        name,
+        &format!("- [ ] {typed}"),
+        to,
+        details,
+        "",
+    )?;
+    let mut ev = crate::ingest::Event::row("added", name, "", Lane::Human.name(), &block[0]);
+    ev.want = want.map(str::to_string);
+    crate::ingest::record(p, &ev);
+    Ok(0)
+}
+
+/// Put `line` in `name`'s `## Inbox` with its `--to` as a version tag and `details` under it, log
+/// it (`note` after the project) and print it; the block it wrote.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn inbox_block(
+    p: &Profile,
+    log: &Logger,
+    proj_dir: &Path,
+    name: &str,
+    line: &str,
+    to: Option<V>,
+    details: &[String],
+    note: &str,
+) -> Result<Vec<String>> {
+    let mut line = line.to_string();
     if let Some(v) = to {
         line = md::add_tag(&line, &projects::fmt_version(v));
     }
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
     let path = inbox_put(p, proj_dir, name, &block)?;
-    log.info("ptask", &format!("inboxed in {} ({name})", path.display()));
-    let mut ev = crate::ingest::Event::row("added", name, "", Lane::Human.name(), &block[0]);
-    ev.want = want.map(str::to_string);
-    crate::ingest::record(p, &ev);
+    log.info(
+        "ptask",
+        &format!("inboxed in {} ({name}){note}", path.display()),
+    );
     println!("inbox: {}", block.join("\n"));
-    Ok(0)
+    Ok(block)
 }
 
 /// The file every inbox writer touches, the event the triager's path unit waits on:
@@ -1124,14 +1153,9 @@ fn build_rows(
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
     // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
     // One line, the reason inbox-triage records as the refusal's why.
-    if dest.lane == Lane::Agent {
-        if let Some((row, why)) = unready_row(&block) {
-            bail!(
-                "not ready for the agent board: {} ({}), so it stays in the Inbox",
-                md::task_text(&row),
-                reasons(&why)
-            );
-        }
+    if let Some((row, why)) = unready_block(dest.lane, &block) {
+        let row = md::task_text(&row);
+        bail!("not ready for the agent board: {row} ({why}), so it stays in the Inbox");
     }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
