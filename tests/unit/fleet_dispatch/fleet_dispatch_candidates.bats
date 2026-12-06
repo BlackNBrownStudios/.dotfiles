@@ -819,7 +819,7 @@ exits: gate 2 inbox-wait 2 sheet 2'
   assert_equal "$(jq -r .key <<<"$output" | sort | paste -sd,)" 'gf-1,gf-2,gf-3,gf-4,gf-5,gf-6,gf-8,gf-9'
 }
 
-@test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule takes one ask" {
+@test "skip_exits: a waits gate needs an open row and a verdict that otherwise fits; a planned row still skipped by a plan rule takes no exit (2026-12-06)" {
   exits_fixture
   # the reason names no open row (zz-404 is not on the board), or the row is not clear: the Inbox
   skipv gx-4 waits 'waits on zz-404'; skipv gx-6 waits 'waits on gx-9' false
@@ -829,14 +829,14 @@ exits: gate 2 inbox-wait 2 sheet 2'
   jq -c --arg d "$(detail_sig '"goal: split it"')" 'if .key == "gx-1" then .dsig = $d else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_line 'ask	game	gx-1	unclear'
   assert_line 'inbox-wait	game	gx-4	waits'
   assert_line 'inbox-wait	game	gx-6	waits'
+  refute_output --partial 'gx-1'
   refute_output --partial 'gx-5'
   refute_output --partial 'after/'
 }
 
-@test "skip_exits: a planned row the judge still skips, by a plan rule or a human rule marked agent_only true, takes one ask; a person's rule keeps its level on the sheet; a check(epics) row takes no exit (ar-5968, ar-7699)" {
+@test "skip_exits: a planned row the judge still skips, by a plan rule or a human rule marked agent_only true, takes no exit and none is asked, while an unplanned one goes to its Inbox; a person's rule keeps its level on the sheet; a check(epics) row takes no exit (ar-5968, 2026-12-06)" {
   exits_fixture
   row game agent gp-1 "- [ ] row gp-1 #high #why/red-main $T <!-- id:gp-1 -->"
   row game agent gp-2 "- [ ] row gp-2 #high #requested $T <!-- id:gp-2 -->"
@@ -854,37 +854,28 @@ exits: gate 2 inbox-wait 2 sheet 2'
   SKIPV_AO=true skipv gp-5 design; SKIPV_AO=true skipv gp-6 design
   jq -c --arg d "$(detail_sig '"goal: split it"')" 'if (.key | IN("gp-1", "gp-2", "gp-3", "gp-4", "gp-6")) then .dsig = $d else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   : > "$NOTES_FIXTURE/calls.log"
   run skip_exits --dry-run
-  assert_line 'ask	game	gp-1	unclear'
-  assert_line 'ask	game	gp-2	unclear'
   assert_line 'sheet	game	gp-3	design'
   assert_line 'inbox-wait	game	gp-5	design'
-  assert_line 'ask	game	gp-6	design'
-  refute_output --partial 'gp-4'
-  skip_exits
+  refute_output --regexp 'gp-[1246]'
+  DISPATCH_ROUTE=1 skip_exits
   # a person's rule moves the row itself, at the level it had
   grep -q 'id:gp-3 .*#high\|#high.*id:gp-3 ' "$NOTES_FIXTURE/rows.game.human" &&
     grep -qxF "notes --profile bnb ptask game lane human --detail capability: physical gp-3" "$NOTES_FIXTURE/calls.log" ||
     fail "gp-3 not kept: $(grep 'gp-3' "$NOTES_FIXTURE/calls.log")"
-  # each planned row is gated on its own ask, which carries its plan lines and recommends drop
-  run grep -oE 'tag --add ask/ask-[0-9]+/start gp-[0-9]+' "$NOTES_FIXTURE/calls.log"
-  assert_equal "$(sed -E 's/ask-[0-9]+/ask-N/' <<<"$output" | sort | paste -sd,)" \
-    'tag --add ask/ask-N/start gp-1,tag --add ask/ask-N/start gp-2,tag --add ask/ask-N/start gp-6'
-  grep -q 'agent-ask post .*--recommend drop .*inbox-plan planned it (goal: split it)' "$NOTES_FIXTURE/calls.log"
-  # NEGATIVE CONTROL: no planned row reaches the sheet or its Inbox, and the epic check is untouched
-  run grep -E 'ptask game lane human .*gp-[1256]$|unfile .*gp-[1256]$|improve game.*gp-[1256]' "$NOTES_FIXTURE/calls.log"
+  # only the unplanned gp-5 goes to its Inbox; a planned row is not looped through the planner again, no ask is
+  # posted and no row is gated on one
+  run grep -oE 'unfile .* gp-[0-9]+$' "$NOTES_FIXTURE/calls.log"
+  assert_equal "$(grep -oE 'gp-[0-9]+$' <<<"$output" | sort | paste -sd,)" 'gp-5'
+  run grep -E '^agent-ask|tag --add ask/' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  run grep -c 'gp-4' "$NOTES_FIXTURE/calls.log"
+  # NEGATIVE CONTROL: the planned rows and the epic check are untouched
+  run grep -cE 'gp-[1246]' "$NOTES_FIXTURE/calls.log"
   assert_output 0
-  # each exit is on record with its ask, and a second pass asks nothing again
-  assert_equal "$(jq -r 'select(.key | startswith("gp-")) | select(.exit) | "\(.key)=\(.exit)\(if .ask then "+ask" else "" end)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" \
-    'gp-1=ask+ask,gp-2=ask+ask,gp-3=sheet,gp-6=ask+ask'
-  : > "$NOTES_FIXTURE/calls.log"
-  skip_exits
-  run grep -E 'gp-[1236]' "$NOTES_FIXTURE/calls.log"
-  assert_failure
+  assert_equal "$(jq -r 'select(.key | startswith("gp-")) | select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | sort | paste -sd,)" \
+    'gp-3=sheet,gp-5=inbox'
 }
 
 # 2026-11-26 (ar-6265): fleet-bench filed the board-chain check row on the agent board, the judge skipped it
@@ -1073,10 +1064,10 @@ ptask game --agent unfile --why dispatch skipped it (bundle): r ga-7'
   # no #plan tag and no inbox-plan kick: the Inbox is where the planner reads
   run grep -E 'tag --add plan|inbox-plan' "$NOTES_FIXTURE/calls.log" "$NOTES_FIXTURE/systemctl.log"
   assert_failure
-  # negative controls: ga-2 is a taste decision (one ask), ga-3 planned before its verdict, ga-4 a dispatch, ga-5 edited
+  # negative controls: ga-2 is a taste decision (the sheet), ga-3 planned before its verdict, ga-4 a dispatch, ga-5 edited
   run grep -E 'unfile .* (ga-[2-6]|gh-1)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'ga-1=inbox,ga-2=ask,ga-7=inbox,gh-1=hold'
+  assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'ga-1=inbox,ga-2=sheet,ga-7=inbox,gh-1=hold'
 }
 
 @test "verdicts: the latest verdict per row, plan true on a skip by a DISPATCH_PLAN_RULES rule (fleet-bench next_up_blocked)" {
@@ -1120,7 +1111,7 @@ ptask game --agent unfile --why dispatch skipped it (bundle): r ga-7'
   assert_output 1
 }
 
-@test "skip_exits: a row sized L or XL takes the inbox exit with no verdict; an epic, a parent, a gated row, a failed one, a draft project's and a human skip keep theirs, and a planned one still L takes the ask exit with its plan lines, a planned parent none (ar-7215, ar-7699)" {
+@test "skip_exits: a row sized L or XL takes the inbox exit with no verdict; an epic, a parent, a gated row, a failed one, a draft project's, a planned one and a human skip keep theirs, and none is asked (ar-7215, 2026-12-06)" {
   printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
   sized_fixture
   run skip_exits --dry-run
@@ -1128,21 +1119,21 @@ ptask game --agent unfile --why dispatch skipped it (bundle): r ga-7'
   assert_output 'inbox-wait	game	gs-1	too-big
 inbox-wait	game	gs-2	too-big
 sheet	game	gs-5	needs-person
-ask	game	gs-6	too-big
-exits: ask 1 inbox-wait 2 sheet 1'
+exits: inbox-wait 2 sheet 1'
   : > "$NOTES_FIXTURE/calls.log"
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   DISPATCH_ROUTE=1 skip_exits
-  assert_equal "$EXITS_TAKEN" 4
+  assert_equal "$EXITS_TAKEN" 3
   run grep -oE 'unfile .* gs-[0-9]+$' "$NOTES_FIXTURE/calls.log"
   assert_output 'unfile --why dispatch skipped it (too-big): row is size L gs-1
 unfile --why dispatch skipped it (too-big): row is size XL gs-2'
+  run grep -E '^agent-ask|tag --add ask/' "$NOTES_FIXTURE/calls.log"
+  assert_failure
   # each exit is on record, so a second pass over the same board (the moves not yet seen) moves nothing twice
   run skip_exits --dry-run
   assert_output --regexp '^exits: *$'
-  # inbox-plan planned gs-1 and left it L: a second plan would not help and a hold is a silent wait, so it
-  # stays on the agent board behind one gate ask carrying its plan lines, once. gs-8 was planned too and is
-  # still L, but its open child gs-9 makes it a parent, which takes no exit.
+  # inbox-plan planned gs-1 and left it L: it takes no exit (a second unfile only loops it through the planner)
+  # and no ask. gs-8 was planned too and is still L, and its open child gs-9 makes it a parent.
   sed -i '/<!-- id:gs-1 /d' "$NOTES_FIXTURE/rows.game.agent"
   row game agent gs-1 "- [ ] feat(game): the whole store #size/l $T <!-- id:gs-1 -->"
   jq -cn '{project: "game", lane: "agent", key: "gs-8", verdict: "skip", rule: "too-big", exit: "inbox"}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
@@ -1151,25 +1142,17 @@ unfile --why dispatch skipped it (too-big): row is size XL gs-2'
   board_row game agent gs-8 '[]' '["goal: split it"]'; board_row game agent gs-9 '["of/gs-8"]' '[]'
   jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | .type = "feat"' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
-  assert_output 'ask	game	gs-1	too-big
-exits: ask 1'
+  assert_output --regexp '^exits: *$'
   : > "$NOTES_FIXTURE/calls.log"
-  skip_exits
-  local post; post=$(grep '^agent-ask post' "$NOTES_FIXTURE/calls.log")
-  [[ $post == *'inbox-plan planned it (goal: split it; done: the store ships)'* ]] || fail "plan lines not in the ask: $post"
-  [[ $post == *'Start board row gs-1 as one session, though it is size L?'* ]] || fail "question: $post"
-  grep -q '#ask/ask-1/start.*<!-- id:gs-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "gs-1 not gated on its ask"
-  # it stays on the agent board: nothing filed on the sheet or its Inbox, no drop
-  run grep -E 'ptask game add|unfile|drop gs-1' "$NOTES_FIXTURE/calls.log"
+  DISPATCH_ROUTE=1 skip_exits
+  run grep -E '^agent-ask|tag --add ask/|ptask game add|unfile .* gs-1$|drop gs-1' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # NEGATIVE CONTROL: the parent files nothing and is not dropped
   run grep -E 'gs-8' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  run skip_exits --dry-run
-  assert_output --regexp '^exits: *$'
 }
 
-@test "skip_exits: a sized row with a plan takes the ask exit, whatever verdict or rehome came after its plan; one with none waits for its Inbox (ar-5230, ar-7215, ar-7699)" {
+@test "skip_exits: a sized row with a plan takes no exit and no ask, whatever verdict or rehome came after its plan (ar-5230, ar-7215, 2026-12-06)" {
   sized_fixture
   # gs-1 was sent to its Inbox in another project (a rehome keeps the id), and a judge's dispatch verdict here
   # since carries no exit; gs-6 has a goal a person wrote
@@ -1178,16 +1161,16 @@ exits: ask 1'
   jq -c 'if .id == "gs-1" then .details = ["goal: the plan inbox-plan wrote"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
   assert_success
-  assert_line 'ask	game	gs-1	too-big'
-  assert_line 'ask	game	gs-6	too-big'
+  refute_output --partial 'gs-1'
+  refute_output --partial 'gs-6'
   : > "$NOTES_FIXTURE/calls.log"
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   DISPATCH_ROUTE=1 skip_exits
-  run grep -cE '^agent-ask post .*Start board row gs-[16] as one session' "$NOTES_FIXTURE/calls.log"
-  assert_output 2
-  run grep -E 'unfile .* gs-[16]$' "$NOTES_FIXTURE/calls.log"
+  run grep '^agent-ask' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  # negative control: with no goal line gs-1 is not planned, so it goes to its Inbox first
+  run grep -cE 'unfile .* gs-[16]$' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # negative control: with no goal line gs-1 is not planned, and goes to its Inbox
   rm "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   jq -c 'if .id == "gs-1" then .details = [] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
@@ -1224,19 +1207,18 @@ exits: ask 1'
   grep -q 'unfile .* gx-1$' "$NOTES_FIXTURE/calls.log" || fail "gx-1 not unfiled on the later pass"
 }
 
-@test "skip_exits: a row bound for its Inbox that an open row gates #after/ on takes one ask instead, so the gate has a row to follow (ar-1380)" {
+@test "skip_exits: a row bound for its Inbox that an open row gates #after/ on takes no exit and no ask, so the gate keeps a row to follow (ar-1380, 2026-12-06)" {
   exits_fixture
   row game agent gx-8 "- [ ] row gx-8 #after/gx-1 $T <!-- id:gx-8 -->"
   board_row game agent gx-8 '["after/gx-1"]' '[]'
   run skip_exits --dry-run
-  assert_line 'ask	game	gx-1	unclear'
+  refute_output --partial 'gx-1'
   assert_line 'inbox-wait	game	gx-5	waits'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   DISPATCH_ROUTE=1 skip_exits
-  grep -q '^agent-ask post .*Open rows wait on it' "$NOTES_FIXTURE/calls.log" || fail "$(grep agent-ask "$NOTES_FIXTURE/calls.log")"
-  assert_equal "$(jq -r 'select(.key == "gx-1") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ask
-  run grep 'unfile .* gx-1$' "$NOTES_FIXTURE/calls.log"
+  run grep -E '^agent-ask|tag --add ask/|unfile .* gx-1$' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  assert_equal "$(jq -r 'select(.key == "gx-1") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
   # negative control: the ungated waits row in the same pass still goes to its Inbox
   grep -q 'unfile .* gx-5$' "$NOTES_FIXTURE/calls.log"
 }
