@@ -561,6 +561,52 @@ OUT
   refute_output --partial 'fix-crash'
 }
 
+# 2026-12-06: with intake held, ucp#3693's and fin-8's rows were refused 23 times each (notes exit 6), said only on stderr.
+hold_intake() { stub agent-hold '[ "$2" != intake ] || { echo "held: intake since 2026-12-05T11:22 by human: board cleanup"; exit 1; }'; }
+
+@test "reap: while intake is held a spent PR's row waits in fleet-dispatch stopped, said once; the first reap after the hold files it" {
+  local h1=1111111111111111111111111111111111111111 out=''
+  pr_item OPEN
+  run cmd_reap
+  printf '6\nintake is closed\n' > "$NOTES_FIXTURE/refuse.game"
+  hold_intake
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; out+=$output$'\n'; done
+  refute grep -q 'not filed' <<<"$out"
+  assert_equal "$(grep -c 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, held: intake is closed' <<<"$out")" 1
+  assert_equal "$(grep -c 'queue item fix-crash: .*held: intake is closed' "$LOG")" 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" "$h1 fix"
+  run cmd_stopped
+  assert_output --partial ': fix(ci): PR o/game#12 is red at 111111111111 after 2 fix-ci tries; fix it or close it (queue item fix-crash). Filed once intake reopens.'
+  # A switch that cannot be read is no hold: the board is asked, and notes refuses
+  stub agent-hold 'exit 2'
+  run file_row agent "$(agent-queue show fix-crash --json)" "chore(x): probe"
+  assert_output --partial 'not filed: the game board did not take the row (notes exit 6)'
+  # NEGATIVE CONTROL: the hold released, the next reap files the held row once and the stall is gone
+  rm "$NOTES_FIXTURE/refuse.game"
+  stub agent-hold 'exit 0'
+  run cmd_reap; run cmd_reap
+  assert_equal "$(grep -c 'queue item fix-crash: intake reopened, so its held row went to its board: on the game board' "$LOG")" 1
+  run cmd_stopped
+  refute_output --partial 'Stalled since'
+}
+
+@test "reap: a held row whose item closed is dropped, never filed" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  hold_intake
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  run cmd_stopped
+  assert_output --partial 'queue item fix-crash). Filed once intake reopens.'
+  agent-queue cancel fix-crash --why test >/dev/null
+  run cmd_reap
+  run cmd_stopped
+  refute_output --partial 'Stalled since'
+  stub agent-hold 'exit 0'
+  run cmd_reap
+  refute grep -q 'intake reopened' "$LOG"
+}
+
 # ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
 @test "reap: a green parked PR whose run posted an untagged ask gets no lander: the item waits in waiting/ behind that ask (ar-4892, ar-7309)" {
   local h1=1111111111111111111111111111111111111111 it id x
