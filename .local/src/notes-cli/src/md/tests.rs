@@ -114,17 +114,6 @@ fn a_project_tag_names_its_project_and_leaves_the_rest_of_the_line() {
 use crate::md::date as d;
 
 #[test]
-fn the_legacy_ai_tag_is_matched_as_a_whole_token() {
-    assert!(has_legacy_ai_tag("- [ ] do the thing #ai"));
-    assert!(has_legacy_ai_tag("- [ ] #ai leading"));
-    assert!(has_legacy_ai_tag("- [ ] trailing comma #ai, then more"));
-    // The trap a substring match falls into, and the reason this is not `contains`.
-    assert!(!has_legacy_ai_tag("- [ ] restock the first #aid kit"));
-    assert!(!has_legacy_ai_tag("- [ ] plain task"));
-    assert!(!has_legacy_ai_tag("- [ ] mentions ai but no tag"));
-}
-
-#[test]
 fn drop_tag_removes_only_the_whole_token() {
     assert_eq!(
         drop_tag("- [ ] a thing #ai #high", "#ai"),

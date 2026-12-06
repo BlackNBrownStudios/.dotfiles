@@ -140,8 +140,8 @@ The rules every agent follows on a project's two lanes. The verbs are in the CLI
 ### `notes-bootstrap`
 
 One-time setup on a new machine. Links sync scripts + `~/.config/notes`, **builds the `notes`
-binary** (`cargo build --release`; warns if cargo missing - shell falls back to the deprecated
-`journal-create`), registers timers/services per platform (incl. `journal-daily-summarize` and
+binary** (`cargo build --release`; warns if cargo is missing, and with no binary the shell and nvim
+say to build it), registers timers/services per platform (incl. `journal-daily-summarize` and
 `journal-monthly-archive` on Linux), clones the repo, configures remotes.
 
 ```bash
@@ -164,15 +164,9 @@ Android-specific variant of `notes-bootstrap`. Use on Termux when the auto-detec
 
 One-tap entry into today's daily note: pull, open `notes path daily` in neovim inside a persistent `notes` tmux session (reattaches on reopen), push on exit. On Termux it is wired to a home-screen icon via the `.shortcuts/notes` Termux:Widget shortcut (install the Termux:Widget add-on from F-Droid, then place the widget; steps and troubleshooting: `NOTES_SYNC_SETUP.md`, Termux section). Runs on desktop/macOS too for testing.
 
-### `journal-create` (deprecated)
-
-Legacy bash creator of daily notes - superseded by `notes today`. Kept only as the shell
-fallback for machines without cargo. It still emits the OLD inline Fun/Carry Over format and is
-not profile-aware; never prefer it when the binary exists.
-
 ## Rules
 
-- **Never hand-author a daily note file.** Run `notes today` (Rust CLI, profile-aware) - it handles carry-forward, day-tracking stamps, refs linking, and backlog footers that a manual write would silently break. (`journal-create` is the deprecated bash fallback.)
+- **Never hand-author a daily note file.** Run `notes today` (Rust CLI, profile-aware) - it handles carry-forward, day-tracking stamps, refs linking, and backlog footers that a manual write would silently break.
 - **The created tag `#c1026`** ("c" for created; a tag must start with a letter) is the day a task first appeared, month-day. Saving a daily note in nvim adds it to any open Focus task that lacks one, and every CLI write adds it too. Never edit it by hand. It is the task's age: the cockpit renders it as `(Nd)`, and there is no separate day count any more. The year is the one nearest today; a date more than ~5 months away is written with the year (`#c251026`). Older lines carry `(9d) #c261017` or `(9d) <!-- since:2026-10-17 -->`, which the next carry rewrites. Search with `rg '#c10' ~/.notes/journal` (a month) or `notes tags c1026` (a day); `notes tags` leaves date tags out of its count list.
 - **The due tag `#due1031`** is the one due-date form, and it schedules: a task due more than 2 days out leaves Focus for `schedule.md` at the next carry and comes back 2 days before, still showing `#due1031`. The year is the nearest one, so `#due1020` written on 10-26 is overdue, not next year; give the year for a date more than ~5 months out (`#due270501`). `#due-1031`, `#due261031` and the legacy `[2026-10-31]` are read and rewritten as `#due1031`.
 - For reading notes, it's fine to `cat` / grep / read files directly - they're plain markdown.

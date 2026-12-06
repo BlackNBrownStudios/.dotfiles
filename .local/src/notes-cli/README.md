@@ -394,7 +394,7 @@ Everything that reads or writes the vault on its own, and what sets it off. Chan
 | 01:15 | `journal-index-rebuild` | `notes index --rebuild`: backlinks and the Map of Content |
 | The 2nd of the month, 01:30 | `journal-monthly-archive` | `notes archive` moves old daily notes to `daily_archive/`. Ref folders are not touched here: the 01:00 `notes report archive` moves the ones over 7 days old, and the day index is how a day is read |
 
-To see them live: `agentctl list` for the agentctl runners, `systemctl --user list-timers` for the clock rows, and `status/inbox.md` for what the Focus sweep and the triager did with each line today. The shell aliases (`.commonrc`) `today`, `backlog`, `co`, `zk` and `ndoctor` call the binary; the legacy `journal-create` and its two Python scripts are deprecated fallbacks.
+To see them live: `agentctl list` for the agentctl runners, `systemctl --user list-timers` for the clock rows, and `status/inbox.md` for what the Focus sweep and the triager did with each line today. The shell aliases (`.commonrc`) `today`, `backlog`, `co`, `zk` and `ndoctor` call the binary; with none built, `today` says to run `notes-bootstrap --build-only`.
 
 ## Tests
 

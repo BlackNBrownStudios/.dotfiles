@@ -8,7 +8,7 @@
 # ~/.claude/skills/<name>/SKILL.md. A categorised source tree therefore has to be
 # FLATTENED while linking, and this file is where that is pinned.
 #
-# Four properties matter more than the rest:
+# Three properties matter more than the rest:
 #
 #   FLATTENS            .claude/skills/<category>/<name>/ must deploy to <name>, not to
 #                       <category>/<name>. Get this wrong and every skill silently
@@ -16,9 +16,6 @@
 #   REFUSES, NOT GUESSES  a name in BOTH repos, and a real directory in the way, exit 1.
 #                       Silently preferring one copy is the second-source-of-truth failure
 #                       the public/private split exists to prevent.
-#   ADOPTS ONLY ITS OWN MESS  --adopt replaces a stow link farm and NOTHING else. The
-#                       negative control below (a hand-made real skill dir) is the whole
-#                       point of the flag being narrow.
 #   IDEMPOTENT          it runs from provisioning on every install; a second run must be
 #                       a no-op, not a re-link.
 
@@ -201,100 +198,33 @@ mkskill() {
   assert [ ! -e "$SKILLS/moved" ]
 }
 
-# ── adoption, and the negative control that keeps it narrow ──────────────────
+# ── a real directory in the way is never replaced ────────────────────────────
 
-# The shape `stow --no-folding` leaves behind: a REAL directory holding a per-file
-# symlink. Only SKILL.md was linked, because only SKILL.md existed at stow time.
-mk_link_farm() {
-  local name="$1" src="$2"
-  mkdir -p "$SKILLS/$name"
-  ln -s "$src/SKILL.md" "$SKILLS/$name/SKILL.md"
-}
-
-@test "a stow link farm is a conflict until --adopt is passed" {
-  mkskill "$PUB" ops/nested-one
-  mk_link_farm nested-one "$PUB/.claude/skills/ops/nested-one"
-  run "$SKILL_DEPLOY"
-  assert_failure
-  assert_output --partial "rerun with --adopt"
-  assert [ ! -L "$SKILLS/nested-one" ]
-}
-
-@test "--adopt replaces a link farm, which is what makes references/ reachable" {
-  mkskill "$PUB" ops/nested-one
-  mkdir -p "$PUB/.claude/skills/ops/nested-one/references"
-  printf 'detail\n' > "$PUB/.claude/skills/ops/nested-one/references/deep.md"
-  mk_link_farm nested-one "$PUB/.claude/skills/ops/nested-one"
-
-  # The bug being fixed: the farm predates references/, so it cannot see it.
-  assert [ ! -e "$SKILLS/nested-one/references/deep.md" ]
-
-  run "$SKILL_DEPLOY" --adopt
-  assert_success
-  assert [ -L "$SKILLS/nested-one" ]
-  assert [ -f "$SKILLS/nested-one/references/deep.md" ]
-}
-
-# NEGATIVE CONTROL. --adopt must not be a general override: a directory holding a real
-# file has content of its own to lose, so it stays a CONFLICT even with the flag. If this
-# test ever passes with the dir replaced, --adopt has become `rm -rf` with extra steps.
-@test "--adopt REFUSES a hand-made directory holding real files" {
+# NEGATIVE CONTROL. A directory holding a real file has content of its own to lose, so it
+# is a CONFLICT and stays as it is.
+@test "a hand-made directory holding real files is a conflict, left alone" {
   mkskill "$PUB" ops/handmade
   mkdir -p "$SKILLS/handmade"
   printf 'irreplaceable\n' > "$SKILLS/handmade/SKILL.md"
 
-  run "$SKILL_DEPLOY" --adopt
+  run "$SKILL_DEPLOY"
   assert_failure
-  assert_output --partial "CONFLICT"
+  assert_output --partial "CONFLICT  handmade  exists as a real path"
   assert [ ! -L "$SKILLS/handmade" ]
   assert_equal "$(cat "$SKILLS/handmade/SKILL.md")" irreplaceable
 }
 
-# The shape left behind when a farm's target ALSO moved: the per-file link now
-# dangles. `readlink -f` fails on it, which made the neediest farms unadoptable.
-@test "--adopt handles a link farm whose target has since moved" {
-  mkskill "$PUB" ops/moved-farm
-  mkdir -p "$SKILLS/moved-farm"
-  ln -s "$PUB/.claude/skills/moved-farm/SKILL.md" "$SKILLS/moved-farm/SKILL.md"  # old flat path
-  assert [ ! -e "$SKILLS/moved-farm/SKILL.md" ]                                   # dangling
-
-  run "$SKILL_DEPLOY" --adopt
-  assert_success
-  assert [ -L "$SKILLS/moved-farm" ]
-  assert [ -f "$SKILLS/moved-farm/SKILL.md" ]
-}
-
-# Still narrow: a dangling link is only adoptable if it pointed into our repos.
-@test "--adopt REFUSES a farm whose dangling link pointed outside the repos" {
-  mkskill "$PUB" ops/stranger-farm
-  mkdir -p "$SKILLS/stranger-farm"
-  ln -s "$HOME/somewhere-else/SKILL.md" "$SKILLS/stranger-farm/SKILL.md"
-
-  run "$SKILL_DEPLOY" --adopt
+# The shape `stow --no-folding` left before stow ignored .claude/skills (2026-08): a real
+# directory of per-file links. No host has one left (checked 2026-12-05, ar-7712), so it is
+# a conflict like any real directory, removed by hand.
+@test "a stow link farm is a conflict, left alone" {
+  mkskill "$PUB" ops/nested-one
+  mkdir -p "$SKILLS/nested-one"
+  ln -s "$PUB/.claude/skills/ops/nested-one/SKILL.md" "$SKILLS/nested-one/SKILL.md"
+  run "$SKILL_DEPLOY"
   assert_failure
-  assert_output --partial "CONFLICT"
-  assert [ ! -L "$SKILLS/stranger-farm" ]
-}
-
-@test "--adopt REFUSES a directory whose links point outside the repos" {
-  mkskill "$PUB" ops/outsider
-  mkdir -p "$SKILLS/outsider" "$HOME/elsewhere"
-  printf 'x\n' > "$HOME/elsewhere/SKILL.md"
-  ln -s "$HOME/elsewhere/SKILL.md" "$SKILLS/outsider/SKILL.md"
-
-  run "$SKILL_DEPLOY" --adopt
-  assert_failure
-  assert_output --partial "CONFLICT"
-  assert [ ! -L "$SKILLS/outsider" ]
-}
-
-@test "--adopt REFUSES an empty directory, which is not provably ours" {
-  mkskill "$PUB" ops/hollow
-  mkdir -p "$SKILLS/hollow"
-  run "$SKILL_DEPLOY" --adopt
-  assert_failure
-  assert_output --partial "CONFLICT"
-  assert [ ! -L "$SKILLS/hollow" ]
+  assert_output --partial "CONFLICT  nested-one  exists as a real path"
+  assert [ ! -L "$SKILLS/nested-one" ]
 }
 
 # ── non-destructive default, and convergence ─────────────────────────────────
