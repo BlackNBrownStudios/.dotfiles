@@ -1,6 +1,6 @@
 //! Which site a host serves: the list of kblab sites (home-config's `config/sites.yaml`, served
-//! as `<front host>/sites.json`), and the Host allowlist, per-host base URL, Apps menu and brand that
-//! come from it.
+//! as `<front host>/sites.json`), and the Host allowlist, per-host base URL, site switcher and brand
+//! that come from it.
 //!
 //! One agent-web serves every host; the Host header picks the site and the site picks its tabs
 //! (`hub_core::layout::Tab::site`). Hostnames are not in this public source: they come from the
@@ -34,38 +34,17 @@ pub struct Site {
     pub order: u32,
 }
 
-#[derive(Deserialize, Clone, Debug)]
-struct Section {
-    id: String,
-    site: String,
-}
-
-/// One system of the directory (`hosts` in the file): the Apps menu lists those of the open site's
-/// sections.
-#[derive(Deserialize, Clone, Debug)]
-struct Entry {
-    host: String,
-    name: String,
-    section: String,
-    #[serde(default)]
-    api: bool,
-}
-
+/// The file also holds `sections` and `hosts` (every system, for a directory); no reader here
+/// uses them, so they are not parsed.
 #[derive(Deserialize)]
 struct Doc {
     sites: Vec<Site>,
-    #[serde(default)]
-    sections: Vec<Section>,
-    #[serde(default)]
-    hosts: Vec<Entry>,
 }
 
 /// The list as read, with the scheme its URLs are built with (the one `AGENT_WEB_BASE_URL` has).
 #[derive(Clone, Debug)]
 pub struct SiteList {
     sites: Vec<Site>,
-    sections: Vec<Section>,
-    entries: Vec<Entry>,
     scheme: String,
 }
 
@@ -103,15 +82,8 @@ impl SiteList {
             }
         }
         doc.sites.sort_by_key(|s| s.order);
-        let mut entries = doc.hosts;
-        for e in &mut entries {
-            e.host = e.host.to_ascii_lowercase();
-        }
-        entries.retain(|e| valid_host(&e.host));
         Ok(Self {
             sites: doc.sites,
-            sections: doc.sections,
-            entries,
             scheme: if scheme == "http" { "http" } else { "https" }.into(),
         })
     }
@@ -137,39 +109,9 @@ impl SiteList {
         &self.sites[0]
     }
 
-    /// The Apps menu of site `id`: every site (the open one marked), then, on a site other than
-    /// the front one (whose Directory lists every system), the systems of its own sections.
-    pub fn apps(&self, id: &str) -> Vec<App> {
-        let mut out: Vec<App> = self
-            .sites
-            .iter()
-            .map(|s| App {
-                name: s.title.clone(),
-                url: self.origin(s),
-                current: s.id == id,
-            })
-            .collect();
-        if id != self.front().id {
-            let own: HashSet<&str> = self
-                .sections
-                .iter()
-                .filter(|s| s.site == id)
-                .map(|s| s.id.as_str())
-                .collect();
-            let hosts: HashSet<&str> = self.sites.iter().map(|s| s.host.as_str()).collect();
-            out.extend(
-                self.entries
-                    .iter()
-                    .filter(|e| own.contains(e.section.as_str()) && !e.api)
-                    .filter(|e| !hosts.contains(e.host.as_str()))
-                    .map(|e| App {
-                        name: e.name.clone(),
-                        url: format!("{}://{}", self.scheme, e.host),
-                        current: false,
-                    }),
-            );
-        }
-        out
+    /// Every site, in the list's order: the site switcher.
+    pub fn sites(&self) -> &[Site] {
+        &self.sites
     }
 
     /// Every site's id and origin, for app.js to send a tab to the host that has it.
@@ -179,13 +121,6 @@ impl SiteList {
             .map(|s| (s.id.clone(), self.origin(s)))
             .collect()
     }
-}
-
-/// One Apps menu link.
-pub struct App {
-    pub name: String,
-    pub url: String,
-    pub current: bool,
 }
 
 /// A `Host` header without its port, lowercased.
@@ -382,26 +317,6 @@ mod tests {
         assert_eq!(l.origin(s), "https://ops.example");
         let dev = SiteList::parse(TEST_LIST, "http").unwrap();
         assert_eq!(dev.origin(dev.site("work").unwrap()), "http://work.example");
-    }
-
-    #[test]
-    fn the_apps_menu_lists_every_site_and_a_sites_own_systems() {
-        let l = list();
-        let names = |id: &str| -> Vec<(String, bool)> {
-            l.apps(id)
-                .into_iter()
-                .map(|a| (a.name, a.current))
-                .collect()
-        };
-        // The front site has no extras: its Directory lists every system.
-        assert_eq!(names("kblab").len(), 4);
-        assert!(names("kblab")[0].1 && !names("kblab")[1].1);
-        // Ops adds Status; its own host and an api-only host are not links.
-        let ops: Vec<String> = l.apps("ops").into_iter().map(|a| a.name).collect();
-        assert_eq!(ops, ["kblab", "Work", "Agents", "Ops", "Status"]);
-        let agents: Vec<String> = l.apps("agents").into_iter().map(|a| a.name).collect();
-        assert_eq!(agents, ["kblab", "Work", "Agents", "Ops", "Mem0"]);
-        assert_eq!(l.front().id, "kblab");
     }
 
     #[test]

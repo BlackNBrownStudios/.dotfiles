@@ -628,6 +628,22 @@ stale_fixture() {
   assert_equal "$(jq -r 'select(.slug == "gm-8") | .hold // "none"' <<<"$output")" none
 }
 
+@test "promote: a #needs/cluster row's item carries needs:cluster, a tag in its proof stamp does not" {
+  project app beta "$SANDBOX/repos/app"
+  row app agent 'login one' '- [ ] login one #needs/cluster <!-- id:gm-7 -->'
+  row app agent 'plain one' '- [ ] plain one <!-- id:gm-8 note:#needs/cluster -->'
+  for k in 7 8; do
+    run promote "$(jq -cn --arg k "gm-$k" '{profile: "bnb", project: "app", lane: "agent", key: $k}')" "" task
+    assert_success
+  done
+  assert_equal "$(qfield "$(qitem queued gm-7)" tags)" needs:cluster
+  assert_equal "$(qfield "$(qitem queued gm-8)" tags)" ''
+  row app agent 'tagged one' '- [ ] tagged one #needs/cluster <!-- id:gm-9 -->'
+  run promote "$(jq -cn '{profile: "bnb", project: "app", lane: "agent", key: "gm-9"}')" needs:cluster task
+  assert_success
+  assert_equal "$(qfield "$(qitem queued gm-9)" tags)" needs:cluster
+}
+
 @test "focus: a focus with no work does not trip starved" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
