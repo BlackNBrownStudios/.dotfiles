@@ -80,7 +80,13 @@ pub fn tokens(
         return vec![clip_line(
             Line::from(vec![
                 Span::styled(format!("  {TITLE}"), p.head()),
-                Span::styled("  no snapshot in ~/.agent/token-usage", p.warn()),
+                Span::styled(
+                    format!(
+                        "  no snapshot in {}",
+                        agent_core::paths::tilde(&hub_core::boards::token_usage_dir())
+                    ),
+                    p.warn(),
+                ),
             ]),
             w,
         )];

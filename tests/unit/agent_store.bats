@@ -112,12 +112,30 @@ writer() {
   printf 'd = home().join(".agent").join("ledger");\n' >"$R/.local/src/tool/a.rs"
   printf 'p = Path.home() / ".agent" / "tally"\n' >"$R/.local/src/tool/b.py"
   printf 'cat ~/.agent/foo/x\n' >"$R/.local/bin/c"
+  # agent-core's literal resolvers panic on an unregistered name, so --names reads their names too.
+  printf 'let a = store::path("p1");\nlet b = agent_core::store::env_dir("X_DIR", "e1");\nlet c = store::under(Path::new(h), "u1");\nlet d = agent_core::store_write_dir!("w1");\nlet e = store::path("holds");\n' >"$R/.local/src/tool/d.rs"
   stage
   run "$CHECK" check --names --root "$R"
   assert_failure
   assert_output --partial "ledger: spelled in .local/src/tool/a.rs"
   assert_output --partial "tally: spelled in .local/src/tool/b.py"
   assert_output --partial "foo: spelled in .local/bin/c"
+  for n in p1 e1 u1 w1; do assert_output --partial "$n: spelled in .local/src/tool/d.rs"; done
+  refute_output --partial "holds: spelled"
+}
+
+@test "a Rust file's test module is test text: its store paths count for neither --paths nor --names" {
+  mkdir -p "$R/.local/src/tool/src"
+  printf 'pub fn f() {}\n\n#[cfg(test)]\nmod tests {\n    const P: &str = "~/.agent/nostore/x";\n}\n' >"$R/.local/src/tool/src/lib.rs"
+  # A #[cfg(test)] helper among the code is not the test module: the code below it still counts.
+  printf '#[cfg(test)]\nfn helper() {}\nconst Q: &str = "~/.agent/holds";\n' >"$R/.local/src/tool/src/other.rs"
+  stage
+  run "$CHECK" files --root "$R"
+  assert_success
+  refute_output --partial "tool/src/lib.rs"
+  assert_output --partial "tool/src/other.rs"
+  run "$CHECK" check --names --root "$R"
+  assert_success
 }
 
 @test "--registry fails a writer that does not exist, two writer keys, and no holds line" {

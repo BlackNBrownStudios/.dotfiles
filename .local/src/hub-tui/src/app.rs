@@ -901,7 +901,7 @@ impl App {
             queue: None,
             qv: QueueView::default(),
             candidates: None,
-            queue_dir: queue_dir(),
+            queue_dir: hub_core::queue::store_dir(),
             tasks: None,
             proposals: None,
             night: None,
@@ -1052,16 +1052,6 @@ fn cands_of(c: &Option<Result<Candidates, String>>) -> &[Candidate] {
         Some(Ok(c)) => c.shown(),
         _ => &[],
     }
-}
-
-/// agent-queue's store, as agent-queue finds it.
-fn queue_dir() -> PathBuf {
-    std::env::var_os("AGENT_QUEUE_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/queue")
-        })
 }
 
 /// Whether a changed path is a queue item: agent-queue writes `<state>/<slug>.md` and

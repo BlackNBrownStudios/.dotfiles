@@ -47,9 +47,7 @@ pub(crate) fn write_rows(
     let (rows, map_lines) = render::build(agents, sort, now);
     write_whole(map_file, &map_lines.join("\n"))?;
     // A missing index leaves each note to its row text: search still works on what is shown.
-    let index = search::index_path()
-        .and_then(|p| fs::read_to_string(p).ok())
-        .unwrap_or_default();
+    let index = fs::read_to_string(search::index_path()).unwrap_or_default();
     write_whole(
         &search::notes_path(map_file),
         &search::notes(&rows, agents, &search::index_notes(&index)),

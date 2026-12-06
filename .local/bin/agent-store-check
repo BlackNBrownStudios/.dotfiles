@@ -13,13 +13,16 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               that is debt when it is not one file): a repo path that exists, `private:<path>` in
               the private overlay (skipped where it is not checked out), or `skill:<name>`
   --names     each store name the code spells (`.agent/<name>`, `.join(".agent").join("<name>")`,
-              `".agent" / "<name>"`) is in the registry
+              `".agent" / "<name>"`) or passes to agent-core's literal resolvers (`store::path`,
+              `store::dir`, `store::env_dir`, `store::under`, `store_write_dir!`) is in the
+              registry; those resolvers panic on a name it lacks, so this is their check
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
               fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
   --dirs      every top-level entry of the live store (--store, $AGENT_STORE_DIR, else ~/.agent)
               is in the registry, and every entry exists unless it is `lazy`; skipped with no store
-The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines.
+The code is the tracked files under TREES, without symlinks, markdown, tests and comment lines; a
+Rust file ends at its test module (rust_tests.heads_test_module), as in fact-owners.
 Data is the registry; this file is the mechanism. How to add a store: ARCHITECTURE.md, "Stores".
 """
 import glob
@@ -31,7 +34,7 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from dotfiles_tree import HOME, TREES, code_lines, private_root  # noqa: E402
-from rust_tests import is_rust_test_file  # noqa: E402
+from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
 
 REPO = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 REGISTRY_REL = ".config/agent-stores/stores.json"
@@ -49,6 +52,12 @@ HOME_RE = re.compile(r"""(~|\$HOME|\$\{HOME(:-[^}]*)?\})"?/\.agent(?![\w-])|["']
 NAME_RES = [
     re.compile(r"\.agent/" + NAME),
     re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
+    # agent-core's resolvers of a literal name: path("x"), dir("x"), env_dir("VAR", "x"),
+    # under(home, "x"), store_write_dir!("x").
+    re.compile(r"\bstore::(?:path|dir)\(\s*\"" + NAME + r"\""),
+    re.compile(r"\bstore::env_dir\(\s*\"[^\"]*\",\s*\"" + NAME + r"\""),
+    re.compile(r"\bstore::under\([^\"]*,\s*\"" + NAME + r"\""),
+    re.compile(r"\bstore_write_dir!\(\s*\"" + NAME + r"\""),
 ]
 
 
@@ -95,9 +104,12 @@ def code_files(root):
 def file_code_lines(root, rel):
     try:
         with open(os.path.join(root, rel), encoding="utf-8") as f:
-            return code_lines(f.read().splitlines())
+            lines = f.read().splitlines()
     except (OSError, UnicodeDecodeError):
         return []
+    if rel.endswith(".rs"):
+        lines = lines[:next((i for i in range(len(lines)) if heads_test_module(lines, i)), len(lines))]
+    return code_lines(lines)
 
 
 def scan_tree(root):

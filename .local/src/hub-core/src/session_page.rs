@@ -328,14 +328,6 @@ fn board_parts(
     (part.link(Link::to(Kind::Row, id)), epic)
 }
 
-/// A path with the home directory as `~`.
-fn tilde(path: &str) -> String {
-    match std::env::var("HOME") {
-        Ok(h) if !h.is_empty() && path.starts_with(&h) => format!("~{}", &path[h.len()..]),
-        _ => path.to_string(),
-    }
-}
-
 fn known(v: &Value) -> Option<&str> {
     v.as_str().filter(|s| !s.is_empty() && *s != "-")
 }
@@ -366,7 +358,7 @@ fn worktree_part(live: Option<&Value>, item: Option<&Item>) -> Part {
             None => Part::new(label, "not recorded"),
         };
     };
-    let mut text = tilde(str_of(s, "cwd"));
+    let mut text = agent_core::paths::tilde(Path::new(str_of(s, "cwd")));
     if let Some(b) = known(&s["branch"]) {
         text += &format!("  branch {b}");
     }

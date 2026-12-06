@@ -28,6 +28,11 @@ mod sessions;
 use sessions::session_name;
 
 mod memo;
+
+/// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
+pub fn store_dir() -> PathBuf {
+    agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue")
+}
 pub use memo::*;
 
 mod rows;

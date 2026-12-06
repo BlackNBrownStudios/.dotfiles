@@ -840,13 +840,14 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The binary alone, keyed on the image and the crates it is built from (notes-cli and its path
-      # dependencies; ci_gate.bats checks that list against Cargo.toml). Only main saves it.
+      # dependencies; ci_gate.bats checks that list against Cargo.toml), plus the store registry
+      # agent-core builds in (agent_core::store). Only main saves it.
       - name: Restore the notes binary
         id: bin
         uses: actions/cache/restore@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
-          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
+          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
         if: steps.bin.outputs.cache-hit != 'true'
