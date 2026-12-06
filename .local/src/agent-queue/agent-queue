@@ -536,6 +536,15 @@ CLASS_JQ='def class_of($cs): ((.tags // "") | if type == "array" then join(" ") 
      // [$cs[] | select(any(.kinds[]?; . == $k))][0]
      // [$cs[] | select(.default == true)][0]
      // {name: "none"}).name;'
+# STARTED_JQ: started_counts($cfg) over an array of items -> {window, recent, live}, each {<class>: n}: the
+# started items by class, those started in the last starve_days, and those running or waiting. Its input
+# is the window's items (mix_json): class_started's own read, or the rows a listing already holds.
+STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut
+  | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
+  [.[] | select((.started // "") != "")
+    | {c: class_of($cfg.classes), live: (.state == "running" or .state == "waiting"),
+       recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
+  | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)};'
 MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
   | ($m.classes | map({(.name): (.share // 0)}) | add) as $share
   | ([$share[] | select(. > 0)] | add // 0) as $sum

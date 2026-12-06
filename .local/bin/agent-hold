@@ -49,6 +49,8 @@
 #                                   granted or holds the claim; --no-caller asks as no session, so neither counts; --for
 #                                   names the work asked about (its row, epic and plan ids), and a
 #                                   grant naming any passes, every granted one named on stderr
+#   agent-hold grants <resource>    the names the hold in force grants (what check --for matches), one a
+#                                   line; nothing when free, past its until, or granting none
 #   agent-hold list [--kind k | --expired]   resource<TAB>since<TAB>by<TAB>reason, one per hold
 #                                   still in force; --kind load|resource|claim keeps that kind (a
 #                                   hold with no kind line reads as the kind set would give it);
@@ -708,6 +710,19 @@ cmd_check() {
   return 1
 }
 
+# grants <resource> -> the names the hold in force on <resource> grants, one a line; nothing when it is
+# free, past its until, or grants none. agent-queue reads it once per listing, so an item under a hold
+# that grants nothing reads no grant names of its own and asks no check --for (ar-7706).
+cmd_grants() {
+  local f name names
+  [ $# -eq 1 ] || { echo "agent-hold grants: takes one resource" >&2; exit 2; }
+  need_resource "$1"
+  f="$HOLD_ROOT/$1"
+  [ -f "$f" ] && ! expired "$f" || return 0
+  IFS=, read -ra names <<<"$(field "$f" granted)"
+  for name in "${names[@]}"; do [ -z "$name" ] || printf '%s\n' "$name"; done
+}
+
 cmd_list() {
   local want="" ended=""
   case "${1:-}" in
@@ -843,7 +858,8 @@ cmd_show() {
 
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 
-usage() { sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; }
+# usage: the header up to its second blank comment line, the summary and the verbs (a line count went stale).
+usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 verb="${1:-}"; shift || true
 case "$verb" in
@@ -853,6 +869,7 @@ case "$verb" in
   lower)   cmd_lower "$@" ;;
   release) cmd_release "$@" ;;
   check)   cmd_check "$@" ;;
+  grants)  cmd_grants "$@" ;;
   list)    cmd_list "$@" ;;
   aged)    cmd_aged "$@" ;;
   classes) cmd_classes ;;
