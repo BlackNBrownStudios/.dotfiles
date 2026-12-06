@@ -618,7 +618,9 @@ timeout "$2" "$1" list --fields folder,name </dev/null 2>/dev/null || exit 4'
     out=$(sh -c "$script" rbw-list "$AQ_RBW" "$AQ_RBW_TIMEOUT_S") || rc=$?
   else
     at=" on $host"
-    out=$(fleet_host_run "$host" sh -c "$script" rbw-list "$AQ_RBW" "$AQ_RBW_TIMEOUT_S" 2>/dev/null) || rc=$?
+    # The holder's own rbw, from its PATH: AGENT_QUEUE_RBW names a binary on this machine.
+    fleet_host "$host" >/dev/null || { echo "rbw not read: $host, the tools lease holder, is not in the fleet roster ($FLEET_HOSTS_GROUP)"; return; }
+    out=$(fleet_host_run "$host" sh -c "$script" rbw-list rbw "$AQ_RBW_TIMEOUT_S" 2>/dev/null) || rc=$?
   fi
   case "$rc" in
     0) printf 'listed\n%s\n' "$out" ;;

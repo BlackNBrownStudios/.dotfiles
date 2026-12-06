@@ -507,8 +507,10 @@ load 'common'
 # no rbw (razer-laptop read every #rbw/ gate as "rbw locked or missing").
 @test "an rbw gate is read on the tools lease holder: clears once the entry is listed there, holds by name until then" {
   # Each machine's rbw reads its own fixture dir: this one's is locked, vault-host's (the ssh stub's) is unlocked.
+  # Here it is AGENT_QUEUE_RBW; the holder runs the rbw on its own PATH, the same fake.
   printf '#!/usr/bin/env bash\necho "rbw $*" >> "$NOTES_FIXTURE/rbw.calls"\ncase "$1" in\n  unlocked) [ ! -e "$NOTES_FIXTURE/rbw.locked" ] ;;\n  list) cat "$NOTES_FIXTURE/rbw.list" ;;\n  *) exit 9 ;;\nesac\n' > "$SANDBOX/rbw-fake"
   chmod +x "$SANDBOX/rbw-fake"
+  cp "$SANDBOX/rbw-fake" "$SANDBOX/bin/rbw"
   export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
   sandbox_fleet vault-host
   : > "$NOTES_FIXTURE/rbw.locked"
@@ -528,13 +530,19 @@ load 'common'
   [ "$(grep -c '^ssh .*192.0.2.40' "$NOTES_FIXTURE/calls.log")" = 1 ]
   [ "$(grep -c '^rbw list' "$SANDBOX/vault-host/rbw.calls")" = 1 ]
   [ "$(grep -c '^rbw' "$NOTES_FIXTURE/rbw.calls")" = 1 ]   # the negative control's one unlocked, nothing since
-  # The holder locked, down, or unknown: the gate holds and says which.
+  # The holder's list failing, its rbw locked, the holder down, off the roster or unknown: the gate holds and says which.
+  mv "$SANDBOX/vault-host/rbw.list" "$SANDBOX/vault-host/rbw.list.ok"
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw list failed on vault-host)" ]
+  mv "$SANDBOX/vault-host/rbw.list.ok" "$SANDBOX/vault-host/rbw.list"
   : > "$SANDBOX/vault-host/rbw.locked"
   run "$AQ" gate --json rbw/trading/kalshi-key
   [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw locked or missing on vault-host)" ]
   : > "$SANDBOX/vault-host/down"
   run "$AQ" gate --json rbw/trading/kalshi-key
   [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"vault-host, the tools lease holder, did not answer"* ]]
+  FLEET_LEASE_TOOLS_HOLDER=gone-host run "$AQ" gate --json rbw/trading/kalshi-key
+  [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"gone-host, the tools lease holder, is not in the fleet roster"* ]]
   FLEET_LEASE_TOOLS_HOLDER=none run "$AQ" gate --json rbw/trading/kalshi-key
   [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"no machine is known to hold the tools lease"* ]]
 }
