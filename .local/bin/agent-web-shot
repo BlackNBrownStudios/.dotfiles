@@ -17,13 +17,16 @@ the shot (HIDDEN), up to MAX_SHOT_HEIGHT. The cookie signs the browser in: `__Ho
 of its load to the drawn mark, so it is what a person waits for, page and reads together.
 --every-tab is every top tab and inner tab the page lists (app.js TAB_NAMES and INNER_TABS). On a
 host that serves one site (the page's `kb-site` meta), only that site's tabs (app.js TAB_SITE): the
-others leave for their own host.
+others leave for their own host. A host that lists no tab, or whose page is not the signed-in app,
+stops the run.
+--budget exits 1 naming each page over that many ms, not drawn in time, or drawn as another tab.
 
 --base may be given once per host, for one agent-web serving several sites: each host is signed in
-with the cookie and shot in turn, and with more than one base a PNG is DIR/<host>_<hash>-<width>.png.
-The four-host dev instance (.local/src/agent-web/README.md, "Several hosts on one dev instance") is
+with the cookie and shot in turn. A HASH named on the command line is opened on every base. With
+more than one base, a page is `<host:port> #<hash>` in --time lines and notes, and its PNG is
+DIR/<host>_<port>_<hash>-<width>[-<scheme>].png. The four-host dev instance
+(.local/src/agent-web/README.md, "Several hosts on one dev instance") is
 `--base http://kblab.localhost:8799 --base http://work.localhost:8799 ...`.
---budget exits 1 naming each page over that many ms, not drawn in time, or drawn as another tab.
 
 The browser is a scratch one from ../lib/marionette.py: a new profile under ~/.cache/agent-web-shot/,
 removed on exit, and only the Firefox it started is stopped.
@@ -35,7 +38,6 @@ import os
 import re
 import sys
 import urllib.parse
-import urllib.request
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from marionette import scratch_firefox  # noqa: E402
@@ -57,7 +59,7 @@ def tab_list(js, site=None):
     """Each top tab, then each of its inner tabs as `<tab>/<inner>`, from an app.js: its TAB_NAMES,
     INNER_TABS and TAB_SITE lines are JSON (assets.rs writes them). With `site`, only the tabs
     TAB_SITE gives that site. Raises ValueError when the file has no TAB_NAMES line, or names a
-    site with no TAB_SITE line to filter by."""
+    site with no TAB_SITE line to filter by, or that leaves no tab."""
     got = {k: json.loads(v) for k, v in re.findall(r"^const (TAB_NAMES|INNER_TABS|TAB_SITE) = (.*);$", js, re.M)}
     if "TAB_NAMES" not in got:
         raise ValueError("no `const TAB_NAMES = [...];` line")
@@ -66,25 +68,39 @@ def tab_list(js, site=None):
         if "TAB_SITE" not in got:
             raise ValueError(f"the host serves site {site!r} but there is no `const TAB_SITE = {{...}};` line")
         tabs = [t for t in tabs if got["TAB_SITE"].get(t) == site]
+    if not tabs:
+        raise ValueError(f"no tab of site {site!r}" if site is not None else "TAB_NAMES is empty")
     inner = got.get("INNER_TABS", {})
     return [h for t in tabs for h in [t] + [f"{t}/{i[0]}" for i in inner.get(t, {}).get("tabs", [])[1:]]]
 
 
-def every_tab(base, site):
-    """tab_list of the app.js `base` serves. The consts are script-scope, which neither
-    Marionette's sandbox nor an inline script (the CSP) reads, so the file is read instead."""
-    try:
-        js = urllib.request.urlopen(base + "/static/app.js", timeout=10).read().decode()
-        return tab_list(js, site)
-    except (OSError, ValueError) as e:
-        sys.exit(f"agent-web-shot: --every-tab could not read the tabs from {base}/static/app.js: {e}")
-
-
-# The site the open page serves: its `kb-site` meta (assets.rs index_for), null with no site list.
-PAGE_SITE = r"""
-const m = document.querySelector('meta[name="kb-site"]');
-try { return m ? (JSON.parse(m.content) || {}).site || null : null; } catch (e) { return null; }
+# What the open page is: whether it is the app (#main; a cookie that is not signed in gets the
+# sign-in page), the site its `kb-site` meta names (assets.rs index_for; null with no site list),
+# and the app.js it loads, fetched by the page itself so the browser resolves the host
+# (`*.localhost` included) and sends its cookie. The tab consts are script-scope, which neither
+# Marionette's sandbox nor an inline script (the CSP) reads, so the file is read as text.
+PAGE = r"""
+const done = arguments[arguments.length - 1], m = document.querySelector('meta[name="kb-site"]');
+let site = null;
+try { site = m ? (JSON.parse(m.content) || {}).site || null : null; } catch (e) {}
+if (!document.getElementById("main")) return done({ app: false });
+fetch("/static/app.js").then((r) => r.ok ? r.text() : Promise.reject(new Error(`HTTP ${r.status}`)))
+  .then((js) => done({ app: true, site, js }), (e) => done({ app: true, site, err: String(e) }));
 """
+
+
+def every_tab(m, base):
+    """tab_list of the page `base` serves, for that page's own site."""
+    m.cmd("WebDriver:Navigate", url=base + "/")
+    page = m.cmd("WebDriver:ExecuteAsyncScript", script=PAGE)["value"]
+    if not page.get("app"):
+        sys.exit(f"agent-web-shot: --every-tab: {base} is not the app (no #main): is --cookie signed in?")
+    try:
+        if "err" in page:
+            raise ValueError(page["err"])
+        return tab_list(page["js"], page["site"])
+    except ValueError as e:
+        sys.exit(f"agent-web-shot: --every-tab could not read the tabs from {base}/static/app.js: {e}")
 
 
 # How many CSS px the page has below the window: the most any page-level scroller (overflow-y
@@ -153,11 +169,10 @@ def main():
         pages = [(b, h) for b in bases for h in a.hashes]
         if a.every_tab:
             for base in bases:
-                m.cmd("WebDriver:Navigate", url=base + "/")
-                site = m.cmd("WebDriver:ExecuteScript", script=PAGE_SITE)["value"]
-                pages += [(base, h) for h in every_tab(base, site)]
+                pages += [(base, h) for h in every_tab(m, base)]
         for base, h in pages:
-            label = f"{urllib.parse.urlsplit(base).hostname} #{h}" if len(bases) > 1 else f"#{h}"
+            host = urllib.parse.urlsplit(base).netloc
+            label = f"{host} #{h}" if len(bases) > 1 else f"#{h}"
             # A new hash on the same page would not reload it: load the page fresh each time.
             m.cmd("WebDriver:Navigate", url=base + "/healthz")
             m.cmd("WebDriver:Navigate", url=f"{base}/#{h}")
@@ -182,7 +197,7 @@ def main():
             png = whole_page(m, a.width, a.height)
             stem = h.replace("/", "_").replace("?", "_")
             if len(bases) > 1:
-                stem = f"{urllib.parse.urlsplit(base).hostname}_{stem}"
+                stem = f"{host.replace(':', '_')}_{stem}"
             path = os.path.join(a.out, f"{stem}-{a.width}{'-' + a.scheme if a.scheme else ''}.png")
             with open(path, "wb") as f:
                 f.write(base64.b64decode(png))

@@ -53,3 +53,8 @@ PY
   run tabs
   assert_output --partial "error: no \`const TAB_NAMES"
 }
+
+@test "agent-web-shot --every-tab refuses a host whose site has no tab, rather than shooting nothing" {
+  run tabs nope
+  assert_output "error: no tab of site 'nope'"
+}
