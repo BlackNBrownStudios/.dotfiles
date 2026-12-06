@@ -594,6 +594,43 @@ install_kubectl_release() {
     fi
 }
 
+# gitleaks from its latest GitHub release into ~/.local/bin, for an OS whose package predates 8.19
+# (Debian, WSL; packages.conf BASIC REQUIREMENTS says what needs it). The tarball is checked against the
+# release's checksums file before the binary moves into place. Skipped when gitleaks is already on PATH.
+install_gitleaks_release() {
+    log_section "Installing gitleaks (upstream release)"
+    if command -v gitleaks &>/dev/null; then
+        log_info "gitleaks already installed ($(gitleaks version 2>/dev/null))"
+        return 0
+    fi
+    local arch tag ver base asset sum tmp rc=1
+    case $(uname -m) in
+        x86_64) arch=x64 ;;
+        aarch64 | arm64) arch=arm64 ;;
+        *) log_error "no gitleaks build for $(uname -m)"; return 1 ;;
+    esac
+    # The latest-release page redirects to its tag, which needs no API token.
+    tag=$(curl -fsSI https://github.com/gitleaks/gitleaks/releases/latest | sed -n 's|^[Ll]ocation: .*/tag/\(v[0-9.]*\).*|\1|p')
+    [[ -n "$tag" ]] || { log_error "gitleaks install failed: could not read the latest release tag"; return 1; }
+    ver=${tag#v}
+    base="https://github.com/gitleaks/gitleaks/releases/download/$tag"
+    asset="gitleaks_${ver}_linux_${arch}.tar.gz"
+    tmp=$(mktemp -d)
+    mkdir -p "$HOME/.local/bin"
+    if sum=$(curl -fsSL "$base/gitleaks_${ver}_checksums.txt" | awk -v a="$asset" '$2 == a {print $1}') && [[ -n "$sum" ]] &&
+        curl -fsSL -o "$tmp/$asset" "$base/$asset" &&
+        echo "$sum  $tmp/$asset" | sha256sum --check --quiet &&
+        tar -xzf "$tmp/$asset" -C "$tmp" gitleaks &&
+        install -m 755 "$tmp/gitleaks" "$HOME/.local/bin/gitleaks"; then
+        log_info "gitleaks installed ($("$HOME/.local/bin/gitleaks" version))"
+        rc=0
+    else
+        log_error "gitleaks $ver install failed"
+    fi
+    rm -rf "$tmp"
+    return "$rc"
+}
+
 # What a session's host reads its sessions and serves its pages with; hub for fleet-state's
 # `hub needs --page` on the lease peer.
 build_fleet_tools() {
@@ -1017,7 +1054,7 @@ export -f install_catalog install_pacman_package
 export -f install_basics install_tools install_terminal install_gui install_runtime
 export -f install_zsh install_oh_my_zsh install_starship
 export -f install_nvim install_tmux install_kitty install_lazygit install_rust build_local_rust_tools
-export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools install_kubectl_release build_fleet_tools
+export -f install_fleet_packages fleet_steps build_tmux_patched_source install_agent_harnesses install_fleet_build_tools install_kubectl_release install_gitleaks_release build_fleet_tools
 export -f install_kubernetes setup_kubernetes setup_printing setup_sunshine
 export -f install_fonts setup_ssh_key apply_dotfiles setup_dotfiles_private deploy_skills install_npm_packages setup_ai_memory
 export -f setup_keyd setup_theme install_music post_install_notes
