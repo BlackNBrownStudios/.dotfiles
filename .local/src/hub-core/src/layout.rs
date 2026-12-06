@@ -180,8 +180,9 @@ pub const TABS: [Tab; 15] = [
         title: "Flow",
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
-        // chip) or, for the agent backlog, the candidates.
-        sections: &["flow", "state", "candidates"],
+        // chip), for the inbox every waiting line with its triage actions (`inbox`), or, for the
+        // agent backlog, the candidates.
+        sections: &["flow", "state", "inbox", "candidates"],
         inner: &[],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
@@ -697,6 +698,10 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     // flags they are (the same plan).
     ("settings", "apps", "releases", "flags"),
     ("settings", "set-apps", "releases", "flags"),
+    // Daily's Intake panel under the outbox: every waiting line and its triage actions are the
+    // Flow tab's inbox section, opened from the rail's inbox (2026-12-05, P4 of
+    // can-we-do-a-frolicking-mitten.md).
+    ("daily", "outbox-intake", "flow", "inbox"),
 ];
 
 /// A moved name that opens its new table under a state chip, on both surfaces: (tab, old
@@ -745,6 +750,7 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),
     ("#home/vitals", "#kblab/vitals"),
+    ("#daily/outbox-intake", "#flow/inbox"),
 ];
 
 /// The table and chip a moved name opens under (`MOVED_CHIPS`), any case.
