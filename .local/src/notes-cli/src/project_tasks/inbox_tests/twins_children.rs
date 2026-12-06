@@ -289,7 +289,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
             &v.log,
             "scratch",
             text,
-            &[],
+            &brief(),
             None,
             want,
             Lane::Agent,
@@ -317,7 +317,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
         &v.log,
         "scratch",
         "fix(audio): s #size/s",
-        &[],
+        &brief(),
         None,
         None,
         Lane::Agent,
@@ -338,7 +338,7 @@ fn a_want_is_stamped_by_the_writer_and_its_channel_recorded() {
     );
     // File: the line's words stay as `was:`, each row is stamped, the channel is recorded.
     let pick = Pick::new("gun sound", false).unwrap();
-    let mut how = rows(&["fix(audio): d #size/s", "fix(audio): e #size/s"]);
+    let mut how = briefed_rows(&["fix(audio): d #size/s", "fix(audio): e #size/s"]);
     how.want = Some("outbox");
     file(&v.p, &v.log, "scratch", &pick, &how, Lane::Human).unwrap();
     let s = agent();
@@ -360,9 +360,17 @@ fn an_agent_tag_files_on_the_agent_board_without_the_tag() {
         "",
     );
     let pick = Pick::new("old cache", false).unwrap();
-    file(&v.p, &v.log, "scratch", &pick, &rows(&[]), Lane::Human).unwrap();
+    file(
+        &v.p,
+        &v.log,
+        "scratch",
+        &pick,
+        &briefed_rows(&[]),
+        Lane::Human,
+    )
+    .unwrap();
     let pick = Pick::new("ci is slow", false).unwrap();
-    let as_rows = rows(&["perf(ci): the mac runs are slow #agent #size/s"]);
+    let as_rows = briefed_rows(&["perf(ci): the mac runs are slow #agent #size/s"]);
     file(&v.p, &v.log, "scratch", &pick, &as_rows, Lane::Human).unwrap();
     let human = v.read();
     assert!(

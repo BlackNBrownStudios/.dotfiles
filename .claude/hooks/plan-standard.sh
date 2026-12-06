@@ -105,6 +105,16 @@ if [ -n "$own_board" ] && [ -n "${_PLAN_PHASES_AWK:-}" ]; then
   done < <(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=list "$_PLAN_PHASES_AWK" | sed -n 's/^open\t//p')
 fi
 
+# The doc's Phases rule, each phase S or M: agent-queue add --plan files a phase as one board row, and
+# the board's ready check (notes-cli ready.rs) keeps a row sized L or larger off the board, so an L
+# phase is split into more phases here (plan mighty-dawn P2, ar-7752).
+if [ -n "${_PLAN_PHASES_AWK:-}" ]; then
+  while IFS= read -r ph; do
+    [[ "${ph,,}" =~ (^|[[:space:]])#size/(l|xl)([^[:alnum:]_/-]|$) ]] &&
+      gaps+=("phase \"${ph:0:80}\" is sized ${BASH_REMATCH[2]^^}: split it into phases sized S or M (planning.md Phases)")
+  done < <(awk '/^```/ {f = !f; next} !f' <<<"$plan" | awk -v mode=list "$_PLAN_PHASES_AWK" | sed -n 's/^open\t//p')
+fi
+
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it
 # would refuse (an `(after N)` with no `needs`, a shared-file reason, one that does not parse) is denied here
 # too. Only its Phases-checklist error counts (a marker, or two phases with one number): any other failure of

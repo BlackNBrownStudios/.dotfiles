@@ -1122,6 +1122,17 @@ fn build_rows(
         refuse_behind(v, cur)?;
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
+    // One line, the reason inbox-triage records as the refusal's why.
+    if dest.lane == Lane::Agent {
+        if let Some((row, why)) = unready_row(&block) {
+            bail!(
+                "not ready for the agent board: {} ({}), so it stays in the Inbox",
+                md::task_text(&row),
+                reasons(&why)
+            );
+        }
+    }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));

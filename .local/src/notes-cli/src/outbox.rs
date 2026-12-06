@@ -477,7 +477,7 @@ pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {
 /// [`file_waiting`] once triage reads off, `queue` the agent-queue its rows ask for overlapping
 /// live work (`project_tasks::overlap`): a test calls it directly, with none.
 pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&str>) -> Result<i32> {
-    let (mut filed, mut joined, mut left) = (0, 0, 0);
+    let (mut filed, mut joined, mut inboxed, mut left) = (0, 0, 0, 0);
     for l in lines(p)? {
         let Some(w) = waiting(&l) else {
             continue;
@@ -489,6 +489,7 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         }
         // The ptask lock first, then the outbox's (drop_line), the order every ptask verb takes them in.
         let _sheet = project_tasks::lock(p)?;
+        let writer = project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue);
         let rc = project_tasks::intake::file(
             p,
             log,
@@ -498,12 +499,17 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
             None,
             w.want.as_deref(),
             w.lane,
-            &project_tasks::Writer::outbox_line(w.origin, w.from.as_deref()).asking(queue),
+            &writer,
             Some(crate::standing::SYSTEMS_BIN),
         );
         let why = match rc {
             Ok(0) => "filed on its board: inbox-triage is off",
             Ok(3) => "joined its open twin: inbox-triage is off",
+            // The board's ready check sent the row to its project's Inbox (project_tasks/ready.rs),
+            // which holds it now; a writer that inboxes put it back in the outbox instead.
+            Ok(project_tasks::EXIT_INBOXED) if !writer.inboxes() => {
+                "not ready for its board: it waits in its project's Inbox"
+            }
             Ok(rc) => {
                 eprintln!("left (exit {rc}): {}", l.raw);
                 left += 1;
@@ -518,14 +524,16 @@ pub(crate) fn file_lines(p: &Profile, log: &Logger, dry: bool, queue: Option<&st
         drop_line(p, log, &l.raw, Some(why))?;
         if why.starts_with("filed") {
             filed += 1;
-        } else {
+        } else if why.starts_with("joined") {
             joined += 1;
+        } else {
+            inboxed += 1;
         }
     }
     if dry {
         println!("outbox file: {filed} line(s) to file");
     } else {
-        println!("outbox file: filed {filed}, joined {joined} to an open twin, left {left}");
+        println!("outbox file: filed {filed}, joined {joined} to an open twin, {inboxed} not ready to its Inbox, left {left}");
     }
     Ok(0)
 }

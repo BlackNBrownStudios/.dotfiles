@@ -50,7 +50,7 @@ fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to
             &v.log,
             "scratch",
             text,
-            &[],
+            &brief(),
             None,
             None,
             Lane::Agent,
@@ -109,15 +109,30 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         "Dialogue is important #urgent",
         "#agent #p:scratch #from/ar-3 not a typed row",
     ] {
-        crate::outbox::add(&v.p, &v.log, line).unwrap();
+        let block = [format!("- [ ] {line}")];
+        let briefed = md::detail_lines("", &brief());
+        let block = if line.contains("#agent") {
+            [&block[..], &briefed].concat()
+        } else {
+            block.to_vec()
+        };
+        crate::outbox::append(&v.p, &v.log, &block).unwrap();
     }
+    // NEGATIVE CONTROL: an automated line with no brief is not ready for the board, so it leaves the
+    // outbox for its project's Inbox.
+    crate::outbox::add(
+        &v.p,
+        &v.log,
+        "#agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s",
+    )
+    .unwrap();
     assert_eq!(
         crate::outbox::file_lines(&v.p, &v.log, true, None).unwrap(),
         0
     );
     assert_eq!(
         crate::outbox::lines(&v.p).unwrap().len(),
-        6,
+        7,
         "a dry run writes nothing"
     );
     assert_eq!(
@@ -156,7 +171,14 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
             "Dialogue is important #urgent",
             "#agent #p:scratch #from/ar-3 not a typed row",
         ],
-        "filed and twin lines dropped, the human's words and an untyped line left"
+        "filed, twin and unready lines dropped, the human's words and an untyped line left"
+    );
+    assert!(!board.contains("a bare row"), "{board}");
+    let sheet = v.read();
+    let inbox = sheet.split("## Tasks").next().unwrap();
+    assert!(
+        inbox.contains("fix(cli): a bare row #size/s #agent"),
+        "{sheet}"
     );
 }
 

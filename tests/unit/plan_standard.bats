@@ -143,6 +143,21 @@ phases() { printf '\n## Phases\n\n- [x] P1 done (#1)\n'; for i in $(seq "$1"); d
   assert_output ''
 }
 
+@test "an open phase sized L or XL is denied, an all S or M plan passes (ar-7752)" {
+  # NEGATIVE CONTROL: S, M, an unsized phase, a landed L phase and an L inside a fence all pass.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [x] P1 done #size/l (#1)\n- [ ] P2 two #size/s (independent)\n- [ ] P3 three #size/M (independent)\n- [ ] P4 four (independent)\n\n```\n- [ ] P9 example #size/l\n```\n')"
+  assert_output ''
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one #size/s (independent)\n- [ ] P2 two #size/l (independent)\n')"
+  assert_output --partial 'plan-standard: 1 gap'
+  assert_output --partial 'is sized L: split it into phases sized S or M'
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one #size/XL (independent)\n- [ ] P2 two #size/L\n')"
+  assert_output --partial 'plan-standard: 2 gap'
+  assert_output --partial 'is sized XL'
+  # A word that only starts like a size tag is no size.
+  run gate untyped "$(base; printf '\n## Phases\n\n- [ ] P1 one #size/large-ish (independent)\n')"
+  assert_output ''
+}
+
 @test "plan mode gets the Chain and Phases rules, and no section list" {
   run prompt aninfra plan
   assert_success

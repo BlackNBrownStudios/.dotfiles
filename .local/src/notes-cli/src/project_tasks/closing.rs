@@ -126,6 +126,11 @@ pub fn move_to_project(
     if let Some(row) = find_open(&src_content, pick) {
         if lane == Lane::Agent {
             refuse_epic_on_board(lane, &[&row])?;
+            let brief = md::row_id(&row)
+                .and_then(|id| row_with_brief(&src_content, &id))
+                .map(|(_, d)| d)
+                .unwrap_or_default();
+            refuse_unready(p, dest, &row, &brief, &format!("moved to {dest}"))?;
         }
         let what = format!("moving to {dest}");
         let src_proj = projects::project_dir(p, src)?;
@@ -223,6 +228,13 @@ pub fn move_lane(
         return Ok(1);
     };
     refuse_epic_on_board(to, &[&row])?;
+    if to == Lane::Agent {
+        let brief = row_with_brief(&src_content, id)
+            .map(|(_, d)| d)
+            .unwrap_or_default();
+        let brief = [brief, details.to_vec()].concat();
+        refuse_unready(p, name, &row, &brief, "moved to the agent lane")?;
+    }
     let dest_content = fs::read_to_string(&dest_sheet)?;
     let Some(moved) = lift_lane(&src_content, &dest_content, &pick, details)? else {
         eprintln!("no open task {id} on {name}'s {} lane", from.name());
@@ -710,6 +722,11 @@ pub fn reopen(
             crate::ingest::record(p, &ev);
             println!("reopened {}", row.trim());
         };
+        if lane == Lane::Agent {
+            if let Some((row, brief)) = row_with_brief(&content, id).filter(|(r, _)| closed(r)) {
+                refuse_unready(p, name, &row, &brief, "reopened")?;
+            }
+        }
         if let Some((new, _)) =
             md::edit_first_in_section(&content, sheet::TASKS, closed, |l| Some(unclose_now(l)))
         {
@@ -734,6 +751,16 @@ pub fn reopen(
                 };
                 let mut block = vec![unclose_now(&row)];
                 block.extend(detail);
+                if lane == Lane::Agent {
+                    let lines: Vec<&str> = block.iter().map(String::as_str).collect();
+                    refuse_unready(
+                        p,
+                        name,
+                        &block[0],
+                        &md::brief_details(&lines, 0),
+                        "reopened",
+                    )?;
+                }
                 // The board first: a failure between the two writes leaves the row in both, never
                 // neither. Untidied, since a tidy would archive into the note `kept` was cut from;
                 // the sheet is tidied once the note is written.
