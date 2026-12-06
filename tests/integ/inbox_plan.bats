@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agentctl-inbox-plan: a #plan row gets its plan as detail lines and loses the tag, through
-# `notes ptask --exact edit` and `ptask add` only.
+# agentctl-inbox-plan: an Inbox line triage left for the planner is filed as its planned row, through
+# `notes ptask --exact file --as` and `ptask add` only.
 #
 # The real notes against a sandbox vault, as tests/integ/inbox_triage/*.bats: the CI rust job builds notes
 # and sets NOTES_BIN; without it every case skips.
@@ -24,93 +24,150 @@ setup() {
   unset NOTES_PROFILE
   printf '{"paths": {"%s": "scratch"}, "trackers": {"scratch": {"code": "sc"}}}\n' "$SANDBOX/code/scratch" >"$PROJECT_MAP_FILE"
   export INBOX_PLAN_CMD=model-stub
-  printf '#!/usr/bin/env bash\necho called >> "$NOTES_FIXTURE/model.log"\nfor a; do case "$a" in *"The row:"*) echo "the prompt came as an argument" >\&2; exit 64 ;; esac; done\n{ printf "%%s\\n" "$@"; cat; } > "$NOTES_FIXTURE/args.txt"\ncat "$NOTES_FIXTURE/model.out" 2>/dev/null\nrc="$(sed -n "$(wc -l <"$NOTES_FIXTURE/model.log")p" "$NOTES_FIXTURE/model.rc" 2>/dev/null)"\nexit "${rc:-0}"\n' >"$SANDBOX/bin/model-stub"
+  printf '#!/usr/bin/env bash\necho called >> "$NOTES_FIXTURE/model.log"\nfor a; do case "$a" in *"not yet a row:"*) echo "the prompt came as an argument" >\&2; exit 64 ;; esac; done\n{ printf "%%s\\n" "$@"; cat; } > "$NOTES_FIXTURE/args.txt"\nn="$(wc -l <"$NOTES_FIXTURE/model.log")"; f="$NOTES_FIXTURE/model.out.$n"; [ -f "$f" ] || f="$NOTES_FIXTURE/model.out"\ncat "$f" 2>/dev/null\nrc="$(sed -n "$(wc -l <"$NOTES_FIXTURE/model.log")p" "$NOTES_FIXTURE/model.rc" 2>/dev/null)"\nexit "${rc:-0}"\n' >"$SANDBOX/bin/model-stub"
   chmod +x "$SANDBOX/bin/model-stub"
 }
 
-sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n%b\n' "$1" >"$SHEET"; }
+# sheet <task lines> [<inbox lines>]: scratch's sheet, its `## Inbox` holding <inbox lines>.
+sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "${2:-}" "$1" >"$SHEET"; }
 answer() { { echo INBOX-PLAN-START; echo "$1"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out"; }
+# answers <json>...: one answer per model call, in order; a call past the list gets answer's.
+answers() { local i=0 a; for a; do i=$((i + 1)); { echo INBOX-PLAN-START; echo "$a"; echo INBOX-PLAN-END; } >"$NOTES_FIXTURE/model.out.$i"; done; }
 record() { cat "$HOME/.local/state/notes/ingest.jsonl" 2>/dev/null; }
+inbox() { notes ptask scratch inbox --json | jq -r '.[].text'; }
+# leave <words> [<lane>]: record each Inbox line holding <words> as left for the planner, the record
+# inbox-triage's leave_for_plan writes.
+leave() {
+  local t
+  while IFS= read -r t; do
+    notes ingest record --action left --from scratch --why "plan: lane ${2:-human}; needs a plan" -- "$t" >/dev/null
+  done < <(inbox | grep -F -- "$1")
+}
+# planned_id: the row the newest planned record names.
+planned_id() { record | jq -r 'select(.action == "planned") | .id' | tail -n 1; }
 
 @test "a board whose open rows pass 128 KiB is still planned: the prompt goes on stdin" {
   # 2026-11-12: ask-sweep's call outgrew one argument (E2BIG, exit 126) on agent-runtime's 780 rows.
   rows="$(for i in $(seq 1 3000); do printf -- '- [ ] fix(ui): row %s %s <!-- id:sc-%s -->\\n' "$i" "$(printf 'x%.0s' $(seq 1 90))" "$((i + 10))"; done)"
-  sheet "- [ ] feat(brand): a brand kit #size/s #plan <!-- id:sc-1 -->\\n$rows"
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "s", "split": []}'
+  sheet "$rows" '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "s", "split": []}'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 1'
   [ "$(wc -c < "$NOTES_FIXTURE/args.txt")" -gt 131072 ] || fail "the fixture never passed the argument cap"
 }
 
-@test "a #plan row gets goal, approach, checks and its split rows, and loses the tag" {
-  sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n  was: brand kit for the studio\n- [ ] fix(ui): the menu flickers #low <!-- id:sc-2 -->\n'
-  answer '{"goal": "one kit with logo, colors and type", "approach": ["collect the assets", "write the guide"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
+@test "a line left for the planner is filed as its planned row with goal, approach, checks and split rows; no #plan" {
+  sheet '- [ ] fix(ui): the menu flickers #low <!-- id:sc-2 -->\n' '- brand kit for the studio #high\n  for the spring show\n- the save button is grey\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit #high #plan", "goal": "one kit with logo, colors and type", "approach": ["collect the assets", "write the guide"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 1, split into 2 rows, refused 0'
   grep -qF "type one of $("$NOTES_BIN" row types)," "$NOTES_FIXTURE/args.txt" || fail "the row types never reached the model"
+  id="$(planned_id)"
+  [ -n "$id" ] && [ "$id" != sc-2 ] || fail "no planned row recorded: $(record)"
   run cat "$SHEET"
-  assert_output --regexp '- \[ \] feat\(brand\): a brand kit .*#size/l .*id:sc-1'
+  assert_output --regexp "- \[ \] feat\(brand\): a brand kit .*#size/l .*id:$id "
   refute_output --partial '#plan'
-  assert_output --partial '  was: brand kit for the studio'
   assert_output --partial '  goal: one kit with logo, colors and type'
   assert_output --partial '  approach: collect the assets'
   assert_output --partial '  check: the guide renders'
-  assert_output --partial '  split: 2 rows under sc-1'
-  assert_output --regexp 'docs\(brand\): the brand guide #size/m .*#of/sc-1'
-  refute_output --partial 'part of sc-1'
-  grep -q 'The row: feat(brand): a brand kit #size/s #plan' "$NOTES_FIXTURE/args.txt" || fail "the row never reached the model"
-  grep -q 'was: brand kit for the studio' "$NOTES_FIXTURE/args.txt" || fail "its details never reached the model"
+  assert_output --partial "  split: 2 rows under $id"
+  assert_output --regexp "docs\(brand\): the brand guide #size/m .*#of/$id"
+  # Off the Inbox; a line nobody left for the planner stays (negative control).
+  run inbox
+  refute_output --partial 'brand kit'
+  assert_output --partial 'the save button is grey'
+  grep -q "The person's line, not yet a row: brand kit for the studio #high" "$NOTES_FIXTURE/args.txt" || fail "the line never reached the model"
+  grep -q 'for the spring show' "$NOTES_FIXTURE/args.txt" || fail "its details never reached the model"
   grep -q 'sc-2	fix(ui): the menu flickers' "$NOTES_FIXTURE/args.txt" || fail "the open rows never reached the model"
   grep -qx -- '--add-dir' "$NOTES_FIXTURE/args.txt" || fail "the code was not offered"
   grep -qx "$SANDBOX/code/scratch" "$NOTES_FIXTURE/args.txt"
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
   run record
-  assert_output --regexp '"action":"planned".*"id":"sc-1"'
+  assert_output --regexp "\"action\":\"planned\".*\"id\":\"$id\""
   assert_output --partial 'split into 2 rows'
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
+}
+
+@test "a planned line whose row twins an open row joins it and is not filed twice" {
+  sheet '- [ ] fix(ui): the menu flickers <!-- id:sc-2 -->\n' '- the menu flickers again\n'
+  leave 'menu flickers'
+  answer '{"row": "fix(ui): the menu flickers", "goal": "no flicker", "approach": ["trace it"], "checks": ["it is still"], "size": "s", "split": []}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'joined open row sc-2'
+  assert_equal "$(grep -c 'fix(ui): the menu flickers' "$SHEET")" 1
+  run record
+  assert_output --regexp '"action":"planned".*"id":"sc-2".*twin of open row sc-2'
+}
+
+@test "a line the intake gate or the daily cap does not take now waits in the Inbox, unrefused" {
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
+  rm -f "$SANDBOX/bin/notes"
+  printf '#!/usr/bin/env bash\ncase " $* " in *" file "*) echo "held: the intake gate" >&2; exit 6 ;; esac\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$PLAN"
+  assert_success
+  assert_output --partial "the board's intake gate or daily cap holds it; it waits in the Inbox"
+  assert_output --partial '1 waiting in the Inbox'
+  run record
+  refute_output --partial '"action":"refused"'
+  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
 # agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
 agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
 
-@test "the daily cap: a split row the board refuses stays on the plan as a held line, and split: counts only the rows added (ar-6670)" {
+@test "the daily cap: a split row the board refuses stays on the plan as a held line, and a full board costs no call (ar-6670)" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, not a person's
-  settings set intake.daily_cap 1 >/dev/null
-  agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
-  # The cap holds an unattended writer only; the runner is an intake runner by its unit, so its rows file.
+  settings set intake.daily_cap 2 >/dev/null
+  agent_sheet ''
+  sheet '' '- a brand kit for the studio #from/ar-1\n- the menu lags #from/ar-1\n'
+  leave 'brand kit' agent
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
   assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"
   assert_output --partial 'planned 1, split into 1 rows, refused 0'
+  id="$(planned_id)"
   run cat "$PROJ/scratch/agent/README.md"
-  assert_output --regexp 'docs\(brand\): the brand guide #size/m .*#of/sc-1'
-  assert_output --partial '  split: 1 rows under sc-1'
-  assert_output --partial '  held split: feat(brand): the logo set #size/s'
-  refute_output --partial 'split: 2 rows'
+  assert_output --regexp "docs\(brand\): the brand guide #size/m .*#of/$id"
   refute_output --regexp '^- \[ \] feat\(brand\): the logo set'
-  # The lines sit under sc-1 itself, not under the child whose text names #of/sc-1.
-  run awk '/id:sc-1 -->/ { f = 1; next } /^- \[/ { f = 0 } f' "$PROJ/scratch/agent/README.md"
-  assert_output --partial '  split: 1 rows under sc-1'
+  # The lines sit under the planned row itself, not under the child whose text names its #of/.
+  run awk "/id:$id -->/ { f = 1; next } /^- \[/ { f = 0 } f" "$PROJ/scratch/agent/README.md"
+  assert_output --partial "  split: 1 rows under $id"
   assert_output --partial '  held split: feat(brand): the logo set #size/s'
   run record
   assert_output --partial '1 held by the daily cap'
+  # The board is full today: the next line waits, and no model is asked.
+  leave 'menu lags' agent
+  AGENTCTL_NAME=inbox-plan run "$PLAN"
+  assert_success
+  assert_output --partial 'the daily cap of board scratch is full today; it waits in the Inbox'
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
+  inbox | grep -q 'the menu lags' || fail "the line left the Inbox"
 }
 
-@test "a plan puts its row under an open epic it names, and an epic it invents costs only the tag" {
-  sheet '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [ ] fix(audio): the gun sound #size/s #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "the gun plays on time", "approach": ["trace it"], "checks": ["it plays"], "size": "s", "split": [], "epic": "sc-9"}'
+@test "a plan puts its row under an open epic it names, and an epic it invents costs nothing" {
+  sheet '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n' '- the gun sound is late\n'
+  leave 'gun sound'
+  answer '{"row": "fix(audio): the gun sound", "goal": "the gun plays on time", "approach": ["trace it"], "checks": ["it plays"], "size": "s", "split": [], "epic": "sc-9"}'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 1'
   run cat "$SHEET"
-  assert_output --regexp 'fix\(audio\): the gun sound .*#of/sc-9 .*id:sc-1'
+  assert_output --regexp 'fix\(audio\): the gun sound .*#of/sc-9 '
   grep -q 'sc-9	scratch	epic(audio): the sound pass' "$NOTES_FIXTURE/args.txt" || fail "the epics never reached the model"
   grep -q 'research design market legal' "$NOTES_FIXTURE/args.txt" || fail "the split types are stale"
 
-  sheet '- [ ] fix(audio): the gun sound #size/s #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "the gun plays on time", "approach": ["trace it"], "checks": ["it plays"], "size": "s", "split": [], "epic": "sc-404"}'
+  sheet '' '- the gun sound is late\n'
+  leave 'gun sound'
+  answer '{"row": "fix(audio): the gun sound", "goal": "the gun plays on time", "approach": ["trace it"], "checks": ["it plays"], "size": "s", "split": [], "epic": "sc-404"}'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 1'
@@ -119,64 +176,36 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial '  goal: the gun plays on time'
 }
 
-@test "a plan moves a row off its standing epic onto the feature epic it names, through tag, and refuses nothing" {
-  # 2026-11-23: the planner typed its epic into --text on rows that already had a parent, and the
-  # #3267 guard refused all 31 of them in a day.
-  sheet '- [ ] epic(ui): ui to standard <!-- id:sc-5 -->\n- [ ] epic(ui): the pause menu #size/l <!-- id:sc-9 -->\n- [ ] fix(ui): the menu lags #size/s #plan #of/sc-5 <!-- id:sc-1 -->\n'
-  answer '{"goal": "the menu opens at once", "approach": ["profile it"], "checks": ["it opens"], "size": "s", "split": [], "epic": "sc-9"}'
-  run "$PLAN"
-  assert_success
-  assert_output --partial 'planned 1'
-  assert_output --partial 'refused 0'
-  run cat "$SHEET"
-  assert_output --regexp 'fix\(ui\): the menu lags .*#of/sc-9 .*id:sc-1'
-  refute_line --regexp 'menu lags .*#of/sc-5'
-  assert_output --partial '  goal: the menu opens at once'
-}
-
-@test "negative control: a row under a chosen parent (a split's row, no epic) keeps it, and says so" {
-  sheet '- [ ] epic(ui): the pause menu #size/l <!-- id:sc-9 -->\n- [ ] feat(ui): a pause menu #size/l <!-- id:sc-2 -->\n- [ ] fix(ui): the menu lags #size/s #plan #of/sc-2 <!-- id:sc-1 -->\n'
-  answer '{"goal": "the menu opens at once", "approach": ["profile it"], "checks": ["it opens"], "size": "s", "split": [], "epic": "sc-9"}'
-  run "$PLAN"
-  assert_success
-  assert_output --partial 'planned 1'
-  assert_output --partial 'sc-1: stays under sc-2, not the plan'
-  run cat "$SHEET"
-  assert_output --regexp 'fix\(ui\): the menu lags .*#of/sc-2 .*id:sc-1'
-  refute_output --partial '#of/sc-9'
-}
-
-@test "a refusal for an #of/ in --text holds no row: the row is planned again" {
-  sheet '- [ ] epic(ui): ui to standard <!-- id:sc-5 -->\n- [ ] fix(ui): the menu lags #size/s #plan #of/sc-5 <!-- id:sc-1 -->\n'
-  text="$(notes board --json | jq -r '.rows[] | select(.id == "sc-1") | .text')"
-  [ -n "$text" ] || fail "the board never listed sc-1"
-  notes ingest record --action refused --from scratch \
-    --why 'Error: the row is under #of/sc-5, and edit keeps its parent: #of/sc-9 in --text would be dropped.' -- "$text"
-  answer '{"goal": "the menu opens at once", "approach": ["profile it"], "checks": ["it opens"], "size": "s", "split": []}'
-  run "$PLAN"
-  assert_success
-  assert_output --partial 'planned 1'
-  run cat "$SHEET"
-  refute_output --partial '#plan'
-}
-
-@test "a row already under an epic keeps it when the plan names another" {
-  # 2026-11-23: edit began refusing a --text naming another parent (nc-108), and every such row
-  # failed the pass; the board's text carries no #of/, so the old guard never saw the parent.
-  sheet '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [ ] epic(ui): the menus #size/l <!-- id:sc-8 -->\n- [ ] fix(audio): the gun sound #size/s #of/sc-9 #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "the gun plays on time", "approach": ["trace it"], "checks": ["it plays"], "size": "s", "split": [], "epic": "sc-8"}'
+@test "a line under its standing epic is filed under the feature epic the plan names" {
+  sheet '- [ ] epic(ui): ui to standard <!-- id:sc-5 -->\n- [ ] epic(ui): the pause menu #size/l <!-- id:sc-9 -->\n' '- the menu lags #of/sc-5\n'
+  leave 'menu lags'
+  answer '{"row": "fix(ui): the menu lags", "goal": "the menu opens at once", "approach": ["profile it"], "checks": ["it opens"], "size": "s", "split": [], "epic": "sc-9"}'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 1, split into 0 rows, refused 0'
   run cat "$SHEET"
-  assert_output --regexp 'fix\(audio\): the gun sound .*#of/sc-9 .*id:sc-1'
-  refute_output --partial '#of/sc-8'
-  assert_output --partial '  goal: the gun plays on time'
+  assert_output --regexp 'fix\(ui\): the menu lags .*#of/sc-9 '
+  refute_line --regexp 'fix\(ui\): the menu lags .*#of/sc-5'
 }
 
-@test "a notes with no row types asks no model and leaves the row as it was" {
-  sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
+@test "negative control: a line under a chosen parent (a row, or a feature epic) keeps it" {
+  sheet '- [ ] epic(ui): the pause menu #size/l <!-- id:sc-9 -->\n- [ ] epic(ui): the menus #size/l <!-- id:sc-8 -->\n- [ ] feat(ui): a pause menu #size/l <!-- id:sc-2 -->\n' '- the menu lags #of/sc-2\n- the menu stutters #of/sc-9\n'
+  leave 'the menu'
+  answers '{"row": "fix(ui): the menu lags", "goal": "the menu opens at once", "approach": ["profile it"], "checks": ["it opens"], "size": "s", "split": [], "epic": "sc-8"}' \
+    '{"row": "fix(ui): the menu stutters", "goal": "the menu opens at once", "approach": ["profile it"], "checks": ["it opens"], "size": "s", "split": [], "epic": "sc-8"}'
+  run "$PLAN"
+  assert_success
+  assert_output --partial 'planned 2'
+  run cat "$SHEET"
+  assert_output --regexp 'fix\(ui\): the menu lags .*#of/sc-2 '
+  assert_output --regexp 'fix\(ui\): the menu stutters .*#of/sc-9 '
+  refute_output --partial '#of/sc-8'
+}
+
+@test "a notes with no row types asks no model and leaves the line in the Inbox" {
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
   # Replace the link, never write through it: it points at the built binary.
   rm -f "$SANDBOX/bin/notes"
   printf '#!/usr/bin/env bash\n[ "$1" = row ] && exit 2\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
@@ -184,86 +213,78 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   run "$PLAN"
   assert_output --partial 'notes row types failed'
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model was asked with no type list"
-  grep -q '#plan' "$SHEET" || fail "the row lost its #plan"
+  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
-@test "a size l plan with no split is refused to the person, keeps #plan and is not asked for again (ar-7214)" {
-  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": []}'
+@test "a size l plan with no split is refused to the person, stays in the Inbox and is not asked for again (ar-7214)" {
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": []}'
   run "$PLAN"
   assert_failure
   assert_output --partial 'planned 0'
   assert_output --partial 'refused 1'
-  run cat "$SHEET"
-  assert_output --partial '#plan'
-  refute_output --partial '  goal:'
+  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
+  grep -q 'feat(brand)' "$SHEET" && fail "a refused plan was filed"
   run record
   assert_output --regexp '"action":"refused".*size l with no split'
   run "$PLAN"
   assert_output --partial 'planned 0'
-  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "the refused row was planned again"
+  [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "the refused line was planned again"
 }
 
-@test "a size l plan whose split holds an l row, or one row only, is refused and adds no child (ar-7214)" {
-  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/L"]}'
+@test "a size l plan whose split holds an l row, or one row only, is refused and files nothing (ar-7214)" {
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/L"]}'
   run "$PLAN"
   assert_failure
   assert_output --partial 'refused 1'
   run record
   assert_output --regexp '"action":"refused".*split has a size l row'
-  run cat "$SHEET"
-  assert_output --partial '#plan'
-  refute_output --partial '#of/sc-1'
+  grep -q 'brand' "$SHEET" && ! inbox | grep -q 'brand kit' && fail "a refused plan was filed"
 
   : >"$HOME/.local/state/notes/ingest.jsonl"
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m"]}'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m"]}'
   run "$PLAN"
   assert_failure
   run record
   assert_output --regexp '"action":"refused".*size l with no split of 2 to 6'
-  run cat "$SHEET"
-  refute_output --partial '#of/sc-1'
+  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
-@test "a plan that names no size, or an L plan with only blank split rows, is refused, not planned unsplit (ar-7214)" {
-  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "split": []}'
-  run "$PLAN"
-  assert_failure
-  assert_output --partial 'refused 1'
-  : >"$HOME/.local/state/notes/ingest.jsonl"
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "L", "split": ["", "  "]}'
-  run "$PLAN"
-  assert_failure
-  assert_output --partial 'refused 1'
-  : >"$HOME/.local/state/notes/ingest.jsonl"
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/l, #high"]}'
-  run "$PLAN"
-  assert_failure
-  run record
-  assert_output --partial 'split has a size l row'
-  run cat "$SHEET"
-  refute_output --partial '#of/sc-1'
+@test "a plan that names no size, or an L plan with only blank split rows, is refused, not filed unsplit (ar-7214)" {
+  sheet '' '- a brand kit for the studio\n'
+  for a in '"split": []' '"size": "L", "split": ["", "  "]' '"size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/l, #high"]'; do
+    rm -f "$HOME/.local/state/notes/ingest.jsonl"
+    leave 'brand kit'
+    answer "{\"row\": \"feat(brand): a brand kit\", \"goal\": \"one kit\", \"approach\": [\"collect the assets\"], \"checks\": [\"the guide renders\"], $a}"
+    run "$PLAN"
+    assert_failure
+    assert_output --partial 'refused 1'
+  done
+  inbox | grep -q 'brand kit' || fail "the line left the Inbox"
 }
 
 @test "a size l plan that rewrites the row to s or m, and an m plan with no split, are accepted (ar-7214)" {
-  sheet '- [ ] feat(brand): a brand kit #size/l #plan <!-- id:sc-1 -->\n- [ ] fix(ui): the menu flickers #size/m #plan <!-- id:sc-2 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": []}'
+  sheet '' '- a brand kit for the studio\n- the menu flickers\n'
+  leave 'brand kit'; leave 'menu flickers'
+  answers '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": []}' \
+    '{"row": "fix(ui): the menu flickers", "goal": "no flicker", "approach": ["trace it"], "checks": ["it is still"], "size": "s", "split": []}'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 2'
   assert_output --partial 'refused 0'
 }
 
-@test "a plan with no goal is refused, recorded, and not asked for again" {
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n'
-  answer '{"approach": ["something"]}'
+@test "a plan with no goal, or no row, is refused, recorded, and not asked for again" {
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
+  answer '{"row": "feat(brand): a brand kit", "approach": ["something"]}'
   run "$PLAN"
   assert_failure
   assert_output --partial 'refused 1'
-  run cat "$SHEET"
-  assert_output --partial '#plan'
   run record
   assert_output --regexp '"action":"refused".*the plan had no goal'
   grep -q 'outcome=FAILED .*why: scratch: the plan had no goal$' "$HOME/.local/state/agentctl/inbox-plan/activity.log"
@@ -271,19 +292,28 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_success
   assert_output --partial 'planned 0'
   [ "$(wc -l <"$NOTES_FIXTURE/model.log")" = 1 ] || fail "asked the model again"
+
+  sheet '' '- the menu flickers\n'
+  leave 'menu flickers'
+  answer '{"row": "#plan #go", "goal": "no flicker", "approach": ["trace it"], "checks": ["it is still"], "size": "s", "split": []}'
+  run "$PLAN"
+  assert_failure
+  run record
+  assert_output --regexp '"action":"refused".*the plan named no row'
+  inbox | grep -q 'menu flickers' || fail "the line left the Inbox"
 }
 
 @test "a plan the model refuses as needs info is recorded and BLOCKED, not FAILED, and not asked for again (ar-7443)" {
   # 2026-12-02: three rows refused as needs info failed the unit (exit 1), though nothing broke.
-  sheet '- [ ] fix(gameplay): bot routing #size/m #plan <!-- id:sc-1 -->\n'
+  sheet '' '- bot routing\n'
+  leave 'bot routing'
   answer '{"goal": "", "checks": [], "refuse": "no fault named"}'
   run "$PLAN"
   assert_success
   assert_output --partial 'refused 1'
   assert_equal "$(cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome")" BLOCKED
   grep -q 'outcome=BLOCKED .*why: scratch: needs info: no fault named$' "$HOME/.local/state/agentctl/inbox-plan/activity.log"
-  run cat "$SHEET"
-  assert_output --partial '#plan'
+  inbox | grep -q 'bot routing' || fail "the line left the Inbox"
   run record
   assert_output --regexp '"action":"refused".*needs info: no fault named'
   run "$PLAN"
@@ -292,17 +322,19 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
 }
 
 @test "a failed model call keeps its stderr in the log and its first words in the outcome" {
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n'
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
   printf '#!/usr/bin/env bash\necho "harness: claude exited 1" >&2\nexit 1\n' >"$SANDBOX/bin/model-stub"
   run "$PLAN"
   assert_failure
   assert_output --partial 'harness: claude exited 1'
-  grep -q 'outcome=FAILED .*why: scratch sc-1: model call failed: harness: claude exited 1$' \
+  grep -q 'outcome=FAILED .*why: scratch (a brand kit for the studio): model call failed: harness: claude exited 1$' \
     "$HOME/.local/state/agentctl/inbox-plan/activity.log"
 }
 
 @test "a failed board read names notes' own error in the log and the outcome, and asks no model" {
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n'
+  sheet '' '- a brand kit for the studio\n'
+  leave 'brand kit'
   rm -f "$SANDBOX/bin/notes"
   printf '#!/usr/bin/env bash\n[ "$*" = "board --json" ] && { echo "error: sheet scratch: bad heading" >&2; exit 2; }\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
@@ -314,28 +346,28 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   [ ! -e "$NOTES_FIXTURE/model.log" ]
 }
 
-@test "no #plan row: no model call; --dry-run writes nothing" {
-  sheet '- [ ] fix(ui): the menu flickers #low <!-- id:sc-2 -->\n'
+@test "no line left for the planner: no model call, a board #plan row included; --dry-run writes nothing" {
+  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n' '- the menu flickers\n'
   run "$PLAN"
   assert_success
   [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model ran with nothing to plan"
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n'
-  answer '{"goal": "a kit", "approach": [], "checks": ["the kit renders"], "size": "m", "split": []}'
-  before="$(cat "$SHEET")"
+  leave 'menu flickers'
+  answer '{"row": "fix(ui): the menu flickers", "goal": "no flicker", "approach": [], "checks": ["it is still"], "size": "m", "split": []}'
+  before="$(cat "$SHEET")"; rec="$(record)"
   run "$PLAN" --dry-run
   assert_success
-  assert_output --partial 'would plan [scratch] sc-1 -> feat(brand): a brand kit:'
-  assert_output --partial 'then tag --add size/m'
+  assert_output --partial 'would plan [scratch] - the menu flickers -> --as fix\(ui\):\ the\ menu\ flickers\ #size/m --detail goal:\ no\ flicker'
   [ "$(cat "$SHEET")" = "$before" ] || fail "a dry run wrote the sheet"
-  [ -z "$(record)" ] || fail "a dry run wrote the record"
+  [ "$(record)" = "$rec" ] || fail "a dry run wrote the record"
 }
 
 # One exit code per model call, in order; a call past the list exits 0.
 rcs() { printf '%s\n' "$@" >"$NOTES_FIXTURE/model.rc"; }
 outcome() { cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome"; }
 
-@test "a budget stop ends the pass BLOCKED with exit 75: one call, no refusal, the rows wait" {
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n- [ ] fix(ui): the menu #plan <!-- id:sc-2 -->\n'
+@test "a budget stop ends the pass BLOCKED with exit 75: one call, no refusal, the lines wait" {
+  sheet '' '- a brand kit\n- the menu flickers\n'
+  leave 'brand kit'; leave 'menu flickers'
   rcs 75
   run "$PLAN"
   assert_failure 75
@@ -347,22 +379,24 @@ outcome() { cat "$HOME/.local/state/agentctl/inbox-plan/last-outcome"; }
   assert_output --regexp 'outcome=BLOCKED budget: .*why: stopped at its budget'
   run record
   refute_output --partial '"action":"refused"'
-  assert_equal "$(grep -c '#plan' "$SHEET")" 2
+  assert_equal "$(inbox | wc -l)" 2
 }
 
-@test "a row planned before the budget stop stays planned, and the pass is BLOCKED" {
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n- [ ] fix(ui): the menu #plan <!-- id:sc-2 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
+@test "a line planned before the budget stop stays planned, and the pass is BLOCKED" {
+  sheet '' '- a brand kit\n- the menu flickers\n'
+  leave 'brand kit'; leave 'menu flickers'
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
   rcs 0 75
   run "$PLAN"
   assert_failure 75
   assert_output --partial 'planned 1'
   assert_equal "$(outcome)" BLOCKED
-  assert_equal "$(grep -c '#plan' "$SHEET")" 1
+  assert_equal "$(inbox | wc -l)" 1
 }
 
-@test "a row that failed before the budget stop keeps the pass FAILED, exit 1" {
-  sheet '- [ ] feat(brand): a brand kit #plan <!-- id:sc-1 -->\n- [ ] fix(ui): the menu #plan <!-- id:sc-2 -->\n'
+@test "a line that failed before the budget stop keeps the pass FAILED, exit 1" {
+  sheet '' '- a brand kit\n- the menu flickers\n'
+  leave 'brand kit'; leave 'menu flickers'
   rcs 1 75
   run "$PLAN"
   assert_failure 1
@@ -377,88 +411,108 @@ hold_stubs() {
   printf '#!/usr/bin/env bash\n[ "${QUEUE_RC:-0}" = 0 ] || exit "$QUEUE_RC"\n[ "$1" = show ] && { cat "$NOTES_FIXTURE/show.json" 2>/dev/null; exit; }\ncat "$NOTES_FIXTURE/queue.jsonl" 2>/dev/null || true\n' >"$SANDBOX/bin/agent-queue"
   printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/systemctl.log"\n' >"$SANDBOX/bin/systemctl"
   chmod +x "$SANDBOX/bin/fleet-dispatch" "$SANDBOX/bin/agent-queue" "$SANDBOX/bin/systemctl"
+  answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "l", "split": ["docs(brand): the guide #size/m", "feat(brand): the logos #size/s"]}'
 }
 
-@test "hold: a requested #plan row opens a plan-mode session for review, and no model plans it" {
+@test "hold: the person's #plan line is filed planned, unsplit, keeping their #plan, then opens a plan-mode session" {
   hold_stubs
-  sheet '- [ ] feat(brand): a brand kit #plan #requested <!-- id:sc-1 -->\n  was: brand kit for the studio\n'
+  sheet '' '- brand kit for the studio #plan\n'
+  leave 'brand kit'
   run "$PLAN"
   assert_success
-  assert_output --partial 'sc-1: held in a plan session for review'
-  assert_output --partial 'held 1 for review, 0 waiting (cap 3)'
-  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "the model planned a row the person reviews"
+  id="$(planned_id)"
+  assert_output --partial "scratch $id: held in a plan session for review"
+  assert_output --partial 'planned 1, split into 0 rows, refused 0, held 1 for review'
   run cat "$NOTES_FIXTURE/dispatch.log"
-  assert_output --regexp '^start --profile personal --project scratch --row sc-1 --brief .* --mode plan$'
+  assert_output --regexp "^start --profile personal --project scratch --row $id --brief .* --mode plan$"
   run cat "$NOTES_FIXTURE/brief.md"
-  assert_output --partial 'reviews the plan: feat(brand): a brand kit #plan #requested'
-  assert_output --partial 'was: brand kit for the studio'
+  assert_output --partial 'reviews the plan: feat(brand): a brand kit #size/l #plan'
   assert_output --partial 'ExitPlanMode'
-  grep -q '#plan' "$SHEET" || fail "the hold edited the row"
+  run cat "$SHEET"
+  assert_output --regexp "feat\(brand\): a brand kit #size/l #plan .*id:$id "
+  refute_output --partial '#of/'
+  assert_output --partial '  goal: one kit'
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
 }
 
-@test "hold: a #go row and a row nobody asked for are planned here, with no session (negative control)" {
+@test "hold: a #go line and a line a session wrote are planned here, with no session and no #plan (negative control)" {
   hold_stubs
-  sheet '- [ ] feat(brand): a brand kit #plan #requested #go <!-- id:sc-1 -->\n- [ ] fix(ui): the menu #plan <!-- id:sc-2 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
+  answers '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}' \
+    '{"row": "fix(ui): the menu flickers", "goal": "no flicker", "approach": ["trace it"], "checks": ["it is still"], "size": "s", "split": []}'
+  sheet '' '- brand kit for the studio #plan #go\n- the menu flickers #plan #from/ar-1\n'
+  leave 'brand kit'; leave 'menu flickers'
   run "$PLAN"
   assert_success
   assert_output --partial 'planned 2'
   refute_output --partial 'held'
-  [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a row that needs no review was held: $(cat "$NOTES_FIXTURE/dispatch.log")"
+  [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a line that needs no review was held: $(cat "$NOTES_FIXTURE/dispatch.log")"
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 2
+  grep -q '^- \[ \] .*#plan' "$SHEET" && fail "a #plan the person did not hold on reached a row"
+  true
 }
 
-@test "hold: past the cap of open plan items the row keeps #plan; a dry run starts nothing" {
+@test "hold: past the cap of open plan items the line waits in the Inbox with no call; a dry run starts nothing" {
   hold_stubs
   printf '%s\n' '{"slug": "a", "mode": "plan", "tags": "requested"}' '{"slug": "b", "mode": "plan", "tags": "#area/ci"}' \
     '{"slug": "c", "mode": "oneshot", "tags": "requested"}' >"$NOTES_FIXTURE/queue.jsonl"
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] feat(b): two #plan #requested <!-- id:sc-2 -->\n- [ ] feat(c): three #plan #requested <!-- id:sc-3 -->\n'
+  sheet '' '- one #plan\n- two #plan\n- three #plan\n'
+  leave '#plan'
   agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
   run "$PLAN" --dry-run
   assert_success
-  assert_output --partial 'would hold [scratch] sc-1 in a plan session'
+  assert_output --partial 'would plan [scratch] - one #plan ->'
+  assert_output --partial 'then hold it for review'
   [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a dry run started a session"
   agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 2
+  rm -f "$NOTES_FIXTURE/model.log"
   run "$PLAN"
   assert_success
-  assert_output --partial 'held 1 for review, 2 waiting (cap 2)'
+  assert_output --partial 'held 1 for review, 2 waiting in the Inbox'
+  assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
   assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
-  grep -q -- '--row sc-1 ' "$NOTES_FIXTURE/dispatch.log" || fail "not the oldest row: $(cat "$NOTES_FIXTURE/dispatch.log")"
-  assert_equal "$(grep -c '#plan' "$SHEET")" 3
+  run inbox
+  refute_output --partial 'one #plan'
+  assert_output --partial 'two #plan'
+  assert_output --partial 'three #plan'
 }
 
-@test "hold: a queue it cannot read, or a start that fails, holds nothing and fails the pass once" {
+@test "hold: a queue it cannot read holds nothing and asks no model; a start that fails fails the pass once, the row keeping #plan" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] feat(b): two #plan #requested <!-- id:sc-2 -->\n'
+  sheet '' '- one #plan\n- two #plan\n'
+  leave '#plan'
   QUEUE_RC=1 run "$PLAN"
   assert_failure 1
   assert_output --partial 'agent-queue list failed'
-  assert_output --partial '2 waiting (queue unread)'
+  assert_output --partial '2 waiting in the Inbox (queue unread)'
   [ ! -e "$NOTES_FIXTURE/dispatch.log" ] || fail "a blind cap started a session"
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a blind cap asked the model"
   agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
   DISPATCH_RC=1 run "$PLAN"
   assert_failure 1
-  assert_output --partial 'sc-1: not held'
+  assert_output --partial ': not held'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
   grep -q FAILED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
+  grep -q 'feat(brand): a brand kit .*#plan' "$SHEET" || fail "the unheld row lost the person's #plan, so dispatch would one-shot it"
 }
 
 @test "hold: a row promoted but not started is held as its queued plan item, and the pass works" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n'
+  sheet '' '- one #plan\n'
+  leave '#plan'
   echo '{"slug": "sc-1", "state": "queued", "mode": "plan"}' >"$NOTES_FIXTURE/show.json"
   DISPATCH_RC=1 run "$PLAN"
   assert_success
+  assert_equal "$(planned_id)" sc-1
   assert_output --partial 'sc-1: held as a queued plan item'
   assert_output --partial 'held 1 for review'
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-plan/last-outcome"
 }
 
-@test "hold: --kick starts no pass when the only rows waiting are held past the cap, and does with a slot" {
+@test "hold: --kick starts no pass when the only lines waiting are held past the cap, and does with a slot" {
   hold_stubs
   echo '{"slug": "a", "mode": "plan", "tags": "requested"}' >"$NOTES_FIXTURE/queue.jsonl"
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n'
+  sheet '' '- one #plan\n'
+  leave '#plan'
   agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
   run "$PLAN" --kick
   assert_success
@@ -468,13 +522,15 @@ hold_stubs() {
   assert_success
   grep -qx -- '--user start --no-block agentctl@inbox-plan.service' "$NOTES_FIXTURE/systemctl.log" || fail "a free slot did not start the unit"
   rm "$NOTES_FIXTURE/systemctl.log"
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] fix(b): two #plan <!-- id:sc-2 -->\n'
+  sheet '' '- one #plan\n- two\n'
+  leave 'two'
   agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
   run "$PLAN" --kick
-  grep -q 'agentctl@inbox-plan' "$NOTES_FIXTURE/systemctl.log" || fail "a row to plan did not start the unit"
+  grep -q 'agentctl@inbox-plan' "$NOTES_FIXTURE/systemctl.log" || fail "a line to plan did not start the unit"
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a kick asked the model"
 }
 
-@test "kick: at its budget a row to plan starts no pass and pages once; under it, or with a held row's slot, it does" {
+@test "kick: at its budget no line starts a pass and it pages once; under it, it does" {
   hold_stubs
   printf '#!/usr/bin/env bash\necho "$*" >> "$NOTES_FIXTURE/notify.log"\n' >"$SANDBOX/bin/agent-notify"
   chmod +x "$SANDBOX/bin/agent-notify"
@@ -482,7 +538,8 @@ hold_stubs() {
   calls="$HOME/.local/state/agentctl/calls.jsonl"
   mkdir -p "$(dirname "$calls")"
   jq -cn --arg at "$(date -Iseconds)" '{agent: "inbox-plan", at: $at, cost_usd: 6}' >"$calls"
-  sheet '- [ ] fix(b): two #plan <!-- id:sc-2 -->\n'
+  sheet '' '- two\n'
+  leave 'two'
   # The caller's own caps (inbox-triage's unit environment) are not inbox-plan's.
   BUDGET_DAY_USD=100 run "$PLAN" --kick
   assert_success
@@ -493,19 +550,20 @@ hold_stubs() {
   run cat "$HOME/.local/state/agentctl/inbox-plan/activity.log"
   assert_line --partial 'outcome=BLOCKED budget: over its daily budget: $6 of $5 (BUDGET_DAY_USD) why: at its budget cap'
   [ "${#lines[@]}" = 1 ] || fail "two kicks at one stop wrote ${#lines[@]} outcome lines"
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] fix(b): two #plan <!-- id:sc-2 -->\n'
+  # A held line costs a call too (its row is planned first), so at the budget it starts nothing either.
+  sheet '' '- one #plan\n'
+  leave '#plan'
   run "$PLAN" --kick
-  grep -q 'agentctl@inbox-plan' "$NOTES_FIXTURE/systemctl.log" || fail "a held row with a slot did not start the unit"
-  rm "$NOTES_FIXTURE/systemctl.log"
-  sheet '- [ ] fix(b): two #plan <!-- id:sc-2 -->\n'
+  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "a held line started the unit at its budget"
   jq -cn '{agent: "inbox-plan", at: "2026-01-01T00:00:00-08:00", cost_usd: 6}' >"$calls"
   run "$PLAN" --kick
   grep -q 'agentctl@inbox-plan' "$NOTES_FIXTURE/systemctl.log" || fail "a kick under its budget did not start the unit"
 }
 
-@test "hold: a row whose own item already finished ok is a refusal, not a failure: BLOCKED, recorded, not tried again" {
+@test "hold: a row whose own item already finished ok is a refusal, not a failure: BLOCKED, recorded" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n'
+  sheet '' '- one #plan\n'
+  leave '#plan'
   export DISPATCH_RC=1 DISPATCH_OUT='fleet-dispatch: skip scratch: row left started for the orphan pass: sc-1 already finished ok (2026-11-12T21:00:23Z, PR o/r#1)'
   run "$PLAN"
   assert_success
@@ -521,43 +579,42 @@ hold_stubs() {
   assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 1
 }
 
-@test "hold: a row gated on a pending ask is not ready yet: NOOP, not recorded, tried again next pass" {
+@test "hold: a row gated on a pending ask stays planned with the person's #plan, for dispatch to start in plan mode" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n'
+  sheet '' '- one #plan\n'
+  leave '#plan'
   export DISPATCH_RC=1 DISPATCH_OUT='fleet-dispatch: skip scratch: sc-1 waits on ask dWWuvc=retry (pending)'
   run "$PLAN"
   assert_success
   assert_output --partial 'sc-1: not held yet: fleet-dispatch: skip scratch: sc-1 waits on ask'
   assert_output --partial 'refused 0'
   assert_output --partial '1 gated'
-  assert_equal "$(outcome)" NOOP
+  assert_equal "$(outcome)" WORKED
   run record
   refute_output --partial '"action":"refused"'
-  run "$PLAN"
-  assert_success
-  assert_equal "$(wc -l <"$NOTES_FIXTURE/dispatch.log")" 2
+  grep -q 'feat(brand): a brand kit .*#plan .*id:sc-1' "$SHEET" || fail "the gated row lost the person's #plan"
 }
 
-@test "hold: a gated row gives its slot to the next held row" {
+@test "hold: a gated row gives its slot to the next held line" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] feat(b): two #plan #requested <!-- id:sc-2 -->\n'
+  sheet '' '- one #plan\n- two #plan\n'
+  leave '#plan'
   printf '#!/usr/bin/env bash\nprintf "%%s\\n" "$*" >> "$NOTES_FIXTURE/dispatch.log"\ncase "$*" in *"--row sc-1 "*) echo "fleet-dispatch: skip scratch: sc-1 waits on ask x=retry (pending)"; exit 1 ;; esac\n' >"$SANDBOX/bin/fleet-dispatch"
+  answers '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}' \
+    '{"row": "feat(brand): the logo set", "goal": "the logos", "approach": ["draw"], "checks": ["they render"], "size": "s", "split": []}'
   agent_conf_set inbox-plan INBOX_PLAN_REVIEW_MAX 1
   run "$PLAN"
   assert_success
-  assert_output --partial 'sc-2: held in a plan session for review'
-  assert_output --partial 'held 1 for review, 0 waiting (cap 1), 1 gated'
+  assert_output --partial 'held in a plan session for review'
+  assert_output --partial 'held 1 for review, 1 gated'
   assert_equal "$(outcome)" WORKED
 }
 
 @test "hold: a gate that never clears is still a failure (negative control)" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n'
+  sheet '' '- one #plan\n'
+  leave '#plan'
   export DISPATCH_RC=1 DISPATCH_OUT='fleet-dispatch: skip scratch: sc-1 gate #after/x never clears: PR closed'
-  run "$PLAN"
-  assert_failure
-  assert_equal "$(outcome)" FAILED
-  export DISPATCH_OUT='fleet-dispatch: skip scratch: sc-1 waits on ask y=retry (pending); gate #after/x never clears: PR closed'
   run "$PLAN"
   assert_failure
   assert_equal "$(outcome)" FAILED
@@ -565,22 +622,25 @@ hold_stubs() {
 
 @test "hold: a refused hold and a budget stop in one pass end BLOCKED with exit 75, not FAILED" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] fix(ui): the menu #plan <!-- id:sc-2 -->\n'
+  sheet '' '- one #plan\n- the menu flickers\n'
+  leave '#plan'; leave 'menu flickers'
   export DISPATCH_RC=1 DISPATCH_OUT='fleet-dispatch: skip scratch: row un-started, recorded failed: sc-1 already finished ok (x)'
-  rcs 75
+  rcs 0 75
   run "$PLAN"
   assert_failure 75
   assert_equal "$(outcome)" BLOCKED
 }
 
-@test "hold: a refused hold beside a planned row still ends BLOCKED, with the refusal in the outcome" {
+@test "hold: a refused hold beside a planned line still ends BLOCKED, with the refusal in the outcome" {
   hold_stubs
-  sheet '- [ ] feat(a): one #plan #requested <!-- id:sc-1 -->\n- [ ] fix(ui): the menu #plan <!-- id:sc-2 -->\n'
-  answer '{"goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
+  sheet '' '- one #plan\n- the menu flickers\n'
+  leave '#plan'; leave 'menu flickers'
+  answers '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}' \
+    '{"row": "fix(ui): the menu flickers", "goal": "no flicker", "approach": ["trace it"], "checks": ["it is still"], "size": "s", "split": []}'
   export DISPATCH_RC=1 DISPATCH_OUT='fleet-dispatch: skip scratch: row left started for the orphan pass: sc-1 already finished ok (x)'
   run "$PLAN"
   assert_success
-  assert_output --partial 'planned 1'
+  assert_output --partial 'planned 2'
   assert_equal "$(outcome)" BLOCKED
   run tail -n 1 "$HOME/.local/state/agentctl/inbox-plan/activity.log"
   assert_output --regexp 'outcome=BLOCKED .*why: scratch: not held: .*already finished ok'

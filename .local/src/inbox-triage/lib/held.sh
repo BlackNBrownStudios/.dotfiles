@@ -58,7 +58,8 @@ agent_new() {
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
 # waits while that board has no room (read by cap_load before this) and is asked again once it has,
-# whenever the script changed. near: for an outbox line asked
+# whenever the script changed. A line left for the planner (`plan: `, leave_for_plan) is the
+# planner's until its words change, so no sweep asks it again. near: for an outbox line asked
 # again, the projects the lines written beside it were filed to (they left the outbox with their
 # rows), from its newest left record that names them.
 record_seen() {
@@ -71,7 +72,7 @@ record_seen() {
       | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
       | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber));
     [inputs | select((.action == "refused" or .action == "left") and (.text | type) == "string")] as $r
-    | {seen: ([$r[] | select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full else ((.ts | epoch) // 0) >= $since end))
+    | {seen: ([$r[] | select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full elif (.why // "" | startswith("plan: ")) then true else ((.ts | epoch) // 0) >= $since end))
                | {key: ((.from // "") + "\t" + .text), value: true}] | from_entries),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \
