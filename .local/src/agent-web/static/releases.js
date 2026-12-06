@@ -393,7 +393,7 @@ function flagsFlag(a, f) {
 function flagsApp(a) {
   const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
   const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
-    tblPanel(`<tr><th data-role="lead">flag</th><th>value</th><th>gates</th><th></th></tr>`, a.items.map((f) => flagsFlag(a, f)));
+    tblPanel(`<tr><th data-role="lead">flag</th><th data-role="glance" data-named>value</th><th>gates</th><th></th></tr>`, a.items.map((f) => flagsFlag(a, f)));
   return cfold("flags:" + a.app, sum, `<div class="sdet">${inner}</div>`, REL_OPEN);
 }
 

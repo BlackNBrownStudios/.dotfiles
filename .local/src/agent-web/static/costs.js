@@ -134,7 +134,7 @@ function budgetSection(d) {
   const group = (g) => `<tr class="allrow"><td>${esc(g.name)}</td><td></td><td></td><td class="n">${esc(g.spent)}</td><td class="n">${esc(g.month)}</td><td></td></tr>` +
     g.bills.map(row).join("");
   return secHead("budget", "Budget", null, level) + stale +
-    tblPanel('<tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance">so far</th><th class="n" data-role="glance">month est.</th><th>note</th></tr>', b.groups.map(group), "", {
+    tblPanel('<tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance" data-named>so far</th><th class="n" data-role="glance" data-named>month est.</th><th>note</th></tr>', b.groups.map(group), "", {
       lead: sum + partial + needs,
       tail: `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div>`,
     });

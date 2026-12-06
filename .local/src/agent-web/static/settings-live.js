@@ -99,7 +99,7 @@ function settingsHolds(h) {
       `${labelCell("since", esc(r.since), "n")}${labelCell("until", esc(r.until), "n")}${labelCell("why", esc(shownFull(r.reason)), `wrap ${r.level === "warn" ? "warn" : ""}`)}${labelCell("", act)}</tr>`;
   }).join("");
   const table = h.rows.length
-    ? tblPanel(`<tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th data-role="glance">since</th><th data-role="glance">until</th><th>why</th><th></th></tr>`, rows)
+    ? tblPanel(`<tr><th class="n" data-role="lead">resource</th><th data-role="glance">kind</th><th>by</th><th>since</th><th data-role="glance" data-named>until</th><th data-role="glance">why</th><th></th></tr>`, rows)
     : `<div class="panel muted">Nothing is held.</div>`;
   const form = `<div class="set-row"><b>Hold</b><input type="text" data-lf="holdResource" value="${esc(slive.draft.holdResource || "")}" placeholder="resource" maxlength="100" size="14" aria-label="resource to hold"><label class="muted">for <select data-lf="hours">${h.hours.map((n) => `<option value="${n}"${String(n) === slive.draft.hours ? " selected" : ""}>${n} hour${n === 1 ? "" : "s"}</option>`).join("")}</select></label>` +
     `<input type="text" data-lf="holdReason" value="${esc(slive.draft.holdReason)}" placeholder="reason (optional)" maxlength="200">${liveButton("hold", "", "Hold")}</div>`;
