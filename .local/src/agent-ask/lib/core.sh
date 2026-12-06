@@ -228,16 +228,17 @@ named_options_into() {
   return 0
 }
 
-# word_in <word> <text>: true when <word> occurs in <text> as a whole word, as `grep -wF` reads
-# it: at some occurrence, the character on each side is not a letter, digit or underscore. WORD_AT
-# is then the offset of the first such occurrence (picked_option reads the words before it).
+# word_in <word> <text> [var]: true when <word> occurs in <text> as a whole word, as `grep -wF`
+# reads it: at some occurrence, the character on each side is not a letter, digit or underscore.
+# With <var>, the caller's variable of that name gets the offset of the first such occurrence
+# (picked_option reads the words before it).
 word_in() {
-  local w="$1" h="$2" off=0 rest pre i
+  local w="$1" h="$2" v="${3:-}" off=0 rest pre i
   [ -n "$w" ] || return 1
   while rest="${h:off}"; [[ "$rest" == *"$w"* ]]; do
     pre="${rest%%"$w"*}"; i=$((off + ${#pre}))
     { [ "$i" -eq 0 ] || [[ "${h:i-1:1}" != [[:alnum:]_] ]]; } &&
-      [[ "${h:i+${#w}:1}" != [[:alnum:]_] ]] && { WORD_AT=$i; return 0; }
+      [[ "${h:i+${#w}:1}" != [[:alnum:]_] ]] && { [ -z "$v" ] || printf -v "$v" '%s' "$i"; return 0; }
     off=$((i + 1))
   done
   return 1

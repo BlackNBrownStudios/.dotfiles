@@ -422,7 +422,7 @@ agrees() {
 # rows.. seesm liike queu eis low?" was recorded as option `rows` of the decision sheet ZxtnXD
 # (ar-7791).
 picked_option() {
-  local m="${2,,}" t clause pick n opts=() picks=() any nl=$'\n'
+  local m="${2,,}" t clause pick n at opts=() picks=() any nl=$'\n'
   local lead="$AGENT_ASK_YES_WORDS $AGENT_ASK_YES_FILLER $AGENT_ASK_PICK_WORDS"
   [[ "$m" != *"?"* ]] && ! not_an_answer "$m" || return 0
   IFS='|' read -ra opts <<< "$1"
@@ -435,7 +435,7 @@ picked_option() {
     named_options_into "$1" "$clause"
     if [ "${#NAMED_OPTIONS[@]}" -eq 1 ]; then
       pick="${NAMED_OPTIONS[0]}"
-      word_in "${pick,,}" "$clause" && words_only "${clause:0:WORD_AT}" "" "$lead" && picks+=("$pick")
+      word_in "${pick,,}" "$clause" at && words_only "${clause:0:at}" "" "$lead" && picks+=("$pick")
     elif [ "$any" -eq 0 ] && [ "${#NAMED_OPTIONS[@]}" -eq 0 ] &&
          [[ "$clause" =~ (^|[^[:alnum:]])([0-9]{1,2})([^[:alnum:]]|$) ]]; then
       n=$((10#${BASH_REMATCH[2]}))
