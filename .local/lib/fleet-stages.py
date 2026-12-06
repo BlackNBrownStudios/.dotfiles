@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fleet-stages: time per delivery stage over a window, read from the shepherd's watch.log.
 
-  fleet-stages.py [--log FILE] [--state FILE] [--from EPOCH] [--to EPOCH] [--json]
+  fleet-stages.py --log FILE --state FILE [--from EPOCH] [--to EPOCH] [--json]
 
 `fleet-sessions stages` runs this; `fleet-sessions tick` writes the log (one line per session
 per minute in which something moved: "YYYY-MM-DD HH:MM  <session>  <field a -> b>, ...", a stage

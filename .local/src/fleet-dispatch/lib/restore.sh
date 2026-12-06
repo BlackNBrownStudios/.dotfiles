@@ -207,9 +207,9 @@ record_here() {
   exec 8>&-
 }
 
-# wound_down <id> -- it asked to close: armed, or fired since its window last showed in a record.
+# wound_down <id> <spin-down dir> -- it asked to close: armed, or fired since its window last showed in a record.
 # wind-down.sh disarm clears both on the next prompt, so a conversation taken up again is reopened.
-wound_down() { local d; d="$(store_dir spin-down)" || return 1; compgen -G "$d/$1.[rf]*" >/dev/null || compgen -G "$d/*__$1.[rf]*" >/dev/null; }
+wound_down() { compgen -G "$2/$1.[rf]*" >/dev/null || compgen -G "$2/*__$1.[rf]*" >/dev/null; }
 
 # restore_tree <pane> <cwd> <conversation> <gone 1|''> -- put back the tree a conversation resumes
 # in, or say why it is skipped (rc 1). A reaped worktree is revived (wt revive, as agent-ask reopen
@@ -251,14 +251,15 @@ tree_note() {
 # meanwhile stays owed. Each reopened pane is tagged @fleet_restored with the record's time, when its
 # server was last seen alive, so fleet-sessions runs its close timer on from the quiet it had then.
 restore_world() {
-  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive
+  local f=$1 dry=$2 srv sess win cwd id mode project item it prompt said gone failed=0 opened=0 owed=0 walked alive spin
+  spin=$(store_dir spin-down) || return 2   # wound_down's, once a pass
   walked=$(sha256sum < "$f")
   srv=$(jq -r .server "$f")
   alive=$(date -d "$(jq -r '.at // empty' "$f")" +%s 2>/dev/null) || alive=
   [ "$dry" = 1 ] || tmx ensure "$srv" >/dev/null || say "restore: tmx ensure $srv failed"
   while IFS=$'\037' read -r sess win cwd id; do
     if [ -z "$id" ]; then echo "$srv:$sess:$win: no conversation, not reopened ($cwd)"; continue; fi
-    if wound_down "$id"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
+    if wound_down "$id" "$spin"; then echo "$srv:$sess:$win: wound down on purpose, skipped"; continue; fi
     if claude_pid_live "$id"; then echo "$srv:$sess:$win: already running, skipped"; continue; fi
     gone=''; [ -d "$cwd" ] || gone=1
     item=$(agent-queue mine --sid "$id" --newest 2>/dev/null) || item=''
