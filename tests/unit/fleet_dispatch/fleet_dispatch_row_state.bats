@@ -27,7 +27,9 @@ contract_board() {
   row game agent gm-6 "- [ ] fix(game): waits on the ask $T #ask/a1 <!-- id:gm-6 -->"
   row game agent gm-7 "- [ ] fix(game): after a startable row $T #after/gm-1 <!-- id:gm-7 -->"
   row game agent gm-8 "- [ ] fix(game): a key the human was asked for $T #rbw/infra/key1 <!-- id:gm-8 -->"
-  row game agent gm-9 "- [ ] fix(game): a plain skip, judged again $T <!-- id:gm-9 -->"
+  row game agent gm-9 "- [ ] fix(game): a judge skip with no exit yet $T <!-- id:gm-9 -->"
+  # gm-13 was skipped on its old text: the edit is judged afresh, so that skip no longer holds it.
+  row game agent gm-13 "- [ ] fix(game): skipped before its edit $T <!-- id:gm-13 -->"
   row game agent gm-10 "- [ ] feat(game): split me first $T #plan <!-- id:gm-10 -->"
   # gm-11 is tier 3 with no worker tag: the tier-3 gate takes it (t3_picks), so dispatch owns it (mighty-dawn P5).
   row game agent gm-11 "- [ ] fix(game): a tier-3 row #tier/3 <!-- id:gm-11 -->"
@@ -48,27 +50,33 @@ contract_board() {
   board_item gm-2 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   stub agent-ask 'printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 and infra/key20 to rbw?\n"'   # key20 is not key2: an ask names a key as a whole word
   verdict game agent gm-9 skip
+  verdict game agent gm-4 dispatch
+  verdict game agent gm-13 skip
   verdict game agent go-7 skip
   verdict game agent go-8 failed
   verdict game agent go-12 skip
   jq -c 'if .key == "go-7" then .exit = "ask" | .reason = "waits on the vendor" elif .key == "go-12" then .exit = "inbox" | .reason = "too vague"
-    elif .key == "go-8" then .hold = true else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+    elif .key == "go-8" then .hold = true
+    elif .key == "gm-9" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
 @test "row-state: each state of the table names its owner, and each row whose owner is not live is unowned, with why (ar-7751)" {
   contract_board
   run cmd_row_state --dry-run
   assert_failure 1
-  assert_line '10 of 24 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
+  assert_line '10 of 25 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
   assert_line '  gm-1 (game): ready, owner dispatch'
   assert_line '  gm-2 (game): started, owner its queue item'
   assert_line '  gm-3 (game): parent, owner its child rows: 1 open child row(s)'
+  # NEGATIVE CONTROL: a row the judge passed is ready.
   assert_line '  gm-4 (game): ready, owner dispatch'
   assert_line '  gm-5 (game): waits, owner the clearer of its gate: #at/2099-01-01/0000'
   assert_line '  gm-6 (game): human, owner the human, by one ask: #ask/a1'
   assert_line '  gm-7 (game): waits, owner the clearer of its gate: #after/gm-1'
   assert_line '  gm-8 (game): human, owner the human, by one ask: #rbw/infra/key1'
-  assert_line '  gm-9 (game): ready, owner dispatch'
+  # A skip with no exit yet holds the row from dispatch until skip_exits gives it one: skipped, never ready.
+  assert_line '  gm-9 (game): skipped, owner skip_exits on the next pass: judge: prod-write: writes prod data'
+  assert_line '  gm-13 (game): ready, owner dispatch'
   assert_line --regexp '^  gm-10 \(game\): shaping, owner the planner: #plan, waits on inbox-plan[^[]*$'
   assert_line '  gm-11 (game): ready, owner dispatch'
   assert_line '  gm-12 (game): human, owner the human, by one ask: needs shaping (#plan), which its open ask decides: #ask/a1'
@@ -94,6 +102,7 @@ contract_board() {
   assert_line '  parent, its child rows: 1'
   assert_line '  project off, none while the project is off: 1'
   assert_line '  ready, dispatch: 5'
+  assert_line '  skipped, skip_exits on the next pass: 1'
   assert_line '  shaping, the planner: 1'
   assert_line '  started, its queue item: 2 (1 unowned)'
   assert_line '  waits, the clearer of its gate: 6 (4 unowned)'
@@ -101,7 +110,7 @@ contract_board() {
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[10,24,24,["key","live","owner","project","state","why"]]'
+    '[10,25,25,["key","live","owner","project","state","why"]]'
 }
 
 @test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) is the planner's and unowned on the board; a briefed M row is ready" {
