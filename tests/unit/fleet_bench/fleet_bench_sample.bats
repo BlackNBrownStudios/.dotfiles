@@ -536,3 +536,36 @@ past_scores() {
   run bash -c 'source "$1"; BENCH_NOW=$2 window_stats $2 | jq -r "[.working_min, .stalled_min, .minutes.HELD] | @tsv"' _ "$SUBJECT" $((T0 + 2400))
   assert_output "$(printf '10\t10\t20')"
 }
+
+@test "sample publishes the hosts each after-merge apply item owns as fleet_after_merge.prom, and removes it when the queue is unreadable" {
+  mkdir -p "$PROM_TEXTFILE_DIR"
+  printf '#!/usr/bin/env bash\necho "$*" >> "%s.args"\ncat "%s"\n' "$SANDBOX/items.json" "$SANDBOX/items.json" > "$SANDBOX/bin/items-stub"
+  chmod +x "$SANDBOX/bin/items-stub"
+  export BENCH_ALL_ITEMS_CMD=items-stub   # on PATH: the sandbox path has a space
+  q=$(date -ud "@$T0" +%FT%TZ)
+  # a: open, one role on two hosts; b: an "all" item (no Command:) closed ok; c: closed failed;
+  # d: closed ok before the window; e: no Roles: line (the helm step), never counted
+  jq -cn --arg q "$q" --arg old "$(date -ud "@$((T0 - 3 * 86400))" +%FT%TZ)" '
+    {slug: "a", project: "home-config", state: "queued", queued: $q, task: "x\nRoles: ci-host\nCommand: ansible-playbook playbooks/site.yml --limit ms-a2,razer-laptop --tags ci"},
+    {slug: "b", project: "home-config", state: "done", status: "ok", queued: $q, finished: $q, task: "x\nRoles: all"},
+    {slug: "c", project: "home-config", state: "done", status: "failed", queued: $q, finished: $q, task: "x\nRoles: all"},
+    {slug: "d", project: "home-config", state: "done", status: "ok", queued: $old, finished: $old, task: "x\nRoles: all"},
+    {slug: "e", project: "home-config", state: "queued", queued: $q, task: "run the helm upgrade"}' > "$SANDBOX/items.json"
+  brow a lab/game-agent-1:1 WORKING > "$SNAP"
+  run sample_at 0
+  assert_success
+  grep -qxF -- "--since $(date -ud "@$((T0 - 2 * 86400))" +%F)" "$SANDBOX/items.json.args"   # epics_step reads it too, with no --since
+  run grep -v '^#' "$PROM_TEXTFILE_DIR/fleet_after_merge.prom"
+  assert_output "$(cat <<PROM
+agent_after_merge_open_since_seconds{project="home-config",item="a",inventory_host="ms-a2"} $T0
+agent_after_merge_open_since_seconds{project="home-config",item="a",inventory_host="razer-laptop"} $T0
+agent_after_merge_applied_seconds{project="home-config",item="b",inventory_host="all"} $T0
+PROM
+)"
+  # the control: an unreadable queue removes the file, so ConvergenceDrift fires instead of trusting an old list
+  export BENCH_ALL_ITEMS_CMD=false
+  run sample_at 600
+  assert_success
+  assert_output --partial "fleet_after_merge.prom removed"
+  [ ! -e "$PROM_TEXTFILE_DIR/fleet_after_merge.prom" ]
+}

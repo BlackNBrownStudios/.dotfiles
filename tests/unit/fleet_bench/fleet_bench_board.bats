@@ -127,3 +127,69 @@ setup_board() {
   run cat "$SANDBOX/err"
   assert_output --partial 'notes doctor --projects failed'
 }
+
+# tree_fixture: one epic holding an agent row (one a queue item works), a human row with a capability key, a
+# sub-row and a row of another board; a row whose epic is closed; an epic with no open row; two rows whose
+# parents loop; a closed row and a focus-lane line
+tree_fixture() {
+  jq -c '.rows = [
+    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-100", type: "epic", priority: "high", text: "epic(a): the epic"},
+    {profile: "personal", project: "game", lane: "agent", state: "doing", id: "g-3", type: "fix", priority: "high", prio_why: "fault", parent: "g-100", text: "fix(c): live item #high"},
+    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-7", type: "feat", priority: "low", prio_why: "upkeep", parent: "g-3", text: "feat(g): sub | row <!-- id:g-7 -->"},
+    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-5", type: "run", priority: "normal", requested: true, prio_why: "feature", parent: "g-100",
+     details: ["capability: release-button ; step: press it"], text: "run(r): a human row"},
+    {profile: "bnb", project: "other", lane: "agent", state: "open", id: "o-2", type: "fix", priority: "normal", parent: "g-100", text: "fix(o): other board row"},
+    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-10", type: "fix", priority: "high", parent: "g-11", text: "fix(l): loop a"},
+    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-11", type: "fix", priority: "high", parent: "g-10", text: "fix(l): loop b"},
+    {profile: "personal", project: "game", lane: "agent", state: "open", id: "g-1", type: "fix", priority: "urgent", parent: "g-999", text: "fix(a): epic closed"},
+    {profile: "personal", project: "game", lane: "human", state: "open", id: "g-200", type: "epic", priority: "normal", text: "epic(b): empty epic"},
+    {profile: "personal", project: "game", lane: "agent", state: "done", id: "g-6", type: "fix", priority: "high", parent: "g-100", text: "a closed row"},
+    {profile: "personal", project: "journal", lane: "focus", state: "open", id: "", text: "a focus line"}]' <<<'{}' > "$SANDBOX/board.json"
+}
+
+@test "board --tree: every open row of both lanes under its epic, with who acts and why" {
+  setup_board
+  tree_fixture
+  printf '#!/usr/bin/env bash\necho %q\n' '{"row":"game:g-3","slug":"g-3-item"}' > "$SANDBOX/bin/items-stub"
+  BENCH_NOW=$T0 run "$SUBJECT" board --tree
+  assert_success
+  assert_line --partial 'board tree '
+  assert_line --partial ': 9 open rows, 6 agent and 3 yours, 2 of them epics'
+  assert_line '### personal/game'
+  assert_line '| g-100 | epic(a): the epic | open | high | agent, you | - |'
+  assert_line '| g-3 | + fix(c): live item | doing | high | agent: g-3-item | fault |'
+  assert_line '| g-7 | + + feat(g): sub / row | open | low | agent | upkeep |'
+  assert_line '| g-5 | + run(r): a human row | open | normal | you: release-button | feature, requested |'
+  assert_line '| g-200 | epic(b): empty epic | open | normal | - | - |'
+  assert_line '| - | (no open epic) | | | | |'
+  assert_line '| g-1 | + fix(a): epic closed | open | urgent | agent | - |'
+  assert_line '| o-2 | + fix(o): other board row [bnb/other] | open | normal | agent | - |'
+  # rows whose parents loop are listed apart, never lost
+  assert_line '### not under an open root (a parent loop, or deeper than 8)'
+  assert_line '| g-10 | fix(l): loop a [personal/game] | open | high | agent | - |'
+  assert_line '| g-11 | fix(l): loop b [personal/game] | open | high | agent | - |'
+  # the closed row and the focus line are not on it
+  refute_line --partial 'g-6'
+  refute_line --partial 'focus line'
+}
+
+@test "board --tree: an epic is listed before its rows and the queue it cannot read names no item (negative control)" {
+  setup_board
+  tree_fixture
+  export BENCH_ITEMS_CMD=false
+  BENCH_NOW=$T0 run "$SUBJECT" board --tree
+  assert_success
+  assert_line '| g-3 | + fix(c): live item | doing | high | agent | fault |'
+  run grep -n -e '^| g-100 ' -e '^| g-3 ' <<<"$output"
+  assert_line --index 0 --partial 'g-100'
+}
+
+@test "board --tree: refuses --json, --vs and --oldest" {
+  setup_board
+  run "$SUBJECT" board --tree --json
+  assert_failure 2
+  run "$SUBJECT" board --tree --oldest 3
+  assert_failure 2
+  run "$SUBJECT" board --tree --vs /dev/null
+  assert_failure 2
+}

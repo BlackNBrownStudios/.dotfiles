@@ -143,17 +143,17 @@ AP_DOES="$AP_ARGV"'def does: if .verb == "mem0" then "post to mem0, verbatim: " 
   else argv | join(" ") end;'
 
 # mem0_post <fact>: store it in mem0 as written (infer false: the extractor drops a dense fact and
-# still answers 200), and print the new memory ids. The key is read from sops at this moment and
-# goes to curl on stdin (-K -), so no record, file or process list ever holds it.
+# still answers 200), and print the new memory ids. The credentials are read from sops at this moment
+# (mem0_curl_auth) and go to curl on stdin (-K -), so no record, file or process list ever holds it.
 mem0_post() {
-  local key body out ids
+  local auth body out ids
   # shellcheck source=/dev/null
   . "$AP_MEM0_LIB" || { echo "no mem0 lib at $AP_MEM0_LIB" >&2; return 1; }
   mem0_load || return 1   # ~/.config/agentctl/mem0.env, or MEM0_ENV
-  key="$(mem0_key)" || return 1
+  auth="$(mem0_curl_auth)" || return 1
   body="$(jq -cn --arg c "$1" --arg u "$MEM0_USER_ID" \
     '{messages: [{role: "user", content: $c}], user_id: $u, infer: false}')"
-  out="$(printf 'header = "X-API-Key: %s"\n' "$key" | curl -fsS --connect-timeout 10 --max-time 30 -K - -X POST "$MEM0_BASE_URL/memories" \
+  out="$(printf '%s\n' "$auth" | curl -fsS --connect-timeout 10 --max-time 30 -K - -X POST "$MEM0_BASE_URL/memories" \
     -H 'Content-Type: application/json' --data-binary "$body")" || return 1
   ids="$(jq -r '[.results[]? | select(.event == "ADD") | .id] | join(" ")' <<<"$out" 2>/dev/null)"
   [ -n "$ids" ] || { echo "mem0 stored nothing: $out" >&2; return 1; }

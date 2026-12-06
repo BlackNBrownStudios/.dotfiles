@@ -637,6 +637,16 @@ pub fn watch_dirs(home: &str, var: impl Fn(&str) -> String) -> (PathBuf, PathBuf
     )
 }
 
+/// Where `watch-companion-loop quarantine` keeps each watch's quarantine: what `SENTINEL_QUARANTINE`
+/// says, else the store every machine clones, so whichever machine holds the fleet lease reads the one
+/// record (sentinel-watch.sh `watch_quarantine_dir`; ar-7628).
+pub fn quarantine_dir(home: &str, var: impl Fn(&str) -> String) -> PathBuf {
+    Some(var("SENTINEL_QUARANTINE"))
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| Path::new(home).join(".agent/quarantine"))
+}
+
 /// How much of a red watch's probe output a row carries.
 pub const EVIDENCE_LINES: usize = 20;
 

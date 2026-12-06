@@ -28,6 +28,9 @@ PR_ROW = 3
 PR_STATES = ("open", "merged", "closed", "all")
 PR_OPTS = {"--state", "--since", "--branch"}
 RED = FAILED + ("cancelled", "action_required", "startup_failure")  # pr-ci.sh's red_re
+# pr_checks' raw-line picks: every sha and run id a ledger line names, nested ones too, so the pick is a superset.
+SHA_RE = re.compile(r'"sha":\s*"([^"]+)"')
+RUN_ID_RE = re.compile(r'"run_id":\s*"?(\d+)')
 # so_pr_index's revert word: "revert-safe" is not one, and "reverted in #N" names the reverter.
 REVERT_RE = r"(?i)\brevert(s|ed|ing)?(?![-\w])(?!\s+(in|by)\b)"
 
@@ -310,29 +313,34 @@ def pr_checks(forge, repo, rows):
     """Each PR's CI on its head commit, from the run ledger: `ci` NONE, PENDING, FAIL or PASS (the
     newest run of each workflow file, a workflow_dispatch run aside: a PR's checks never hold one,
     fleet-sessions' gate_ci folds those in), and `red`, the failed runs' failed job ids from the job
-    archive, comma-separated, `-` for a run the archive has no jobs of yet."""
+    archive, comma-separated, `-` for a run the archive has no jobs of yet. Only the run lines naming a
+    head sha and the job lines naming a failed run are parsed (read_ledger's pick): parsing every line of
+    the repo in both files was 6.5 of the 7.2 s a `prs --checks` of 4,677 PRs took (ar-7540)."""
     shas = {r.get("head_sha") for r in rows} - {None}
-    last, _, _ = read_ledger(f'"repo":"{repo.lower()}"')
+    last, _, _ = read_ledger(f'"repo":"{repo.lower()}"', pick=lambda line: any(h in shas for h in SHA_RE.findall(line)))
     newest = newest_attempts((r for r in (last or {}).values()
                               if r["forge"] == forge and r["repo"].lower() == repo.lower() and r.get("sha") in shas
                               and r.get("event") != "workflow_dispatch"), key=lambda r: (r["sha"], r["id"]))
     by_wf = {}  # sha -> workflow file -> its newest run
     for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
         by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
-    jobs = None
-    for p in rows:
+    failed_of = {}  # row index -> its head's failed runs
+    for i, p in enumerate(rows):
         runs = list(by_wf.get(p.get("head_sha"), {}).values())
         failed = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") in RED]
         p["ci"] = ("NONE" if not runs else "PENDING" if any(r.get("status") != "completed" for r in runs)
                    else "FAIL" if failed else "PASS")
-        ids = []
         if p["ci"] == "FAIL":
-            if jobs is None:
-                jobs = read_ledger(f'"repo":"{repo.lower()}"', JOBS_LEDGER, job_key)[0] or {}
-            for r in failed:
-                rec = jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1))
-                ids += [str(j["id"]) for j in (rec or {}).get("jobs") or [] if j.get("conclusion") in RED] if rec else ["-"]
-        p["red"] = ",".join(ids) or "-"
+            failed_of[i] = failed
+    ids = {str(r["id"]) for runs in failed_of.values() for r in runs}
+    jobs = (read_ledger(f'"repo":"{repo.lower()}"', JOBS_LEDGER, job_key,
+                        pick=lambda line: any(i in ids for i in RUN_ID_RE.findall(line)))[0] or {}) if ids else {}
+    for i, p in enumerate(rows):
+        red = []
+        for r in failed_of.get(i, []):
+            rec = jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1))
+            red += [str(j["id"]) for j in (rec or {}).get("jobs") or [] if j.get("conclusion") in RED] if rec else ["-"]
+        p["red"] = ",".join(red) or "-"
 
 
 def prs(argv, t):

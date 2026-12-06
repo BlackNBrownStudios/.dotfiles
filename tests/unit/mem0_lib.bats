@@ -41,6 +41,22 @@ stub_sops() { printf '#!/bin/sh\necho "MEM0_API_KEY: \\"%s\\""\n' "$1" > "$BATS_
   assert_output --partial "no mem0 key could be read from /x"
 }
 
+@test "mem0_curl_auth sends the key, and the Access pair only when the secret holds both" {
+  stub_sops m0sk_abc
+  MEM0_SECRET=/x run bash -c ". '$LIB'; mem0_curl_auth"
+  assert_success
+  assert_output 'header = "X-API-Key: m0sk_abc"'
+  printf '#!/bin/sh\necho "MEM0_API_KEY: \\"m0sk_abc\\""\necho "CF_ACCESS_CLIENT_ID: \\"id.access\\""\necho "CF_ACCESS_CLIENT_SECRET: \\"s3c\\""\n' > "$BATS_TEST_TMPDIR/bin/sops"
+  MEM0_SECRET=/x run bash -c ". '$LIB'; mem0_curl_auth"
+  assert_success
+  assert_output 'header = "X-API-Key: m0sk_abc"
+header = "CF-Access-Client-Id: id.access"
+header = "CF-Access-Client-Secret: s3c"'
+  stub_sops "not a key"
+  MEM0_SECRET=/x run bash -c ". '$LIB'; mem0_curl_auth"
+  assert_failure
+}
+
 # .ai-rc is sourced by every interactive shell: only the key may reach the environment.
 ai_rc_home() {
   H="$BATS_TEST_TMPDIR/home"

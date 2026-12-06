@@ -90,10 +90,11 @@ dispatch_tag() {
 
 # new_session <server> <session> <window> <cwd> <cmd> -> a new tmux session running cmd, its pane id on stdout. Under
 # systemd the tmux server this may create starts in a scope of its own: a server left in the dispatch unit's
-# cgroup would make every human shell in it a machine caller (agent-panel caller).
+# cgroup would make every human shell in it a machine caller (agent-panel caller). That server takes none of
+# this process's lock descriptors (no_inherit).
 new_session() {
   local wrap=(); [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
-  "${wrap[@]}" tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
+  no_inherit "${wrap[@]}" tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
 }
 
 # start_harness <item json> -> the harness a start with no --harness runs (a hand start, or a run pass that
@@ -208,7 +209,8 @@ start_lock_item() {
   verdict=${START_VERDICT:-}; [ -n "$verdict" ] || [ -n "$model" ] || verdict=$(lane_pick "$item" "$harness")
   # One start of a queue item at a time, from the queued check until the item is running: on
   # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. fd 7
-  # closes when this item is running, or when the caller (start_item, or the process) ends.
+  # closes when this item is running, or when the caller (start_item, or the process) ends. A child that
+  # can outlive the start (wt new, which may start the tmux server) runs under no_inherit, or it holds fd 7 on.
   mkdir -p "$DIR"; exec 7>"$DIR/.start.lock"
   flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start held the queue lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
   return 0
@@ -364,7 +366,7 @@ start_fresh() {
   # dispatcher's pick linked this machine's, and a worker's were left on the theme picker (razer-laptop,
   # 2026-11-18).
   [ -z "$host" ] || [ "$harness" != claude ] || fleet_host_run "$host" claude-acct link >/dev/null || say "start: claude-acct link failed on $host; its pane may open on a first-run screen"
-  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
+  session=$({ [ -n "$host" ] || cd "$cwd"; } && WT_NEW_CMD="$cmd" no_inherit wt new ${host:+--host "$host"} ${base:+--base "$base"} --server "$server" --detach -c "$cwd" | tail -1)
   [ -n "$session" ] || { say "wt new failed for queue item $item; it stays queued"; return 1; }
   size=$(item_size "$it")
   # A sandboxed run of anything but a canary or a direct one is a trainee's (sandbox_item_why): `trainee:`

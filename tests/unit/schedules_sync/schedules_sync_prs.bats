@@ -508,6 +508,31 @@ EOF
   assert_success
 }
 
+@test "sync --local: off the lease holder a pass writes the ledger and state, never the PR store or a wake (ar-7618)" {
+  jq '.trackers.work = {github: "o/work", prsOnly: true}' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  prs_page o/game "$(gh_pr 4 closed 2025-11-06T10:00:00Z feat-g)"
+  prs_page o/work "$(gh_pr 5 closed 2025-11-06T10:00:00Z feat-w)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync --local
+  assert_success
+  assert_output "$STATE"
+  run jq -r '.repos | keys | join(" ")' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output 'github:o/empty github:o/game'
+  run jq -c '[.repos[].repo]' "$STATE"
+  assert_output '["o/game","o/empty"]'
+  run grep -c '/pulls?' "$GHD/calls"
+  assert_output 0
+  [ ! -e "$PRS" ]
+  # the holder's pass, the negative control: the same fixtures fill the PR store
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/work
+  assert_success
+  assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[5]'
+  run "$SUBJECT" sync --local --fill-since 2025-11-06T00:00:00Z
+  assert_failure 2
+}
+
 @test "run-tags: a finished dispatched release run's log names its tag or upload, appended once; the ledger is untouched" {
   mkdir -p "$(dirname "$LEDGER")"
   rt() { printf '{"forge":"github","repo":"o/game","id":%s,"attempt":1,"workflow":"%s","path":".github/workflows/%s","event":"%s","status":"%s"}\n' "$@" >> "$LEDGER"; }

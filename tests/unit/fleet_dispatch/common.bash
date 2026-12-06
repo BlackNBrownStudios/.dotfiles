@@ -441,7 +441,7 @@ kinds_match() {
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
     and (.rung | IN("build", "propose", "human")) and (.exit | type) == "string"
-    and (.enabled | type) == "boolean" and (.human_only // false | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
+    and (.enabled | type) == "boolean" and (.human_only // false | type) == "boolean" and (.trainee // false | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
   # The project's stage decides where a row dispatches (dispatchable), so no kind repeats it.
   jq -e 'to_entries | all(.value | has("stages") or has("off") | not)' "$1" >/dev/null || { echo "an entry has stages or off: the stage is dispatchable's"; return 1; }
 }

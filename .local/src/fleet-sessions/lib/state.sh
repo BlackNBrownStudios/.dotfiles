@@ -360,7 +360,7 @@ pass() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   set -m
-  collect < /dev/null > "$CACHE/rows" &
+  prof collect collect < /dev/null > "$CACHE/rows" &
   PASS_PID=$!
   set +m
   wait "$PASS_PID"

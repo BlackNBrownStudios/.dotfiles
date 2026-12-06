@@ -33,7 +33,8 @@ aged() {
   [ ! -e "$HOME/tmux.calls" ] || assert_equal "$(starts)" 0
   [ ! -e "$HOME/run.args" ]
   assert_equal "$(outcome)" WORKED
-  assert_equal "$(cat "$HOME/sessions.calls")" --write
+  assert_equal "$(cat "$HOME/refresh.calls")" start
+  [ ! -e "$HOME/sessions.calls" ]   # the one writer refreshes it, never a pass of the shepherd's own (ar-7540)
   [ ! -e "$HOME/pages" ]
   # Negative control: one line due starts the pass, and a pass given nothing to move is NOOP
   doc "[$(row a STALLED false false)]"
@@ -845,7 +846,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   run checked
   assert_success
   assert_line 'nudge STALLED: a f-a'
-  assert_equal "$(cat "$HOME/sessions.calls")" --write
+  assert_equal "$(cat "$HOME/refresh.calls")" start
   [ ! -e "$FLEET_SHEPHERD_DIR/.pass" ]
 }
 
@@ -859,7 +860,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "check exits 2 when the document cannot be refreshed, and run records FAILED with a pass started" {
-  stub fleet-sessions 'exit 1'
+  export STUB_REFRESH_FAIL=1
   run checked
   assert_failure 2
   run "$SH" run

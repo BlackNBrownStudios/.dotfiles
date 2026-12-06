@@ -146,7 +146,7 @@ takeover_sample() {
         n="$(awk -F'\t' -v b="$branch" '$1 == "close" && $2 == b { n++ } END { print n + 0 }' "$TAKEOVERS")"
         printf 'close\t%s\t%s\t%s\n' "$branch" "$now" "$sid" >> "$TAKEOVERS"
         cmd_log "takeover: $target: closed its window, quiet ${idle}m past its nudge; item $item takes branch $branch over (try $((n + 1)) of $FLEET_SHEPHERD_TAKEOVER_TRIES)" >/dev/null
-        acted=1
+        acted=$EPOCHSECONDS
         continue
       fi
       why="closing its window failed (exit $rc)"
@@ -161,7 +161,7 @@ takeover_sample() {
     | [.session_id, .target, .pane, ((.fact // "-") | tostring | gsub("[\t\n]"; " ")), ((.idle_min // 0) | floor),
        (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-")]
     | map(tostring | if . == "" then "-" else gsub("[\t\n]"; " ") end) | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # close_items_sample: the only-item step's named step, done. A row whose only blocker is its own queue
@@ -182,7 +182,7 @@ close_items_sample() {
     [ -z "$(find "$failed/$sid.$slug" -mmin "-$FLEET_IDLE_CLOSE_MIN" 2>/dev/null)" ] || continue
     rc=0; out="$(AGENT_QUEUE_START=0 agent-queue move "$slug" done --status ok --if running 2>&1)" || rc=$?
     case "$rc" in
-      0) acted=1; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
+      0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
@@ -192,7 +192,7 @@ close_items_sample() {
         and ((if .bucket == "PARKED" then (.idle_min // 0) else ([.idle_min // 0, .age_min // 0] | min) end) >= $idle)
         and all(.session_id, .target; type == "string" and . != "" and (test("[\t\n]") | not)))
     | . as $r | $r.close.items[] | [$r.session_id, $r.target, .] | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # close_page <sid> <target> <fact>: the page for a window close that failed. Once per session: nothing
@@ -282,7 +282,7 @@ close_sample() {
       wdc=("$wd"); [ "$host" = - ] || wdc=(sh -c 'exec "$HOME/.local/src/tmux/wind-down.sh" "$@"' wind-down)
       rc=0; pane_run "$host" "${wdc[@]}" close --server "$server" --pane "$pane" --sid "$sid" >/dev/null 2>&1 || rc=$?
       if [ "$rc" = 0 ]; then
-        acted=1
+        acted=$EPOCHSECONDS
         cmd_log "close: $target: closed its window, $how ($fact)" >/dev/null
       elif [ "$host" != - ] && [ "$rc" = 255 ]; then
         # ssh's own failure, not the close's: the next check tries again.
@@ -301,13 +301,13 @@ close_sample() {
     # into; nothing was typed, so the claim goes back and the next check types it.
     rc=0; pane_run "$host" agent-panel send --wait 0 --pane "$server/$pane" "$cmd" >/dev/null 2>&1 || rc=$?
     case "$rc" in
-      0) acted=1; cmd_log "close: $target $close: typed $cmd ($fact)" >/dev/null ;;
-      3) acted=1; cmd_log "close: $target $close: typed $cmd, but its Enter was not taken; the window close, ${FLEET_IDLE_CLOSE_MIN}m on if it is still due, carries it" >/dev/null ;;
-      "$EX_TEMPFAIL") fleet-sessions mark --release "$sid" && acted=1
+      0) acted=$EPOCHSECONDS; cmd_log "close: $target $close: typed $cmd ($fact)" >/dev/null ;;
+      3) acted=$EPOCHSECONDS; cmd_log "close: $target $close: typed $cmd, but its Enter was not taken; the window close, ${FLEET_IDLE_CLOSE_MIN}m on if it is still due, carries it" >/dev/null ;;
+      "$EX_TEMPFAIL") fleet-sessions mark --release "$sid" && acted=$EPOCHSECONDS
           cmd_log "close: $target $close: another send held its pane; the next check types it" >/dev/null ;;
       # ssh failed (255). A link dropped after the keys landed would see them typed twice, but by
       # then the pane is busy or gone, and the next check types only into an idle, empty prompt.
-      255) fleet-sessions mark --release "$sid" && acted=1
+      255) fleet-sessions mark --release "$sid" && acted=$EPOCHSECONDS
           cmd_log "close: $target $close: its machine did not answer over ssh; the next check types it" >/dev/null ;;
       *) cmd_log "close: $target $close: marked, but typing $cmd failed ($rc); the window close, ${FLEET_IDLE_CLOSE_MIN}m on if it is still due, carries it" >/dev/null ;;
     esac
@@ -318,7 +318,7 @@ close_sample() {
        ([(.blockers // [])[] | strings | capture("^open ask (?<id>[A-Za-z0-9_-]+)$").id] | join(",") | if . == "" then "-" else . end),
        ((.asks // 0) | floor)]
     | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # reopen_own_asks <sid> <ids|-> <asks>: set each of the session's open asks (comma separated) to

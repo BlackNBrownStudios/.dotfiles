@@ -5,7 +5,8 @@
 #   fleet-bench sample           one sample: progress line per live session, a new ETA for
 #                                any session whose phase moved, score any that finished,
 #                                the window per project as fleet_bench.prom, and each project's
-#                                state and open release window as fleet_projects.prom
+#                                state and open release window as fleet_projects.prom, and the
+#                                hosts each after-merge apply item owns as fleet_after_merge.prom
 #   fleet-bench eta [--json]     the latest ETA per live session
 #   fleet-bench report           live table, ETA accuracy so far, when the sampler last ran
 #   fleet-bench accuracy --json  per basis: how far its raw ETAs ran, and the factor new ones get
@@ -78,11 +79,12 @@
 #                                origin, else the #from/ a triage carried in, else self-check, else the writer; below the first logged
 #                                id "pre-log"), with each source's arrivals per day over N days (INFLOW_DAYS, 14), how they ended
 #                                (closed by PR, done with no PR, dropped, dup, still open) and the age of its open rows; --json lists each source's open_ids
-#   fleet-bench board [--json] [--vs FILE] [--oldest N]
+#   fleet-bench board [--json] [--vs FILE] [--oldest N] | --tree
 #                                the board-cleanup report: per board, the open agent-lane rows by category (priority, doing with no
 #                                live queue item, untriaged, no detail, no brief, no points, no epic, older than 14 and 30 days,
 #                                notes doctor findings), the room and chain lines, and the N oldest rows (BOARD_OLDEST, 5);
-#                                --vs reads an earlier --json and prints before against after
+#                                --vs reads an earlier --json and prints before against after; --tree lists every open row of
+#                                both lanes as epic trees per board, with who acts on each (you, agent and its item) and why
 #   fleet-bench churn [--days N] [--json|--check]
 #                                agent-runtime's churn a local day (N, default 7, complete days and today so far): dotfiles merges, rows
 #                                filed, closed, dropped, reopened and filed straight by a session; the rows behind the churn_* KPIs.
@@ -508,6 +510,7 @@ FIX_SINCE=0; if [[ "${SENTINEL_SINCE:-}" =~ ^[0-9]+$ ]]; then FIX_SINCE=$SENTINE
 : "${BENCH_RUNS_TSV:=${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/runs.tsv}"
 : "${BENCH_ROADMAP_CMD:=notes projects --roadmap}"   # given <project> --json: open and closed epics, leaf rows
 : "${BENCH_ALL_ITEMS_CMD:=agent-queue list --json --state all}"   # every item, done included: an epic's items and PRs
+AFTER_MERGE_DAYS=2   # after_merge_prom: the closed apply items it lists; ConvergenceDrift reads only a dry run under 2 days old
 DIR="${FLEET_BENCH_DIR:-$HOME/.agent/bench}"
 PROGRESS="$DIR/progress.jsonl"   # the live tail of the session samples; the sealed segments: src/fleet-bench/progress.sh
 ESTIMATES="$DIR/estimates.jsonl"
@@ -1262,9 +1265,11 @@ def gap: (.threshold | fabs | if . == 0 then 1 else . end) as $d
 # (playground-train-stuck: ar-3447 closed 2026-11-22 recording #3091, merged by ar-2940's landing,
 # and its next trip went 17h with no item while 44 PRs waited in landing-queue, ar-5294).
 # CAUSE_JQ: the cause's items ($c, its " cause:<id> " tag) and of those its tries ($trip, or "" for
-# the whole window), shared so cause_slugs names exactly what cause_tries counts.
+# the whole window), shared so cause_slugs names exactly what cause_tries counts; closed_ok, of tries, is one
+# that closed ok, an alert or owned route's owner for the trip (cause_tries) and why its row stays closed (triage_filed).
 CAUSE_JQ='def cause_items: [.[] | select((" " + (.tags // "") + " ") | contains($c))];
-def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];'
+def trip_tries: [.[] | select($trip == "" or ((.queued | ep) // 0) >= ($trip | tonumber))];
+def closed_ok: any(.[]; .state == "done" and .status == "ok");'
 
 # A cleanup item merges itself at any hour behind the red-fix gate (policy.md), so nobody is there
 # when it breaks something: these are its post-merge guard. Each red reads as one record naming
