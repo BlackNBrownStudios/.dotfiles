@@ -1,6 +1,6 @@
 //! The Flow tab's action menus (`actmenu`), one per record the page lists, each from what
 //! agent-web draws on that record: an item's from flow.json's `actions` for its state (the rail
-//! node's `actions`, `queue.js` `qBars`), a candidate's the backlog's Start, Sooner, Later,
+//! state's `actions`, `queue.js` `qBars`), a candidate's the backlog's Start, Sooner, Later,
 //! Priority and Drop (`candidates.js`), an inbox line's the triage buttons (`triage.js`) with the
 //! inbox's Propose, Apply and `#inbox/off` switches, and a rail stage's its hold switch
 //! (`flow.js`).
@@ -32,13 +32,13 @@ fn row(name: &str, kv: &[(&str, &str)]) -> Option<Entry> {
     action_table::find(name).map(|d| Entry::row(&d, args(kv)))
 }
 
-/// The rows flow.json lists for a row in `i`'s state: the rail node of that state's `actions`.
+/// The rows flow.json lists for a row in `i`'s state: the rail's `actions` for that state id.
 pub fn actions_of(rail: &Rail, i: &Item) -> Vec<String> {
     let key = serde_json::to_value(i.state)
         .ok()
         .and_then(|v| v.as_str().map(String::from))
         .unwrap_or_default();
-    rail.node(&key).map_or(vec![], |n| n.actions.clone())
+    rail.actions.get(&key).cloned().unwrap_or_default()
 }
 
 /// The live session a session row on item `slug` acts on: the one unparked pane whose queue
