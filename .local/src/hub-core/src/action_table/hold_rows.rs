@@ -43,7 +43,8 @@ fn batch_take() -> Def {
     }
 }
 
-/// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day.
+/// `agent-hold set <resource> --by human --until` for any resource: it ends on its own within a day,
+/// or with hours `released` stands until the human releases it (the Flow switch's offer, ar-7723).
 fn hold_set() -> Def {
     Def {
         name: "hold-set",
@@ -57,9 +58,15 @@ fn hold_set() -> Def {
         params: &[NAME, HOURS, REASON],
         cli: &["agent-hold set"],
         build: Build::Do(|_, a, ctx| {
-            let hours = a["hours"]
-                .parse::<u32>()
-                .map_err(|_| "hold-set: hours is not a number".to_string())?;
+            let hours = match a["hours"].as_str() {
+                settings_live::UNTIL_RELEASED => None,
+                h => Some(h.parse::<u32>().map_err(|_| {
+                    format!(
+                        "hold-set: hours is a number or {}",
+                        settings_live::UNTIL_RELEASED
+                    )
+                })?),
+            };
             let held = (ctx.holds)();
             if let Some(e) = held.error {
                 return Err(e);
@@ -82,7 +89,7 @@ fn hold_set() -> Def {
     }
 }
 
-/// `agent-hold release <resource>` for a hold in force that is not a claim.
+/// `agent-hold release <resource> --by human` for a hold in force that is not a claim.
 fn hold_release() -> Def {
     Def {
         name: "hold-release",

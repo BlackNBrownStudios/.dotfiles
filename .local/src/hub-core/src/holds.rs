@@ -2,8 +2,9 @@
 //! (`~/.agent/holds`, `AGENT_HOLD_DIR`), for Alerts (one red row each) and Home's Needs you (the
 //! ones the human set). A standing hold is a resource hold, or any hold `by: human`, set
 //! `STANDING_SECS` ago or longer; a load hold (the shepherd lifts it) and a claim (it ends with its
-//! skill) never stand, and nor does a hold with an `until:` (every hold by: human has one since
-//! ar-6059): it ends on its own, so it never waits on the human. The rule is `agent-hold aged`'s, whose `hold-age` watch pages the same holds
+//! skill) never stand, and nor does a hold with an `until:`: it ends on its own, so it never waits
+//! on the human. A hold by: human with no until is one they set until released (ar-7723), so it
+//! stands only after `HUMAN_STANDING_SECS`, the week the plan names as its reminder. The rule is `agent-hold aged`'s, whose `hold-age` watch pages the same holds
 //! (ar-4645). A hold forgotten for days kept its resource from every session and nobody saw it.
 //! A chore hold (`by: agent-ask`, set for a physical action) never stands while its sheet row is
 //! open: the row is the chore's record (`chore_open`, agent-hold's `chore_row_open`, ar-4665).
@@ -14,6 +15,10 @@ use serde_json::{json, Value};
 
 /// How long a hold stands before it is red: `agent-hold aged`'s default, one day.
 pub const STANDING_SECS: i64 = 86400;
+
+/// How long a hold the human set until released stands before it is red: `agent-hold aged`'s
+/// `HUMAN_RELEASED_AGE_DAYS`, seven days.
+pub const HUMAN_STANDING_SECS: i64 = 7 * 86400;
 
 /// The `by:` a hold the human set carries.
 pub const HUMAN: &str = "human";
@@ -77,14 +82,16 @@ impl Hold {
     }
 
     /// True when only the human ends it, it has no until, and it has stood `STANDING_SECS` since
-    /// it was set. A since that does not read stands: it is as old as anything, as `agent-hold
+    /// it was set (`HUMAN_STANDING_SECS` for one by: human). A since that does not read stands: it is as old as anything, as `agent-hold
     /// aged` reads it.
     pub fn standing(&self, now: i64) -> bool {
         let theirs = self.kind == "resource" || (self.kind != "claim" && self.human());
-        theirs
-            && !self.ends
-            && !self.chore_open
-            && self.since.is_none_or(|t| now - t >= STANDING_SECS)
+        let after = if self.human() {
+            HUMAN_STANDING_SECS
+        } else {
+            STANDING_SECS
+        };
+        theirs && !self.ends && !self.chore_open && self.since.is_none_or(|t| now - t >= after)
     }
 
     /// Whole days since it was set, none when its since does not read.
@@ -223,11 +230,11 @@ mod tests {
         // The human's 4-day-old lockdown with an until: it ends by itself, so it waits on nobody.
         let ends = Hold {
             ends: true,
-            ..hold("resource", HUMAN, 4 * 86400)
+            ..hold("resource", HUMAN, 8 * 86400)
         };
         assert!(!ends.standing(NOW));
         // Negative control: the same hold with no until stands.
-        assert!(hold("resource", HUMAN, 4 * 86400).standing(NOW));
+        assert!(hold("resource", HUMAN, 8 * 86400).standing(NOW));
         let parse = |t: &str| {
             Hold::parse(
                 "critical",
@@ -242,10 +249,13 @@ mod tests {
     }
 
     #[test]
-    fn a_resource_or_human_hold_stands_after_a_day_and_a_load_hold_or_claim_never_does() {
+    fn a_resource_hold_stands_after_a_day_one_the_human_set_until_released_after_a_week() {
         assert!(hold("resource", "fleet-dispatch", 2 * 86400).standing(NOW));
-        assert!(hold("load", HUMAN, 86400).standing(NOW));
-        assert!(!hold("resource", HUMAN, 86399).standing(NOW));
+        assert!(!hold("resource", "fleet-dispatch", 86399).standing(NOW));
+        // By: human with no until is set until released (ar-7723): its reminder is the week.
+        assert!(hold("load", HUMAN, 7 * 86400).standing(NOW));
+        assert!(!hold("resource", HUMAN, 2 * 86400).standing(NOW));
+        assert!(!hold("resource", HUMAN, 7 * 86400 - 1).standing(NOW));
         // Negative controls: the shepherd lifts a load hold, and a claim ends with its skill.
         assert!(!hold("load", "fleet-pace", 9 * 86400).standing(NOW));
         assert!(!hold("claim", HUMAN, 9 * 86400).standing(NOW));

@@ -58,6 +58,21 @@ fn a_hold_is_set_on_any_resource_for_a_span_and_released_only_when_in_force() {
         said,
         ["agent-hold set unity --by human --kind resource --until @15400 -- deploy"]
     );
+    // The Flow switch's "until released": the hold has no end, so only a release ends it.
+    let (r, said) = ran(
+        "hold-set",
+        &[
+            ("target", "intake"),
+            ("hours", "released"),
+            ("reason", "closed"),
+        ],
+        false,
+    );
+    assert!(r.is_ok());
+    assert_eq!(
+        said,
+        ["agent-hold set intake --by human --kind resource --until released -- closed"]
+    );
     // Negative controls: a span not offered, a flag for a resource, hours that are no number,
     // and a resource already held (a re-set drops grants; a claim is one session's).
     for kv in [
@@ -73,7 +88,7 @@ fn a_hold_is_set_on_any_resource_for_a_span_and_released_only_when_in_force() {
     }
     let (r, said) = ran("hold-release", &[("target", "critical")], true);
     assert!(r.is_ok());
-    assert_eq!(said, ["agent-hold release critical"]);
+    assert_eq!(said, ["agent-hold release critical --by human"]);
     assert!(ran("hold-release", &[("target", "critical")], false)
         .0
         .is_err());

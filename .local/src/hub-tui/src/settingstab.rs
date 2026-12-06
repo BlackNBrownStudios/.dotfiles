@@ -4,7 +4,7 @@
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
 //! the registry groups. Intake: today's counts, the intake and queue caps and each project's intake
 //! and inbox. Projects: each project's dispatch, share and focus. Apps: a pointer, agent-web only.
-//! Switches: each stage's switch, the machine mode and the holds (the `runners` hold stops the runners). Watches: the Sentinel watches.
+//! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
@@ -47,7 +47,7 @@ fn failed_read(r: &Read, on: &str) -> bool {
     match on {
         "intake" => r.page.error.is_some() || r.page.intake.error.is_some(),
         "projects" => r.page.projects.error.is_some(),
-        "switches" => l.stages.error.is_some() || l.mode.error.is_some() || l.holds.error.is_some(),
+        "switches" => l.mode.error.is_some() || l.holds.error.is_some(),
         "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
     }
@@ -389,53 +389,6 @@ fn mode_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     }
 }
 
-/// Each pipeline stage's switch: one row per stage of the registry, held or running.
-fn stages_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
-    let st = &l.stages;
-    if let Some(e) = &st.error {
-        out.push(failed(e, p, w));
-    }
-    if st.rows.is_empty() {
-        return;
-    }
-    out.extend(
-        Table {
-            header: vec!["STAGE", "FROM -> TO", "STATE", "BY", "SINCE", "WHY"],
-            rows: st
-                .rows
-                .iter()
-                .map(|r| {
-                    let (state, by, since, why) = match &r.held {
-                        Some(h) => (
-                            cell("held".to_string(), p.warn()),
-                            h.by.clone(),
-                            h.since.clone(),
-                            h.reason.text().to_string(),
-                        ),
-                        None => (
-                            "running".into(),
-                            String::new(),
-                            String::new(),
-                            String::new(),
-                        ),
-                    };
-                    vec![
-                        cell(r.stage.clone(), p.head()),
-                        r.path.clone().into(),
-                        state,
-                        by.into(),
-                        since.into(),
-                        why.into(),
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 2, 1, 3, 4, 5],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-}
-
 /// The holds: one row each, or none held.
 fn holds_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     if let Some(e) = &l.holds.error {
@@ -517,10 +470,18 @@ fn watches_lines(l: &Live, p: Palette, w: usize, out: &mut Vec<Line<'static>>) {
     }
 }
 
-/// Switches: each stage's switch, the machine mode and the holds. Read-only here.
+/// Switches: the machine mode and the holds, and a line to the Flow tab, where each stage's switch is
+/// (the stage holds in force named on it). Read-only here.
 fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![heading(format!("STAGES  {}", l.stages.rows.len()), p, w)];
-    stages_lines(l, p, w, &mut out);
+    let held = match l.holds.on_flow.as_slice() {
+        [] => String::new(),
+        on => format!(" (held now: {})", on.join(", ")),
+    };
+    let mut out = hint(
+        &format!("Each stage's switch is on its connector on the Flow tab{held}."),
+        p,
+        w,
+    );
     out.push(Line::raw(""));
     out.push(heading("MACHINE MODE".into(), p, w));
     mode_lines(l, p, w, &mut out);
@@ -528,7 +489,7 @@ fn switches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
     out.push(heading(format!("HOLDS  {}", l.holds.rows.len()), p, w));
     holds_lines(l, p, w, &mut out);
     out.push(Line::raw(""));
-    out.extend(hint("Change these in agent-web's Settings, or with agent-hold (a stage's hold, or runners to stop every runner) and machine-mode.", p, w));
+    out.extend(hint("Change these in agent-web's Settings, or with agent-hold (runners stops every runner) and machine-mode.", p, w));
     out
 }
 
@@ -790,10 +751,10 @@ mod tests {
                 can_release: true,
                 level: "ok",
             }],
+            on_flow: vec!["promote".into()],
             ..Holds::default()
         };
         Live {
-            stages: hub_core::stage_switch::Stages::of(Ok(agent_core::stages::fixture()), &holds),
             holds,
             mode: Mode {
                 mode: "quiet".into(),
@@ -836,11 +797,9 @@ mod tests {
         assert!(s.contains("quiet (low), set by hand"), "{s}");
         assert!(s.contains("the clock wants full"), "{s}");
         assert!(s.contains("HOLDS  1") && s.contains("deploy window"), "{s}");
-        // One row per registry stage; the held one says so.
-        let n = agent_core::stages::fixture().arrows.len();
-        assert!(s.contains(&format!("STAGES  {n}")), "{s}");
+        // A stage's switch is on Flow: one line there, naming the held one, and no stage table.
         assert!(
-            s.contains("agent backlog -> up next") && s.contains("held"),
+            s.contains("on the Flow tab (held now: promote)") && !s.contains("STAGES"),
             "{s}"
         );
         assert!(!s.contains("disk-full") && !s.contains("PACE"), "{s}");

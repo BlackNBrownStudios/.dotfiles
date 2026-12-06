@@ -1,7 +1,7 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
-//! page reads it and calls that writer instead of keeping a registry row. Each pipeline stage's switch
-//! (one row per stage of the stage registry, `stage_switch`), holds (`agent-hold`, the `runners` hold
-//! included), the machine mode (`machine-mode`) and a Sentinel watch's
+//! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`, the
+//! `runners` hold included; a stage's hold is its switch on the Flow tab's connector, so Settings
+//! names it there and lists only the rest, ar-7723), the machine mode (`machine-mode`) and a Sentinel watch's
 //! pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`). Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
 //! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
@@ -19,6 +19,8 @@ use crate::vocab::Level;
 
 /// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
 pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
+/// The `hours` of a hold the human keeps until they release it (`agent-hold set --until released`).
+pub const UNTIL_RELEASED: &str = "released";
 /// The longest a reason runs, in characters.
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
@@ -81,6 +83,9 @@ pub struct Holds {
     pub rows: Vec<HoldRow>,
     /// What a hold lasts, in hours, for the picker.
     pub hours: Vec<u32>,
+    /// The stage holds in force, left out of `rows`: each is its stage's switch, shown and changed on
+    /// the Flow tab's connector, so Settings names them and links there.
+    pub on_flow: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -153,8 +158,7 @@ pub struct Watches {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Live {
-    /// Each stage's switch: its hold, shown and set per stage.
-    pub stages: crate::stage_switch::Stages,
+    /// The holds in force but the stages' (`Holds::on_flow`).
     pub holds: Holds,
     pub mode: Mode,
     pub watches: Watches,
@@ -186,9 +190,9 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         })
         .collect();
     Holds {
-        error: None,
         rows,
         hours: HOLD_HOURS.to_vec(),
+        ..Holds::default()
     }
 }
 
@@ -315,11 +319,19 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     }
 }
 
-/// Read every switch: each section is its own store, so a failure is that section's error.
+/// Read every switch: each section is its own store, so a failure is that section's error. A stage's
+/// hold moves from the list to `on_flow`; with no registry to say which holds are stages, every hold
+/// stays listed (Flow says the registry is unreadable).
 pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
-    let holds = holds_of(paths, now);
+    let mut holds = holds_of(paths, now);
+    if let Ok(reg) = agent_core::stages::read_at(&paths.stages) {
+        let (flow, rest): (Vec<HoldRow>, Vec<HoldRow>) = std::mem::take(&mut holds.rows)
+            .into_iter()
+            .partition(|r| reg.arrows.iter().any(|a| a.hold == r.resource));
+        holds.on_flow = flow.into_iter().map(|r| r.resource).collect();
+        holds.rows = rest;
+    }
     Live {
-        stages: crate::stage_switch::Stages::of(agent_core::stages::read_at(&paths.stages), &holds),
         holds,
         mode: mode_of(runner),
         watches: watches_of(paths, now),
@@ -342,29 +354,32 @@ fn reason_of(raw: &str) -> Result<String, String> {
     })
 }
 
-/// A request to hold a resource for a span.
+/// A request to hold a resource for a span, or until the human releases it (`hours` None).
 #[derive(Clone, Debug, Default)]
 pub struct HoldReq {
     pub resource: String,
-    pub hours: u32,
+    pub hours: Option<u32>,
     pub reason: String,
 }
 
-/// `agent-hold set <resource> --by human --until @<epoch> <reason>`: the human's hold ends on its
-/// own within a day, as `agent-hold` demands of one set by the human (agent-web is no agent
-/// session, so it needs no quote).
+/// `agent-hold set <resource> --by human --until @<epoch>|released <reason>`: the human's hold ends
+/// on its own within a day, or stands until they release it, the two ends `agent-hold` takes of one
+/// set by the human (agent-web is no agent session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     if !crate::session_actions::is_word(&req.resource) {
         return Err(format!("{:?} is not a resource name", req.resource));
     }
-    if !HOLD_HOURS.contains(&req.hours) {
-        return Err(format!(
-            "a hold lasts {} hours",
-            HOLD_HOURS.map(|h| h.to_string()).join(", ")
-        ));
-    }
+    let until = match req.hours {
+        None => UNTIL_RELEASED.to_string(),
+        Some(h) if HOLD_HOURS.contains(&h) => format!("@{}", now + i64::from(h) * 3600),
+        Some(_) => {
+            return Err(format!(
+                "a hold lasts {} hours, or until released",
+                HOLD_HOURS.map(|h| h.to_string()).join(", ")
+            ))
+        }
+    };
     let reason = reason_of(&req.reason)?;
-    let until = format!("@{}", now + i64::from(req.hours) * 3600);
     let mut a = argv_of(&[
         "agent-hold",
         "set",
@@ -389,7 +404,8 @@ pub struct ReleaseReq {
     pub resource: String,
 }
 
-/// `agent-hold release R` for a hold in force that is not a claim.
+/// `agent-hold release R --by human` for a hold in force that is not a claim: the page is the human,
+/// so it ends a hold the human set too, which `agent-hold` refuses to anyone else.
 pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> {
     let row = h
         .rows
@@ -402,7 +418,13 @@ pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> 
             req.resource
         ));
     }
-    Ok(argv_of(&["agent-hold", "release", &req.resource]))
+    Ok(argv_of(&[
+        "agent-hold",
+        "release",
+        &req.resource,
+        "--by",
+        "human",
+    ]))
 }
 
 /// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the

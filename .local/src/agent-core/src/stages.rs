@@ -1,8 +1,8 @@
 //! The flow registry, `flow.json`: the one list of the work flow's states (where work sits) and arrows
 //! (the fleet-owned moves between them, each switched by one agent-hold resource), plans
 //! lib-caller-sh-69-caller-hand-breezy-prism (ar-7244) and expressive-conjuring-twilight (ar-7261). This is
-//! its typed read for the views: hub-core's Settings > Switches and flow strip draw one row and one arrow
-//! per arrow from it. The file is `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
+//! its typed read for the views: hub-core's Flow rail and flow strip draw one connector and one arrow per
+//! arrow from it, each connector carrying the arrow's switch (ar-7723). The file is `$AGENT_FLOW_FILE`, else `~/.config/agentctl/flow.json` (the private
 //! overlay), the path notes-cli's ledger and `.local/lib/stage-hold.sh` read too. A field a view does not
 //! draw (a state's store and bound, a loop's or exit's ledger spec) is not read. The loops and exits are
 //! read for the Flow tab's lines under the rail (plan expressive-conjuring-twilight P4).
@@ -33,9 +33,12 @@ pub struct ArrowDef {
     /// The per-project tag that is the arrow's switch for one board, when it has one.
     #[serde(default)]
     pub tag: Option<String>,
-    /// Who moves work along it, in the registry's words.
+    /// Who moves work along it, in the registry's words: what its hold stops.
     #[serde(default)]
     pub owner: String,
+    /// What goes through while its hold stands (intake: the human's own adds), when anything does.
+    #[serde(default)]
+    pub passes: Option<String>,
 }
 
 /// A loop (a move back up the line) or an exit (a way out of it): the Flow tab draws one counted
@@ -52,6 +55,10 @@ pub struct MoveDef {
     pub owner: String,
     #[serde(default)]
     pub causes: Option<Vec<String>>,
+    /// The arrow whose switch governs it (`requeue` is dispatch's), None for a move no arrow owns:
+    /// the session's or the human's.
+    #[serde(default)]
+    pub governed_by: Option<String>,
 }
 
 impl MoveDef {

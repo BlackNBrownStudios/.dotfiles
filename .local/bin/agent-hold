@@ -17,9 +17,10 @@
 #                                   roster and reason afresh, drops the grants and keeps since;
 #                                   a hold by: human is re-set only --by human. --until (any time
 #                                   date -d reads, at most 24h ahead) ends the hold on its own:
-#                                   check and list read it released once it passes. --by human
-#                                   needs --until, and from an agent session --quote, the human's
-#                                   words typed in this session in the last hour (agent-ask said)
+#                                   check and list read it released once it passes; --until released
+#                                   writes no end. --by human needs --until (a time or released), and
+#                                   from an agent session --quote, the human's words typed in this
+#                                   session in the last hour (agent-ask said)
 #   agent-hold claim <resource> [--by name] [--class c] "<what>"   one session's exclusive
 #                                   use: fails while another session holds it, and the
 #                                   holder's own `check` passes (the agent machine's desktop:
@@ -39,11 +40,13 @@
 #   agent-hold lower <resource> <pid>...   CPUWeight=1 on each pid's tmux pane scope or
 #                                   agentctl unit and each agent scope under it, recorded on
 #                                   the hold; release restores it
-#   agent-hold release <resource> [--by name] [--force]   ends the hold, restoring what lower
-#                                   slowed, and answers grant each open ask that asked only for a
-#                                   grant under it. A claim in force is released only by its holder
-#                                   (one of its names or its session id, from the caller or given
-#                                   as --by, audited); --force frees one whose holder is gone
+#   agent-hold release <resource> [--by name] [--quote '<words>'] [--force]   ends the hold,
+#                                   restoring what lower slowed, and answers grant each open ask that
+#                                   asked only for a grant under it. A claim in force is released only
+#                                   by its holder (one of its names or its session id, from the caller
+#                                   or given as --by, audited); --force frees one whose holder is gone.
+#                                   A hold by: human in force is released only --by human, and from an
+#                                   agent session with --quote, checked as set checks it
 #   agent-hold check <resource> [--no-caller] [--for <id>...]   exit 1 (and print the hold) while
 #                                   held, 0 when free, past its until, or when the caller is
 #                                   granted or holds the claim; --no-caller asks as no session, so neither counts; --for
@@ -61,8 +64,9 @@
 #                                   in force scopes a path given (a whole-repo scope: any path) and grants
 #                                   neither the caller nor a --for name (check decides that); else 0
 #   agent-hold aged [--days N]      each resource or human-set hold with no until, set N days ago
-#                                   or longer (1), but an agent-ask chore hold whose sheet row is
-#                                   open, then `page: high`, exit 1 when any; never releases
+#                                   or longer (1; a hold by: human until released, 7), but an
+#                                   agent-ask chore hold whose sheet row is open, then `page: high`,
+#                                   exit 1 when any; never releases
 #
 # One file per hold in ~/.agent/holds/ (AGENT_HOLD_DIR overrides), flat `key: value`.
 # A hold is state, not a message, because shell loops have no inbox and new sessions miss
@@ -92,7 +96,10 @@
 # checked nothing, so any session could write the stamp: the 2026-11-20 critical lockdown was re-set
 # 5 times as human from the CLI, and stood 5 days on a `keep` answer whose relayed words never said
 # keep (ask M0yWLL). Now the words are checked against the session's transcript, and the hold ends
-# by its until, so nothing asks the human to keep it (ar-6059).
+# by its until, so nothing asks the human to keep it (ar-6059). The one exception is the human's own
+# order to hold until they say so (intake on 2026-12-05: "i dont want it touched until our board is
+# fully clean"): `--until released` writes no end, the 7-day hold-age page is its reminder and never
+# releases it, and release takes --by human, so no session or sweep lifts it on its own (ar-7723).
 
 set -uo pipefail
 
@@ -103,6 +110,9 @@ LOW_CPU_WEIGHT=1
 # The longest a hold may be set for by --until, and how far back the human's quoted words may be.
 HOLD_UNTIL_MAX_SECS=86400
 HUMAN_QUOTE_SECS=3600
+# How old a hold by: human set --until released grows before aged pages it: the reminder the human
+# chose for a hold they keep on purpose, where a day's page would be noise (ar-7723).
+HUMAN_RELEASED_AGE_DAYS=7
 # Desk classes, best first: why a session needs a claimed resource, and so who takes it next
 # once it is free (agent-queue starts the best-ranked `desk:<class>` waiter). auth ranks first
 # only while the human is here, since a 2FA prompt with nobody to answer it holds the desktop
@@ -264,8 +274,9 @@ cmd_set() {
   [ -n "$reason" ] || { echo "agent-hold set: say why (the reason is what every reader sees)" >&2; exit 2; }
   [ -n "$by" ] || by="$(default_by)"
   # now is read after u, so a relative until of exactly 24h never reads one second over it.
-  local now u=""
-  if [ -n "$until" ]; then
+  local now u="" released=""
+  if [ "$until" = released ]; then released=1
+  elif [ -n "$until" ]; then
     u=$(date -d "$until" +%s 2>/dev/null) || { echo "agent-hold set: --until '$until' does not read as a time" >&2; exit 2; }
   fi
   now=$(date +%s)
@@ -283,7 +294,7 @@ cmd_set() {
     echo "agent-hold set: --quote is the human's words an attended session relays, with --by human, from inside a session" >&2; exit 2
   fi
   if [ "$(oneline "$by")" = human ]; then
-    [ -n "$u" ] || { echo "agent-hold set: a hold by the human ends on its own: give --until <time>, at most 24h ahead" >&2; exit 2; }
+    [ -n "$u$released" ] || { echo "agent-hold set: a hold by the human says when it ends: give --until <time>, at most 24h ahead, or --until released when they asked to hold it until they say so" >&2; exit 2; }
     if [ -n "$in_agent" ]; then
       [ -n "$quote" ] || { echo "agent-hold set: an agent session sets a hold --by human only with --quote '<their words>', typed in this session; else set it under its own name" >&2; exit 2; }
       # The words must be about this hold, so a stray "the" or "yes" from any message cannot stand for it.
@@ -609,12 +620,14 @@ settle_grant_asks() {
 cmd_release() {
   local resource="${1:-}"; shift || true
   need_resource "$resource"
-  local by="" force=""
+  local by="" force="" quote="" quoted=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --by) [ $# -ge 2 ] || { echo "agent-hold release: --by needs a value" >&2; exit 2; }
         by="$(oneline "$2")"; shift 2
         [ -n "$by" ] || { echo "agent-hold release: --by needs a value" >&2; exit 2; } ;;
+      --quote) [ $# -ge 2 ] || { echo "agent-hold release: --quote needs a value" >&2; exit 2; }
+        quote="$(oneline "$2")" quoted=1; shift 2 ;;
       --force) force=1; shift ;;
       *) echo "agent-hold release: unknown argument $1" >&2; exit 2 ;;
     esac
@@ -636,6 +649,25 @@ cmd_release() {
       owns_claim "$f" "${by:-$(callers)}" ||
         { echo "agent-hold release: $resource is claimed by $holder since $(field "$f" since): $reason. Only its holder releases it, from its own session; --force (audited) only when that session is gone." >&2; exit 1; }
       [ -z "$by" ] || note=" (released as $by)"
+    fi
+  fi
+  # The human's hold ends on the human's word, as it was set on it: a session or sweep that read
+  # "only the human releases this" in its reason could still run the release (ar-7723). Their own
+  # shell and agent-web's Flow switch are no session, so --by human is their word; a session relays
+  # it with --quote, checked as set checks it. A hold past its until is over, so anyone ends it.
+  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ]; }; then
+    echo "agent-hold release: --quote is the human's words a session relays, with --by human" >&2; exit 2
+  fi
+  if [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f"; then
+    [ "$by" = human ] ||
+      { echo "agent-hold release: the human set $resource ($reason), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
+    if caller_in_session; then
+      [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
+      names_word "$resource" "$quote" || { echo "agent-hold release: the quote does not name $resource; quote the human's words that release it" >&2; exit 1; }
+      local why now; now=$(date +%s)
+      why="$("${AGENT_ASK:-agent-ask}" said --since "@$((now - HUMAN_QUOTE_SECS))" "$quote" 2>&1)" \
+        || { echo "agent-hold release: cannot release $resource as the human's: ${why:-agent-ask said failed}" >&2; exit 1; }
+      note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
     fi
   fi
   local unit failed=""
@@ -743,8 +775,9 @@ chore_row_open() {
 # age, who set it and why, then how to end it and `page: high`; exit 1 when any, 0 when none. A
 # standing hold is one only the human ends: a resource hold, or any hold `by: human`. A load hold
 # (the shepherd lifts it once the machine reads CLEAR) and a claim (it ends with its skill) are
-# exempt, and so is a hold with an until (every hold by: human has one): it ends on its own, so
-# nothing asks the human to keep it. It reads and never releases: a hold with no until ends only by
+# exempt, and so is a hold with an until: it ends on its own, so nothing asks the human to keep it.
+# A hold by: human with no until is one set --until released, which ages to HUMAN_RELEASED_AGE_DAYS
+# before it pages (--days sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
 # A chore hold (set by agent-ask's route_physical for a physical action) is also left out while its
@@ -752,10 +785,10 @@ chore_row_open() {
 # day is no hold forgotten. Once the row is closed or gone the hold counts: its work ended and nobody
 # released it (ar-4665).
 cmd_aged() {
-  local days="${AGENT_HOLD_AGE_DAYS:-1}" f since s age now n=0 kind
+  local days="${AGENT_HOLD_AGE_DAYS:-1}" hdays="$HUMAN_RELEASED_AGE_DAYS" f since s age now n=0 kind
   case "${1:-}" in
     '') ;;
-    --days) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "agent-hold aged: --days takes a whole number" >&2; exit 2; }; days="$2" ;;
+    --days) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "agent-hold aged: --days takes a whole number" >&2; exit 2; }; days="$2" hdays="$2" ;;
     *) echo "agent-hold aged: unknown argument $1" >&2; exit 2 ;;
   esac
   [ -d "$HOLD_ROOT" ] || return 0
@@ -771,12 +804,13 @@ cmd_aged() {
     # empty one too: `date -d ""` reads as today's midnight.
     { [ -n "$since" ] && s=$(date -d "$since" +%s 2>/dev/null); } || s=0
     age=$(( (now - s) / 86400 ))
-    [ "$age" -ge "$days" ] || continue
+    if [ "$(field "$f" by)" = human ]; then [ "$age" -ge "$hdays" ] || continue
+    else [ "$age" -ge "$days" ] || continue; fi
     n=$((n + 1))
     printf '%s: held %sd, since %s by %s: %s\n' "${f##*/}" "$age" "${since:-an unreadable time}" "$(field "$f" by)" "$(field "$f" reason)"
   done
   [ "$n" -gt 0 ] || return 0
-  echo "$n hold(s) set $days day(s) ago or longer; release each that is done (agent-hold release <resource>) or ask its setter; nothing releases them on age"
+  echo "$n hold(s) set $days day(s) ago or longer ($hdays for one the human set until released); release each that is done (agent-hold release <resource>) or ask its setter; nothing releases them on age"
   echo "page: high"
   return 1
 }
@@ -843,7 +877,7 @@ cmd_show() {
 
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 
-usage() { sed -n '2,62p' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,66p' "$0" | sed 's/^# \{0,1\}//'; }
 
 verb="${1:-}"; shift || true
 case "$verb" in

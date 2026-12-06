@@ -293,21 +293,8 @@ test("the Projects tab draws each project's switches: dispatch is one button tha
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
 const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
-// hub_core::stage_switch::Stages: the public registry's four stages, none held.
-const stageRow = (stage, to, path, o) => ({ stage, to, path, hold: stage, held: null, ...o });
-const stages = (held = {}) => ({
-  error: null,
-  states: [],
-  rows: [
-    stageRow("intake", "backlog", "want -> agent backlog"),
-    stageRow("promote", "queued", "agent backlog -> up next"),
-    stageRow("dispatch", "running", "up next -> running"),
-    stageRow("land", "done", "on a PR -> done today"),
-  ].map((r) => ({ ...r, held: held[r.stage] || null })),
-});
 const live = (o = {}) => ({
-  stages: stages(),
-  holds: { error: null, hours: [1, 4, 12, 24], rows: [] },
+  holds: { error: null, hours: [1, 4, 12, 24], rows: [], on_flow: [] },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
   watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
@@ -333,14 +320,22 @@ test("the strip has the five inner tabs, and Switches and Watches each draw in t
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
 });
 
-test("a hold asks for a span and posts the action table's hold-set, dispatch unless another resource is named; a held dispatch offers Release, which asks first", async () => {
+// The Hold form names its resource: a stage's hold is its switch on Flow, so none is the default.
+const holdOn = (v) => fire("input", { target: { dataset: { lf: "holdResource" }, value: v } });
+
+test("a hold asks for a span and posts the action table's hold-set on the resource named, none unnamed; a held one offers Release, which asks first", async () => {
   let h = showLive(live());
   assert.match(h, /Nothing is held\./);
   fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
   fire("input", { target: { dataset: { lf: "holdReason" }, value: "deploy" } });
   lclick("hold");
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "dispatch", hours: "12", reason: "deploy", confirm: true })]);
+  assert.deepEqual(posted(), [], "NEGATIVE CONTROL: no resource named posts nothing");
+  assert.match(box.innerHTML, /id="live-msg-hold">Name the resource to hold\. A stage&#39;s switch is on its connector in Flow\./);
+  holdOn("unity");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "unity", hours: "12", reason: "deploy", confirm: true })]);
   fire("input", { target: { dataset: { lf: "holdResource" }, value: " mac-desktop " } });
   lclick("hold");
   await tick(); await tick(); await tick();
@@ -356,13 +351,15 @@ test("a hold asks for a span and posts the action table's hold-set, dispatch unl
   assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
 });
 
-test("Switches' Stages is one line to Flow, where each stage's switch is; a held stage shows under Holds", () => {
-  const h = showLive(live({ stages: stages({ promote: holdRow({ resource: "promote", reason: shown("verify") }) }), holds: { ...live().holds, rows: [holdRow({ resource: "promote", reason: shown("verify") })] } }));
+test("Switches' Stages is one line to Flow, where each stage's switch and hold are; a held stage is named there, not under Holds (ar-7723)", () => {
+  const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })], on_flow: ["promote"] } }));
   assert.match(h, /id="sec-settings-stages">Stages<\/h3>/);
-  assert.match(h, /Each stage's switch is on its connector in <a href="#flow">Flow<\/a>/);
-  // NEGATIVE CONTROL: no stage row and no stage button is left here.
+  assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
+  // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
   assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
-  assert.match(h, /<td data-label="resource" class="n">promote<\/td>/, "the held stage is in the Holds list");
+  assert.doesNotMatch(h, /<td data-label="resource" class="n">promote<\/td>/);
+  assert.match(h, /<td data-label="resource" class="n">unity<\/td>/);
+  assert.doesNotMatch(showLive(live()), /Held now/, "no stage held says none");
 });
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
@@ -395,6 +392,7 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.match(box.innerHTML, /class="toast"/);
   assert.doesNotMatch(box.innerHTML, /data-undo/);
   // A newer write drops the toast of the older one.
+  holdOn("unity");
   lclick("hold");
   assert.doesNotMatch(box.innerHTML, /Machine mode quiet/);
   // Auto from a hand mode says so; the same pick twice, and auto while the clock rules, change nothing and say nothing.
@@ -411,14 +409,15 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
   assert.doesNotMatch(box.innerHTML, /class="toast"/);
-  // A hold: Undo releases dispatch.
+  // A hold: Undo releases it.
   showLive(live());
+  holdOn("unity");
   lclick("hold");
   await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /Dispatch held for 4 hours \(was running\)\./);
+  assert.match(box.innerHTML, /unity held for 4 hours \(was free\)\./);
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[1], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
+  assert.deepEqual(posted()[1], ["/api/action/hold-release", JSON.stringify({ target: "unity", confirm: true })]);
   // A refused write shows no toast; Dismiss drops one.
   showLive(live());
   answer = () => refuse("no mode 'quiet'");
@@ -504,6 +503,7 @@ test("a project's focus is a pick on the Projects tab's own route: normal clears
 test("a refused write shows the server's words under its section, and a section that cannot be read says so", async () => {
   showLive(live());
   answer = () => refuse("agent-hold: dispatch is not held");
+  holdOn("dispatch");
   lclick("hold");
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /id="live-msg-hold">Could not send to action \(HTTP 400\): agent-hold: dispatch is not held/);
@@ -527,7 +527,7 @@ const intakePage = (o = {}) => page([item()], {
 test("the Intake tab draws both caps with today's counts, each project's intake and inbox with its own counts, and names the intake hold as the fleet switch", () => {
   const h = show(intakePage(), "intake");
   assert.match(h, /id="sec-set-intake">Intake <span class="n">2<\/span>/);
-  assert.match(h, /Every board at once: the intake hold, <code>agent-hold set intake<\/code>/);
+  assert.match(h, /Every board at once: the intake hold, the intake switch in <a href="#flow">Flow<\/a> or <code>agent-hold set intake<\/code>/);
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake is on Fleet");
   assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.cap"/, "the queue cap sits under Intake, not under a Fleet heading of its own");

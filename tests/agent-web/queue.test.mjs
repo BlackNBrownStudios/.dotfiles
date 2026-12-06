@@ -47,14 +47,15 @@ const settle = () => new Promise((r) => setImmediate(r));
 // the state it feeds. A state the one table lists opens it under its chip (`flow::STATE_TABLE`).
 const node = (key, label, o = {}) => ({ key, label, count: "4", subs: [], hot: false, stopped: false, to: null, table: null, stop: null, facts: [], problems_n: 0, problems: [], moves: [], said: [], ...o });
 const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${from} -> ${to}`, owner: "", count: 5, state: "on", hold: key, switch: "hold", stop: null, held: null, hot: false, facts: [], problems_n: 0, problems: [], said: [], ...o });
-const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch)";
+const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch --by human)";
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
   node("inbox", "inbox", { count: "1", table: { tab: "daily", state: "", section: "" } }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
   node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h", "Wait median 12m"], table: state("ready") }),
   node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
-    moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued" }], table: state("running") }),
+    moves: [{ id: "requeue", kind: "loop", label: "requeue", count: 64, path: "running -> up next", to: "queued", switch: "dispatch", held: true },
+      { id: "ask", kind: "loop", label: "ask", count: 2, path: "running -> waiting", to: "waiting", switch: null, held: false }], table: state("running") }),
   node("review", "on a PR", { count: "22", table: state("on a PR") }),
   node("done", "done today", { count: "27", table: { tab: "log", state: "", section: "" } }),
 ].map((n) => ({ ...n, ...(over[n.key] || {}) }));
@@ -88,7 +89,7 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.match(html, /<div class="kb-pact"><span class="muted fnote">as of 10:20 <a class="glink" href="https:\/\/g\.example\/d\/kb-agents-overview"/, "the age and graph sit in the page head");
   const open = drawStrip(rail(), null, null);
   assert.match(open, /class="rnode arrow stopped sel" data-rail="dispatch"/, "the head's link starts open");
-  assert.match(open, /<div id="sec-state" class="spanel"><h3 class="sec bad">dispatch <span class="n">660<\/span><\/h3><div class="rdetail"><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch\)<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
+  assert.match(open, /<div id="sec-state" class="spanel"><h3 class="sec bad">dispatch <span class="n">660<\/span><\/h3><div class="rdetail"><div class="rstop">Held by human since Dec 01 10:00 until Dec 01 14:00: verify \(agent-hold release dispatch --by human\)<\/div><div class="muted">queued -&gt; running, owner: fleet-dispatch<\/div><div>Passes, last hour: 14 held by slots<\/div>/);
   assert.equal((open.match(/rdetail/g) || []).length, 1, "one panel");
   assert.match(open, /<span class="abar" data-abar="dispatch">/, "Reap and Restore are dispatch's own controls");
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /class="glink"[^>]*>open</, "a state the table lists opens it under its panel, no link");
@@ -147,6 +148,26 @@ test("a link's switch holds its stage for Flow's own span and reason, asks first
   run("rsw.toast = null");
 });
 
+test("a running link's panel says what gets through its hold and holds it until released; each move names its switch (ar-7723)", async () => {
+  const on = rail({ links: { promote: { passes: "the human's own Start on a row" } } });
+  const html = drawStrip(on, null, "promote");
+  assert.match(html, /<div class="muted">While held, gets through: the human&#39;s own Start on a row<\/div><div><button class="btn sm" data-switch="promote" data-until="released">Hold until released<\/button><\/div>/);
+  // NEGATIVE CONTROL: a held link offers only its release, and a link with no passes says nothing of it.
+  const held = drawStrip(rail(), null, "dispatch");
+  assert.doesNotMatch(held, /data-until=/);
+  assert.doesNotMatch(held, /gets through/);
+  const moves = drawStrip(on, null, "running");
+  assert.match(moves, /running -&gt; up next, <span class="muted">dispatch switch \(held\)<\/span><\/div>/);
+  assert.match(moves, /running -&gt; waiting<\/div>/, "a move no arrow owns names no switch");
+  posted = []; prompts = []; yes = true;
+  fire("click", { target: { id: "", dataset: {}, closest: (q) => (q === "[data-switch]" ? { dataset: { switch: "promote", until: "released" } } : null) } });
+  await settle(); await settle();
+  assert.match(prompts[0], /^Hold promote until you release it\? .*agent-hold release promote --by human; the hold-age watch reminds you after 7 days\.$/);
+  assert.deepEqual(posted, [`/api/action/hold-set ${JSON.stringify({ target: "promote", hours: "released", reason: "held from Flow", confirm: true })}`]);
+  assert.match(drawStrip(on), /promote held until released \(was on\)\./);
+  run("rsw.toast = null");
+});
+
 test("a refused switch write stays above the rail until dismissed", async () => {
   const on = rail({ links: { dispatch: { state: "on", switch: "hold", held: null, stop: null } } });
   drawStrip(on);
@@ -185,7 +206,7 @@ test("a picked state opens its moves, the subline another page owns and its prob
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
   assert.match(html, /<div><a class="glink" href="#home">7 waiting<\/a><\/div>/, "waiting is running's part and links Home");
-  assert.match(html, /<div>loop requeue <b>64<\/b>: running -&gt; up next<\/div>/);
+  assert.match(html, /<div>loop requeue <b>64<\/b>: running -&gt; up next, <span class="muted">dispatch switch \(held\)<\/span><\/div>/);
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
   assert.match(html, /<div class="rphead">Problems, 24h: 11<\/div>/, "the table is under the panel, so the problems link nothing");
   assert.match(html, /<a class="rprob" href="#flow\/ucp-412">01:16  ucp-412  failed  died<\/a>/);
