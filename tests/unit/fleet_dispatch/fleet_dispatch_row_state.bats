@@ -257,7 +257,7 @@ contract_board() {
   assert_failure
 }
 
-@test "route: a #requested row that needs shaping is asked, never unfiled; the same row not requested goes to its Inbox (mighty-dawn P5)" {
+@test "route: a #requested row that needs shaping is asked inbox or drop, never unfiled unasked; the same row not requested goes to its Inbox (mighty-dawn P5)" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
@@ -271,13 +271,15 @@ contract_board() {
   jq -c 'if .id == "gs-6" then .requested = true else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run cmd_route --dry-run
   assert_success
-  assert_line --regexp $'^ask\tgame\tgs-6\t#plan, waits on inbox-plan'
+  assert_line --regexp $'^shape\tgame\tgs-6\t#plan, waits on inbox-plan'
   # NEGATIVE CONTROL: the same shape without #requested is unfiled.
   assert_line --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
   run cmd_route
   assert_success
   ! grep -q 'unfile .* gs-6$' "$NOTES_FIXTURE/calls.log" || fail "a #requested row was unfiled"
-  grep -q '^agent-ask post .*Start board row gs-6 as agent work' "$NOTES_FIXTURE/calls.log" || fail "no ask for gs-6: $(cat "$NOTES_FIXTURE/calls.log")"
+  # A start would leave it unshaped, so the ask offers the Inbox or a drop and recommends the Inbox.
+  grep -q '^agent-ask post .*--options inbox=.*|drop=.* --recommend inbox .*Send board row gs-6 to the game Inbox to be shaped, or drop it?' "$NOTES_FIXTURE/calls.log" ||
+    fail "no inbox/drop ask for gs-6: $(cat "$NOTES_FIXTURE/calls.log")"
 }
 
 @test "starved: with route off it names the rows whose gate never clears; with route on, a row unowned on two passes in a row" {

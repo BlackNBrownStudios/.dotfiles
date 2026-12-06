@@ -394,11 +394,12 @@ cmd_requested_stalled() {
 # ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
 # with $linked, $asks, $c, $pk, $g and $offp from row_state_facts, $profs the profiles read and $pw plan_wait's words.
 # `row_state` gives one open agent row its state, the owner that moves it, whether that owner is live, and why: the
-# first fit of started, parent, project off, shaping, human (a kind off, an ask or rbw gate, a park), waits (a gate or a
-# scope hold) and ready; a row no state fits has state and owner none. A gate that never clears, or a human row no ask
-# puts to the human, is not live; an #rbw/ gate is asked when an open ask names its entry as a whole word. Shaping by
-# size or brief skips an epic, as TOO_BIG_JQ does; a row that needs shaping and already waits on an #ask/ is the human's,
-# since its answer decides the row. A tier-3 row the tier-3 gate takes (t3_picks) is dispatch's, not "no worker". `chain` is the least fixpoint over #after/ links between agent rows: a row waiting on
+# first fit of started, parent, project off, human (a row that needs shaping and already waits on an #ask/, since its
+# answer decides the row), shaping, human (a kind off, an ask or rbw gate, a park), waits (a gate or a scope hold) and
+# ready; a row no state fits has state and owner none, and a tier-3 row (t3_rows) is dispatch's, never "no worker". A
+# gate that never clears, or a human row no ask puts to the human, is not live; an #rbw/ gate is asked when an open ask
+# names its entry as a whole word. Shaping by size or brief skips an epic, as TOO_BIG_JQ does. `chain` is the least
+# fixpoint over #after/ links between agent rows: a row waiting on
 # one whose owner is not live is not live either, a cycle included. The output is {board_unowned_rows, counts, rows}:
 # the rows with no live owner, the count per state and owner, and every row, those with no live owner first.
 ROW_STATE_JQ='
@@ -431,7 +432,7 @@ def row_state:
     elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), which the planner does from the Inbox, not the board")
     elif ($off | startswith("kind ")) then human(false; "\($off), and no ask puts it to the human")
     elif $off != "" and ($off | startswith("held by the ") | not) then st("none"; "none"; false; $off)
-    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only: the tier-3 gate") | not) then st("none"; "none"; false; "no worker takes it: \($r.nobody)")
+    elif ($r.nobody // "") != "" and ($r.nobody | startswith("tier3 only:") | not) then st("none"; "none"; false; "no worker takes it: \($r.nobody)")
     elif ($open | length) > 0 then
       (if any($open[]; .t | test("^(ask|rbw|hold/row-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
       + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
