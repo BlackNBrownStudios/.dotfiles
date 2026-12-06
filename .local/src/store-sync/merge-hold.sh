@@ -13,27 +13,35 @@
 # - the lists (granted, granted_ask, roster, scope, lowered) are both sides' entries, so no grant is lost and the
 #   release still restores every unit either side lowered.
 # - until: none when either side has none, else the later one, so the hold ends only when both would have.
+# - a human's hold over an agent's keeps its own until, grants, roster and scope (agent-hold grants on one only on
+#   the human's answered ask, and a human's hold says when it ends); only lowered takes both sides' units.
 # - reason: the winner's, plus the other side's with its by and since when the winner's does not hold it; a claim
-#   keeps the winner's alone, as it names one holder.
+#   keeps the winner's alone, as it names one holder, and sync.log names the claim that lost.
+# An edit against a delete (a release on one side) still conflicts: git calls no driver for it.
 # Two kinds (a claim and a hold), two resources, or a side that is not a hold (no resource:, or a since no date
 # reads) still conflict (exit 1).
 cmd_merge_hold() {
   [ $# -eq 4 ] || die "merge-hold needs <base> <ours> <theirs> <path>"
-  local tmp w="$2" l="$3" k wu lu wr lr kind
+  local tmp w="$2" l="$3" k wu lu wr lr kind human='' rc
   tmp=$(mktemp) || return 1
   if git merge-file -q -p "$2" "$1" "$3" > "$tmp"; then
     cat "$tmp" > "$2"; rm -f "$tmp"; return 0
   fi
   hold_mergeable "$2" "$3" || { rm -f "$tmp"; return 1; }
   hold_wins "$3" "$2" && w="$3" l="$2"
+  [ "$(hold_field "$w" by)" != human ] || [ "$(hold_field "$l" by)" = human ] || human=1
   local -A val=()
   for k in granted granted_ask roster scope lowered; do
-    val[$k]=$(hold_union "$(hold_field "$w" "$k")" "$(hold_field "$l" "$k")")
+    if [ -n "$human" ] && [ "$k" != lowered ]; then val[$k]=$(hold_field "$w" "$k")
+    else val[$k]=$(hold_union "$(hold_field "$w" "$k")" "$(hold_field "$l" "$k")"); fi
   done
   wu=$(hold_field "$w" until) lu=$(hold_field "$l" until)
   val[until]=''
-  [ -z "$wu" ] || [ -z "$lu" ] || { val[until]=$wu; [ "$(hold_epoch "$lu")" -le "$(hold_epoch "$wu")" ] || val[until]=$lu; }
+  if [ -n "$human" ]; then val[until]=$wu
+  elif [ -n "$wu" ] && [ -n "$lu" ]; then val[until]=$wu; [ "$(hold_epoch "$lu")" -le "$(hold_epoch "$wu")" ] || val[until]=$lu; fi
   wr=$(hold_field "$w" reason) lr=$(hold_field "$l" reason) kind=$(hold_field "$w" kind)
+  [ "$kind" != claim ] || [ "$(hold_field "$w" by)" = "$(hold_field "$l" by)" ] ||
+    QUIET=1 log "merge-hold: $4 claimed on two machines; kept $(hold_field "$w" by)'s, $(hold_field "$l" by)'s claim lost"
   val[reason]=$wr
   [ -z "$lr" ] || [[ "$wr" == *"$lr"* ]] || [ "$kind" = claim ] ||
     val[reason]="${wr:+$wr; }also set by $(hold_field "$l" by) since $(hold_field "$l" since): $lr"
@@ -43,7 +51,8 @@ cmd_merge_hold() {
       k in v { if (!seen[k]++ && (v[k] != "" || k != "until")) print k ": " v[k]; next }
       { print }
       END { for (k in v) if (!seen[k] && v[k] != "") print k ": " v[k] }' - "$w" > "$tmp" && cat "$tmp" > "$2"
-  rm -f "$tmp"
+  rc=$?
+  rm -f "$tmp"; return "$rc"
 }
 
 # hold_field <file> <key> -> that key's value, as agent-hold's field reads it.

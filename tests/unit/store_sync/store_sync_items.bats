@@ -803,10 +803,12 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'merge-item %O %A %B %P'
 }
 
-# hold <machine> <since> <by> <reason> [granted]: what agent-hold set (and grant) writes to holds/promote there.
+# hold <machine> <since> <by> <reason> [granted] [until]: what agent-hold set (and grant) writes to holds/promote there.
 hold() {
   mkdir -p "$SANDBOX/$1/holds"
-  printf 'resource: promote\nkind: resource\nsince: %s\nby: %s\nroster: \ngranted: %s\nreason: %s\n' "$2" "$3" "${5:-}" "$4" > "$SANDBOX/$1/holds/promote"
+  { printf 'resource: promote\nkind: resource\nsince: %s\nby: %s\nroster: \ngranted: %s\n' "$2" "$3" "${5:-}"
+    [ -z "${6:-}" ] || printf 'until: %s\n' "$6"
+    printf 'reason: %s\n' "$4"; } > "$SANDBOX/$1/holds/promote"
 }
 
 # ar-7832: the workstation and razer-laptop both set holds/promote at 14:12 on 2026-12-06, the text merge stopped the
@@ -829,16 +831,20 @@ hold() {
   done
   run cat "$SANDBOX/eab/.git/info/attributes"
   assert_line 'holds/* merge=hold'
-  # The human's hold wins over an agent's earlier one: agent-hold refuses an agent's re-set of it.
+  # The human's hold wins over an agent's earlier one (agent-hold refuses an agent's re-set of it) and keeps its own
+  # until and grants: the agent's open-ended hold does not lift its end, and its grant does not pass it.
   peer h; peer g
-  hold g 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands'
-  hold h 2026-12-06T14:12:40-0800 human 'the human paused promote'
+  hold g 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands' s1
+  hold h 2026-12-06T14:12:40-0800 human 'the human paused promote' '' 2026-12-07T10:00:00-0800
   on h >/dev/null
   run on g
   assert_success
   run show "$ORIGIN" holds/promote
   assert_line 'by: human'
   assert_line 'since: 2026-12-06T14:12:40-0800'
+  assert_line 'until: 2026-12-07T10:00:00-0800'
+  assert_line 'granted: '
+  refute_output --partial 's1'
 }
 
 @test "a hold that merges clean still leaves a real conflict beside it stopping the sync, and a hold no date reads conflicts (ar-7832)" {
