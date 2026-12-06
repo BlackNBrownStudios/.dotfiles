@@ -15,7 +15,7 @@ not Debt, on a Debt entry that no longer matches (delete it), on a Debt count ab
 literals, raw-input reads, config-key readers and schema tags. Rules and rows are data; this file
 is the mechanism. Why: the table alone covered only facts that had already drifted.
 
-It measures the facts that have a row, never the project: where a ~/.agent store lives and who
+It measures the facts that have a row, never the project: where an agent store lives and who
 writes it is the store registry's (.config/agent-stores/stores.json, checked by agent-store-check).
 """
 import json
