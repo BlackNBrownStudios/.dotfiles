@@ -423,7 +423,7 @@ paced_restore() {
   assert_output --partial 'record: hp exited 4'
 }
 
-@test "record on the lease holder takes each worker's queue-item events into this record from that worker's cursor, and a worker that does not answer keeps its cursor (ar-4993)" {
+@test "record on the lease holder takes each worker's events into this record from that worker's cursor, and a worker that does not answer keeps its cursor (ar-4993)" {
   record_setup
   world '10 1000' "$PANE1"
   sandbox_fleet --self hp 0
