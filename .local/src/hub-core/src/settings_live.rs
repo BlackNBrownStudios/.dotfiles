@@ -360,11 +360,13 @@ pub struct HoldReq {
     pub resource: String,
     pub hours: Option<u32>,
     pub reason: String,
+    /// The `<repo>[:<path>]` the hold locks for every project's work (`--scope`), or none.
+    pub scope: String,
 }
 
-/// `agent-hold set <resource> --by human --until @<epoch>|released <reason>`: the human's hold ends
-/// on its own within a day, or stands until they release it, the two ends `agent-hold` takes of one
-/// set by the human (agent-web is no agent session, so it needs no quote).
+/// `agent-hold set <resource> --by human --until @<epoch>|released [--scope <repo>] <reason>`: the human's
+/// hold ends on its own within a day, or stands until they release it, the two ends `agent-hold` takes of
+/// one set by the human (agent-web is no agent session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     if !crate::session_actions::is_word(&req.resource) {
         return Err(format!("{:?} is not a resource name", req.resource));
@@ -388,13 +390,14 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
         "human",
         "--kind",
     ]);
-    a.extend([
-        "resource".into(),
-        "--until".into(),
-        until,
-        "--".into(),
-        reason,
-    ]);
+    a.extend(["resource".into(), "--until".into(), until]);
+    if !req.scope.is_empty() {
+        if !crate::session_actions::is_word(&req.scope) {
+            return Err(format!("{:?} is not a repo name", req.scope));
+        }
+        a.extend(["--scope".into(), req.scope.clone()]);
+    }
+    a.extend(["--".into(), reason]);
     Ok(a)
 }
 

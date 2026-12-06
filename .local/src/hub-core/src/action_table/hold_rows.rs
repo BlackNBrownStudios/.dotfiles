@@ -9,12 +9,12 @@ pub(super) fn rows() -> [Def; 4] {
     [batch_take(), hold_set(), hold_release(), budget_raise()]
 }
 
-const HOURS: Param = Param {
+pub(super) const HOURS: Param = Param {
     name: "hours",
     kind: Kind::Word,
     required: true,
 };
-const REASON: Param = Param {
+pub(super) const REASON: Param = Param {
     name: "reason",
     kind: Kind::Text,
     required: false,
@@ -79,6 +79,7 @@ fn hold_set() -> Def {
                 resource: a["target"].clone(),
                 hours,
                 reason: a.get("reason").cloned().unwrap_or_default(),
+                ..HoldReq::default()
             };
             Ok(vec![Step {
                 argv: settings_live::hold_argv(&req, (ctx.now)())?,

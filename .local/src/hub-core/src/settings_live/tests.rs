@@ -349,6 +349,7 @@ fn a_hold_is_for_a_listed_span_or_until_released() {
         resource: r.into(),
         hours: Some(h),
         reason: "  deploy   now ".into(),
+        ..HoldReq::default()
     };
     let kept = HoldReq {
         hours: None,

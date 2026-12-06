@@ -13,7 +13,7 @@ setup() {
   MODULE="$REPO_ROOT/.config/waybar/needs.sh"
   export PANGO_PALETTE="$BATS_TEST_TMPDIR/palette.css" AGENT_MQTT_CONF=/nonexistent AGENT_MQTT_HOST=broker.test
   G="#a6e34a" Y="#ffcc2f"
-  export FX="$BATS_TEST_TMPDIR" NEEDS_NOW=100000 TZ=UTC
+  export FX="$BATS_TEST_TMPDIR" RETAINED_NOW=100000 TZ=UTC
   : > "$FX/msgs"
   # The broker: each line of $FX/msgs is one retained message, printed in the -F format asked for.
   cat > "$SANDBOX/bin/mosquitto_sub" <<'STUB'

@@ -1,12 +1,12 @@
 "use strict";
-// Log's Work table: everything done and not done across every project (hub_core::worklog, served
+// Log's Work table: the finished work across every project, live items being Flow's (hub_core::worklog, served
 // by /api/log/work). The server applies the day window and the view, attention first until a
 // header says otherwise; `wday` in Log's URL is the one day parameter (the stepper, the keys and
 // the chart bars write it too), so a filtered view is a link.
 
 const WORK_WINDOWS = [["today", "Today"], ["", "7d"], ["30d", "30d"], ["all", "All"]];
 const WORK_COLS = { state: ["state"], when: ["when", "n"], project: ["project"], what: ["what"], plan: ["plan"], kind: ["kind"], ci: ["ci"], pr: ["pr"], cost: ["cost", "n"] };
-const WORK_COLOR = { failed: "var(--b-needs)", waiting: "var(--b-stalled)", active: "var(--b-working)", open: "var(--b-working)", done: "var(--b-done)", cancelled: "var(--b-parked)", queued: "var(--b-chat)" };
+const WORK_COLOR = { failed: "var(--b-needs)", open: "var(--b-working)", done: "var(--b-done)", cancelled: "var(--b-parked)" };
 
 const wrk = tblTab({
   tab: "log", id: "work", el: "log-work", pre: "w", api: "/api/log/work", wait: "Loading.",

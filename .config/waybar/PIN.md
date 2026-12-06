@@ -139,13 +139,14 @@ Only the default moves. An app set to Default follows it mid-call (WirePlumber `
 - `modules.sh`       - module toggles (`gate|list|menu|on|off|toggle`)
 - `modules.registry` - which modules are toggleable (`key|label|ids`), and the control menu's chips
 - `pango.sh`         - the chips' markup helpers, and `pango_ansi` (a tooltip as terminal text, for the control menu)
+- `retained.sh`      - `retained_newest`, the newest retained `agents/+/summary/<kind>` document for `needs.sh` and `projects.sh`, `?` with the reason when none, stale or no broker
 - `machines.sh`      - fleet probe module (`min|full`) + `pick` ssh chooser
 - `config.pin-min`   - minimal bar
 - `config.pin-full`  - bigger bar
 - `pin.sh`           - toggle / resize state machine (`/tmp/waybar-pin.state`)
 - `ci_runners.sh`    - `custom/ci`, the CI runners: `hub ci --json` `.glance`, jobs running and runs waiting on the bar, per machine, pool and kind in the hover
 - `chain.sh`         - `custom/chain-<state>`, one stage of the work chain (inbox, Q, sessions, Done; the board is on `projects.sh`, CI on `ci_runners.sh`): its node of `hub bar --json` `.chain`, `?` when unread or stale
-- `projects.sh`      - `custom/projects`, Projects: `A:`/`H:` board rows across every org, the per-org and per-project tables in the hover, from `hub projects --json`; `?` when unread
+- `projects.sh`      - `custom/projects`, Projects: `A:`/`H:` board rows across every org, the per-org and per-project tables in the hover, from the retained `agents/+/summary/projects` (the lease holder's `hub projects --json`); `?` when unread or stale
 - `providers.sh`     - `custom/providers`, Providers: the count of third-party services with an open incident or a feed not read, red or amber by hub-core's level, from `hub providers --json`; hidden while all are ok, `?` when unread
 - `needs.sh`         - `custom/needs`, Needs you: Home's count from the retained `agents/+/summary/overview` card, `?` when unread or stale
 - `webcam.sh`        - `custom/webcam`, the red CAM pill while a process holds the webcam
