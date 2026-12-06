@@ -74,7 +74,7 @@ test("the sections come in the layout's order, each open: the strip, then one in
   const order = ["health", "firing", "fixes", "watches", "history"].map(at);
   assert.ok(order.every((i) => i >= 0), order.join(","));
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.ok(h.indexOf('class="seg fseg istrip"') < order[0], "the strip is the first row");
+  assert.ok(h.indexOf('class="seg fseg istrip kb-scroll"') < order[0], "the strip is the first row");
   assert.match(h, /cchip bad">FIRING<\/span>/);
   // Each fold's head is its title and count, toned by its own level; the state chips break the firing count down.
   assert.match(h, /<summary><h2 class="sec bad">Firing <span class="n">2<\/span><\/h2><\/summary>/);
@@ -237,12 +237,14 @@ test("history counts the older pages and sends them to Log", () => {
 });
 
 test("watches open on their inner tab with nothing tripped, no count on the label, and a fold the reader set stays", () => {
-  // The head is the title and count; the tiles say how many tripped and failed, so no line repeats it.
+  // The head is the title and every watch; one line says how many of them the tab's badge counts, and
+  // the tiles say how many tripped and failed, so no line repeats those.
   const h0 = show(data());
-  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div data-tbl="w">/);
+  assert.match(h0, /<h2 class="sec warn">Watches <span class="n">3<\/span><\/h2><\/summary><div class="muted">2 of 3 need a look: tripped, failing or new \(the tab's badge\)<\/div>/);
   assert.doesNotMatch(h0, /1 tripped, 1 error/);
   const quiet = data({ counts: { ...counts, watches_tripped: 0, watches_error: 0 }, strip: { ...strip, watches: 0 } });
   const h = show(quiet, "watches");
+  assert.doesNotMatch(h, /need a look: tripped/, "no badge, no line about it");
   assert.match(h, /data-k="watches" id="sec-watches" open>/);
   assert.match(h, /data-itab="watches"[^>]*>Watches<\/button>/);
   run("alertsOpen.watches = false; alst.render()");
@@ -254,7 +256,7 @@ const section = (h, k, next) => h.slice(h.indexOf(`id="sec-${k}"`), next ? h.ind
 
 test("watches are a shared table: state tiles in their hue, a search bar on the rows, every watch in the reader's order", () => {
   const sec = section(show(data(), "watches"), "watches", "history");
-  assert.match(sec, /<div class="kb-tiles stiles"><button class="kb-tile" data-tone="bad" data-ts="trip"><span class="tl">TRIP<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(sec, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile" data-tone="bad" data-ts="trip"><span class="tl">TRIP<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(sec, /<button class="kb-tile" data-tone="ok" data-ts="ok"><span class="tl">OK<\/span><span class="tv">1<\/span>/);
   assert.match(sec, /<button class="kb-tile zero" data-ts="new">/, "a state no watch is in is plain");
   assert.match(sec, /<div class="tqbar"><input id="al-w-q" data-tsearch/);

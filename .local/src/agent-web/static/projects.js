@@ -142,9 +142,12 @@ const pProj = () => (P_TABS.includes(st.arg) ? "" : st.arg);
 // Each inner tab's total, its table's once read (Board's is the agent board, `totals.agent`, from any read that carries
 // it): a count, not a flag, so it is never amber.
 const pCount = { all: null, sprints: null, deliverables: null, coverage: null, ladder: null };
+// A count names what it counts where its tab's own page counts something else: Board opens on the
+// human's rows (its MINE tile), and this count is the agent board's.
+const P_COUNT_OF = { all: " agent" };
 function pStrip() {
   const tabs = INNER_TABS.projects.tabs.map(([id, title, secs]) =>
-    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}</span>`), secs]);
+    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}${P_COUNT_OF[id] || ""}</span>`), secs]);
   return stripHtml(tabs, pTab(), "itab");
 }
 // The strip's words as last drawn ("" while hidden): it is rebuilt only when a count changes,

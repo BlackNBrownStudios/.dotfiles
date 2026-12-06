@@ -115,11 +115,10 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         crate::outbox::file_lines(&v.p, &v.log, true, None).unwrap(),
         0
     );
-    assert_eq!(
-        crate::outbox::lines(&v.p).unwrap().len(),
-        6,
-        "a dry run writes nothing"
-    );
+    // ar-2 repeats ar-1's line, so it joined it at write: five wait, one naming both.
+    let w = crate::outbox::lines(&v.p).unwrap();
+    let joined = w[0].text.ends_with("#from/ar-2");
+    assert!(joined && w.len() == 5, "a dry run writes nothing");
     assert_eq!(
         crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
         0

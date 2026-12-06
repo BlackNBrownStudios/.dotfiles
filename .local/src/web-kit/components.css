@@ -3,7 +3,26 @@
    gives these names no other meaning. A tone is data-tone="ok|warn|bad", the status hues (ui.md rule 4). */
 
 /* A card: one opened record or one block of text on the page (ui.md rule 9). */
-.kb-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; margin: 0 auto 12px; }
+.kb-card { background-color: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 12px 14px; margin: 0 auto 12px; --kb-scroll-bg: var(--panel); }
+
+/* A sideways scroller: a box whose content can be wider than it (a table, a strip of tabs or tiles)
+   scrolls instead of clipping, and shades each edge that has more beyond it, since a phone or an
+   overlay scrollbar shows nothing until it moves. The shades are the scroll-attached layers; the two
+   local layers, in the colour under the box (--kb-scroll-bg, set by the surface: .kb-card's, else
+   the page's), cover each shade at its end. Fill the box itself with background-color, never the
+   background shorthand, which drops the shades. */
+.kb-scroll {
+  overflow-x: auto;
+  background-image:
+    linear-gradient(to right, var(--kb-scroll-bg, var(--bg)) 12px, transparent 32px),
+    linear-gradient(to left, var(--kb-scroll-bg, var(--bg)) 12px, transparent 32px),
+    linear-gradient(to right, color-mix(in srgb, var(--ink) 18%, transparent), transparent),
+    linear-gradient(to left, color-mix(in srgb, var(--ink) 18%, transparent), transparent);
+  background-position: left top, right top, left top, right top;
+  background-size: 32px 100%, 32px 100%, 12px 100%, 12px 100%;
+  background-repeat: no-repeat;
+  background-attachment: local, local, scroll, scroll;
+}
 
 /* KPI tiles: a grid of boxes, each a label (.tl) over its value (.tv), with an optional sub line (.ts1).
    --c hues the value and a selected (.on) tile's border and fill; data-tone sets --c from a status hue.

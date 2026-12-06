@@ -661,7 +661,7 @@ mod tests {
     }
 
     #[test]
-    fn a_null_langfuse_is_no_figures_and_the_reader_s_reason_comes_through() {
+    fn a_null_langfuse_is_no_figures_and_the_reader_s_reason_comes_through_in_a_person_s_words() {
         assert_eq!(langfuse(&serde_json::Value::Null), None);
         let d = dir("lf-null");
         day(&d, "2027-01-14", 3_600, 100, 10);
@@ -672,7 +672,11 @@ mod tests {
         std::fs::write(d.0.join("2027-01-15.json"), doc.to_string()).unwrap();
         let t = read(&d.0, NOW, &mut vec![]).unwrap();
         assert_eq!(t.langfuse.figures, None);
-        assert_eq!(t.langfuse.why.as_deref(), Some("no key (rbw langfuse-api)"));
+        // the reason, with no vault entry's name on a page
+        assert_eq!(
+            t.langfuse.why.as_deref(),
+            Some(crate::reading::NO_CREDENTIAL)
+        );
     }
 
     #[test]
