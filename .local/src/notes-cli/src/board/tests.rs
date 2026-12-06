@@ -490,12 +490,11 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
     let _ = std::fs::remove_dir_all(&bare);
 }
 
-// The feed is what both board UIs read: every lane, each row parsed into the shared fields,
-// and `raw` exactly the line so `ptask --exact` can find it again.
-#[test]
-fn the_feed_reads_both_lanes_into_one_row_shape() {
+// A demo project for the feed tests: three open rows on the human sheet (one later, one closed),
+// one on the agent board, and a playtest.md left from the retired lane (2026-12-01), read by nothing.
+fn demo_feed(name: &str) -> (std::path::PathBuf, FeedProject, Vec<FeedRow>) {
     let dir = sheet(
-        "feed",
+        name,
         "# demo\nVersion: v0.3.0\n\n## Tasks\n\
              - [ ] ship it #urgent #c1102 #v0.3.0 #due1110\n- [/] in flight\n- [x] closed\n\n\
              - [ ] later one #v0.4.0\n",
@@ -505,7 +504,6 @@ fn the_feed_reads_both_lanes_into_one_row_shape() {
             "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
              - [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
         );
-    // A playtest.md left from the retired lane (2026-12-01) is read by nothing.
     std::fs::write(
         dir.join("playtest.md"),
         "# Playtest\n\n## Arena\n- [ ] spawn 4 bots <!-- pr:812 -->\n",
@@ -513,6 +511,13 @@ fn the_feed_reads_both_lanes_into_one_row_shape() {
     .unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
+    (dir, proj, rows)
+}
+
+// The feed is what both board UIs read: both lanes, one count, every open agent row under Board.
+#[test]
+fn the_feed_reads_both_lanes_into_one_count() {
+    let (dir, proj, rows) = demo_feed("feed-count");
     assert_eq!(
         (proj.open, proj.agent_open),
         (2, 1),
@@ -549,7 +554,13 @@ fn the_feed_reads_both_lanes_into_one_row_shape() {
         [Some("board")],
         "every open agent row is under Board, as on the swept sheet"
     );
+    let _ = std::fs::remove_dir_all(&dir);
+}
 
+// Each row parsed into the shared fields, and `raw` exactly the line so `ptask --exact` can find it again.
+#[test]
+fn the_feed_parses_each_row_into_one_row_shape() {
+    let (dir, _, rows) = demo_feed("feed-rows");
     let r = &rows[0];
     assert_eq!(r.text, "ship it");
     assert_eq!((r.state, r.priority), ("open", "urgent"));
