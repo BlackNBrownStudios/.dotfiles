@@ -434,11 +434,13 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *) echo "did its own" ;; esac'
   # What `notes ingest import` is told: the stub keeps its stdin and answers with the newest instant it saw.
   stub notes 'cat > "$NOTES_FIXTURE/imported.log"; echo 2026-11-23T12:05:00.000000000-08:00'
   mkdir -p "$HOME/.local/state/notes"
+  # A row write (no item) goes to the import too: notes sync carries a worker's sheets, never its record (tr-550, ar-6525).
   printf '%s\n' '{"ts":"2026-11-23T12:00:00.000000000-08:00","item":"a"}' \
+    '{"ts":"2026-11-23T12:03:00.000000000-08:00","action":"reopened","id":"r-1"}' \
     '{"ts":"2026-11-23T12:05:00.000000000-08:00","item":"b"}' > "$HOME/.local/state/notes/ingest.jsonl"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" record
   assert_success
-  assert_equal "$(jq -r .item "$NOTES_FIXTURE/imported.log" | paste -sd,)" "a,b"
+  assert_equal "$(jq -r '.item // .id' "$NOTES_FIXTURE/imported.log" | paste -sd,)" "a,r-1,b"
   assert_equal "$(cat "$WORKER_RECORD_DIR/hp")" "2026-11-23T12:05:00.000000000-08:00"
   [ ! -e "$WORKER_RECORD_DIR/idle-worker" ] || fail "a worker that did not answer got a cursor"
   # The next read starts at the cursor: the line before it is not asked for again.

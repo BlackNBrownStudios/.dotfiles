@@ -252,9 +252,8 @@ pub fn record(p: &Profile, ev: &Event) {
 /// The lines of a fleet worker's record (`input`) this record should take: every event `have`
 /// does not hold word for word, and the instant the next read starts from (two hours before the
 /// newest any line of `input` carries). A line that does not read as an event is skipped.
-/// A row write with no item counts too: notes sync carries the worker's sheets, never its record,
-/// so a row reopened on the workstation at 17:59 on 2026-12-05 (tr-550) had no event here, and
-/// fleet-bench's prio_default dated it by its morning add and counted it a miss (ar-6525).
+/// A row write with no item counts too: notes sync carries the worker's sheets, never its
+/// record, so fleet-bench dated a row reopened on a worker by its first add (tr-550, ar-6525).
 fn lines_to_import<'a>(
     have: &std::collections::HashSet<&str>,
     input: &'a str,
@@ -286,8 +285,8 @@ fn lines_to_import<'a>(
 }
 
 /// Append the events of a fleet worker's record that this one lacks: a worker keeps its own
-/// `ingest.jsonl`, so what its sessions did to an item (moved it to done, merged it) or to a row
-/// (added, reopened, moved it) never reached the record the pipeline and fleet-bench read. Returns how many lines it took and the instant the
+/// `ingest.jsonl`, so what its sessions did to an item (moved it to done, merged it) or to a
+/// row (added, reopened, moved it) never reached the record the pipeline and fleet-bench read. Returns how many lines it took and the instant the
 /// next read starts from, which the caller hands back to the worker's reader.
 pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String>)> {
     let path = path(p);

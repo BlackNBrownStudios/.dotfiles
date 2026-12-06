@@ -690,7 +690,7 @@ PANES="$DIR/panes"   # <server>.json the live record, <server>.lost.json a dead 
 # and `fleet-bench pipeline` read: 156 of the 184 items the pipeline's drift counted on 2026-11-23
 # ran on razer-laptop. Each worker's lines newer than its cursor ($WORKER_RECORD_DIR/<worker>, the
 # newest instant the last read carried) come over its ssh, and `notes ingest import` appends the ones
-# this record lacks, row writes too (a reopen on the workstation, tr-550, ar-6525), word for word once. A worker that does not answer keeps its
+# this record lacks, row writes too (tr-550, ar-6525), word for word once. A worker that does not answer keeps its
 # lines for the next read. Always rc 0: the record is best effort, as every chain_event is.
 : "${WORKER_RECORD_SECS:=20}"   # one worker's read; ssh answers or the next minute asks again
 
