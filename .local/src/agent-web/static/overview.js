@@ -94,7 +94,7 @@ function drawOverview() {
   // With no Agents section to sit under (sections unread), the vitals still show, under the strip.
   const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLine();
   const el = $("kblab");
-  paint(el, strip + vitals + err + body + directoryHtml(), ovst.open);
+  paint(el, pageHead("", "Overview") + strip + vitals + err + body + directoryHtml(), ovst.open);
   packCards(el);
 }
 

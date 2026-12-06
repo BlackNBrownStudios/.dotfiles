@@ -263,7 +263,7 @@ test("a reply being typed in an open card survives a refresh", () => {
 
 test("what could not be read is drawn as hub-core worded it", () => {
   const html = draw(home({ errors: ["Prometheus: down"] }));
-  assert.match(html, /^<div class="cline warn">Prometheus: down<\/div>/);
+  assert.match(html, /^<div class="kb-phead"><h2 class="sec">Home<\/h2><\/div><div class="cline warn">Prometheus: down<\/div>/, "the page head, then what could not be read");
 });
 
 test("an overdue verdict, not a past ETA, is what etaText draws late", () => {
