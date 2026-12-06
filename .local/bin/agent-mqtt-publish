@@ -39,9 +39,6 @@ CACHE="${AGENT_MQTT_CACHE:-$HOME/.local/state/agent-mqtt}"
 READER_TIMEOUT="${AGENT_MQTT_READER_TIMEOUT:-25}" # mechanism: a guard that fits the unit's TimeoutStartSec
 [[ "$READER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || READER_TIMEOUT=25
 READER_TTL=45 # seconds: under fleet-state.timer's minute, so the slow readers render at least once a tick
-# seconds: `hub projects --json` costs about 9 CPU-s (2026-12-05), and the board and sheets it joins move
-# slower than a tick; under the timer's 5 minutes, so each --full run reads it fresh (ar-7707).
-PROJECTS_TTL=240
 # The manifest reader: next to this script unless a test or a host names another.
 SENTINEL_MANIFEST="${SENTINEL_MANIFEST:-$(dirname "$(realpath "$0")")/sentinel-manifest}"
 # Same staleness rule fleet.sh uses (one lib, so the two never disagree).
@@ -214,17 +211,11 @@ sent_within() { [ "$mode" != dry ] && [ -f "$1" ] && (($(date +%s) - $(date -r "
 # a dry run, the last payload sent on that topic when it is younger than READER_TTL. A reader cut off
 # yields that last payload while it is younger than EXPIRE_AFTER, so a slow pass keeps the HA entity
 # instead of deleting it; one that keeps hanging past that drops the topic. A failed reader yields nothing.
-# With READER_TRIED=<file>, a run is stamped there, and a reader that failed or hung is not run again
-# until the stamp is READER_TTL old: it yields what a cut-off read would, so a costly command that keeps
-# failing runs once per TTL, not once per run (ar-7707).
 slow_reader() {
     local var="$1" sent fd; sent="$(tfile "agents/$HOST_ID/$2")"; shift 2
     if sent_within "$sent" "$READER_TTL"; then
         exec {fd}< "$sent"
-    elif [ -n "${READER_TRIED:-}" ] && sent_within "$READER_TRIED" "$READER_TTL"; then
-        if sent_within "$sent" "$EXPIRE_AFTER"; then exec {fd}< "$sent"; else exec {fd}< /dev/null; fi
     else
-        [ -z "${READER_TRIED:-}" ] || [ "$mode" = dry ] || : > "$READER_TRIED"
         exec {fd}< <(out="$(timeout -k 2 "$READER_TIMEOUT" "$@" 2>/dev/null)"; rc=$?
             if [ "$rc" = 0 ]; then printf '%s' "$out"
             elif [ "$rc" -ge 124 ] && sent_within "$sent" "$EXPIRE_AFTER"; then cat "$sent"; fi)
@@ -284,7 +275,7 @@ bar_lines() {
 
 # projects_lines <fd> -> the summary/projects line for `hub projects --json` read from <fd>, which the waybar
 # projects chip lays out. Each waybar host ran it every minute, about 9 CPU-s a call (ar-7707); the lease
-# holder now reads it once per PROJECTS_TTL. Retained with no HA discovery, like summary/bar. hub stamps no
+# holder's --full run now reads it once per timer tick (holder_readers). Retained with no HA discovery, like summary/bar. hub stamps no
 # time, so the line adds `as_of` (epoch) when it read the document, and a repeat of the last send keeps that
 # send's: the chip reads an old one as stale. A hub that fails or prints no cards sends nothing. Closes <fd>.
 projects_lines() {
@@ -295,11 +286,16 @@ projects_lines() {
 }
 
 # holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
-# (summary/projects, on its own PROJECTS_TTL, tried at most once per TTL: a failing call costs 9 CPU-s).
-# The stamp sits outside sent/, which main's retraction loop walks.
+# (summary/projects). Only a --full run (the 5-min timer, 60s to run) reads `hub projects --json`, about
+# 9 CPU-s; a diff run repeats the last send while it is younger than EXPIRE_AFTER. Why: agentctl's status
+# hook cuts a diff run at 5s (AGENTCTL_MQTT_BUDGET), before any read lands, and when a diff run stamped a
+# try that stamp held every --full run off hub: the chip showed one document for 30m (2026-12-06).
 holder_readers() {
     slow_reader bfd summary/bar hub bar --json
-    READER_TTL=$PROJECTS_TTL READER_TRIED="$CACHE/projects.tried" slow_reader pfd summary/projects hub projects --json
+    local sent; sent="$(tfile "agents/$HOST_ID/summary/projects")"
+    if [ "$mode" != diff ]; then READER_TTL=0 slow_reader pfd summary/projects hub projects --json
+    elif sent_within "$sent" "$EXPIRE_AFTER"; then exec {pfd}< "$sent"
+    else exec {pfd}< /dev/null; fi
 }
 
 # holder_lines: the lines of the readers holder_readers started; none on a machine that started none.
