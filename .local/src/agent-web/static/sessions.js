@@ -134,7 +134,7 @@ function sessionRow(r) {
 function sessionsBody(d) {
   const t = d.table, rows = d.rows || [];
   return rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, SESSION_COLS)}${rows.map(sessionRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, SESSION_COLS), rows.map(sessionRow))
     : `<div class="panel">${t.total ? "No sessions match." : "No sessions, live or ended today."}</div>`;
 }
 
