@@ -176,6 +176,9 @@ add_splits() {
       n=$((n + 1)); SPLIT=$((SPLIT + 1))
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
+    elif [ "$rc" = 4 ]; then
+      # The board's door (notes EXIT_INBOXED) put the unbriefed row in the project's Inbox, where triage reads it.
+      say "$p $id: split row not ready for the board, so it waits in the Inbox: $r"
     elif [ "$rc" = 6 ]; then
       # The board's daily cap (intake.daily_cap): the plan's goal stays on the row, and the split row is no fault.
       say "$p $id: split row held by the board's daily cap: $r"; after+=(--detail "held split: $r"); capped=$((capped + 1))

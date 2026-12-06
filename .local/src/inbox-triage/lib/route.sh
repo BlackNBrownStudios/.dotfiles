@@ -34,7 +34,7 @@ file_routed() {
   file_line "$src" "$raw" "$text" "$@" "${as[@]}"; rc=$?
   [ "$rc" != 0 ] || [ "$new" = 0 ] || CAP_TAKEN[$p]=$((${CAP_TAKEN[$p]:-0} + FILED_ROWS))
   [ "$rc" = "$GATE_RC" ] || [ "$rc" = "$DOOR_RC" ] || { [ "$rc" = 0 ]; return; }
-  [ -z "$made" ] || notes ptask "$p" drop --why "${DOOR_WHY:+the board door}${DOOR_WHY:-intake gate}: its rows were not filed" -- "$made" >/dev/null \
+  [ -z "$made" ] || notes ptask "$p" drop --why "$([ -n "$DOOR_WHY" ] && echo "the board door" || echo "intake gate"): its rows were not filed" -- "$made" >/dev/null \
     || say "$p: epic $made has no rows, the board refused them"
   [ "$rc" = "$GATE_RC" ] || return 3
   # Exit 6 is the gate or the cap: a board another writer filled since the pass read it is the cap.

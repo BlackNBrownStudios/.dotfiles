@@ -187,6 +187,19 @@ keyed_row_left() {
   refute_output --partial 'old cache'
 }
 
+@test "a typed #agent line the board's door refuses (no brief) is left in the Inbox for the planner, with the reason; a typed human line still files" {
+  sheet '- [ ] fix(ui): the lobby list is slow #agent\n- [ ] chore(build): drop the old cache #low\n' ''
+  run "$TRIAGE"
+  assert_success
+  assert_output --partial 'filed 1, left 1, refused 0'
+  run inbox
+  assert_output --partial 'fix(ui): the lobby list is slow'
+  refute_output --partial 'old cache'
+  [ -z "$(grep 'lobby list' "$PROJ/scratch/agent/README.md")" ] || fail "an unbriefed row reached the agent board"
+  run jq -r 'select(.action == "left") | [.from, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --regexp '^scratch \| plan: lane agent; the door: .*no brief.*; typed$'
+}
+
 @test "a typed line the person tagged #plan goes to the model, not the typed path, and stays in the Inbox for the planner" {
   sheet '- [ ] feat(brand): a brand kit #plan\n- [ ] chore(build): drop the old cache #low\n' ''
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "lane": "agent"}'
