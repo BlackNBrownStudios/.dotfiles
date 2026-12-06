@@ -17,7 +17,7 @@ const RULE_COLS = { rule: ["rule"], kind: ["kind"], number: ["number"], confiden
 
 const stk = tblTab({
   tab: "stack", id: "stk", el: "stack", api: "/api/stack", hint: "search, or category:ops drift:deadpath -repo:private",
-  lead: () => stackStrip(stk.data),
+  lead: () => stackTop(stk.data),
   params: (p) => { for (const pre of Object.keys(STACK_TABLES)) for (const [k, v] of tblParams(st.views.stack, pre)) p.set(k, v); },
   head: (t) => stackHead(t.data), wrap: (html) => innerWrap("stack", "skills", `<div data-tbl="">${html}</div>`),
   body: (t) => skillsBody(t.data),
@@ -48,11 +48,12 @@ stk.render = () => {
 };
 
 // The strip, each inner tab's count of rows that need a look (the server's `strip`) as its pill.
-const stackStrip = (d) => innerStrip("stack", [], d?.strip);
+// The inner tabs' strip and the page head, which lead the tab before its first read too.
+const stackTop = (d) => innerStrip("stack", [], d?.strip) + pageHead("", "Stack");
 
 // What the tab read and when, and anything it could not read, above the open inner tab.
 function stackHead(d) {
-  let html = stackStrip(d) + `<div class="muted">Read ${d.at ? clock(d.at * 1e3) : "-"}. Runners: <a href="${hrefTo("section", "sessions/runners")}">${d.runners ?? 0} on Sessions, Runners</a>. ` +
+  let html = stackTop(d) + `<div class="muted">Read ${d.at ? clock(d.at * 1e3) : "-"}. Runners: <a href="${hrefTo("section", "sessions/runners")}">${d.runners ?? 0} on Sessions, Runners</a>. ` +
     `Skill spend: <a href="${hrefTo("cost_by", "skill")}">Costs, Spend by skill</a>.</div>`;
   if (stk.err) html += `<div class="panel down">${esc(stk.err)}</div>`;
   if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
