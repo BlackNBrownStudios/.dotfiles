@@ -121,6 +121,8 @@ writer() {
   printf 'let a = store::path("p1");\nlet b = agent_core::store::env_dir("X_DIR", "e1");\nlet c = store::under(Path::new(h), "u1");\nlet d = agent_core::store_write_dir!("w1");\nlet e = store::path("holds");\n' >"$R/.local/src/tool/d.rs"
   # rustfmt wraps a long call's arguments onto lines of their own.
   printf 'let f = agent_core::store::env_dir(\n    "SOME_LONG_DIR",\n    "e2",\n);\n' >"$R/.local/src/tool/f.rs"
+  # The name is the last argument, whatever the ones before it hold.
+  printf 'let g = store::under(Path::new("/h"), "u2");\nlet h = store::env_dir(VAR, "e3");\n' >"$R/.local/src/tool/h.rs"
   stage
   run "$CHECK" check --names --root "$R"
   assert_failure
@@ -129,6 +131,8 @@ writer() {
   assert_output --partial "foo: spelled in .local/bin/c"
   for n in p1 e1 u1 w1; do assert_output --partial "$n: spelled in .local/src/tool/d.rs"; done
   assert_output --partial "e2: spelled in .local/src/tool/f.rs"
+  assert_output --partial "u2: spelled in .local/src/tool/h.rs"
+  assert_output --partial "e3: spelled in .local/src/tool/h.rs"
   refute_output --partial "holds: spelled"
 }
 
@@ -149,11 +153,14 @@ writer() {
   printf 'pub fn f() {}\n\n#[cfg(test)]\nmod tests {\n    const P: &str = "~/.agent/nostore/x";\n}\n' >"$R/.local/src/tool/src/lib.rs"
   # A #[cfg(test)] helper among the code is not the test module: the code below it still counts.
   printf '#[cfg(test)]\nfn helper() {}\nconst Q: &str = "~/.agent/holds";\n' >"$R/.local/src/tool/src/other.rs"
+  # An out-of-line `mod tests;` is a file of its own: the code below it still counts.
+  printf '#[cfg(test)]\nmod tests;\nconst Q: &str = "~/.agent/holds";\n' >"$R/.local/src/tool/src/split.rs"
   stage
   run "$CHECK" files --root "$R"
   assert_success
   refute_output --partial "tool/src/lib.rs"
   assert_output --partial "tool/src/other.rs"
+  assert_output --partial "tool/src/split.rs"
   run "$CHECK" check --names --root "$R"
   assert_success
 }

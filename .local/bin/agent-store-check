@@ -55,23 +55,49 @@ NAME_RES = [
     re.compile(r"\.agent/" + NAME),
     re.compile(r"""["']\.agent["']\)?\s*(?:\.join\(\s*|/\s*)["']""" + NAME + r"""["']"""),
 ]
-# agent-core's resolvers of a literal name: path("x"), dir("x"), env_dir("VAR", "x"),
-# under(home, "x"), store_write_dir!("x"). Matched over a file's whole code, since rustfmt wraps a
-# long call's arguments onto lines of their own.
-RESOLVER_RES = [
-    re.compile(r"\bstore::(?:path|dir)\(\s*\"" + NAME + r"\""),
-    re.compile(r"\bstore::env_dir\(\s*\"[^\"]*\",\s*\"" + NAME + r"\""),
-    re.compile(r"\bstore::under\([^\"]*,\s*\"" + NAME + r"\""),
-    re.compile(r"\bstore_write_dir!\(\s*\"" + NAME + r"\""),
-]
-# The panicking resolvers (path, env_dir, under) called with a name that is not a string literal (a
-# const, a variable): --names cannot read it, so it could name an unregistered store and panic at run
-# time; --names fails the call instead. dir and store_write_dir! return a Result, so any name is safe.
-UNREAD_RES = [
-    re.compile(r"\bstore::path\(\s*(?!\s|\")"),
-    re.compile(r"\bstore::env_dir\(\s*[^,]*,\s*(?!\s|\")"),
-    re.compile(r"\bstore::under\([^,]*,\s*(?!\s|\")"),
-]
+# agent-core's resolvers of a store name: path("x"), dir("x"), env_dir(VAR, "x"), under(home, "x"),
+# store_write_dir!("x"); the name is the call's last argument. Read over a file's whole code, since
+# rustfmt wraps a long call's arguments onto lines of their own.
+RESOLVER_RE = re.compile(r"\b(?:store::(path|dir|env_dir|under)\(|store_write_dir!\()")
+LITERAL_NAME_RE = re.compile(r'"' + NAME + r'"')
+# path, env_dir and under panic on an unregistered name, so one called with a name that is not a
+# string literal (a const, a variable) is a call --names cannot read, and it fails --names instead.
+# dir and store_write_dir! return a Result, so any name is safe there.
+PANICS = {"path", "env_dir", "under"}
+
+
+def last_arg(text, i):
+    """The last top-level argument of the call whose `(` ends just before `i`, stripped; None when
+    the call does not close."""
+    depth, quoted, arg_start = 0, False, i
+    for j in range(i, len(text)):
+        c = text[j]
+        if quoted:
+            quoted = c != '"' or text[j - 1] == "\\"
+        elif c == '"':
+            quoted = True
+        elif c in "([{":
+            depth += 1
+        elif c in ")]}":
+            if depth == 0:
+                return text[arg_start:j].strip().rstrip(",").strip()
+            depth -= 1
+        elif c == "," and depth == 0 and text[j + 1:].lstrip()[:1] not in (")", ""):
+            arg_start = j + 1
+    return None
+
+
+def resolver_names(text):
+    """([store names passed as literals], [offsets of panicking calls whose name is not one])."""
+    names, unread = [], []
+    for m in RESOLVER_RE.finditer(text):
+        arg = last_arg(text, m.end())
+        lit = LITERAL_NAME_RE.fullmatch(arg or "")
+        if lit:
+            names.append(lit.group(1))
+        elif m.group(1) in PANICS:
+            unread.append(m.start())
+    return names, unread
 
 
 def die(msg, code=2):
@@ -140,12 +166,10 @@ def scan_tree(root):
                     names.setdefault(m.group(1).rstrip("."), rel)
         if rel.endswith(".rs"):
             text = "\n".join(lines)
-            for rx in RESOLVER_RES:
-                for m in rx.finditer(text):
-                    names.setdefault(m.group(1), rel)
-            for rx in UNREAD_RES:
-                for m in rx.finditer(text):
-                    unread.append(f"{rel}:{text.count(chr(10), 0, m.start()) + 1}")
+            found, offsets = resolver_names(text)
+            for n in found:
+                names.setdefault(n, rel)
+            unread += [f"{rel}:{text.count(chr(10), 0, at) + 1}" for at in offsets]
         if hit and rel not in LITERAL:
             spelled.append(rel)
     return spelled, names, unread
