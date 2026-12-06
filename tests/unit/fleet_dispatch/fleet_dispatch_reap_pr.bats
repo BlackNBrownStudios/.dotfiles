@@ -355,18 +355,28 @@ OUT
 @test "reap: a review item its run handed off on its PR gets its owner while the Claude idles in its pane, or a lost pane record holds it" {
   pr_item OPEN
   stub agent-panel 'exit 0'
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
   fix_ended 1111111111111111111111111111111111111111 FAIL
   echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
   # NEGATIVE CONTROL: a live session parked on its PR with no handoff is idle at its PR and keeps it.
   run cmd_reap
   assert_success
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  assert_not_called "tmux-close -L lab session game-agent-1"
   agent-queue set fix-crash end_reason=handoff >/dev/null
   sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  # A session that will not close is left for the next pass: two agents never work one PR.
+  stub tmux-close 'exit 1'
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
   run cmd_reap
   assert_success
   assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_called "tmux-close -L lab session game-agent-1"
+  grep -q 'closed game-agent-1: queue item fix-crash was handed off' "$FLEET_DISPATCH_DIR/log.md"
   # The same handoff with its tmux server gone and a lost pane record holding the session: restore owes it nothing.
   agent-queue move fix-crash running >/dev/null
   agent-queue set fix-crash session=lab:game-agent-1 >/dev/null

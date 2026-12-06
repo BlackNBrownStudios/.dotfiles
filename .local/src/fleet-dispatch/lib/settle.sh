@@ -632,12 +632,19 @@ partial_own_open_pr() {
 # PR no longer open gets the run's usual requeue or park.
 awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
 
-# handoff_ended <slug> <state> -- exit 0 for an item in review whose run handed it off awaiting its PR's checks
-# (awaits_checks): that run has ended whatever its pane does. Told to wind down, it may idle at its prompt for good,
-# and reap_once leaves a live session parked on a PR to itself, so own_parked_pr never owned the PR: P1 of
-# can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image job sat 14h with no
-# rerun, then behind a lost pane record that restore never consumed (ar-7748).
-handoff_ended() { [ "$2" = review ] && awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)"; }
+# handoff_ended <slug> <state> <server> <session> <host> <live> -- exit 0 for an item in review on this host whose run
+# handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
+# it may idle at its prompt for good, and reap_once leaves a live session parked on a PR to itself, so own_parked_pr
+# never owned the PR: P1 of can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image
+# job sat 14h with no rerun, then behind a lost pane record that restore never consumed (ar-7748). A session still
+# open (<live> 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's
+# only agent; one that will not close leaves the item for the next pass. A peer host's item keeps host_lost's witness.
+handoff_ended() {
+  [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" || return 1
+  [ "$6" = 0 ] && [ -n "$4" ] || return 0
+  tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
+  logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
+}
 
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
 # parked on. A later --partial landing grows pr: (agent-land), and that stage gets its own one requeue.
@@ -1209,7 +1216,7 @@ reap_once() {
     # absence is no witness, and clears any miss, until restore consumes the record (ar-2140). One
     # whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
-    if handoff_ended "$slug" "$state"; then gone=1
+    if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
