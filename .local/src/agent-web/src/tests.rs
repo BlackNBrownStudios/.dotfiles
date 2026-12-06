@@ -1230,7 +1230,7 @@ mod hosts {
             .as_array()
             .unwrap()
             .iter()
-            .map(|s| s["title"].as_str().unwrap())
+            .map(|s| s["title"]["text"].as_str().unwrap())
             .collect();
         assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
         assert!(!body.contains("ntfy"), "an api host is not listed: {body}");

@@ -48,8 +48,8 @@ const sections = () => [
   { site: "ops", title: "Ops", cards: [card("infra", "Health", { tone: "bad", big: "1", unit: "down" }), card("alerts", "Alerts")] },
 ];
 const directory = () => ({ sections: [
-  { id: "media", title: "Media", hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
-  { id: "ops", title: "Ops", hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
+  { id: "media", title: { role: "title", text: "Media" }, hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
+  { id: "ops", title: { role: "title", text: "Ops" }, hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
 ], skipped: [] });
 const draw = async (d, secs = sections(), dir = { sections: [], skipped: [] }) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;

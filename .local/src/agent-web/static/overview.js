@@ -50,7 +50,7 @@ function directoryHtml() {
   const err = ovst.dirErr ? errPanel(ovst.dirErr + (d ? ", showing the last read" : "")) : "";
   let body = "";
   if (d) {
-    body = d.sections.map((s) => secHead("", s.title, s.hosts.length, "", "h3") +
+    body = d.sections.map((s) => secHead("", shownFull(s.title), s.hosts.length, "", "h3") +
       tblPanel(DIR_HEAD, s.hosts.map((h) => `<tr><td>${tblLink(h.url, h.name)}</td><td class="muted">${esc(h.host)}</td></tr>`))).join("");
     if (!d.sections.length) body = `<div class="empty">${esc(NO_DATA)}</div>`;
     if (d.skipped.length) body += `<div class="cline warn">Left out, no URL to open: ${esc(d.skipped.join(", "))}</div>`;

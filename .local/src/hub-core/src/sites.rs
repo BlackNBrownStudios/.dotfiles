@@ -13,11 +13,14 @@ use std::path::PathBuf;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::display::Shown;
+
 /// One site: a host's worth of tabs. `id` is a `layout::SITES` id.
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct Site {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: Shown,
     pub host: String,
     #[serde(default)]
     pub order: u32,
@@ -28,7 +31,8 @@ pub struct Site {
 #[serde(default)]
 pub struct Section {
     pub id: String,
-    pub title: String,
+    #[serde(deserialize_with = "crate::display::read::name")]
+    pub title: Shown,
     pub order: u32,
     pub site: String,
 }
@@ -72,7 +76,7 @@ fn each<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct DirSection {
     pub id: String,
-    pub title: String,
+    pub title: Shown,
     pub hosts: Vec<DirHost>,
 }
 
@@ -185,10 +189,14 @@ impl List {
             ));
         }
         let heads = sections().map(|s| {
-            let title = if s.title.is_empty() { &s.id } else { &s.title };
-            (Some(s.id.as_str()), title.as_str())
+            let title = if s.title.is_empty() {
+                Shown::name(&s.id)
+            } else {
+                s.title.clone()
+            };
+            (Some(s.id.as_str()), title)
         });
-        for (id, title) in heads.chain([(None, OTHER)]) {
+        for (id, title) in heads.chain([(None, Shown::name(OTHER))]) {
             let hosts: Vec<DirHost> = by
                 .iter()
                 .filter(|(of, _)| *of == id)
@@ -197,7 +205,7 @@ impl List {
             if !hosts.is_empty() {
                 d.sections.push(DirSection {
                     id: id.unwrap_or_default().into(),
-                    title: title.into(),
+                    title,
                     hosts,
                 });
             }
@@ -228,7 +236,7 @@ pub fn read_copy() -> Result<List, String> {
         std::io::ErrorKind::NotFound => {
             "no site list on this machine: agent-web keeps it once it reads one".to_string()
         }
-        _ => format!("could not read the site list: {e}"),
+        _ => format!("site list {}: {e}", crate::reading::NOT_READ),
     })?;
     List::parse(&text)
 }
@@ -269,7 +277,7 @@ mod tests {
             .iter()
             .map(|s| {
                 (
-                    s.title.as_str(),
+                    s.title.text(),
                     s.hosts.iter().map(|h| h.name.as_str()).collect(),
                 )
             })
