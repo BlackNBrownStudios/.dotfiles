@@ -295,3 +295,16 @@ word_list() {
 pr_list() {
   word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
 }
+
+# store_hook: a write here reaches the other machines at once: store-sync pushes the queue and asks as
+# agent-queue exits (it does nothing when they are clean, or when this queue is not the store's). The
+# entry point arms it for every verb but the read verbs, and phases_resolve when a show rewrote phases:.
+# 8>&-: the sync must not inherit the queue lock (fd 8): it would keep .lock held for as long as it
+# waits on its own sync lock (store-sync LOCK_WAIT_S), and every queue writer timed out behind it
+# (2026-11-18). AGENT_STORE_HOOK: a write made under the hook's own sync starts none, so a sync that
+# writes the queue cannot start itself again; a bats stub of store-sync that called agent-queue did,
+# ~600 processes that outlived their run and orphan-gc's SIGTERM (ar-4050).
+store_hook() {
+  [[ "$AQ_DIR/" != "${AGENT_STORE_DIR:-$HOME/.agent}/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+    trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
+}
