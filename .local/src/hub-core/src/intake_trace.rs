@@ -225,6 +225,7 @@ fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
             step(e, "inbox", format!("captured from {}", e.from))
         }
         "split" => step(e, "inbox", "split into lines"),
+        "joined" => step(e, "inbox", "a repeat joined it"),
         "moved" if CAPTURE_FROM.contains(&e.from.as_str()) => {
             step(e, "triage", format!("routed to {}", e.to))
         }
@@ -359,7 +360,8 @@ fn by_words(e: &Ev) -> bool {
         "moved" => CAPTURE_FROM.contains(&e.from.as_str()),
         // A promote `refused` is a row's later event: it joins by the row's id.
         "refused" => e.stage.as_deref() != Some("promote"),
-        "split" | "filed" | "dup" | "left" | "asked" | "answered" | "planned" | "capped" => true,
+        "split" | "joined" | "filed" | "dup" | "left" | "asked" | "answered" | "planned"
+        | "capped" => true,
         "dropped" => e.id.is_none(),
         _ => false,
     }
