@@ -208,6 +208,12 @@ approved_fixture() {
   run capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md"
   assert_line pay
   refute_line release-button
+  run grep -n 'release-button' "$REPO_ROOT/.config/fleet-dispatch/policy.md"
+  assert_failure   # the judge is never told the retired key exists
+  # every rule the human exit lists is a rule the shipped policy has, so a renamed rule cannot drop its skips
+  local r rules
+  rules=$(judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md")
+  for r in $DISPATCH_HUMAN_RULES; do grep -qx "$r" <<<"$rules" || fail "DISPATCH_HUMAN_RULES lists $r, which policy.md has no rule for"; done
   printf '%s\n' '- (money) a payment' '- (compliance) privacy' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
   : > "$NOTES_FIXTURE/board.rows"
