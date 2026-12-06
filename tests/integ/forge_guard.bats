@@ -77,6 +77,72 @@ gh pr merge 62 --squash --delete-branch 2>&1 | tail -1"
   allowed
 }
 
+# A clone flipped to Forgejo whose GitHub copy the mirror has not reached: the marker is only on the
+# fetched Forgejo branch, so a branch cut from origin/master (GitHub) has none in its tree.
+stale_clone() {
+  local dir="$1" gh="$2" fj="$3"
+  g init "$dir"
+  g -C "$dir" remote add origin "https://github.com/$gh.git"
+  g -C "$dir" remote add forgejo "https://forgejo.example/$fj.git"
+  g -C "$dir" commit --allow-empty -m pre-flip
+  g -C "$dir" update-ref refs/remotes/origin/master HEAD
+  mkdir -p "$dir/.forgejo/workflows"
+  touch "$dir/.forgejo/workflows/mirror-to-github.yaml"
+  g -C "$dir" add -A
+  g -C "$dir" commit -m flip
+  g -C "$dir" update-ref refs/remotes/forgejo/master HEAD
+  g -C "$dir" reset --hard origin/master
+}
+
+@test "hc-1694: the gungan-speak#16 calls, from a branch cut off the stale GitHub copy, are denied" {
+  stale_clone "$T/gungan" Kblack0610/gungan-speak kblack0610/gungan-speak
+  stale_clone "$T/.dotfiles-private" Kblack0610/.dotfiles-private kblack0610/.dotfiles-private
+  g -C "$T/gungan" worktree add "$T/gungan-speak-p8" -b ar-5454-copies origin/master
+  g -C "$T/.dotfiles-private" worktree add "$T/dp-wt" -b ci-front-p1-queue-md origin/master
+  [ ! -e "$T/gungan-speak-p8/.forgejo" ]
+  jq -nc --arg gs "$T/gungan" --arg dp "$T/.dotfiles-private" '{paths: {($gs): "gungan", ($dp): "dotfiles-private"},
+    trackers: {gungan: {github: "Kblack0610/gungan-speak", forgejo: "kblack0610/gungan-speak"},
+               "dotfiles-private": {github: "Kblack0610/.dotfiles-private", forgejo: "kblack0610/.dotfiles-private"}}}' > "$PROJECT_MAP_FILE"
+  # The two commands of 2026-11-30 08:56, as the session ran them.
+  run at /tmp "cd $T/gungan-speak-p8 && git push -q -u origin HEAD 2>&1 | grep -v '^remote:' | tail -2"
+  denied
+  assert_output --partial 'forgejo/master:.forgejo/workflows/mirror-to-github.yaml'
+  run at /tmp "cd $T/gungan-speak-p8 && gh pr create -R Kblack0610/gungan-speak -B master -t \"ci: lint\" -F b.md"
+  denied
+  # -R alone: the map lists the clone as gungan, which only its trackers entry ties to gungan-speak.
+  run at /tmp 'gh pr create -R Kblack0610/gungan-speak -B master -t t -F b.md'
+  denied
+  run at /tmp "cd $T/dp-wt && git push -u origin HEAD"
+  denied
+  run at /tmp 'gh pr create -R Kblack0610/.dotfiles-private --base main --title t --body-file b.md'
+  denied
+  run at "$T/dp-wt" 'gh pr create --fill'
+  denied
+  run at "$T/gungan-speak-p8" 'git push -u forgejo HEAD'
+  allowed
+  # forge-failover on (keyed by the GitHub name) lands it on GitHub again.
+  mkdir -p "$T/state" && touch "$T/state/gungan-speak"
+  run env FORGE_STATE_DIR="$T/state" bash -c "jq -nc '{tool_name:\"Bash\", cwd:\"$T/gungan-speak-p8\", tool_input:{command:\"git push origin HEAD\"}}' | python3 '$GUARD'"
+  allowed
+}
+
+@test "a remote's HEAD ref alone carries the marker, cited by its ref" {
+  stale_clone "$T/gs" Kblack0610/gs kblack0610/gs
+  g -C "$T/gs" update-ref refs/remotes/forgejo/HEAD refs/remotes/forgejo/master
+  g -C "$T/gs" update-ref -d refs/remotes/forgejo/master
+  run at "$T/gs" 'git push origin HEAD'
+  denied
+  assert_output --partial 'forgejo/HEAD:.forgejo/workflows/mirror-to-github.yaml'
+}
+
+@test "a fetched Forgejo branch without the marker leaves a GitHub-CI repo alone" {
+  g -C "$T/ps" update-ref refs/remotes/forgejo/master HEAD
+  run at "$T/ps" 'git push origin HEAD && gh pr create --fill'
+  allowed
+  run at /tmp 'gh pr create -R Kblack0610/personal-sites --fill'
+  allowed
+}
+
 @test "text that only mentions the commands passes" {
   run at "$T/hc" 'echo "gh pr merge 62"; git commit -m "git push origin was the bug"'
   allowed

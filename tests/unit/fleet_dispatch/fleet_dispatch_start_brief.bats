@@ -248,13 +248,29 @@ load 'common'
 @test "a start waits for another start of a queue item to claim its own, and leaves it queued past the wait" {
   two_items
   export DISPATCH_START_WAIT=0
-  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"; flock 7
+  mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   exec 7>&-
   assert_failure
-  assert_output --partial 'another start held the queue lock for 0s; fix-app stays queued'
+  assert_output --partial 'another start of fix-app held its lock for 0s; fix-app stays queued'
   [ -n "$(qitem queued fix-app)" ] || fail "fix-app stays queued"
   assert_not_called 'wt new'
+}
+
+# 2026-12-05: one lock for every start (#812) held each start's wt new, so the fleet started one session a minute.
+@test "a start of one queue item does not wait on a start of another" {
+  two_items
+  export DISPATCH_START_WAIT=0
+  # Negative control: a start of fix-app is refused while fix-app's own lock is held.
+  mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"; flock 7
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  assert_failure
+  exec 7>&-
+  exec 7>"$FLEET_DISPATCH_DIR/.start/fix-game.lock"; flock 7
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
+  exec 7>&-
+  assert_success
+  [ -z "$(qitem queued fix-app)" ] || fail "fix-app should have left queued: $output"
 }
 
 # 2026-12-05, razer-laptop: the tmux server a start's `wt new` created kept the start lock (fd 7) for its whole life,
@@ -264,30 +280,30 @@ load 'common'
   two_items
   stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
   # Negative control: the probe sees a lock descriptor its caller passes down.
-  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"
+  mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"
   wt >/dev/null; exec 7>&-
-  grep -q '/\.start\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
+  grep -q '/\.start/fix-app\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
   rm "$NOTES_FIXTURE/wt.fds"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-app
   assert_success
   [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
-  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
   assert_failure
 }
 
 @test "start --resume opens its tmux session with none of its caller's lock descriptors" {
   project game beta "$SANDBOX/repos/game"
   tmux_script 'case "$*" in *new-session*) for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/tmux.fds"; echo %1 ;; *has-session*) exit 1 ;; esac; exit 0'
-  mkdir -p "$FLEET_DISPATCH_DIR"; exec 7>"$FLEET_DISPATCH_DIR/.start.lock"
+  mkdir -p "$FLEET_DISPATCH_DIR/.start"; exec 7>"$FLEET_DISPATCH_DIR/.start/fix-app.lock"
   # Negative control: a child of `run` does get the descriptor, so the start below is handed it.
   run bash -c 'readlink /proc/$$/fd/7'
-  assert_output --regexp '/\.start\.lock$'
+  assert_output --regexp '/\.start/fix-app\.lock$'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --profile bnb --project game \
     --server default --session fix-crash --cwd "$SANDBOX/repos/game" --resume abc-123
   exec 7>&-
   assert_success
   [ -s "$NOTES_FIXTURE/tmux.fds" ] || fail "tmux new-session never ran: $output"
-  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/tmux.fds"
+  run grep -E '/\.(start/[^/]+\.lock|lock|beside)$' "$NOTES_FIXTURE/tmux.fds"
   assert_failure
 }
 

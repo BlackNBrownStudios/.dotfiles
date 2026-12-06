@@ -111,9 +111,9 @@ start_routed() { [ "$2" = claude ] || jq -r '.routed // ""' <<<"$1"; }
 # running on its session, or close that session and return 1. The move to running is what keeps the next pass
 # off the item, so a launch it cannot record does not stay up: on 11-17 a queue lock miss left ar-2743 queued
 # under a live session, and the red floor started it a second time 15 min later (ar-2753). The two writes share
-# one wait on the queue lock, as long as a start waits for the start lock, so a start never holds that lock past
-# what the next one waits. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then .lock,
-# agent-queue take_lock), so each gets half of what is left.
+# one wait on the queue lock of DISPATCH_START_WAIT, so a start of the same item never waits on its item's start
+# lock longer than this one holds it. A queue write waits up to twice its AGENT_QUEUE_LOCK_WAIT (the gate, then
+# .lock, agent-queue take_lock), so each gets half of what is left.
 start_record() {
   local item=$1 server=$2 session=$3 host=$4 end=$((SECONDS + DISPATCH_START_WAIT))
   shift 4
@@ -207,12 +207,17 @@ start_lock_item() {
   [ -n "$harness" ] || [ -n "$model" ] || ! cloud_routed "$item" || harness=claude-cloud
   # Before the lock: model-lane may ask an LLM (20s timeout), and another start must not wait on it.
   verdict=${START_VERDICT:-}; [ -n "$verdict" ] || [ -n "$model" ] || verdict=$(lane_pick "$item" "$harness")
-  # One start of a queue item at a time, from the queued check until the item is running: on
-  # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. fd 7
-  # closes when this item is running, or when the caller (start_item, or the process) ends. A child that
-  # can outlive the start (wt new, which may start the tmux server) runs under no_inherit, or it holds fd 7 on.
-  mkdir -p "$DIR"; exec 7>"$DIR/.start.lock"
-  flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start held the queue lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
+  # One start of each queue item at a time, from the queued check until the item is running: on
+  # 11-04 a pass and a hand start both saw one item queued, and the pass's launch failed. The lock is
+  # the item's own: one lock for every start (#812) held each start's wt new, so the fleet started
+  # one session a minute (2026-12-05). fd 7 closes when this item is running, or when the caller
+  # (start_item, or the process) ends. A child that can outlive the start (wt new, which may start
+  # the tmux server) runs under no_inherit, or it holds fd 7 on.
+  # A slug is one path segment; a hand --item with a slash must not reach outside .start/. A lock no
+  # start opened for a day is pruned: opening one rewrites its mtime, so no waiter holds a pruned file.
+  mkdir -p "$DIR/.start"; find "$DIR/.start" -name '*.lock' -mmin +1440 -delete 2>/dev/null
+  exec 7>"$DIR/.start/${item//\//_}.lock"
+  flock -w "$DISPATCH_START_WAIT" 7 || { say "start: another start of $item held its lock for ${DISPATCH_START_WAIT}s; $item stays queued"; return 1; }
   return 0
 }
 

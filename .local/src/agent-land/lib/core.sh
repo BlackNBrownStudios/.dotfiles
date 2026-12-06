@@ -37,7 +37,8 @@ aq_retry() {
   local n=1 rc err
   while :; do
     rc=0
-    { err=$(agent-queue "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
+    # AQ_PR_PROVEN: own_item proved the PR is the item's before any pr= this writes (agent-queue check_pr_claim).
+    { err=$(AQ_PR_PROVEN=1 agent-queue "$@" 2>&1 1>&3 3>&-) || rc=$?; } 3>&1
     [ "$rc" -eq "$QUEUE_BUSY" ] && [ "$n" -lt "$QUEUE_TRIES" ] || break
     n=$((n + 1))
   done

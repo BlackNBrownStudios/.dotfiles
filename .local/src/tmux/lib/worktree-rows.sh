@@ -247,20 +247,31 @@ wt_recycle() {
   return 0
 }
 
-# wt_lock <path> -- take the lock at <path>, or return 1 while a live process holds it.
+# wt_lock <path> -- take the lock at <path>, waiting up to WT_LOCK_WAIT seconds (default 300) while a
+# live process holds it; return 1 past that.
 #
 # A symlink whose target is the holder's pid: `ln -s` is atomic and carries the pid in the
 # same step, where mkdir-then-write leaves a window with a lock and no owner. flock would do,
-# but the Mac has none. A lock whose pid is dead (the holder was SIGKILLed past its EXIT
-# trap) is taken over.
+# but the Mac has none, and its descriptor would pass into the tmux server `new` may start and
+# hold the lock for that server's life (razer-laptop, 2026-12-05). A lock whose pid is dead (the
+# holder was SIGKILLed past its EXIT trap) is taken over.
+# It waits, not fails: dispatch starts items in parallel (one start lock per item, ar-1282), and
+# two starts in one repo met this lock, where the second died. A pid symlink has no event to wait
+# on, so the wait is one bounded poll at WT_LOCK_POLL.
+WT_LOCK_POLL=1 # seconds between tries of a held lock
 wt_lock() {
-  local lock="$1" pid
+  local lock="$1" pid end=$((SECONDS + ${WT_LOCK_WAIT:-300})) # mechanism: a guard on the wait for another new
   mkdir -p "${lock%/*}" 2>/dev/null || return 1
-  ln -s "$$" "$lock" 2>/dev/null && return 0
-  pid=$(readlink "$lock" 2>/dev/null)
-  [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null && return 1
-  rm -f "$lock"
-  ln -s "$$" "$lock" 2>/dev/null
+  while :; do
+    ln -s "$$" "$lock" 2>/dev/null && return 0
+    pid=$(readlink "$lock" 2>/dev/null)
+    if [ -z "$pid" ] || ! kill -0 "$pid" 2>/dev/null; then
+      rm -f "$lock"
+      ln -s "$$" "$lock" 2>/dev/null && return 0
+    fi
+    [ "$SECONDS" -lt "$end" ] || return 1
+    sleep "$WT_LOCK_POLL"
+  done
 }
 
 # wt_to_agent_world [<session>] -- send this run's sessions to the agent world (`@agents`, lab),
