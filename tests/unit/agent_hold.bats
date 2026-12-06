@@ -247,6 +247,10 @@ STUB
   assert_output --partial 'no words of the human'
   run "$HOLD" release intake --by coordinator --quote 'open intake again'
   assert_failure 2
+  # Outside a session there are no relayed words to check, so --quote is refused, as set refuses it.
+  run "$HOLD" release intake --by human --quote 'open intake again'
+  assert_failure 2
+  assert_output --partial 'from inside a session'
   [ -e "$AGENT_HOLD_DIR/intake" ]
   # A day old it does not page; a week old it does. An agent's resource hold pages at a day.
   sed -i "s/^since: .*/since: $(date -d '-2 days' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/intake"
@@ -268,6 +272,7 @@ STUB
   "$HOLD" set intake --kind resource --by human --until released "closed"
   run "$HOLD" release intake --by human
   assert_success
+  grep -F 'outside any session' "$HOME/.agent/audit/actions.jsonl"
   # Past its until, the human's hold is over and anyone ends it.
   "$HOLD" set critical --kind resource --by human --until '+1 hour' "lockdown"
   sed -i "s/^until: .*/until: $(date -d '-1 minute' +%Y-%m-%dT%H:%M:%S%z)/" "$AGENT_HOLD_DIR/critical"

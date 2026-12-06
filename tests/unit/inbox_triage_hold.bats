@@ -126,3 +126,12 @@ setup() {
   [ -e "$LOG/pass" ] || fail "no sweep with only another stage held"
   assert_equal "$WAIT" 0
 }
+
+@test "a stage switch that cannot be read holds the sweep and fails it, so the retry backoff runs it again" {
+  pass() { echo ran >>"$LOG/pass"; }
+  flag_state() { :; }
+  WATCH=1 DRY=1 WAIT=0
+  AGENT_FLOW_FILE="$BATS_TEST_TMPDIR/missing.json" watch_sweep || :  # errexit off inside, as the watch loop runs it
+  [ ! -e "$LOG/pass" ] || fail "swept with the switch unread"
+  assert_equal "$WAIT" "$INBOX_RETRY_S"
+}

@@ -352,9 +352,11 @@ sweep() {
       res=$RUNNERS_HELD
     # The stage's hold is its one switch (stage-hold.sh): agentctl@.service skips a held stage's oneshot
     # starts, and this persistent watcher is never skipped, so it reads the hold here. A switch that
-    # cannot be read holds the stage.
+    # cannot be read (no hold in the registry, or no hold file behind a failed check) holds the stage, but
+    # no save announces its repair, so the sweep fails and the retry backoff runs it again.
     elif STAGE_HOLD_BIN=$RUNNERS_HOLD_BIN stage_held "$INBOX_STAGE" --no-caller >/dev/null; then
-      res=$(stage_hold "$INBOX_STAGE" 2>/dev/null) || res="the $INBOX_STAGE stage's"
+      res=$(stage_hold "$INBOX_STAGE" 2>/dev/null) && [ -f "$RUNNERS_HOLD_DIR/$res" ] ||
+        { say "the $INBOX_STAGE stage's switch cannot be read; the sweep holds and retries"; return 1; }
     fi
     if [ -n "$res" ]; then
       until=$(sed -n 's/^until: //p' "$RUNNERS_HOLD_DIR/$res" 2>/dev/null)

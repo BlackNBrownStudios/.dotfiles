@@ -636,13 +636,13 @@ quote_is_human() {
 # sets the caller's audit note for a relayed release.
 human_release() {
   local f=$1 resource=$2 by=$3 quote=$4 quoted=$5
-  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ]; }; then
-    echo "agent-hold release: --quote is the human's words a session relays, with --by human" >&2; exit 2
+  if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ] || ! caller_in_session; }; then
+    echo "agent-hold release: --quote is the human's words a session relays, with --by human, from inside a session" >&2; exit 2
   fi
   [ "$(field "$f" by)" = human ] && [ "$(field "$f" kind)" != claim ] && ! expired "$f" || return 0
   [ "$by" = human ] ||
     { echo "agent-hold release: the human set $resource ($(field "$f" reason)), so only the human releases it: from their own shell or the Flow tab with --by human, or a session relaying their words with --by human --quote '<their words>'" >&2; exit 1; }
-  caller_in_session || return 0
+  caller_in_session || { note=" (--by human, outside any session)"; return 0; }
   [ -n "$quote" ] || { echo "agent-hold release: an agent session releases the human's $resource only with --quote '<their words>', typed in this session" >&2; exit 2; }
   quote_is_human release "$resource" "$quote" "$(date +%s)"
   note=" (on the human's words: $(cut -c1-200 <<<"$quote"))"
@@ -794,13 +794,13 @@ chore_row_open() {
   grep -qE '^[[:space:]]*- \[[^xX]\] ' <<<"$rows"
 }
 
-# aged [--days N] -> one line per standing hold set N days ago or longer (AGENT_HOLD_AGE_DAYS, 1), its
+# aged [--days N] -> one line per standing hold set N days ago or longer (--days, else AGENT_HOLD_AGE_DAYS, else 1), its
 # age, who set it and why, then how to end it and `page: high`; exit 1 when any, 0 when none. A
 # standing hold is one only the human ends: a resource hold, or any hold `by: human`. A load hold
 # (the shepherd lifts it once the machine reads CLEAR) and a claim (it ends with its skill) are
 # exempt, and so is a hold with an until: it ends on its own, so nothing asks the human to keep it.
 # A hold by: human with no until is one set --until released, which ages to HUMAN_RELEASED_AGE_DAYS
-# before it pages (--days sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
+# before it pages (--days or AGENT_HOLD_AGE_DAYS sets both), since the human chose to keep it. It reads and never releases: a hold with no until ends only by
 # a release, so its age is a page, never a timeout (ask GwQIYE, 2026-11-21). The watch hold-age runs it at severity high, since only the human
 # releases one (priority.md). Event-free by necessity: a hold growing old has no event, so the watch samples.
 # A chore hold (set by agent-ask's route_physical for a physical action) is also left out while its
@@ -808,7 +808,7 @@ chore_row_open() {
 # day is no hold forgotten. Once the row is closed or gone the hold counts: its work ended and nobody
 # released it (ar-4665).
 cmd_aged() {
-  local days="${AGENT_HOLD_AGE_DAYS:-1}" hdays="$HUMAN_RELEASED_AGE_DAYS" f since s age now n=0 kind
+  local days="${AGENT_HOLD_AGE_DAYS:-1}" hdays="${AGENT_HOLD_AGE_DAYS:-$HUMAN_RELEASED_AGE_DAYS}" f since s age now n=0 kind
   case "${1:-}" in
     '') ;;
     --days) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "agent-hold aged: --days takes a whole number" >&2; exit 2; }; days="$2" hdays="$2" ;;
