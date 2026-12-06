@@ -12,6 +12,9 @@ use crate::session_actions::{self as sa, Step};
 
 /// The actions `--change` takes (lib/intake.sh `intake_change`).
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
+/// The lanes a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
+/// board (lib/route.sh files `--lane agent` only for `agent`).
+const LANES: [&str; 2] = ["human", "agent"];
 /// Why a line moved, kept on its `moved` event.
 const MOVED_WHY: &str = "picked on the intake review";
 
@@ -35,6 +38,7 @@ const CHANGE: &[Param] = &[
     req("target", Kind::Hash),
     req("action", Kind::Word),
     opt("project", Kind::Word),
+    opt("lane", Kind::Word),
     opt("rows", Kind::Line),
     opt("id", Kind::Word),
     opt("why", Kind::Line),
@@ -68,9 +72,12 @@ fn answer(a: &Args) -> Result<serde_json::Value, String> {
     if action == "skip" && !a.contains_key("why") {
         return Err("a skip says why".into());
     }
+    if let Some(l) = a.get("lane").filter(|l| !LANES.contains(&l.as_str())) {
+        return Err(format!("lane is one of {}, not '{l}'", LANES.join(", ")));
+    }
     let mut m = serde_json::Map::new();
     m.insert("action".into(), action.into());
-    for k in ["project", "id", "why"] {
+    for k in ["project", "lane", "id", "why"] {
         if let Some(v) = a.get(k) {
             m.insert(k.into(), v.as_str().into());
         }
@@ -159,7 +166,7 @@ pub(super) fn rows() -> Vec<Def> {
         Def {
             confirm: Confirm::No,
             ..super::row(
-                ("intake-change", "Change answer", "Set your own answer for one line: file it as other words or on another project, a dup of a row, or a skip and why"),
+                ("intake-change", "Change answer", "Set your own answer for one line: file it as other words, on another project or on the human's sheet, a dup of a row, or a skip and why"),
                 on, CHANGE, &["agentctl-inbox-triage --change"], change,
             )
         },
@@ -290,6 +297,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dup[0][3], r#"{"action":"dup","id":"ar-7012"}"#);
+        // To sheet: the line filed on the human's sheet as it reads.
+        let sheet = ran(
+            "intake-change",
+            &[
+                ("target", "0123456789"),
+                ("action", "file"),
+                ("lane", "human"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(sheet[0][3], r#"{"action":"file","lane":"human"}"#);
     }
 
     #[test]
@@ -303,6 +321,14 @@ mod tests {
         assert!(
             ran("intake-change", &[t, ("action", "skip")]).is_err(),
             "a skip says why"
+        );
+        assert!(
+            ran(
+                "intake-change",
+                &[t, ("action", "file"), ("lane", "sideways")]
+            )
+            .is_err(),
+            "a lane is the human's sheet or the agent board"
         );
         assert!(ran(
             "intake-change",

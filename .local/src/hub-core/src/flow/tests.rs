@@ -190,7 +190,7 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
     assert_eq!(
         tables,
         [
-            Some(("daily", "")),
+            Some(("flow", "inbox")),
             Some(("flow", "candidates")),
             Some(("flow", "state")),
             Some(("flow", "state")),

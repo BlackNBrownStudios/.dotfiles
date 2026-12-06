@@ -39,7 +39,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -50,7 +50,7 @@ const link = (key, from, to, o = {}) => ({ key, label: key, from, to, path: `${f
 const HELD = "held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release dispatch)";
 const state = (chip) => ({ tab: "flow", state: chip, section: "state" });
 const nodes = (over = {}) => [
-  node("inbox", "inbox", { count: "1", table: { tab: "daily", state: "", section: "" } }),
+  node("inbox", "inbox", { count: "1", table: { tab: "flow", state: "", section: "inbox" } }),
   node("backlog", "agent backlog", { count: "312", to: { tab: "projects/all", state: "agents", section: "" }, table: { tab: "flow", state: "", section: "candidates" } }),
   node("queued", "up next", { count: "272", hot: true, subs: [{ text: "past bound", to: null, hot: true }, { text: "23 ready", to: null, hot: false }], facts: ["p90 23m, oldest 23m, limit 7h", "Wait median 12m"], table: state("ready") }),
   node("running", "running", { count: "9", subs: [{ text: "7 waiting", to: { tab: "home", state: "", section: "" }, hot: false }], problems_n: 11, problems: [{ text: "01:16  ucp-412  failed  died", item: "ucp-412" }, { text: "00:01  a line  refused  no", item: null }],
@@ -94,7 +94,7 @@ test("the rail draws its entries in the order hub-core sends, and the head's ent
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /class="glink"[^>]*>open</, "a state the table lists opens it under its panel, no link");
   assert.doesNotMatch(drawStrip(rail(), null, "backlog"), />open</, "the agent backlog's panel is the Candidates, no link");
   assert.match(drawStrip(rail(), null, "done"), /<a class="glink" href="#log">open<\/a>/, "done opens Log");
-  assert.match(drawStrip(rail(), null, "inbox"), /<a class="glink" href="#daily">open<\/a>/, "the inbox opens Daily");
+  assert.doesNotMatch(drawStrip(rail(), null, "inbox"), />open</, "the inbox's panel is its waiting lines on Flow, no link");
 });
 
 test("a link a gate paused is amber and says why; held is red; on says nothing", () => {
@@ -494,6 +494,14 @@ test("a section id scrolls to it and names no item; Candidates picks the agent b
     assert.equal(run("st.section"), "state", "the backlog's panel");
     assert.equal(run("qPicked()"), "backlog");
     assert.equal(run("st.views.flow"), "", "and no chip was set");
+    run("qfl.node = null; st.arg = 'inbox'; st.section = null; refreshQueue()");
+    await settle();
+    assert.equal(run("st.section"), "state", "the inbox's panel");
+    assert.equal(run("qPicked()"), "inbox");
+    // An old `#daily/outbox-intake` (layout::MOVED) arrives as the section, with no arg.
+    run("qfl.node = null; st.arg = ''; st.section = 'inbox'; refreshQueue()");
+    await settle();
+    assert.equal(run("qPicked()"), "inbox", "a moved link picks the inbox too");
   } finally { reply = {}; run("qfl.node = null"); }
 });
 
@@ -551,6 +559,19 @@ const cands = (o = {}) => ({
     facets: [{ key: "blocked", on: [], clear: "", values: [{ value: "judge: skip", n: 9, pct: 50, on: false, q: 'blocked:"judge: skip"' }] }],
     links: [{ project: "#projects/p" }, { project: "#projects/trader" }] },
   auto: 2, urgent_blocked: 1, uncovered: ["trader"], as_of: "10:20", ...o,
+});
+
+test("the inbox's panel is the waiting lines with their triage, and no queue table", () => {
+  load(data, {}, "");
+  try {
+    run(`qfl.node = "inbox"; tri.data = ${JSON.stringify({ runner_on: true, projects: [], errors: [], inboxes: [], lines: [{ from: "outbox", raw: "- a want", text: "a want", source: "human", since: null, held: null, hash: null, says: null, off: false }] })}`);
+    const h = draw();
+    assert.match(h, /<h3 class="sec">inbox <span class="n">1<\/span><\/h3>/);
+    assert.doesNotMatch(h, /id="qt-q"/, "the queue's table is not drawn under the inbox");
+    assert.match(h, /<div id="q-inbox">.*<td>human<\/td>/s);
+    run("qfl.node = 'queued'");
+    assert.doesNotMatch(draw(), /q-inbox/, "the control: another pick draws no inbox panel");
+  } finally { run("qfl.node = null; tri.data = null"); }
 });
 
 test("the agent backlog's panel is the Candidates table: urgent blocked a warn line, every header sorts, and no queue table", () => {

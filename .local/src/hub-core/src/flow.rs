@@ -45,6 +45,10 @@ const QUEUE: &str = "flow";
 /// The Flow tab's section that is its one table, opened under the picked state's chip.
 pub const STATE_TABLE: &str = "state";
 
+/// The Flow tab's section that lists every waiting line, the inbox state's own table
+/// (`intake_review`, with the triage actions).
+pub const INBOX_TABLE: &str = "inbox";
+
 /// The stage the flow verdict's gate pauses: the verdict reads fleet-dispatch's last pass
 /// (`queue_verdict::Verdict::paused`), so its gate is dispatch's.
 const GATED: &str = "dispatch";
@@ -171,7 +175,7 @@ pub struct Node {
     pub stopped: bool,
     /// Where a click on the count goes (the chain's view): None for a count with no view of its own.
     pub to: Option<Target>,
-    /// The table its panel opens, or the tab that owns it (inbox to Daily, done to Log).
+    /// The table its panel opens, or the tab that owns it (done to Log).
     pub table: Option<Target>,
     /// Why nothing can leave it.
     pub stop: Option<String>,
@@ -484,12 +488,13 @@ fn sourced(
             .map(|q| q.count(s).to_string())
     };
     match id {
+        // Every waiting line across projects, with the triage actions: the Flow tab's inbox section.
         "inbox" => (
             p.and_then(|p| p.step(id))
                 .and_then(|s| s.wip)
                 .map(|n| n.to_string()),
-            None,
-            target("daily", "", ""),
+            target(QUEUE, "", INBOX_TABLE),
+            target(QUEUE, "", INBOX_TABLE),
         ),
         // Agent rows no item has picked up yet (the board feed's `totals.backlog`, in the
         // snapshot): a slice of Board on its `agents` chip.

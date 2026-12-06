@@ -27,6 +27,7 @@ tr:hover .c12, tr.sel .c12 { white-space: normal; display: -webkit-box; -webkit-
 /* A record list (tblRec): dense, no rules, no zebra, so a short list reads as a list. */
 table.rec { width: 100%; border-collapse: collapse; }
 table.rec td { padding: 3px 10px 3px 0; vertical-align: top; }
+table.rec th { padding: 3px 10px 3px 0; text-align: left; font-weight: normal; color: var(--muted); font-size: var(--fs-sm); }
 table.rec td a { color: var(--accent); text-decoration: none; } table.rec td a:hover { text-decoration: underline; }
 
 /* A button: the sans face (ui.md rule 5), a quiet fill; primary is the one accent fill (rule 3), the same size,

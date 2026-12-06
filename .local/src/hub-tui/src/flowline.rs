@@ -215,6 +215,16 @@ fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
     if let Some(s) = &n.stop {
         out.push(Line::styled(format!("STOPPED {}: {s}", n.label), p.bad()));
     }
+    // The inbox's lines and their triage actions are agent-web's Flow section; the hub lists none.
+    if let Some(t) = n
+        .table
+        .filter(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
+    {
+        out.push(Line::styled(
+            format!("  its lines and triage: agent-web #{}/{}", t.tab, t.section),
+            p.dim(),
+        ));
+    }
     for f in &n.facts {
         out.push(Line::raw(format!("  {f}")));
     }
@@ -594,6 +604,28 @@ mod tests {
             t.iter().all(|l| !l.contains('!') && !l.contains('%')),
             "no mark and no percent: {t:?}"
         );
+    }
+
+    #[test]
+    fn the_open_inbox_names_its_table_on_agent_web() {
+        let mut r = rail();
+        let inbox = r.nodes.iter_mut().find(|n| n.key == "inbox").unwrap();
+        inbox.table = Some(Target {
+            tab: "flow",
+            state: "",
+            section: hub_core::flow::INBOX_TABLE,
+        });
+        r.open = "inbox".into();
+        let t = text(&r, &LineView::default(), 80);
+        assert!(
+            t.iter()
+                .any(|l| l == "  its lines and triage: agent-web #flow/inbox"),
+            "{t:?}"
+        );
+        // NEGATIVE CONTROL: another state open names no table.
+        r.open = "running".into();
+        let t = text(&r, &LineView::default(), 80);
+        assert!(t.iter().all(|l| !l.contains("its lines")), "{t:?}");
     }
 
     #[test]

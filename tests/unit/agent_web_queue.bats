@@ -83,7 +83,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web triage.js the Intake panel under the outbox: node unit tests pass" {
+@test "agent-web triage.js the inbox panel on Flow: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/triage.test.mjs"
   assert_success
 }

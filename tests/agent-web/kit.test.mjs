@@ -17,6 +17,7 @@ test("tblRec draws each record as a row, its cells as sent, a row's own class ke
   assert.equal(h, '<table class="rec tags"><tr><td><b>a</b></td><td>b & c</td></tr>' +
     '<tr class="late"><td>x</td></tr></table>');
   assert.equal(tblRec([]), '<table class="rec"></table>');
+  assert.equal(tblRec([["x"]], "", ["a & b"]), '<table class="rec"><tr><th>a &amp; b</th></tr><tr><td>x</td></tr></table>');
 });
 
 test("clamp2, clamp1 and rec2 escape the full text into the title and keep the cell's html", () => {
