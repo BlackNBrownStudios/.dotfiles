@@ -104,6 +104,8 @@ watch_red_key() {
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quarantine)}" || return 2; printf '%s' "$d"; }
+# watch_dir -> the watch manifests' directory, <name>.yaml (.yaml.paused while paused): $WATCH_DIR, else the watches store.
+watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; printf '%s' "$d"; }
 
 # watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
 # this machine's probe output) whose key (watch_red_key) no red line of <name>.quarantine.covers has,

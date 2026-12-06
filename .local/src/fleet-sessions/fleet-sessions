@@ -218,7 +218,11 @@ TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unit
 POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/pool-failures.tsv}"
 # shellcheck source=../lib/agent-store.sh
 . "$SESSIONS_BIN/../lib/agent-store.sh"   # store_dir, store_root: each store below
-LEDGER="${FLEET_SHEPHERD_DIR:-$(store_dir shepherd)}" || exit 2
+# LEDGER, the shepherd's, and PARKED_DIR: claude-acct park writes one file per tmux session whose
+# claude it exited to save usage. Such a session has no claude, so agent-panel cannot list it; the
+# pass lists it from here.
+# shellcheck source=../lib/shepherd-stores.sh
+. "$SESSIONS_BIN/../lib/shepherd-stores.sh" || exit 2
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
@@ -235,9 +239,6 @@ NOTES_STORE="${NOTES_DIR:-$HOME/.notes}"
 KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"
 # A session working a queue item is named by that item's `session:` (<server>:<tmux session>, a
 # bare name on this server); its "<project>: <slug>" is shown so the shepherd knows what it works.
-# claude-acct park writes one ledger per tmux session whose claude it exited to save usage.
-# Such a session has no claude, so agent-panel cannot list it; the pass lists it from here.
-PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 # Labels say what git, gh and the transcript cannot: a human's `manual` (the shepherd
 # leaves that session alone and never closes it; `label self` cannot set it), a session's own
 # `stay` on the human's order to stay open (wind-down step 0, coordinate; it keeps until quiet
