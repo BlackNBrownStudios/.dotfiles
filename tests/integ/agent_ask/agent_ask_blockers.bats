@@ -169,6 +169,12 @@ SH
   run "$AGENT_ASK" show "$id"
   assert_line 'status: pending'
   assert_equal "$(sed -n "s/^claude_session: //p" "$(ask_file "$id")" | head -1)" sid-3
+  # A mention of an option is no pick: sid-3 still comes off the shared ask, as on any other reply.
+  blocked sid-4 other kblack0610/.dotfiles-private:billing >/dev/null 2>&1
+  "$AGENT_ASK" settle-session sid-4 answered "still no reason to wait on billing" >/dev/null
+  run "$AGENT_ASK" show "$id"
+  assert_line 'status: pending'
+  refute_line 'claude_session: sid-4'
   # The last session on it: a reply naming an option answers it.
   "$AGENT_ASK" settle-session sid-3 answered "fix" >/dev/null
   run "$AGENT_ASK" show "$id"

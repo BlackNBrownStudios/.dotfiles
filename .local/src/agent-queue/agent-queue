@@ -73,6 +73,9 @@
 #       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
 #       held on a closed ask (cancelled, missing, answered with another option: ask_dead), returned with the items after it to
 #       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
+#   phases-resolve --all   each queued and waiting add --plan item follows its plan lines as they read now: phases: where its lines
+#       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
+#       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
 #       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; any other tag is "none". --all: every gate tag on the board's open rows
@@ -578,10 +581,15 @@ MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit at add,
 # cmd_attribute at land. Both only move an item between projects that share one checkout.
 
-# A phase line's key: its words, without the PR numbers a landed tick appends (plan_phase_key's rule), so
-# a phase keeps its key when it is ticked or when lines are added above it (ar-3190).
+# A phase line's key: its words, without its wait markers ((with N), (after N; ...), (independent), (at ...):
+# phase_unmarked, which plan_groups strips for a brief too) and the PR numbers a landed tick appends
+# (plan_phase_key's rule), so a phase keeps its key when it is ticked, when lines are added above it (ar-3190)
+# and when its wait is edited (ar-7789). phase_label: its P<N> label, null when it has none.
 # shellcheck disable=SC2016 # literal jq
-PHASE_KEY_JQ='def phase_key: sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");'
+PHASE_KEY_JQ='def phase_unmarked: gsub(" ?\\(with [0-9]+([;,][^)]*)?\\)"; "") | gsub(" ?\\(after [Pp]?[0-9][^)]*\\)"; "") | gsub(" ?\\(independent([;,][^)]*)?\\)"; "")
+    | gsub(" ?\\(at [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}([;,][^)]*)?\\)"; "");
+  def phase_key: phase_unmarked | sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+  def phase_label: (capture("^[Pp](?<l>[0-9]+)([^0-9A-Za-z]|$)") | .l) // null;'
 
 # plan_add_waiting: add_plan, rerun while the queue stays locked. Each take_lock already waits
 # LOCK_WAIT, so a rerun is the wait, not a delay: PLAN_LOCK_TRIES of them bound it. A rerun keeps the
@@ -719,6 +727,7 @@ case "${1:-}" in
   ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
+  phases-resolve) shift; cmd_phases_resolve "$@" ;;
   backfill-briefs) shift; cmd_backfill_briefs "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

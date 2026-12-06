@@ -157,7 +157,7 @@ load 'common'
   AGENT_QUEUE_START=0 "$AQ" add --plan "$SANDBOX/gp.md" --project level --from shepherd --priority low >/dev/null
   f="$(item queued gp-p2)"
   [ "$(field "$f" phases)" = 2 ]
-  [ "$(field "$f" phase_keys)" = '["two (independent)"]' ]
+  [ "$(field "$f" phase_keys)" = '["two"]' ]
   # Two lines go in above it, and phase 1 is ticked with its PR: its line is phase 4 now.
   printf '%s\n' '# gp' '## Phases' '- [x] one (#12)' '- [ ] found a' '- [ ] found b' '- [ ] two (independent)' > "$SANDBOX/gp.md"
   run "$AQ" show gp-p2
