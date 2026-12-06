@@ -16,9 +16,10 @@ const SPLIT_SIZES: [&str; 2] = ["l", "xl"];
 
 /// Why `line`, with its own detail lines `details`, may not wait on an agent board: one reason per
 /// rule it fails, empty when it is ready. A row with an `item:` detail is its queue item's story
-/// row, owned by that item, so it is ready whatever it says.
+/// row, owned by that item, so it is ready whatever it says. An epic is held to its own rules
+/// instead ([`refuse_epic_on_board`], a session's epic goes to the human sheet).
 pub(super) fn unready(line: &str, details: &[String]) -> Vec<String> {
-    if details.iter().any(|d| d.starts_with("item: ")) {
+    if crate::epics::is_epic(line) || details.iter().any(|d| d.starts_with("item: ")) {
         return Vec::new();
     }
     let mut why = Vec::new();
@@ -96,9 +97,20 @@ pub(super) fn door(
     let why = why.join("; ");
     record_refusal(p, name, row, &why);
     bail!(
-        "{}: not ready for the agent board ({why}), so it was not {verb}; give it what it lacks (`notes ptask {name} edit <id> --brief`, a split, no #plan), or file the work through the project's Inbox (QUEUE.md \"Board contract\")",
+        "{}: not ready for the agent board ({why}), so it was not {verb}; {} (QUEUE.md \"Board contract\")",
         md::row_id(row).unwrap_or_else(|| row.trim().to_string()),
+        remedy(name, row),
     )
+}
+
+/// What a refused `row` can do: an open one is given what it lacks in place; a closed one cannot
+/// be edited (`edit` picks open rows), so its work is filed again.
+fn remedy(name: &str, row: &str) -> String {
+    if md::is_open_task(row) {
+        format!("give it what it lacks (`notes ptask {name} edit <id> --brief`, a split, no #plan), or file the work through the project's Inbox")
+    } else {
+        "a closed row cannot be edited, so file the work again through the project's Inbox".into()
+    }
 }
 
 /// One `refused` intake event for a row the ready check turned away, its why the reasons.
@@ -183,6 +195,18 @@ mod tests {
     fn a_story_row_is_its_items_and_ready() {
         let row = "- [ ] feat(x): P2 the switch #size/l #plan <!-- id:dm-4 -->";
         assert!(unready(row, &d(&["item: some-slug"])).is_empty());
+    }
+
+    #[test]
+    fn an_epic_meets_its_own_rules_not_these() {
+        let row = "- [ ] epic(door): one ready check #size/l #plan <!-- id:dm-12 -->";
+        assert!(unready(row, &[]).is_empty());
+    }
+
+    #[test]
+    fn a_closed_row_is_told_to_file_again_not_to_edit() {
+        assert!(remedy("demo", "- [ ] fix(a): b <!-- id:dm-1 -->").contains("edit <id> --brief"));
+        assert!(!remedy("demo", "- [x] fix(a): b <!-- id:dm-1 -->").contains("--brief"));
     }
 
     #[test]

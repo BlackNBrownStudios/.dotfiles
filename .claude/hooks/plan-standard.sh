@@ -83,8 +83,7 @@ gaps=()
 # counts, read outside code, quotes and backticks and never a negated one, so "answers given in
 # this session", "never run them in one session" or a quoted old rule passes, and so does a
 # plan with one open phase. Open phases are counted by the queue's own parser.
-open=0
-[ -n "${_PLAN_PHASES_AWK:-}" ] && open=$(awk -v mode=list "$_PLAN_PHASES_AWK" <<<"$plan" | grep -c '^open')
+open=$(grep -c . <<<"$open_phases")
 if [ "$open" -gt 1 ]; then
   re='(^|[^[:alpha:]])(run|runs|running|do|does|doing|take|takes|taking)[^[:alpha:]][^.]*[^[:alpha:]](in|within) (this|one|a single|the same) session([^[:alpha:]]|$)'
   one=$(sed -E 's/"[^"]*"//g; s/`[^`]*`//g' <<<"$unfenced" \
@@ -110,10 +109,17 @@ fi
 
 # The doc's Phases rule, each phase S or M: agent-queue add --plan files a phase as one board row, and
 # the board's ready check (notes-cli ready.rs) keeps a row sized L or larger off the board, so an L
-# phase is split into more phases here (plan mighty-dawn P2, ar-7752).
+# phase is split into more phases here (plan mighty-dawn P2, ar-7752). Points on the scale win over
+# a size tag and 8 or 13 read as L, as notes-cli's size_name reads them (epics.rs POINTS).
+end='([^[:alnum:]_/-]|$)'
 while IFS= read -r ph; do
-  [[ "${ph,,}" =~ (^|[[:space:]])#size/(l|xl)([^[:alnum:]_/-]|$) ]] &&
-    gaps+=("phase \"${ph:0:80}\" is sized ${BASH_REMATCH[2]^^}: split it into phases sized S or M (planning.md Phases)")
+  band=''
+  if [[ "${ph,,}" =~ (^|[[:space:]])#pts/(1|2|3|5|8|13)$end ]]; then
+    [ "${BASH_REMATCH[2]}" -ge 8 ] && band=L
+  elif [[ "${ph,,}" =~ (^|[[:space:]])#size/(l|xl)$end ]]; then
+    band=${BASH_REMATCH[2]^^}
+  fi
+  [ -z "$band" ] || gaps+=("phase \"${ph:0:80}\" is sized $band: split it into phases sized S or M (planning.md Phases)")
 done <<<"$open_phases"
 
 # The phase markers: `agent-queue add --plan --check` is the one parser that files phases, so a marker it
