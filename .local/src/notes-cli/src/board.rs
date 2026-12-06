@@ -731,7 +731,8 @@ struct Totals {
     agent_running: usize,
     agent_queued: usize,
     /// Open human-sheet rows that wait on the human: every one but a `doing` row whose item has
-    /// started (`run:` in the marker, [`running`]), which an agent session is working.
+    /// started (`run:` in the marker, [`running`]), which an agent session is working. The only
+    /// lane count that leaves rows out of `open`, so `open - agent - playtest` is not `human`.
     human: usize,
     agent: usize,
     playtest: usize,
@@ -797,12 +798,11 @@ impl Totals {
             // is in the feed (the Held chip lists it) and in no count.
             match r.lane {
                 "human" => {
-                    // A human row an agent item runs waits on no one: `human` is the rows that
-                    // wait on the human, so it leaves that one out. Open, doing and the running
-                    // split still count it.
+                    // The org keeps its entry whatever its rows are; `human` is the field doc's rule.
+                    let org = t.profile(&r.profile);
                     if !r.is_running() {
+                        org.human += 1;
                         t.human += 1;
-                        t.profile(&r.profile).human += 1;
                     }
                 }
                 "agent" => {}
