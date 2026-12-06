@@ -1,8 +1,9 @@
 // The open tab's outline, listed under its button in the sidebar (docs/dashboards.md, Sidebar).
 // A tab with inner tabs lists them by their layout titles (INNER_TABS) in strip order, the open one
-// marked, and the open one's sections under it; any other tab lists its sections. Sections are read
-// off the page, each `sec-` anchor and its heading, so the list is what the board drew. Daily and an
-// open session have their own nav and no anchors, so they list nothing.
+// marked, and the open one's sections under it, always, a record's page (an open session) included;
+// any other tab lists its sections. Sections are read off the page, each `sec-` anchor and its
+// heading, so the list is what the board drew. Daily has its own nav and no anchors, so it lists
+// nothing.
 const outline = document.createElement("div");
 outline.className = "outl";
 let outlineKey = null;
@@ -42,12 +43,15 @@ function drawOutline() {
 }
 
 outline.onclick = (e) => {
-  // An inner tab opens as its strip button does, from the top of the board.
+  // An inner tab opens through innerGo, as its strip button does. The strip sits at the top of the
+  // board, but this entry can be clicked from deep in it, so it also scrolls the board to the top.
+  // innerGo moves st.arg without always toggling a `hidden`, so the outline redraws its mark here.
   const t = e.target.closest("[data-inner]");
   if (t) {
     innerGo(st.tab, t.dataset.inner);
     const board = $(st.tab);
     if (board) board.scrollTop = 0;
+    drawOutline();
     return;
   }
   const b = e.target.closest("[data-sec]");

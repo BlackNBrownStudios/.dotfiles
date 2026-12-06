@@ -104,6 +104,7 @@ test("a click on an inner tab opens it, from the top of the board", () => {
   outline.onclick({ target: { closest: (q) => (q === "[data-inner]" ? { dataset: { inner: "archive" } } : null) } });
   assert.equal(vm.runInContext("st.arg", ctx), "archive");
   assert.equal(boards.reports.scrollTop, 0);
+  assert.deepEqual(entries().filter((e) => e[3]).map((e) => e[1]), ["archive"], "the mark moves with the click, no repaint needed");
 });
 
 test("a record's anchor (an Archive day) is not listed, only the sections around it", () => {
