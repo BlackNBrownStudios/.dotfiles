@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 {{site_meta}}<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Agents</title>
+<title>{{title}}</title>
 <link rel="preload" href="/static/inter.woff2?v={{v}}" as="font" type="font/woff2" crossorigin>
 <link rel="preload" href="/static/jetbrains-mono.woff2?v={{v}}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/static/tokens.css?v={{v}}">
@@ -22,7 +22,7 @@
   <nav class="kb-nav" id="tabs" aria-label="Tabs">
 {{nav}}    <form class="kb-foot" method="post" action="/logout"><a class="foot-link" href="/widget/setup">Phone widget</a><button class="signout" title="Sign out">Sign out</button></form>
   </nav>
-{{apps}}</kb-shell>
+</kb-shell>
 <main id="main" class="kb-main">
   <aside id="side" aria-label="Sessions"></aside>
   <section id="detail">

@@ -64,7 +64,7 @@ function scheduleDetail(r) {
 function schedulesBody(d) {
   const t = d.table, rows = d.rows || [];
   return rows.length
-    ? `<div class="panel scroll sched"><table class="tbl">${tblHead(t, SCHED_COLS)}${rows.map(scheduleRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, SCHED_COLS), rows.map(scheduleRow), "sched")
     : `<div class="panel">${t.total ? "No schedules match." : "Nothing is scheduled."}</div>`;
 }
 

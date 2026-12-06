@@ -38,7 +38,7 @@ function workHead(t) {
 
 function workBody(d) {
   return d.rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(d.table, WORK_COLS)}${d.rows.map((r) => workRow(r, d.today)).join("")}</table></div>`
+    ? tblPanel(tblHead(d.table, WORK_COLS), d.rows.map((r) => workRow(r, d.today)))
     : `<div class="empty">${d.table.total ? "No work matches." : "Nothing in this window."}</div>`;
 }
 

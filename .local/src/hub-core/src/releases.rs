@@ -70,6 +70,10 @@ pub struct Side {
     pub build: Option<String>,
     /// Why a channel moved by hand (`source` `manual`) has no recorded deploy, from the registry.
     pub reason: Option<String>,
+    /// A gitops pin only: the registry's repo and the file in it, which `source` joins with the
+    /// ref for display (`hub_core::app_flags` finds an app's flag files by them).
+    pub repo: Option<String>,
+    pub path: Option<String>,
 }
 
 /// The words a blank cell says, one per cause: nothing declares the fact, nothing recorded it,

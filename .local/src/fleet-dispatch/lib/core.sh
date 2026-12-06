@@ -576,7 +576,7 @@ main() {
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
-    requested-stalled) cmd_requested_stalled ;;
+    requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; cmd_start "$@" ;;
