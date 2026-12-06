@@ -138,6 +138,21 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' <<<"$1" >/dev/null; }
 }
 
+# stack_held <slug> <item json> <color> -- own_parked_pr's lander waits: the item is after: a live item
+# (queued, running, waiting, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
+# lander now spends a try for nothing. Its session wound down on that exit 4; the first pass after the
+# after: item closes ok starts the lander. Says it once on the item's note. Fails when no after: item is live.
+stack_held() {
+  local a on='' note
+  for a in $(jq -r '.after // ""' <<<"$2"); do
+    [[ ! "$(item_state "$a")" =~ ^(queued|running|waiting|review)$ ]] || { on=$a; break; }
+  done
+  [ -n "$on" ] || return 1
+  note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"
+  [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
+  return 0
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -183,23 +198,7 @@ own_parked_pr() {
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
   # the base in and parks it here again.
   ! human_merges_pr "$it" "$owner" "$color" || return 0
-  # A stacked PR (its item is after: a live item) lands only once that item closes ok: agent-land's
-  # stack_gate exits 4 until then, so a lander now spends a try for nothing. Its session wound down on that
-  # exit 4, and the first pass after the after: item closes ok starts the lander. A red one still gets fix-ci.
-  if [ "$owner" = land ]; then
-    local a held_on='' snote
-    for a in $(jq -r '.after // ""' <<<"$it"); do
-      [[ ! "$(item_state "$a")" =~ ^(queued|running|waiting|review)$ ]] || { held_on=$a; break; }
-    done
-    if [ -n "$held_on" ]; then
-      snote="PR $(jq -r '.pr // ""' <<<"$it") $color, stacked: its lander starts once $held_on closes ok"
-      [ "$(jq -r '.note // ""' <<<"$it")" = "$snote" ] || {
-        agent-queue set "$slug" "note=$snote" >/dev/null
-        logline "queue item $slug: $snote"
-      }
-      return 0
-    fi
-  fi
+  [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
