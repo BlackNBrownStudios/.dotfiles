@@ -10,7 +10,8 @@ setup() {
   mkdir -p "$STUB"
   printf '#!/bin/sh\nexit 0\n' > "$STUB/pkg"
   chmod +x "$STUB/pkg"
-  export PATH="$STUB:$PATH" DOTFILES="$ROOT" TERMUX_CONFIG_DIR="$BATS_TEST_TMPDIR/termux"
+  export PATH="$STUB:$PATH" DOTFILES="$ROOT" TERMUX_CONFIG_DIR="$BATS_TEST_TMPDIR/termux" \
+    XDG_STATE_HOME="$BATS_TEST_TMPDIR/state"
 }
 
 style() { run bash "$ROOT/.local/bin/termux-style"; }
@@ -35,17 +36,55 @@ style() { run bash "$ROOT/.local/bin/termux-style"; }
   assert_failure
 }
 
-@test "a hand-rolled file is kept as a backup; an older copy is replaced without one" {
+@test "a hand-rolled file is kept as a backup" {
   mkdir -p "$TERMUX_CONFIG_DIR"
   echo 'extra-keys = []' > "$TERMUX_CONFIG_DIR/termux.properties"
-  { head -n1 "$ROOT/.termux/colors.properties"; echo 'color0=#000000'; } > "$TERMUX_CONFIG_DIR/colors.properties"
   style
   assert_success
   run cat "$TERMUX_CONFIG_DIR"/termux.properties.bak.*
   assert_output 'extra-keys = []'
-  run compgen -G "$TERMUX_CONFIG_DIR/colors.properties.bak.*"
+  cmp -s "$ROOT/.termux/termux.properties" "$TERMUX_CONFIG_DIR/termux.properties"
+}
+
+@test "its own older copy is replaced without a backup, even from another theme" {
+  style
+  # Stand in for an older install: a colors file of another theme, as both the live copy and the record.
+  sed '1s/palettes\/[a-z-]*\.sh/palettes\/other.sh/; s/^color0=.*/color0=#123456/' \
+    "$ROOT/.termux/colors.properties" > "$TERMUX_CONFIG_DIR/colors.properties"
+  cp "$TERMUX_CONFIG_DIR/colors.properties" "$XDG_STATE_HOME/termux-style/colors.properties"
+  style
+  assert_success
+  run compgen -G "$TERMUX_CONFIG_DIR/*.bak.*"
   assert_failure
   cmp -s "$ROOT/.termux/colors.properties" "$TERMUX_CONFIG_DIR/colors.properties"
+}
+
+@test "an edit in place to an installed copy is kept as a backup" {
+  style
+  echo 'use-fullscreen-workaround = false' >> "$TERMUX_CONFIG_DIR/termux.properties"
+  style
+  assert_success
+  run grep -c 'use-fullscreen-workaround = false' "$TERMUX_CONFIG_DIR"/termux.properties.bak.*
+  assert_output 1
+}
+
+@test "a link to some other file is kept as a backup link, not deleted" {
+  mkdir -p "$TERMUX_CONFIG_DIR"
+  echo 'theirs' > "$BATS_TEST_TMPDIR/theirs.properties"
+  ln -s "$BATS_TEST_TMPDIR/theirs.properties" "$TERMUX_CONFIG_DIR/termux.properties"
+  style
+  assert_success
+  [ -L "$TERMUX_CONFIG_DIR"/termux.properties.bak.* ]
+  [ ! -L "$TERMUX_CONFIG_DIR/termux.properties" ]
+}
+
+@test "a config dir that is a link into the repo is left alone" {
+  ln -s "$ROOT/.termux" "$TERMUX_CONFIG_DIR"
+  style
+  assert_success
+  assert_output --partial 'termux.properties: already the repo copy'
+  run git -C "$ROOT" status --porcelain -- .termux
+  assert_output ''
 }
 
 @test "a second run changes nothing" {

@@ -9,7 +9,7 @@
 # when it is a regular file and ignores a symlink without a word
 # (SharedProperties.getPropertiesFileFromList, "Symlinks will not be followed").
 # Both files go the same way so one step deploys both: after a `git pull`,
-# re-run this script.
+# re-run this script. theme-switch on the phone runs it too.
 #
 # Stow never deploys these (.stow-local-ignore holds ~/.termux back) because the
 # path only means anything on Android. This script is the deploy step.
@@ -32,12 +32,17 @@ die()  { printf '\033[1;31mERROR:\033[0m %s\n' "$1" >&2; exit 1; }
 command -v pkg >/dev/null 2>&1 || die "not Termux (no pkg). This only means anything inside the Termux app."
 [ -d "$SRC_DIR" ] || die "no $SRC_DIR - clone the public dotfiles first."
 
-mkdir -p "$DST_DIR"
+# What this script last installed, so a later run can tell its own copy (replaced)
+# from a file someone edited or wrote (kept as a backup).
+REC_DIR="${XDG_STATE_HOME:-$HOME/.local/state}/termux-style"
+mkdir -p "$DST_DIR" "$REC_DIR"
 
 for name in termux.properties colors.properties; do
     src="$SRC_DIR/$name"
     dst="$DST_DIR/$name"
     [ -f "$src" ] || { warn "$name: not in the repo, skipping"; continue; }
+
+    rec="$REC_DIR/$name"
 
     # If $DST_DIR is itself a link into the repo, dst and src are already one
     # file, a regular one Termux reads; copying it onto itself would fail.
@@ -46,19 +51,22 @@ for name in termux.properties colors.properties; do
         continue
     fi
 
-    if [ -L "$dst" ]; then
+    if [ -L "$dst" ] && [ "$(readlink -f "$dst" 2>/dev/null)" = "$(readlink -f "$src")" ]; then
         # An earlier termux-style linked it; Termux ignores the link.
         rm -f "$dst"
-    elif [ -f "$dst" ] && cmp -s "$src" "$dst"; then
+    elif [ -f "$dst" ] && [ ! -L "$dst" ] && cmp -s "$src" "$dst"; then
+        cp "$src" "$rec"
         say "$name: already current"
         continue
-    elif [ -e "$dst" ] && [ "$(head -n1 "$dst")" != "$(head -n1 "$src")" ]; then
-        # Not a copy this script made (those carry the repo header): keep it once.
+    elif [ -L "$dst" ] || { [ -e "$dst" ] && ! cmp -s "$rec" "$dst" 2>/dev/null; }; then
+        # Not what this script last installed: a hand-rolled file, an edit in
+        # place or someone else's link. Keep it; a copy it made is replaced.
         mv "$dst" "$dst.bak.$STAMP"
         say "$name: kept your previous file as $name.bak.$STAMP"
     fi
 
     cp "$src" "$dst"
+    cp "$src" "$rec"
     say "$name: copied"
 done
 

@@ -22,7 +22,7 @@ git -C ~/.dotfiles pull
 pkg upgrade
 ```
 
-`termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there it did not write is kept once as `<name>.bak.<stamp>`.
+`termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`.
 
 ## The extra-keys row
 

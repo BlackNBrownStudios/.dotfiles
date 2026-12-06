@@ -280,10 +280,10 @@ EOF
     info "termux: regenerated colors.properties from palette"
 
     # Only present when the switcher is running ON the phone; a desktop just
-    # commits the file and the phone picks it up.
+    # commits the file and the phone picks it up. Termux reads its own copy in
+    # ~/.termux, so termux-style copies the new file there and reloads.
     if command -v termux-reload-settings &>/dev/null; then
-        termux-reload-settings 2>/dev/null || true
-        info "termux: reloaded settings"
+        "$PUB/.local/bin/termux-style" || caution "termux: termux-style failed"
     fi
 }
 
