@@ -338,7 +338,7 @@ run_args() {
 }
 
 cmd_run() {
-  local why live room gap
+  local why
   run_args "$@"; why=$?
   [ "$why" = 0 ] || return $((why == 2 ? 2 : 0))
   fleet_hosts >/dev/null   # once, so each subshell of the pass inherits the roster
@@ -354,7 +354,18 @@ cmd_run() {
   exec {beside_fd}>&-
   # Until its starts a pass starts nothing, so a kick may start beside its reap and triage (beside_open).
   beside_mark
+  # The skip exits run after the starts, whatever the pass settled: they only move rows the judge skipped, and
+  # no start reads them. Run before the starts, 38 of them held every start of the 13:31 pass for 17 minutes
+  # (2026-12-06).
+  local rc=0
+  run_pass || rc=$?
+  [ "$DRY" = 1 ] || { exits_pass; pass_mark route; }   # a dry run only reads
+  return "$rc"
+}
 
+# run_pass -- cmd_run past its lock: reap, gates, triage, the starts. Its return is the pass's.
+run_pass() {
+  local why live room gap
   [ "$DRY" = 1 ] || { cmd_reap; provider_hold_scan; pass_mark scan; }   # the scan reads the runs the reap just closed
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
@@ -363,7 +374,6 @@ cmd_run() {
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
-  [ "$DRY" = 1 ] || exits_pass; pass_mark route   # a dry run only reads
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
