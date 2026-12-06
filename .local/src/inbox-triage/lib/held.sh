@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # held.sh - what a sweep holds and what a later sweep skips: the board's daily quota
 # (intake.daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
-# ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses.
+# chain event log's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses.
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
 # `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
@@ -53,7 +53,7 @@ agent_new() {
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
 }
 
-# record_seen <script>...: the ingest record read for pass, {seen, near}. seen: the lines left or
+# record_seen <script>...: the chain event log read for pass, {seen, near}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before any <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
@@ -75,5 +75,5 @@ record_seen() {
                | {key: ((.from // "") + "\t" + .text), value: true}] | from_entries),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \
-    || { say "the ingest record did not parse; every line is asked as new"; echo "$none"; }
+    || { say "the chain event log did not parse; every line is asked as new"; echo "$none"; }
 }

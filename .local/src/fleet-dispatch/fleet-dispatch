@@ -520,7 +520,7 @@ declare -gA SCOPE_REPO=()
 declare -gA REAP_HOST=()
 
 # HUMAN_ASK_JQ (lib/human-ask.sh) holds the item tests: human_ask reads `asker:`, which dispatch stamps at promote from
-# notes' ingest record (asker_map, below).
+# notes' chain event log (asker_map, below).
 
 # SHARE_JQ: the one home of what the project share counts and what it holds (the fleet-dispatch skill
 # links here). What counts: every queue item started in the last DISPATCH_PROJECT_SHARE_H hours but a job,

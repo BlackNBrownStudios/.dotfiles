@@ -554,7 +554,7 @@ load 'fleet_dispatch_run_holds'
 }
 
 # 2026-12-01: the fill no longer passes a full share's rows over (the human: block none); promote still stamps each row's asker.
-@test "project share: a full share's fill promotes the agent's #requested capped row too, and promote stamps the asker by notes' ingest record" {
+@test "project share: a full share's fill promotes the agent's #requested capped row too, and promote stamps the asker by notes' chain event log" {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   export DISPATCH_NOTES_INGEST="$SANDBOX/ingest.jsonl" DISPATCH_LOW_WATER=4

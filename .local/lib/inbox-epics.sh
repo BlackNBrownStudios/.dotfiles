@@ -60,7 +60,7 @@ epic_new() {
   text="$(untagged "$2")"
   [[ "$text" =~ ^epic\(([a-z][a-z0-9-]*)\):\ .+ ]] || { EPIC_WHY="not epic(<system>): <outcome>"; return 1; }
   if [ "${DRY:-0}" = 1 ]; then printf 'would run: notes ptask %q add -- %q\n' "$p" "$text #new" >&2; return 2; fi
-  # The add names inbox-triage, so from an ingest runner's unit (inbox-triage or inbox-plan) `notes`
+  # The add names inbox-triage, so from an intake runner's unit (inbox-triage or inbox-plan) `notes`
   # checks the system against `project-stage-check <p> --list` and files the epic directly; from
   # any other caller it goes to the outbox (exit 4), and the rows file without it.
   out="$(AGENTCTL_NAME=inbox-triage notes ptask "$p" add -- "$text #new" 2>&1)" || rc=$?

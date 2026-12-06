@@ -64,7 +64,7 @@ function actionsBody(d) {
 }
 
 // The shepherd's log and agent-notify's push "actions"; the dispatch log and the run ledger
-// arrive as "fleet", the queue as "queue", the ingest record as "outbox".
+// arrive as "fleet", the queue as "queue", the chain event log as "outbox".
 const actionsFeed = pushed("log", ["actions", "fleet", "queue", "outbox"], ast.refresh, () => logShows("actions"));
 LOG_PARTS.push({
   sec: "actions",

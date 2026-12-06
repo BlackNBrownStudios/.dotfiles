@@ -124,7 +124,7 @@ impl Home {
     }
 }
 
-/// Ten distinct rows from the ingest runner `inbox-triage`, so none twins another or needs a shortlist.
+/// Ten distinct rows from the intake runner `inbox-triage`, so none twins another or needs a shortlist.
 fn fill_the_day(h: &Home) {
     for (i, w) in [
         "the export stalls",
@@ -156,7 +156,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     h.gate();
     fill_the_day(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the eleventh row of the ingest runner and a session's evidenced fault are
+    // NEGATIVE CONTROL: the eleventh row of the intake runner and a session's evidenced fault are
     // all held, with the cap named and nothing written.
     let held = [
         add_as(

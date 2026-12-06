@@ -359,6 +359,6 @@ function runnersShow() {
 function runnersEvent(ev) {
   if (!runnersShown()) return;
   if (["fleet", "asks", "sessions", "resync"].includes(ev.kind)) (runnerName() ? refreshRunner() : fst.refresh());
-  // The ingest record pushes as the outbox's kind; only a runner page with the ingest table reads it.
+  // The chain event log pushes as the outbox's kind; only a runner page with the ingest table reads it.
   else if (ev.kind === "outbox" && rst.data?.extras?.kind === "ingest") refreshRunner();
 }
