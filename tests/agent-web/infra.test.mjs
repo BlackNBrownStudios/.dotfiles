@@ -430,7 +430,7 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /data-tip="[^"]*: no data"/, "an hour with no sample says so");
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<h3 class="sec">Waiting <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
 });
 
