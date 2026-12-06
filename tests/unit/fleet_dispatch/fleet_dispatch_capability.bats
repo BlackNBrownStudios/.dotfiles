@@ -68,7 +68,7 @@ exits: ask 1 improve 1 plan 1 sheet 1'
   [[ $post == *'Board row gc-1 waits on a taste decision: start it as it reads, or drop it?'* ]] || fail "question: $post"
   grep -q '#ask/ask-1/start <!-- id:gc-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "gc-1 not gated on its ask"
   # it stays on the agent board: no sheet row and no drop for gc-1
-  run grep -E 'add .*gc-1|drop gc-1' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask game add .*agent row gc-1|drop gc-1' "$NOTES_FIXTURE/calls.log"
   assert_failure
   assert_equal "$(jq -r 'select(.key == "gc-1" and .exit != null) | "\(.exit) \(.ask)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" 'ask ask-1'
   # NEGATIVE CONTROL: the act key (physical) still files gc-2 on the sheet
