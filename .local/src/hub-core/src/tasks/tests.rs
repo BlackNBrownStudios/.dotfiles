@@ -16,7 +16,6 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
         "done",
         "a started row is not started again"
     );
-    assert_eq!(row("playtest", "open").actions(), ["done", "drop"]);
     assert!(
         row("agent", "done").actions().is_empty(),
         "a closed row with no id cannot be named to reopen"
@@ -31,7 +30,6 @@ fn a_row_offers_the_actions_its_lane_and_state_take() {
         "a closed row only reopens"
     );
     assert_eq!(closed("human").actions(), ["reopen"]);
-    assert!(closed("playtest").actions().is_empty());
     let queue_shaped = Row {
         id: Some("ucp-819-hurt-grunts".into()),
         ..row("agent", "done")
@@ -431,18 +429,6 @@ fn priority_and_size_sort_by_rank_not_by_spelling() {
 }
 
 #[test]
-fn a_playtest_rows_version_column_is_its_game() {
-    use crate::table::{Row as _, Val};
-    let r = Row {
-        lane: "playtest".into(),
-        game: Some("demo".into()),
-        version: Some("v0.1.0".into()),
-        ..Default::default()
-    };
-    assert_eq!(r.val("version"), Val::Text("demo".into()));
-}
-
-#[test]
 fn the_feed_marks_what_was_filed_today() {
     let fake = Fake {
         out: Ok(r#"{"today":"2026-11-06","rows":[
@@ -498,7 +484,7 @@ fn a_title_is_the_few_words_before_the_first_clause() {
             "bump the slot #urgent past #1980",
             "bump the slot past #1980",
         ),
-        // A playtest check's head is its own word, not a type.
+        // A bare head is its own word, not a type.
         (
             "headset: menu text readable at 1.5 m, quests list Active",
             "headset: menu text readable at 1.5 m",
@@ -822,7 +808,7 @@ fn drop(why: Option<&str>, dup: Option<&str>) -> Verb {
 fn the_feed_parses_and_focus_rows_become_a_count() {
     let f = Fake {
         out: Ok(
-            r#"{"today":"2026-11-04","projects":[{"profile":"bnb","project":"demo","dir":"/d","version":"v1.0.0","open":1,"agent_open":0,"playtest_open":0,"inbox":2}],
+            r#"{"today":"2026-11-04","projects":[{"profile":"bnb","project":"demo","dir":"/d","version":"v1.0.0","open":1,"agent_open":0,"inbox":2}],
                 "rows":[{"profile":"personal","project":null,"lane":"focus","state":"open","priority":"high","text":"x","tags":[],"sheet":"/n","line":4,"raw":"- [ ] x","later":"kept out"},
                 {"profile":"personal","project":null,"lane":"focus","state":"doing","priority":"low","text":"z","sheet":"/n","line":5,"raw":"- [/] z"},
                 {"profile":"bnb","project":"demo","lane":"human","state":"open","priority":"low","id":"de-3","text":"y","filed":"2026-11-04","sheet":"/s","line":9,"raw":"- [ ] y"}]}"#,
@@ -883,10 +869,10 @@ fn writes_name_the_lane_and_pass_the_row_after_the_separator() {
         ["--agent", "add", "--", "ship it #high"],
         "high is a tag now that an untagged row is normal"
     );
-    // the playtest lane is retired: nothing adds a check there
+    // the playtest lane is gone (2026-12-01): no surface writes it
     assert!(argv(&w("playtest", add("ball clips", "low", None)))
         .unwrap_err()
-        .contains("retired"));
+        .contains("human or agent"));
     let done = Verb::Done {
         raw: RAW.into(),
         proof: Some("pr:12".into()),
@@ -1153,7 +1139,6 @@ fn writes_refuse_what_notes_would_misread() {
         w("focus", gone(RAW)),
         w("human", gone("not a row")),
         w("human", gone("- [ ] two\n- [ ] lines")),
-        w("playtest", Verb::Start { raw: RAW.into() }),
         w(
             "human",
             Verb::Start {
@@ -1163,12 +1148,9 @@ fn writes_refuse_what_notes_would_misread() {
         w("human", add("x", "medium", None)),
         w("human", add("  ", "high", None)),
         w("human", add("x", "high", Some("next"))),
-        w("playtest", add("x", "high", Some("v1.0.0"))),
         w("human", Verb::moved(RAW, None, Some(" ".into()))),
         w("human", Verb::moved(RAW, Some("a b".into()), None)),
         w("human", Verb::moved(RAW, None, Some("next".into()))),
-        w("playtest", Verb::moved(RAW, Some("other".into()), None)),
-        w("playtest", Verb::Promote { raw: RAW.into() }),
         w("human", Verb::new_text(RAW, "two\nlines")),
         w("human", Verb::new_text("not a row", "x")),
         w(
@@ -1232,8 +1214,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
                 {"project":"ar","lane":"human","id":"ar-2","section":"backlog","text":"feat(views): mine","parent":"ar-1","tags":["of/ar-1"]},
                 {"project":"ar","lane":"human","id":"ar-3","section":"now","state":"doing","text":"fix(notes): started"},
                 {"project":"ar","lane":"agent","id":"ar-4","section":"next","text":"feat(views): theirs","parent":"ar-1","tags":["of/ar-1"]},
-                {"project":"ar","lane":"agent","id":"ar-5","section":"now","state":"doing","text":"fix(views): running"},
-                {"project":"bnb","lane":"playtest","id":"pt-1","section":"playtest","text":"spawn bots"}],
+                {"project":"ar","lane":"agent","id":"ar-5","section":"now","state":"doing","text":"fix(views): running"}],
                 "done":[
                 {"project":"ar","lane":"human","id":"ar-6","section":"done","state":"done","text":"fix(views): closed"},
                 {"project":"ar","lane":"agent","id":"ar-7","section":"done","state":"done","text":"fix(views): shipped"}]}"#),
@@ -1266,7 +1247,7 @@ fn board_opens_on_mine_and_agents_and_epics_are_one_chip_each() {
     assert_eq!(on("", "epics"), ["ar-1"]);
     assert_eq!(
         on("", "all"),
-        ["ar-2", "ar-3", "ar-4", "ar-5", "ar-6", "ar-7", "pt-1"]
+        ["ar-2", "ar-3", "ar-4", "ar-5", "ar-6", "ar-7"]
     );
     assert_eq!(
         on("id:=ar-4", ""),
@@ -1289,19 +1270,18 @@ fn the_agents_chip_matches_the_shared_agent_board_fixture() {
         let [lane, state, ty, gate, want] = l.split('\t').collect::<Vec<_>>()[..] else {
             panic!("five columns: {l}")
         };
-        // The feed as notes-cli writes it: an epic's section is `epics`, a playtest check has no
-        // section, and a gate is labelled only on a row still open or started.
-        let section = match (lane, ty, state) {
-            ("playtest", _, _) => None,
-            (_, _, "done") => Some("done"),
-            (_, "epic", _) => Some("epics"),
-            _ => Some("board"),
+        // The feed as notes-cli writes it: an epic's section is `epics`, and a gate is labelled
+        // only on a row still open or started.
+        let section = match (ty, state) {
+            (_, "done") => "done",
+            ("epic", _) => "epics",
+            _ => "board",
         };
         let row = Row {
             lane: lane.into(),
             state: state.into(),
             r#type: Some(ty.into()),
-            section: section.map(Into::into),
+            section: Some(section.into()),
             held_until: (gate.starts_with("at/") && state != "done")
                 .then(|| "2099-12-31T00:00".into()),
             parked: gate.starts_with("hold/row-") && state == "open",

@@ -1,9 +1,9 @@
 # shellcheck shell=bash
-# board-links.sh - board_links, the rows behind five chain KPIs. Sourced by fleet-bench, whose
+# board-links.sh - board_links, the rows behind the board chain KPIs. Sourced by fleet-bench, whose
 # JQ_LIB, bench_read, CHAIN_DAYS and BENCH_*_CMD seams it uses; split out because fleet-bench is
 # at its file cap (shape-grow).
 
-# board_links <now> -> one object naming the rows behind five chain KPIs, a field null when its
+# board_links <now> -> one object naming the rows behind the board chain KPIs, a field null when its
 # source cannot be read; nothing and rc 1 when the board feed (BENCH_BOARD_CMD) cannot be read.
 # Rows of a project with automation off are never counted.
 #   orphans (orphan_request_rows): open rows with an id whose #of/ parent is no open row in any project
@@ -23,10 +23,9 @@
 #     its item queued), in whole days since it was filed
 #   urgent_boards (urgent_per_board): the triaged #urgent agent rows not yet started (as urgent), counted
 #     per board, most first; past the cap, urgent no longer says what starts first
-#   playtest (playtest_waiting_d): each game's oldest open playtest check, days since git blame dates it
 #   done_old (done_inline_old): closed rows past the Done window that the next sweep rolls off
 board_links() {
-  local t=$1 feed done verdicts blame active lost later='[]'
+  local t=$1 feed done verdicts active lost later='[]'
   feed=$(bench_read $BENCH_BOARD_CMD 2>/dev/null | jq -ce 'select(.rows | arrays)') || return 1
   lost=$(jq -r '[.rows[] | select(.state == "open" or .state == "doing") | .id // empty] as $ids
     | [.rows[] | select((.state == "open" or .state == "doing") and .id != null) | .parent // empty | select(IN($ids[]) | not)]
@@ -39,9 +38,8 @@ board_links() {
   active=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc .) || active=null
   done=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$((t - (CHAIN_DAYS + 1) * 86400))" +%F)" 2>/dev/null | jq -sc .) || done=null
   verdicts=$($BENCH_VERDICTS_CMD 2>/dev/null | jq -sc .) || verdicts=null
-  blame=$(playtest_blame "$feed" | jq -Rsc 'split("\n") | map(select(. != "") | split("\t"))')
   jq -c --argjson t "$t" --slurpfile d <(printf '%s' "$done") --slurpfile v <(printf '%s' "$verdicts") \
-     --slurpfile a <(printf '%s' "$active") --argjson blame "${blame:-[]}" --argjson later "$later" "$JQ_LIB"'
+     --slurpfile a <(printf '%s' "$active") --argjson later "$later" "$JQ_LIB"'
     def subject: [(capture("^\\s*(?<i>[a-z]{2,4}-[0-9]+)(?!\\s+p[0-9]+:)([:\\s]|$)"; "i") | .i), (capture("[(\\[](?<i>[a-z]{2,4}-[0-9]+)[)\\]][\\s.]*$"; "i") | .i)]
       | map(ascii_downcase) | unique | if length == 1 then .[0] else null end;
     def live: .state == "open" or .state == "doing";
@@ -72,11 +70,6 @@ board_links() {
        urgent_boards: ([$rows[] | select(.lane == "agent" and .priority == "urgent" and .untriaged != true
                          and (.state == "open" or .section == "next"))]
                        | group_by(.project) | map({project: .[0].project, n: length}) | sort_by(-.n)),
-       playtest: (if any($blame[]; .[1] == "?") then null else
-         ($blame | map({key: "\(.[0])\t\(.[1])", value: (.[2] | tonumber)}) | from_entries) as $at
-         | [$rows[] | select(.lane == "playtest" and .state == "open") | $at["\(.sheet)\t\(.line)"] as $e | select($e != null)
-             | {project, game: (.game // "-"), days: (($t - $e) / 86400 | floor)}]
-         | group_by([.project, .game]) | map(max_by(.days)) | sort_by(-.days) end),
        done_old: (.projects // null | if . == null then null
          else map(select(.automation != false) | .done_old) | if any(. == null) then null else add // 0 end end)}' <<<"$feed"
 }

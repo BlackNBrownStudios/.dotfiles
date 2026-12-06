@@ -182,8 +182,8 @@ pub struct RepoDocs {
     /// `(label, wikilink target)`; a `None` target is a doc not on the default branch, which a
     /// fixed list shows as `<label>: none yet`.
     pub items: Vec<(String, Option<String>)>,
-    /// A game's list: every standard slot always shows, so the lab's own slots (playtest,
-    /// ideas, status) show `none yet` too and every game sheet reads the same.
+    /// A game's list: every standard slot always shows, so the lab's own slots (ideas,
+    /// status) show `none yet` too and every game sheet reads the same.
     pub fixed: bool,
 }
 
@@ -208,7 +208,8 @@ const DEFAULT_REFS: [&str; 4] = [
 const REPO_SLOTS: [(&str, &str); 3] = [("design", ""), ("story", "-story"), ("look", "-look")];
 
 /// Every slot [`docs_list`] can write as `<slot>: none yet`, so only those filler items are
-/// the list's own and a human bullet of the same shape stays.
+/// the list's own and a human bullet of the same shape stays. `playtest` is a retired slot
+/// (the lane went 2026-12-01): still filler, so a rewrite drops a sheet's old one.
 const SLOT_NAMES: [&str; 7] = [
     "idea", "design", "story", "look", "playtest", "ideas", "status",
 ];
@@ -457,7 +458,7 @@ fn doc_entries(docs: &Path, skip: &[&str]) -> Vec<(String, PathBuf)> {
 }
 
 /// The `Docs:` list a human sheet carries, in a fixed order: the pitch (`docs/idea.md`), a
-/// project's repo docs ([`repo_docs`]), `playtest.md`, `ideas.md`, `improvements.md` (when it
+/// project's repo docs ([`repo_docs`]), `ideas.md`, `improvements.md` (when it
 /// exists), `summary.md` as status,
 /// then every other `docs/*.md` and `docs/*/README.md` by name, less [`is_report`] ones: the
 /// place for any doc outside the standard set.
@@ -483,7 +484,6 @@ pub fn docs_list(vault: &Path, dir: &Path, repo: Option<&RepoDocs>) -> String {
     for (label, target) in repo.map_or(&[][..], |r| &r.items) {
         parts.extend(slot(label, target.clone()));
     }
-    parts.extend(slot("playtest", lab(&dir.join("playtest.md"))));
     parts.extend(slot("ideas", lab(&dir.join("ideas.md"))));
     // The agents' own nice-to-haves (`notes improve`): shown once there are any, never a
     // `none yet` filler, since no project is expected to have one.
@@ -732,7 +732,6 @@ mod tests {
                 "lab/p/demo/ideas.md",
                 "lab/p/demo/improvements.md",
                 "lab/p/demo/summary.md",
-                "lab/p/demo/playtest.md",
                 "lab/p/demo/docs/idea.md",
                 "lab/p/demo/docs/zeta.md",
                 "lab/p/demo/docs/marketing/README.md",
@@ -745,7 +744,6 @@ mod tests {
             line,
             "Docs:\n\
              - [[lab/p/demo/docs/idea|idea]]\n\
-             - [[lab/p/demo/playtest|playtest]]\n\
              - [[lab/p/demo/ideas|ideas]]\n\
              - [[lab/p/demo/improvements|improvements]]\n\
              - [[lab/p/demo/summary|status]]\n\
@@ -786,7 +784,6 @@ mod tests {
              - [[.repos/r/docs/games/g|design]]\n\
              - story: none yet\n\
              - [[.repos/r/docs/games/g-look|look]]\n\
-             - playtest: none yet\n\
              - [[lab/p/g/ideas|ideas]]\n\
              - status: none yet\n\
              - [[lab/p/g/docs/notes|notes]]"

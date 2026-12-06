@@ -689,10 +689,7 @@ return {
       -- as a day is a daily note: any other doc can have a `## Focus` heading over prose. One
       -- dispatcher so the keymaps and the save hook cannot disagree about which sweep a buffer gets.
       local function sweep_buffer(lines, inherit)
-        -- A project's playtest.md has the same one writer: `notes sheet-sweep` groups its checks
-        -- by PR and dates a box ticked here, so it keeps the Done window.
-        local is_playtest = vim.api.nvim_buf_get_name(0):match "/playtest%.md$"
-        if is_playtest or (find_heading(lines, TASKS_PAT) and find_heading(lines, "^##%s+Inbox%s*$")) then
+        if find_heading(lines, TASKS_PAT) and find_heading(lines, "^##%s+Inbox%s*$") then
           return sweep_tasks(lines, inherit)
         end
         local daily = require("notes.datetag").note_date(vim.api.nvim_buf_get_name(0))
@@ -1095,7 +1092,7 @@ return {
 
       -- The board's words beside a project sheet, as virtual text that is never written to the
       -- file: `hub board --json` (hub_core::sheet_view) gives each project's head line (version,
-      -- stage, done share, ETA, playtests waiting) and each row's words (its queue state, its
+      -- stage, done share and ETA) and each row's words (its queue state, its
       -- forecast day on Next up, an epic's leaf rollup). Read async when a sheet is read and after
       -- each save, so the lines match the file; no `hub`, or a failed read, draws nothing.
       local board_ns = vim.api.nvim_create_namespace "board_hints"
