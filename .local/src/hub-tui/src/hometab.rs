@@ -476,6 +476,7 @@ mod tests {
     fn home() -> Home {
         Home {
             needs: vec![Need {
+                item: None,
                 kind: Kind::Ask,
                 need: NeedKind::Ask,
                 rank: 1,

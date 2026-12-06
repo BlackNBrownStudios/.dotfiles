@@ -482,9 +482,9 @@ fn a_dialog_is_tagged_with_the_kind_and_label_a_row_of_it_has() {
     assert_eq!(NeedKind::of_dialog("text").tag().kind, NeedKind::Turn);
 }
 
-#[test]
-fn an_ask_stands_for_its_session_and_its_queue_item_once() {
-    let q = Queue {
+/// Three waiting items (one asked, one alone, one with a dialog open) and a running one.
+fn asked_queue() -> Queue {
+    Queue {
         items: vec![
             item("asked", State::Waiting, Some("lab:repo-agent-1")),
             item("lone", State::Waiting, None),
@@ -492,7 +492,12 @@ fn an_ask_stands_for_its_session_and_its_queue_item_once() {
             item("busy", State::Running, Some("lab:repo-agent-2")),
         ],
         ..Default::default()
-    };
+    }
+}
+
+#[test]
+fn an_ask_stands_for_its_session_and_its_queue_item_once() {
+    let q = asked_queue();
     let h = build_all(Some(&state()), Some(&q), None, None, NOW);
     let rows: Vec<(Kind, &str)> = h.needs.iter().map(|n| (n.kind, n.id.as_str())).collect();
     assert_eq!(
@@ -515,6 +520,40 @@ fn an_ask_stands_for_its_session_and_its_queue_item_once() {
     let p = run[0].phases.as_ref().unwrap();
     assert_eq!((p.done, p.total), (2, 4));
     assert_eq!(h.errors, ["Prometheus: reading"]);
+}
+
+#[test]
+fn each_waiting_item_finds_the_needs_rows_that_stand_for_it() {
+    let h = build_all(Some(&state()), Some(&asked_queue()), None, None, NOW);
+    // Each waiting item finds the rows that stand for it, as the pages receive a row (the Flow
+    // tab's waiting part draws a card from each).
+    let rows_for = |slug| {
+        (h.needs_for(slug).iter())
+            .map(|v| (v["kind"].clone(), v["id"].clone(), v["label"].is_string()))
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(rows_for("asked"), [(json!("ask"), json!("a1"), true)]);
+    assert_eq!(
+        rows_for("dialog"),
+        [(json!("session"), json!("hub/dotfiles:2"), true)]
+    );
+    assert_eq!(rows_for("lone"), [(json!("queue"), json!("lone"), true)]);
+    // An item with two pending asks finds both, in the list's order.
+    let mut two = h.clone();
+    two.needs.push(Need {
+        id: "a2".into(),
+        ..two.needs[0].clone()
+    });
+    assert_eq!(
+        two.needs_for("asked")
+            .iter()
+            .map(|v| v["id"].clone())
+            .collect::<Vec<_>>(),
+        [json!("a1"), json!("a2")]
+    );
+    // NEGATIVE CONTROL: a running item no row stands for, and a slug no item has, find none.
+    assert!(rows_for("busy").is_empty());
+    assert!(rows_for("nope").is_empty());
 }
 
 #[test]

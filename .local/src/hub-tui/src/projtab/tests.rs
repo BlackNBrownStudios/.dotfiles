@@ -354,6 +354,15 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
     ] {
         assert!(k.contains(s), "{s} in {k}");
     }
+    // Home's Needs you is the one list of asks: the space counts them and lists none.
+    pg.space.as_mut().unwrap().asks = vec![hub_core::boards::Ask {
+        id: "a1".into(),
+        title: hub_core::display::Shown::name("Which menu ships first?"),
+        ..Default::default()
+    }];
+    let k = at(&pg);
+    assert!(k.contains("OPEN ASKS  1  on Home's Needs you"), "{k}");
+    assert!(!k.contains("Which menu ships first?"), "{k}");
 }
 
 #[test]

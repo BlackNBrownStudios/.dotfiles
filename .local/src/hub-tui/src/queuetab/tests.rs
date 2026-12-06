@@ -930,7 +930,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
 
 #[test]
 fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
-    let r = hub_core::flow::Rail {
+    let mut r = hub_core::flow::Rail {
         nodes: ["queued", "running", "review", "backlog", "done", "waiting"]
             .iter()
             .map(|k| hub_core::flow::Node {
@@ -947,12 +947,13 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                     "review" => Some(("flow", "on a PR", "state")),
                     "backlog" => Some(("flow", "", "candidates")),
                     "done" => Some(("flow", "done", "state")),
-                    _ => Some(("home", "", "")),
+                    _ => Some(("flow", "running", "state")),
                 }
                 .map(|(tab, state, section)| hub_core::flow::Target {
                     tab,
                     state,
                     section,
+                    only: if *k == "waiting" { "waiting" } else { "" },
                 }),
                 stop: None,
                 facts: vec![],
@@ -973,11 +974,7 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
         (v.table.sel, v.table.top) = (5, 3);
         v.follow(hub_core::flow::Pick::Node(&r.nodes[n]));
         assert_eq!(v.table.view.state, chip);
-        assert_eq!(
-            (v.table.sel, v.table.top),
-            (0, 0),
-            "{chip}: the selection is the new view's top"
-        );
+        assert_eq!((v.table.sel, v.table.top), (0, 0), "{chip}: at the top");
     }
     assert!(!v.cands_open);
     v.follow(hub_core::flow::Pick::Node(&r.nodes[3]));
@@ -985,7 +982,10 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     // Done today is the table's own done chip, where Reopen is.
     v.follow(hub_core::flow::Pick::Node(&r.nodes[4]));
     assert_eq!(v.table.view.state, "done");
-    // NEGATIVE CONTROL: waiting's view is Home's, so the table keeps its state.
     v.follow(hub_core::flow::Pick::Node(&r.nodes[5]));
-    assert_eq!(v.table.view.state, "done");
+    assert_eq!(v.table.view.state, "needs you", "waiting is a chip");
+    // NEGATIVE CONTROL: a node with no view on this table leaves its state as it is.
+    r.nodes[0].table = None;
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[0]));
+    assert_eq!(v.table.view.state, "needs you");
 }

@@ -689,7 +689,7 @@ impl App {
             None => home.proposals_unread = true,
         }
         let mut all = vec![
-            hub_core::cards::needs(&home, jobs::now()),
+            hub_core::cards::needs(&home),
             hub_core::cards::main_red(&home),
         ];
         all.extend(self.home_cards(self.infra.as_ref()));

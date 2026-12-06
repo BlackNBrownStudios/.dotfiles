@@ -213,7 +213,7 @@
         "on-click-right": "$HOME/.config/waybar/audio_input.sh prev"
     },
     // Needs you: Home's one count of what only the human can do, first in the status group; the hover is its kind
-    // split and oldest rows (needs.sh, from the retained summary/overview). 30s: one broker read, and the publisher
+    // split, no copy of the list (needs.sh, from the retained summary/overview). 30s: one broker read, and the publisher
     // sends on events. Click opens the hub on Home.
     "custom/needs": {
         "format": "{}",

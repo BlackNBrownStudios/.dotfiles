@@ -477,12 +477,13 @@ mod tests {
 
     #[test]
     fn every_mutating_route_is_named() {
-        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs) is merged into it.
+        // main.rs routes most; a tab's own `routes()` (settings.rs, outbox.rs, queue.rs) is merged into it.
         let found = mutating_routes(concat!(
             include_str!("main.rs"),
             include_str!("settings.rs"),
             include_str!("action.rs"),
-            include_str!("outbox.rs")
+            include_str!("outbox.rs"),
+            include_str!("queue.rs")
         ));
         for (method, path) in &found {
             assert!(
