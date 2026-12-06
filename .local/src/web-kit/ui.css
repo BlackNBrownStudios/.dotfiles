@@ -67,6 +67,9 @@ dialog.kb-dlg[open] { display: flex; flex-direction: column; }
 .kb-dlg-foot .err { margin-right: auto; }
 .kb-dlg-foot .btn { font-size: var(--fs-md); padding: 7px 14px; }
 @media (max-width: 760px) {
+  /* The shell's bar names the open tab at this width, so a head that is only that title (no action,
+     count or anchor) would say it twice and push the page's first screen down. */
+  .kb-phead:not(:has(.kb-pact, .n, [id])) { display: none; }
   dialog.kb-dlg { width: 100vw; max-height: 90dvh; margin: auto 0 0; border-width: 1px 0 0; border-radius: var(--radius) var(--radius) 0 0; }
   .kb-dlg-row { grid-template-columns: 1fr; }
   /* 16px text, or iOS zooms the page on focus; 44px is the tap target. */

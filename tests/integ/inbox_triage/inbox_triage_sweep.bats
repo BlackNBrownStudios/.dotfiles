@@ -56,7 +56,7 @@ keyed_row_left() {
   grep -q 'Never add or guess one the words do not name' "$NOTES_FIXTURE/prompt.txt" || fail "the route call lost the file rule"
   [ -f "$HOME/.local/state/agentctl/inbox-triage/last-outcome" ] || fail "no proof published"
   grep -q WORKED "$HOME/.local/state/agentctl/inbox-triage/last-outcome"
-  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "the planner started with no #plan row"
+  [ ! -e "$NOTES_FIXTURE/systemctl.log" ] || fail "the planner started with no line left for it"
 }
 
 @test "a failed model call keeps its stderr in the log and its own reason in the outcome" {
@@ -185,6 +185,22 @@ keyed_row_left() {
   refute_output --partial 'was:'
   run inbox
   refute_output --partial 'old cache'
+}
+
+@test "a typed line the person tagged #plan goes to the model, not the typed path, and stays in the Inbox for the planner" {
+  sheet '- [ ] feat(brand): a brand kit #plan\n- [ ] chore(build): drop the old cache #low\n' ''
+  answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "lane": "agent"}'
+  run "$TRIAGE"
+  assert_success
+  grep -q 'a brand kit #plan' "$NOTES_FIXTURE/prompt.txt" || fail "the #plan line never reached the model"
+  ! grep -q 'old cache' "$NOTES_FIXTURE/prompt.txt" || fail "a plain typed line reached the model"
+  run inbox
+  assert_output --partial 'feat(brand): a brand kit #plan'
+  run tasks
+  refute_output --partial 'brand kit'
+  assert_output --partial 'chore(build): drop the old cache'
+  run jq -r 'select(.action == "left") | [.from, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --regexp '^scratch \| plan: lane agent; '
 }
 
 @test "a pasted list splits into one line per ask, each routes alone, and the heading rides on each with no model" {
