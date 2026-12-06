@@ -246,7 +246,7 @@ remote_open() {
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
 # stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item when
-# this machine holds the cluster login or no machine is known to (cluster_login_host; host_takers names
+# this machine holds the cluster login or no machine is known to (fleet_tools_host; host_takers names
 # only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
@@ -255,7 +255,7 @@ remote_open() {
 host_agent() {
   local agent
   ! is_red "$1" || return 0
-  if cluster_login_item "$1"; then local login; login=$(cluster_login_host) && [ -n "$login" ] || return 0; fi
+  if cluster_login_item "$1"; then local login; login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
   agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
   [ -n "$agent" ] || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
@@ -319,7 +319,7 @@ here_clone_why() {
 # starts here waits for this machine) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A needs:cluster item has one taker at most: the worker that holds the tools lease (cluster_login_host).
+# A needs:cluster item has one taker at most: the worker that holds the tools lease (fleet_tools_host).
 host_takers() {
   local dir classes=null agent name need only=
   if [ "${2:-}" = first ]; then
@@ -327,7 +327,7 @@ host_takers() {
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
-  ! cluster_login_item "$1" || only=$(cluster_login_host)
+  ! cluster_login_item "$1" || only=$(fleet_tools_host)
   dir=$(repo_dir "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   while IFS= read -r name; do

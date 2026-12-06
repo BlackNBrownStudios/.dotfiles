@@ -594,19 +594,39 @@ hold_grants() { "$AQ_HOLD" grants "$1" 2>/dev/null || echo "?"; }
 # nothing once rbw lists it (folder up to the first /). rbw_listing reads the list: read-only, so it never prompts and never reads a secret: only
 # `rbw unlocked` and `rbw list --fields folder,name`, never get, unlock or sync (Auth-State Safety);
 # rbw-agent's own sync brings a new entry in. Locked, missing or slow rbw (AQ_RBW_TIMEOUT_S, so a hung
-# rbw-agent cannot stall a listing or a dispatch pass) holds, and the list says so. The item that deploys a key
+# rbw-agent cannot stall a listing or a dispatch pass), a tools lease holder that does not answer, or no
+# known holder holds, and the list says so. The item that deploys a key
 # is filed with the ask to add it: keys added to rbw for trader on 2026-11-12 sat undeployed until asked.
 rbw_pending() {
   case "$2" in listed | listed$'\n'*) ;; *) echo "$2"; return ;; esac
   grep -qxF -- "${1%%/*}"$'\t'"${1#*/}" <<<"${2#listed}" || echo "not in rbw yet"
 }
 
-# rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (rbw_pending).
+# rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (rbw_pending). It reads
+# where the vault is, the tools lease holder (fleet_tools_host): here when this machine holds that lease,
+# else over the one ssh path to it (fleet_host_run), one call for both reads. The fleet lease holder that
+# runs dispatch may have no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 rbw_listing() {
-  local out
-  timeout "$AQ_RBW_TIMEOUT_S" "$AQ_RBW" unlocked </dev/null >/dev/null 2>&1 || { echo "rbw locked or missing"; return; }
-  out="$(timeout "$AQ_RBW_TIMEOUT_S" "$AQ_RBW" list --fields folder,name </dev/null 2>/dev/null)" || { echo "rbw list failed"; return; }
-  printf 'listed\n%s\n' "$out"
+  local host out rc=0 at="" script
+  # shellcheck disable=SC2016 # $1 (the rbw) and $2 (the timeout) are the script's own arguments, wherever it runs
+  script='timeout "$2" "$1" unlocked </dev/null >/dev/null 2>&1 || exit 3
+timeout "$2" "$1" list --fields folder,name </dev/null 2>/dev/null || exit 4'
+  # shellcheck source=../lib/fleet-hosts.sh
+  declare -F fleet_tools_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
+  host=$(fleet_tools_host) || { echo "rbw not read: no machine is known to hold the tools lease, where rbw is (fleet-lease status --lease tools)"; return; }
+  if [ -z "$host" ]; then
+    out=$(sh -c "$script" rbw-list "$AQ_RBW" "$AQ_RBW_TIMEOUT_S") || rc=$?
+  else
+    at=" on $host"
+    out=$(fleet_host_run "$host" sh -c "$script" rbw-list "$AQ_RBW" "$AQ_RBW_TIMEOUT_S" 2>/dev/null) || rc=$?
+  fi
+  case "$rc" in
+    0) printf 'listed\n%s\n' "$out" ;;
+    3) echo "rbw locked or missing$at" ;;
+    4) echo "rbw list failed$at" ;;
+    255) echo "rbw not read: $host, the tools lease holder, did not answer (ssh exit 255)" ;;
+    *) echo "rbw not read$at (exit $rc)" ;;
+  esac
 }
 
 # ask_pending <id>[=<option>[+<option>]] -> why that agent-ask still holds an item, or nothing once

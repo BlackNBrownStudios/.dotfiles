@@ -503,6 +503,42 @@ load 'common'
   [ "$(jq -r .slug <<<"$output")" = llm-key ]
 }
 
+# ar-7769: the vault is on the tools lease holder, and the fleet lease holder that runs dispatch may have
+# no rbw (razer-laptop read every #rbw/ gate as "rbw locked or missing").
+@test "an rbw gate is read on the tools lease holder: clears once the entry is listed there, holds by name until then" {
+  # Each machine's rbw reads its own fixture dir: this one's is locked, vault-host's (the ssh stub's) is unlocked.
+  printf '#!/usr/bin/env bash\necho "rbw $*" >> "$NOTES_FIXTURE/rbw.calls"\ncase "$1" in\n  unlocked) [ ! -e "$NOTES_FIXTURE/rbw.locked" ] ;;\n  list) cat "$NOTES_FIXTURE/rbw.list" ;;\n  *) exit 9 ;;\nesac\n' > "$SANDBOX/rbw-fake"
+  chmod +x "$SANDBOX/rbw-fake"
+  export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
+  sandbox_fleet vault-host
+  : > "$NOTES_FIXTURE/rbw.locked"
+  printf 'trading\tkalshi-key\n' > "$SANDBOX/vault-host/rbw.list"
+  st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)"' <<<"$output"; }
+  # Negative control: while this machine holds the tools lease, its own locked rbw is the one read.
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  assert_failure 3
+  [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw locked or missing)" ]
+  [ ! -e "$SANDBOX/vault-host/rbw.calls" ]
+  # vault-host holds it: one ssh there serves every rbw tag, a listed entry clears, a missing one holds by name.
+  export FLEET_LEASE_TOOLS_HOLDER=vault-host
+  run "$AQ" gate --json rbw/trading/kalshi-key rbw/trading/manifold-key
+  assert_failure 3
+  [ "$(st rbw/trading/kalshi-key)" = "clear|" ]
+  [ "$(st rbw/trading/manifold-key)" = "pending|rbw trading/manifold-key (not in rbw yet)" ]
+  [ "$(grep -c '^ssh .*192.0.2.40' "$NOTES_FIXTURE/calls.log")" = 1 ]
+  [ "$(grep -c '^rbw list' "$SANDBOX/vault-host/rbw.calls")" = 1 ]
+  [ "$(grep -c '^rbw' "$NOTES_FIXTURE/rbw.calls")" = 1 ]   # the negative control's one unlocked, nothing since
+  # The holder locked, down, or unknown: the gate holds and says which.
+  : > "$SANDBOX/vault-host/rbw.locked"
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw locked or missing on vault-host)" ]
+  : > "$SANDBOX/vault-host/down"
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"vault-host, the tools lease holder, did not answer"* ]]
+  FLEET_LEASE_TOOLS_HOLDER=none run "$AQ" gate --json rbw/trading/kalshi-key
+  [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"no machine is known to hold the tools lease"* ]]
+}
+
 # queue-held-to-board (ar-3121): a row waits on its gate on the board, so gate is the queue's own
 # hold_for read through each board form, plus the row lookup for after/.
 @test "gate answers each board form clear, pending or dead in hold_for's words, one rbw list for every rbw tag" {
