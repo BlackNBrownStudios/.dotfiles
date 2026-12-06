@@ -396,42 +396,52 @@ class_cfg() {
     <<<"$doc" 2>/dev/null
 }
 
-# class_started <cfg> -> {window: {<class>: n}, recent: {<class>: n}, live: {<class>: n}} (live: those running or waiting): each class's started items that
-# closed in the last window_days or are still running, waiting or in review (the mix's count, so a
-# class that just started one is not picked again as if it had not), and of those the ones started in
-# the last starve_days. It reads without the lock: an item moves between states by a rename and a write
-# rewrites it by one, so a race miscounts one item at worst, and a second lock wait per listing would
-# double every list's wait under load (a held lock made each 10 s on 2026-11-18).
+# class_started <cfg> -> started_counts (STARTED_JQ) over each class's started items that closed in the last
+# window_days or are still running, waiting or in review (the mix's count, so a class that just started one
+# is not picked again as if it had not). It reads without the lock: an item moves between states by a rename
+# and a write rewrites it by one, so a race miscounts one item at worst, and a second lock wait per listing
+# would double every list's wait under load (a held lock made each 10 s on 2026-11-18).
 class_started() {
-  local cfg=$1 days FILES=()
-  days="$(jq -r '.window_days // 7' <<<"$cfg")"
-  list_files done --since "$(since_day "$((days - 1))")" running waiting review
-  items_json --heads "$CLASS_JQ $cfg"' as $cfg | (now - ($cfg.starve_days // 3) * 86400) as $cut
-    | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
-    [.[] | select((.started // "") != "")
-      | {c: class_of($cfg.classes), live: (.state == "running" or .state == "waiting"),
-         recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
-    | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)}' "${FILES[@]}"
+  local cfg=$1 FILES=()
+  list_files done --since "$(window_day "$cfg")" running waiting review
+  items_json --heads "$CLASS_JQ $STARTED_JQ $cfg"' as $cfg | started_counts($cfg)' "${FILES[@]}"
 }
 
-# mix_json -> the class config plus `done`, class_started's window counts (MIX_JQ's base); null when
-# AQ_CLASSES is not `on` or class_cfg refuses it.
+# window_day <cfg> -> the first day of the mix window: window_days back, today counting as one.
+window_day() { since_day "$(($(jq -r '.window_days // 7' <<<"$1") - 1))"; }
+
+# mix_json [<states...> [--date D] [--since D]] -> a jq expression for the class config plus `done` and
+# `live`, class_started's window and live counts (MIX_JQ's base); null when AQ_CLASSES is not `on` or
+# class_cfg refuses it. Given the listing's own states and days, a listing that holds the whole window
+# (running, waiting, review and done since its first day) counts its own rows, read once: the expression
+# then reads the listed array, kept to the window. Reading done/ a second time cost a hub listing
+# 0.7 s of its 5 (ar-7706).
 mix_json() {
-  local cfg
+  local cfg w since="" a=" $* "
   cfg="$(class_cfg)" || { echo null; return 0; }
+  w="$(window_day "$cfg")" || { echo null; return 0; }
+  while [ $# -gt 0 ]; do
+    case "$1" in --since) since="$2"; shift 2 ;; --date) shift 2 ;; *) shift ;; esac
+  done
+  if [[ "$a" == *" running "* && "$a" == *" waiting "* && "$a" == *" review "* && "$a" == *" done "* ]] &&
+    [ -n "$since" ] && [[ ! "$since" > "$w" ]]; then
+    printf '(%s as $cfg | [.[] | select(.state == "running" or .state == "waiting" or .state == "review"
+      or (.state == "done" and (.file | split("/") | .[-2]) >= "%s"))] | started_counts($cfg) | $cfg + {done: .window, live: .live})' "$cfg" "$w"
+    return 0
+  fi
   class_started "$cfg" 2>/dev/null | jq -c --argjson cfg "$cfg" '$cfg + {done: .window, live: .live}' 2>/dev/null || echo null
 }
 
 # order_filter <states...> -> ORDER with $rowprio (row_prios), $agestep and $agenow bound. A listing with
-# queued items binds $mix (mix_json); any other orders without it, so a read of running or done items pays
-# no read of done/. $agenow is AQ_AGE_NOW, else the wall clock.
+# queued items binds $mix (mix_json, given the listing's states and days); any other orders without it, so a
+# read of running or done items pays no read of done/. $agenow is AQ_AGE_NOW, else the wall clock.
 order_filter() {
   local mix=null rows agenow="$AQ_AGE_NOW"
-  [[ " $* " != *" queued "* ]] || mix="$(mix_json)"
+  [[ " $* " != *" queued "* ]] || mix="$(mix_json "$@")"
   rows="$(row_prios "$@")"
   [ -n "$agenow" ] || printf -v agenow '%(%s)T' -1
-  printf '%s %s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
-    "$HUMAN_ASK_JQ" "$CHAIN_JQ" "$CLASS_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
+  printf '%s %s %s %s %s %s as $mix | %s as $rowprio | %s as $agestep | %s as $agenow | %s' \
+    "$HUMAN_ASK_JQ" "$CHAIN_JQ" "$CLASS_JQ" "$STARTED_JQ" "$MIX_JQ" "${mix:-null}" "${rows:-null}" "$AQ_AGE_STEP" "$agenow" "$ORDER"
 }
 
 # list_files <states...> [--date D] [--since D] -> appends the caller's FILES with the item files in
