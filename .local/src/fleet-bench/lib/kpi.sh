@@ -17,7 +17,7 @@ owners_kpi() { timeout 60 $BENCH_OWNERS_CMD count --json 2>/dev/null | jq -ce 'o
 # ask_kpi <now> -> the ask KPIs, the same shape, or {} when agent-ask cannot be read.
 # human_answered_per_day: the human's touches in the window, a day, on the asks that reach them one at a
 # time: answered by the human, or answered in the asking session (answer_note "in session: ", closed_reason
-# "replied in session", or no answered_by, an in-session capture from before the field existed), dated by
+# "replied in session", or no answered_by, which an in-session close still leaves empty), dated by
 # answered_at, else closed_at. One at a time is what agent-ask cmd_batch leaves out of the daily Decisions
 # batch: judge_level critical or unscored, an approval, or an audit (audit_of; plan lively-penguin P5, ar-4078; it replaced the
 # count of answers outside the asking chat, Go78lB, 2026-11-10).

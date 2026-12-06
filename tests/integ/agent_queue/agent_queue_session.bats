@@ -28,7 +28,7 @@ load 'common'
   "$AQ" add --project game --running --session dotfiles-71 --slug mine "this session"
   [ -z "$(field "$(item running mine)" origin)" ]
   local o
-  for o in run redispatch resume hand scratch ask sweep; do
+  for o in run resume hand scratch ask sweep; do
     "$AQ" add --project game --running --slug "o-$o" "started by $o" >/dev/null
     "$AQ" set "o-$o" "origin=$o" >/dev/null
   done
@@ -36,7 +36,7 @@ load 'common'
   run "$AQ" list --json --state active
   assert_success
   assert_equal "$(jq -sSc 'map({(.slug): .by}) | add' <<<"$output")" \
-    '{"mine":null,"o-ask":"ask","o-hand":"hand","o-redispatch":"dispatch","o-resume":"resume","o-run":"dispatch","o-scratch":"hand","o-sweep":"sweep","waits":null}'
+    '{"mine":null,"o-ask":"ask","o-hand":"hand","o-resume":"resume","o-run":"dispatch","o-scratch":"hand","o-sweep":"sweep","waits":null}'
 }
 
 # 2026-11-20: about 800 of a week's 1715 from: human items were sessions' own --running records, so

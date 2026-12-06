@@ -5,9 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting,
-    migrate_rows, outbox, phone, playtest, project_space, project_tasks, projects, propose, report,
-    shipped, show, standing, steps, tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
+    phone, playtest, project_space, project_tasks, projects, propose, report, shipped, show,
+    standing, steps, tags, zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -595,13 +595,6 @@ fn kick_if(changed: bool) {
 /// code when one ran, None when none was given.
 fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<i32>> {
     let set = a.set.as_deref();
-    // A whole-vault sweep, so it is handled before the name-keyed match of the lifecycle flags:
-    // an empty NAME means "every project" and must not fall through as a lookup.
-    if let Some(n) = &a.retire_ai_tag {
-        let which = if n.is_empty() { None } else { Some(n.as_str()) };
-        projects::retire_ai_tag(prof, log, which, a.dry_run)?;
-        return Ok(Some(0));
-    }
     if let Some(n) = &a.backfill {
         kick_if(backfill::backfill(prof, log, n, &a.repo, a.dry_run)?);
         return Ok(Some(0));
@@ -611,11 +604,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         let rc = project_tasks::sweep_all(log, a.dry_run)?;
         kick_if(!a.dry_run);
         return Ok(Some(rc));
-    }
-    if a.migrate_rows {
-        migrate_rows::run(log, a.dry_run)?;
-        kick_if(!a.dry_run);
-        return Ok(Some(0));
     }
     // Handled before the lifecycle match because these take a VALUE (`--set`), which its
     // name-keyed tuple has no room for.

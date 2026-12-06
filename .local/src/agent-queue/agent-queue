@@ -433,11 +433,11 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # filed writes `row:` empty, and "" as a row broke judge-eval (ar-1551). The one definition agent-land,
 # fleet-dispatch and judge-eval read, whatever the item's origin.
 # `by` is who started the item's session, the one answer every reader takes (fleet-states.md Owners):
-# dispatch (a dispatch run; redispatch is a retired value older items carry), resume (a restore), hand (a hand start
+# dispatch (a dispatch run), resume (a restore), hand (a hand start
 # through fleet-dispatch, a scratch send), ask (ask-resume's headless run of an answered ask, from: ask:<id>).
 # An origin this map does not name reads as written; an item with no origin (a --running record, from: session
 # or item:<slug>) has no `by`, which every reader takes as not dispatch.
-ORIGIN_BY='{"run": "dispatch", "redispatch": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
+ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
 ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
   def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
     | try (if test("^[0-9]{4}-") then lepoch(.) else lepoch(($q | fromdateiso8601 | localtime | strftime("%Y-%m-%d")) + "T" + .) end | todate) catch empty];
@@ -536,6 +536,15 @@ CLASS_JQ='def class_of($cs): ((.tags // "") | if type == "array" then join(" ") 
      // [$cs[] | select(any(.kinds[]?; . == $k))][0]
      // [$cs[] | select(.default == true)][0]
      // {name: "none"}).name;'
+# STARTED_JQ: started_counts($cfg) over an array of items -> {window, recent, live}, each {<class>: n}: the
+# started items by class, those started in the last starve_days, and those running or waiting. Its input
+# is the window's items (mix_json): class_started's own read, or the rows a listing already holds.
+STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut
+  | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
+  [.[] | select((.started // "") != "")
+    | {c: class_of($cfg.classes), live: (.state == "running" or .state == "waiting"),
+       recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
+  | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)};'
 MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
   | ($m.classes | map({(.name): (.share // 0)}) | add) as $share
   | ([$share[] | select(. > 0)] | add // 0) as $sum
@@ -639,8 +648,7 @@ OUTCOME_JQ='def outcome($exits; $unrated):
 # (canary, trainee, auto:epics verify and ask: items excepted: their config, epic or ask is their brief) gets a story row,
 # unless its row is on the way: an `item: <slug>` line in the outbox or a project's inbox (`$outboxed`, waiting_item_slugs)
 # or on a board row not yet linked (link_item failed). An automated add's row goes to the outbox (file_story, exit 4) and
-# inbox-triage links the item when it files the line (ar-7103), so a second row would be a copy. A
-# row with `brief: ` lines (keep_brief's format, retired by #2406) gets them back without the prefix.
+# inbox-triage links the item when it files the line (ar-7103), so a second row would be a copy.
 # Rows are written through `notes ptask` alone, matched by their exact line, so a row that changed
 # since the read is not written. --dry-run lists each row and its source; --check prints one doctor
 # line and fails when any row would be written, which after P2 is a writer losing a brief again.
@@ -666,9 +674,6 @@ BRIEF_JQ='def norm: gsub("<!--.*?-->"; "") | gsub("<!--.*$"; "") | gsub("(^|\\s)
             stamp: ($good[0] | stamp), brief: (.details + ["from item \($good[0].slug) \($good[0] | stamp)"]
               + ($good[0].lines | novel($on)) | join("\n"))}
         else {kind: (if $all[0] then "bare" else "none" end), key: $key} end),
-    ($board.rows[] | select(.lane == "agent" and any(.details[]; startswith("brief: ")))
-      | {kind: "prefix", key: (.project + ":" + .id), prof: .profile, proj: .project, text: .raw,
-         brief: (.details | map(if startswith("brief: ") then .[7:] else . end) | join("\n"))}),
     ($items[] | select(.state != "done" and (.row | not)
         and ((.from // "") | startswith("board:") or startswith("ask:") or IN("auto:epics", "canary", "trainee") | not)
         and ((.tags // "") | test("(^| )canary( |$)") | not))

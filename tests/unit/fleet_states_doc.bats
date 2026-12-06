@@ -522,7 +522,7 @@ d["config_keys"] = [{"conf": "conf.json", "key": "absent", "reader": ".local/bin
                     {"conf": "conf.json", "key": "rung", "reader": ".local/bin/reader:load"}]
 json.dump(d, open(p, "w"))
 PY
-  mkdir -p "$t/repo/.local/lib"; cp "$REPO_ROOT/.local/lib/rust_tests.py" "$t/repo/.local/lib/"
+  mkdir -p "$t/repo/.local/lib"; cp "$REPO_ROOT/.local/lib/rust_tests.py" "$REPO_ROOT/.local/lib/dotfiles_tree.py" "$t/repo/.local/lib/"
   cp "$REPO_ROOT/.local/bin/fact-owners" "$t/repo/.local/bin/fact-owners"
   printf '%s\n' '{"build": {"rung": "x"}}' > "$t/repo/conf.json"
   printf '%s\n' 'load() {' '  :' '}' > "$t/repo/.local/bin/reader"

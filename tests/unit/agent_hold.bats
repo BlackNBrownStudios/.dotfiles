@@ -572,6 +572,34 @@ as_session() { mkdir -p "$SANDBOX/$1" && cd "$SANDBOX/$1"; }
   assert_success
 }
 
+@test "grants prints the names the hold in force grants, one a line, and nothing for a free, grant-free or expired hold (ar-7706)" {
+  run "$HOLD" grants critical
+  assert_success
+  assert_output ''
+  "$HOLD" set critical --kind resource --by coordinator "lockdown"
+  run "$HOLD" grants critical
+  assert_success
+  assert_output ''
+  "$HOLD" grant critical hc-1 plan-x
+  run "$HOLD" grants critical
+  assert_success
+  assert_output $'hc-1\nplan-x'
+  # An until in the past: check reads it released, so it grants nothing either.
+  sed -i '/^until: /d' "$AGENT_HOLD_DIR/critical"; echo 'until: 2000-01-01T00:00:00+0000' >> "$AGENT_HOLD_DIR/critical"
+  run "$HOLD" check critical --no-caller
+  assert_success
+  run "$HOLD" grants critical
+  assert_output ''
+  run "$HOLD" grants
+  assert_failure 2
+  run "$HOLD" grants ../x
+  assert_failure
+  # The help names the verb, and it reaches the aged block a line count once cut off.
+  run "$HOLD" help
+  assert_output --partial 'agent-hold grants <resource>'
+  assert_output --partial 'agent-hold aged'
+}
+
 # A tmux pane, faked: the stub answers display-message only when asked of $STUB_PANE, so a
 # caller that asks without -t "$TMUX_PANE" gets no name.
 in_pane() { # <session> <window index> <windows in the session>

@@ -366,6 +366,23 @@ pub fn cap(s: &str, max: usize) -> String {
     format!("{}...", cut.trim_end_matches([',', ';', ':']))
 }
 
+/// `s` cut from the front to fit `max` chars, "..." first, starting after a space or dot when one
+/// is near: the end of a test's name (its method, a bats test's words) is what tells two apart.
+pub fn cap_start(s: &str, max: usize) -> String {
+    let n = s.chars().count();
+    if n <= max {
+        return s.to_string();
+    }
+    let keep = max.saturating_sub(3);
+    let tail: String = s.chars().skip(n - keep).collect();
+    let cut = tail
+        .char_indices()
+        .take(keep / 4)
+        .find(|&(_, c)| c == ' ' || c == '.')
+        .map_or(tail.as_str(), |(i, c)| &tail[i + c.len_utf8()..]);
+    format!("...{cut}")
+}
+
 /// `MM-DD` of a `YYYY-MM-DD`: a day beside a row, where the year is plain.
 pub fn short_day(d: &str) -> &str {
     d.get(5..).unwrap_or(d)
@@ -401,6 +418,19 @@ mod tests {
         assert!(cap(&words, 160).chars().count() <= 160);
         assert!(cap(&words, 160).ends_with("..."));
         assert_eq!(cap("short", 160), "short");
+    }
+
+    #[test]
+    fn cap_start_fits_its_max_and_keeps_the_end() {
+        let name = format!("{}.Tests.ACatchCancelsTheHit", "Org.Yard".repeat(20));
+        let c = cap_start(&name, 40);
+        assert!(c.chars().count() <= 40, "{c}");
+        assert!(
+            c.starts_with("...") && c.ends_with("Tests.ACatchCancelsTheHit"),
+            "{c}"
+        );
+        assert_eq!(cap_start(&"x".repeat(50), 40).chars().count(), 40);
+        assert_eq!(cap_start("short", 40), "short");
     }
 
     #[test]
