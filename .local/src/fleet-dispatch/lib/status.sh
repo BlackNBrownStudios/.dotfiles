@@ -34,8 +34,18 @@ held_clears() {
 cmd_stopped() {
   local rc=0
   stopped_line "$@" || rc=$?
-  [ "${1:-}" = --json ] || stage_stopped
+  [ "${1:-}" = --json ] || { stage_stopped; stall_stopped; }
   return "$rc"
+}
+
+# stall_stopped -- one line per row a held intake keeps off its board (stall_row, settle.sh): "Stalled since
+# <time>: <row>. Filed once intake reopens." The row's tags are left off, and a record that cannot be read is skipped.
+stall_stopped() {
+  local f first row
+  for f in "$DIR"/stalled/*; do
+    { read -r first && IFS= read -r row; } 2>/dev/null < "$f" && [[ $first =~ ^[0-9]+$ ]] || continue
+    echo "Stalled since $(date -d "@$first" '+%Y-%m-%d %H:%M'): ${row%% #*}. Filed once intake reopens."
+  done
 }
 
 # stage_stopped -- one line per held stage (stage_held, stage-hold.sh): "Promote held since <time> by <who>:

@@ -5,7 +5,7 @@
 //! `GET /api/outbox/review` is Flow's inbox panel (`#flow/inbox`, `hub_core::intake_review`):
 //! every line waiting in the outbox and the projects' inboxes, with its source, age, why held and
 //! triage's kept answer. Its buttons are action-table rows (`POST /api/action/intake-*`,
-//! `outbox-move`, `outbox-drop`); this file writes nothing for them.
+//! `outbox-move`, `outbox-drop`, `inbox-drop`); this file writes nothing for them.
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
