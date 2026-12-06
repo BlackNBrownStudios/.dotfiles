@@ -1,4 +1,15 @@
-//! The intake gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
+//! Intake is new wants only (the human, 2026-12-06: "I only want the clean necessary rows to come
+//! in for now"). The project `## Inbox` (the human's lines) and the outbox (a session's follow-ups
+//! and improvements) are its one front door, and the daily cap and the intake hold are the valve
+//! on that door ([`cap_refusal`]); a row held there waits, nothing is lost. These are not intake and
+//! pass the valve, each by its row of admission.json (`notes-cap-*`):
+//! - the person's own words (`--want` on a human channel, a person at a terminal);
+//! - a fault happening now: a `#why/` at level urgent (`notes-cap-urgent`, [`urgent_in`]); a `#why/`
+//!   at high still waits;
+//! - a split or rewrite of a row already on the board (`ptask split`, `notes-cap-split`);
+//! - a plan's phases and a story row (`Writer::capped`).
+//!
+//! The evidence gate (QUEUE.md "Admission"): on a gated project (`intake_gated` in the notes
 //! config, agent-runtime by default) a session's row enters the board only as an evidenced fault,
 //! source-of-truth work, a plan phase or the person's ask. The write carries the person's want
 //! (`--want` on a human channel; `ask` and `outbox` are the fleet's own and are no ask), or the row
@@ -17,21 +28,17 @@
 //! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
-//! The daily cap (the setting `intake.daily_cap`, [`cap_refusal`]) is a separate test, on every row the gate
-//! admits and every writer the gate never asks, and on every project's agent board, gated or not:
-//! a board takes at most that many new agent rows a local day, whoever filed them on whichever host,
-//! and 0 takes none. The count reads every host's intake ledger (`~/.agent/intake/<host>/<day>.jsonl`,
-//! [`ledger_note`]), which the agent store syncs: the chain event log is this machine's own, and a
-//! count of it let each host admit a full cap a board a day (ar-7571).
-//! A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes projects
-//! --intake`) is that cap at 0 for its one board, so it takes no new agent row until it is reopened.
-//! The `intake` stage's hold (`agent-hold set intake`, the switch flow.json names) is the same for
-//! every board at once, read before the per-project tag.
-//! It counts new work only (the human, 2026-11-30: limit what comes in, never how much work runs):
-//! the person's own words (`--want`, a person at a terminal) pass it, and so does work already on
-//! the board, a story row or a plan's phase (`Writer::capped`); every
-//! other writer is held (the human, 2026-11-29: "remove the exempts causing it to go in"). Each skip
-//! is a row of admission.json (`notes-cap-*`), and the count leaves out an epic and a `--dup`.
+//! The daily cap (the setting `intake.daily_cap`) is a separate test from the evidence gate above,
+//! on every row the gate admits and every writer the gate never asks, and on every project's agent
+//! board, gated or not: a board takes at most that many new agent rows a local day, whoever filed
+//! them on whichever host, and 0 takes none. The count reads every host's intake ledger
+//! (`~/.agent/intake/<host>/<day>.jsonl`, [`ledger_note`]), which the agent store syncs: the chain
+//! event log is this machine's own, and a count of it let each host admit a full cap a board a day
+//! (ar-7571). A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes
+//! projects --intake`) is that cap at 0 for its one board. The `intake` stage's hold (`agent-hold
+//! set intake`, the switch flow.json names) is the same for every board at once, read before the
+//! per-project tag. The count leaves out an epic and a `--dup`. An urgent row the hold or cap would
+//! have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
 
 use crate::admission::{self, Table};
 use crate::config::Profile;
@@ -370,7 +377,7 @@ fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) ->
 fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
     (taken >= cap).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want), a fault happening now (a #why/ at urgent) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
         )
     })
 }
@@ -380,7 +387,7 @@ fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
 /// follow-up waits in its improve list.
 fn still_takes(project: &str) -> String {
     format!(
-        "takes only the person's own words and work already on the board: a row the human asked for in this session files with `--want human`; keep a follow-up of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
+        "takes only the person's own words, a fault happening now (a #why/ at urgent) and work already on the board (a `ptask split`, a plan phase): a row the human asked for in this session files with `--want human`; keep a follow-up of your own with `notes improve {project} -- \"<text>\"`. Nothing was added"
     )
 }
 
@@ -426,20 +433,44 @@ pub(crate) fn cap_refusal(
         let fleet = ledger_events(p, today, today);
         cap_why(project, admitted(&fleet, project) + pending, cap)
     };
-    if let Some(w) = &why {
-        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-        let events = ingest::on_day(p, &today);
-        // One event a row a day: fleet-bench tries its red again every pass, and each try is no new refusal.
-        let text = crate::md::task_text(row);
-        let held = |e: &Event| e.action == CAPPED && e.from == project && e.text == text;
-        if !events.iter().any(held) {
-            let mut ev = Event::new(CAPPED, project, "", &text);
-            ev.lane = "agent".into();
-            ev.why = Some(w.split(" (").next().unwrap_or_default().to_string());
-            ingest::record(p, &ev);
-        }
+    let Some(w) = why else { return Ok(None) };
+    // A fault happening now is no new want: it passes the valve, and the pass is on the record.
+    // An unreadable reason list passes nothing, so it tightens intake, never loosens it.
+    let urgent = admission::exempt(admission::CAP_URGENT)
+        && reasons::load().is_ok_and(|all| urgent_in(&all, row));
+    let action = if urgent { PASSED } else { CAPPED };
+    note_once(p, action, project, row, &w);
+    Ok((!urgent).then_some(w))
+}
+
+/// The record's action for an urgent row the hold or the cap would have refused and
+/// `notes-cap-urgent` passed: the count of urgent passes is read from the record.
+pub const PASSED: &str = "passed";
+
+/// Whether `row`'s `#why/` is a reason at level urgent in `all`: a fault happening now (an outage,
+/// a live exposure). The quick-fault a verify pass ranks a row with is no red or outage, and the
+/// person's `requested` is theirs to give, so neither passes.
+fn urgent_in(all: &[Reason], row: &str) -> bool {
+    reasons::slug_of(row).is_some_and(|s| {
+        s != ASKED && s != RANKED && all.iter().any(|r| r.slug == s && r.priority == "urgent")
+    })
+}
+
+/// Record `action` ([`CAPPED`] or [`PASSED`]) for `row` on `project`'s agent board with the
+/// valve's `why`, once a row a day: fleet-bench tries its red again every pass, and each try is no
+/// new refusal or pass.
+fn note_once(p: &Profile, action: &str, project: &str, row: &str, why: &str) {
+    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+    let events = ingest::on_day(p, &today);
+    let text = crate::md::task_text(row);
+    let seen = |e: &Event| e.action == action && e.from == project && e.text == text;
+    if events.iter().any(seen) {
+        return;
     }
-    Ok(why)
+    let mut ev = Event::new(action, project, "", &text);
+    ev.lane = "agent".into();
+    ev.why = Some(why.split(" (").next().unwrap_or_default().to_string());
+    ingest::record(p, &ev);
 }
 
 /// One local day of a board's intake: what the cap admitted, what it turned away, and the cap.
@@ -959,5 +990,29 @@ mod tests {
         assert!(!mine.join(day(LEDGER_KEEP_DAYS + 1)).exists());
         assert!(mine.join("notes.txt").exists());
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn only_a_fault_happening_now_passes_the_valve_and_a_high_reason_still_waits() {
+        let all = list();
+        for pass in [
+            "- [ ] fix(views): the board is down #urgent #why/outage",
+            "- [ ] fix(hub): a token is served in the page #urgent #why/live-exposure",
+            // the level is the reason's, not the row's tag
+            "- [ ] fix(views): the board is down #normal #why/outage",
+        ] {
+            assert!(urgent_in(&all, pass), "{pass}");
+        }
+        // NEGATIVE CONTROLS: high still waits, a verify pass's rank and the person's reason are
+        // no session's to give, and no reason at all is no fault.
+        for held in [
+            "- [ ] fix(dispatch): a reaped item restarts #urgent #why/runtime-fault",
+            "- [ ] fix(ci): main is red #high #why/red-main",
+            "- [ ] fix(dispatch): a reaped item restarts #urgent #why/quick-fault",
+            "- [ ] feat(views): a chip #urgent #why/requested",
+            "- [ ] fix(views): the board is down #urgent",
+        ] {
+            assert!(!urgent_in(&all, held), "{held}");
+        }
     }
 }

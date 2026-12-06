@@ -343,6 +343,26 @@
       "active": true
     },
     {
+      "id": "notes-cap-urgent",
+      "layer": "notes-cli",
+      "who": "any writer: a session, inbox-triage, a runner",
+      "trigger": "a #why/<slug> whose priority-reasons.tsv level is urgent (not quick-fault): a fault happening now",
+      "skips": "hold, cap",
+      "reason": "no hold may stop a session filing a critical row (the human, 2026-12-06); a #why/ at high still waits. Each pass the hold or cap would have refused is logged as a `passed` event",
+      "owner": "human",
+      "active": true
+    },
+    {
+      "id": "notes-cap-split",
+      "layer": "notes-cli",
+      "who": "any writer of `ptask split`",
+      "trigger": "the rows `ptask split <id> --as` writes, in the same write that closes their parent row",
+      "skips": "hold, cap",
+      "reason": "a split replaces work already on the board, so it is no new want; held, big rows were rewritten in place (ar-7823)",
+      "owner": "human",
+      "active": true
+    },
+    {
       "id": "notes-cap-epic",
       "layer": "notes-cli",
       "who": "any writer",
