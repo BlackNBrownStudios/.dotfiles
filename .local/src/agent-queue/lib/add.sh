@@ -693,9 +693,20 @@ add_admit() {
     check_after "$after" "$slug"
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
+  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
+  # its title (the line itself when it is untyped) is what land_step reads.
+  local line ctitle
+  line="$(head -1 <<<"${title:-$text}")"
+  ctype='' carea='' ok='' ctitle="$line"
+  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
+    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
+  else
+    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
+  fi
+  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
   # A queue item's landing of its open PR is work under way, not a new idea (land_step).
   under_way=''
-  [ -n "$running" ] || ! land_step "$(head -1 <<<"${title:-$text}")" "$pr" || under_way=1
+  [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1
   if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
     add_gates "$slug" "${after:-$(landing_after "$(caller_item)" "$text")}" "$tags"; after="$AFTER_ITEMS"
     job_keep_gates "$mode" "$running" "$from" "$from_given"
@@ -728,14 +739,6 @@ add_admit() {
   [ -z "$capped$under_way" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
   [ -z "$capped" ] || adm_held="$(admission_held)" || exit $?
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
-  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606).
-  ctype='' carea='' ok=''
-  if parsed="$(head -1 <<<"${title:-$text}" | notes row parse 2>/dev/null)" && [ -n "$parsed" ]; then
-    IFS=$'\t' read -r ctype carea _ ok <<<"$parsed"
-  else
-    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
-  fi
-  [ "$ok" = 1 ] || ctype='' carea=''
 }
 
 # add_hold: under the lock, the add checked again for a twin, held at a gate or the cap, and the item's state and session.

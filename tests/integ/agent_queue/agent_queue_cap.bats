@@ -358,11 +358,15 @@ Phase 2 of the plan $SANDBOX/plan.md: the doors." >/dev/null
   cat > "$SANDBOX/bin/notes" <<'STUB'
 #!/usr/bin/env bash
 case " $* " in
+' row parse ') exec notes-shared "$@" ;;
 *' add '*) [[ " $* " == *' --origin '* ]] || { printf 'notes %s\n' "$*" >> "$NOTES_FIXTURE/calls.log"; echo "intake is closed for every board" >&2; exit 6; } ;;
 esac
 exec notes-story "$@"
 STUB
   chmod +x "$SANDBOX/bin/notes"
+  # What notes-cli reads back from the typed lines, so land_step judges the title past `type(area): `.
+  printf '%s\t%s\t%s\t%s\t1\n' 'chore(menu): land o/level#6' chore menu 'land o/level#6' \
+    'feat(menu): landing page for o/level#5' feat menu 'landing page for o/level#5' 'fix(menu): a new idea' fix menu 'a new idea' >> "$NOTES_FIXTURE/row.parse"
   export AGENT_CALLER_FAKE='{"kind":"session","item":"ship"}'
   : > "$NOTES_FIXTURE/calls.log"
   # A PR the line names, typed or not, and one --pr names.

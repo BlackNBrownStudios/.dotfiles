@@ -209,18 +209,19 @@ pull_ok() {
     { [ -n "${under_way:-}" ] && admission_exempt aq-pull-land-step; }
 }
 
-# land_step <first line> <pr> -> true when this add is a step of work under way: a queue item's session files
-# the landing of PRs that are still open. Its subject (after any `type(area): `) starts with the word land, and
-# every PR it names, <pr> (--pr) and each owner/repo#N or forge URL on the line, reads OPEN. A bare `#7` names
+# land_step <title> <first line> <pr> -> true when this add is a step of work under way: a queue item's session
+# files the landing of PRs that are still open. Its title (the line past any `type(area): `, as add_admit has it
+# from `notes row parse`) starts with the word land, and every PR it names, <pr> (--pr) and each owner/repo#N
+# or forge URL on the line, reads OPEN. A bare `#7` names
 # no repo to read, so a line with one is no step, nor is one that names no PR. cmd_add reads it once into under_way, which pull_ok,
 # the cap and story_owed pass: with intake held, 20 such steps went to the board and notes refused each
 # (2026-12-05, ar-7743). A session's new idea names no open PR to land, so it still goes to the board. An
 # unread PR state (gh down) is not OPEN, so the add fails closed to the board.
 land_step() {
   local ref refs=()
-  [ -n "$(caller_item)" ] && [[ "$(sed -E 's/^[a-z]+(\([^)]*\))?!?: *//' <<<"$1")" =~ ^[Ll]and([^A-Za-z]|$) ]] || return 1
-  ! [[ "$(pr_list "$1" | sed -E 's|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+||g')" =~ \#[0-9] ]] || return 1
-  read -ra refs <<<"$(pr_list "$2") $(pr_list "$1" | { grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' || true; } | paste -sd' ')"
+  [ -n "$(caller_item)" ] && [[ "$1" =~ ^[Ll]and([^A-Za-z]|$) ]] || return 1
+  ! [[ "$(pr_list "$2" | sed -E 's|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+||g')" =~ \#[0-9] ]] || return 1
+  read -ra refs <<<"$(pr_list "$3") $(pr_list "$2" | { grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' || true; } | paste -sd' ')"
   [ "${#refs[@]}" -gt 0 ] || return 1
   for ref in "${refs[@]}"; do [ "$(pr_state "$ref")" = OPEN ] || return 1; done
 }

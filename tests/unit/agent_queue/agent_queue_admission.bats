@@ -140,6 +140,7 @@ COND=(
   'pull_ok;caller_start;the board'"'"'s own pull;-'
   'pull_ok;caller_hand;and the human;-'
   'pull_ok;[ -n "${AQ_ITEM_PLAN:-}" ];a plan'"'"'s phases;--plan'
+  'pull_ok;[ -n "${under_way:-}" ];`land_step`;-'
   'caller_pull;[ "$CALLER_KIND" = dispatch ];kind `dispatch`;-'
   'caller_pull;caller_land;-;-'
   'caller_pull;caller_start;-;-'
