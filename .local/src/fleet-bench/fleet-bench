@@ -906,6 +906,7 @@ JQ_LIB+=$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/epic-landed.jq")   #
 # (has_own_work). Any other parent closes with its last child, so one still open still counts.
 # An item finished before the watch's fix watermark (FIX_SINCE) is that fixed red's, not a new lost close: without it
 # each fix's residue stayed counted until the window aged it out, and re-tripped the watch when the lease moved host.
+# Nor is an item finished within the reap's grace (reap_grace): its landing closes the row just after the move to done.
 # ownerless_running: running or waiting items with no session (reap flags them).
 # epic_linked_share: the agent rows filed under an epic (#of/), over every project automation manages;
 # a project with no epic yet counts, all its rows unlinked, since the link pass gives each row one.

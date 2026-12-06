@@ -652,40 +652,51 @@ LIB
   # one reopened before it still counts, and a cancelled item never closes its row (ar-6521)
   open_g2() { jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   reopened() { printf '{"ts":"%s","action":"reopened","from":"game","lane":"agent","id":"g-2"}\n' "$1" > "$BENCH_INGEST"; }
-  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T05:00:00.25-08:00
+  open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-10-27T05:00:00.25-08:00
   run "$SUBJECT" chain --check
   assert_success
-  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
+  open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-10-27T03:00:00-08:00
   check 'merged_open_rows 1 (max 0)'
   rm -f "$BENCH_INGEST"
   # a reopen another host wrote is not in this host's record: the row's reopened: marker token says it (ar-6521:
   # the workstation reopened ar-4272, razer-laptop's count read a lost close); one stamped before the finish counts
   stamped() { jq -c --arg m "id:g-2 reopened:$1" '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], marker: $m}]' "$BJSON.ok" > "$BJSON"; }
-  stamped 2026-11-04T12:00:30Z; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  stamped 2026-10-27T12:00:30Z; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
-  stamped 2026-11-04T11:59:59Z; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  stamped 2026-10-27T11:59:59Z; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
   check 'merged_open_rows 1 (max 0)'
   open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
   # an item finished before the watch's fix watermark is the fixed red's, not a new lost close (ar-6521: ar-5591,
   # reopened on razer-laptop before reopen stamped, re-tripped the watch when the lease moved to the workstation)
-  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
-  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:01Z +%s) run "$SUBJECT" chain --check
+  open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check
   assert_success
   # the watch's own probe (--kpi, through chain_snapshot) counts under its watermark too, beside an hour's count without one
   run "$SUBJECT" chain --check --kpi merged_open_rows
   assert_failure 1
-  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:01Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
   assert_success
   # NEGATIVE CONTROL: one finished at or after the watermark still counts
-  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:00Z +%s) run "$SUBJECT" chain --check
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:00Z +%s) run "$SUBJECT" chain --check
   assert_failure 1
   assert_output 'merged_open_rows 1 (max 0)'
-  SENTINEL_SINCE=$(date -d 2026-11-04T12:00:00Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:00Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
   assert_failure 1
   rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  # an item finished within the reap's grace (DISPATCH_REAP_GRACE, 600 here) is a landing still running: agent-land closes
+  # its row just after the move to done (ar-6521: ar-7720 done 04:24:45Z, row closed 04:24:59Z, a count at 04:24:51Z read 1)
+  fin_at() { open_g2; jq -c --arg f "$(date -u -d "@$((T0 - $1))" +%FT%TZ)" '.finished = $f' "$DONE.ok" > "$DONE"; }
+  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
+  fin_at 599
+  run "$SUBJECT" chain --check
+  assert_success
+  # NEGATIVE CONTROL: one finished the whole grace ago is a lost close
+  fin_at 600
+  check 'merged_open_rows 1 (max 0)'
+  rm -f "$BENCH_DISPATCH_CONF"
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
@@ -1096,12 +1107,12 @@ lead_fixture() {
 # (has_own_work), so a child done on or after the item finished means no lost close (ar-6521: ucp-1446 landed #3189
 # under open children, ucp-2405 closed five days later).
 # kid_closed <parent of the child> <day it closed> [requested] [dup]: g-2's item merged and finished on
-# 2026-11-04, g-2 is open (#requested unless the third word is false), and one child row is done in the window
+# 2026-10-27, g-2 is open (#requested unless the third word is false), and one child row is done in the window
 kid_closed() {
   jq -c --arg of "$1" --arg day "$2" --argjson req "${3:-true}" --argjson dup "${4:-null}" '
     .rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], requested: $req}]
     | .done = [{project: "game", lane: "agent", state: "done", id: "g-7", closed: $day, tags: ["of/\($of)"], dup: $dup}]' "$BJSON.ok" > "$BJSON"
-  jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
 }
 
 counts_one() {
@@ -1114,19 +1125,19 @@ counts_one() {
   chain_fixture
   cp "$DONE" "$DONE.ok"; cp "$BJSON" "$BJSON.ok"
   # the parent tag matches without case, and a child done on the finish day counts as after it
-  kid_closed G-2 2026-11-04
+  kid_closed G-2 2026-10-27
   run "$SUBJECT" chain --check
   assert_success
   # a child done before the item finished took nothing from this landing
-  kid_closed g-2 2026-11-03
+  kid_closed g-2 2026-10-26
   counts_one
   # a child of another row frees nothing
-  kid_closed g-3 2026-11-09
+  kid_closed g-3 2026-11-01
   counts_one
   # a parent with no work of its own closes with its last child, so one left open is still a lost close
-  kid_closed g-2 2026-11-09 false
+  kid_closed g-2 2026-11-01 false
   counts_one
   # a child closed as a dup did no work that took the close
-  kid_closed g-2 2026-11-09 true '"g-8"'
+  kid_closed g-2 2026-11-01 true '"g-8"'
   counts_one
 }
