@@ -312,7 +312,7 @@ check_words() {
 # identifiers code removed, checked in every tracked file, where the Words phrases above are prose only.
 # NAME_SAY[name]=what to say instead, NAME_EXEMPT=exclude pathspecs, NAME_BAD=lines that do not parse.
 load_names() {
-  [ "$NAMES_LOADED" = 0 ] || return 0
+  [ "$NAMES_LOADED" = 1 ] && return 0
   NAMES_LOADED=1
   local line name say n=0
   [ -f "$RETIRED_LIST" ] || return 0
@@ -338,9 +338,9 @@ load_names() {
 check_names() {
   local dir="$1" label="${1/#$HOME/\~}" list="${RETIRED_LIST/#$HOME/\~}" b alts re hits rc name say file n first
   load_names
-  # The list's own faults once per run, not once per checkout.
-  [ "$NAMES_LOADED" = 2 ] || for b in ${NAME_BAD[@]+"${NAME_BAD[@]}"}; do add WORDS "$list" "${b%%|*}" "${b#*|}"; done
-  NAMES_LOADED=2
+  # The list's own faults once per run, not once per checkout: reported, then cleared.
+  for b in ${NAME_BAD[@]+"${NAME_BAD[@]}"}; do add WORDS "$list" "${b%%|*}" "${b#*|}"; done
+  NAME_BAD=()
   [ ${#NAME_SAY[@]} -gt 0 ] || return 0
   alts=$(printf '\\Q%s\\E|' "${!NAME_SAY[@]}")
   re="(?<![\\w-])(?:${alts%|})(?![\\w-])"
@@ -348,12 +348,13 @@ check_names() {
   rc=$?
   if [ "$rc" -gt 1 ]; then add WORDS "$label" "git grep" "the retired-name scan did not run (status $rc): ${hits%%$'\n'*}"; return 0; fi
   hits=$(grep -v 'skill-drift: ignore' <<<"$hits") && [ -n "$hits" ] || return 0
-  for name in "${!NAME_SAY[@]}"; do
+  # One pass: -o prints each hit's file:line: prefix, then each name the same match found on that line.
+  while IFS=$'\t' read -r file name n first; do
     say="say \`${NAME_SAY[$name]}\`"; [ "${NAME_SAY[$name]}" = - ] && say="remove it, nothing replaces it"
-    while IFS=$'\t' read -r file n first; do
-      add WORDS "$label/$file" "$name" "retired: $say ($list), $n line(s), first at line $first"
-    done < <(grep -P "^[^:]+:\\d+:.*(?<![\\w-])\\Q$name\\E(?![\\w-])" <<<"$hits" \
-      | awk -F: '{ n[$1]++; if (!($1 in f)) f[$1] = $2 } END { for (k in n) print k "\t" n[k] "\t" f[k] }')
-  done
+    add WORDS "$label/$file" "$name" "retired: $say ($list), $n line(s), first at line $first"
+  done < <(grep -oP "^[^:]+:\\d+:|$re" <<<"$hits" | awk '
+    /:[0-9]+:$/ { sub(/:$/, ""); i = match($0, /:[0-9]+$/); f = substr($0, 1, i - 1); l = substr($0, i + 1); next }
+    { k = f "\t" $0; if (!(k in n)) first[k] = l; if (seen[k] != l) n[k]++; seen[k] = l }
+    END { for (k in n) print k "\t" n[k] "\t" first[k] }')
   return 0
 }
