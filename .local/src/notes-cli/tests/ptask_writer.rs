@@ -1321,6 +1321,15 @@ fn board_json_counts_what_waits_once_the_outbox_plus_every_sheet_inbox() {
         (sheet["project"].as_str(), sheet["text"].as_str()),
         (Some("demo"), Some("the menu flickers"))
     );
+    let outbox = lines
+        .iter()
+        .find(|l| l["source"] == "outbox")
+        .expect("outbox line");
+    assert_eq!(
+        outbox["raw"].as_str(),
+        Some("- [ ] the shop closes at nine"),
+        "a line carries its raw form, the name `notes outbox drop` takes"
+    );
     assert_eq!(w["projects"][0]["count"], 1);
     let projects = v["projects"].as_array().expect("projects");
     let inbox: u64 = projects.iter().filter_map(|p| p["inbox"].as_u64()).sum();

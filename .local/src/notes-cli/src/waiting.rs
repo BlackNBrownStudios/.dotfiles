@@ -53,6 +53,9 @@ pub(crate) struct Line {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub lane: Option<&'static str>,
     pub text: String,
+    /// The line byte for byte, which `notes outbox move|drop` and the triager's kept answers name
+    /// it by.
+    pub raw: String,
 }
 
 /// One sheet's waiting count.
@@ -93,6 +96,7 @@ impl Waiting {
             project: None,
             lane: None,
             text: l.text,
+            raw: l.raw,
         }));
     }
 
@@ -120,6 +124,7 @@ impl Waiting {
             project: Some(project.to_string()),
             lane: Some(lane.name()),
             text: l.text,
+            raw: l.raw,
         }));
     }
 }
