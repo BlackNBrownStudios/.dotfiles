@@ -47,8 +47,11 @@ flushes() { # <name> <kind> [git -c args...]
   assert_output 2
 }
 
-@test "the GitHub credential helper finds gh on PATH, which is /opt/homebrew/bin on macOS" {
-  run git config --global --get-all credential.https://github.com.helper
-  assert_line '!gh auth git-credential'
-  refute_output --partial /usr/bin/gh
+@test "the GitHub credential helpers find gh on PATH, which is /opt/homebrew/bin on macOS" {
+  local host
+  for host in github.com gist.github.com; do
+    run git config --global --get-all "credential.https://$host.helper"
+    assert_line '!gh auth git-credential'
+    refute_output --partial /usr/bin/gh
+  done
 }
