@@ -205,7 +205,24 @@ pull_ok() {
   { [ -n "$1" ] && admission_exempt aq-pull-running; } || { [ -n "${AQ_ITEM_PLAN:-}" ] && admission_exempt aq-pull-plan; } ||
     { caller_is dispatch && admission_exempt aq-pull-dispatch; } ||
     { caller_land && admission_exempt aq-pull-land; } || { caller_start && admission_exempt aq-pull-start; } ||
-    { caller_hand "$2" "$3" && admission_exempt aq-pull-human; }
+    { caller_hand "$2" "$3" && admission_exempt aq-pull-human; } ||
+    { [ -n "${LAND_STEP:-}" ] && admission_exempt aq-pull-land-step; }
+}
+
+# land_step <first line> <pr> -> true when this add is a step of work under way: a queue item's session files
+# the landing of a PR that is still open. The PR is <pr> (--pr), else the first one the line names, else the
+# item's own (open_pr:, pr:). cmd_add reads it once into LAND_STEP, which pull_ok, the cap and story_owed pass:
+# with intake held, 20 such steps went to the board and notes refused each (2026-12-05, ar-7743). A
+# session's new idea names no open PR to land, so it still goes to the board.
+land_step() {
+  local item f ref
+  item="$(caller_item)"
+  [ -n "$item" ] && [[ "$1" =~ (^|[^A-Za-z])[Ll]and(ing)?([^A-Za-z]|$) ]] || return 1
+  ref="$(pr_list "$2")"
+  [ -n "$ref" ] || ref="$(pr_list "$1" | grep -oE '[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+' | awk 'NR == 1')"
+  if [ -z "$ref" ] && f="$(find_item "$item")" && [ -n "$f" ]; then ref="$(pr_list "$(fm_get "$f" open_pr) $(fm_get "$f" pr)")"; fi
+  ref="${ref%% *}"
+  [ -n "$ref" ] && [ "$(pr_state "$ref")" = OPEN ]
 }
 
 # board_only_say -> the one line every add the board takes instead prints first.
@@ -224,11 +241,12 @@ admission_exemptions() {
 # admission [--json|--exemptions] -> admission_now, the items the cap held and the adds sent to the board (the
 # board-only rule) in the last queue.AQ_HELD_DAYS days, each counted once however often its filer retried, the
 # items an urgent or red add returned to the board (make_room), so urgent inflation shows, and the ones trim
-# returned (trimmed_7d), so an over-cap queue shows apart from it.
+# returned (trimmed_7d), so an over-cap queue shows apart from it, and the land steps let in as work under way
+# (underway_7d, land_step), which no gate held.
 # --exemptions prints the exemption table instead. --json adds `day`, the last 24h: `held` as held_7d counts it, and `why`, those same items per
 # reason (a line from before the log kept its reason is a cap hold); the pipeline's admission step.
 cmd_admission() {
-  local json='' now r l since held=0 boarded=0 returned=0 trimmed=0 day='' cap days
+  local json='' now r l since held=0 boarded=0 returned=0 trimmed=0 underway=0 day='' cap days
   case "${1:-}" in --json) json=1 ;; --exemptions) admission_exemptions; return ;; '') ;; *) die "unknown option: $1" ;; esac
   cap=$(aq_cap) || die "the queue cap could not be read"
   now="$(admission_now "$cap")" || die "the queue could not be read"
@@ -236,24 +254,25 @@ cmd_admission() {
   days="$(aq_held_days)" || die "the held-days window could not be read"
   since="$(admission_since "$days")"
   if [ -s "$AQ_ADMISSION_LOG" ]; then
-    read -r held boarded returned trimmed day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
+    read -r held boarded returned trimmed underway day < <(jq -rs --arg s "$since" --arg d "$(now_utc '1 day ago')" '
       def items: map([.project, .slug]) | unique | length;
-      def held: map(select(.why | IN("board-only", "gated", "returned", "trimmed") | not));
+      def held: map(select(.why | IN("board-only", "gated", "returned", "trimmed", "under-way") | not));
       [.[] | select(.at >= $s)] as $w | [$w[] | select(.at >= $d)] as $x
       | ($w | held | items)
       , ([$w[] | select(.why | IN("board-only", "gated")) | [.project, .slug, .title]] | unique | length)
       , ([$w[] | select(.why == "returned")] | length)
       , ([$w[] | select(.why == "trimmed")] | length)
+      , ([$w[] | select(.why == "under-way") | [.project, .slug]] | unique | length)
       , ({held: ($x | held | items), why: ($x | held | group_by(.why // "cap") | map({key: (.[0].why // "cap"), value: items}) | from_entries)} | tojson)' \
       "$AQ_ADMISSION_LOG" 2>/dev/null | paste -sd' ')
   fi
   if [ -n "$json" ]; then
-    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson t "${trimmed:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
+    jq -nc --argjson r "$r" --argjson l "$l" --argjson h "${held:-0}" --argjson b "${boarded:-0}" --argjson x "${returned:-0}" --argjson t "${trimmed:-0}" --argjson u "${underway:-0}" --argjson on "$([ "$cap" != 0 ] && echo true || echo false)" \
       --argjson day "${day:-null}" \
-      '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, trimmed_7d: $t, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
+      '{on: $on, runnable: $r, limit: $l, held_7d: $h, boarded_7d: $b, returned_7d: $x, trimmed_7d: $t, underway_7d: $u, day: ($day // {held: 0, why: {}}), admits: (($on | not) or $r < $l)}'
   else
-    printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work and %s trimmed to the cap in %s days\n' \
-      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "${trimmed:-0}" "$days"
+    printf 'admission: %s, %s can start now against a cap of %s; %s adds held, %s sent to the board and %s returned for urgent work and %s trimmed to the cap, and %s land steps let in as work under way in %s days\n' \
+      "$([ "$cap" != 0 ] && { [ "$r" -lt "$l" ] && echo admitting || echo holding; } || echo off)" "$r" "$l" "${held:-0}" "${boarded:-0}" "${returned:-0}" "${trimmed:-0}" "${underway:-0}" "$days"
   fi
 }
 
