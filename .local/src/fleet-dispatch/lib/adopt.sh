@@ -198,11 +198,10 @@ own_parked_pr() {
   # pr_owner: human); a red one still gets fix-ci and a conflicting one a lander, whose landing merges
   # the base in and parks it here again.
   ! human_merges_pr "$it" "$owner" "$color" || return 0
-  [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color" || return 0
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
   IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}

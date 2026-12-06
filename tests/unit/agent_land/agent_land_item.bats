@@ -583,6 +583,9 @@ EOS
   agent-queue move base done --status failed
   run "$LAND" 42 --item tidy-loader
   assert_failure 4
+  # a dead dependency is said as dead, never as a lander to wait for (ar-5878)
+  assert_output --partial 'which closed failed, so it never releases'
+  refute_output --partial 'end this session'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }
