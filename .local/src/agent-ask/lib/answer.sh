@@ -413,36 +413,40 @@ agrees() {
 
 # picked_option <options> <message>: the one option a message to the session picks; nothing when it
 # picks none. A pick is a reply, not a mention. A message holding a "?" or reading as a question or
-# a slash command (not_an_answer) picks nothing. Inside a clause (split at . , ; : ! ( ) or a line
-# break) an option picks only when it leads the clause: every word before it is an approval, filler
-# or pick word (words_only; AGENT_ASK_PICK_WORDS), so "ok b", "go with b" and "no, wait for the
-# row" pick, and "still many rows" only names rows. When the message names no option, a clause that
-# is a card number with only such words around it ("2", "option 2") picks that option, 1 the first.
-# Clauses that pick two different options pick none. 2026-12-06: "ok waht happenenig? still many
-# rows.. seesm liike queu eis low?" was recorded as option `rows` of the decision sheet ZxtnXD
-# (ar-7791).
+# a slash command (not_an_answer) picks nothing. Inside a clause (split at a ( or ), at . , ; : !
+# before a space, or at a line break, so an option such as 0.5.3 stays whole) an option picks only
+# when it leads the clause: every word before it is an approval, filler or pick word (words_only;
+# AGENT_ASK_PICK_WORDS), so "ok b", "i think b" and "no, wait for the row" pick, and "still many
+# rows" only names rows. When the message names no option, a clause that is a card number with only
+# such words around it ("2", "option 2") picks that option, 1 the first. Clauses that pick two
+# different options pick none. 2026-12-06: "ok waht happenenig? still many rows.. seesm liike queu
+# eis low?" was recorded as option `rows` of the decision sheet ZxtnXD (ar-7791).
 picked_option() {
-  local m="${2,,}" t clause pick n at opts=() picks=() any nl=$'\n'
+  local m="${2,,}" t clause pick n at c rest opts=() picks=() any nl=$'\n'
   local lead="$AGENT_ASK_YES_WORDS $AGENT_ASK_YES_FILLER $AGENT_ASK_PICK_WORDS"
   [[ "$m" != *"?"* ]] && ! not_an_answer "$m" || return 0
   IFS='|' read -ra opts <<< "$1"
-  t="${m#"${m%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"; t="${t%%[.!]}"
+  t="${m#"${m%%[![:space:]]*}"}"; t="${t%"${t##*[![:space:]]}"}"
+  while [[ "$t" == *[.!] ]]; do t="${t%[.!]}"; done
   for pick in "${opts[@]}"; do
     [ -n "$pick" ] && [ "${pick,,}" = "$t" ] && { printf '%s' "$pick"; return 0; }
   done
   named_options_into "$1" "$m"; any="${#NAMED_OPTIONS[@]}"
+  t="${m//[()]/$nl}"; t="${t//$'\t'/ }"
+  for c in . , ';' : '!'; do t="${t//"$c "/$nl}"; done
   while IFS= read -r clause; do
     named_options_into "$1" "$clause"
     if [ "${#NAMED_OPTIONS[@]}" -eq 1 ]; then
       pick="${NAMED_OPTIONS[0]}"
       word_in "${pick,,}" "$clause" at && words_only "${clause:0:at}" "" "$lead" && picks+=("$pick")
     elif [ "$any" -eq 0 ] && [ "${#NAMED_OPTIONS[@]}" -eq 0 ] &&
-         [[ "$clause" =~ (^|[^[:alnum:]])([0-9]{1,2})([^[:alnum:]]|$) ]]; then
+         [[ "$clause" =~ (^|[^[:alnum:]])([0-9]{1,2})([^[:alnum:].]|$) ]]; then
+      # The words around the matched number, cut at its own position.
+      rest="${clause%%"${BASH_REMATCH[0]}"*}${BASH_REMATCH[1]} ${BASH_REMATCH[3]}${clause#*"${BASH_REMATCH[0]}"}"
       n=$((10#${BASH_REMATCH[2]}))
-      [ "$n" -ge 1 ] && [ "$n" -le "${#opts[@]}" ] &&
-        words_only "${clause/"${BASH_REMATCH[2]}"/ }" "" "$lead" && picks+=("${opts[n-1]}")
+      [ "$n" -ge 1 ] && [ "$n" -le "${#opts[@]}" ] && words_only "$rest" "" "$lead" && picks+=("${opts[n-1]}")
     fi
-  done <<< "${m//[.,;:!()]/$nl}"
+  done <<< "$t"
   [ "${#picks[@]}" -gt 0 ] || return 0
   for pick in "${picks[@]}"; do [ "$pick" = "${picks[0]}" ] || return 0; done
   printf '%s' "${picks[0]}"
@@ -507,16 +511,16 @@ cmd_settle_session() {
     elif [ -z "$opts" ] && ! not_an_answer "$full"; then
       fm_set "$f" answer_note "in session: $text"
       record_answer "$f" human "in session: ${text:-(no text)}"
-    elif [ -n "$opts" ] && pick="$(named_option "$opts" "$full")" && [ -n "$pick" ]; then
-      # A mention is no pick, and no cancel either: the message is about the ask, so it stays for
-      # the session to settle with the human in chat.
-      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") stays pending: the message just sent names its option '$pick' but does not pick it (a question, or the word inside a sentence about something else). Answer the human in chat; if they pick an option there, relay it with: agent-ask answer --by human --quote '<their words>' $(field "$f" id) <option>"
     elif queue_waits "$(field "$f" id)"; then
       continue
     elif [ "$(ask_sessions "$f" | wc -l)" -gt 1 ]; then
       # A shared blocker ask: other sessions still wait on it, so the reply only takes this one off.
       detach_session "$f" "$owner"
       echo "agent-ask: this session no longer waits on blocker ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\"); it stays pending for the other sessions on it. Answer the human's message in chat; post it again with the same --blocker only when a later step changes what you need."
+    elif [ -n "$opts" ] && pick="$(named_option "$opts" "$full")" && [ -n "$pick" ]; then
+      # A mention is no pick, and no cancel either: the message is about the ask, so it stays for
+      # the session to settle with the human in chat.
+      echo "agent-ask: ask $(field "$f" id) (\"$(field "$f" question | cut -c1-120)\") stays pending: the message just sent names its option '$pick' but does not pick it (a question, or the word inside a sentence about something else). Answer the human in chat; if they pick an option there, relay it with: agent-ask answer --by human --quote '<their words>' $(field "$f" id) <option>"
     else
       # stdout is what ask-settle.sh hands the session: without it the session keeps saying "this
       # is still ask X" and waits on the human (2026-11-17, ask qAlEej, hub %75).
@@ -530,9 +534,9 @@ cmd_settle_session() {
 }
 
 # review_judge_answer <file> <text> <where>: a human message read as the review of what the judge
-# answered, or is waiting to assume, on this ask. <where> is "in session" or "from a board". Naming
-# one other option records judge_override (the label judge-eval scores) and runs the demote check.
-# Naming the judge's own records `kept`, the only review judge-eval scores as agreement. On a
+# answered, or is waiting to assume, on this ask. <where> is "in session" or "from a board". Picking
+# one other option (picked_option: a mention is no pick) records judge_override (the label
+# judge-eval scores) and runs the demote check. Picking the judge's own records `kept`, the only review judge-eval scores as agreement. On a
 # pending ask, a message naming no option changes nothing: the answer stays armed until the human
 # answers that ask (a message about other work is no answer to it).
 #
@@ -555,7 +559,7 @@ review_judge_answer() {
   else
     return 0
   fi
-  pick="$(named_option "${ASK[options]:-}" "$text")"
+  pick="$(picked_option "${ASK[options]:-}" "$text")"
   if [ -n "$pick" ] && [ "${pick,,}" != "${said,,}" ]; then
     fm_set "$f" judge_override "$pick" judge_override_note "$where: $text" judge_override_at "$(now_iso)"
     queue_changed
