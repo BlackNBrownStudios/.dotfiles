@@ -7,11 +7,12 @@
 // itself: Propose is `intake-propose` (the dry run that keeps answers), File as, Dup of and Skip
 // change a kept answer (`intake-change`), To sheet sets it to file the line on the human's sheet
 // (`intake-change` with lane human, QUEUE.md's `to-sheet` exit), Apply files the approved ones
-// (`intake-apply`), and Move and Drop route an outbox line (`outbox-move`, `outbox-drop`,
-// `notes outbox move|drop`). Each project with lines or switched off carries its `#inbox/off`
+// (`intake-apply`), Move routes an outbox line (`outbox-move`, `notes outbox move`), and Drop takes
+// any line out filing nothing: an outbox line by `outbox-drop` (`notes outbox drop`), a project's
+// line by `inbox-drop` (`notes ptask <p> --exact file --skip`, from its sheet's lane). Each project with lines or switched off carries its `#inbox/off`
 // switch, posted to /api/settings/project, the writer Settings uses. A line with no kept answer
 // changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
-// or on an agent sheet) shows with no actions and says why.
+// or on an agent sheet) shows with Drop alone and says why.
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
 // autosaves every 1.5s while typing and each save is an event, and one read runs every reader.
@@ -47,11 +48,12 @@ function triLine(l, i, opts) {
     `<button type="button" class="btn sm" data-t="skip" data-i="${i}"${dis(kept)}>Skip: why</button>`,
     `<button type="button" class="btn sm" data-t="sheet" data-i="${i}"${dis(kept)}>To sheet</button>`,
   ];
-  // `notes outbox move|drop` take outbox lines; a project's inbox line moves on its board.
+  // `notes outbox move` takes outbox lines; a project's inbox line moves on its board. Drop needs no
+  // sweep, so it works on every line, one switched off or on an agent sheet too.
   if (l.from === "outbox") {
     acts.push(`<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${dis(can)}><option value="">Move to...</option>${opts}</select>`);
-    acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(can)}>Drop</button>`);
   }
+  acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(!tri.busy)}>Drop</button>`);
   const age = l.since != null ? ago(l.since) : "-";
   const held = l.held ? `<span class="warn">${esc(l.held)}</span>` : "";
   return { cells: [box, rec2(esc(l.text), l.raw, esc(says), says), triFrom(l), esc(l.source || ""), age, held, acts.join(" ")], cls: l.off ? "muted" : "" };
@@ -137,9 +139,11 @@ const TRI_ACTS = {
   sheet: (l) => ["intake-change", { target: l.hash, action: "file", lane: "human" }],
   drop(l) {
     // The prompt is the drop's one ask: OK with no words drops it with no why.
-    const why = prompt(`Drop "${l.text}" from the outbox? Why (optional):`, "");
+    const where = l.from === "outbox" ? "the outbox" : `${l.from}'s inbox`;
+    const why = prompt(`Drop "${l.text}" from ${where}? Why (optional):`, "");
     if (why == null) return null;
-    return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
+    if (l.from === "outbox") return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
+    return ["inbox-drop", { target: l.raw, project: l.from, lane: l.lane || "", why: why.trim(), confirm: true }];
   },
 };
 

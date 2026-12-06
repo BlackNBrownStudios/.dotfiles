@@ -79,6 +79,9 @@ const UNREAD_LANE: &str = "agent";
 pub struct Line {
     /// `outbox` or the project whose `## Inbox` it waits in.
     pub from: String,
+    /// The sheet a project's line waits on (`human` or `agent`), which `notes ptask` drops it
+    /// from; none for an outbox line.
+    pub lane: Option<String>,
     /// The line byte for byte, which `notes outbox move|drop` names it by.
     pub raw: String,
     pub text: String,
@@ -221,6 +224,7 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
                 off: held.is_some(),
                 held: held.map(str::to_string),
                 from,
+                lane: l.lane,
                 raw: l.raw,
                 text: l.text,
                 source: "human",
@@ -413,6 +417,19 @@ mod tests {
                 ("game", "human", "jump", None, true),
                 ("agent-runtime", "human", "an agent note", None, true),
             ]
+        );
+        let lanes: Vec<Option<&str>> = r.lines.iter().map(|l| l.lane.as_deref()).collect();
+        assert_eq!(
+            lanes,
+            [
+                None,
+                None,
+                None,
+                Some("human"),
+                Some("human"),
+                Some("agent")
+            ],
+            "a project line names the sheet its drop takes it from"
         );
         let at = |t: &str| crate::fleet::ts(t);
         assert_eq!(r.lines[0].since, at("2026-11-30T10:00:00-08:00"));

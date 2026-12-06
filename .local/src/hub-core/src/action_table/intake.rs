@@ -1,9 +1,10 @@
 //! The intake rows: P10's status view, then P9's review (of the agent-web epic): the review itself (`crate::intake_review`), a
 //! triage dry run that keeps an answer for each waiting line, the human's own answer for one, the
-//! apply of the answers approved, and an outbox line moved to a project or dropped. Every write is
-//! the triager's (`agentctl-inbox-triage --dry-run`, `--change`, `apply --only`, so filing runs its
-//! own path, `link_item` included) or the outbox's (`notes outbox move|drop`), never one of this
-//! table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
+//! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
+//! line dropped. Every write is the triager's (`agentctl-inbox-triage --dry-run`, `--change`,
+//! `apply --only`, so filing runs its own path, `link_item` included), the outbox's
+//! (`notes outbox move|drop`) or the sheet's own skip (`notes ptask <p> --exact file --skip`),
+//! never one of this table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
 //! page read it is no match and nothing is written.
 
 use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
@@ -47,6 +48,14 @@ const APPLY: &[Param] = &[req("only", Kind::Hashes)];
 /// An outbox line by its raw words, as `notes outbox list` printed them.
 const MOVE: &[Param] = &[req("target", Kind::Line), req("project", Kind::Word)];
 const DROP: &[Param] = &[req("target", Kind::Line), opt("why", Kind::Line)];
+/// A project's `## Inbox` line by its raw words, its project and the sheet's lane (`human`, the
+/// default, or `agent`), as the review names them.
+const INBOX_DROP: &[Param] = &[
+    req("target", Kind::Line),
+    req("project", Kind::Word),
+    opt("lane", Kind::Word),
+    opt("why", Kind::Line),
+];
 
 fn propose(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&[TRIAGE, "--dry-run"]);
@@ -125,6 +134,23 @@ fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     Ok(one(argv))
 }
 
+/// A project inbox line out through the sheet's own skip, the triager's write path for a line that
+/// asks for no row: it leaves `## Inbox` byte for byte, recorded `dropped` with the why.
+fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let mut argv = sa::argv(&["notes", "ptask", &a["project"]]);
+    match a.get("lane").map(String::as_str) {
+        None | Some("human") => {}
+        Some("agent") => argv.push("--agent".into()),
+        Some(l) => return Err(format!("lane is one of {}, not '{l}'", LANES.join(", "))),
+    }
+    argv.extend(sa::argv(&["--exact", "file", "--skip"]));
+    if let Some(w) = a.get("why") {
+        argv.push(format!("--why={w}"));
+    }
+    argv.extend(sa::argv(&["--", &a["target"]]));
+    Ok(one(argv))
+}
+
 /// A view row on the intake: no params, no write, asked nothing.
 fn view(
     (name, label, describe): (&'static str, &'static str, &'static str),
@@ -181,6 +207,10 @@ pub(super) fn rows() -> Vec<Def> {
         super::row(
             ("outbox-drop", "Drop", "Take the outbox line out, filing nothing"),
             on, DROP, &["notes outbox drop"], drop_line,
+        ),
+        super::row(
+            ("inbox-drop", "Drop", "Take the line out of its project's inbox, filing nothing"),
+            on, INBOX_DROP, &["notes ptask file --skip"], inbox_drop,
         ),
     ]
 }
@@ -377,6 +407,52 @@ mod tests {
                 "- a line"
             ])]
         );
+        assert_eq!(
+            ran(
+                "inbox-drop",
+                &[
+                    ("target", "- jump"),
+                    ("project", "game"),
+                    ("why", "-done: #12")
+                ]
+            )
+            .unwrap(),
+            [words(&[
+                "notes",
+                "ptask",
+                "game",
+                "--exact",
+                "file",
+                "--skip",
+                "--why=-done: #12",
+                "--",
+                "- jump"
+            ])]
+        );
+        assert_eq!(
+            ran(
+                "inbox-drop",
+                &[
+                    ("target", "- a note"),
+                    ("project", "game"),
+                    ("lane", "agent")
+                ]
+            )
+            .unwrap(),
+            [words(&[
+                "notes", "ptask", "game", "--agent", "--exact", "file", "--skip", "--", "- a note"
+            ])]
+        );
+        assert!(
+            ran("inbox-drop", &[("target", "- x")]).is_err(),
+            "a project line names its project"
+        );
+        assert!(ran("inbox-drop", &[("target", "- x"), ("project", "--all")]).is_err());
+        assert!(ran(
+            "inbox-drop",
+            &[("target", "- x"), ("project", "p"), ("lane", "sideways")]
+        )
+        .is_err());
         assert!(ran("outbox-move", &[("target", "- x"), ("project", "--all")]).is_err());
         assert!(ran("outbox-move", &[("target", "- x\n- y"), ("project", "p")]).is_err());
     }
@@ -391,6 +467,7 @@ mod tests {
             ("intake-apply", Confirm::Once),
             ("outbox-move", Confirm::Once),
             ("outbox-drop", Confirm::Once),
+            ("inbox-drop", Confirm::Once),
         ] {
             assert_eq!(find(n).unwrap().confirm, c, "{n}");
         }
