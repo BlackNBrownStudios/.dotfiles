@@ -188,12 +188,19 @@ def row_names(doc):
 
 def store_names():
     """The store registry's names, which a plan's `Owners:` line may name too (planning.md): $AGENT_STORES_REGISTRY
-    (tests), else the repo's, as agent-store.sh reads it. None when it cannot be read: the table's names still stand."""
-    try:
-        with open(os.environ.get("AGENT_STORES_REGISTRY") or os.path.join(ROOT, STORES_REL)) as f:
-            return set(json.load(f).get("stores", {}))
-    except (OSError, ValueError, AttributeError):
+    (tests), else the repo's, as agent-store.sh reads it. None with no registry, so the table's names still stand;
+    a registry that is there but unreadable exits 2 naming it, never a quiet empty set."""
+    path = os.environ.get("AGENT_STORES_REGISTRY") or os.path.join(ROOT, STORES_REL)
+    if not os.path.exists(path):
         return set()
+    try:
+        with open(path) as f:
+            stores = json.load(f)["stores"]
+        if not isinstance(stores, dict):
+            raise TypeError("stores is not an object")
+        return set(stores)
+    except (OSError, ValueError, KeyError, TypeError) as e:
+        sys.exit(f"fact-owners: cannot read the store registry {path}: {e}")
 
 
 # ---- the table's own checks (moved from tests/unit/fleet_states_doc.bats) ----------------------

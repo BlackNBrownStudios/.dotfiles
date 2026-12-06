@@ -590,6 +590,15 @@ MD
   AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/none.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
   assert_success
   assert_output $'.local/bin/a\n.local/bin/b\nkinds'
+  # a registry that is there but broken is named, never read as no stores
+  echo '{"stores":[' > "$BATS_TEST_TMPDIR/bad.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  assert_failure
+  assert_output --partial "cannot read the store registry $BATS_TEST_TMPDIR/bad.json"
+  echo '{"stores":[{"holds":1}]}' > "$BATS_TEST_TMPDIR/bad.json"
+  AGENT_STORES_REGISTRY="$BATS_TEST_TMPDIR/bad.json" run FACT_OWNERS names --doc "$BATS_TEST_TMPDIR/doc.md"
+  assert_failure
+  assert_output --partial "stores is not an object"
 }
 
 @test "fact-owners count prints rows=N beside unowned, so zero unowned never reads as the whole project; --json keeps its two keys" {

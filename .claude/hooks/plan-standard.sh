@@ -122,7 +122,7 @@ fi
 # The doc's Owners: rule. A plan whose ## Changes names code under .local/bin, .local/lib or .local/src
 # (the private repo's bin is the same path) needs an `Owners:` line; a line that is there is checked
 # either way. A name is a row key or writer file of the Owners table, or a store of the registry, read by
-# `fact-owners names`, its one parser; `none:` carries its search. Fails open with no table or no fact-owners.
+# `fact-owners names`, its one parser; `none:` carries its search. Fails open with no table, no fact-owners or a names that fails (a broken store registry).
 fo="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/bin/fact-owners"
 owners_doc="$HOME/.local/src/docs/fleet-states.md"
 if declare -F plan_owners_line >/dev/null && [ -x "$fo" ] && [ -r "$owners_doc" ] &&
