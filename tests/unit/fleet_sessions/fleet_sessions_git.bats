@@ -781,7 +781,9 @@ SH
   assert_output ''
   # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, the GitHub mirror,
   # whose PR list lacks #1084, so the same tree is unlanded with no PR
+  # (a fetched Forgejo branch with the marker counts too, hc-1694, so the control drops that ref)
   rm "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
+  "${g[@]}" remote set-head forgejo -d; "${g[@]}" update-ref -d refs/remotes/forgejo/master
   rm -rf "$CACHE" "$MAIN_CACHE"; mkdir -p "$CACHE"
   run git_facts "$SANDBOX/wt"; read -r -a f <<<"$output"
   [ "${f[2]} ${f[3]}" = "1 -" ]
@@ -820,7 +822,9 @@ SS
   assert_success
   [ "$(jq 'length' <<<"$output")" = 2 ]
   # NEGATIVE CONTROL: without the mirror marker the checkout lands on origin, whose ledger has no runs
+  # (a fetched Forgejo branch with the marker counts too, hc-1694, so the control drops that ref)
   rm "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
+  "${g[@]}" remote set-head forgejo -d; "${g[@]}" update-ref -d refs/remotes/forgejo/master
   rm -rf "$CACHE" "$MAIN_CACHE"; mkdir -p "$CACHE"; : > "$LEDGER_DIR/calls"
   run main_health "$SANDBOX/wt"
   assert_output OK
