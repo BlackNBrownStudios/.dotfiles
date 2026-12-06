@@ -282,7 +282,7 @@ fn main() {
     let start = tabreq::take(&tabreq::dir())
         .or(tab)
         .unwrap_or((Tab::Home, None));
-    if let Err(e) = run(start, popup) {
+    if let Err(e) = tui(start, popup) {
         die(&format!("hub: {e}"));
     }
 }
@@ -935,8 +935,13 @@ fn print_once(req: Option<tabreq::Req>) -> i32 {
     printonce::print_default_tabs(&mut a, o, &mut out)
 }
 
+/// The interactive hub: its Queue tab draws a `pts` column, so its lists join points (ar-7707).
+fn tui(start: tabreq::Req, popup: bool) -> std::io::Result<()> {
+    hub_core::queue::join_points();
+    run(start, popup)
+}
+
 fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
-    hub_core::queue::join_points(); // the Queue tab's `pts` column, as print_once
     let (tx, rx) = mpsc::channel();
     let mut app = App::new(tab, tx.clone());
     app.popup = popup;
