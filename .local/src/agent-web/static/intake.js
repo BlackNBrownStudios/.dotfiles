@@ -44,7 +44,7 @@ function intakeHead(t) {
 
 function intakeBody(d) {
   return d.rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(d.table, INTAKE_COLS)}${d.rows.map(intakeRow).join("")}</table></div>`
+    ? tblPanel(tblHead(d.table, INTAKE_COLS), d.rows.map(intakeRow))
     : `<div class="empty">${d.table.total ? "No line matches." : "No line came in during the window."}</div>`;
 }
 

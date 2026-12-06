@@ -296,8 +296,7 @@ function qBody() {
     return `<div class="kb-card muted">${esc(q ? `${what} matches "${q}".` : `${what}${where}.`)}` +
       (q ? ` <button type="button" class="btn sm" data-tqc="">Clear search</button>` : "") + `</div>`;
   }
-  return `<div class="panel scroll"><table class="tbl">${tblHead(t, labels)}` +
-    `${qst.items.map(qRow(qCols(t), t)).join("")}</table></div>`;
+  return tblPanel(tblHead(t, labels), qst.items.map(qRow(qCols(t), t)));
 }
 
 // A finished item a link opened: the table does not hold it, so it is drawn alone with its detail.
@@ -508,7 +507,7 @@ function qCandRow(c, L) {
 function qCandBody(t) {
   const d = t.data, v = d.table, rows = d.rows || [];
   if (!rows.length) return tblEmpty(v, "No open board row to start.");
-  return `<div class="panel scroll"><table class="tbl">${tblHead(v, CAND_COLS)}${rows.map((c, i) => qCandRow(c, tblLinks(v, i))).join("")}</table></div>`;
+  return tblPanel(tblHead(v, CAND_COLS), rows.map((c, i) => qCandRow(c, tblLinks(v, i))));
 }
 
 // Over the bar: a failed read, urgent rows blocked, a board verb's answer, the projects worked on today

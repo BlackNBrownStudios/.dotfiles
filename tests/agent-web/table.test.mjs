@@ -199,6 +199,51 @@ test("every literal hand-written table header names a lead and at most 3 glance 
   assert.ok(seen >= 20, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
 });
 
+test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
+  assert.equal(run(`tblPanel("<tr><th>a</th></tr>", ["<tr><td>1</td></tr>", "<tr><td>2</td></tr>"])`),
+    '<div class="panel scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
+  assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
+    '<div class="panel scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
+  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
+});
+
+// One table renderer: every `table.tbl` a page draws comes from tblTable or tblPanel. This sweep
+// counts the hand-written `<table class="tbl` in code, per file but table.js, against TBL_ALLOW, which
+// may only shrink (the shape of links.test.mjs). It is empty: an entry needs the named reason a
+// conversion has to wait, and an entry whose count is off in either direction fails here.
+const TBL_ALLOW = {};
+const HAND_TABLE = /<table\b[^>]*\bclass=["'][^"']*\btbl\b/g;
+const handTables = (text) => text.split("\n").flatMap((l, i) => (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l) ? [] : Array.from(l.matchAll(HAND_TABLE), () => i + 1)));
+
+test("the table sweep sees a hand-written table.tbl however its attributes are written, and skips comments", () => {
+  const src = [
+    "const a = `<div class=\"panel scroll\"><table class=\"tbl\">${h}</table></div>`;",
+    "// a hand-built `<table class=\"tbl\">` in a comment",
+    "const b = `<table class=\"tbl rrep\">` + `<table class=\"tbl\">`;",
+    "const c = tblPanel(head, rows);",
+    "const d = `<table class=\"tblx\">`;",
+    "const e = `<table id=\"g\" class=\"tbl\">` + \"<table class='rrep tbl'>\";",
+  ].join("\n");
+  assert.deepEqual(handTables(src), [1, 3, 3, 6, 6], "an id first, single quotes or a second class are still a hand-written table");
+});
+
+test("static/*.js hand-writes no table.tbl: tblTable and tblPanel draw every one", () => {
+  const bad = [], got = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js") && f !== "table.js")) {
+    const s = handTables(readFileSync(new URL(f, dir), "utf8"));
+    if (s.length) got[f] = s;
+  }
+  for (const [f, lines] of Object.entries(got)) {
+    const a = TBL_ALLOW[f];
+    if (!a) bad.push(`${f}: ${lines.length} hand-written table(s) at ${lines.join(",")}, none allowed`);
+    else if (lines.length > a.n) bad.push(`${f}: ${lines.length} hand-written tables, ${a.n} allowed (lines ${lines.join(",")})`);
+    else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, TBL_ALLOW says ${a.n}: lower it, the list only shrinks`);
+  }
+  for (const f of Object.keys(TBL_ALLOW)) if (!(f in got)) bad.push(`${f}: no hand-written table left: delete its entry`);
+  assert.deepEqual(bad, [], "draw a data table with tblPanel (in its panel) or tblTable (table.js), never a literal <table class=\"tbl\">");
+  assert.ok(Object.values(TBL_ALLOW).every((a) => /^waits: /.test(a.by)), "every entry names why its conversion waits");
+});
+
 test("an open session's action buttons are one fold, and a confirm or a result stays outside it", () => {
   const acts = { hidden: true, innerHTML: "" }, real = doc.getElementById;
   doc.getElementById = (id) => (id === "acts" ? acts : real(id));

@@ -49,7 +49,7 @@ function jobsBody(d) {
   const t = d.table, rows = d.jobs || [];
   const page = jobName() ? `<div class="cline">Every run of <b>${esc(jobName())}</b> <a class="btn sm" href="${hrefTo("section", "infra/jobs")}">All jobs</a></div>` : "";
   return page + (rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, JOB_COLS)}${rows.map(jobRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, JOB_COLS), rows.map(jobRow))
     : `<div class="panel">${t.total ? "No jobs match." : "No jobs in the window."}</div>`);
 }
 

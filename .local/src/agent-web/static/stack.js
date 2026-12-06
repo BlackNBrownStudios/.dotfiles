@@ -67,7 +67,7 @@ const stackCell = (v, cls = "") => `<td class="${cls}">${v == null || v === "" ?
 function stackList(title, part, cols, row, miss, none) {
   const t = part.table, rows = part.rows || [];
   return secHead("", title, tblCount(t)) + (rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, cols)}${rows.map(row).join("")}</table></div>`
+    ? tblPanel(tblHead(t, cols), rows.map(row))
     : `<div class="panel">${t.total ? miss : none}</div>`);
 }
 

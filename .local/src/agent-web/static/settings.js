@@ -85,7 +85,7 @@ function settingsSchedule(it) {
     return `<tr><td class="n">${esc(r.value)}</td><td>${esc(r.from)}</td><td>${esc(r.until)}</td><td>${esc(r.by)}</td>` +
       `<td class="${r.state === "In force" ? "ok" : "muted"}">${esc(r.state)}</td><td>${end}</td></tr>`;
   }).join("");
-  return `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">value</th><th data-role="glance">from</th><th data-role="glance">until</th><th>by</th><th data-role="glance">state</th><th></th></tr>${rows}</table></div>`;
+  return tblPanel(`<tr><th class="n" data-role="lead">value</th><th data-role="glance">from</th><th data-role="glance">until</th><th>by</th><th data-role="glance">state</th><th></th></tr>`, rows);
 }
 
 function settingsHistory(it) {
@@ -94,8 +94,8 @@ function settingsHistory(it) {
   if (h === "loading") return `<div class="muted">Reading the history...</div>`;
   if (h.err) return errPanel(h.err);
   if (!h.rows.length) return `<div class="muted">No change has been made to ${esc(it.key)} with settings.</div>`;
-  return `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">when</th><th>by</th><th>what</th></tr>` +
-    h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`).join("") + `</table></div>`;
+  return tblPanel(`<tr><th data-role="lead">when</th><th>by</th><th>what</th></tr>`,
+    h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`));
 }
 
 // Who may set a key, as its registry row says (settings.md, "Who may set a key").
@@ -162,10 +162,12 @@ function settingsProjects(g) {
   }).join("");
   const msg = sset.msg["p:"];
   return secHead("set-projects", "Projects", g.rows.length) +
-    `<div class="panel scroll">${errPanel(msg, { id: "set-msg-projects" })}<table class="tbl"><tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
+    tblPanel(`<tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
     `<th title="off: dispatch starts none of its rows">dispatch</th>` +
-    `<th title="the most of the starts dispatch gives it">share</th><th title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>${rows}</table>` +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are under Intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div></div>`;
+    `<th title="the most of the starts dispatch gives it">share</th><th title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>`, rows, "", {
+      lead: errPanel(msg, { id: "set-msg-projects" }),
+      tail: `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are under Intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div>`,
+    });
 }
 
 // ---- Intake: every gate on new agent rows ----
@@ -184,11 +186,13 @@ function settingsIntakeProjects(d, ik) {
       settingsToggle(r, "inbox", ["on", "off"]) +
       `<td class="n">${n.admitted}</td><td class="n${n.refused ? " warn" : ""}">${n.refused}</td></tr>`;
   }).join("");
-  return `<div class="panel scroll">${errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" })}<table class="tbl"><tr><th data-role="lead">project</th>` +
+  return tblPanel(`<tr><th data-role="lead">project</th>` +
     `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
     `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
-    `<th title="new agent rows its cap admitted today">admitted</th><th title="new agent rows its cap or its pause refused today">refused</th></tr>${rows}</table>` +
-    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes ingest cap</code> counts the rows.</div></div>`;
+    `<th title="new agent rows its cap admitted today">admitted</th><th title="new agent rows its cap or its pause refused today">refused</th></tr>`, rows, "", {
+    lead: errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }),
+    tail: `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes ingest cap</code> counts the rows.</div>`,
+  });
 }
 
 function settingsIntake(d) {
