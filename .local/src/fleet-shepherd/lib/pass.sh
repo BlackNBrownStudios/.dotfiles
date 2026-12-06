@@ -519,7 +519,7 @@ run_locked() {
 # DONE, LANDED or stalled-with-nothing-to-land row untyped until a run found the pass idle. The
 # document is refreshed first, as cmd_check does, so the verdicts are this run's.
 close_early() {
-  fleet-sessions --write >/dev/null || { echo "$NAME: fleet-sessions --write failed: no close this run" >&2; return 0; }
+  state_refresh "$STATE_FILE" || { echo "$NAME: could not refresh the state document: no close this run" >&2; return 0; }
   cmd_holds 2>/dev/null && pr_park_sample
   cmd_holds 2>/dev/null && close_sample
   cmd_holds 2>/dev/null && takeover_sample
@@ -553,7 +553,7 @@ cmd_run() {
   SCORE_DUE="$due"
   if [ "$due_rc" -gt 1 ]; then
     trouble="could not refresh or read the state document"
-    due="$trouble: fleet-sessions --write, $STATE_FILE"
+    due="$trouble: fleet-state.service, $STATE_FILE"
   fi
   [ -z "$due" ] || printf '%s: due\n%s\n' "$NAME" "$due"
   if [ -z "$trouble" ] && hold="$(no_pass_why "$due")"; then

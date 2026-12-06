@@ -114,14 +114,15 @@ triage_rows() {
     [ -e "$f" ] || continue
     n=$(basename "$f" .state)
     since=$(watch_tripped_since "$n" "$t") || continue
-    # A quarantine (`watch-companion-loop quarantine`, a line `UNTIL OWNER AT WHY`) names the red's
-    # owner and expiry, so it files no row until UNTIL; then it is filed like any other red. It covers
-    # only the reds it was taken on: one the probe names since is filed now, as the why (ar-3916).
+    # A quarantine (`watch-companion-loop quarantine`, a line `UNTIL OWNER AT WHY` in the store's
+    # watch_quarantine_dir, one record whichever machine holds the lease) names the red's owner and
+    # expiry, so it files no row until UNTIL; then it is filed like any other red. It covers only the
+    # reds it was taken on: one the probe names since is filed now, as the why (ar-3916).
     unc=
-    if watch_quarantine_open "$TRIAGE_WATCH_STATE" "$n" "$t"; then
+    if watch_quarantine_open "$n" "$t"; then
       unc=$(watch_uncovered "$TRIAGE_WATCH_STATE" "$n" | awk 'NR == 1')
       [ -n "$unc" ] || continue
-      read -r _ qowner _ < "$TRIAGE_WATCH_STATE/$n.quarantine"
+      read -r _ qowner _ < "$(watch_quarantine_dir)/$n.quarantine"
     fi
     sev=$(watch_sev "$n")
     # The aggregate Alertmanager watch files one row a firing alert instead of its own.
@@ -479,7 +480,7 @@ routed_titles() {
 # names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
 quarantined_watches() {
   local f n at
-  for f in "$TRIAGE_WATCH_STATE"/*.quarantine; do
+  for f in "$(watch_quarantine_dir)"/*.quarantine; do
     [ -e "$f" ] || continue
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue

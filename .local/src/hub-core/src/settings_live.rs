@@ -36,6 +36,8 @@ pub struct Paths {
     /// Sentinel's manifests, and the state its loop writes.
     pub watches: PathBuf,
     pub state: PathBuf,
+    /// Each watch's quarantine, in the store (`fleet::runner::quarantine_dir`).
+    pub quarantine: PathBuf,
     /// The stage registry (`agent_core::stages::file`).
     pub stages: PathBuf,
 }
@@ -43,10 +45,14 @@ pub struct Paths {
 impl Paths {
     pub fn from_env() -> Paths {
         let (watches, state) = crate::alerts::watch_dirs();
+        let home = std::env::var("HOME").unwrap_or_default();
         Paths {
             holds: holds::dir(),
             watches,
             state,
+            quarantine: crate::fleet::runner::quarantine_dir(&home, |k| {
+                std::env::var(k).unwrap_or_default()
+            }),
             stages: agent_core::stages::file(),
         }
     }
@@ -124,7 +130,7 @@ pub struct WatchRow {
     pub can_quarantine: bool,
 }
 
-/// A red its owner has taken on: `<state>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
+/// A red its owner has taken on: `<quarantine>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
 /// `watch-companion-loop quarantine` writes, in force while UNTIL (epoch) is ahead.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Quarantine {
@@ -216,11 +222,11 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The quarantine on `name` still in force at `now`, or none: a missing file is none, a past UNTIL
-/// is none (the loop removes the file on its next pass), and a file that does not parse is none too,
-/// so the watch reads as the loop reads it (`watch_quarantine_open`).
+/// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
+/// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
+/// none too, so the watch reads as the loop reads it (`watch_quarantine_open`).
 fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
-    let text = std::fs::read_to_string(paths.state.join(format!("{name}.quarantine"))).ok()?;
+    let text = std::fs::read_to_string(paths.quarantine.join(format!("{name}.quarantine"))).ok()?;
     let mut f = text.lines().next()?.splitn(4, ' ');
     let until: i64 = f.next()?.parse().ok()?;
     let owner = f.next()?.to_string();

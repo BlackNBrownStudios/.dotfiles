@@ -51,9 +51,12 @@ def repo_run_costs(classes, last, rows, forge, repo, jlast):
     return classes.price_runs(mine.values(), jlast, job_key)
 
 
-def read_ledger(repo=None, path=None, key=run_key, stale=None):
+def read_ledger(repo=None, path=None, key=run_key, stale=None, pick=None):
     """-> ({key: last row}, rows read, whether the file ends mid-line); None for no ledger. With
-    <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest.
+    <repo> (owner/name) only lines naming it are parsed: a reader of one repo skips the rest. With
+    <pick> (raw line -> bool, a superset of the rows wanted) a line it refuses is not parsed either:
+    the parse is the cost (a repo's job archive lines are 8 KB each, ar-7540), the caller still
+    filters the rows it gets.
     The run ledger by default; the job archive with path=JOBS_LEDGER, key=job_key. With a list in
     <stale> (the PR store), a key keeps its newest row by updated_at (`older`) and the key of each
     older row that follows it is added to the list: store-sync merges *.jsonl as a union, which puts a
@@ -66,6 +69,8 @@ def read_ledger(repo=None, path=None, key=run_key, stale=None):
     with f:
         for line in f:
             if repo and repo not in line.lower():
+                continue
+            if pick and not pick(line):
                 continue
             try:
                 r = json.loads(line)
@@ -190,7 +195,7 @@ def stale_open(repo, last, fed, exporter, t):
 def feed_gap(entry, exporter, t, fill_since=None):
     """-> (since, until) of a feed repo's runs this machine never read, else None. The feed serves only
     what moved in its window, so a repo whose last pass here (`entry`'s synced_at) is older than that
-    window missed every run created in between: the fleet lease sat on another machine for more than a
+    window missed every run created in between: its passes failed for more than a
     day, or this one was off (ar-5591). A run created before that pass was already in the ledger, and
     stale_open closes it. A cold entry (no synced_at) reads the window alone, as before; `fill_since`
     (sync --fill-since) reaches back to a gap a pass already stepped over, and the entry's gap_since is

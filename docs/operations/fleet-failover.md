@@ -23,14 +23,21 @@ The singleton lanes run under one of two leases, named by `LEASE=` in the lane's
 
 - A machine takes `tools` only when `fleet-node tools` passes (local reads, no network); one that lacks a need skips the lane and says which. A holder keeps renewing `tools` when a need lapses later (rbw locks), so the lanes keep a holder; only a machine that never had them stays out.
 - `ci-node apply` (ci-node-apply.timer, armed on every host) writes CI node taints only on the `tools` holder: it asks `fleet-lease held --lease tools`, so a second machine with an admin cluster login never patches nodes (`.local/src/docs/settings.md`, "CI per machine").
-- `fleet-lease held|holder|status|check --lease tools` reads that lease; with no `--lease` they read `fleet`. `fleet-node peers --tools` counts the lease-ready machines that also pass the tools check; `fleet-node ready tools` is `ready` plus the tools needs.
+- `fleet-lease held|tenure|holder|status|check --lease tools` reads that lease (`tenure` also prints when this machine's hold began, so fleet-bench triage skips a runner verdict from an older tenure); with no `--lease` they read `fleet`. `fleet-node peers --tools` counts the lease-ready machines that also pass the tools check; `fleet-node ready tools` is `ready` plus the tools needs.
 - Today only the workstation passes `fleet-node tools`: the human kept rbw (ask AV2AXA) and codex (ask LCLhHi) there. Giving a peer the tools makes it a `tools` candidate with no other change.
 - A machine that may not take `tools` still records who holds it (`fleet-lease renew` reads the lease without writing), so `held --lease tools` there says another holds it, not that nobody does.
 - `fleet-failover-drill` drills the `fleet` lease only; it does not prove another machine takes `tools`, and `.sync/no-lease` blocks both leases on its machine.
 
+## What every machine keeps
+
+A singleton writes the shared store, or a fact one writer must own. A file under `~/.local/state` is one machine's own, so a singleton that wrote one would leave it frozen on every other machine from the last handover on.
+
+- The CI run ledger (`~/.local/state/ci/runs.jsonl`), its job archive (`jobs.jsonl`), `schedules/state.json` and `ci/quarantine.json`: `schedules-sync.service` runs on every machine every 10 minutes. The machine the `fleet-lease schedules-sync` gate passes runs the whole pass. Every other machine runs `schedules-sync sync --local`: the same ledger writes, no PR store (`~/.agent/prs`, shared) and no dispatch wake. ci-failures.py, `hub ci pass`, day-log and fleet-bench read the ledger on the machine they run on, so it is current wherever they run (ar-7618). A worker reads the exporter feed with the scoped kubeconfig home-config's fleet-worker role points the unit at.
+- The per-case test ledger and `flake.json` are not kept everywhere: `hub-cases ingest`, `score` and `flips` run after the holder's pass only, since ingest downloads artifacts and flips files board rows (`docs/operations/test-ledger.md`).
+
 ## Losing a machine
 
-No session is touched: a session needs no lease, and its Stop hook pushes to the store whoever holds it. What pauses is the singleton lanes (dispatch, shepherd, Sentinel, agent-web, briefing, dream, ask delivery, schedules-sync). In the drill the stepping-out holder stops them at once; after a real loss they stop when the lease lapses. Either way the taker starts them within the TTL and a minute.
+No session is touched: a session needs no lease, and its Stop hook pushes to the store whoever holds it. What pauses is the singleton lanes (dispatch, shepherd, Sentinel, agent-web, briefing, dream, ask delivery, and schedules-sync's PR store half). In the drill the stepping-out holder stops them at once; after a real loss they stop when the lease lapses. Either way the taker starts them within the TTL and a minute.
 
 1. The lease lapses 300 s after the holder's last renew. A lease-ready peer's `fleet-lease.timer` takes it within the next minute, starts agent-web, and `agent-web-record` points the agents Endpoints at it. Dispatch runs its next pass there.
 2. Check: `fleet-lease status` on any peer names the holder; `fleet-dispatch hosts` prints it first and each worker's state; agent-web answers at its record.

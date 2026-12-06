@@ -216,6 +216,28 @@ EOS
   assert_output --partial "not a peer clone"
 }
 
+@test "tenure answers as held and, on the holder, prints the epoch its tenure began (ar-4272)" {
+  on a fleet-dispatch 2>/dev/null
+  on b fleet-dispatch 2>/dev/null || :
+  run on a tenure
+  assert_success
+  assert_output "$T0"
+  run on a tenure --lane fleet-dispatch
+  assert_output "$T0"
+  run -1 on b tenure
+  assert_output --partial "a holds the fleet lease until"
+  # an every-node lane is held everywhere, with no tenure to print
+  printf 'KIND=oneshot\nSCOPE=every-node\n' > "$AGENTCTL_CONF_DIR/each.conf"
+  run on b tenure --lane each
+  assert_success
+  assert_output ''
+  # an unread record is held's 0 with no epoch, never a guess
+  rm "$SANDBOX/a/.sync/since-fleet"
+  run on a tenure
+  assert_success
+  assert_output ''
+}
+
 @test "holder prints the live holder's name alone from the local record, on every machine, and 2 with none" {
   run -2 on a holder
   assert_output ''
@@ -328,11 +350,21 @@ EOS
 }
 
 @test "each singleton unit outside agentctl is gated on the lease under its own lane name" {
-  local u
-  for u in fleet-state agent-ask-deliver schedules-sync; do
+  local u f
+  for u in fleet-state agent-ask-deliver; do
     grep -qx "ExecCondition=%h/.local/bin/fleet-lease $u" "$REPO_ROOT/.config/systemd/user/$u.service" ||
       fail "$u.service has no fleet-lease ExecCondition"
   done
+  # schedules-sync gates its PR store half in ExecStart: off the holder it runs the ledger half, never skips (ar-7618)
+  f="$REPO_ROOT/.config/systemd/user/schedules-sync.service"
+  run grep -c '^ExecCondition=' "$f"
+  assert_output 0
+  grep -qF 'if %h/.local/bin/fleet-lease schedules-sync; then touch "$$RUNTIME_DIRECTORY/holder"; exec %h/.local/bin/schedules-sync; fi;' "$f" &&
+    grep -q "^ExecStart=.*exec %h/.local/bin/schedules-sync sync --local'$" "$f" ||
+    fail "schedules-sync.service runs no --local pass off the lease holder"
+  # hub-cases after the holder's pass only, each step its own ExecStartPost and so its own timeout
+  run grep -cF "ExecStartPost=-/bin/sh -c '[ -e \"\$\$RUNTIME_DIRECTORY/holder\" ] || exit 0; exec %h/.local/bin/hub-cases " "$f"
+  assert_output 3
   run grep -rlE 'fleet-is-home|AGENT_STATE_LOCAL|AGENT_STATE_HOST' "$REPO_ROOT/.config/systemd/user"
   assert_output ''
 }

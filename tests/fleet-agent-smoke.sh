@@ -17,7 +17,7 @@ repo=$(cd "$(dirname "$0")/.." && pwd)
 probe_line=$(grep -m1 "fleet_host_run \"\$name\" env [^ ]* sh -c '.*\.sync/peer" "$repo/.local/src/fleet-dispatch/lib/hosts.sh") ||
   { echo "smoke: no readiness probe found in fleet-dispatch probe_hosts" >&2; exit 1; }
 probe_word=${probe_line#*sh -c }
-probe_word=${probe_word%% _ \$listed*}
+probe_word=${probe_word%% \"\$mode\" \$listed*}
 eval "probe=$probe_word"
 [ "${1:-}" != --probe ] || { printf '%s\n' "$probe"; exit 0; }
 
