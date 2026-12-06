@@ -5,9 +5,15 @@
 # The plan store: `_live/` holds every session's plan (`~/.claude/plans` links there), `<project>/` each project's.
 # shellcheck source=agent-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
-PLAN_STORE="${PLAN_STORE:-$(store_dir plans --write)}" || return 2
-# Once a load, not per plan: plan_carried and plan_held_today run once each plan in a reconcile pass.
-_PP_DISPATCH="$(store_dir dispatch)" || return 2
+# plan_store_ready -> PLAN_STORE and _PP_DISPATCH set, or 2, naming why. Tried quietly at load (once a load,
+# not per plan: plan_carried and plan_held_today run once each plan in a reconcile pass) and loudly by each
+# reader: fleet-dispatch's worker verbs load this on an ssh PATH with no jq (the fleet-agent image smoke).
+plan_store_ready() {
+  local d
+  [ -n "${PLAN_STORE-}" ] || { d=$(store_dir plans --write) || return 2; PLAN_STORE=$d; }
+  [ -n "${_PP_DISPATCH-}" ] || { d=$(store_dir dispatch) || return 2; _PP_DISPATCH=$d; }
+}
+plan_store_ready 2>/dev/null || true
 
 # The one parse of the checklist: `- [x]` landed and `- [-]` deferred count as done, `- [ ]`
 # does not. Only unindented items are phases; an indented item is a step inside one.
@@ -300,7 +306,8 @@ plan_epic_settle() {
 
 # The plan stores an epic's plans are read from, in order. The first file of a name wins, so a plan
 # in ~/.claude/plans (the _live store) is read once; ~/.agent/plans adds the plans only a project holds.
-: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans:$PLAN_STORE}"
+# PLAN_STORE is unset only where the load could not resolve it (no jq), which reads ~/.claude/plans alone.
+: "${PLAN_DIRS:=$HOME/.claude/plans:$HOME/.claude-personal/plans${PLAN_STORE:+:$PLAN_STORE}}"
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
@@ -455,6 +462,7 @@ plan_next_label() {
 # chain event log or the queue cannot be read: a blind pass finds none.
 plans_loose() {
   local tmp rc=0
+  plan_store_ready || return 2
   tmp="$(mktemp -d)" || return 1
   _plans_loose "$tmp" "$@" || rc=$?
   rm -rf -- "$tmp"
@@ -668,6 +676,7 @@ PLAN_QUIET_MIN=60   # a session restored after a reboot is back well inside this
 # that cannot be read leave a plan with no open phase out, and a plan with one as it was. A plan with no
 # `## Phases` section is not returned for them: plan_phase_append cannot write there, and plan_rows_loose shows it.
 plans_orphaned() {
+  plan_store_ready || return 2
   local ledger="${PLAN_LEDGER:-$PLAN_STORE/approved.jsonl}" live items line plan sid f loose="" read_loose=0 mine
   local -A recent=()
   [ -s "$ledger" ] || return 0
@@ -723,6 +732,7 @@ plan_board_rows() {
 # fleet-bench's plans_unqueued counts the orphans it fails on, the ones reconcile could not carry (ar-6523).
 plan_carried() {
   local plan="$1" rows="$2" slug open filed
+  plan_store_ready || return 2
   filed="${PLANS_FILED:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-filed}"
   slug=${plan##*/}; slug=$(sed 's/[^A-Za-z0-9_-]/\\&/g' <<<"${slug%.md}")
   grep -qE -- "/${slug}\\.md([^A-Za-z0-9_-]|$)|(^|[^A-Za-z0-9_./-])${slug} P[0-9]" <<<"$rows" && return 0
@@ -742,6 +752,7 @@ plan_carried() {
 # hold reconcile keeps on purpose, not a link that broke (ar-6523, ask 1cH4iv).
 plan_held_today() {
   local held
+  plan_store_ready || return 2
   held="${PLANS_HELD:-${FLEET_DISPATCH_DIR:-$_PP_DISPATCH}/plans-held}"
   [ -s "$held" ] || return 1
   awk -F'\t' -v b="${1##*/}" -v d="$(date +%F)" -v y="$(date -d yesterday +%F)" '{ n = $1; sub(/.*\//, "", n) }
