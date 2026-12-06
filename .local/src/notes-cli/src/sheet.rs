@@ -119,13 +119,17 @@ pub(crate) fn inbox_text(line: &str) -> String {
 
 /// The lines waiting in `## Inbox`, in sheet order. Every top-level line counts, whatever the
 /// human typed: a checkbox row, a bare bullet or a sentence. A line indented under one is its
-/// detail; a comment line is neither.
+/// detail, a blank between two of them included ([`md::brief_end`]); a comment line is neither.
 pub(crate) fn inbox_lines(content: &str) -> Vec<InboxLine> {
     lines_in(content, INBOX)
 }
 
 /// The lines waiting under `## <heading>`, read the way [`inbox_lines`] reads `## Inbox`. The
-/// outbox (`outbox.rs`) is the other section with this grammar.
+/// outbox (`outbox.rs`) is the other section with this grammar. A line's block ends where a sheet
+/// row's brief ends ([`md::brief_end`]), so a paragraph break in its details stays in it: a queue
+/// item sent back to the outbox carries one, and `notes outbox move` copies it into a project's
+/// `## Inbox` as written. Ended at the blank, taking the line left the rest behind as text no
+/// line owns.
 pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
     let lines: Vec<&str> = content.lines().collect();
     let Some(span) = md::section_span(&lines, heading) else {
@@ -143,7 +147,7 @@ pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
             i += 1;
             continue;
         }
-        let end = md::row_block_end(&lines, i).min(span.end);
+        let end = md::brief_end(&lines, i).min(span.end);
         let text = inbox_text(l);
         if text.is_empty() {
             i = end;
@@ -153,7 +157,10 @@ pub(crate) fn lines_in(content: &str, heading: &str) -> Vec<InboxLine> {
             line: i + 1,
             raw: l.trim_end().to_string(),
             text,
-            details: md::row_details(&lines[..end], i),
+            details: lines[i + 1..end]
+                .iter()
+                .map(|d| d.trim().to_string())
+                .collect(),
         });
         i = end;
     }
@@ -255,20 +262,23 @@ fn indent_of(l: &str) -> usize {
     l.len() - l.trim_start_matches([' ', '\t']).len()
 }
 
-/// `body` with each run of indented lines no top-level line owns, and that opens with an open
-/// checkbox, moved left as a run, its own nesting kept. `lines_in` reads past such a run, so a
-/// pasted block indented as a whole would wait for ever unseen. Any other run (a detail after a
-/// blank line) is not an ask and stays where it is.
+/// `body` with each run of indented lines no top-level line owns ([`md::brief_end`], as `lines_in`
+/// reads it), and that opens with an open checkbox, moved left as a run, its own nesting kept.
+/// `lines_in` reads past such a run, so a pasted block indented as a whole would wait for ever
+/// unseen. Any other run is not an ask and stays where it is.
 fn dedent_orphans(body: &[&str]) -> Vec<String> {
     let indented = |l: &str| l.starts_with([' ', '\t']) && !l.trim().is_empty();
     let mut out = Vec::new();
     let mut i = 0;
     while i < body.len() {
         if !indented(body[i]) {
+            // A comment owns no details in `lines_in`, so a run after one and a blank stays an orphan.
             let end = if body[i].trim().is_empty() {
                 i + 1
-            } else {
+            } else if is_comment(body[i]) {
                 md::row_block_end(body, i)
+            } else {
+                md::brief_end(body, i)
             };
             out.extend(body[i..end].iter().map(|l| l.to_string()));
             i = end;
@@ -620,6 +630,36 @@ mod tests {
         assert_eq!(bare, "# a\n\n## Inbox\n- [ ] x\n\n## Tasks\n- [ ] row\n");
         let none = put_in_inbox("# a\n\nprose\n\n", &["- [ ] x".into()]);
         assert_eq!(none, "# a\n\nprose\n\n## Inbox\n- [ ] x\n");
+    }
+
+    #[test]
+    fn taking_an_outbox_line_takes_every_paragraph_of_its_details() {
+        // A queue item sent back to the outbox: a blank between its summary and its steps.
+        let s = "## Outbox\n- [ ] check(validate): ar-1\n  summary\n\n  1. step\n  item: validate-ar-1\n\n- [ ] next\n  why\n";
+        let (rest, got) = take_in(s, "Outbox", |l| l.text.starts_with("check")).unwrap();
+        assert_eq!(
+            got.details,
+            ["summary", "", "1. step", "item: validate-ar-1"]
+        );
+        assert_eq!(rest, "## Outbox\n\n- [ ] next\n  why\n");
+        let left = lines_in(&rest, "Outbox");
+        assert_eq!(left.len(), 1);
+        assert_eq!(left[0].details, ["why"]);
+    }
+
+    #[test]
+    fn a_moved_line_keeps_its_paragraphs_in_the_inbox_and_only_an_unowned_run_moves_left() {
+        let block: Vec<String> = ["- [ ] x", "  one", "", "  - [ ] two"]
+            .map(String::from)
+            .to_vec();
+        let s = put_in_inbox("# a\n\n## Tasks\n- [ ] row\n", &block);
+        let got = inbox_lines(&s);
+        assert_eq!(got.len(), 1);
+        assert_eq!(got[0].details, ["one", "", "- [ ] two"]);
+        assert_eq!(split_lists(&s, INBOX), (s.clone(), Vec::new()));
+        // under a comment the run is still nobody's, so the save path moves it left
+        let fixed = dedent_orphans(&["<!-- c -->", "", "  - [ ] a", "  - [ ] b"]);
+        assert_eq!(fixed, ["<!-- c -->", "", "- [ ] a", "- [ ] b"]);
     }
 
     #[test]
