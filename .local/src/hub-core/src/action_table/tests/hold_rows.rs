@@ -12,6 +12,11 @@ fn holds() -> Holds {
                 ..HoldRow::default()
             },
             HoldRow {
+                resource: "repo-dotfiles".into(),
+                can_release: true,
+                ..HoldRow::default()
+            },
+            HoldRow {
                 resource: "mac-desktop".into(),
                 kind: "claim".into(),
                 can_release: false,
@@ -23,7 +28,11 @@ fn holds() -> Holds {
 }
 
 /// The commands a row runs, with a fixed clock and fixed holds.
-fn ran(name: &str, kv: &[(&str, &str)], confirmed: bool) -> (Result<String, String>, Vec<String>) {
+pub(super) fn ran(
+    name: &str,
+    kv: &[(&str, &str)],
+    confirmed: bool,
+) -> (Result<String, String>, Vec<String>) {
     let fake = Fake(RefCell::new(vec![]));
     let ctx = Ctx {
         gather,

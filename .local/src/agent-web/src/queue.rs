@@ -1,9 +1,9 @@
 //! The Flow tab: agent-queue's items as one table (`render`), and adding, cancelling and re-ranking them.
 //!
 //! agent-queue is the only writer of `~/.agent/queue` (design: `~/.config/agentctl/QUEUE.md`).
-//! The list, add, cancel and bump go through `hub_core::queue`, which the hub TUI uses too.
+//! The list, add and bump go through `hub_core::queue`, which the hub TUI uses too.
 //! The Candidates, the agent backlog's panel, are hub-core's `candidates` on the shared table under
-//! its own key prefix; its Promote posts the board's Start (`POST /api/board`). Every call is plain
+//! its own key prefix; its row verbs post to the board (`POST /api/board`), and an item's row actions go through `/api/action`. Every call is plain
 //! arguments, never a shell, and agent-queue's stderr comes back as the error the page shows.
 
 use axum::extract::{Query, State};
@@ -137,8 +137,8 @@ pub struct QueueQuery {
 }
 
 /// The states whose items the Flow tab's one table lists, by their chip: the rail's up next,
-/// running and on a PR. What waits on the human is Home's, finished work Log's.
-pub(crate) const PICKS: [&str; 3] = ["ready", "running", "on a PR"];
+/// running, on a PR and done today. What waits on the human is Home's, the days before today Log's.
+pub(crate) const PICKS: [&str; 4] = ["ready", "running", "on a PR", "done"];
 
 /// The chip of the state an item is in, when the table lists that state.
 fn pick_of(state: hub_queue::State) -> Option<&'static str> {
@@ -146,6 +146,7 @@ fn pick_of(state: hub_queue::State) -> Option<&'static str> {
         hub_queue::State::Queued => Some("ready"),
         hub_queue::State::Running => Some("running"),
         hub_queue::State::Review => Some("on a PR"),
+        hub_queue::State::Done => Some("done"),
         _ => None,
     }
 }
@@ -199,10 +200,11 @@ fn render(
         sessions: hub_queue::sessions(&hub_core::boards::fleet_state(), now.timestamp()),
         ..Default::default()
     };
-    let rows = queue.rows(now);
+    let mut rows = queue.rows(now);
     let sel = rows
         .iter()
         .find(|r| !q.sel.is_empty() && r.item.slug == q.sel);
+    let sel_view = sel.map(|r| row_view(r, now));
     let old_stuck = q.s.eq_ignore_ascii_case("stuck");
     let state = PICKS
         .into_iter()
@@ -210,6 +212,15 @@ fn render(
         .or_else(|| old_stuck.then_some("running"))
         .or_else(|| sel.and_then(|r| pick_of(r.item.state)))
         .unwrap_or("ready");
+    // Done is today's: what finished since local midnight. Log keeps the days before.
+    if state == "done" {
+        let midnight = hub_core::text::local_day_start(now.timestamp());
+        rows.retain(|r| {
+            r.item
+                .finished_at()
+                .is_some_and(|f| f.timestamp() >= midnight)
+        });
+    }
     // Up next has no stuck rows and draws no stuck tiles, so the filter is off there.
     let stuck_on = state != "ready" && (old_stuck || q.stuck == "1");
     let view = View::new::<QueueRow>(&q.q, state, &q.sort, &q.dir);
@@ -240,7 +251,7 @@ fn render(
         "stuck": stuck,
         "stuck_on": stuck_on,
         "needs_you": needs_you,
-        "sel": sel.map(|r| row_view(r, now)),
+        "sel": sel_view,
     })
 }
 
@@ -294,6 +305,9 @@ fn item_view(i: &Item, now: chrono::DateTime<chrono::Utc>) -> serde_json::Value 
     if let Some(c) = i.cost() {
         v["cost"] = c.into();
         v["cost_label"] = agent_core::fmt::usd(c).into();
+    }
+    if let Some(repo) = i.repo() {
+        v["repo"] = repo.into();
     }
     if let Some((label, url)) = i.pr_link() {
         v["pr_label"] = label.into();
@@ -431,14 +445,6 @@ pub struct SlugBody {
     slug: String,
     #[serde(default)]
     priority: String,
-}
-
-pub async fn cancel(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult<StatusCode> {
-    let r = act(move || hub_queue::cancel(&System, &b.slug)).await;
-    if r.is_ok() {
-        s.queue.clear();
-    }
-    r
 }
 
 pub async fn bump(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult<StatusCode> {
@@ -794,7 +800,7 @@ mod tests {
     }
 
     #[test]
-    fn a_linked_item_picks_its_state_and_a_finished_one_comes_back_as_sel_alone() {
+    fn a_linked_item_picks_its_state_and_done_lists_only_what_finished_today() {
         let now = at("2026-11-06T12:00:00Z");
         let v = render(mixed(), &qs("sel=p1"), now);
         assert_eq!(
@@ -811,8 +817,22 @@ mod tests {
             (&v["sel"]["slug"], &v["sel"]["state"]),
             (&"d1".into(), &"done".into())
         );
-        assert_eq!(v["state"], "ready");
-        assert!(!slugs(&v).contains(&"d1".to_string()));
+        assert_eq!(v["state"], "done");
+        let mut today = slugs(&v);
+        today.sort();
+        assert_eq!(today, ["c1", "d1"]);
+        // NEGATIVE CONTROL: an item finished two days ago is Log's, not done today's; a link to
+        // it still comes back as sel.
+        let mut items = mixed();
+        items.extend(hub_queue::parse(
+            r#"{"slug":"old","state":"done","status":"ok","project":"dotfiles","finished":"2026-11-04T10:00:00Z","task":"fix(o): old"}"#,
+        ));
+        let v = render(items, &qs("sel=old"), now);
+        assert_eq!(
+            (&v["state"], &v["sel"]["slug"]),
+            (&"done".into(), &"old".into())
+        );
+        assert!(!slugs(&v).contains(&"old".to_string()));
     }
 
     #[test]

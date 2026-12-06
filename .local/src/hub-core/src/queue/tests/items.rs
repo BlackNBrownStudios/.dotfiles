@@ -733,6 +733,15 @@ fn a_done_item_shows_its_pr_its_cost_and_whether_anything_proves_it() {
         twice.pr_link(),
         Some(("r#7".into(), Some("https://github.com/o/r/pull/7".into())))
     );
+    // The repo a hold scopes: the first ref that names one, its forge name as written.
+    assert_eq!(landed.repo(), Some(".dotfiles"));
+    assert_eq!(many.repo(), Some("home-config"));
+    assert_eq!(bare.repo(), None);
+    let page = Item {
+        pr: Some("7 https://forge.example/o/game/pulls/12".into()),
+        ..Default::default()
+    };
+    assert_eq!(page.repo(), Some("game"));
     assert!(!bare.merged() && !bare.unproven());
     assert_eq!(bare.pr_words().unwrap(), "PR #1796 merge not recorded");
     assert_eq!(landed.pr_words().unwrap(), "PR .dotfiles#1225 merged");

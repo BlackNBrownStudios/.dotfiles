@@ -531,6 +531,21 @@ impl Item {
             .find(|c| *c > 0.0)
     }
 
+    /// The forge repo of the item's first PR that names one (`repo` of `owner/repo#N` or of a PR
+    /// page), the name a repo hold scopes (`agent-hold set --scope`); None for a bare number.
+    pub fn repo(&self) -> Option<&str> {
+        self.pr_refs().find_map(|r| {
+            let r = r.trim_start_matches("pr:");
+            let path = if r.starts_with("https://") || r.starts_with("http://") {
+                &r[..r.find("/pull")?]
+            } else {
+                r.split_once('#')?.0
+            };
+            let (_, name) = path.rsplit_once('/')?;
+            (!name.is_empty()).then_some(name)
+        })
+    }
+
     /// The PR as `agent-land` records it (`owner/repo#N`; older items carry a bare number or a
     /// URL): the label a row prints and the page it links to, when the ledger names the repo.
     /// An item that landed one PR per repo names the first, `home-config#875 +2`; the opened
