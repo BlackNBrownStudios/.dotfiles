@@ -441,8 +441,7 @@ where
 /// every non-blank line after it indented deeper than it is. A child row sits two spaces in
 /// (the writers' step), so a task row indented only one space deeper is a sibling with a
 /// stray space, and ends the block (a tab is a child's indent, not a stray space). A blank
-/// ends it: this is the inbox's block, where an indented run after a blank is not a detail
-/// ([`brief_end`] is the sheet row's).
+/// ends it ([`brief_end`], the sheet row's and the inbox line's, reads past one).
 pub fn row_block_end(lines: &[&str], i: usize) -> usize {
     block_end(lines, i, false)
 }
@@ -480,8 +479,8 @@ pub(super) fn block_end(lines: &[&str], i: usize, blanks: bool) -> usize {
     end
 }
 
-/// The lines of the block under the row at index `i` (its details and children), trimmed: the
-/// reader of an inbox line's details.
+/// The lines of the block under the row at index `i` (its details and children, up to a blank
+/// line, [`row_block_end`]), trimmed.
 pub fn row_details(lines: &[&str], i: usize) -> Vec<String> {
     lines[i + 1..row_block_end(lines, i)]
         .iter()

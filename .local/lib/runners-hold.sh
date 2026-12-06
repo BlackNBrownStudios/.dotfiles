@@ -10,7 +10,10 @@
 
 RUNNERS_HOLD_HOST="runners.$(uname -n | cut -d. -f1)"
 RUNNERS_HOLDS=(runners "$RUNNERS_HOLD_HOST")
-RUNNERS_HOLD_DIR="${AGENT_HOLD_DIR:-$HOME/.agent/holds}"
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# A registry store_dir cannot read stops the sourcing script here, said on stderr, not with an empty dir.
+RUNNERS_HOLD_DIR="${AGENT_HOLD_DIR:-$(store_dir holds)}" || return 2
 RUNNERS_HOLD_BIN="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/agent-hold"
 RUNNERS_HELD=""   # the resource the last runners_held found held, for a caller that is not a subshell
 

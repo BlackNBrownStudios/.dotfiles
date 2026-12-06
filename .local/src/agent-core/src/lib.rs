@@ -18,6 +18,7 @@ pub mod procmap;
 pub mod send;
 pub mod session;
 pub mod stages;
+pub mod store;
 pub mod tmux;
 pub mod transcript;
 pub mod vocab;
