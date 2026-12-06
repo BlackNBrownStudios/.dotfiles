@@ -10,7 +10,7 @@
 #   store-sync merge-lesson <base> <ours> <theirs> <path>    git's `lesson` merge driver for a lessons file (below)
 #   store-sync merge-plan <base> <ours> <theirs> <path>      git's `plan` merge driver for a plan's ticks and Results (below)
 #   store-sync merge-lease <base> <ours> <theirs> <path>     git's `lease` merge driver for singleton state (below)
-#   store-sync merge-ask <base> <ours> <theirs> <path>       git's `ask` merge driver for an ask (below)
+#   store-sync merge-ask|merge-hold <base> <ours> <theirs> <path>  git's `ask` driver for an ask (below), `hold` for a hold
 #   store-sync merge-overrides <base> <ours> <theirs> <path> git's `overrides` driver for the settings overrides (below)
 #   store-sync --store notes merge-board <base> <ours> <theirs> <path>   git's `board` driver for a sheet or the outbox (below)
 #   store-sync merge-ids <base> <ours> <theirs> <path>     git's `ids` driver for a project's `.ids` (below)
@@ -218,7 +218,7 @@ apply_merge_drivers() {
   [ "$STORE_NAME" = agent ] && agent_attrs+=('plans/**/*.md merge=plan')
   # An ask merge=ask (ar-6756): the human answered six asks here while razer-laptop judged its pending
   # copies of them, and the text merge stopped the store until a person settled it (2026-11-29 19:57).
-  [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask')
+  [ "$STORE_NAME" = agent ] && agent_attrs+=('asks/*/*.md merge=ask' 'holds/* merge=hold')   # a hold: src/store-sync/merge-hold.sh
   # The settings overrides merge=overrides, by row (settings-page P1): two hosts each setting a key
   # between syncs must both land, and a row one side ended must stay ended (cmd_merge_overrides).
   [ "$STORE_NAME" = agent ] && agent_attrs+=('settings/overrides merge=overrides')
@@ -252,7 +252,7 @@ apply_merge_drivers() {
   # ar-4898). Queue state is the directory a file sits in: no merge here may move one.
   [ "$(g config --get merge.directoryRenames)" = false ] || g config merge.directoryRenames false
   local d drivers=(item note lesson ask overrides lease derived)
-  [ "$STORE_NAME" = agent ] && drivers+=(plan)
+  [ "$STORE_NAME" = agent ] && drivers+=(plan hold)
   [ "$STORE_NAME" = notes ] && drivers+=(board ids)
   for d in "${drivers[@]}"; do
     want="$me merge-$d %O %A %B %P"
@@ -1483,7 +1483,7 @@ cmd_join() {
 
 case "${1:-}" in
   join) shift; cmd_join "$@" ;;
-  fresh) shift; . "$(dirname "$(realpath "$0")")/../src/store-sync/fresh.sh"; cmd_fresh "$@" ;;
+  fresh | merge-hold) v="cmd_${1//-/_}"; . "$(dirname "$(realpath "$0")")/../src/store-sync/$1.sh"; shift; "$v" "$@" ;;   # verbs kept in their own file
   merge-derived) shift; cmd_merge_derived "$@" ;;
   merge-item) shift; cmd_merge_item "$@" ;;
   merge-note) shift; cmd_merge_note "$@" ;;
