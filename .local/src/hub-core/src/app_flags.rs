@@ -4,12 +4,23 @@
 //! agent-web tab, and checks a request against it (the app and flag are listed, the value is
 //! true or false, a guarded flag carries its confirmation) before any argv is built. A flag is a
 //! commit, not a live row: its rollout says whether the cluster already holds master's values.
+//!
+//! The same read cut to one app is that app's flags on its Releases page ([`of_app`]), and its
+//! size is the flag count on the project's Releases tab ([`counts`]). Releases names an app by its
+//! project and the flags by their home-config app directory, so the join is the channels: a
+//! channel pinned in `<flags repo>:<ref>:apps/<dir>/...` makes `apps/<dir>/flags.properties` its
+//! app's. A flag directory no channel pins (mem0) shows only on Releases > Flags.
+
+use std::collections::BTreeSet;
 
 use serde::{Deserialize, Serialize};
 
 use crate::display::Shown;
+use crate::links::{self, Kind};
 use crate::reading::State;
+use crate::releases::{App as RelApp, Releases};
 use crate::session_actions::{argv as argv_of, Runner};
+use agent_core::fmt::counted;
 
 /// The CLI the page runs.
 const CLI: &str = "app-flags";
@@ -241,6 +252,113 @@ pub fn read(runner: &dyn Runner) -> Page {
     page(read_raw(runner))
 }
 
+/// The home-config app directories `a`'s channels are pinned in, `repo` being the flags' repo
+/// (`owner/home-config`), whose last part the collector names a pinned source by.
+fn dirs(repo: &str, a: &RelApp) -> BTreeSet<String> {
+    let key = format!("{}:", repo.rsplit('/').next().unwrap_or(repo));
+    a.channels
+        .iter()
+        .filter_map(|c| {
+            let (_, path) = c.pinned.source.strip_prefix(&key)?.split_once(':')?;
+            let (dir, _) = path.strip_prefix("apps/")?.split_once('/')?;
+            Some(dir.to_string())
+        })
+        .collect()
+}
+
+impl Page {
+    /// The page cut to one Releases app: the flag files of the directories its channels pin and
+    /// the in-app flag screens named for it.
+    pub fn of(&self, a: &RelApp) -> Page {
+        let dirs = dirs(&self.repo, a);
+        let mine = |path: &str| {
+            path.strip_prefix("apps/")
+                .and_then(|p| p.split_once('/'))
+                .is_some_and(|(d, _)| dirs.contains(d))
+        };
+        Page {
+            error: self.error.clone(),
+            repo: self.repo.clone(),
+            git_ref: self.git_ref.clone(),
+            apps: self
+                .apps
+                .iter()
+                .filter(|f| mine(&f.path))
+                .cloned()
+                .collect(),
+            links: self
+                .links
+                .iter()
+                .filter(|l| l.app == a.project)
+                .cloned()
+                .collect(),
+        }
+    }
+
+    /// How many flags the page lists.
+    pub fn flags(&self) -> usize {
+        self.apps.iter().map(|a| a.items.len()).sum()
+    }
+}
+
+/// `#releases/apps/<app>`'s Flags: the page cut to `app`, or why it cannot be (Releases did not
+/// read, or has no such app).
+pub fn of_app(p: &Page, rel: &Releases, app: &str) -> Result<Page, String> {
+    match rel.apps.iter().find(|a| a.project == app) {
+        Some(a) => Ok(p.of(a)),
+        None if rel.apps.is_empty() && !rel.errors.is_empty() => Err(rel.errors.join("; ")),
+        None => Err(format!("Releases has no app {app}")),
+    }
+}
+
+/// One app's flags on the project's Releases tab: a count that links to the app's page.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Count {
+    pub app: String,
+    pub flags: usize,
+    /// `13 flags`, `11 flags, in-app flags`, `in-app flags` or `no flags`.
+    pub text: String,
+    /// The app's page, where the flags are listed and flipped.
+    pub href: String,
+}
+
+/// The counts of every app the project's Releases tab lists (`version_page::owned`), or why the
+/// flags did not read.
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
+pub struct Counts {
+    pub error: Option<String>,
+    pub apps: Vec<Count>,
+}
+
+pub fn counts(p: &Page, rel: &Releases, project: &str) -> Counts {
+    if let Some(e) = &p.error {
+        return Counts {
+            error: Some(e.clone()),
+            apps: vec![],
+        };
+    }
+    let apps = crate::version_page::owned(rel, project)
+        .into_iter()
+        .map(|a| {
+            let mine = p.of(a);
+            let flags = mine.flags();
+            let text = match (flags, mine.links.is_empty()) {
+                (0, true) => "no flags".to_string(),
+                (0, false) => "in-app flags".to_string(),
+                (n, true) => counted(n, "flag"),
+                (n, false) => format!("{}, in-app flags", counted(n, "flag")),
+            };
+            Count {
+                app: a.project.clone(),
+                flags,
+                text,
+                href: links::Link::to(Kind::App, a.project.clone()).href(),
+            }
+        })
+        .collect();
+    Counts { error: None, apps }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -317,6 +435,77 @@ mod tests {
             [Some(true), Some(false), None]
         );
         assert_eq!(p.links[0].url, "https://x.test");
+    }
+
+    /// A Releases read whose `game` pins `apps/a` (twice) in the flags' repo and `apps/b` in
+    /// another repo, and whose `other` pins nothing.
+    fn rel() -> Releases {
+        let pinned = |source: &str| crate::releases::Release {
+            pinned: crate::releases::Side {
+                source: source.into(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let app = |project: &str, sources: &[&str]| RelApp {
+            project: project.into(),
+            channels: sources.iter().map(|s| pinned(s)).collect(),
+            ..Default::default()
+        };
+        Releases {
+            apps: vec![
+                app(
+                    "game",
+                    &[
+                        "r:forgejo/master:apps/a/kustomization.yaml",
+                        "r:forgejo/master:apps/a/kustomization.yaml",
+                        "platform:main:apps/b/deploy.yaml",
+                        "github deployments",
+                    ],
+                ),
+                app("pmp", &["none"]),
+            ],
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn an_app_gets_the_flag_files_its_channels_pin_in_the_flags_repo_and_its_links() {
+        let p = page(Ok(raw()));
+        let r = rel();
+        let game = of_app(&p, &r, "game").unwrap();
+        assert_eq!(
+            game.apps.iter().map(|a| a.app.as_str()).collect::<Vec<_>>(),
+            ["a"]
+        );
+        assert_eq!(game.flags(), 3);
+        assert!(game.links.is_empty());
+        let pmp = of_app(&p, &r, "pmp").unwrap();
+        assert!(pmp.apps.is_empty());
+        assert_eq!(pmp.links[0].url, "https://x.test");
+        assert!(of_app(&p, &r, "nope").unwrap_err().contains("no app nope"));
+        let unread = Releases {
+            errors: vec!["release-state show: gone".into()],
+            ..Default::default()
+        };
+        assert_eq!(
+            of_app(&p, &unread, "game").unwrap_err(),
+            "release-state show: gone"
+        );
+    }
+
+    #[test]
+    fn a_project_counts_each_app_and_links_its_page() {
+        let c = counts(&page(Ok(raw())), &rel(), "game");
+        assert_eq!(c.error, None);
+        assert_eq!(c.apps.len(), 1);
+        assert_eq!((c.apps[0].flags, c.apps[0].text.as_str()), (3, "3 flags"));
+        assert_eq!(c.apps[0].href, "#releases/apps/game");
+        let pmp = counts(&page(Ok(raw())), &rel(), "pmp");
+        assert_eq!(pmp.apps[0].text, "in-app flags");
+        let down = counts(&page(Err("no token".into())), &rel(), "game");
+        assert_eq!(down.error.as_deref(), Some("no token"));
+        assert!(down.apps.is_empty());
     }
 
     #[test]

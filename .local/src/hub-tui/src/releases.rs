@@ -9,6 +9,7 @@ use hub_core::app_status::AppStatus;
 use hub_core::builds::Builds;
 use hub_core::lanes::Flow;
 use hub_core::layout;
+use hub_core::links::{Kind, Link};
 use hub_core::releases::{App, Changelog, Deploy, Level, Release, Releases, STALE_SECS};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -574,7 +575,8 @@ fn builds_line(n: usize, live: usize) -> String {
 }
 
 /// The pane: the app's word and its channels, the headline env's channels, the other envs under
-/// a fold (`others` unfolds them), then the app's changelog (`cl`, None while it is being read).
+/// a fold (`others` unfolds them), then the app's changelog (`cl`, None while it is being read),
+/// then where its flags are.
 pub fn detail(
     a: &App,
     others: bool,
@@ -739,6 +741,18 @@ pub fn detail(
             }
         }
     }
+    // Its flags are Forgejo's and the cluster's reads, which only agent-web makes (flags_lines).
+    let flags = format!(
+        "on its agent-web page only, {}",
+        Link::to(Kind::App, a.project.clone()).href()
+    );
+    out.extend(wrapped(
+        &format!("  {:<LABEL$} ", "Flags"),
+        &flags,
+        p.dim(),
+        p,
+        w,
+    ));
     out
 }
 

@@ -4,7 +4,7 @@
 // and sorts by the view in the URL. A row opens the app's page, `#releases/apps/<name>`
 // (links::Kind::App), in place of the table: its status (Gatus checks, uptime, incidents), its
 // headline env's channels, the other envs in a
-// fold under them, its releases, builds and changelog. A new snapshot pushes the `releases` event.
+// fold under them, its releases, builds and changelog, and its flags. A new snapshot pushes the `releases` event.
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the head, the
 // table or an app's page) and Flow (swimlanes, hub_core::lanes), the strip above them. Release runs
 // are Infra's Runs with the release facet: the Apps footer counts them and links there.
@@ -88,7 +88,7 @@ const chTable = (rows) => `<div class="scroll"><table class="tbl">${CH_HEAD}${ro
 
 // An app's page: its header with the way back to the table and to its Projects card, its status
 // (appStatus), then its headline env's channels, the other envs in a fold that starts open, its release history, its
-// builds and what the picked tag shipped. An app the snapshot does not have says so.
+// builds and what the picked tag shipped, then its flags (appFlags). An app the snapshot does not have says so.
 function appPage(d) {
   const name = relApp(), view = st.views.releases;
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
@@ -100,7 +100,7 @@ function appPage(d) {
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
   return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> <span class="${levelClass(a.level)}">${esc(a.status_text)}</span></span><span>${back}${project}</span></div>` +
-    `${down}${appStatus()}${secHead("", "Channels")}<div class="panel">${appDetail(a)}</div>`;
+    `${down}${appStatus()}${secHead("", "Channels")}<div class="panel">${appDetail(a)}</div>${appFlags()}`;
 }
 
 function appDetail(a) {
@@ -397,15 +397,20 @@ function flagsApp(a) {
   return cfold("flags:" + a.app, sum, `<div class="sdet">${inner}</div>`, REL_OPEN);
 }
 
+// A read's flags: how a flip lands, each flag file's fold and the in-app flag screens. Releases >
+// Flags draws every app's, an app's page its own.
+function flagsBody(d) {
+  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
+  return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
+    `${d.apps.map(flagsApp).join("")}${links}</div>`;
+}
+const flagsStale = (err) => (err ? errPanel(`The last read failed, these are from an earlier one: ${err}`, { card: true }) : "");
+
 function relFlagsBlock() {
   const d = flst.data;
   if (!d) return readPanel(flst.err, "Reading the app flags...");
-  const stale = flst.err ? errPanel(`The last read failed, these are from an earlier one: ${flst.err}`, { card: true }) : "";
   if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
-  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
-  return secHead("flags", "Flags", d.apps.length) + stale +
-    `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
-    `${d.apps.map(flagsApp).join("")}${links}</div>`;
+  return secHead("flags", "Flags", d.apps.length) + flagsStale(flst.err) + flagsBody(d);
 }
 
 const flagsRefresh = coalesce(async () => {
@@ -415,7 +420,9 @@ const flagsRefresh = coalesce(async () => {
 
 // A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
 async function flagsFlip(key, to) {
-  const [app, name] = key.split("/"), it = flst.data?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
+  const [app, name] = key.split("/");
+  const find = (d) => d?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
+  const it = find(relPage() ? afst.data : flst.data);
   if (!it) return;
   if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
   flst.busy = key; flst.msg[key] = "";
@@ -423,9 +430,35 @@ async function flagsFlip(key, to) {
   try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
   catch (e) { flst.msg[key] = e.message; }
   flst.busy = "";
-  flagsRefresh();
+  if (relPage()) refreshAppFlags(); else flagsRefresh();
 }
 const pollFlags = poll("releases", flagsRefresh, REL_FLAGS_REFRESH_MS, relFlagsOn);
+
+// An app's page lists its own flags (/api/settings/apps?app=, hub_core::app_flags::of_app): the
+// flag files its channels are pinned beside, flipped as on Releases > Flags. Read when the page
+// opens and at the Flags tab's cadence while it shows; a read that lands after another page
+// opened is dropped.
+const afst = { page: "", data: null, err: null };
+const appFlagsOn = () => st.tab === "releases" && !!relPage() && !relVer();
+const refreshAppFlags = coalesce(async () => {
+  const app = relApp(), page = st.page;
+  if (!appFlagsOn() || afst.page !== page) return;
+  let data = null, err = null;
+  try { data = await api("/api/settings/apps?app=" + encodeURIComponent(app)); } catch (e) { err = e.message; }
+  if (afst.page !== page) return;
+  if (data) afst.data = data;
+  afst.err = err;
+  if (st.page === page) relst.render();
+});
+const pollAppFlags = poll("releases", refreshAppFlags, REL_FLAGS_REFRESH_MS, appFlagsOn);
+
+function appFlags() {
+  const d = afst.data, all = `<a href="${esc(hrefTo("section", "releases/flags"))}">Releases &gt; Flags</a>`;
+  if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
+  if (d.error) return secHead("", "Flags", 0) + errPanel(d.error, { card: true });
+  if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
+  return secHead("", "Flags", d.apps.length) + flagsStale(afst.err) + flagsBody(d);
+}
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
 // through Prometheus, which has no push, so the open page re-reads on this cadence.
@@ -654,11 +687,13 @@ TABS.releases = {
   show() {
     const page = relDetail() ? st.page : "";
     if (page !== apst.page) Object.assign(apst, { page, data: null, err: null });
+    if (page !== afst.page) Object.assign(afst, { page, data: null, err: null });
     if (page !== rlst.page) { Object.assign(rlst, { page, data: null, err: null }); if (relVer()) refreshRelease(); }
     if (page !== vrst.page) { Object.assign(vrst, { page, data: null, err: null }); if (relVersion()) refreshVersion(); }
     relFeed.show(true); ageReleases(); pollAppPage();
     if (relFlowOn()) relFlowFeed.show(!relFlow.data);
     if (relFlagsOn()) pollFlags();
+    if (appFlagsOn()) pollAppFlags();
   },
   inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); if (id === "flags") pollFlags(); },
   onEvent(ev) { relFeed.onEvent(ev); relFlowFeed.onEvent(ev); },
