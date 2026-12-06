@@ -669,22 +669,25 @@ rerun_item() {
   assert_equal "$(grep -c '"verdict":"failed"' "$VERDICTS")" 1
 }
 
-@test "reap settle: a hold already set is kept, and a failed retag releases only the hold it set" {
+@test "reap settle: a failed unfile leaves each row on its gate, and the next reap unfiles it" {
   settle_fixture
   row game agent gm-1 "- [ ] feat(game): held by a person $T #ask/hold1/b <!-- id:gm-1 -->"
-  row game agent gm-2 "- [ ] feat(game): fresh hold $T #ask/mint1/a <!-- id:gm-2 -->"
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.real"
-  stub notes '[[ " $* " == *" --agent tag "* ]] && exit 1; exec notes.real "$@"'
-  HELD=row-gm-1 run settle_answered_gates
+  row game agent gm-2 "- [ ] feat(game): fresh key $T #ask/mint1/a <!-- id:gm-2 -->"
+  touch "$NOTES_FIXTURE/unfile.fail"
+  run settle_answered_gates
   assert_success
-  assert_output --partial 'could not retag game row gm-1 from #ask/hold1/b to #hold/row-gm-1'
-  run grep -E '^agent-hold (set|release) row-gm-1' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  grep -q '^agent-hold set row-gm-2 ' "$NOTES_FIXTURE/calls.log"
-  grep -q '^agent-hold release row-gm-2$' "$NOTES_FIXTURE/calls.log"
-  # both rows keep their gate, so the next reap tries again
-  grep -q '#ask/hold1/b <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
-  grep -q '#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  assert_output --partial 'could not unfile game row gm-1 to its Inbox (the human answered'
+  assert_output --partial 'could not unfile game row gm-2 to its Inbox (the human answered'
+  # both rows keep their gate, and neither reached the Inbox, so the next reap tries again
+  grep -q $'\t- \\[ \\] .*#ask/hold1/b <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent"
+  grep -q $'\t- \\[ \\] .*#ask/mint1/a <!-- id:gm-2 -->' "$NOTES_FIXTURE/rows.game.agent"
+  ! grep -qs '(was gm-' "$NOTES_FIXTURE/inbox.game" || fail "a refused unfile wrote the Inbox"
+  rm "$NOTES_FIXTURE/unfile.fail"
+  run settle_answered_gates
+  assert_success
+  grep -q '(was gm-1)' "$NOTES_FIXTURE/inbox.game"
+  grep -q '(was gm-2)' "$NOTES_FIXTURE/inbox.game"
+  ! grep -q '^agent-hold ' "$NOTES_FIXTURE/calls.log" || fail "settle set a hold"
 }
 
 @test "reap settle: a re-post whose retag failed is kept, and the next pass gates the row on it instead of asking again" {

@@ -363,11 +363,7 @@ cmd_run() {
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
-  # Each skip takes the exit its rule names (the Inbox, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || stage_held promote >/dev/null || skip_exits; pass_mark exits
-  # Every pass records each row's owner (row_state_write), which starved reads; route moves the unowned
-  # ones only when DISPATCH_ROUTE=1 and promote is not held.
-  [ "$DRY" = 1 ] || ! row_state_write || [ "$DISPATCH_ROUTE" != 1 ] || stage_held promote >/dev/null || route_rows "$ROW_STATE"; pass_mark route
+  [ "$DRY" = 1 ] || exits_pass; pass_mark route   # a dry run only reads
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside

@@ -564,6 +564,16 @@ cmd_route() {
   return "$rc"
 }
 
+# exits_pass -- the run pass's exits: each skip takes the exit its rule names (skip_exits: the Inbox, the human, a gate)
+# unless promote is held; then the pass records each row's owner (row_state_write), which starved reads, and route_rows
+# moves the unowned ones only when DISPATCH_ROUTE=1 and promote is not held.
+exits_pass() {
+  stage_held promote >/dev/null || skip_exits; pass_mark exits
+  row_state_write || return 0
+  [ "$DISPATCH_ROUTE" = 1 ] || return 0
+  stage_held promote >/dev/null || route_rows "$ROW_STATE"
+}
+
 # route_rows <row-state json file> [--dry-run] -- each row the record reads unowned taken to its owner (QUEUE.md, Board
 # contract): a shaping row unfiled to its project's Inbox, where the planner shapes it; a human row with no gate of its
 # own (a kind turned off, a park) put to the human by one start/drop gate ask (ask_gate_row), any other answer to which

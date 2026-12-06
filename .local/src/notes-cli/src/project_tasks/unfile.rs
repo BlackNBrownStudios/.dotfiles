@@ -17,13 +17,7 @@ pub fn unfile(
     why: &str,
     lane: Lane,
 ) -> Result<i32> {
-    if !md::is_row_id(id) {
-        bail!("unfile takes a row id such as ar-142, not '{id}'");
-    }
-    let why = why.trim();
-    if why.is_empty() {
-        bail!("unfile needs --why: what the row needs before it is work");
-    }
+    let why = closing::id_and_why("unfile", id, why, "what the row needs before it is work")?;
     let Some((_, content)) = sheet_and_content(p, name, lane)? else {
         eprintln!("'{name}' has no {} sheet", lane.name());
         return Ok(1);
