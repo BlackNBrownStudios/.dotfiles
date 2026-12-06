@@ -421,6 +421,7 @@ phases_resolve() {
        | if length == 1 then .[0] else null end]
     | if any(.[]; . == null) then "?" else "\(map(.n | tostring) | join(" "))\t\(map(.name | phase_key) | tojson)" end' 2>/dev/null)" || return 0
   if [ "$now" = "?" ]; then
+    [ -z "${AQ_RESOLVE_QUIET-}" ] || return 0
     echo "agent-queue: $slug: a phase line it was filed for is gone from $plan, or written twice, so phases: $cur is kept (agent-queue set $slug phases=<N>)" >&2
     return 0
   fi
@@ -443,15 +444,19 @@ phases_resolve() {
 # plan_groups as add_plan reads it: (independent) none, (after N; ...) phase N's item, no marker the open phase
 # before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
 # P<N>-labelled line, since an unlabelled line's number moves when lines go in above it; a named phase on an
-# unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is. Succeeds
-# when it wrote after:.
+# unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is, and so
+# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. Succeeds when it wrote after:.
 phase_after() {
   local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new
   slug="$(fm_get "$f" slug)"
   [[ "$first" =~ ^[0-9]+$ && "$slug" =~ ^(.+)-p[0-9]+$ ]] || return 1
   prefix="${BASH_REMATCH[1]}"   # the last match is the slug's
-  # A plan whose markers do not parse gives no wait to follow: after: stays.
-  groups="$(plan_groups "$plan" 2>/dev/null)" || return 1
+  [ -z "$(fm_get "$f" after_by_hand)" ] || return 1
+  # A plan whose markers do not parse gives no wait to follow: after: stays, and a reader is told why.
+  if ! groups="$(plan_groups "$plan" 2>&1)"; then
+    [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: is kept, as the markers of $plan do not parse: ${groups##*agent-queue: }" >&2
+    return 1
+  fi
   want="$(jq -r --argjson n "$first" '. as $g
     | [range(length) | select(any($g[.].phases[]; . == $n))] | first
     | if . == null then "?" else . as $i | $g[$i].dep
@@ -470,7 +475,8 @@ phase_after() {
   sib=''
   for n in $want; do
     if [[ "$labelled" != *" $n "* ]] || [ -z "$(find_item "$prefix-p$n" any)" ]; then
-      echo "agent-queue: $slug: its line in $plan waits on phase $n, which has no P$n label or no item $prefix-p$n, so after: ${cur:-none} is kept" >&2
+      [ -n "${AQ_RESOLVE_QUIET-}" ] ||
+        echo "agent-queue: $slug: its line in $plan waits on phase $n, which has no P$n label or no item $prefix-p$n, so after: ${cur:-none} is kept" >&2
       return 1
     fi
     sib+="${sib:+ }$prefix-p$n"
@@ -482,10 +488,11 @@ phase_after() {
 
 # phases-resolve --all -- phases_resolve on every queued and waiting plan item, each under the lock:
 # fleet-dispatch reap runs it once a pass, so an edited plan line reaches its item with no reader (ar-7789).
+# It says only what it changed: a line it cannot follow is said by show and the start, not on every pass.
 cmd_phases_resolve() {
   [ "${1:-}" = --all ] && [ $# = 1 ] || die "usage: agent-queue phases-resolve --all"
   [ -d "$AQ_DIR" ] || return 0
-  local slug f
+  local slug f AQ_RESOLVE_QUIET=1
   while IFS= read -r slug; do
     [ -n "$slug" ] || continue
     lock

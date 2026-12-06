@@ -2,8 +2,8 @@
 # A queued plan phase follows its plan line as it reads now (ar-7789): `agent-queue phases-resolve --all`, which
 # fleet-dispatch reap runs once a pass, finds each item's line by its words without wait markers, else by its
 # P<N> label, rewrites phase_keys: to the line, and sets a queued item's after: entries for its plan's other
-# phases to what the line's marker says. Negative control: at the commit before this test, the marker edit
-# printed "a phase line it was filed for is gone" and left after: naming mp-p3.
+# phases to what the line's marker says. Before it, the old key kept the marker, so the edit read as the line
+# gone and after: kept naming mp-p3. Negative control: a label really gone leaves the item as it is.
 
 setup() {
   load '../../vendor/bats-support/load'
@@ -69,11 +69,29 @@ field() { sed -n "s/^$2: //p" "$AGENT_QUEUE_DIR/$1"/*-"$3".md; }
   [ "$(field queued after mp-p4)" = 'ext-1 mp-p3' ]
 }
 
-@test "negative: a label really gone from the plan keeps the item as it is and says so" {
+@test "negative: a label really gone from the plan keeps the item as it is" {
   plan '- [ ] P5: docs'
   run agent-queue phases-resolve --all
   assert_success
-  assert_output --partial "mp-p4: a phase line it was filed for is gone from $PLAN"
   [ "$(field queued phase_keys mp-p4)" = '["P4: wire the inbox (after P3; needs the return path P3 adds)"]' ]
   [ "$(field queued after mp-p4)" = 'ext-1 mp-p3' ]
+}
+
+@test "an after: set by hand on a plan item stays: the sweep does not undo it from the marker" {
+  plan '- [ ] P4: wire the inbox (independent)' '- [ ] P5: docs'
+  agent-queue set mp-p4 after=mp-p3 >/dev/null
+  run agent-queue phases-resolve --all
+  assert_success
+  refute_output --partial "after:"
+  [ "$(field queued after mp-p4)" = mp-p3 ]
+  [ "$(field queued phase_keys mp-p4)" = '["P4: wire the inbox"]' ]
+}
+
+@test "the sweep is quiet on a line it cannot follow; show says it" {
+  plan '- [ ] P5: docs'
+  run agent-queue phases-resolve --all
+  assert_success
+  assert_output ''
+  run agent-queue show mp-p4
+  assert_output --partial "mp-p4: a phase line it was filed for is gone from $PLAN"
 }
