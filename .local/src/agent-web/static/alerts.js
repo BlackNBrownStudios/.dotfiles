@@ -135,7 +135,7 @@ async function releaseHold(btn, key) {
 function alertsBody(d) {
   const t = d.table, rows = d.rows || [];
   return rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, ALERT_COLS)}${rows.map(alertRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, ALERT_COLS), rows.map(alertRow))
     : `<div class="panel">${t.total ? "No firing row matches." : "Nothing is firing."}</div>`;
 }
 
@@ -146,7 +146,7 @@ function alertPages(a) {
   const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
-    `<table class="tbl"><tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>${rows}</table></div></td></tr>`;
+    tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) + `</div></td></tr>`;
 }
 
 // Fixes: each red the triage queued as a fix in the window, open worst first; the settled fold to a count.
@@ -176,8 +176,8 @@ const HIST_COLS = { when: ["when", "n"], verb: ["verb"], text: ["text"] };
 function historyBody(d) {
   const t = d.history_table, rows = d.history || [], older = d.counts.history_older;
   const more = older ? `<div class="muted more">+${older} older on <a href="${hrefTo("section", "log/actions")}">Log</a></div>` : "";
-  return (rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, HIST_COLS)}${rows.map((a) =>
-    `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(a.text)}</td></tr>`).join("")}</table></div>`
+  return (rows.length ? tblPanel(tblHead(t, HIST_COLS), rows.map((a) =>
+    `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(a.text)}</td></tr>`))
     : `<div class="panel muted">${t.total ? "No page matches." : "No alert paged this week."}</div>`) + more;
 }
 const alertsHistory = (d, html) => innerWrap("alerts", "history",
@@ -189,7 +189,7 @@ function alertsPending(p) {
   if (!p.length) return alActMsg("flush", "");
   const rows = p.map((x) => `<tr><td class="n">${esc(x.at)}</td><td class="muted">${esc(x.priority)}</td><td class="wrap">${esc(shownFull(x.title))}</td></tr>`).join("");
   return `<div class="panel"><div class="set-row"><span class="warn">${p.length} page${p.length === 1 ? "" : "s"} waiting for ntfy</span> ${alActButton("flush", "")}</div>${alActMsg("flush", "")}` +
-    `<table class="tbl"><tr><th class="n" data-role="glance">raised</th><th data-role="glance">priority</th><th data-role="lead">page</th></tr>${rows}</table></div>`;
+    tblTable(`<tr><th class="n" data-role="glance">raised</th><th data-role="glance">priority</th><th data-role="lead">page</th></tr>`, rows) + `</div>`;
 }
 
 // Watches: every one, tripped and failing first (the reader's order). The state tiles say how many
@@ -197,9 +197,9 @@ function alertsPending(p) {
 const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], project: ["project"], system: ["system"], since: ["since", "n"], lastrun: ["last run", "n"], place: ["where"] };
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
-  return rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, WATCH_COLS)}` +
+  return rows.length ? tblPanel(tblHead(t, WATCH_COLS),
     rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
-      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)).join("") + `</table></div>`
+      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)))
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }
 function alertsWatches(d, html) {

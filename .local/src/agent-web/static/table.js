@@ -149,6 +149,25 @@ function tblHead(t, labels, fixed = false) {
   }).join("") + "</tr>" + filters;
 }
 
+// One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
+// list with no view to change; "" for a key/value table with no header) and its rows, one string or
+// a list of row strings. `cls` adds the
+// table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
+// card) is this alone; every data table a page draws comes from here or tblPanel, and
+// tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.
+function tblTable(head, rows, cls = "", id = "") {
+  return `<table class="tbl${cls ? " " + cls : ""}"${id ? ` id="${esc(id)}"` : ""}>${head}${Array.isArray(rows) ? rows.join("") : rows}</table>`;
+}
+
+// The same table in the panel that scrolls a wide one sideways. `cls` adds the panel's own class
+// (`sched`). In `o`: `lead` and `tail` are drawn inside the panel before and after the table (a
+// window line, an error line, the rows a table leaves out), `data` writes the panel's data-*
+// attributes (`{ tbl: "sp" }`), and `table` and `id` are tblTable's `cls` and `id`.
+function tblPanel(head, rows, cls = "", o = {}) {
+  const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
+  return `<div class="panel scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+}
+
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
 // last and nearby pages, next, and which rows are on screen. Each button is a view patch {pg}
 // (tblPatch); page 1 is the bare view. Nothing when every row came.
