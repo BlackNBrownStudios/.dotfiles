@@ -63,7 +63,7 @@ const md = (() => {
     const align = cells(sep).map((c) => (c.startsWith(":") && c.endsWith(":") ? "center" : c.endsWith(":") ? "right" : ""));
     const td = (tag, c, i) => `<${tag}${align[i] ? ` style="text-align:${align[i]}"` : ""}>${inline(c)}</${tag}>`;
     const tr = (tag) => (row) => `<tr>${head.map((_, i) => td(tag, row[i] || "", i)).join("")}</tr>`;
-    return `<div class="md-table"><table><thead>${tr("th")(head)}</thead><tbody>${rows.map(tr("td")).join("")}</tbody></table></div>`;
+    return `<div class="md-table kb-scroll"><table><thead>${tr("th")(head)}</thead><tbody>${rows.map(tr("td")).join("")}</tbody></table></div>`;
   }
 
   // A run of list items, nested by indent. Each item is [indent, ordered, start, text, line].

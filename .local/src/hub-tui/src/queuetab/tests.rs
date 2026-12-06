@@ -985,7 +985,6 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
                 problems: vec![],
                 moves: vec![],
                 said: vec![],
-                actions: vec![],
             })
             .collect(),
         ..hub_core::flow::Rail::default()

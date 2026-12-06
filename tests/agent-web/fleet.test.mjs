@@ -104,7 +104,7 @@ test("Log lists every answer verdict with why and what you did, under tiles the 
   assert.match(h, /<td>ship_deploy<\/td>/);
   assert.match(h, /class="cchip bad">b</);
   // The tiles are the server's counts over all 120 verdicts, and the head says the count.
-  assert.match(h, /<div data-tbl="v"><div id="verd-tiles"><div class="kb-tiles stiles">/);
+  assert.match(h, /<div data-tbl="v"><div id="verd-tiles"><div class="kb-tiles stiles kb-scroll">/);
   assert.match(h, /<button class="kb-tile" data-tone="bad" data-ts="wrong"><span class="tl">WRONG<\/span><span class="tv">7<\/span><\/button>/);
   assert.match(h, /data-ts="would answer"><span class="tl">WOULD ANSWER<\/span><span class="tv">50<\/span>/);
   assert.match(h, /Answer judge <span class="n">120<\/span><\/h3>/);
@@ -532,7 +532,7 @@ test("an unknown runner shows the server's words, and a judge page carries the m
   assert.match(j, /<span class="tl">AGREE<\/span>/);
   assert.match(j, /land it\?/);
   // Its verdicts are the same table: tiles counted on the server, a tile a `v` key on Fleet's URL.
-  assert.match(j, /<div data-tbl="v"><div class="kb-tiles stiles">.*data-ts="passed"><span class="tl">PASSED<\/span><span class="tv">30<\/span>/);
+  assert.match(j, /<div data-tbl="v"><div class="kb-tiles stiles kb-scroll">.*data-ts="passed"><span class="tl">PASSED<\/span><span class="tv">30<\/span>/);
   // The server sent the first page; the rest are Log's, under the same answer filter.
   assert.match(j, /<\/div><div class="muted more"><a href="#log\/verdicts">all 120 on Log<\/a><\/div>/);
   assert.doesNotMatch(j, /data-more="verdicts"|older/);

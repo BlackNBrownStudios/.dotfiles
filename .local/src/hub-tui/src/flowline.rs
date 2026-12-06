@@ -494,7 +494,6 @@ mod tests {
             problems: vec![],
             moves: vec![],
             said: vec![],
-            actions: vec![],
         }
     }
 

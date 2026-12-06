@@ -78,7 +78,7 @@ test("the dialog is a bottom sheet at the phone width ui.js names, with 16px fie
 
 // components.css: the primitives every site draws (README.md, Components), and agent-web on them.
 const awDir = new URL("../../.local/src/agent-web/", import.meta.url);
-const PRIMITIVES = ["kb-card", "kb-tiles", "kb-tile", "kb-badge"];
+const PRIMITIVES = ["kb-card", "kb-tiles", "kb-tile", "kb-badge", "kb-scroll"];
 
 test("components.css defines each primitive and its tones from tokens.css alone, with a phone block", () => {
   const css = read("components.css");
@@ -94,12 +94,12 @@ test("agent-web loads components.css and draws the kit's names, never its own co
     "components.css loads after ui.css and before app.css, so a site's own rule wins");
   const app = readFileSync(new URL("static/app.css", awDir), "utf8");
   // NEGATIVE CONTROL: the old names were agent-web's own copies; a selector for one is a second definition.
-  assert.equal(app.match(/(?<![\w-])\.(card|tiles|tile|badge)(?![\w-])/g), null, "app.css styles the old names");
+  assert.equal(app.match(/(?<![\w-])\.(card|tiles|tile|badge|scroll)(?![\w-])/g), null, "app.css styles the old names");
   for (const c of PRIMITIVES) assert.doesNotMatch(app, new RegExp(`(^|\\n)\\.${c} \\{`), `app.css redefines .${c}; it belongs to components.css`);
   const dir = new URL("static/", awDir);
   for (const f of readdirSync(dir).filter((n) => n.endsWith(".js"))) {
     const src = readFileSync(new URL(f, dir), "utf8").replace(/^\s*\/\/.*$/gm, "");
-    const old = [...src.matchAll(/class=\\?"([^"\\]*)/g)].flatMap((m) => m[1].split(/\s+/)).filter((c) => /^(card|tiles|tile|badge)$/.test(c));
+    const old = [...src.matchAll(/class=\\?"([^"\\]*)/g)].flatMap((m) => m[1].split(/\s+/)).filter((c) => /^(card|tiles|tile|badge|scroll)$/.test(c));
     // A class list passed as an argument or a default (fold("card rd"), cls = "card muted").
     const passed = [...src.matchAll(/["'`]((?:card|tiles|tile|badge)(?: [a-z][\w-]*)*)["'`]/g)].map((m) => m[1]);
     assert.deepEqual([...old, ...passed], [], `${f} draws ${[...old, ...passed].join(", ")}; use the kit's kb- names`);

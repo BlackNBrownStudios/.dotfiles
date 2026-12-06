@@ -549,7 +549,7 @@ const innerStrip = (tab, flagged, counts) => stripHtml(INNER_TABS[tab].tabs, inn
 // its department chips). A count comes from `flagged` (section ids) or from `counts` by id, and
 // shows only above zero, and its button's title says what it counts.
 function stripHtml(tabs, on, attr, flagged, counts) {
-  return `<div class="seg fseg istrip" role="tablist">` + tabs.map(([id, title, secs]) => {
+  return `<div class="seg fseg istrip kb-scroll" role="tablist">` + tabs.map(([id, title, secs]) => {
     const n = (counts && counts[id]) || secs.filter((s) => (flagged || []).includes(s)).length;
     return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
   }).join("") + `</div>`;
