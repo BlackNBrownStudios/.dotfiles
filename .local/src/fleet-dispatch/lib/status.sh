@@ -262,19 +262,15 @@ board_starved() {
 # (Sentinel's UNKNOWN). Event-free by necessity: an unowned row has no event, so the watch sprint-stalled
 # samples it. Why: on 2026-11-21 v0.5.5 held 25 open rows, none queued, and nothing paged (ar-4333).
 cmd_sprint_stalled() {
-  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked now first key project seen='' out='' keys='[]' last stopped n=0 pw
+  local seen_f="$DIR/sprint-stalled.tsv" verdicts="$VERDICTS" cands linked board now first key project seen='' out='' keys='[]' last stopped n=0 pw
   mkdir -p "$DIR"
   if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     rm -f "$seen_f"
     echo "promote or dispatch is held (agent-hold), so no sprint row is stalled"; return 0
   fi
-  load_gates
-  [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
-  linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$linked")
   # cmd_candidates reads an empty board or worker table as no rows, which would wipe the sightings.
-  notes board --json 2>/dev/null | jq -e 'has("sprints")' >/dev/null || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
-  [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
+  stall_reads linked board || return 2
+  jq -e 'has("sprints")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json failed or has no sprints"; return 2; }
   cands=$(VERDICTS=/dev/null SUGGEST=1 SPRINT_ONLY=1 cmd_candidates | jq -c 'select(.lane == "agent"
     and (.gate_wait // "") == "" and (.off // "") == "")')
   now=$(date +%s)
@@ -322,15 +318,16 @@ plan_wait() {
   printf '%s' "$s"
 }
 
-# stall_reads -- after load_gates, LINKED (one "<project>\t<key>" line per row a live queue item names in row: or takes:)
-# and BOARD (notes board --json) into its caller's locals: the reads every probe of open rows starts from. rc 2 with an
-# `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
+# stall_reads <linked var> <board var> -- after load_gates, sets the caller's two named locals: <linked var> to one
+# "<project>\t<key>" line per row a live queue item names in row: or takes:, <board var> to notes board --json; the reads every
+# probe of open rows starts from. rc 2 with an `unreadable:` line when one fails, or when no worker is configured (every row would read as no worker's).
 stall_reads() {
+  local -n sr_linked=$1 sr_board=$2
   load_gates
   [ -z "${GATES_FAILED:-}" ] || { echo "unreadable: $GATES_FAILED"; return 2; }
-  LINKED=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
-  LINKED=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$LINKED")
-  BOARD=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$BOARD" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
+  sr_linked=$(agent-queue list --json 2>/dev/null) || { echo "unreadable: agent-queue list --json failed"; return 2; }
+  sr_linked=$(jq -r 'select(.state != "done") | ([(.row // "") | select(. != "")] + [(.takes // "") | split(" ")[] | select(. != "")]) | .[] | sub(":"; "\t")' <<<"$sr_linked")
+  sr_board=$(notes board --json 2>/dev/null) && jq -e 'has("rows")' >/dev/null <<<"$sr_board" || { echo "unreadable: notes board --json failed or has no rows"; return 2; }
   [ -n "$(workers)" ] || { echo "unreadable: no workers in $DISPATCH_WORKERS"; return 2; }
 }
 
@@ -343,18 +340,18 @@ stall_reads() {
 # date, so nothing is stored between runs. A failed read is rc 2 `unreadable:` (Sentinel's UNKNOWN). Event-free
 # by necessity: an unowned row has no event, so the watch requested-stalled samples it.
 cmd_requested_stalled() {
-  local LINKED BOARD facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
+  local linked board facts stalled now n out='' max_h=72   # hours a human-asked row may sit unstarted before it is reported (priority.md: urgent means this week)
   if stage_held promote >/dev/null || stage_held dispatch >/dev/null; then
     echo "promote or dispatch is held (agent-hold), so no requested row is stalled"; return 0
   fi
-  stall_reads || return 2
+  stall_reads linked board || return 2
   asker_map
   now=$(date +%s)
   # Only the profiles the candidates walk (DISPATCH_PROFILES); a malformed date is skipped, not fatal to the read.
   stalled=$(jq -c --argjson askers "$ASKER_MAP" --argjson now "$now" --argjson max "$max_h" --arg profs " $DISPATCH_PROFILES " '
       .rows[] | select((.profile as $pf | $profs | contains(" \($pf) ")) and .lane == "agent" and .state == "open" and (.requested == true or ((.tags // []) | index("requested")) != null)
         and (($askers[.id // ""] // "") != "agent") and ((.since // "") | test("^[0-9]{4}-[0-9]{2}-[0-9]{2}$")))
-      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$BOARD") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
+      | {project, key: .id, since, h: (($now - (.since + "T00:00:00Z" | try fromdate catch $now)) / 3600 | floor)} | select(.h >= $max)' <<<"$board") || { echo "unreadable: the board feed could not be read for requested rows"; return 2; }
   [ -n "$stalled" ] || { echo "no open requested row has sat ${max_h}h unstarted"; return 0; }
   # The candidate and verdict maps are too big for an argument (the verdict cache is tens of thousands of lines), so they go in files.
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
@@ -366,7 +363,7 @@ cmd_requested_stalled() {
   jq -c 'select(.lane == "agent") | {key: "\(.project)\t\(.key)", value: "\(.verdict)\(if (.reason // "") != "" then ": \(.reason)" else "" end)"}' \
     "$VERDICTS" 2>/dev/null | jq -sc 'from_entries' > "$facts/last.json" || echo '{}' > "$facts/last.json"
   while IFS=$'\t' read -r project key h why; do
-    grep -qxF "$project"$'\t'"$key" <<<"$LINKED" && continue
+    grep -qxF "$project"$'\t'"$key" <<<"$linked" && continue
     [ -z "$(off_project "$project")" ] || continue
     n=$(( ${n:-0} + 1 )) out+="${out:+, }$key"
     echo "  $key ($project, ${h}h): $why"
@@ -430,22 +427,23 @@ def chain:
 # the kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails.
 # Report only: plan P3 returns each row to its project's Inbox, so the verb takes --dry-run alone until then.
 cmd_off_contract() {
-  local LINKED BOARD facts out bar a dry='' json=''
+  local linked board facts out bar a dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
   [ -n "$dry" ] || { echo "usage: fleet-dispatch off-contract --dry-run [--json] (report only: the return to the Inbox lands in plan P3)"; return 2; }
-  stall_reads || return 2
-  jq -e 'has("open_of")' >/dev/null <<<"$BOARD" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
+  stall_reads linked board || return 2
+  jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
   bar=$(sed -n 's/^board_unowned_rows_max=//p' <<<"$bar")
   [[ "${bar:=0}" =~ ^[0-9]+$ ]] || { echo "unreadable: board_unowned_rows_max in $KPI_THRESHOLDS is not a whole number ($bar)"; return 2; }
   facts=$(mktemp -d) || { echo "unreadable: no scratch dir"; return 2; }
   # shellcheck disable=SC2064
   trap "rm -rf '$facts'" RETURN
+  printf '%s\n' "$linked" > "$facts/linked.txt"
   off_contract_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
-    --slurpfile c "$facts/cands.json" --slurpfile pk "$facts/parks.json" --slurpfile g "$facts/gates.json" "$OFF_CONTRACT_JQ" <<<"$BOARD") ||
+    --slurpfile c "$facts/cands.json" --slurpfile pk "$facts/parks.json" --slurpfile g "$facts/gates.json" "$OFF_CONTRACT_JQ" <<<"$board") ||
     { echo "unreadable: the board feed could not be read for the contract"; return 2; }
   if [ -n "$json" ]; then
     printf '%s\n' "$out"
@@ -457,14 +455,13 @@ cmd_off_contract() {
 }
 
 # off_contract_facts <dir> -- what cmd_off_contract reads besides the board, as files (the candidate and verdict maps are
-# too big for an argument): linked.txt (LINKED), cands.json ({"<project>\t<key>": {off, nobody, plan, line, dsig}}, every
+# too big for an argument), beside the linked.txt its caller writes: cands.json ({"<project>\t<key>": {off, nobody, plan, line, dsig}}, every
 # row suggest lists, verdicts aside), parks.json (per row, the in-force verdicts that park it for good, as judged_keys reads
 # them: a skip with an exit, or failed runs held at DISPATCH_FIX_TRIES or by hold), gates.json (load_gates by tag, and
 # <tag>@<row> for a grant) and asks.txt (the open asks, read only when an #rbw/ gate waits, since that gate's clearer is an
 # ask the human answers). rc 2 with an `unreadable:` line when one fails.
 off_contract_facts() {
   local t rbw=''
-  printf '%s\n' "$LINKED" > "$1/linked.txt"
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {off, nobody, plan, line, dsig}}) | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
@@ -484,7 +481,7 @@ off_contract_facts() {
   done > "$1/gates.tsv"   # a redirect, not a pipe: the loop sets rbw in this shell
   jq -Rsc 'split("\n") | map(select(. != "") | split("\u001f") | {key: .[0], value: {st: .[1], why: .[2]}}) | from_entries' "$1/gates.tsv" > "$1/gates.json"
   : > "$1/asks.txt"
-  [ -z "$rbw" ] || agent-ask list --all --open > "$1/asks.txt" 2>/dev/null || { echo "unreadable: agent-ask list --all --open failed"; return 2; }
+  [ -z "$rbw" ] || open_asks > "$1/asks.txt" || { echo "unreadable: agent-ask list --all --open failed"; return 2; }
 }
 
 # idle-cap -- rc 1 when the fleet's live Claude sessions are at the pace target (pace_target, so the
