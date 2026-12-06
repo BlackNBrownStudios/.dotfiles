@@ -608,7 +608,7 @@ item_plan() {
 # candidate is older than the copy (an earlier run's plan of a reused slug, as item_plan rejects), the copy is all
 # there is.
 canonical_plan() {
-  local f="$1" b="${1##*/}" home="$HOME/.agent/plans" c r
+  local f="$1" b="${1##*/}" home="$PLANS_STORE" c r
   [[ "$f" == "$HOME"/.claude*/plans/*.md && -f "$f" ]] || { printf '%s\n' "$f"; return 0; }
   r="$(realpath -q -- "$f" 2>/dev/null)" || r="$f"
   [[ "$r" == "$home"/* ]] && { printf '%s\n' "$f"; return 0; }

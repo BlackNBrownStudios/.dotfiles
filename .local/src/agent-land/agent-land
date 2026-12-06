@@ -113,6 +113,8 @@ plan_store_ready || exit 2
 . "$LAND_BIN/../lib/settings.sh"
 # shellcheck source=../lib/watch-item.sh
 . "$LAND_BIN/../lib/watch-item.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$LAND_BIN/../lib/agent-store.sh"   # store_dir: the handoff note's store (wait_handoff)
 # shellcheck source=../lib/ask-store.sh
 . "$LAND_BIN/../lib/ask-store.sh"
 # shellcheck source=../lib/moved-misses-pick.sh

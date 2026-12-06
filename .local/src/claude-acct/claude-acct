@@ -136,6 +136,8 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "${CHAIN_EVENT_LIB:-$ACCT_BIN/../lib/chain-event.sh}"
 # shellcheck source=../lib/audit.sh
 . "$ACCT_BIN/../lib/audit.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$ACCT_BIN/../lib/agent-store.sh"   # store_dir: the parked ledgers, plans_store
 # shellcheck source=../lib/tmux-pane.sh
 . "$ACCT_BIN/../lib/tmux-pane.sh"   # leave_mode
 # shellcheck source=../lib/tmux-servers.sh
@@ -317,7 +319,7 @@ TRUST_CURSOR=$'\xe2\x9d\xaf'
 # tokens were such wakes on sessions waiting on CI). park exits it and writes a ledger with
 # what unpark needs; unpark resumes it in the same pane on the account best() names then.
 # move is park and unpark back to back, so there is one exit path and one resume path.
-PARKED="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
+PARKED="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 
 # Sourceable for tests; the dispatch runs only when executed.
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0

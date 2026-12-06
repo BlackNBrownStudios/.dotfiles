@@ -85,6 +85,18 @@ writer() {
   assert_output --partial "lower paths_pinned"
 }
 
+@test "the paths count catches \"\$HOME\"/.agent and a \".agent/<store>\" string, and passes a plain .agent word" {
+  printf 'ls "$HOME"/.agent/holds/*.md\n' >"$R/.local/bin/quoted-home"
+  printf 'p = os.path.join(HOME, ".agent/holds")\n' >"$R/.local/src/tool/joined.py"
+  printf 'echo "an .agent dir"\n' >"$R/.local/bin/word-only"
+  stage
+  run "$CHECK" files --root "$R"
+  assert_success
+  assert_output --partial ".local/bin/quoted-home"
+  assert_output --partial ".local/src/tool/joined.py"
+  refute_output --partial ".local/bin/word-only"
+}
+
 @test "a store name the code spells but the registry lacks fails --names, in any spelling" {
   printf 'd = home().join(".agent").join("ledger");\n' >"$R/.local/src/tool/a.rs"
   printf 'p = Path.home() / ".agent" / "tally"\n' >"$R/.local/src/tool/b.py"

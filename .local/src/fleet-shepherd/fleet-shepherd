@@ -134,7 +134,8 @@ SHEPHERD_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # child starts (a pass, a tmux server it makes) inherits it and skips the lock.
 RUN_LOCKED="${FLEET_SHEPHERD_RUN_LOCKED:-}"; unset FLEET_SHEPHERD_RUN_LOCKED
 NAME="${AGENTCTL_NAME:-shepherd}"
-LEDGER="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
+# shellcheck source=../lib/shepherd-stores.sh
+. "$SHEPHERD_BIN/../lib/shepherd-stores.sh" || exit 2   # LEDGER, and PARKED_DIR: claude-acct park's files (check, pass)
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 LEASE="$LEDGER/.lease"
 BLOCKED="$LEDGER/.blocked"   # this pass's `fleet-assess --blocked` rows; .prev holds the last pass's

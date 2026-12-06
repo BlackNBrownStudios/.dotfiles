@@ -103,12 +103,14 @@ run_entries() {
 # Memory dirs exist once per config dir (~/.claude, ~/.claude-personal, ...) but
 # resolve to one tree, so they are deduped by real path.
 doc_set() {
+  local anchors lessons
+  anchors="$(store_dir anchors)" && lessons="$(store_dir lessons)" || return 2
   # readlink -e drops missing paths and unmatched globs; -f below drops directories.
   if [ -n "${DRIFT_DOCS:-}" ]; then printf '%s\n' "$DRIFT_DOCS"
   else printf '%s\n' "$CLAUDE_MD" "$PUB/CLAUDE.md" "$PUB/AGENTS.md" "$PRIV/AGENTS.md" \
     "$PUB"/docs/*.md "$PUB"/docs/*/*.md "$PUB"/.claude/rules/*.md \
     "$HOME"/.local/src/docs/*.md "$AGENTCTL_DIR"/*.md \
-    "$HOME"/.agent/anchors/*.md "$HOME"/.agent/lessons/*.md \
+    "$anchors"/*.md "$lessons"/*.md \
     "$HOME"/.claude*/projects/*/memory/*.md
   fi | xargs -d '\n' -r readlink -e -- | sort -u | while IFS= read -r f; do [ -f "$f" ] && printf '%s\n' "$f"; done
 }

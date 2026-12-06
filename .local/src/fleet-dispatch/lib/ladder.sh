@@ -399,7 +399,7 @@ cmd_rollup() {
       case "$kind" in
         trainee)
           what="trainee rejects"
-          evidence="jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' ~/.agent/model-lane/runs.jsonl"
+          evidence="jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' $LANE_RUNS"
           if [[ "$title" == "fix(trainee): trainee runs "* ]]; then where="the harness or source ($hs): more than one model hits it"
           else where="how ${pairs% *} runs, or drop the pair (model-lane): no other model hits it"; fi ;;
         runs)
