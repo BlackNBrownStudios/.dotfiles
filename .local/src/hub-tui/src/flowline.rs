@@ -575,7 +575,7 @@ mod tests {
                 link("land", "review", "done", Some(40)),
             ],
             head: Some(Head {
-                text: "Bottleneck: dispatch paused: no account has room.".into(),
+                text: "Bottleneck: dispatch paused.".into(),
                 tone: Level::Warn,
                 key: "dispatch".into(),
             }),
@@ -602,7 +602,7 @@ mod tests {
     fn at_80_columns_the_states_then_the_links_and_the_heads_link_open() {
         let t = text(&rail(), &LineView::default(), 80);
         assert_eq!(t[0], "FLOW  as of 09:41  [ ] entry  { } problem  o graph");
-        assert_eq!(t[1], "Bottleneck: dispatch paused: no account has room.");
+        assert_eq!(t[1], "Bottleneck: dispatch paused.");
         assert_eq!(
             t[2],
             "inbox -> agent backlog -> up next    -> running   -> on a PR -> done today"

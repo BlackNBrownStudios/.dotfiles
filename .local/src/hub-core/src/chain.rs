@@ -435,8 +435,10 @@ impl Chain {
             let held = leaving(stages, &st.id).and_then(|a| stages.stop(a));
             let (tone, why) = tone_of(&st.id, r, held.clone(), rail.stale);
             let mut rows = rows_of(&st.id, r, f);
-            // The hold leads the dropdown unless the node's own stop line already says it.
-            if let Some(h) = held.filter(|h| Some(h) != r.stop.as_ref()) {
+            // The hold leads the dropdown unless the node's why already says it (its own stop is
+            // that hold, or it has none and the hold is the why), so a line of why and first row
+            // never says one hold twice.
+            if let Some(h) = held.filter(|h| Some(h) != why.as_ref()) {
                 rows.lead.insert(0, h);
             }
             let l = rows.laid();

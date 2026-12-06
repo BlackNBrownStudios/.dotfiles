@@ -391,11 +391,7 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
     let h = r.head.as_ref().unwrap();
     assert_eq!(
         (h.text.as_str(), h.tone, h.key.as_str()),
-        (
-            "Bottleneck: dispatch paused: no account has room.",
-            Level::Warn,
-            "dispatch"
-        )
+        ("Bottleneck: dispatch paused.", Level::Warn, "dispatch")
     );
     assert_eq!(r.open, "dispatch");
     // A snapshot that calls dispatch stopped pauses it too, with the gate's words.
@@ -462,10 +458,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
     );
     assert_eq!(
         r.head.as_ref().map(|h| (h.text.as_str(), h.key.as_str())),
-        Some((
-            "Bottleneck: intake paused: inbox-triage is held (stopped at its budget).",
-            "intake"
-        ))
+        Some(("Bottleneck: intake paused.", "intake"))
     );
     // NEGATIVE CONTROL: a pass that worked after the stop leaves intake on, with no stop line.
     (on.verdict, on.held, on.measure, on.score) = (Some("ok".into()), None, Some(0.0), Some(0.0));
@@ -518,14 +511,10 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     );
     let h = r.head.as_ref().unwrap();
     assert_eq!((h.tone, h.key.as_str()), (Level::Bad, "promote"));
-    assert_eq!(
-        h.text,
-        format!("Bottleneck: promote, {}.", stop.trim_end_matches('.'))
-    );
-    assert!(
-        !h.text.ends_with(".."),
-        "a stop's own period is not doubled"
-    );
+    // The head names the held link; its stop is said once, in the panel the head opens.
+    assert_eq!(h.text, "Bottleneck: promote held.");
+    assert_eq!(r.open, "promote");
+    assert!(!h.text.contains("verify"), "{}", h.text);
     // A gate on dispatch is amber, so the hold still heads the rail.
     let mut q = queue();
     q.verdict = Some(Verdict {
