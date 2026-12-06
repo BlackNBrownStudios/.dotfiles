@@ -28,8 +28,8 @@
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item
 #                                    and no gate, child or hold on it, with why (watch requested-stalled); rc 2 when a read fails
-#   fleet-dispatch off-contract --dry-run [--json]  each open agent row in none of the Board contract's states (QUEUE.md),
-#                                    with why, and board_unowned_rows=N; rc 1 above that KPI bar, rc 2 when a read fails
+#   fleet-dispatch row-state --dry-run [--json]  each open agent row with its Board contract state and the owner that moves it (QUEUE.md),
+#                                    unowned rows first, and board_unowned_rows=N; rc 1 above that KPI bar, rc 2 when a read fails
 #   fleet-dispatch stopped [--json]  rc 1 and one line when a hold has stopped every pass for DISPATCH_STARVED_MIN:
 #                                    how long, why, what clears it (hub Home, the briefing, queue-starved); then, without --json,
 #                                    one line per held stage of flow.json (promote, dispatch, land, intake)
@@ -281,7 +281,7 @@ LANE_EVENTS="${DISPATCH_LANE_EVENTS:-$(store_dir model-lane)/demotions.jsonl}" |
 AGY_RUNS="${DISPATCH_AGY_RUNS:-$(store_dir agy)/runs}" || exit 2   # each agy run's log (agent-agy), srt settings and tmp: where item_end reads why it ended
 AGY_RESULT_JQ="${DISPATCH_AGY_RESULT_JQ:-$HOME/.local/lib/agy-result.jq}"
 HARNESSES="${DISPATCH_HARNESSES:-$HOME/.config/agentctl/harnesses.json}"   # the gateway harnesses: model map, timeout, key files
-KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: off-contract trips above board_unowned_rows_max
+KPI_THRESHOLDS="${KPI_THRESHOLDS:-$HOME/.config/agentctl/kpi-thresholds}"   # the KPI bars, as fleet-bench reads them: row-state trips above board_unowned_rows_max
 MATRIX="${BENCH_MATRIX:-$HOME/.config/fleet-bench/matrix.json}"   # fleet-bench's canary matrix: its `excluded` kinds with a match are the work route() keeps off a headless harness
 HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which stats publishes
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store

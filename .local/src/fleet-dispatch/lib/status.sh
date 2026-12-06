@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, requested-stalled, off-contract, stopped, stats).
+# fleet-dispatch lib/status.sh: The read-only watch and report verbs on pace and starvation (headroom, idle-cap, starved, sprint-stalled, requested-stalled, row-state, stopped, stats).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # held_state -> "<held_since epoch> <held_why>" from the runner state agent-proof.sh keeps (the first
@@ -379,59 +379,74 @@ cmd_requested_stalled() {
   return 1
 }
 
-# OFF_CONTRACT_JQ: the Board contract over `notes board --json`, with $linked, $asks, $c, $pk and $g from off_contract_facts,
-# $profs the profiles read and $pw plan_wait's words -> {board_unowned_rows, counts, rows}. A row takes the first state that
-# fits, in this order: b, c, then each off shape, then d (a gate that waits on a live clearer, or a scope hold) and a. A
-# pending gate outranks a park, since its clearer re-judges the row. `chain` is the least fixpoint of the #after/ links
-# between agent rows: a row is in contract once every agent row it waits on is, so a chain into an off row, or a cycle, is off.
-OFF_CONTRACT_JQ='
+# ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
+# with $linked, $asks, $c, $pk, $g and $offp from row_state_facts, $profs the profiles read and $pw plan_wait's words.
+# `row_state` gives one open agent row its state, the owner that moves it, whether that owner is live, and why: the
+# first fit of started, parent, project off, shaping, human (a kind off, an ask or rbw gate, a park), waits (a gate or a
+# scope hold) and ready; a row no state fits has state and owner none. A gate that never clears, or a human row no ask
+# puts to the human, is not live. `chain` is the least fixpoint over #after/ links between agent rows: a row waiting on
+# one whose owner is not live is not live either, a cycle included. The output is {board_unowned_rows, counts, rows}:
+# the rows with no live owner, the count per state and owner, and every row, those with no live owner first.
+ROW_STATE_JQ='
+($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l | $c[0] as $c | $pk[0] as $pk | $g[0] as $g | $offp[0] as $offp
+| .open_of as $oo
+| def st($s; $o; $live; $why): {state: $s, owner: $o, live: $live, why: $why};
+def human($live; $why): st("human"; "the human, by one ask"; $live; $why);
+def row_state:
+  . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
+  | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
+  | ([$pk[$k][]? | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))][0]) as $park
+  | [if $r.plan == true or any((.tags_cased // .tags // [])[]; . == "plan") then "#plan" else empty end,
+     if (.size // "" | ascii_downcase) | IN("l", "xl") then "size \(.size | ascii_upcase)" else empty end,
+     if .unbriefed == true then "no brief" else empty end] as $shape
+  | [$open[] | if .st == "dead" then "#\(.t) never clears: \(.why)"
+      elif (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and no ask puts it to the human"
+      elif (.t | startswith("rbw/")) and ((.t | split("/") | last) as $e | $asks | contains($e) | not) then "#\(.t) has no open ask for the human to add it"
+      else empty end] as $bad
+  | if $l[$k] then st("started"; "its queue item"; true; "")
+    elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
+    elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
+    elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
+    elif $r == null then st("none"; "none"; false; "dispatch does not list it (no repo checkout, a stage dispatch does not read, or outside the stage scope of a draft project)")
+    elif $shape == ["#plan"] then st("shaping"; "the planner"; ($pw | contains(", but") | not); $pw)
+    elif ($shape | length) > 0 then st("shaping"; "the planner"; false; "needs shaping (\($shape | join(", "))), which the planner does from the Inbox, not the board")
+    elif ($off | startswith("kind ")) then human(false; "\($off), and no ask puts it to the human")
+    elif $off != "" and ($off | startswith("held by the ") | not) then st("none"; "none"; false; $off)
+    elif ($r.nobody // "") != "" then st("none"; "none"; false; "no worker takes it: \($r.nobody)")
+    elif ($open | length) > 0 then
+      (if any($open[]; .t | test("^(ask|rbw|hold/row-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
+      + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
+      + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
+    elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
+    elif $park != null and $park.exit == "improve" then st("shaping"; "the planner"; false; "\($park.why), which the planner does from the Inbox, not the board")
+    elif $park != null then human(false; "\($park.why), and no ask puts it to the human")
+    else st("ready"; "dispatch"; true; "") end
+  | {project: $row.project, key: $id} + .;
 def chain:
   (reduce .[] as $x ({}; .[$x.key] = $x)) as $by
   | def deps: [.after[]? | select($by[.] != null)];
-    def grow: . as $ok | [$by[] | select(.s != "off" and ($ok[.key] | not) and all(deps[]; $ok[.] == true)) | .key] as $new
+    def grow: . as $ok | [$by[] | select(.live and ($ok[.key] | not) and all(deps[]; $ok[.] == true)) | .key] as $new
       | if ($new | length) == 0 then $ok else (reduce $new[] as $n ($ok; .[$n] = true) | grow) end;
   ({} | grow) as $ok
-  | map(if .s == "off" or $ok[.key] then . else .s = "off" | .why = ([deps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", which is off contract") end);
-($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l | $c[0] as $c | $pk[0] as $pk | $g[0] as $g
-| .open_of as $oo
-| [.rows[] | select(.lane == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) ")))
-  | . as $row | .id as $id | "\(.project)\t\(.id)" as $k | ($c[$k] // null) as $r | ($r.off // "") as $off
-  | [(.tags_cased // .tags // [])[] | . as $t | ($g["\($t)@\($id)"] // $g[$t]) | select(. != null and .st != "clear") | . + {t: $t}] as $open
-  | ([$pk[$k][]? | select($r != null and (.line == "*" or .line == $r.line) and (.dsig == "*" or .dsig == $r.dsig))][0].why) as $park
-  | [$open[] | select(.st == "dead") | "#\(.t) never clears: \(.why)"] as $dead
-  | [$open[] | if (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and nothing releases it"
-      elif (.t | startswith("rbw/")) and ((.t | split("/") | last) as $e | $asks | contains($e) | not) then "#\(.t) has no open ask for the human to add it"
-      else empty end] as $stuck
-  | if $l[$k] then {s: "b"}
-    elif ($oo[$id] // 0) > 0 then {s: "c"}
-    elif .state == "doing" then {s: "off", why: "started with no live queue item"}
-    elif $r == null then {s: "off", why: "dispatch does not list it (no repo checkout, a stage dispatch does not read, or outside the stage scope of a draft project)"}
-    elif $r.plan == true then {s: "off", why: $pw}
-    elif $off != "" and ($off | startswith("held by the ") | not) then {s: "off", why: $off}
-    elif ($r.nobody // "") != "" then {s: "off", why: "no worker takes it: \($r.nobody)"}
-    elif ($dead | length) > 0 then {s: "off", why: ($dead | join("; "))}
-    elif ($stuck | length) > 0 then {s: "off", why: ($stuck | join("; "))}
-    elif ($open | length) > 0 then {s: "d", after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
-    elif $off != "" then {s: "d"}
-    elif $park != null then {s: "off", why: $park}
-    else {s: "a"} end
-  | {project: $row.project, key: $id} + .]
-| chain
-| {board_unowned_rows: (map(select(.s == "off")) | length), counts: (group_by(.s) | map({key: .[0].s, value: length}) | from_entries),
-   rows: [.[] | select(.s == "off") | {project, key, why}]}'
+  | map(if ($ok[.key] // false) or (.live | not) then . else .live = false | .why = ([deps[] | select($ok[.] | not) | "#after/\(.)"] | join(", ") + ", whose owner is not live") end);
+[.rows[] | select(.lane == "agent" and (.state == "open" or .state == "doing") and .id != null and (.profile as $pf | $profs | contains(" \($pf) "))) | row_state]
+| chain | map(del(.after))
+| {board_unowned_rows: (map(select(.live | not)) | length),
+   counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
+   rows: sort_by(.live, .state, .project, .key)}'
 
-# off-contract --dry-run [--json] -- the Board contract check (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751):
-# each open agent-lane row of DISPATCH_PROFILES in none of the contract's states, (a) startable, (b) started (a live item
-# names it), (c) a parent of open rows, (d) waiting on one live gate, one `  <key> (<project>): <why>` line each, then
-# the count of each state and `board_unowned_rows=N`; --json prints {board_unowned_rows, counts, rows} alone. rc 1 above
-# the kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails.
-# Report only: plan P3 returns each row to its project's Inbox, so the verb takes --dry-run alone until then.
-cmd_off_contract() {
-  local linked board facts out bar a dry='' json=''
+# row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
+# that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
+# whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
+# {board_unowned_rows, counts, rows} alone, which the KPI reads and dispatch and the hub will. rc 1 above the
+# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. Report
+# only: plan P3 routes each row to its owner, so the verb takes --dry-run alone until then.
+cmd_row_state() {
+  local linked board facts out bar a p r dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
-  [ -n "$dry" ] || { echo "usage: fleet-dispatch off-contract --dry-run [--json] (report only: the return to the Inbox lands in plan P3)"; return 2; }
+  [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (report only: routing each row to its owner lands in plan P3)"; return 2; }
   stall_reads linked board || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
@@ -441,26 +456,32 @@ cmd_off_contract() {
   # shellcheck disable=SC2064
   trap "rm -rf '$facts'" RETURN
   printf '%s\n' "$linked" > "$facts/linked.txt"
-  off_contract_facts "$facts" || return 2
+  while read -r p; do
+    r=$(off_project "$p"); [ -z "$r" ] || printf '%s\t%s\n' "$p" "$r"
+  done < <(jq -r '[.rows[] | select(.lane == "agent") | .project] | unique[]' <<<"$board") |
+    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries' > "$facts/offp.json"
+  row_state_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
-    --slurpfile c "$facts/cands.json" --slurpfile pk "$facts/parks.json" --slurpfile g "$facts/gates.json" "$OFF_CONTRACT_JQ" <<<"$board") ||
+    --slurpfile c "$facts/cands.json" --slurpfile pk "$facts/parks.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" "$ROW_STATE_JQ" <<<"$board") ||
     { echo "unreadable: the board feed could not be read for the contract"; return 2; }
   if [ -n "$json" ]; then
     printf '%s\n' "$out"
   else
-    jq -r '"\(.board_unowned_rows) open agent row(s) off the Board contract (QUEUE.md); a report, nothing moved:", (.rows[] | "  \(.key) (\(.project)): \(.why)"),
-      "states: " + ([.counts | to_entries[] | "\(.key) \(.value)"] | join(", ")), "board_unowned_rows=\(.board_unowned_rows)"' <<<"$out"
+    jq -r '"\(.board_unowned_rows) of \(.rows | length) open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:",
+      (.rows[] | "  \(.key) (\(.project)): \(.state), owner \(.owner)\(if .why != "" then ": \(.why)" else "" end)\(if .live then "" else " [unowned]" end)"),
+      "by state and owner:", (.counts[] | "  \(.state), \(.owner): \(.rows)\(if .unowned > 0 then " (\(.unowned) unowned)" else "" end)"),
+      "board_unowned_rows=\(.board_unowned_rows)"' <<<"$out"
   fi
   [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
 }
 
-# off_contract_facts <dir> -- what cmd_off_contract reads besides the board, as files (the candidate and verdict maps are
-# too big for an argument), beside the linked.txt its caller writes: cands.json ({"<project>\t<key>": {off, nobody, plan, line, dsig}}, every
-# row suggest lists, verdicts aside), parks.json (per row, the in-force verdicts that park it for good, as judged_keys reads
-# them: a skip with an exit, or failed runs held at DISPATCH_FIX_TRIES or by hold), gates.json (load_gates by tag, and
-# <tag>@<row> for a grant) and asks.txt (the open asks, read only when an #rbw/ gate waits, since that gate's clearer is an
-# ask the human answers). rc 2 with an `unreadable:` line when one fails.
-off_contract_facts() {
+# row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
+# big for an argument), beside the linked.txt and offp.json its caller writes: cands.json ({"<project>\t<key>": {off,
+# nobody, plan, line, dsig}}, every row suggest lists, verdicts aside), parks.json (per row, the in-force verdicts that
+# park it for good, as judged_keys reads them: a skip with an exit, or failed runs held at DISPATCH_FIX_TRIES or by
+# hold), gates.json (load_gates by tag, and <tag>@<row> for a grant) and asks.txt (the open asks, read only when an
+# #rbw/ gate waits, since that gate's clearer is an ask the human answers). rc 2 with an `unreadable:` line when one fails.
+row_state_facts() {
   local t rbw=''
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   jq -sc 'map({key: "\(.project)\t\(.key)", value: {off, nobody, plan, line, dsig}}) | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
@@ -469,9 +490,9 @@ off_contract_facts() {
   [ ! -f "$VERDICTS" ] || jq -cRn --arg sig "$(policy_sig)" --argjson rules "$(policy_rules)" --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$ROW_JQ$IN_FORCE_JQ"'
       [inputs | fromjson? | objects | select(.lane == "agent")] | group_by([.project, .key])
       | [.[] | in_force($tries; $cut)[] | {k: "\(.project)\t\(.key)"} + (
-          if .verdict == "failed" then {line: "*", dsig: "*", why: "held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold)"}
+          if .verdict == "failed" then {line: "*", dsig: "*", exit: "failed", why: "held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold)"}
           elif .verdict == "skip" and .exit != null and (.policy == $sig or usable($rules)) then
-            {line: (.line // ""), dsig: (.dsig // "*"), why: "parked by its \(.exit) exit: \(.reason // "no reason")"}
+            {line: (.line // ""), dsig: (.dsig // "*"), exit: .exit, why: "parked by its \(.exit) exit: \(.reason // "no reason")"}
           else empty end)]
       | group_by(.k) | map({key: .[0].k, value: map(del(.k))}) | from_entries' "$VERDICTS" > "$1/parks.json" ||
     { echo "unreadable: the verdict cache $VERDICTS did not parse"; return 2; }

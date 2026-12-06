@@ -1,0 +1,186 @@
+#!/usr/bin/env bats
+# fleet-dispatch row-state: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751). Each open agent
+# row gets one state of the contract's table and the owner that moves it, and a row whose owner is not live is unowned
+# and counted in board_unowned_rows. Report only: nothing moves until P3.
+# One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
+# shard-seconds: 15 (estimated: five tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
+
+load 'main'
+
+# contract_board -- game agent rows, one per state of the table with a live owner (gm-*) and one per unowned shape (go-*),
+# with what each needs: an item, an ask, rbw, verdicts, inbox-plan on; and one row of arc, a project that is off.
+contract_board() {
+  export DISPATCH_OFF_PROJECTS=arc
+  mkdir -p "$SANDBOX/repos/arc"
+  project game beta "$SANDBOX/repos/game"
+  project arc beta "$SANDBOX/repos/arc"
+  gate_rbw
+  gate_ask a1 pending
+  stub agentctl 'exit 0'
+  row game agent gm-1 "- [ ] fix(game): plain and startable $T <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): queued already $T <!-- id:gm-2 -->"
+  row game agent gm-3 "- [ ] feat(game): the parent $T <!-- id:gm-3 -->"
+  row game agent gm-4 "- [ ] fix(game): a child of gm-3 $T #of/gm-3 <!-- id:gm-4 -->"
+  row game agent gm-5 "- [ ] fix(game): years out $T #at/2099-01-01/0000 <!-- id:gm-5 -->"
+  row game agent gm-6 "- [ ] fix(game): waits on the ask $T #ask/a1 <!-- id:gm-6 -->"
+  row game agent gm-7 "- [ ] fix(game): after a startable row $T #after/gm-1 <!-- id:gm-7 -->"
+  row game agent gm-8 "- [ ] fix(game): a key the human was asked for $T #rbw/infra/key1 <!-- id:gm-8 -->"
+  row game agent gm-9 "- [ ] fix(game): a plain skip, judged again $T <!-- id:gm-9 -->"
+  row game agent gm-10 "- [ ] feat(game): split me first $T #plan <!-- id:gm-10 -->"
+  row arc agent ar-1 "- [ ] fix(arc): the cabinet light $T <!-- id:ar-1 -->"
+  row game agent go-1 "- [/] fix(game): started with no item $T <!-- id:go-1 -->"
+  row game agent go-3 "- [ ] design(game): a new menu look $T #low <!-- id:go-3 -->"
+  row game agent go-4 "- [ ] fix(game): a tier no worker takes #tier/3 <!-- id:go-4 -->"
+  row game agent go-5 "- [ ] fix(game): after a row that is gone $T #after/gx-404 <!-- id:go-5 -->"
+  row game agent go-6 "- [ ] fix(game): a key nobody asked for $T #rbw/infra/key2 <!-- id:go-6 -->"
+  row game agent go-7 "- [ ] fix(game): parked by an exit $T <!-- id:go-7 -->"
+  row game agent go-8 "- [ ] fix(game): failed and held $T <!-- id:go-8 -->"
+  row game agent go-9 "- [ ] fix(game): after an unowned row $T #after/go-4 <!-- id:go-9 -->"
+  row game agent go-10 "- [ ] fix(game): one half of a cycle $T #after/go-11 <!-- id:go-10 -->"
+  row game agent go-11 "- [ ] fix(game): the other half $T #after/go-10 <!-- id:go-11 -->"
+  row game agent go-12 "- [ ] fix(game): sent to improve $T <!-- id:go-12 -->"
+  board_item gm-2 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  stub agent-ask 'printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 to rbw?\n"'
+  verdict game agent gm-9 skip
+  verdict game agent go-7 skip
+  verdict game agent go-8 failed
+  verdict game agent go-12 skip
+  jq -c 'if .key == "go-7" then .exit = "hold" | .reason = "waits on the vendor" elif .key == "go-12" then .exit = "improve" | .reason = "too vague"
+    elif .key == "go-8" then .hold = true else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+}
+
+@test "row-state: each state of the table names its owner, and each row whose owner is not live is unowned, with why (ar-7751)" {
+  contract_board
+  run cmd_row_state --dry-run
+  assert_failure 1
+  assert_line '11 of 22 open agent row(s) have no live owner (QUEUE.md, Board contract); a report, nothing moved:'
+  assert_line '  gm-1 (game): ready, owner dispatch'
+  assert_line '  gm-2 (game): started, owner its queue item'
+  assert_line '  gm-3 (game): parent, owner its child rows: 1 open child row(s)'
+  assert_line '  gm-4 (game): ready, owner dispatch'
+  assert_line '  gm-5 (game): waits, owner the clearer of its gate: #at/2099-01-01/0000'
+  assert_line '  gm-6 (game): human, owner the human, by one ask: #ask/a1'
+  assert_line '  gm-7 (game): waits, owner the clearer of its gate: #after/gm-1'
+  assert_line '  gm-8 (game): human, owner the human, by one ask: #rbw/infra/key1'
+  assert_line '  gm-9 (game): ready, owner dispatch'
+  assert_line --regexp '^  gm-10 \(game\): shaping, owner the planner: #plan, waits on inbox-plan[^[]*$'
+  assert_line '  ar-1 (arc): project off, owner none while the project is off: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
+  assert_line '  go-1 (game): started, owner its queue item: started with no live queue item [unowned]'
+  assert_line --regexp '^  go-3 \(game\): human, owner the human, by one ask: kind design is off, and no ask puts it to the human \[unowned\]$'
+  assert_line --regexp '^  go-4 \(game\): none, owner none: no worker takes it: .+ \[unowned\]$'
+  assert_line --regexp '^  go-5 \(game\): waits, owner the clearer of its gate: #after/gx-404 never clears: .+ \[unowned\]$'
+  assert_line '  go-6 (game): human, owner the human, by one ask: #rbw/infra/key2 has no open ask for the human to add it [unowned]'
+  assert_line '  go-7 (game): human, owner the human, by one ask: parked by its hold exit: waits on the vendor, and no ask puts it to the human [unowned]'
+  assert_line '  go-8 (game): human, owner the human, by one ask: held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold), and no ask puts it to the human [unowned]'
+  assert_line '  go-9 (game): waits, owner the clearer of its gate: #after/go-4, whose owner is not live [unowned]'
+  assert_line '  go-10 (game): waits, owner the clearer of its gate: #after/go-11, whose owner is not live [unowned]'
+  assert_line '  go-11 (game): waits, owner the clearer of its gate: #after/go-10, whose owner is not live [unowned]'
+  assert_line '  go-12 (game): shaping, owner the planner: parked by its improve exit: too vague, which the planner does from the Inbox, not the board [unowned]'
+  # The unowned rows come first, so the report leads with what is wrong.
+  assert_line --index 1 --partial ' [unowned]'
+  assert_line --index 11 --partial ' [unowned]'
+  refute_line --index 12 --partial ' [unowned]'
+  assert_line '  human, the human, by one ask: 6 (4 unowned)'
+  assert_line '  none, none: 1 (1 unowned)'
+  assert_line '  parent, its child rows: 1'
+  assert_line '  project off, none while the project is off: 1'
+  assert_line '  ready, dispatch: 3'
+  assert_line '  shaping, the planner: 2 (1 unowned)'
+  assert_line '  started, its queue item: 2 (1 unowned)'
+  assert_line '  waits, the clearer of its gate: 6 (4 unowned)'
+  assert_line --index -1 'board_unowned_rows=11'
+  run cmd_row_state --json --dry-run
+  assert_failure 1
+  assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
+    '[11,22,22,["key","live","owner","project","state","why"]]'
+}
+
+@test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) is the planner's and unowned on the board; a briefed M row is ready" {
+  project game beta "$SANDBOX/repos/game"
+  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
+  row game agent gs-1 "- [ ] feat(game): the whole store #size/l $T <!-- id:gs-1 -->"
+  row game agent gs-2 "- [ ] fix(game): no words on it #size/s $T <!-- id:gs-2 -->"
+  row game agent gs-3 "- [ ] feat(game): split me first #size/m $T #plan <!-- id:gs-3 -->"
+  row game agent gs-4 "- [ ] fix(game): a small briefed one #size/m $T <!-- id:gs-4 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gs-1 gs-2 gs-4; do board_row game agent "$k" '[]' '["done looks like: it works"]'; done
+  board_row game agent gs-3 '["plan"]' '["done looks like: it works"]'
+  jq -c '.size = (.raw | capture("#size/(?<s>[a-z]+)").s) | if .id == "gs-2" then .unbriefed = true | .details = [] else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  run cmd_row_state --dry-run
+  assert_failure 1
+  assert_line '  gs-1 (game): shaping, owner the planner: needs shaping (size L), which the planner does from the Inbox, not the board [unowned]'
+  assert_line '  gs-2 (game): shaping, owner the planner: needs shaping (no brief), which the planner does from the Inbox, not the board [unowned]'
+  assert_line --regexp '^  gs-3 \(game\): shaping, owner the planner: #plan, waits on inbox-plan, but inbox-plan is off .+ \[unowned\]$'
+  # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
+  assert_line '  gs-4 (game): ready, owner dispatch'
+  assert_line --index -1 'board_unowned_rows=3'
+}
+
+@test "row-state: negative control, a healthy gated row is not flagged and the same row with a dead clearer is; the KPI bar sets the rc" {
+  project game beta "$SANDBOX/repos/game"
+  gate_ask a1 pending
+  row game agent gm-1 "- [ ] fix(game): waits on the ask $T #ask/a1 <!-- id:gm-1 -->"
+  row game agent gm-2 "- [ ] fix(game): waits on gm-1 $T #after/gm-1 <!-- id:gm-2 -->"
+  run cmd_row_state --dry-run
+  assert_success
+  assert_line '  human, the human, by one ask: 1'
+  assert_line '  waits, the clearer of its gate: 1'
+  assert_line --index -1 'board_unowned_rows=0'
+  # The clearer dies: the ask is cancelled, so the gate never clears, and the row after it loses its owner with it.
+  gate_ask a1 cancelled
+  run cmd_row_state --dry-run
+  assert_failure 1
+  assert_line --regexp '^  gm-1 \(game\): human, owner the human, by one ask: #ask/a1 never clears: .+ \[unowned\]$'
+  assert_line '  gm-2 (game): waits, owner the clearer of its gate: #after/gm-1, whose owner is not live [unowned]'
+  assert_line --index -1 'board_unowned_rows=2'
+  # At the bar it is a report, not a trip.
+  printf 'board_unowned_rows_max=2\n' > "$SANDBOX/kpi-thresholds"
+  KPI_THRESHOLDS="$SANDBOX/kpi-thresholds" run cmd_row_state --dry-run
+  assert_success
+  assert_line --index -1 'board_unowned_rows=2'
+}
+
+@test "row-state: it takes --dry-run alone until P3, and a failed read is unreadable (rc 2), never a count" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): plain $T <!-- id:gm-1 -->"
+  run cmd_row_state
+  assert_failure 2
+  assert_output --partial 'usage: fleet-dispatch row-state --dry-run [--json]'
+  run cmd_row_state --dry-run --apply
+  assert_failure 2
+  assert_output --partial 'usage: '
+  touch "$NOTES_FIXTURE/board.no_open_of"
+  run cmd_row_state --dry-run
+  assert_failure 2
+  assert_output 'unreadable: notes board --json has no open_of, so no parent row is known'
+  rm "$NOTES_FIXTURE/board.no_open_of"
+  cmd_candidates() { return 1; }
+  run cmd_row_state --dry-run
+  assert_failure 2
+  assert_output 'unreadable: fleet-dispatch candidates failed'
+  unset -f cmd_candidates; source "$REPO_ROOT/.local/src/fleet-dispatch/lib/row-facts.sh"
+  printf 'board_unowned_rows_max=lots\n' > "$SANDBOX/kpi-thresholds"
+  KPI_THRESHOLDS="$SANDBOX/kpi-thresholds" run cmd_row_state --dry-run
+  assert_failure 2
+  assert_output --partial 'unreadable: board_unowned_rows_max'
+  stub agent-queue 'exit 1'
+  run cmd_row_state --dry-run
+  assert_failure 2
+  assert_output --partial 'unreadable: '
+}
+
+@test "row-state: an #rbw/ gate reads the open asks, and an ask list that fails is unreadable, not every key unasked" {
+  project game beta "$SANDBOX/repos/game"
+  gate_rbw
+  row game agent gm-1 "- [ ] fix(game): a key $T #rbw/infra/key1 <!-- id:gm-1 -->"
+  stub agent-ask 'exit 1'
+  run cmd_row_state --dry-run
+  assert_failure 2
+  assert_output 'unreadable: agent-ask list --all --open failed'
+  # NEGATIVE CONTROL: with no #rbw/ gate waiting, no ask is read, so the same failing agent-ask costs nothing.
+  sed -i 's| #rbw/infra/key1||' "$NOTES_FIXTURE/rows.game.agent"
+  run cmd_row_state --dry-run
+  assert_success
+  assert_line --index -1 'board_unowned_rows=0'
+}
