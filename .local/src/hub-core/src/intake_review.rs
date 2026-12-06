@@ -230,8 +230,10 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
             }
         })
         .collect();
-    b.projects.sort_by(|a, b| (&a.project, &a.profile).cmp(&(&b.project, &b.profile)));
-    b.projects.dedup_by(|a, b| a.project == b.project && a.profile == b.profile);
+    b.projects
+        .sort_by(|a, b| (&a.project, &a.profile).cmp(&(&b.project, &b.profile)));
+    b.projects
+        .dedup_by(|a, b| a.project == b.project && a.profile == b.profile);
     r.inboxes = (b.projects.iter())
         .map(|p| Inbox {
             profile: p.profile.clone(),
@@ -455,14 +457,15 @@ mod tests {
                 "                                       file on dotfiles: fix(waybar): x",
             ]
         );
-        assert!(render(&r).ends_with("-           human      game            jump (inbox off)"));
+        assert!(render(&r).contains("\n-           human      game            jump (inbox off)\n"));
+        assert!(render(&r).ends_with("-           human      agent-runtime   an agent note (agent sheet)"));
     }
 
     #[test]
     fn a_report_that_cannot_be_read_says_why_and_the_lines_still_show() {
         let r = read(&fake(&all_readers(Err("no such command"))));
         assert_eq!(r.errors, ["no such command"]);
-        assert_eq!(r.lines.len(), 5);
+        assert_eq!(r.lines.len(), 6);
         assert!(r.lines.iter().all(|l| l.hash.is_none()));
         assert!(render(&r).contains("\nnot read: no such command\n"));
     }
@@ -479,8 +482,8 @@ mod tests {
         assert!(r.lines.is_empty());
         assert_eq!(
             r.inboxes.len(),
-            1,
-            "only the switched-off game: {:?}",
+            2,
+            "only the switched-off game, on each of its profiles: {:?}",
             r.inboxes
         );
     }
