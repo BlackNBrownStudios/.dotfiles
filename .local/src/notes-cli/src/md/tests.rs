@@ -1281,8 +1281,8 @@ fn a_brief_round_trips_with_its_indentation_and_blank_lines() {
         detail_lines("", &["x".into(), String::new(), "y".into()]),
         ["  x", "", "  y"]
     );
-    // a tab after the step is the brief's own (a recipe line); the inbox reader is unchanged:
-    // a blank ends its block and its details come back trimmed
+    // a tab after the step is the brief's own (a recipe line); row_block_end stops at a blank
+    // where brief_end reads past it to the deeper lines
     let lines = ["- [ ] a", "  all:", "  \tcc x"];
     assert_eq!(brief_details(&lines, 0), ["all:", "\tcc x"]);
     let lines = ["- intro", "", "  - [ ] ask one", "  - [ ] ask two"];

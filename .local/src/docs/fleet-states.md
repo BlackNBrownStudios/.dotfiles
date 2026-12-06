@@ -173,6 +173,8 @@ A writer or pin spelled `private:<...>` is in the private repo: the writer resol
 
 A fix that deletes a copy adds its row in the same PR, so the copy cannot come back unseen.
 
+Where a `~/.agent` store lives, and which file writes it, is not a row here: the store registry `.config/agent-stores/stores.json` is its home, and `agent-store-check` checks it (`~/.config/agentctl/ARCHITECTURE.md`, Stores).
+
 | Fact | Writer | Home | Forbidden copy | Lock | Pinned by | Debt |
 | --- | --- | --- | --- | --- | --- | --- |
 | A plan's phases: done, deferred, open, the next one; a superseded plan's unchecked phases read done (deferred in the list), so no reader tests for it; all phases done is `plan_left` = 0 | `.local/lib/plan-phases.sh:plan_phases` (also `plan_phase_list`, `plan_left`) | the plan's `## Phases` checklist | `\\\[-\\\]\|\[xX-\]` (a second parse of the tick marks), an inline awk over `plan_phases` for all phases done | - | `plan_phases counts the ## Phases checklist: [x] and [-] done, the first [ ] is next`, `the plan's rows: a deferred phase leaves them open; --dry-run names them only on the last phase`, `a superseded plan reports every phase closed through plan_phases, plan_phase_list and plan_left (ar-3466)` | - |

@@ -413,6 +413,54 @@ load 'common'
   assert_output 'z1 r2 r3 f1'
 }
 
+@test "a listing that holds the mix window counts its own rows for the mix: its queued items come in the order --state queued gives, a done item older than the window adding no count (ar-7706)" {
+  export AGENT_QUEUE_CLASSES="$SANDBOX/classes.json"
+  today="$(date +%F)" five="$(date -d '5 days ago' +%F)" old="$(date -d '10 days ago' +%F)"
+  # In the window: 2 requested and 1 bug started, 1 feature running. Ten days back, outside a 7-day window: 3 bugs.
+  mix_done "$today" dr1 human "do thing 1" 1
+  mix_done "$today" dr2 human "do thing 2" 1
+  mix_done "$five" db1 shepherd "fix: bug" 1
+  for i in 1 2 3; do mix_done "$old" "do$i" shepherd "fix: old $i" 1; done
+  mkdir -p "$AGENT_QUEUE_DIR/running"
+  printf 'slug: df1\nproject: game\npriority: high\nfrom: shepherd\ntype: feat\nqueued: %sT00:00:00Z\nstarted: %sT00:30:00Z\n---\nfeat: running\n' \
+    "$today" "$today" > "$AGENT_QUEUE_DIR/running/20261118-000000-df1.md"
+  printf '%s\t%s\tgame\t%s\t1\n' "feat(ui): a feature" feat "a feature" "fix(game): a bug" fix "a bug" \
+    "fix(game): another bug" fix "another bug" > "$NOTES_FIXTURE/row.parse"
+  # The queued items are urgent and the done ones high: a listing orders its done rows through the mix
+  # too, and in a later bucket they leave the urgent bucket's order to the window's counts alone.
+  "$AQ" add --project game --from shepherd --priority urgent --slug b1 "fix(game): a bug"
+  "$AQ" add --project game --from shepherd --priority urgent --slug b2 "fix(game): another bug"
+  "$AQ" add --project game --from shepherd --priority urgent --slug r1 "do thing 3"
+  "$AQ" add --project game --from shepherd --priority urgent --slug f1 "feat(ui): a feature"
+  n=0; for s in b1 b2 r1 f1; do n=$((n + 1)); sed -i "s/^queued: .*/queued: ${today}T00:0$n:00Z/" "$(item queued "$s")"; done
+  queued() { "$AQ" list --json --state queued | jq -r .slug | paste -sd' '; }
+  listed() { "$AQ" list --json --state all --since "$1" | jq -r 'select(.state == "queued") | .slug' | paste -sd' '; }
+  mix_classes true
+  in7="$(queued)"
+  # NEGATIVE CONTROL: a 14-day window counts the old bugs, so bug falls back; a listing that counted them under a 7-day window would show it.
+  jq '.window_days = 14' "$SANDBOX/classes.json" > "$SANDBOX/c2.json" && mv "$SANDBOX/c2.json" "$SANDBOX/classes.json"
+  in14="$(queued)"
+  [ "$in7" != "$in14" ] || fail "the old bugs did not change the order, so the checks below prove nothing"
+  assert_equal "$(listed 14d)" "$in14"
+  mix_classes true
+  # Listings past the window (12d) and to its first day (7d) count the window alone; one short of it (3d) reads done/ as --state queued does.
+  assert_equal "$(listed 12d)" "$in7"
+  assert_equal "$(listed 7d)" "$in7"
+  assert_equal "$(listed 3d)" "$in7"
+}
+
+@test "a done item whose after: closed before --since still gets that finish as its ready time: the done index reads the slugs a listed item waits on (ar-7521, ar-7706)" {
+  yday="$(date -d '1 day ago' +%F)" old="$(date -d '20 days ago' +%F)"
+  mkdir -p "$AGENT_QUEUE_DIR/done/$yday" "$AGENT_QUEUE_DIR/done/$old"
+  printf 'slug: second\nproject: game\nafter: first\nqueued: %sT00:00:00Z\nstarted: %sT00:00:00Z\nstatus: ok\nfinished: %sT01:00:00Z\n---\nsecond\n' \
+    "$old" "$yday" "$yday" > "$AGENT_QUEUE_DIR/done/$yday/${yday//-/}-010000-second.md"
+  ready() { "$AQ" list --json --state all --since 3d | jq -r 'select(.slug == "second") | .ready'; }
+  # NEGATIVE CONTROL: with no record of first, second is ready when it was queued.
+  assert_equal "$(ready)" "${old}T00:00:00Z"
+  printf 'slug: first\nproject: game\nstatus: ok\nfinished: %sT05:00:00Z\n---\nfirst\n' "$old" > "$AGENT_QUEUE_DIR/done/$old/${old//-/}-050000-first.md"
+  assert_equal "$(ready)" "${old}T05:00:00Z"
+}
+
 @test "ar-4349: a session's urgent plan queues at high; the human's own add, a red plan and dispatch's promote keep urgent" {
   story_notes; echo 1 > "$NOTES_FIXTURE/story.seq"
   printf '## Phases\n\n- [ ] P1 One (independent)\n- [ ] P2 Two (independent)\n' > "$SANDBOX/u.md"

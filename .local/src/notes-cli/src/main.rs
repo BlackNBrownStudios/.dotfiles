@@ -1029,7 +1029,7 @@ enum IngestCmd {
     /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps, agent-land's `merged` and `land-failed`,
     /// claude-acct's `parked` and `unparked`). A pair the stage registry does not name is refused (stages::check_write). An empty flag value is no value.
     Record(Box<RecordArgs>),
-    /// Append the queue-item events of a fleet worker's record (JSONL on stdin) this record lacks,
+    /// Append the events of a fleet worker's record (JSONL on stdin) this record lacks,
     /// word for word once, then print the newest instant the input carried (fleet-dispatch's
     /// next read of that worker starts there)
     Import,

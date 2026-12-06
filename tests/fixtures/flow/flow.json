@@ -1,14 +1,14 @@
 {
   "version": 1,
-  "about": "The one list of the work flow (plans lib-caller-sh-69-caller-hand-breezy-prism, ar-7244, and expressive-conjuring-twilight, ar-7261): its states, the arrows between them, the loops back and the exits out. A state is where work sits: its store holds the items, its `chip` is the short word the bar shows (a state with one is a node of the work chain, hub-core chain.rs; waiting is Needs', so it has none), its bound is the kpi-thresholds key for the p90 age of its items. An arrow is a fleet-owned forward move with its owner, its switch (one agent-hold resource) and its ledger stage, actions and `forward` (the events that count its 24h moves: a capture that only reached the inbox, a held promote, a reap and a failed land are no forward move; `distinct` names the field it counts once, dispatch by item); each arrow's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every arrow (docs/settings.md, Stage switches). A loop is a move back up the line, an exit a way out of it; each is counted by its ledger event: stage and action, and when `where` is set, every field it names starts with one of its prefixes; when `has` is set, every field it names is set; when `unless` is set, no field it names starts with one of its prefixes. The ledger fields are what notes ingest record accepts. The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/flow_registry.bats pins this file against its public fixture tests/fixtures/flow/flow.json.",
+  "about": "The one list of the work flow (plans lib-caller-sh-69-caller-hand-breezy-prism, ar-7244, and expressive-conjuring-twilight, ar-7261): its states, the arrows between them, the loops back and the exits out. A state is where work sits: its store holds the items, its `chip` is the short word the bar shows (a state with one is a node of the work chain, hub-core chain.rs; waiting is Needs', so it has none), its bound is the kpi-thresholds key for the p90 age of its items. An arrow is a fleet-owned forward move with its owner, its switch (one agent-hold resource) and its ledger stage, actions and `forward` (the events that count its 24h moves: a capture that only reached the inbox, a held promote, a reap and a failed land are no forward move; `distinct` names the field it counts once, dispatch by item); each arrow's hold is its only switch: stage_held (.local/lib/stage-hold.sh) and the notes gate read it, and a registry that cannot be read holds every arrow (docs/settings.md, Stage switches). A loop is a move back up the line, an exit a way out of it; each is counted by its ledger event: stage and action, and when `where` is set, every field it names starts with one of its prefixes; when `has` is set, every field it names is set; when `unless` is set, no field it names starts with one of its prefixes. The ledger fields are what notes ingest record accepts. Each state and arrow points at its one home (plan can-we-do-a-frolicking-mitten, ar-7719): `doc` is the doc section that defines it (`~/<path>#<heading anchor>`, a file of either dotfiles repo), `table` is the view that lists it (`<tab>/<section>` of hub-core layout.rs `TABS`: a state's own table, an arrow's connector panel on the Flow rail), and `actions` are the hub-core action_table rows that act on its records. A state's `switch` is its own per-project page tag (null when it has none); an arrow's switch is its `hold`, with its `tag` for one board, so an arrow has no `switch` field. Each loop and exit names `governed_by`, the arrow it belongs to, whose switch its panel shows (null for a move no arrow owns: the session's or the human's). The names mean what ARCHITECTURE.md Words says; tests/unit/agent_queue/flow_registry.bats pins this file against its public fixture tests/fixtures/flow/flow.json.",
   "states": [
-    {"id": "inbox", "label": "inbox", "chip": "󰇮", "store": "the outbox and each project's sheet ## Inbox (notes inbox)", "bound": "step_age_p90_inbox_max"},
-    {"id": "backlog", "label": "agent backlog", "chip": "Board", "store": "the agent board (notes ptask --agent)", "bound": "step_age_p90_backlog_max"},
-    {"id": "queued", "label": "up next", "chip": "󰉻", "store": "~/.agent/queue/queued/", "bound": "step_age_p90_queued_max"},
-    {"id": "running", "label": "running", "chip": "\udb81\udea9", "store": "~/.agent/queue/running/", "bound": "step_age_p90_running_max"},
-    {"id": "review", "label": "on a PR", "chip": "󰒋", "store": "~/.agent/queue/review/", "bound": "step_age_p90_review_max"},
-    {"id": "waiting", "label": "waiting", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max"},
-    {"id": "done", "label": "done today", "chip": "󰗠", "store": "~/.agent/queue/done/", "bound": null}
+    {"id": "inbox", "label": "inbox", "chip": "󰇮", "store": "the outbox and each project's sheet ## Inbox (notes inbox)", "bound": "step_age_p90_inbox_max", "doc": "~/.config/agentctl/QUEUE.md#inbox", "table": "daily/outbox", "switch": "#inbox/off", "actions": ["intake-propose", "intake-change", "intake-apply", "outbox-move", "outbox-drop"]},
+    {"id": "backlog", "label": "agent backlog", "chip": "Board", "store": "the agent board (notes ptask --agent)", "bound": "step_age_p90_backlog_max", "doc": "~/.config/agentctl/QUEUE.md#board", "table": "flow/candidates", "switch": null, "actions": []},
+    {"id": "queued", "label": "up next", "chip": "󰉻", "store": "~/.agent/queue/queued/", "bound": "step_age_p90_queued_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["dispatch-start"]},
+    {"id": "running", "label": "running", "chip": "\udb81\udea9", "store": "~/.agent/queue/running/", "bound": "step_age_p90_running_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": ["interrupt", "park", "stop"]},
+    {"id": "review", "label": "on a PR", "chip": "󰒋", "store": "~/.agent/queue/review/", "bound": "step_age_p90_review_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "flow/state", "switch": null, "actions": []},
+    {"id": "waiting", "label": "waiting", "store": "~/.agent/queue/waiting/", "bound": "step_age_p90_waiting_max", "doc": "~/.config/agentctl/QUEUE.md#states", "table": "home/needs", "switch": null, "actions": []},
+    {"id": "done", "label": "done today", "chip": "󰗠", "store": "~/.agent/queue/done/", "bound": null, "doc": "~/.config/agentctl/QUEUE.md#work-ledger", "table": "log/work", "switch": null, "actions": []}
   ],
   "points": ["want"],
   "arrows": [
@@ -20,6 +20,9 @@
       "code": "agents/inbox-triage.conf",
       "hold": "intake",
       "tag": "#intake/paused",
+      "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
+      "table": "flow/flow",
+      "actions": [],
       "ledger": {"stage": "intake", "actions": ["added", "filed", "dup", "dropped", "left", "asked", "refused", "capped", "planned", "sweep", "sweep-stopped"], "forward": [{"action": "planned"}, {"action": "filed", "where": {"lane": ["agent"]}}]},
       "folds": ["capture doors", "triage", "plan filing"]
     },
@@ -31,6 +34,9 @@
       "code": "fleet-dispatch promote",
       "hold": "promote",
       "tag": null,
+      "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
+      "table": "flow/flow",
+      "actions": [],
       "lanes": "the agent board, and a human-sheet row only when the judge picks it for the board worker (a row it skips stays on the sheet, exit hold); the human's own Start passes this hold",
       "ledger": {"stage": "promote", "actions": ["promoted", "held", "refused"], "forward": [{"action": "promoted"}]},
       "folds": ["fill", "pull-after", "take_epic", "trainee floor", "admission"]
@@ -43,6 +49,9 @@
       "code": "fleet-dispatch run",
       "hold": "dispatch",
       "tag": "#dispatch/off",
+      "doc": "~/.local/src/fleet-dispatch/docs/contract.md#fleet-dispatch",
+      "table": "flow/flow",
+      "actions": ["dispatch-reap", "dispatch-restore"],
       "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun"], "forward": [{"action": "started"}], "distinct": "item"},
       "folds": ["park and unpark", "reap", "requeue", "rerun"]
     },
@@ -54,6 +63,9 @@
       "code": "agent-land",
       "hold": "land",
       "tag": null,
+      "doc": "~/.config/agentctl/ARCHITECTURE.md#words",
+      "table": "flow/flow",
+      "actions": [],
       "ledger": {"stage": "land", "actions": ["merged", "land-failed", "settled"], "forward": [{"action": "merged"}]},
       "folds": ["review gates", "CI wait", "settle (merged -> done: row close on merge proof, orphan un-start, epic verify)"]
     }
@@ -64,6 +76,7 @@
       "from": ["running"],
       "to": ["queued"],
       "owner": "fleet-dispatch settle (reap, takeover), claude-acct park",
+      "governed_by": "dispatch",
       "causes": ["dispatch reaped", "dispatch requeued", "dispatch parked"],
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["running -> queued"]}}
     },
@@ -72,6 +85,7 @@
       "from": ["review"],
       "to": ["queued"],
       "owner": "agent-land, fleet-dispatch adopt",
+      "governed_by": "land",
       "causes": ["land land-failed", "dispatch requeued"],
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["review -> queued"]}}
     },
@@ -80,6 +94,7 @@
       "from": ["running", "review"],
       "to": ["waiting"],
       "owner": "agent-queue move <slug> waiting (the session, agent-land)",
+      "governed_by": null,
       "causes": ["an ask filed", "a human-only step"],
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["running -> waiting", "review -> waiting"]}}
     },
@@ -88,6 +103,7 @@
       "from": ["waiting"],
       "to": ["running", "queued"],
       "owner": "agent-ask (an answer puts the item back), ask-resume",
+      "governed_by": null,
       "causes": ["the ask answered"],
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["waiting -> running", "waiting -> queued"]}}
     },
@@ -96,6 +112,7 @@
       "from": ["done"],
       "to": ["running", "waiting"],
       "owner": "agent-queue reopen (a failed close, the human)",
+      "governed_by": "land",
       "causes": ["a failed close reopened"],
       "ledger": {"stage": "queue", "action": "item-moved", "where": {"why": ["done ("]}}
     },
@@ -104,6 +121,7 @@
       "from": ["done"],
       "to": ["inbox"],
       "owner": "the session (notes ptask --agent add)",
+      "governed_by": "intake",
       "causes": ["a session's outbox add"],
       "ledger": {"stage": "intake", "action": "added", "where": {"from": ["outbox"]}, "has": ["item"]}
     },
@@ -112,17 +130,18 @@
       "from": ["queued", "running"],
       "to": ["backlog"],
       "owner": "agent-queue return (fleet-dispatch pace, the human)",
+      "governed_by": "promote",
       "causes": ["the human paused it", "made room", "blocked"],
       "ledger": {"stage": "queue", "action": "item-cancelled", "where": {"why": ["returned"]}}
     }
   ],
   "exits": [
-    {"id": "dropped", "from": ["inbox"], "owner": "agentctl-inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}},
-    {"id": "dup", "from": ["inbox"], "owner": "agentctl-inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}},
-    {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}},
-    {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}},
-    {"id": "to-sheet", "from": ["inbox"], "owner": "agentctl-inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}},
-    {"id": "cancelled", "from": ["queued", "running", "review", "waiting"], "owner": "agent-queue cancel", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}}
+    {"id": "dropped", "from": ["inbox"], "owner": "agentctl-inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}, "governed_by": "intake"},
+    {"id": "dup", "from": ["inbox"], "owner": "agentctl-inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}, "governed_by": "intake"},
+    {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}, "governed_by": "intake"},
+    {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
+    {"id": "to-sheet", "from": ["inbox"], "owner": "agentctl-inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
+    {"id": "cancelled", "from": ["queued", "running", "review", "waiting"], "owner": "agent-queue cancel", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
   ],
   "ledger_other": [
     {"stage": "queue", "actions": ["item-added", "item-moved", "item-set", "item-claimed", "item-cancelled"], "why": "agent-queue's own item writes; no arrow"}

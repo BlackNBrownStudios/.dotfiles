@@ -23,25 +23,18 @@ import sys
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
 from rust_tests import heads_test_module, is_rust_test_file  # noqa: E402
+from dotfiles_tree import HOME, TREES, code_lines, private_root  # noqa: E402
 
-HOME = os.path.expanduser("~")
 ROOT = os.path.realpath(os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", ".."))
 DOC_REL = ".local/src/docs/fleet-states.md"
 RULES_REL = ".config/fact-owners/rules.json"
 BOARDS = [os.path.join(HOME, ".notes/lab/projects/current/agent-runtime", f) for f in ("agent/README.md", "README.md")]
-TREES = [".local/bin/", ".local/lib/", ".local/src/", ".config/shared-hooks/", ".claude/"]
 # The private repo's code: its bin, its lib and its skill scripts (model-lane), where
 # public CI cannot look. Why: VOIDABLE got in there, 36 minutes after UNRATED_ENDS (private #707).
 PRIVATE_TREES = [".local/bin/", ".local/lib/", ".claude/"]
 COLS = ["fact", "writer", "home", "copy", "lock", "pinned", "debt"]
 SEP = "\x1e"
 KNOWN_FLAGS = {"cells", "pins", "copies", "generated", "debt", "rows", "unowned", "json"}
-
-
-def private_root():
-    p = os.environ.get("DOTFILES_PRIVATE") or os.path.join(HOME, ".dotfiles-private")
-    r = subprocess.run(["git", "-C", p, "rev-parse", "--show-toplevel"], capture_output=True, text=True)
-    return p if r.returncode == 0 and os.path.realpath(r.stdout.strip()) == os.path.realpath(p) else None
 
 
 PRIVATE = private_root()
@@ -102,10 +95,6 @@ def fn_body(path, fn):
             if re.match(end, ln):
                 break
     return out
-
-
-def code_lines(lines):
-    return [ln for ln in lines if not re.match(r"^\s*(#|//)", ln)]
 
 
 def takes_flock(path, fn):

@@ -8,6 +8,7 @@
 .local/src/agent-core  .config/agent-panel/edit-tools.conf
 .local/src/agent-core  tests/fixtures/typed-prompts.tsv
 .local/src/agent-core  tests/fixtures/time-use-commands.tsv
+.local/src/agent-core  .config/agent-stores/stores.json
 .local/src/agent-panel .local/src/tmux/
 .local/src/agent-web   .local/src/web-kit/
 .local/src/agent-web   tests/agent-web/phone/
