@@ -591,7 +591,8 @@ pub(super) fn filing_texts(
 }
 
 /// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its
-/// details, which `inbox-triage` files, joins to a twin or drops. A human-lane row and an epic
+/// details, which `inbox-triage` files, joins to a twin or drops. A repeat of a line already
+/// waiting there joins that line (`outbox::append`). A human-lane row and an epic
 /// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
 /// `#want/<channel>`.
 #[allow(clippy::too_many_arguments)]
@@ -622,8 +623,13 @@ pub(super) fn inbox_followup(
     );
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    crate::outbox::append(p, log, &block)?;
-    println!("inboxed: {}", block.join("\n"));
+    match crate::outbox::append(p, log, &block)? {
+        crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
+        crate::outbox::Appended::Waiting => println!("inboxed: already waiting: {}", block[0]),
+        crate::outbox::Appended::Joined(line) => {
+            println!("inboxed: joined its waiting twin: {line}")
+        }
+    }
     Ok(EXIT_INBOXED)
 }
 

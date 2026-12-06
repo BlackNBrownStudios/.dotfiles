@@ -1206,8 +1206,9 @@ const SHEET_ACTIONS_SHOWN: usize = 10;
 /// session's new row on a human sheet, is not told twice here.
 fn sheet_actions(events: &[crate::ingest::Event]) -> Vec<String> {
     // A sweep wrote no sheet itself: its summary is on Log, a stopped one on the pipeline line.
-    const INTAKE: [&str; 12] = [
+    const INTAKE: [&str; 13] = [
         "split",
+        "joined",
         "moved",
         "filed",
         "dup",
