@@ -17,6 +17,9 @@ use ratatui::text::{Line, Span};
 use crate::fit::clip_line;
 use crate::fmt::Palette;
 
+/// The menu's keys, for the hint line while it is open.
+pub const HINT: &str = "j/k pick  Enter takes  y yes  n no  Esc back or close";
+
 /// What an entry runs, through the write path agent-web's button uses.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Run {

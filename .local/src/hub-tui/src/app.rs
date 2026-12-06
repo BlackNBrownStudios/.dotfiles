@@ -522,14 +522,14 @@ pub enum Msg {
 
 /// One background read: never two at once, and a request during one runs once after it.
 #[derive(Default)]
-struct Read {
+pub(crate) struct Read {
     busy: bool,
     again: bool,
 }
 
 impl Read {
     /// True when the caller should start a read now.
-    fn want(&mut self) -> bool {
+    pub(crate) fn want(&mut self) -> bool {
         if self.busy {
             self.again = true;
             false
@@ -539,7 +539,7 @@ impl Read {
         }
     }
     /// A read finished; true when another was asked for meanwhile.
-    fn done(&mut self) -> bool {
+    pub(crate) fn done(&mut self) -> bool {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
@@ -797,7 +797,6 @@ pub struct App {
     sessions_read: Read,
     queue_read: Read,
     candidates_read: Read,
-    inbox_read: Read,
     tasks_read: Read,
     proposals_read: Read,
     projects_read: Read,
@@ -815,6 +814,8 @@ pub struct App {
 const DETAIL: &str = "detail";
 
 mod read;
+
+mod acts;
 
 mod handle;
 
@@ -972,7 +973,6 @@ impl App {
             sessions_read: Read::default(),
             queue_read: Read::default(),
             candidates_read: Read::default(),
-            inbox_read: Read::default(),
             tasks_read: Read::default(),
             proposals_read: Read::default(),
             projects_read: Read::default(),

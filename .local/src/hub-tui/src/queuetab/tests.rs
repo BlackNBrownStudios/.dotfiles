@@ -682,7 +682,7 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
 }
 
 #[test]
-fn c_asks_for_the_cancel_menu_which_waits_on_y_twice_and_bump_steps_the_selected_item() {
+fn c_asks_for_the_cancel_menu_which_waits_on_y_twice() {
     let q = fixture();
     let mut v = all();
     assert_eq!(v.selected(&q, now()).unwrap().slug, "pick-sides");
@@ -710,7 +710,12 @@ fn c_asks_for_the_cancel_menu_which_waits_on_y_twice_and_bump_steps_the_selected
         ("cancel pick-sides", "item-cancel", "pick-sides")
     );
     assert!(v.menu.is_none(), "a run closes the menu");
+}
 
+#[test]
+fn bump_steps_the_selected_item_and_no_action_starts_while_one_runs() {
+    let q = fixture();
+    let mut v = all();
     assert_eq!(
         press(&mut v, &q, &[], '+'),
         Ask::Bump("pick-sides".into(), "urgent")

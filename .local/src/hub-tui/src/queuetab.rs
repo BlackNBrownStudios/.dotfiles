@@ -34,6 +34,7 @@ use agent_core::fmt::{counted, dur_min, usd};
 
 pub mod acts;
 mod cells;
+mod inbox;
 use cells::{row, HEADER};
 
 /// What a key on the Flow tab asks the app to do.
@@ -78,6 +79,8 @@ pub struct QueueView {
     pub inbox: Option<Review>,
     /// The kept answers' hashes marked approved (`m`), which Apply files.
     pub approved: BTreeSet<String>,
+    /// The inbox read's gate: one at a time, and one more if asked during it.
+    pub inbox_read: crate::app::Read,
     /// The action now running, as "cancel <slug>".
     pub running: Option<String>,
     /// The last action's answer: agent-queue's output, or why it failed.
@@ -106,6 +109,7 @@ impl Default for QueueView {
             inbox_open: false,
             inbox: None,
             approved: BTreeSet::new(),
+            inbox_read: Default::default(),
             running: None,
             said: None,
             history: None,
@@ -288,28 +292,9 @@ impl QueueView {
         page: usize,
         now: i64,
     ) -> Ask {
-        let busy = || Some(Err("an action is still running".to_string()));
-        if let Some(m) = &mut self.menu {
-            // A Ctrl chord is never text for a field.
-            if k.modifiers.contains(KeyModifiers::CONTROL) {
-                return Ask::Done;
-            }
-            return match m.key(k.code) {
-                actmenu::Took::Done => Ask::Done,
-                actmenu::Took::Close => {
-                    self.menu = None;
-                    Ask::Done
-                }
-                actmenu::Took::Run(label, run) => {
-                    self.menu = None;
-                    if self.running.is_some() {
-                        self.said = busy();
-                        return Ask::Done;
-                    }
-                    self.said = None;
-                    Ask::Run(label, run)
-                }
-            };
+        let busy = || Some(Err(BUSY.to_string()));
+        if let Some(ask) = self.menu_key(k) {
+            return ask;
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // `/ f s S x`, and every key while a query is being typed, are the shared table's.
@@ -369,18 +354,7 @@ impl QueueView {
                 self.inbox_open = !self.inbox_open;
                 self.reselect(None, q, c, now);
             }
-            KeyCode::Char('m') => match self.selected_line(q, c, now) {
-                Some(l) if l.off || l.hash.is_none() => {
-                    self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
-                }
-                Some(l) => {
-                    let h = l.hash.clone().unwrap_or_default();
-                    if !self.approved.remove(&h) {
-                        self.approved.insert(h);
-                    }
-                }
-                None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
-            },
+            KeyCode::Char('m') => self.approve(q, c, now),
             KeyCode::Char('a' | 'c' | 'H') if self.running.is_some() => self.said = busy(),
             KeyCode::Char('a') => return Ask::Menu(None),
             KeyCode::Char('c') => match item {
@@ -409,6 +383,53 @@ impl QueueView {
             _ => return Ask::Pass,
         }
         Ask::Done
+    }
+}
+
+/// What a write asked while another runs is told.
+const BUSY: &str = "an action is still running";
+
+impl QueueView {
+    /// A key while the menu is open: every key is its, and a Ctrl chord is never text for a field.
+    /// None when no menu is open.
+    fn menu_key(&mut self, k: KeyEvent) -> Option<Ask> {
+        let m = self.menu.as_mut()?;
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return Some(Ask::Done);
+        }
+        Some(match m.key(k.code) {
+            actmenu::Took::Done => Ask::Done,
+            actmenu::Took::Close => {
+                self.menu = None;
+                Ask::Done
+            }
+            actmenu::Took::Run(_, _) if self.running.is_some() => {
+                self.menu = None;
+                self.said = Some(Err(BUSY.into()));
+                Ask::Done
+            }
+            actmenu::Took::Run(label, run) => {
+                (self.menu, self.said) = (None, None);
+                Ask::Run(label, run)
+            }
+        })
+    }
+
+    /// `m`: tick the selected inbox line for Apply, or untick it; a line with no kept answer, or
+    /// one no sweep reads, says why it cannot be.
+    fn approve(&mut self, q: &Queue, c: &[Candidate], now: i64) {
+        match self.selected_line(q, c, now) {
+            Some(l) if l.off || l.hash.is_none() => {
+                self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
+            }
+            Some(l) => {
+                let h = l.hash.clone().unwrap_or_default();
+                if !self.approved.remove(&h) {
+                    self.approved.insert(h);
+                }
+            }
+            None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
+        }
     }
 }
 
@@ -644,15 +665,7 @@ pub fn page(
     }
     // The window's medians are each on the rail state it measures (flow.rs `state_facts`).
     out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));
-    // An open menu stands where the status line does, and the page keeps its head in view.
-    let menu_at = v.menu.as_ref().map(|m| {
-        let at = out.len();
-        out.extend(m.lines(p, w));
-        at
-    });
-    if menu_at.is_none() {
-        out.push(status_line(v, p, w));
-    }
+    let menu_at = menu_or_status(&mut out, v, p, w);
     let all = q.rows(at(now));
     let rows = v.drawn(&all);
     let mut chips = v.table.status(&all, p);
@@ -714,108 +727,50 @@ pub fn page(
         at_line = v.table.style(&mut t, p).map(|i| out.len() + i);
         out.append(&mut t);
     }
+    let sel_at = at_line.or(folds(&mut out, rows.len(), (more, cand_at), v, cands, p, w));
+    (out, menu_at.or(sel_at))
+}
+
+/// An open menu stands where the status line does; its first line's index, which the page keeps
+/// in view.
+fn menu_or_status(
+    out: &mut Vec<Line<'static>>,
+    v: &QueueView,
+    p: Palette,
+    w: usize,
+) -> Option<usize> {
+    let Some(m) = &v.menu else {
+        out.push(status_line(v, p, w));
+        return None;
+    };
+    let at = out.len();
+    out.extend(m.lines(p, w));
+    Some(at)
+}
+
+/// The folds under the table, CANDIDATES (drawn already, with its selected line) then INBOX; the
+/// selected line's index in `out` when it is in one of them.
+fn folds(
+    out: &mut Vec<Line<'static>>,
+    rows: usize,
+    (more, cand_at): (Vec<Line<'static>>, Option<usize>),
+    v: &QueueView,
+    cands: Option<&Result<Candidates, String>>,
+    p: Palette,
+    w: usize,
+) -> Option<usize> {
     out.push(Line::raw(""));
-    let top = out.len();
+    let cand_at = cand_at.map(|a| a + out.len());
     out.extend(more);
-    let cand_at = cand_at.map(|a| a + top);
-    let above = rows.len()
+    let above = rows
         + cands
             .and_then(|c| c.as_ref().ok())
             .map_or(0, |c| v.shown_cands(c.shown()).len());
     out.push(Line::raw(""));
     let top = out.len();
-    let (inbox, inbox_at) = inbox_fold(above, v, p, w);
-    out.extend(inbox);
-    let sel_at = at_line.or(cand_at).or(inbox_at.map(|a| a + top));
-    (out, menu_at.or(sel_at))
-}
-
-/// The Inbox fold: its heading counts the waiting lines and the kept answers; open, a line each
-/// with its approval mark, where it waits, who put it there, its text and the kept answer (or why
-/// no sweep reads it), and the read's errors.
-fn inbox_fold(
-    above: usize,
-    v: &QueueView,
-    p: Palette,
-    w: usize,
-) -> (Vec<Line<'static>>, Option<usize>) {
-    let mark = if v.inbox_open { "-" } else { "+" };
-    let (count, hint) = match (&v.inbox, v.inbox_open) {
-        (_, false) => (String::new(), "I opens"),
-        (None, true) => (String::new(), "reading"),
-        (Some(r), true) => (
-            format!(
-                " ({}, {} kept, {} approved)",
-                r.lines.len(),
-                r.lines.iter().filter(|l| l.hash.is_some()).count(),
-                v.approved.len()
-            ),
-            "I folds, m approves, a acts",
-        ),
-    };
-    let mut out = vec![clip_line(
-        heading(&format!("{mark} INBOX{count}"), format!("  {hint}"), p),
-        w,
-    )];
-    let Some(r) = v.inbox.as_ref().filter(|_| v.inbox_open) else {
-        return (out, None);
-    };
-    for e in &r.errors {
-        out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
-    }
-    if r.lines.is_empty() {
-        out.push(Line::styled(
-            "Nothing waits in the outbox or a project's inbox (a acts on the inbox).",
-            p.dim(),
-        ));
-        return (out, None);
-    }
-    let rows = r
-        .lines
-        .iter()
-        .map(|l| {
-            let ok = l.hash.as_ref().is_some_and(|h| v.approved.contains(h));
-            let says = match (&l.says, l.off) {
-                (_, true) => cell(acts::unkept(l).unwrap_or_default(), p.dim()),
-                (Some(s), _) => s.clone().into(),
-                (None, _) => cell(
-                    l.held.clone().unwrap_or_else(|| "no kept answer".into()),
-                    p.dim(),
-                ),
-            };
-            vec![
-                (if ok { "[x]" } else { "[ ]" }).into(),
-                l.from.clone().into(),
-                l.source.into(),
-                l.text.clone().into(),
-                says,
-            ]
-        })
-        .collect();
-    let mut t = Table {
-        mark: None,
-        header: vec!["OK", "FROM", "SOURCE", "LINE", "KEPT ANSWER"],
-        rows,
-        keep: vec![3, 4, 0, 1, 2],
-        flex: Some(3),
-        flexmin: 24,
-        flexkeep: true,
-        right: vec![],
-        cap: vec![(1, 16), (2, 10), (4, 48)],
-    }
-    .fit(w, p.head());
-    let mut sel_at = None;
-    if let Some(at) = v
-        .table
-        .sel
-        .checked_sub(above)
-        .filter(|i| *i < r.lines.len())
-    {
-        t[at + 1].style = p.sel();
-        sel_at = Some(out.len() + at + 1);
-    }
-    out.append(&mut t);
-    (out, sel_at)
+    let (lines, inbox_at) = inbox::fold(above, v, p, w);
+    out.extend(lines);
+    cand_at.or(inbox_at.map(|a| a + top))
 }
 
 /// The Candidates fold: its heading counts the agent backlog (`Candidates::backlog`, the Flow

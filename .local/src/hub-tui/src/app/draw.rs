@@ -350,9 +350,7 @@ impl App {
                 if self.log_shows("work") || self.log_shows("actions") { "Enter table  " } else { "" },
                 if self.log_shows("verdicts") { "V verdict filter  " } else { "" },
             ),
-            Tab::Flow if self.qv.menu.is_some() => {
-                "j/k pick  Enter takes  y yes  n no  Esc back or close".into()
-            }
+            Tab::Flow if self.qv.menu.is_some() => crate::actmenu::HINT.into(),
             Tab::Flow if self.qv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Flow if self.qv.detail => format!(
                 "j/k another row  l link, Enter opens it  a actions  c cancel  +/- priority  Esc close  o Grafana  r refresh  {tabs} tabs  q quit"

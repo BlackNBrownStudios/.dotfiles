@@ -1047,8 +1047,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         app.read_home();
     }
     if app.tab == Tab::Flow {
-        app.read_candidates();
-        app.read_inbox();
+        app.read_folds();
     }
     if app.tab == Tab::Sessions {
         app.read_sessions_shown();

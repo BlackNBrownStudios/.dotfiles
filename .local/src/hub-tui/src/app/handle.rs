@@ -500,20 +500,9 @@ impl App {
                 self.qv.running = None;
                 self.qv.said = Some(r);
                 self.read_queue();
-                self.read_candidates();
-                self.read_inbox();
+                self.read_folds();
             }
-            Msg::Inbox(r) => {
-                self.qv.read_inbox(*r);
-                if let Some(q) = &self.queue {
-                    let now = jobs::now();
-                    let was = self.qv.selected(q, now).map(|i| i.slug.clone());
-                    self.qv.reselect(was, q, cands_of(&self.candidates), now);
-                }
-                if self.inbox_read.done() {
-                    self.read_inbox();
-                }
-            }
+            Msg::Inbox(r) => self.got_inbox(*r),
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
@@ -722,8 +711,7 @@ impl App {
             self.read_costs();
         }
         if self.tab == Tab::Flow {
-            self.read_candidates();
-            self.read_inbox();
+            self.read_folds();
             self.read_pipeline();
         }
         if self.tab == Tab::Sessions {

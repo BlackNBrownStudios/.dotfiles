@@ -46,8 +46,7 @@ impl App {
         }
         if t == Tab::Flow {
             self.read_queue();
-            self.read_candidates();
-            self.read_inbox();
+            self.read_folds();
             self.read_pipeline();
         }
         if t == Tab::Projects {
@@ -269,10 +268,7 @@ impl App {
                     true
                 }
             };
-        // The rail's inbox and `I` open the fold; an open fold with no read reads now.
-        if self.qv.wants_inbox() {
-            self.read_inbox();
-        }
+        self.inbox_opened();
         took
     }
 
