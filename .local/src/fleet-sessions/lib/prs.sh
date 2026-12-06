@@ -541,8 +541,8 @@ open_pr_owner() {
 
 # base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
 # one of the row's own, and records PR #<pr> of <dir>'s repo in its pr: or open_pr: list (owner/repo#N, forge names case-blind),
-# else nothing. That is how an item that fixes a red base claims the PRs the red holds (fix-ci step 3): the PR is red only until
-# that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
+# else nothing. An item lists only a PR whose body names it (agent-queue check_pr_claim, bk-306), so this reads a PR that is
+# that item's work too: its red is the base's until that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
 # Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it, and its session was nudged once per head (ar-1513).
 base_red_owner() {
   local repo

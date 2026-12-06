@@ -69,6 +69,8 @@ cmd_set() {
       die "unknown project: ${kv#*=} (not a canonical project in $AQ_MAP)"
     fi
   done
+  # Outside the lock: it reads the forge.
+  for kv in "$@"; do [ "${kv%%=*}" != pr ] || check_pr_claim "$slug" "$(pr_list "${kv#*=}")"; done
   lock
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   [[ "$f" == "$AQ_DIR"/done/* ]] || set_owners "$slug" "$f" "$@"
@@ -127,6 +129,29 @@ cmd_set() {
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
 }
 
+# check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
+# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR only when its body has the exact line
+# "Item: <slug>" or "Task: <the item's row id>"; a ref the item already lists passes, so trimming its own list is never
+# refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
+# AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
+# then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
+check_pr_claim() {
+  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
+  [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  f="$(find_item "$slug" any)"
+  [ -n "$f" ] || return 0
+  old=" $(fm_get "$f" pr) " row="$(item_row "$f")"
+  row=${row##*:}
+  for ref in $2; do
+    [[ "${old,,}" != *" ${ref,,} "* ]] || continue
+    [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
+    body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
+      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
+    tr -d '\r' <<<"$body" | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
+  done
+}
+
 # takes_owner <ids> <self slug> -- refused when another live item already works or takes one of the rows
 # (<board>:<id>, as takes_resolve gives them).
 takes_owner() {
@@ -153,8 +178,9 @@ repoint_takes() {
 # set_owners <slug> <item file> <key=value>...: the owner checks of a set on a live item (live_owner): a
 # tags= with a cause: another item owns, a plan= or phases= that puts it on a phase another item holds. A claim
 # by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
-# open_pr= is never refused: agent-land and reap record the PR an item opened or merged, a fact about the
-# PR, whoever else lists it (a refusal there failed agent-land's record step). Under the lock.
+# open_pr= is never refused here for another item listing the PR: agent-land and reap record the PR an item opened
+# or merged, a fact about the PR (a refusal there failed agent-land's record step); check_pr_claim, before the lock,
+# refuses only a PR another item's session adds whose body does not name the item. Under the lock.
 set_owners() {
   local slug="$1" f="$2" kv plan ph
   shift 2

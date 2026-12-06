@@ -264,3 +264,36 @@ load 'common'
   assert_output $'arena\tarena level'
   [ ! -e "$AGENT_QUEUE_DIR" ]
 }
+
+# bk-306: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand, and it was made their owner.
+@test "pr= from another item takes only a PR whose body names the item on an Item: or Task: line" {
+  export AGENT_QUEUE_PR_CACHE="$SANDBOX/pr-cache"
+  # gh stub: the body of PR N is the file $SANDBOX/body-N.
+  gh_script "cat \"$SANDBOX/body-\$3\""
+  "$AQ" add --project game --running --slug fixer "fix the red base" >/dev/null
+  sed -i '0,/^---$/s//row: game:gm-9\n---/' "$(item running fixer)"
+  printf 'Fix the arena.\n\nBlocked on fixer: its red holds this PR.\n\nItem: other\nItem: fixer-2\n' > "$SANDBOX/body-7"
+  printf 'Fix the base.\n\nItem: fixer\n' > "$SANDBOX/body-8"
+  printf 'Fix the base too.\r\nTask: gm-9\r\n' > "$SANDBOX/body-9"
+  export AGENT_QUEUE_ITEM=other
+  run "$AQ" set fixer pr=o/game#7
+  assert_failure
+  assert_output --partial 'no "Item: fixer" or "Task: gm-9" line'
+  [ -z "$(field "$(item running fixer)" pr)" ]
+  run "$AQ" set fixer pr=o/game#8
+  assert_success
+  [ "$(field "$(item running fixer)" pr)" = "o/game#8" ]
+  run "$AQ" set fixer "pr=o/game#8 o/game#9"
+  assert_success
+  [ "$(field "$(item running fixer)" pr)" = "o/game#8 o/game#9" ]
+  # A ref the item lists is not read again, so trimming the list needs no forge.
+  rm "$SANDBOX/body-8"
+  run "$AQ" set fixer pr=o/game#8
+  assert_success
+  # The item's own session, and agent-land or fleet-dispatch (AQ_PR_PROVEN), record what they proved themselves.
+  AQ_PR_PROVEN=1 run "$AQ" set fixer "pr=o/game#8 o/game#7"
+  assert_success
+  AGENT_QUEUE_ITEM=fixer run "$AQ" set fixer "pr=o/game#7"
+  assert_success
+  [ "$(field "$(item running fixer)" pr)" = "o/game#7" ]
+}

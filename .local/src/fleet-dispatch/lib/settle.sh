@@ -941,7 +941,7 @@ item_with_branch_pr() {
   [ "${3:-}" = --no-branch ] || { pr=$(branch_pr "$it") from="branch's"; } || pr=''
   [ -n "$pr" ] || { pr=$(jq -r '.open_pr // ""' <<<"$it") from="open_pr:"; }
   if [ -n "$pr" ]; then
-    if agent-queue set "$1" "pr=$pr" >/dev/null; then
+    if AQ_PR_PROVEN=1 agent-queue set "$1" "pr=$pr" >/dev/null; then
       logline "reaped $2: queue item $1 had no PR recorded; its $from PR $pr recorded"
       it=$(agent-queue show "$1" --json 2>/dev/null)
     else
@@ -1071,7 +1071,7 @@ settle_landed() {
       fi
       continue
     fi
-    agent-queue set "$slug" "pr=${prs[*]}" "merged=$oids" >/dev/null || { logline "queue item $slug: landed by ${prs[*]}, but recording them failed"; continue; }
+    AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=${prs[*]}" "merged=$oids" >/dev/null || { logline "queue item $slug: landed by ${prs[*]}, but recording them failed"; continue; }
     if ! agent-queue move "$slug" done --status ok --end landed_by_other --if "$st" >/dev/null 2>&1; then
       # Moved on meanwhile: an active item still holding this pass's stamps gets them back; a closed one, or a PR another
       # writer recorded since, is its writer's.
