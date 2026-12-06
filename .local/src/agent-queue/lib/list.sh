@@ -53,7 +53,7 @@ cmd_list() {
   # A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
   # missing (plans_orphaned) would read every item as gone. --json alone prints from the listing's own
   # jq, one item a line: a second jq over a 6-day listing's 7 MB cost 0.2 s (ar-7706).
-  if [ -n "$json" ] && [ -z "$points" ]; then
+  if [ -z "$points" ]; then
     snap_json "$(order_filter "${sel[@]}") | .[]" "${sel[@]}" || die "could not read the queue"
     return 0
   fi

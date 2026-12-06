@@ -417,14 +417,13 @@ window_day() { since_day "$(($(jq -r '.window_days // 7' <<<"$1") - 1))"; }
 # then reads the listed array, kept to the window. Reading done/ a second time cost a hub listing
 # 0.7 s of its 5 (ar-7706).
 mix_json() {
-  local cfg w since="" a=" $* "
+  local cfg w since="" st=" "
   cfg="$(class_cfg)" || { echo null; return 0; }
-  w="$(window_day "$cfg")" || { echo null; return 0; }
   while [ $# -gt 0 ]; do
-    case "$1" in --since) since="$2"; shift 2 ;; --date) shift 2 ;; *) shift ;; esac
+    case "$1" in --since) since="$2"; shift 2 ;; --date) shift 2 ;; *) st+="$1 "; shift ;; esac
   done
-  if [[ "$a" == *" running "* && "$a" == *" waiting "* && "$a" == *" review "* && "$a" == *" done "* ]] &&
-    [ -n "$since" ] && [[ ! "$since" > "$w" ]]; then
+  if [ -n "$since" ] && [[ "$st" == *" running "* && "$st" == *" waiting "* && "$st" == *" review "* && "$st" == *" done "* ]] &&
+    w="$(window_day "$cfg")" && [[ ! "$since" > "$w" ]]; then
     printf '(%s as $cfg | [.[] | select(.state == "running" or .state == "waiting" or .state == "review"
       or (.state == "done" and (.file | split("/") | .[-2]) >= "%s"))] | started_counts($cfg) | $cfg + {done: .window, live: .live})' "$cfg" "$w"
     return 0

@@ -859,7 +859,7 @@ cmd_show() {
 cmd_classes() { printf '%s\n' "$DESK_CLASSES"; }
 
 # usage: the header up to its second blank comment line, the summary and the verbs (a line count went stale).
-usage() { awk 'NR > 1 && $0 == "#" && ++b == 2 { exit } NR > 1' "$0" | sed 's/^# \{0,1\}//'; }
+usage() { awk 'NR == 1 { next } $0 == "#" && ++b == 2 { exit } { sub(/^# ?/, ""); print }' "$0"; }
 
 verb="${1:-}"; shift || true
 case "$verb" in
