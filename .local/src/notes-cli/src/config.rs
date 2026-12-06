@@ -446,7 +446,7 @@ fn default_surface_profile() -> String {
 struct RawProfile {
     root: String,
     /// `automation = false`: board automation leaves this profile's sheets alone (the sweep,
-    /// `doctor --projects`, propose, migrate-rows; inbox-triage and fleet-dispatch read it from
+    /// `doctor --projects`, propose; inbox-triage and fleet-dispatch read it from
     /// the `automation` field of `notes board --json`). For an org whose tracker is elsewhere
     /// (a work profile tracked in another tool). Read-only views still show it. Default on.
     #[serde(default = "default_true")]

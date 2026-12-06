@@ -8,7 +8,7 @@
 #
 # Paths under a profile are relative to that profile's `root` (── absolute paths
 # and a leading `~` are also honored). This file is the SINGLE source of truth for
-# "where notes live" — journal-create/aliases/services all read it via the binary.
+# "where notes live": aliases/services all read it via the binary.
 
 default_profile = "personal"
 

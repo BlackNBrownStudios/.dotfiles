@@ -446,7 +446,9 @@ row_named() {
 
 # load_row_answers: for each board row an answered ask's question names, the newest answer the
 # human gave on it (answered_by human, or empty in a legacy file; never the judge, a hold or an
-# agent): ROW_ANS_AT[<row>] (epoch), ROW_ANS_ID and ROW_ANS_SAID. An audit the human answered counts:
+# agent): ROW_ANS_AT[<row>] (epoch), ROW_ANS_ID and ROW_ANS_SAID. The empty case is kept 2026-12-05
+# (ar-7712): 171 answered asks from 2026-10-30 to 11-03 lack answered_by, and this reads every
+# answered file with no window; drop it once agent-ask writes answered_by: human into them. An audit the human answered counts:
 # it names the row in the judge's question it quotes. One awk over the answered files and one date.
 load_row_answers() {
   declare -gA ROW_ANS_AT=() ROW_ANS_ID=() ROW_ANS_SAID=()

@@ -697,11 +697,8 @@ apply_dotfiles() {
 deploy_skills() {
     local sd="$HOME/.dotfiles/.local/bin/skill-deploy"
     [ -x "$sd" ] || return 0
-    # --adopt replaces link farms left by older revisions of this repo, when stow
-    # still owned .claude/skills. It only ever touches a directory whose every
-    # entry is a symlink into one of the two repos; a real skill directory still
-    # reports CONFLICT. Non-fatal: a conflict must not abort an install.
-    "$sd" --adopt --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
+    # Non-fatal: a conflict must not abort an install.
+    "$sd" --quiet || log_warn "skill-deploy reported conflicts; run 'skill-deploy --dry-run' to inspect"
 }
 
 # Clone + stow the PRIVATE overlay (~/.dotfiles-private) on top of the public repo.
