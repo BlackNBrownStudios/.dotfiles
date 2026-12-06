@@ -526,9 +526,9 @@ cell() {
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending, .scored, .precision], (.misses | map([.id, .answer]) | sort)' <<<"$output"
   assert_line '[20,10,8,2,18,55.6]'
   assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
-  # the whys above are the ones fleet-dispatch writes on a skip move (skip_exits and the aged-skip drop): a reworded one scores its moves as misses again
+  # the why above is the one fleet-dispatch writes on a skip move (skip_exits' unfile, exit_why): a reworded one scores its moves as misses again
   run grep -cE '(why=|echo )"dispatch (skipped|never starts) it' "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh"
-  assert_output 5
+  assert_output 1
 }
 
 @test "inbox-priority: a priority the pass set is right when nobody else changes it for 48h; a later pass supersedes; triage ignores it" {

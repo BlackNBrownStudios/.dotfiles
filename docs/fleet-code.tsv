@@ -745,15 +745,12 @@ fleet-dispatch	sheet_detail_lines	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_missing	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	size_back	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	verdict_errors	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	human_exit	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	exits_eligible	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	exits_size_state	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	human_merge_set	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	skip_exits	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	skip_exit_pick	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	sheet_body	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	waits_gate	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	ask_stale_skips	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	cmd_suggest	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	candidates_write	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	latest_verdicts	.local/src/fleet-dispatch/lib/verdicts.sh
@@ -1103,7 +1100,6 @@ fleet-dispatch	stopped_line	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	stage_stopped	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	starved_side	.local/src/fleet-dispatch/lib/status.sh
-fleet-dispatch	dead_holds	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	low_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	board_starved	.local/src/fleet-dispatch/lib/status.sh
 fleet-dispatch	cmd_sprint_stalled	.local/src/fleet-dispatch/lib/status.sh

@@ -131,13 +131,13 @@ cmd_starved() {
   started=$(last_run_start)
   # A dry trainee pool is named but does not trip: only the board's supply clears it, and an idle free
   # key costs nothing (ask 0BQraJ, 2026-11-27: it re-tripped six times from 11-24 with nothing to fix, ar-5747).
-  # It prints first, and the dead holds last on each return they alone trip (starved_side): triage
+  # It prints first, and the stuck rows last on each return they alone trip (starved_side): triage
   # files a red under the evidence's last line (watch_red_lines). A return that trips for more names
   # them before its own lines. 2026-11-29: a dead #after/ask- gate tripped this, and its row read
   # "trainee pool dry" (ar-5747).
   dry=$(trainee_dry "$cut")
   [ -z "$dry" ] || echo "$dry"
-  dead=$(dead_holds)
+  dead=$(stuck_rows)
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
@@ -205,32 +205,34 @@ cmd_starved() {
   return 1
 }
 
-# starved_side <dead_holds lines> -> those rows under their header, and rc 1 when there are any:
+# starved_side <stuck_rows lines> -> those rows under their header, and rc 1 when there are any:
 # what trips cmd_starved on a return nothing else trips.
 starved_side() {
   [ -n "$1" ] || return 0
-  echo "board rows gated on what can never clear: (notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
+  if [ "$DISPATCH_ROUTE" = 1 ]; then
+    echo "board rows no owner moved on two passes in a row: (fleet-dispatch row-state --dry-run says why; route moves a shaping or human row, the rest wait on a person)"
+  else
+    echo "board rows gated on what can never clear: (notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
+  fi
   sed 's/^/  /' <<<"$1"
   return 1
 }
 
-# dead_holds -> one line per open board row gated on what can never clear, each gate `agent-queue gate`
-# calls dead (load_gates): an #after/ on a row that was dropped or does not exist, an #ask/ the human
-# cancelled, that no longer exists, or that was answered with another option (reap holds or drops an
-# agent row on the human's answer, and closes, moves or asks again on a cancel: settle_answered_gates; an #after/ on a
-# row sent to the human sheet follows it there: follow_moved_gates). Nothing promotes such a row, so it
-# waits for good unless someone sees it: this is where they surface. On 2026-11-07 trader's Kalshi
-# phases sat behind cancelled ask ybXZIM and nothing named them.
-dead_holds() {
-  local board p i t g
-  load_gates
-  board=$(notes board --json 2>/dev/null) || return 0
-  while IFS=$'\t' read -r p i t; do
-    for g in $t; do
-      [ "${GATE_ST[$g]:-}" = dead ] || continue
-      printf '%s (%s, #%s: %s)\n' "$i" "$p" "$g" "${GATE_WHY[$g]}"
-    done
-  done < <(jq -r '.rows[]? | select((.state == "open" or .state == "doing") and .id != null) | "\(.project)\t\(.id)\t\((.tags_cased // .tags // []) | join(" "))"' <<<"$board")
+# stuck_rows -> one `<id> (<project>, <state>): <why>` line per open agent row the last pass's row-state record
+# ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: with DISPATCH_ROUTE off, a row behind a
+# gate `agent-queue gate` calls dead (load_gates: an #after/ on a row dropped or never filed, an #ask/ cancelled,
+# gone or answered with another option), which nothing promotes; with it on, a row unowned in that record and the
+# one before ($ROW_STATE_PREV), so route had a pass to move it and did not. Nothing with no record. On 2026-11-07
+# trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them.
+stuck_rows() {
+  [ -f "$ROW_STATE" ] || return 0
+  if [ "$DISPATCH_ROUTE" = 1 ]; then
+    [ -f "$ROW_STATE_PREV" ] || return 0
+    jq -r --slurpfile prev "$ROW_STATE_PREV" '($prev[0].rows // [] | map(select(.live | not) | {key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
+      | .rows[]? | select((.live | not) and $was["\(.project)\t\(.key)"]) | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
+  else
+    jq -r '.rows[]? | select((.live | not) and (.why | contains(" never clears: "))) | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
+  fi
   return 0
 }
 
@@ -264,7 +266,7 @@ board_starved() {
 
 # sprint-stalled -- rc 1 naming each agent-lane row of an open sprint (SPRINT_ROW) left DISPATCH_STARVED_MIN
 # minutes or longer unstarted (so no session holds it), with no active queue item on it and nothing it waits on:
-# no gate pending or dead (a dead one is queue-starved's, dead_holds) and nothing row_off_set names. A verdict
+# no gate pending or dead (a dead one is queue-starved's, stuck_rows) and nothing row_off_set names. A verdict
 # holding the row, or no worker taking it, is the stall itself, so rows are read as suggest reads them, verdicts
 # ignored, and each line names the row's last verdict. First sightings live in $DIR/sprint-stalled.tsv, as
 # unstart_orphans keeps its own; a row that stops being one counts again from its next sighting. A promote or
@@ -430,7 +432,6 @@ def row_state:
       + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]}
     elif $off != "" then st("waits"; "the clearer of its gate"; true; $off)
-    elif $park != null and $park.exit == "improve" then st("shaping"; "the planner"; false; "\($park.why), which the planner does from the Inbox, not the board")
     elif $park != null then human(false; "\($park.why), and no ask puts it to the human")
     else st("ready"; "dispatch"; true; "") end
   | {project: $row.project, key: $id} + .;
@@ -451,14 +452,14 @@ def chain:
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
 # whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
 # {board_unowned_rows, counts, rows} alone, which the KPI reads and dispatch and the hub will. rc 1 above the
-# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. Report
-# only: plan P3 routes each row to its owner, so the verb takes --dry-run alone until then.
+# kpi-thresholds bar board_unowned_rows_max, 0 at or under it, 2 with an `unreadable:` line when a read fails. A report:
+# `route` moves the rows (cmd_route), so the verb takes --dry-run alone.
 cmd_row_state() {
   local linked board facts out bar a p r dry='' json=''
   for a in "$@"; do
     case "$a" in --dry-run) dry=1 ;; --json) json=1 ;; *) dry=''; break ;; esac
   done
-  [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (report only: routing each row to its owner lands in plan P3)"; return 2; }
+  [ -n "$dry" ] || { echo "usage: fleet-dispatch row-state --dry-run [--json] (a report: fleet-dispatch route moves the rows)"; return 2; }
   stall_reads linked board || return 2
   jq -e 'has("open_of")' >/dev/null <<<"$board" || { echo "unreadable: notes board --json has no open_of, so no parent row is known"; return 2; }
   bar=$(settings_kpi_lines "$KPI_THRESHOLDS") || { echo "unreadable: a kpi override in the settings store is malformed"; return 2; }
@@ -486,6 +487,18 @@ cmd_row_state() {
       "board_unowned_rows=\(.board_unowned_rows)"' <<<"$out"
   fi
   [ "$(jq -r .board_unowned_rows <<<"$out")" -le "$bar" ] || return 1
+}
+
+# row_state_write -- the pass's row-state record: `row-state --dry-run --json` to $ROW_STATE, the record before kept as
+# $ROW_STATE_PREV, which starved reads (stuck_rows) and route moves rows from (route_rows). rc 1, said, when the report
+# is unreadable; the records stay as they were.
+row_state_write() {
+  local out rc=0
+  out=$(cmd_row_state --dry-run --json) || rc=$?
+  [ "$rc" != 2 ] || { say "row-state: ${out##*$'\n'}"; return 1; }
+  mkdir -p "${ROW_STATE%/*}"
+  [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
+  printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
 }
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
