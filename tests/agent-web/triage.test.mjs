@@ -34,9 +34,9 @@ const REVIEW = {
   lines: [
     { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
     { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
-    { from: "agent-runtime", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: "skip", off: false },
-    { from: "game", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
-    { from: "agent-runtime", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
+    { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: "skip", off: false },
+    { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
+    { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
   ],
 };
 
@@ -91,18 +91,21 @@ test("each listed project's #inbox/off switch posts Settings' writer and reads a
   assert.match(panel.innerHTML, /game inbox on\./);
 });
 
-test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line does nothing", async () => {
+test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line only drops", async () => {
   const h = await shown();
   const kept = row(h, "fix waybar chip"), bare = row(h, "new idea"), inbox = row(h, "P6 review"), off = row(h, "jump");
   assert.doesNotMatch(kept, /disabled/);
   assert.match(bare, /data-t="file" data-i="1" disabled/);
   assert.match(bare, /data-t="move" data-i="1" aria-label="move to"><option value="">Move to...<\/option><option value="agent-runtime">/);
-  assert.doesNotMatch(inbox, /data-t="move"|data-t="drop"/, "notes outbox move|drop take outbox lines only");
+  assert.doesNotMatch(inbox, /data-t="move"/, "notes outbox move takes outbox lines only");
+  assert.match(inbox, /data-t="drop" data-i="2">Drop</, "a project line drops through its sheet");
   assert.match(off, /inbox off: no sweep reads it/);
   assert.match(off, /data-t="approve" data-i="3" aria-label="approve" disabled/);
+  assert.match(off, /data-t="drop" data-i="3">Drop</, "a drop needs no sweep");
   const agent = row(h, "an agent note");
   assert.match(agent, /agent sheet: no sweep reads it/);
   assert.match(agent, /data-t="sheet" data-i="4" disabled/);
+  assert.match(agent, /data-t="drop" data-i="4">Drop</);
 });
 
 test("approved lines apply together through intake-apply, after its one ask", async () => {
@@ -149,6 +152,19 @@ test("Move and Drop route an outbox line by its raw words through notes outbox",
   ]);
   assert.equal(asks.length, 1, "the move asks; the drop's prompt was its ask, and a cancelled prompt drops nothing");
   assert.equal(sel.value, "", "the picker resets for the next move");
+});
+
+test("Drop takes a project's line out through inbox-drop, with its project and the sheet's lane", async () => {
+  await shown();
+  ctx.answer = "row ar-1 done";
+  await click("drop", 2);
+  ctx.answer = "";
+  await click("drop", 4);
+  assert.deepEqual(posts, [
+    ["/api/action/inbox-drop", { target: "- [ ] P6 review", project: "agent-runtime", lane: "human", why: "row ar-1 done", confirm: true }],
+    ["/api/action/inbox-drop", { target: "- an agent note", project: "agent-runtime", lane: "agent", why: "", confirm: true }],
+  ]);
+  assert.match(prompts[0], /from agent-runtime's inbox\?/);
 });
 
 test("Propose runs the dry run, and a part the review could not read says so above the rows", async () => {
