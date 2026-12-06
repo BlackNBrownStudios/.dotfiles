@@ -171,7 +171,7 @@ function propBody(h) {
   const t = h.proposals_table;
   const err = hst.prop.err ? `<div class="cline warn">${esc(hst.prop.err)}</div>` : "";
   return err + (h.proposals.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, PROP_COLS)}${h.proposals.map(propRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, PROP_COLS), h.proposals.map(propRow))
     : `<div class="panel">No proposal matches.</div>`);
 }
 
@@ -189,7 +189,7 @@ function propSection(h) {
   const t = h.proposals_table;
   if (!t.total) return propHead(h) + `<div class="empty">${h.proposals_failed ? `${NOT_READ}: proposals, the reason is at the top of this page.` : "Nothing proposed."}</div>`;
   const open = openStream(h);
-  const streams = `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">stream</th><th data-role="glance">project</th><th class="n">newest</th><th class="n">oldest</th><th class="n">count</th></tr>${(h.streams || []).map((r) => streamRow(r, open)).join("")}</table></div>`;
+  const streams = tblPanel('<tr><th data-role="lead">stream</th><th data-role="glance">project</th><th class="n">newest</th><th class="n">oldest</th><th class="n">count</th></tr>', (h.streams || []).map((r) => streamRow(r, open)));
   const records = t.q || t.state
     ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body">${tblPaged(t, () => propBody(h))}</div>` : "";
   return `<div id="home-prop-head">${propHead(h)}</div>` + streams + records;
@@ -317,7 +317,7 @@ const needCols = (t) => ({ rank: [t.sort ? "rank" : "rank ^", "n"], kind: ["kind
 function needsBody(h) {
   const t = h.table, rows = h.needs;
   if (!rows.length) return `<div class="empty">${t.total ? "No needs match." : "Nothing waits on you."}</div>`;
-  return `<div class="panel scroll"><table class="tbl">${tblHead(t, needCols(t))}${rows.map(needRow).join("")}</table></div>`;
+  return tblPanel(tblHead(t, needCols(t)), rows.map(needRow));
 }
 
 // A refresh that failed while cards are held says so, so the last grid never reads as current.

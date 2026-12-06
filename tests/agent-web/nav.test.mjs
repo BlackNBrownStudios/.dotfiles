@@ -13,15 +13,17 @@ const el = () => new Proxy({}, {
 });
 const anchor = (id, title, tagName = "H2") => ({ id, tagName, open: false, scrolled: 0, matches: (q) => q === tagName.toLowerCase(), querySelector: (q) => (tagName === "H2" ? null : q === "h2" ? { firstChild: { textContent: title + " " } } : { firstChild: { textContent: title + " (3)" } }), firstChild: { textContent: title + " " }, scrollIntoView() { this.scrolled++; } });
 const boards = {};
+const site = Object.assign(el(), { placed: 0, after() { this.placed++; } });
 const buttons = {};
 const made = [];
 let observed;
 const heard = {};
 const doc = {
-  getElementById: (id) => (id.startsWith("tab-") ? (buttons[id] ??= Object.assign(el(), { placed: 0, after() { this.placed++; } })) : id in boards ? boards[id] : el()),
-  addEventListener(ev, f) { (heard[ev] ??= []).push(f); }, querySelector: el, querySelectorAll: () => [],
+  getElementById: (id) => (id.startsWith("tab-") ? (buttons[id] ??= Object.assign(el(), { hidden: false, placed: 0, after() { this.placed++; } })) : id in boards ? boards[id] : el()),
+  addEventListener(ev, f) { (heard[ev] ??= []).push(f); }, querySelectorAll: () => [],
+  querySelector: (q) => (q === "#tabs > .kb-site[aria-current]" ? site : el()),
   createElement: () => { const e = Object.assign(el(), { innerHTML: "" }); made.push(e); return e; },
-  body: el(),
+  body: el(), title: "Agents",
 };
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, URLSearchParams, history: { replaceState() {} },
@@ -45,6 +47,13 @@ test("the open tab's anchors are listed under its button, by their own headings"
   assert.match(outline.innerHTML, /data-sec="red">Red now</);
   assert.match(outline.innerHTML, /data-sec="ci">CI</);
   assert.equal(buttons["tab-infra"].placed, 1);
+});
+
+test("a site of one tab hides its button, and the outline goes under the switcher's link for the open site", () => {
+  buttons["tab-kblab"] = Object.assign(el(), { hidden: true, placed: 0, after() { this.placed++; } });
+  show("kblab", [anchor("sec-now", "Now")]);
+  assert.equal(site.placed, 1);
+  assert.equal(buttons["tab-kblab"].placed, 0);
 });
 
 test("a fold is listed by its heading's title, without the count beside it", () => {
@@ -149,4 +158,14 @@ test("a reader's input or a new pending section ends the hold, and a hold never 
   assert.equal(tests.scrolled, 2, "the pending section is the target, not the old hold");
   vm.runInContext("st.section = null; seekSection()", ctx);
   assert.equal(tests.scrolled, 2, "and the old hold is gone");
+});
+
+test("the browser title is the open tab's name, then the site's from the server's <title>", () => {
+  // The name <kb-shell> shows on the bar: the button's first text, not the count after it.
+  Object.assign(doc.getElementById("tab-costs"), { firstChild: { textContent: "Costs " } });
+  vm.runInContext('setTab("costs")', ctx);
+  assert.equal(doc.title, "Costs - Agents");
+  Object.assign(doc.getElementById("tab-home"), { dataset: { title: "Needs you" }, firstChild: { textContent: "Home" } });
+  vm.runInContext('setTab("home")', ctx);
+  assert.equal(doc.title, "Needs you - Agents", "a data-title wins, as on the bar");
 });

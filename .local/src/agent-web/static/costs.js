@@ -84,8 +84,8 @@ function costsBody(d) {
   if (!rows.length) return `<div class="panel">${t.total ? "Nothing matches the query." : "Nothing spent in this window."}</div>`;
   // The table sends every Line column in one order; each cut draws its own (model before harness).
   const head = { ...t, columns: d.columns.map((k) => t.columns.find((c) => c.key === k)).filter(Boolean) };
-  return `<div class="panel scroll"><table class="tbl">${tblHead(head, Object.fromEntries(d.columns.map((k) => [k, COST_COLS[k]])))}` +
-    rows.map((r) => `<tr>${d.columns.map((k) => costCell(r, k, d)).join("")}</tr>`).join("") + `</table></div>`;
+  return tblPanel(tblHead(head, Object.fromEntries(d.columns.map((k) => [k, COST_COLS[k]]))),
+    rows.map((r) => `<tr>${d.columns.map((k) => costCell(r, k, d)).join("")}</tr>`));
 }
 
 // The window and cut switches: each a link, so a view is a URL.
@@ -135,9 +135,10 @@ function budgetSection(d) {
   const group = (g) => `<tr class="allrow"><td>${esc(g.name)}</td><td></td><td></td><td class="n">${esc(g.spent)}</td><td class="n">${esc(g.month)}</td><td></td></tr>` +
     g.bills.map(row).join("");
   return secHead("budget", "Budget", null, level) + stale +
-    `<div class="panel scroll">${sum}${partial}${needs}` +
-    `<table class="tbl"><tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance">so far</th><th class="n" data-role="glance">month est.</th><th>note</th></tr>${b.groups.map(group).join("")}</table>` +
-    `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div></div>`;
+    tblPanel('<tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance">so far</th><th class="n" data-role="glance">month est.</th><th>note</th></tr>', b.groups.map(group), "", {
+      lead: sum + partial + needs,
+      tail: `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div>`,
+    });
 }
 
 // The Spend section (hub_core::spend_history, the TUI's coststab/blocks.rs `history`, coststab.rs `spend_chart` and
@@ -182,11 +183,10 @@ function dayRows(dv) {
     `<div id="spend-series">${columns(spendBars(dv.series.bars, 7), { height: 80, sel: dv.day, yfmt: usd })}</div></div>` : "";
   const rows = dv.rows.map((r) => `<tr data-sid="${esc(r.sid)}" class="${dv.series && dv.series.sid === r.sid ? "sel" : ""}">` +
     Object.keys(SESS_COLS).map((k) => sessCell(r, k)).join("") + `</tr>`).join("");
-  return series + `<div class="panel scroll"><table class="tbl">${tblHead(t, SESS_COLS)}${rows}</table>` +
-    (dv.more ? `<div class="muted more">+${dv.more} more sessions</div>` : "") + `</div>`;
+  return series + tblPanel(tblHead(t, SESS_COLS), rows, "", { tail: dv.more ? `<div class="muted more">+${dv.more} more sessions</div>` : "" });
 }
 
-const grpTable = (rows, outside) => `<div class="panel scroll"><table class="tbl" id="spend-groups">${GRP_HEAD}${rows}</table>${outside}</div>`;
+const grpTable = (rows, outside) => tblPanel(GRP_HEAD, rows, "", { id: "spend-groups", tail: outside });
 
 // The table under the switches: the groups (total row on top, a click opens one), or the sessions
 // of the cut `sessions` or of an opened group, which keep the total row on top and the group's
@@ -235,10 +235,9 @@ function historySection(d) {
     `<div id="spend-days">${columns(spendBars(h.chart, 7), { height: 160, sel: dv.day, yfmt: usd })}</div>${pace}</div>` +
     (h.months.length ? `<div class="panel"><h3>By month</h3>${columns(spendBars(h.months, 1), { height: 160, yfmt: usd })}</div>` : "") + `</div>`;
   const periods = fold("sec-d", "Year, month and day rows",
-    `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">period</th><th class="n">total</th><th class="n">days</th><th class="n" data-role="glance" data-named>$/day</th><th class="n" data-role="glance" data-named title="what one session cost on an average day">$/session</th><th class="n" data-role="glance" data-named>vs prev</th><th class="n">est.</th></tr>` +
-    h.rows.map(row).join("") + `</table>${h.older ? older(h.older) : ""}` +
-    (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : "") +
-    `</div><div class="muted fold">${esc(h.note)}</div>`,
+    tblPanel('<tr><th data-role="lead">period</th><th class="n">total</th><th class="n">days</th><th class="n" data-role="glance" data-named>$/day</th><th class="n" data-role="glance" data-named title="what one session cost on an average day">$/session</th><th class="n" data-role="glance" data-named>vs prev</th><th class="n">est.</th></tr>', h.rows.map(row), "", {
+      tail: (h.older ? older(h.older) : "") + (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : ""),
+    }) + `<div class="muted fold">${esc(h.note)}</div>`,
     { k: "spend-periods", open: secOpen(cost.open, "spend-periods"), sum: ' class="muted fold"' });
   return fold("csec", secHead("", "Spend", null, h.stale ? "warn" : null), stale + charts + periods,
     { k: "spend", id: "sec-spend", open: secOpen(cost.open, "spend") });
@@ -296,8 +295,8 @@ function burnTotal(f, cols) {
   return `<tr class="tot">${cols.map(([t, num]) => cells[t] || `<td${num ? ' class="n"' : ""}>-</td>`).join("")}</tr>`;
 }
 
-const burnTable = (b, cols, rows) => `<table class="tbl"><tr>${cols.map(([t, n, phone]) => `<th${n ? ' class="n"' : ""}${phone || ""}>${t}</th>`).join("")}</tr>` +
-  rows.map((a) => burnRow(a, cols)).join("") + burnTotal(b.total, cols) + `</table>`;
+const burnTable = (b, cols, rows) => tblTable(`<tr>${cols.map(([t, n, phone]) => `<th${n ? ' class="n"' : ""}${phone || ""}>${t}</th>`).join("")}</tr>`,
+  rows.map((a) => burnRow(a, cols)).join("") + burnTotal(b.total, cols));
 
 // The keys inside a pool are Consumers rows, so Burn only points there.
 const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(b.keys.head)}</span> <a href="${hrefTo("section", "costs/consumers")}">rows in Consumers</a></div>` : "");
@@ -308,7 +307,7 @@ const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</
 function consumerRows(c) {
   const labels = Object.fromEntries(c.columns.map((k, i) => [k, [c.headers[i].toLowerCase()]]));
   const row = (r) => `<tr>${c.columns.map((k) => `<td${r.level === "bad" ? ' class="bad"' : ""}>${esc(r[k])}</td>`).join("")}</tr>`;
-  return c.rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(c.table, labels)}${c.rows.map(row).join("")}</table></div>`
+  return c.rows.length ? tblPanel(tblHead(c.table, labels), c.rows.map(row))
     : `<div class="panel muted">${c.table.total ? "No consumer matches." : "No consumer configured."}</div>`;
 }
 
@@ -384,7 +383,7 @@ function tokensTable(rows) {
     if (on) walk(kids, depth + 1, path + "/");
   });
   walk(rows, 0, "");
-  return `<table class="tbl"><tr><th data-role="lead">by tool</th><th class="n" data-role="glance" data-named>calls</th><th class="n" data-role="glance" data-named>output</th><th>share</th><th class="n" data-role="glance" data-named>% of output</th><th class="n">re-read</th><th class="n">time</th><th class="n">avg</th></tr>${out.join("")}</table>`;
+  return tblTable('<tr><th data-role="lead">by tool</th><th class="n" data-role="glance" data-named>calls</th><th class="n" data-role="glance" data-named>output</th><th>share</th><th class="n" data-role="glance" data-named>% of output</th><th class="n">re-read</th><th class="n">time</th><th class="n">avg</th></tr>', out);
 }
 
 const TOK_WINDOWS = { day: "yesterday", week: "7d" };
@@ -432,10 +431,12 @@ function langfuseSection(d) {
   const models = f.gateway_models.map((m) => `${esc(m.model)} ${usd(m.cost_usd)}`).join(", ") + (f.gateway_other_models ? `, ${f.gateway_other_models} more` : "");
   const trunc = f.truncated ? `<span class="warn"> (classes partial: more errors than were paged)</span>` : "";
   return lfFold(t.stale, (t.stale ? `<div class="cline warn">stale: newest snapshot ${esc(t.date)}</div>` : "") +
-    `<div class="panel scroll">${shares}<table class="tbl"><tr><th data-role="lead">slowest tools, by total time</th><th class="n" data-role="glance" data-named>calls</th><th class="n">p50</th><th class="n" data-role="glance" data-named>p95</th><th class="n" data-role="glance" data-named>total</th></tr>${rows}</table>` +
-    `<div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
-    `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
-    `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div></div>`);
+    tblPanel('<tr><th data-role="lead">slowest tools, by total time</th><th class="n" data-role="glance" data-named>calls</th><th class="n">p50</th><th class="n" data-role="glance" data-named>p95</th><th class="n" data-role="glance" data-named>total</th></tr>', rows, "", {
+      lead: shares,
+      tail: `<div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
+        `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
+        `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div>`,
+    }));
 }
 
 // The Sections block (hub_core::sections, the TUI's coststab/blocks.rs `sections`): what each section of
@@ -443,8 +444,8 @@ function langfuseSection(d) {
 // top of its rows, and the note says what the figures cannot.
 function sectionRows(b) {
   const cells = (r, cls) => `<tr${cls}>` + r.map((c, i) => `<td class="${i ? "n" : ""}">${esc(c)}</td>`).join("") + `</tr>`;
-  return `<div class="panel scroll"><div><b>window</b> last ${b.days}d</div><table class="tbl">${tblHead(b.table, Object.fromEntries(b.columns.map((k, i) => [k, i ? [b.headers[i], "n"] : [b.headers[i]]])))}` +
-    cells(b.all, ' class="allrow"') + b.rows.map((r) => cells(r, "")).join("") + `</table></div>`;
+  return tblPanel(tblHead(b.table, Object.fromEntries(b.columns.map((k, i) => [k, i ? [b.headers[i], "n"] : [b.headers[i]]]))),
+    cells(b.all, ' class="allrow"') + b.rows.map((r) => cells(r, "")).join(""), "", { lead: `<div><b>window</b> last ${b.days}d</div>` });
 }
 
 function costsSections(d) {

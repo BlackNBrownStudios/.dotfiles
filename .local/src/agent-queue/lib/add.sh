@@ -140,10 +140,10 @@ row_brief() {
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
-# already open. Nothing else: new work waits for the cap like any row (an add the board holds, a
-# release promotion or a shepherd red, files a kept row, which names no origin either way).
+# already open, a queue item's landing of an open PR (under_way, land_step). Nothing else:
+# new work waits for the cap like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
 story_owed() {
-  [ -n "$1" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
+  [ -n "$1" ] || [ -n "${under_way:-}" ] || caller_land || case "$2" in auto:validate | auto:adopt) ;; *) return 0 ;; esac
   echo 1
 }
 
@@ -693,6 +693,20 @@ add_admit() {
     check_after "$after" "$slug"
     start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
   fi
+  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
+  # its title (the line itself when it is untyped) is what land_step reads.
+  local line ctitle
+  line="$(head -1 <<<"${title:-$text}")"
+  ctype='' carea='' ok='' ctitle="$line"
+  if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
+    IFS=$'\t' read -r ctype carea ctitle ok <<<"$parsed"
+  else
+    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
+  fi
+  [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
+  # A queue item's landing of its open PR is work under way, not a new idea (land_step).
+  under_way=''
+  [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1
   if [ -z "$running" ] && { ! caller_pull || [[ "$from" != board:* ]]; }; then
     add_gates "$slug" "${after:-$(landing_after "$(caller_item)" "$text")}" "$tags"; after="$AFTER_ITEMS"
     job_keep_gates "$mode" "$running" "$from" "$from_given"
@@ -711,6 +725,7 @@ add_admit() {
     auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
   esac
   ! caller_land || ! admission_exempt aq-cap-land || capped=''
+  [ -z "$under_way" ] || ! admission_exempt aq-cap-land-step || capped=''
   # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
   # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
   ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
@@ -721,17 +736,9 @@ add_admit() {
   # after it nothing to wait on, since they chain by item after: (add_plan_queue).
   { [ -z "${AQ_ADMITTED:-}" ] && [ -z "${AQ_ITEM_PLAN:-}" ]; } || ! admission_exempt aq-cap-plan-add || capped=''
   [ "$mode" != job ] || ! admission_exempt aq-cap-job || capped=''
-  [ -z "$capped" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
+  [ -z "$capped$under_way" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
   [ -z "$capped" ] || adm_held="$(admission_held)" || exit $?
   [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
-  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606).
-  ctype='' carea='' ok=''
-  if parsed="$(head -1 <<<"${title:-$text}" | notes row parse 2>/dev/null)" && [ -n "$parsed" ]; then
-    IFS=$'\t' read -r ctype carea _ ok <<<"$parsed"
-  else
-    echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
-  fi
-  [ "$ok" = 1 ] || ctype='' carea=''
 }
 
 # add_hold: under the lock, the add checked again for a twin, held at a gate or the cap, and the item's state and session.
@@ -869,6 +876,7 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
+  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" "" "" under-way
   # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
   [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
@@ -927,7 +935,7 @@ cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
   local why hold_title state now sid story sboard sprof srow linked_row linked adm_held='' overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
