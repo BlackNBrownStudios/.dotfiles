@@ -65,7 +65,11 @@ pub(super) fn candidates(lanes: &[(Lane, String)], text: &str) -> Vec<(usize, St
 
 /// `<bin> overlaps [--self <item>] <id>...`: each `<id><TAB><slug>` a live item other than the
 /// writer's own (and its plan's) holds.
-fn holders(bin: &str, own: Option<&str>, ids: &[String]) -> Result<Vec<(String, String)>> {
+pub(super) fn holders(
+    bin: &str,
+    own: Option<&str>,
+    ids: &[String],
+) -> Result<Vec<(String, String)>> {
     let mut cmd = std::process::Command::new(bin);
     cmd.arg("overlaps");
     if let Some(o) = own {

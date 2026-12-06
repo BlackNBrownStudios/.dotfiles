@@ -152,6 +152,20 @@ test("a cell holding a control is never hidden, whatever its column", () => {
   assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "glance"]);
 });
 
+test("a glance with nothing in it is marked empty, so a phone row does not read the same \"-\" as every other", () => {
+  const row = trOf(cells(4)), t = tableOf(["lead", "glance", "glance", "glance"], [row]);
+  row.cells[1].textContent = " - ";
+  row.cells[2].textContent = "";
+  row.cells[3].textContent = "";
+  row.cells[3].querySelector = () => ({});
+  ctx.subject = t;
+  run("tblStamp(subject)");
+  assert.deepEqual(row.cells.map((c) => "empty" in c.dataset), [false, true, true, false], "a control is never empty");
+  row.cells[1].textContent = "3";
+  run("tblStamp(subject)");
+  assert.equal("empty" in row.cells[1].dataset, false, "a redraw with a value shows it again");
+});
+
 test("a hand-written table's labels come from its header text, and a named glance cell keeps its name", () => {
   const hs = [["lead", "host"], ["glance", "temp"], ["", "where"]].map(([role, textContent], i) => ({ dataset: i === 1 ? { role, named: "" } : { role }, textContent }));
   const row = trOf(cells(3)), t = { rows: [trOf(hs), row], classList: { add() {} } };
@@ -186,14 +200,17 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
 // opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
 const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
-test("every literal hand-written table header names a lead and at most 3 glance columns, so a phone draws its rows", () => {
+test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
   let seen = 0;
   for (const f of files) for (const [h] of readFileSync(new URL(f, dir), "utf8").matchAll(/<tr><th.*?<\/tr>/g)) {
     if (KEEPS_COLUMNS(h)) continue;
     seen++;
     assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-    assert.ok((h.match(/data-role="glance"/g) || []).length <= 3, `${f}: more than 3 glance columns: ${h}`);
+    const glances = (h.match(/data-role="glance"/g) || []).length;
+    assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
+    // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
+    assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
   }
   // About two dozen literal headers today: far fewer means the pattern stopped matching, not that they went.
   assert.ok(seen >= 20, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
@@ -201,9 +218,9 @@ test("every literal hand-written table header names a lead and at most 3 glance 
 
 test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", ["<tr><td>1</td></tr>", "<tr><td>2</td></tr>"])`),
-    '<div class="panel scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
+    '<div class="panel kb-scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
   assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
-    '<div class="panel scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
+    '<div class="panel kb-scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
   assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
 });
 
@@ -217,7 +234,7 @@ const handTables = (text) => text.split("\n").flatMap((l, i) => (/^\s*(\/\/|\/\*
 
 test("the table sweep sees a hand-written table.tbl however its attributes are written, and skips comments", () => {
   const src = [
-    "const a = `<div class=\"panel scroll\"><table class=\"tbl\">${h}</table></div>`;",
+    "const a = `<div class=\"panel kb-scroll\"><table class=\"tbl\">${h}</table></div>`;",
     "// a hand-built `<table class=\"tbl\">` in a comment",
     "const b = `<table class=\"tbl rrep\">` + `<table class=\"tbl\">`;",
     "const c = tblPanel(head, rows);",
@@ -485,7 +502,7 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
-  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
+  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
@@ -495,7 +512,7 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
   ctx.t = { ...summary, state: "agents", states };
   assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
 });

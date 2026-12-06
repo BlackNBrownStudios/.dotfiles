@@ -15,6 +15,8 @@ mod gate;
 mod hand;
 #[path = "ptask_writer/ingest.rs"]
 mod ingest;
+#[path = "ptask_writer/ready.rs"]
+mod ready;
 use caller::as_writer;
 
 struct Home(PathBuf);
@@ -109,13 +111,18 @@ impl Home {
     /// `project-stage-check` on this HOME's PATH: `--list --json` prints `json`, or exits 2 as
     /// for an unknown project when `json` is None.
     fn systems(&self, json: Option<&str>) {
-        let bin = self.0.join("bin");
-        fs::create_dir_all(&bin).unwrap();
         let body = match json {
             Some(j) => format!("#!/bin/sh\ncat <<'JSON'\n{j}\nJSON\n"),
             None => "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n".to_string(),
         };
-        let stub = bin.join("project-stage-check");
+        self.stub("project-stage-check", &body);
+    }
+
+    /// An executable `name` on this HOME's PATH that runs the shell script `body`.
+    fn stub(&self, name: &str, body: &str) {
+        let bin = self.0.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let stub = bin.join(name);
         fs::write(&stub, body).unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
@@ -125,7 +132,16 @@ impl Home {
         fs::read_to_string(self.0.join("notes/projects/current/demo/README.md")).unwrap()
     }
 
+    /// `notes <args>` as this HOME's person runs it; an agent row it adds carries [`GOAL`] and
+    /// [`CHECK`] ([`briefed`]), so it passes the board's ready check.
     fn cmd(&self, args: &[&str]) -> Command {
+        let mut args = args.to_vec();
+        briefed(&mut args);
+        self.bare_cmd(&args)
+    }
+
+    /// [`Home::cmd`] with the arguments as given: an agent row it adds has only its own brief.
+    fn bare_cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
             .env("HOME", &self.0)
@@ -249,6 +265,20 @@ fn agent(h: &Home, verb: &[&str]) -> Output {
     let mut args = vec!["ptask", "demo", "--agent"];
     args.extend_from_slice(verb);
     h.run(&args)
+}
+
+/// The brief every agent row these tests add carries ([`Home::cmd`]), so it passes the board's
+/// ready check; `ready.rs` adds rows without one through [`Home::bare_cmd`].
+const GOAL: &str = "goal: the menu opens at once";
+const CHECK: &str = "check: the menu test passes";
+
+/// `args` with [`GOAL`] and [`CHECK`] as detail lines when they add an agent row that names no
+/// goal of its own.
+fn briefed(args: &mut Vec<&str>) {
+    let adds = args.contains(&"add") && args.contains(&"--agent");
+    if adds && !args.iter().any(|a| a.starts_with("goal: ")) {
+        args.extend(["--detail", GOAL, "--detail", CHECK]);
+    }
 }
 
 fn ok(o: &Output) {
@@ -474,8 +504,11 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
         &h,
         &["add", "fix(ui): menu flickers #size/s #pts/2"],
     ));
-    // A tag other than the sizing is what --text types: leaving #plan out clears it.
-    ok(&agent(&h, &["add", "fix(ui): sound lags #plan #size/m"]));
+    // A tag other than the sizing is what --text types: leaving #plan out clears it. The board's
+    // door takes no `#plan` row, so the tag goes on once the row is there.
+    ok(&agent(&h, &["add", "fix(ui): sound lags #size/m"]));
+    ok(&agent(&h, &["tag", "--add", "plan", "sound lags"]));
+    assert!(h.board().contains("#plan"), "{}", h.board());
     ok(&agent(
         &h,
         &["edit", "dm-2", "--text", "fix(ui): sound is late"],
@@ -839,53 +872,12 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
     );
 }
 
+/// The playtest lane is gone (2026-12-01): no `--playtest` flag reads or closes a check.
 #[test]
-fn playtest_add_is_refused_and_done_and_drop_still_close_a_check() {
+fn ptask_has_no_playtest_flag() {
     let h = Home::new("playtest");
-    let pt = |verb: &[&str]| {
-        let mut args = vec!["ptask", "demo", "--playtest"];
-        args.extend_from_slice(verb);
-        h.run(&args)
-    };
-    // the lane is retired (2026-12-01): nothing adds a check, so the sheet is seeded by hand
-    let file = h.0.join("notes/projects/current/demo/playtest.md");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let seeded = "# Playtest\n\n## General\n### PR 7\n- [ ] lobby: two pads join: both spawn <!-- pr:7 -->\n\n### No PR\n- [ ] menu: back exits: you land on the title\n";
-    fs::write(&file, seeded).unwrap();
-    let o = pt(&["add", "arena: throw: the ball arcs"]);
-    assert!(!o.status.success(), "add is refused");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("list, done and drop only"));
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        seeded,
-        "add wrote nothing"
-    );
-
-    // A tick is dated and stays in Done; the nightly sweep rolls off only what the window drops.
-    ok(&pt(&["done", "lobby", "--unverified", "played it"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    let done = laid.find("### Done").expect("a Done section");
-    let row = laid.find("- [x] lobby").expect("the ticked check");
-    assert!(row > done && laid[row..].contains("done:"), "{laid}");
-    ok(&pt(&[
-        "drop",
-        "menu",
-        "--why",
-        "superseded by the arena check",
-    ]));
-    ok(&h.run(&["projects", "--sweep"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    assert!(laid.contains("- [x] lobby"), "kept in the window:\n{laid}");
-    assert!(
-        !laid.contains("menu: back"),
-        "a dropped check rolls off:\n{laid}"
-    );
-    let note = fs::read_to_string(h.0.join("notes/projects/current/demo/agent/versions/v0.1.0.md"))
-        .unwrap();
-    assert!(
-        note.contains("## Playtest done: General\n- [x] menu: back exits"),
-        "{note}"
-    );
+    let o = h.run(&["ptask", "demo", "--playtest", "list"]);
+    assert!(!o.status.success(), "--playtest is refused");
 }
 
 /// A real plan brief: a paragraph break, a nested list, a fenced block with its own indent.
@@ -943,13 +935,13 @@ fn a_brief_round_trips_through_add_edit_and_board_json_byte_for_byte() {
     ));
     ok(&h.run(&["ptask", "demo", "--agent", "sweep"]));
     assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.board());
-    assert!(board_details(&h, "dm-2").is_empty());
+    assert_eq!(board_details(&h, "dm-2"), [GOAL, CHECK], "{}", h.board());
 }
 
 #[test]
 fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
     let h = Home::new("brief-replace");
-    let checklist = "goal: x\n\n## Phases\n- [ ] P1 one\n- [x] P2 two";
+    let checklist = "goal: x\ncheck: y\n\n## Phases\n- [ ] P1 one\n- [x] P2 two";
     ok(&agent(
         &h,
         &[

@@ -126,20 +126,26 @@ own_parent() {
 # child, sized by the session that split it; the model drops both (ar-5551). A line the model splits
 # further leaves each row its own size. An empty row stays empty, and an `epic(` row keeps its own parent.
 row_checked() {
-  local r of t
-  local -a words
+  local r of
   r="$(epic_checked "$1" "$2" "$3")"
   of="$(own_parent "$4" "$2" "$5")" && [ -n "$(no_parent "$r")" ] && [[ "$r" != epic\(* ]] \
     && r="$(no_parent "$r") #of/$of"
-  if [ -n "$r" ]; then
-    read -r -d '' -a words <<<"$4" || true
-    for t in "${words[@]}"; do
-      case "$t" in
-        '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
-        '#pts/'?*) [ "${6:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
-      esac
-    done
-  fi
+  [ -z "$r" ] || r="$(line_words "$r" "$4" "${6:-1}")"
+  printf '%s\n' "$r"
+}
+
+# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, and its #pts/ in place of the
+# row's own when the line files as <rows> 1 (the default): a model writing the row drops both.
+line_words() {
+  local r="$1" t
+  local -a words
+  read -r -d '' -a words <<<"$2" || true
+  for t in "${words[@]}"; do
+    case "$t" in
+      '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
+    esac
+  done
   printf '%s\n' "$r"
 }
 

@@ -613,7 +613,7 @@ load 'common'
   refute_output --partial -- '--pr-only'
   assert_output --partial 'agent-land refuses a tier-3 PR without that line'
   assert_output --partial 'Merge with agent-land'
-  # The L row the judge skipped is neither started nor queued: skip_exits sends it to inbox-plan.
+  # The L row the judge skipped is neither started nor queued: skip_exits sends it to its Inbox.
   [ "$(state_of 'prune the hooks')" = '- [ ]' ] || fail "an L cleanup row was started"
   assert_equal "$(pr_lane_keys)" 'add a panel,bump jq'
   g=$(agent-queue list --json --state queued | jq -r 'select(.title | test("add a timer panel")) | .slug')

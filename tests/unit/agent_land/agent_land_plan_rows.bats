@@ -401,8 +401,8 @@ EOF2
   refute_output --partial 'row:'
   run board_calls
   assert_output 'notes --profile bnb ptask db --agent done db-13 --proof pr:o/r#42 commit:fedcba987654'
-  # A row on a lane with no ptask flag of its own (playtest) is not followed: the recorded board answers.
-  jq -n '{rows: [{profile: "bnb", project: "db", lane: "playtest", id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  # A row on a lane with no ptask flag of its own (focus) is not followed: the recorded board answers.
+  jq -n '{rows: [{profile: "bnb", project: "db", lane: "focus", id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item stock human agent bnb
   agent-queue set stock row=db:db-15
   : >"$LOG"
@@ -508,7 +508,7 @@ EOF2
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
   grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
@@ -532,7 +532,7 @@ EOF2
 
 @test "end to end: a title naming a filed row works it, and the plan's rows: close with the last phase" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   printf '%s\n' '- [ ] feat(menu): a settings page the human asked for #size/s <!-- id:gm-9 -->' >>"$dir/README.md"
   run agent-queue add --running --project game --slug back "gm-2: fix the back button"
   assert_success

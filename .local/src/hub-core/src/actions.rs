@@ -514,7 +514,7 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
             last,
             "shepherd",
             shepherd_verb(lead),
-            body,
+            body.strip_prefix("- ").unwrap_or(body), // a list-item note drops its bullet
             "shepherd-log",
         ));
     }
@@ -528,7 +528,13 @@ pub fn parse_dispatch<Tz: TimeZone>(text: &str, tz: &Tz) -> (Vec<Action>, Vec<Re
         let e = l.strip_prefix("- ")?;
         let t = NaiveDateTime::parse_from_str(e.get(..16)?, "%Y-%m-%d %H:%M").ok()?;
         let body = e.get(16..)?.trim();
-        let verb = match body.split_whitespace().next()? {
+        let word = body.split_whitespace().next()?;
+        // A labelled line (`reap: queue item ...`) names its verb once: the label, not the text.
+        let (word, body) = match word.strip_suffix(':') {
+            Some(w) if !w.is_empty() => (w, body[word.len()..].trim_start()),
+            _ => (word, body),
+        };
+        let verb = match word {
             "started" => "start",
             "reaped" => "reap",
             w => w,
@@ -739,9 +745,11 @@ pub fn from_queue(items: &[Item]) -> Vec<Action> {
 }
 
 /// The chain event log's intake steps Log lists: a capture, a split, a move, a filing or the
-/// reason a line stayed, and a sweep's summary. Row and queue writes have their own sources.
-const INTAKE: [&str; 12] = [
+/// reason a line stayed, a repeat joined to its waiting twin, and a sweep's summary. Row and queue
+/// writes have their own sources.
+const INTAKE: [&str; 13] = [
     "added",
+    "joined",
     "split",
     "moved",
     "filed",

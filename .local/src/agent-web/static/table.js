@@ -86,7 +86,7 @@ function tblTiles(t, extra = "") {
     const cls = `kb-tile${on ? " on" : ""}${c.n ? "" : " zero"}`;
     return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
-  return tiles || extra ? `<div class="kb-tiles stiles">${tiles}${extra}</div>` : "";
+  return tiles || extra ? `<div class="kb-tiles stiles kb-scroll">${tiles}${extra}</div>` : "";
 }
 
 // A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
@@ -165,7 +165,7 @@ function tblTable(head, rows, cls = "", id = "") {
 // attributes (`{ tbl: "sp" }`), and `table` and `id` are tblTable's `cls` and `id`.
 function tblPanel(head, rows, cls = "", o = {}) {
   const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
-  return `<div class="panel scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
+  return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
@@ -324,7 +324,7 @@ function tblTab(o) {
   return t;
 }
 
-// A phone row: lead, glance, the rest on a tap. tblHead wrote each column's role on its header; each
+// A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each
 // draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
 // another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
 const TBL_OPENS = "tr.jr, tr.wr, tr.qr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
@@ -340,9 +340,14 @@ function tblStamp(table) {
     tr.dataset.phone = "row";
     [...tr.cells].forEach((td, i) => {
       // A control is never hidden: a row's detail need not repeat its buttons.
-      td.dataset.role = heads[i].dataset.role || (td.querySelector("button, select, input") ? "glance" : "rest");
+      const control = td.querySelector("button, select, input");
+      td.dataset.role = heads[i].dataset.role || (control ? "glance" : "rest");
       td.dataset.label = heads[i].dataset.label ?? heads[i].textContent.trim();
       if ("named" in heads[i].dataset) td.dataset.named = "";
+      // A glance with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
+      // A cell drawn as a picture (a dot, an icon) has no text and is not empty.
+      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
+      else delete td.dataset.empty;
     });
     if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
   }

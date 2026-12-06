@@ -287,7 +287,7 @@ overflow_row() {
   local kept board prof id gates="${7:-}"
   kept="$(file_story "$1" "$2" "$3" "$4" "$5" "$6" keep "$gates" "${9:-}")"
   if [ "$kept" = inbox ]; then
-    echo "agent-queue: a session's follow-up is no board row: it is in the outbox, and inbox-triage files it or joins its twin" >&2
+    echo "agent-queue: $8 is no board row: notes sent it to the outbox (a session's follow-up, for inbox-triage) or to $1's Inbox (not ready for the board, the reason is above)" >&2
     echo "inboxed $8 -> inbox"
   elif [ "$kept" = gated ]; then
     echo "agent-queue: $1's board refused $8 (the reason is above): nothing was filed or kept, so file it again tomorrow, or keep it with notes improve $1" >&2

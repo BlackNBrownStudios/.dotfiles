@@ -12,14 +12,14 @@ impl FeedRow {
 }
 
 impl Totals {
-    /// Fill `running` and `queued` over the rows `doing` counts (a task on the human, agent or
-    /// playtest sheet, never an epic), and `agent_running` and `agent_queued` over the agent
+    /// Fill `running` and `queued` over the rows `doing` counts (a task on the human or agent
+    /// sheet, never an epic), and `agent_running` and `agent_queued` over the agent
     /// board, whose other rows are open and wait.
     pub(super) fn count_running(&mut self, rows: &[FeedRow]) {
         let doing = |r: &&FeedRow| {
             r.state == "doing"
                 && r.r#type.as_deref() != Some("epic")
-                && matches!(r.lane, "human" | "agent" | "playtest")
+                && matches!(r.lane, "human" | "agent")
         };
         self.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
         self.queued = self.doing - self.running;

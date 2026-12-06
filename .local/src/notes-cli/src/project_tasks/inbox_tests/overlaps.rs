@@ -22,7 +22,7 @@ fn add(v: &Vault, w: &Writer, text: &str) -> i32 {
         &v.log,
         "scratch",
         text,
-        &[],
+        &brief(),
         None,
         None,
         Lane::Agent,

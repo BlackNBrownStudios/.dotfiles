@@ -3,6 +3,7 @@ mod file_steps;
 mod overlaps;
 mod triage_off;
 mod twins_children;
+mod unfile;
 mod writer;
 
 use super::*;
@@ -49,6 +50,23 @@ pub(crate) fn vault(tag: &str, inbox: &str, tasks: &str) -> Vault {
     p.projects = Some(root.join("projects"));
     let log = Logger::new(root.join(".state/log"), false);
     Vault { root, p, log }
+}
+
+/// A brief, so a row these tests put on an agent board passes its ready check (ready.rs).
+pub(crate) fn brief() -> Vec<String> {
+    vec![
+        "goal: the row is filed".into(),
+        "check: the test reads it".into(),
+    ]
+}
+
+/// [`rows`] with [`brief`] under each, for a filing onto an agent board.
+fn briefed_rows(texts: &[&str]) -> Filing {
+    let mut f = rows(texts);
+    if let How::Rows { details, .. } = &mut f.how {
+        *details = brief();
+    }
+    f
 }
 
 fn rows(texts: &[&str]) -> Filing {

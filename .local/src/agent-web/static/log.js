@@ -105,15 +105,15 @@ function byHour(rec) {
 }
 
 // A session leads with what it works on (its plan's name, hub_core::boards::log_view); on a
-// phone the row is that line plus phase and PRs, and a tap shows the rest. Its cost is Costs Spend's
+// phone the row is that line plus phase, PRs and hours working, and a tap shows the rest. Its cost is Costs Spend's
 // session row, not a column here; the rows still run costliest first.
 function benchTable(rec) {
   const ss = ((rec.bench || {}).sessions || []).slice().sort((a, b) => (b.cost_usd || 0) - (a.cost_usd || 0));
   if (!ss.length) return "";
   const h = (label, role, n) => `<th${n ? ' class="n"' : ""}${role ? ` data-role="${role}"${role === "glance" ? " data-named" : ""}` : ""}>${label}</th>`;
-  const head = h("what", "lead") + h("phase", "glance", 1) + h("PRs", "glance", 1) + h("working", "", 1) + h("waiting", "", 1) + h("stalled", "", 1) + h("CI reds", "", 1) + h("peak ctx", "", 1) + h("session");
-  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(s.name || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${s.working_h ?? "-"}h</td><td class="n">${s.waiting_h ?? "-"}h</td><td class="n">${s.stalled_h ?? "-"}h</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
-  return secHead("", "Sessions", ss.length) + tblPanel(`<tr>${head}</tr>`, ss.map(row));
+  const head = h("what", "lead") + h("phase", "glance", 1) + h("PRs", "glance", 1) + h("working", "glance", 1) + h("waiting", "", 1) + h("stalled", "", 1) + h("CI reds", "", 1) + h("peak ctx", "", 1) + h("session");
+  const row = (s) => `<tr><td class="wrap" title="${esc(s.plan || "")}">${esc(s.name || s.plan || shortTarget(s.target))}</td><td class="n">${esc(s.phase || "-")}</td><td class="n">${s.prs_merged ?? "-"}</td><td class="n">${s.working_h == null ? "-" : `${s.working_h}h`}</td><td class="n">${s.waiting_h ?? "-"}h</td><td class="n">${s.stalled_h ?? "-"}h</td><td class="n">${s.ci_reds ?? "-"}</td><td class="n">${s.peak_k ?? "-"}k</td><td class="muted" title="${esc(s.target)}">${esc(clip(shortTarget(s.target), 30))}</td></tr>`;
+  return secHead("", "Sessions with a time record", ss.length) + tblPanel(`<tr>${head}</tr>`, ss.map(row));
 }
 
 function renderLog() {
@@ -133,7 +133,7 @@ function renderLog() {
     <span class="muted">[ ] day, t today${(rec.unreadable || []).length ? `, ${NOT_READ}: ` + esc(rec.unreadable.join(", ")) : ""}</span></div>`;
   html += `<div class="kb-tiles roomy">${tile("MERGED", n.merged, "var(--c1)", `${n.repos} repo(s)`)}${tile("OPEN", n.open, "var(--b-working)")}${
     tile("WAITING", nWait, nWait ? "var(--b-needs)" : "var(--b-done)", `${n.nightly} nightly, ${n.asks} asks, on Home`, st.waiting ? esc(st.waiting.href) : "")}${
-    tile("SPEND", "on Costs", "var(--c2)", "by project, last 24h", withQuery(hrefTo("cost_by", "project"), "w=24h"))}${tile("SESSIONS", total.sessions ?? "-", "var(--c3)")}</div>`;
+    tile("SPEND", "on Costs", "var(--c2)", "by project, last 24h", withQuery(hrefTo("cost_by", "project"), "w=24h"))}${tile("SESSIONS", total.sessions ?? "-", "var(--c3)", "with token use that day")}</div>`;
   if (rec.bench && rec.bench.headline) html += `<div class="headline muted">${esc(rec.bench.headline)}</div>`;
   // Rows before pictures (docs/dashboards.md rule 3): the sessions table, then the charts that sit under it.
   html += benchTable(rec);

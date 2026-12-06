@@ -103,6 +103,10 @@ pub struct Run {
     pub id: u64,
     pub attempt: u32,
     pub workflow: String,
+    /// The workflow it pools under (`timed_as`), set by `time`: the WORKFLOW cell, so a run's
+    /// own arguments in its name (`only P.Yard`, a run id) stay on its record, not the table.
+    #[serde(skip_deserializing)]
+    pub name: String,
     /// The workflow's file in the repo (`.github/workflows/tests.yml`), when the forge gives one.
     pub path: String,
     #[serde(deserialize_with = "crate::display::read::name")]
@@ -260,7 +264,12 @@ impl Row for Run {
             "started" => Val::Num(self.started as f64),
             "repo" => text(&self.project()),
             "forge" => text(&self.forge),
-            "workflow" => text(&self.workflow),
+            // The cell's words, so a sort or a `workflow:` term works on what the row shows.
+            "workflow" => text(if self.name.is_empty() {
+                &self.workflow
+            } else {
+                &self.name
+            }),
             "class" => Val::Text(self.class_label().to_string()),
             "branch" => text(&self.branch),
             "event" => text(&self.event),
@@ -687,12 +696,14 @@ pub fn read(paths: &Paths, join: Option<Join>, now: i64) -> Builds {
 /// The name a run is timed under: Dependabot's per-update names fold to one per ecosystem, and a
 /// run id or sha in a name drops with the `of` before it (`Tests (delta of 42614501160)` is
 /// `Tests (delta)`), as does a tag after `of` (`Release builds of v0.5.0-x7`, `of web-v1.1.0`
-/// are `Release builds`), so one workflow's runs pool.
+/// are `Release builds`), so one workflow's runs pool, and a bracket drops this run's arguments
+/// (`without_args`).
 pub fn timed_as(workflow: &str, path: &str) -> String {
     if path.starts_with("dynamic/dependabot/") {
         let eco = workflow.split_whitespace().next().unwrap_or_default();
         return format!("Dependabot ({eco})");
     }
+    let workflow = without_args(workflow);
     let mut out: Vec<String> = Vec::new();
     for word in workflow.split_whitespace() {
         let core = word.trim_matches(|c: char| !c.is_ascii_alphanumeric());
@@ -719,6 +730,31 @@ pub fn timed_as(workflow: &str, path: &str) -> String {
         }
     }
     out.join(" ")
+}
+
+/// A name's bracket up to its first item that is a run's argument, `only <x>` or one with a
+/// digit: `Tests (affected, only P.Yard, all red)` is `Tests (affected)`, while `Deploy (eu, us)`
+/// names a workflow and stays whole.
+fn without_args(workflow: &str) -> String {
+    let (Some(o), Some(c)) = (workflow.find('('), workflow.rfind(')')) else {
+        return workflow.to_string();
+    };
+    if o >= c {
+        return workflow.to_string();
+    }
+    let items: Vec<&str> = workflow[o + 1..c].split(',').collect();
+    let arg = |i: &&str| i.trim().starts_with("only ") || i.contains(|d: char| d.is_ascii_digit());
+    let keep = items
+        .iter()
+        .skip(1)
+        .position(arg)
+        .map_or(items.len(), |p| p + 1);
+    format!(
+        "{}({}){}",
+        &workflow[..o],
+        items[..keep].join(","),
+        &workflow[c + 1..]
+    )
 }
 
 /// The one CI pass rate's verdict on a run: `Some(true)` it succeeded, `Some(false)` it failed
@@ -914,7 +950,7 @@ pub fn time_of<'a>(runs: impl IntoIterator<Item = &'a Run>) -> RunTime {
     }
 }
 
-/// Each row's usual time and, running, its ETA, from its workflow's runs in `rows`; it returns
+/// Each row's name (`timed_as`), usual time and, running, its ETA, from its workflow's runs in `rows`; it returns
 /// those per-workflow times (`RunTime`), which only its tests read now. Only a run `verdict` counts is timed: a cancelled or skipped run
 /// stopped early and would pull the median down. A running run past its workflow's p90 turns amber.
 pub fn time(rows: &mut [Run]) -> Vec<RunTime> {
@@ -960,7 +996,9 @@ pub fn time(rows: &mut [Run]) -> Vec<RunTime> {
         })
         .collect();
     for r in rows.iter_mut() {
-        r.usual = usual.get(&key(r)).copied();
+        let k = key(r);
+        r.usual = usual.get(&k).copied();
+        r.name = k.2;
         if r.state != "running" {
             continue;
         }

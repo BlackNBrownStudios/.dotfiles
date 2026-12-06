@@ -41,8 +41,14 @@ pub(crate) use overlap::*;
 
 pub(crate) mod intake;
 
+mod ready;
+use ready::*;
+
 mod closing;
 pub use closing::*;
+
+mod unfile;
+pub use unfile::*;
 
 mod sweep;
 pub use sweep::*;
@@ -309,7 +315,7 @@ impl Pick {
 
     /// The pick for the open rows `hits` it hits, all on `sheet`: unchanged for one or none,
     /// the whole-words row when exactly one is those words whole, else refused naming each
-    /// row's id. The one rule behind [`Pick::resolve_in`] and the playtest verbs.
+    /// row's id. The rule behind [`Pick::resolve_in`].
     pub(crate) fn sole_among(&self, hits: &[&str], sheet: &Path) -> Result<Pick> {
         if hits.len() < 2 {
             return Ok(self.clone());
@@ -354,7 +360,10 @@ impl std::fmt::Display for Pick {
 
 /// `notes ptask <name> epics`: the open epics on the human sheet, the only sheet that holds one,
 /// in every release, as `list` prints a row. `list` leaves them out.
-pub fn list_epics(p: &Profile, name: &str) -> Result<i32> {
+pub fn list_epics(p: &Profile, name: &str, lane: Lane) -> Result<i32> {
+    if matches!(lane, Lane::Agent) {
+        bail!("epics live on the human sheet only: drop --agent");
+    }
     let dir = lane_dir(p, name, Lane::Human)?;
     let Some(path) = task_sheet(&dir) else {
         return Ok(0);

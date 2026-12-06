@@ -338,8 +338,9 @@ function qDetail(i) {
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
 }
 
-// The registry's row actions for a state (flow.json `actions`, served on the rail's node).
-const qActs = (state) => qfl.data?.line?.nodes?.find((n) => n.key === state)?.actions || [];
+// The registry's row actions for a state (flow.json `actions`, served by state on the rail, so
+// waiting, which has no node of its own, carries its own).
+const qActs = (state) => qfl.data?.line?.actions?.[state] || [];
 
 // An opened row's actions, each on its record: an item row on the slug, the repo hold on the
 // repo its PR is in, for 4 hours. A session row is the agent's (approveButtons, Open session).
@@ -350,7 +351,8 @@ function qBars(i) {
   if (!names.length) return "";
   // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
   // before /api/action answers fills in when it does.
-  const label = i.state === "running" ? { label: "Stop and cancel" } : {};
+  // A running or waiting item has a live session, which agent-queue cancel closes with it.
+  const label = i.state === "running" || i.state === "waiting" ? { label: "Stop and cancel" } : {};
   return actBar(`item:${i.slug}`, names, { target: i.slug }, refreshQueue, { on: "item", ...label }) +
     (i.repo ? actBar(`repo:${i.slug}`, names, { target: i.repo, hours: "4" }, refreshQueue,
       { on: "hold", ask: `Hold ${i.repo} for 4 hours? Dispatch skips its rows and agent-land merges no PR into it.` }) : "");
@@ -461,7 +463,7 @@ function qPanelHead() {
 function qOnlyChips() {
   const tile = (v, label, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
     `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
-  return `<div class="kb-tiles stiles">${tile("", "ALL", qst.all)}${tile("stuck", "STUCK", qst.stuck)}` +
+  return `<div class="kb-tiles stiles kb-scroll">${tile("", "ALL", qst.all)}${tile("stuck", "STUCK", qst.stuck)}` +
     `${qst.waiting === null ? "" : tile("waiting", "WAITING", qst.waiting)}</div>`;
 }
 

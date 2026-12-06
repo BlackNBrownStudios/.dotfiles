@@ -29,34 +29,6 @@ pub(crate) fn inbox_put(
     Ok(path)
 }
 
-/// An untyped add on the human lane: it waits in the sheet's `## Inbox` for `ptask file`, its
-/// `--to` as a version tag and its details under it, and records `added` with its `--want`.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn inbox_untyped(
-    p: &Profile,
-    log: &Logger,
-    proj_dir: &Path,
-    name: &str,
-    typed: &str,
-    to: Option<V>,
-    details: &[String],
-    want: Option<&str>,
-) -> Result<i32> {
-    let mut line = format!("- [ ] {typed}");
-    if let Some(v) = to {
-        line = md::add_tag(&line, &projects::fmt_version(v));
-    }
-    let mut block = vec![line];
-    block.extend(md::detail_lines("", details));
-    let path = inbox_put(p, proj_dir, name, &block)?;
-    log.info("ptask", &format!("inboxed in {} ({name})", path.display()));
-    let mut ev = crate::ingest::Event::row("added", name, "", Lane::Human.name(), &block[0]);
-    ev.want = want.map(str::to_string);
-    crate::ingest::record(p, &ev);
-    println!("inbox: {}", block.join("\n"));
-    Ok(0)
-}
-
 /// The file every inbox writer touches, the event the triager's path unit waits on:
 /// `<state_dir>/inbox.changed` (`~/.local/state/notes/inbox.changed` by default). A path
 /// unit takes no glob, so one flag stands in for every sheet.
@@ -76,8 +48,9 @@ pub(crate) fn inbox_changed(p: &Profile) {
 /// The tag a human's want carries on the agent board, put there by the writer.
 pub(super) const WANT_TAG: &str = "#requested";
 
-/// What `ptask add` prints and exits with when it sent the row to the outbox instead of the
-/// sheet: no caller reads it as a written row (0) or a twin (3).
+/// What `ptask add` prints and exits with when it sent the row to the outbox or the Inbox instead
+/// of the sheet, and `ptask file` when the door left the line in the Inbox: no caller reads it as
+/// a written row (0) or a twin (3).
 pub const EXIT_INBOXED: i32 = 4;
 
 /// The `--origin` of a plan's phases: a row its plan already approved (`agent-queue add --plan`).
@@ -591,7 +564,8 @@ pub(super) fn filing_texts(
 }
 
 /// A session's row as an outbox line: `#agent #p:<project> #from/<writer> <text>` plus its
-/// details, which `inbox-triage` files, joins to a twin or drops. A human-lane row and an epic
+/// details, which `inbox-triage` files, joins to a twin or drops. A repeat of a line already
+/// waiting there joins that line (`outbox::append`). A human-lane row and an epic
 /// (which lives on the human sheet) carry no `#agent`, and a `--want` channel rides as
 /// `#want/<channel>`.
 #[allow(clippy::too_many_arguments)]
@@ -622,8 +596,13 @@ pub(super) fn inbox_followup(
     );
     let mut block = vec![line];
     block.extend(md::detail_lines("", details));
-    crate::outbox::append(p, log, &block)?;
-    println!("inboxed: {}", block.join("\n"));
+    match crate::outbox::append(p, log, &block)? {
+        crate::outbox::Appended::Written => println!("inboxed: {}", block.join("\n")),
+        crate::outbox::Appended::Waiting => println!("inboxed: already waiting: {}", block[0]),
+        crate::outbox::Appended::Joined(line) => {
+            println!("inboxed: joined its waiting twin: {line}")
+        }
+    }
     Ok(EXIT_INBOXED)
 }
 
@@ -946,6 +925,10 @@ pub(super) fn file_via(
                 eprintln!("{why}");
                 return Ok(crate::gate::EXIT_GATED);
             }
+            Step::Unready(why) => {
+                eprintln!("{why}");
+                return Ok(EXIT_INBOXED);
+            }
         },
         (None, None) => unreachable!("a dup names its row and a skip returned above"),
     };
@@ -1102,6 +1085,8 @@ enum Step {
     Relink(Vec<String>),
     /// The intake gate refused the rows, for this reason.
     Gated(String),
+    /// The door refused them (QUEUE.md "Board contract"): the line stays in the Inbox, for this reason.
+    Unready(String),
 }
 
 /// The Rows filing on `dest`: the stamped block, then a standing link (which re-enters with the
@@ -1122,6 +1107,13 @@ fn build_rows(
         refuse_behind(v, cur)?;
     }
     let block = rows_block(p, dest, &texts, to, cur, &spec.details, how.want.is_some())?;
+    // The door (QUEUE.md "Board contract"): the line stays in the Inbox until its rows are ready.
+    if let Some((row, why)) = unready_block(dest.lane, &block) {
+        let row = md::task_text(&row);
+        return Ok(Step::Unready(format!(
+            "not ready for the agent board: {row} ({why}), so it stays in the Inbox"
+        )));
+    }
     if let FilePass::Fresh(bin) = pass {
         if let Some(rows) = link_standing(p, log, &dest.name, &dest.proj, &texts, bin)? {
             return Ok(Step::Relink(rows));
@@ -1398,7 +1390,7 @@ pub(super) fn link_standing(
 }
 
 /// The next row id for a project: `<code>-<n>`, `n` one past the highest `id:<code>-N` on any
-/// `.md` file under its dir (both lanes, playtest and `versions/`) and in its [`IDS`] file. A
+/// `.md` file under its dir (both lanes and `versions/`) and in its [`IDS`] file. A
 /// dropped row keeps its id on the sheet and an archived one keeps it in `versions/`; a row
 /// moved to another project, or deleted by hand, takes its id away, and [`IDS`] remembers it,
 /// so an id is never reused.

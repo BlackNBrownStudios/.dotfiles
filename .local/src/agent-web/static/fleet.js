@@ -126,7 +126,7 @@ function dispatchList(d) {
     `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td>${esc(v.exit || "-")}</td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason), v.reason)}</td></tr>`).join("");
   return rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th>project</th><th>lane</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th>exit</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>', rows, "", { data: { list: "dispatch" } })
-    : `<div class="panel scroll" data-list="dispatch"><div class="empty">No verdicts yet.</div></div>`;
+    : `<div class="panel kb-scroll" data-list="dispatch"><div class="empty">No verdicts yet.</div></div>`;
 }
 
 // The runner whose page draws a judge's tiles is the one whose conf names that extras block
@@ -141,7 +141,7 @@ function judgeTiles(j) {
     tile("DEFERRED", j.deferred, "var(--c-other)", "judge said: ask you") +
     tile("PENDING", j.pending, "var(--b-stalled)", "judged, unanswered") +
     tile("UNSCORED", j.unscored, "var(--c3)", "free text, no option named");
-  return `<div class="kb-tiles">${tiles}</div>`;
+  return `<div class="muted">Under its current prompt, since it last changed; the 7d rates are a separate window.</div><div class="kb-tiles">${tiles}</div>`;
 }
 
 // The answer judge per type and impact level, judge-eval's cells under its current prompt. A live
@@ -176,7 +176,7 @@ function judgeRows(j) {
   const rows = j.verdicts.map((x) => `<tr><td class="n">${when(x.at)}</td><td>${esc(x.project)}</td><td>${esc(x.type || x.rule || "-")}</td>` +
     `<td>${esc(x.said)}${x.judge ? ` <span class="muted">${cut(x.judge, 20)}</span>` : ""}</td><td class="wrap">${clamp2(esc(x.question), x.question)}</td><td class="wrap muted">${whyCell(x)}</td>` +
     `<td>${x.score === "wrong" ? `<span class="cchip bad">${cut(x.you, 30)}</span>` : cut(x.you, 30)}</td></tr>`).join("");
-  return rows ? tblPanel(tblHead(t, VERDICT_COLS), rows) : `<div class="panel scroll"><div class="empty">${t.total ? "No verdict matches." : "No verdicts yet."}</div></div>`;
+  return rows ? tblPanel(tblHead(t, VERDICT_COLS), rows) : `<div class="panel kb-scroll"><div class="empty">${t.total ? "No verdict matches." : "No verdicts yet."}</div></div>`;
 }
 
 function renderRunners() {
@@ -217,7 +217,7 @@ function runnerExtras(x) {
       return secHead("", "Intake") +
         (tiles ? `<div class="kb-tiles">${tiles}</div>` : "") +
         (rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th data-role="glance">action</th><th data-role="glance">from -&gt; to</th><th>by</th><th data-role="lead">line</th><th>why</th></tr>', rows)
-          : `<div class="panel scroll"><div class="empty">No intake step in 7 days.</div></div>`) +
+          : `<div class="panel kb-scroll"><div class="empty">No intake step in 7 days.</div></div>`) +
         (x.steps.length > rst.data.shown ? onLog(withQuery(hrefTo("section", "log/actions"), "q=source:ingest&hours=168")) : "");
     }
     case "sentinel-watches": {
@@ -275,7 +275,7 @@ function renderRunner(el) {
   const status = Object.entries(r.status).map(([k, v]) => `<tr><td>${esc(k)}</td><td class="wrap">${RUNNER_TIME_KEYS.includes(k) && /^\d+$/.test(v) ? when(+v) : esc(v)}</td></tr>`).join("");
   const act = pageRows(r.activity, "activity").map((a) => `<tr><td class="n">${when(a.at)}</td><td class="${okClass(a.ok)}">${esc(a.word)}</td><td class="wrap muted">${esc(a.text || "")}</td></tr>`).join("");
   h += secHead("", "Status and activity") +
-    (status ? tblPanel("", status) : `<div class="panel scroll"><div class="empty">No status file.</div></div>`) +
+    (status ? tblPanel("", status) : `<div class="panel kb-scroll"><div class="empty">No status file.</div></div>`) +
     (act ? tblPanel('<tr><th class="n" data-role="glance">when</th><th data-role="glance">outcome</th><th data-role="lead">text</th></tr>', act) + pageMore(r.activity, "activity") : "");
 
   const plus = r.calls.partial ? "+" : "";
@@ -288,7 +288,7 @@ function renderRunner(el) {
     (g.eval ? pageMore(g.eval.rules, "eval") : "");
   h += runnerExtras(r.extras);
   const conf = pageRows(r.conf, "conf").map((c) => `<tr><td>${esc(c.key)}</td><td class="wrap muted">${esc(c.value)}</td></tr>`).join("");
-  h += secHead("", "Conf") + (conf ? tblPanel("", conf) : `<div class="panel scroll"><div class="empty">Empty.</div></div>`) + pageMore(r.conf, "conf");
+  h += secHead("", "Conf") + (conf ? tblPanel("", conf) : `<div class="panel kb-scroll"><div class="empty">Empty.</div></div>`) + pageMore(r.conf, "conf");
   // A lane's full instruction set, last and folded: `judge-eval prompts <name>` as it prints, the
   // CLI's and the hub's text, so banners, conf lines and grep lines stay as they are.
   if (r.instructions) {

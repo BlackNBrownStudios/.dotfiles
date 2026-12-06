@@ -269,7 +269,7 @@ load 'common'
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
   legacy go "tags: ask:o1=a+b" --project game "go"
-  # Negative control: an option the tag does not list holds, and says so for dead_holds to read.
+  # Negative control: an option the tag does not list holds, and says so for row-state (and starved) to read.
   ask o1 answered 'c' human
   run "$AQ" next --json
   assert_failure

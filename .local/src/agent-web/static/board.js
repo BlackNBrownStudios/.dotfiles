@@ -1,7 +1,7 @@
 "use strict";
 // Projects' Board inner tab (every project's rows) and the rows under an opened project: the
 // shared table (table.js) over the rows from `notes board --json` (/api/board, which filters and
-// sorts by the view in the showing tab's URL query): the human sheet, the agent board, playtest,
+// sorts by the view in the showing tab's URL query): the human sheet and the agent board,
 // open ones under their sheet sections (each row's `label`) then the closed ones, each row's
 // `when` its queue state and forecast or its close day and PRs, the hub's words for both; each
 // profile's Focus is a count linking to the Daily tab. A row opens under itself with its actions:
@@ -13,9 +13,7 @@
 // refuses a row that is no longer closed. Nothing watches the notes vault, so the tab reads when shown, after each
 // write, on resync, and on Refresh.
 
-const B_LANES = ["human", "agent", "playtest"];
-// The lanes the add dialog offers: nothing adds a playtest check, the lane is retired (2026-12-01).
-const B_ADD_LANES = ["human", "agent"];
+const B_LANES = ["human", "agent"];
 const B_PRIORITIES = ["urgent", "high", "normal", "low"];
 // One view serves both places, both on Projects, so what it reads follows the one showing.
 const bOnBoard = () => st.tab === "projects" && !pst.open && pTab() === "all";
@@ -94,7 +92,7 @@ function bFields() {
   return `<label>Row<input id="b-text" placeholder="One line" value="${esc(d.text)}" autocomplete="off" enterkeyhint="done" autofocus></label>` +
     `<div class="kb-dlg-row">` +
     `<label>Project<select id="b-proj"><option value="">Pick one</option>${bOpt(keys, d.key)}</select></label>` +
-    `<label>Lane<select id="b-lane">${bOpt(B_ADD_LANES, d.lane)}</select></label>` +
+    `<label>Lane<select id="b-lane">${bOpt(B_LANES, d.lane)}</select></label>` +
     `<label>Priority<select id="b-prio">${bOpt(B_PRIORITIES, d.priority)}</select></label></div>` +
     `<label>Release<input id="b-to" placeholder="vX.Y.Z, optional" value="${esc(d.to)}" autocomplete="off"></label>`;
 }
@@ -123,7 +121,7 @@ function bSay(msg, bad = false) { bst.msg = msg; bst.bad = bad; renderBoard(); }
 function bRow(r, i) {
   const k = bKey(r);
   const tags = [r.version, r.tier && "tier " + r.tier, r.worker && "worker " + r.worker,
-    r.size && "size " + r.size, r.game, r.ask && "#ask", ...(r.tags || []).map((t) => "#" + t)]
+    r.size && "size " + r.size, r.ask && "#ask", ...(r.tags || []).map((t) => "#" + t)]
     .filter(Boolean).map((t) => `<span class="qtag">${esc(t)}</span>`).join("");
   const meta = [
     `<span class="qprio ${esc(r.priority)}">${esc(r.priority)}</span>`,
@@ -181,7 +179,7 @@ function bRow(r, i) {
     // A closed row is the record: its one action is a reopen, when hub-core gives it one.
     acts = (r.actions || []).includes("reopen") ? `<div class="opts"><button class="btn sm" data-reopen="${i}">Reopen...</button></div>` : "";
   } else {
-    // The buttons hub-core's `Row::actions` gives this row: a playtest check has no version and no edit.
+    // The buttons hub-core's `Row::actions` gives this row.
     const can = (a) => (r.actions || []).includes(a);
     acts = `<div class="opts">` +
       (can("start") ? `<button class="btn sm" data-start="${i}">Start</button>` : "") +

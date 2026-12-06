@@ -240,12 +240,15 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
     };
     let front = list.front();
     let brand = if front.id == id {
-        format!("<a class=\"kb-brand\" href=\"/\">{}</a>", esc(&front.title))
+        format!(
+            "<a class=\"kb-brand\" href=\"/\">{}</a>",
+            esc(front.title.text())
+        )
     } else {
         format!(
             "<a class=\"kb-brand\" href=\"{}\">{}</a>",
             esc(&list.origin(front)),
-            esc(&front.title)
+            esc(front.title.text())
         )
     };
     let origins: serde_json::Map<String, serde_json::Value> = list
@@ -259,7 +262,7 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
         esc(&meta.to_string())
     );
     let nav = switcher_html(list, id, stale.is_some()) + &nav_html(Some(id));
-    page(&nav, &brand, &meta, &esc(&site.title)).replace(VERSION_MARK, &built().version)
+    page(&nav, &brand, &meta, &esc(site.title.text())).replace(VERSION_MARK, &built().version)
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked
@@ -268,7 +271,7 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
 fn switcher_html(list: &crate::sites::SiteList, id: &str, stale: bool) -> String {
     let mut html = String::from("<div class=\"kb-group\">Sites</div>\n");
     for s in list.sites() {
-        let title = hub_core::layout::site(&s.id).map_or(s.title.as_str(), |l| l.title);
+        let title = hub_core::layout::site(&s.id).map_or(s.title.text(), |l| l.title);
         let cur = if s.id == id {
             " aria-current=\"true\""
         } else {

@@ -2,7 +2,7 @@
 //! it holds.
 
 use super::caller::as_writer;
-use super::{add_as, add_from, ids, ok, Home, HAND, TRIAGE_OFF};
+use super::{add_as, add_from, ids, ok, Home, CHECK, GOAL, HAND, TRIAGE_OFF};
 use std::fs;
 
 impl Home {
@@ -367,7 +367,8 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
     .unwrap();
     let file = |pick: &str, row: &str, want: bool| {
         let mut args = vec![
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
+            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "--detail", CHECK,
         ];
         if want {
             args.extend(["--want", "human"]);
@@ -432,7 +433,8 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
     // inbox-triage files a session's outbox line, as its sweep does.
     let file = |pick: &str, row: &str| {
         let mut c = h.cmd(&[
-            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row,
+            "ptask", "demo", "file", pick, "--lane", "agent", "--as", row, "--detail", GOAL,
+            "--detail", CHECK,
         ]);
         as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
         c.output().unwrap()

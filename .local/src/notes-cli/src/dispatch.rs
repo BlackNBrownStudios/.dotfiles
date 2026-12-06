@@ -6,8 +6,8 @@ use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
     focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
-    phone, playtest, project_space, project_tasks, projects, propose, report, shipped, show,
-    standing, steps, tags, zettel,
+    phone, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps,
+    tags, zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -55,13 +55,6 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
-        Cmd::Ptask {
-            name,
-            playtest: true,
-            exact,
-            sub,
-            ..
-        } => cmd_ptask_playtest(prof, log, &name, exact, sub)?,
         Cmd::Ptask {
             name,
             agent,
@@ -236,26 +229,6 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
     }
 }
 
-/// `notes ptask <name> --playtest [verb]`.
-fn cmd_ptask_playtest(
-    prof: &Prof,
-    log: &Log,
-    name: &str,
-    exact: bool,
-    sub: Option<PtaskCmd>,
-) -> Result<i32> {
-    let name = project_map::canonical(name);
-    let op = crate::playtest_op(sub, exact)?;
-    let _lock = match op {
-        playtest::Op::List => None,
-        _ => Some(project_tasks::lock(prof)?),
-    };
-    if let playtest::Op::Done { pick, .. } | playtest::Op::Drop { pick, .. } = &op {
-        pick.sole_in(&playtest::path(&projects::project_dir(prof, &name)?))?;
-    }
-    playtest::run(prof, log, &name, op)
-}
-
 /// `notes ptask <name> [--agent] [verb]`: the sheet's verbs, writers under the ptask lock.
 fn cmd_ptask(
     prof: &Prof,
@@ -332,10 +305,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
-        PtaskCmd::Epics if matches!(lane, Lane::Agent) => {
-            bail!("epics live on the human sheet only: drop --agent")
-        }
-        PtaskCmd::Epics => project_tasks::list_epics(prof, name),
+        PtaskCmd::Epics => project_tasks::list_epics(prof, name, lane),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
         PtaskCmd::Move {
             to,
@@ -360,6 +330,9 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Unfile { why, query } => {
+            project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
+        }
         PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Unstart { query } => {

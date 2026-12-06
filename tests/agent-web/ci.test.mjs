@@ -54,7 +54,7 @@ const NOW = () => Math.round(Date.now() / 1e3);
 
 const bcol = (key) => ({ key, sort: null, next_sort: key, next_dir: "desc" });
 const red = {
-  forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", title: { role: "title", text: "fix the gate" }, branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
+  forge: "github.com", repo: "binks", id: 77, attempt: 2, workflow: "Tests", name: "Tests", title: { role: "title", text: "fix the gate" }, branch: "agent-3/gate", event: "pull_request", sha: "abc", status: "completed",
   conclusion: "failure", prs: [12], url: "https://github.com/o/binks/actions/runs/77", owner: "agent-3", state: "red", level: "bad", started: NOW() - 300, took: 125, release: null,
 };
 const bdata = (o = {}) => ({
@@ -90,6 +90,18 @@ test("the CI runs section lists each run's state, owner and the release it ran o
   assert.match(b, /<td class="bad">red<\/td><td>binks<\/td><td class="wrap">Tests<\/td>/);
   assert.match(b, /<td class="muted">agent-3<\/td><td class="muted">-<\/td><\/tr>/, "no release draws a dash");
   assert.match(b, /<td class="muted"><a href="#releases\/apps\/binks%2Fv1.2.0" title="this release as a pipeline">v1.2.0<\/a><\/td><\/tr>/, "the release links its page");
+});
+
+test("WORKFLOW is the name a run pools under, and the run's own arguments stay on its record", async () => {
+  const long = { ...red, workflow: "Tests (affected, only P.ShapeCityPlayTests P.HubPlayTests, all red)", name: "Tests (affected)" };
+  showBuilds(bdata({ rows: [long] }));
+  assert.match(runs.innerHTML, /<td class="wrap">Tests \(affected\)<\/td>/);
+  assert.doesNotMatch(runs.innerHTML, /ShapeCity/, "no argument list in the table");
+  fire(runs, "click", { type: "click", target: brow(BKEY) });
+  await settled();
+  assert.match(runs.innerHTML, /<b>Named<\/b> Tests \(affected, only P.ShapeCityPlayTests P.HubPlayTests, all red\)/);
+  assert.doesNotMatch(run("runDetail")(red, { log: null, detail: null }, {}), /<b>Named<\/b>/, "a plain name draws no second one");
+  fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
 test("a run with no owning session draws a dash, and an empty ledger says so", () => {
@@ -356,7 +368,7 @@ const SAYS = "5 tests in 2 suites: 1 failed, 1 skipped, 3 passed";
 const TOTALS = { suites: 2, tests: 5, passed: 3, failed: 1, skipped: 1, failed_suites: 1, time: 2 };
 // One lane of /api/tests: a declared workflow, the run shown of it and that run's suites.
 const lane = (o = {}) => ({
-  workflow: "test.yml", run: pickRun(9), pinned: false, runs: [pickRun(9), pickRun(8, { state: "green", branch: "feat/x" })], says: SAYS, totals: TOTALS,
+  workflow: ".github/workflows/test.yml", run: pickRun(9), pinned: false, runs: [pickRun(9), pickRun(8, { state: "green", branch: "feat/x" })], says: SAYS, totals: TOTALS,
   rows: [suite(), suite({ tier: "ui", suite: "c.bats", tests: 1, passed: 1, failed: 0, skipped: 0, state: "passed", level: "ok", time: 70 })], fold: null, note: null, errors: [],
   table: ttable(), ...o,
 });
@@ -388,10 +400,10 @@ test("the Tests section draws the run's totals, its picker and each suite", () =
   // The run's totals are a tile after the suites' state tiles (the Tests tblTab's tiles).
   assert.match(run("testsTiles")(tdata()), /<span class="tl">TESTS<\/span><span class="tv">5<\/span><span class="ts1">1 failed, 1 skipped<\/span>/);
   assert.equal(run("testsTiles")(tdata({ lanes: [] })), "", "no lane, no tile");
-  assert.match(b, /<select data-twin="run" aria-label="CI run of test.yml"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
+  assert.match(b, /<select data-twin="run" aria-label="CI run of test"><option value="" selected>default \(latest nightly\)<\/option><option value="9">main abc1234 red, [^<]* ago<\/option><option value="8">feat\/x abc1234 green/);
   assert.match(b, /<td class="bad">failed<\/td><td>unit<\/td><td class="wrap">a\.<wbr>bats<\/td><td class="n">4<\/td><td class="n bad">1<\/td><td class="n muted">0<\/td><td class="n muted">1<\/td><td class="n">1.25s<\/td>/);
   assert.match(b, /<td class="n muted">0<\/td><td class="n">1m<\/td>/);
-  assert.match(b, /<div class="cline bad">5 tests in 2 suites: 1 failed, 1 skipped, 3 passed<\/div>/, "the lane's counts are the server's words");
+  assert.doesNotMatch(b, /5 tests in 2 suites/, "a lone lane's counts are the TESTS tile's, never a second line");
   assert.doesNotMatch(b, /<th[^>]*>history<\/th>/, "no history, no column");
 });
 
@@ -403,7 +415,8 @@ test("two lanes draw two headed blocks, each with its own run line, counts and s
   showTests(tdata({ lanes: [lane(), second], totals: { ...TOTALS, suites: 3 } }));
   const b = tests_.innerHTML;
   const heads = [...b.matchAll(/<h3 class="sec[^"]*" id="sec-tests-(\d)">([^<]*)/g)].map((m) => [m[1], m[2]]);
-  assert.deepEqual(heads, [["0", "test.yml "], ["1", "playmode.yml "]]);
+  assert.deepEqual(heads, [["0", "test "], ["1", "playmode "]], "a lane is named by its workflow file, no path or extension");
+  assert.match(b, /<div class="cline bad">5 tests in 2 suites: 1 failed, 1 skipped, 3 passed<\/div>/, "a lane among several says its own counts, the server's words");
   assert.match(b, /<h3 class="sec bad" id="sec-tests-0">/, "a lane with a failed suite is red");
   assert.match(b, /<h3 class="sec" id="sec-tests-1">/, "a green lane is not");
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 2, "a run picker for each lane");
@@ -418,9 +431,9 @@ test("a pick in one lane keeps the runs another lane was pinned to, and a lane l
   const second = lane({ workflow: "playmode.yml", run: pickRun(5), runs: [pickRun(5), pickRun(4)] });
   showTests(tdata({ lanes: [a, second] }));
   const b = tests_.innerHTML;
-  assert.match(b, /aria-label="CI run of playmode.yml"><option value="8" selected>default \(latest nightly\)<\/option><option value="8,5">/, "the pinned lane's run rides along");
+  assert.match(b, /aria-label="CI run of playmode"><option value="8" selected>default \(latest nightly\)<\/option><option value="8,5">/, "the pinned lane's run rides along");
   assert.match(b, /<option value="8,4">/);
-  assert.match(b, /aria-label="CI run of test.yml"><option value="">default[^<]*<\/option><option value="9">[^<]*<\/option><option value="8" selected>/, "no other lane is pinned, so nothing rides along");
+  assert.match(b, /aria-label="CI run of test"><option value="">default[^<]*<\/option><option value="9">[^<]*<\/option><option value="8" selected>/, "no other lane is pinned, so nothing rides along");
   const pick = run("tblPatch")({ type: "change", target: { dataset: { twin: "run" }, value: "8,4" } });
   assert.equal(run(`tblSet('', { run: '${pick.run}' }, 't')`), "trun=8%2C4");
 });
@@ -428,7 +441,7 @@ test("a pick in one lane keeps the runs another lane was pinned to, and a lane l
 test("a lane with no finished run keeps its name and says why, with no picker and no table", () => {
   showTests(tdata({ lanes: [lane(), lane({ workflow: "soak.yml", run: null, runs: [], rows: [], totals: { ...TOTALS, suites: 0, tests: 0, failed: 0, failed_suites: 0 }, says: "", note: "soak.yml: no finished run in the ledger (a cancelled or skipped run is not listed)", table: ttable({ total: 0, shown: 0 }) })] }));
   const b = tests_.innerHTML;
-  assert.match(b, /<h3 class="sec" id="sec-tests-1">soak.yml<\/h3><div class="panel muted">soak.yml: no finished run in the ledger/);
+  assert.match(b, /<h3 class="sec" id="sec-tests-1">soak<\/h3><div class="panel muted">soak.yml: no finished run in the ledger/);
   assert.equal((b.match(/<select data-twin="run"/g) || []).length, 1, "only the lane with a run has a picker");
   assert.doesNotMatch(b, /down/, "a missing run is a note, not an error");
 });
@@ -464,7 +477,7 @@ test("a suite whose failures are all quarantined is amber, and its tests say qua
   fire(tests_, "click", { type: "click", target: srow("9|unit|a.bats") });
   await settled();
   assert.match(tests_.innerHTML, /<span class="warn">quarantined<\/span> held one/);
-  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(tests_.innerHTML, /<div data-tbl="c"><div id="cas-tiles"><div class="kb-tiles stiles kb-scroll">.*<button class="kb-tile" data-ts="quarantined"><span class="tl">QUARANTINED<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(tests_.innerHTML, /<td colspan="8">/, "the detail spans every column");
 });
 

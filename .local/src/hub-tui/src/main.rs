@@ -2,6 +2,7 @@
 //! Prefix i lands on Home through `hub tab`. Usage, keys and
 //! troubleshooting: README.md.
 
+mod actmenu;
 mod alertstab;
 mod app;
 mod board;
@@ -133,8 +134,8 @@ const USAGE: &str = "usage: hub [--once] [--popup] [--tab TAB]
           the epics by system with each system's criteria, the next stage and shipped versions
   projects --status NAME
           the project's numbers as one line of prose: its state, each system's current wave and
-          its percent, the version's release window, the next stage's gate and the playtests
-          waiting. Exits non-zero when a source it says could not be read
+          its percent, the version's release window and the next stage's gate. Exits non-zero
+          when a source it says could not be read
   board   the task feed as {today, heads, hints, rows, done, errors}: each open row with its
           forecast day and queue state, one head line per project and the words beside each
           sheet row (what nvim draws as virtual text over a project sheet)
@@ -1046,7 +1047,7 @@ fn run((tab, query): tabreq::Req, popup: bool) -> std::io::Result<()> {
         app.read_home();
     }
     if app.tab == Tab::Flow {
-        app.read_candidates();
+        app.read_folds();
     }
     if app.tab == Tab::Sessions {
         app.read_sessions_shown();

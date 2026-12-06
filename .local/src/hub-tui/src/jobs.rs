@@ -12,8 +12,8 @@ use crate::fmt::{clock, Palette};
 use agent_core::fmt::dur_secs;
 
 /// `Job::COLUMNS` in capitals, in its order: the sort mark is placed by that index.
-const HEADER: [&str; 8] = [
-    "STATE", "SOURCE", "NAME", "STARTED", "TOOK", "RESULT", "HOST", "DETAIL",
+const HEADER: [&str; 9] = [
+    "STATE", "SOURCE", "NAME", "RUNS", "STARTED", "TOOK", "RESULT", "HOST", "DETAIL",
 ];
 
 /// The log of one row, read in a worker. `back` counts lines up from the end: 0 follows the tail.
@@ -119,11 +119,11 @@ impl JobsView {
         let mut out = Table {
             header: HEADER.to_vec(),
             rows: cells,
-            keep: vec![0, 2, 3, 4, 5, 1, 6],
-            flex: Some(7),
+            keep: vec![0, 2, 4, 5, 6, 1, 3, 7],
+            flex: Some(8),
             flexmin: 10,
-            right: vec![4],
-            cap: vec![(2, 40), (5, 12), (6, 16)],
+            right: vec![3, 5],
+            cap: vec![(2, 40), (6, 12), (7, 16)],
             mark: self.table.mark::<Job>(),
             ..Default::default()
         }
@@ -140,11 +140,6 @@ fn job_row(j: &Job, p: Palette, now: i64) -> Vec<Cell> {
         State::Running => cell("run", p.good()),
         State::Queued => cell("waiting", p.warn()),
         State::Done => "done".into(),
-    };
-    let name = if j.runs > 1 {
-        format!("{} x{}", j.name, j.runs)
-    } else {
-        j.name.clone()
     };
     let took = match j.state {
         State::Queued => j
@@ -165,7 +160,8 @@ fn job_row(j: &Job, p: Palette, now: i64) -> Vec<Cell> {
     vec![
         state,
         j.source.name().into(),
-        name.into(),
+        j.name.clone().into(),
+        j.runs.to_string().into(),
         j.started.map_or("-".into(), |t| clock(t, now)).into(),
         took.into(),
         result,
@@ -295,7 +291,7 @@ mod tests {
             .any(|r| r.contains("waiting unity platform / e2e") && r.contains("wait 1m")));
         assert!(rows
             .iter()
-            .any(|r| r.contains("agentctl dream x3") && r.contains("1m success")));
+            .any(|r| r.contains("agentctl dream 3 ") && r.contains("1m success")));
     }
 
     #[test]

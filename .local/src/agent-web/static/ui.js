@@ -169,6 +169,9 @@ function coalesce(fn) {
 
 // Epoch milliseconds as HH:MM local time.
 const clock = (ms) => { const d = new Date(ms); return `${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`; };
+// When a tab's data was read (epoch seconds), as a quiet line at its foot: a time is not a count,
+// so it is never a tile (dashboards.md). `more` is trusted HTML.
+const readLine = (at, more = "") => `<div class="muted fold">Read ${at ? clock(at * 1e3) : "-"}${more ? `, ${more}` : ""}.</div>`;
 // A hub level (a row's tone, hub_core::vocab::Level) as a cell's class: "bad", "warn", "neutral"
 // (a legacy release, grey) as muted, "" for the rest.
 const levelClass = (level) => (level === "bad" ? "bad" : level === "warn" ? "warn" : level === "neutral" ? "muted" : "");

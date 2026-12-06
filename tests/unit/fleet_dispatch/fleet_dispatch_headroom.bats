@@ -30,12 +30,13 @@ load 'main'
   # A gate on a board row (a wait on a row id, or a returned item's row) is the row's own, read here.
   row game agent gm-8 "- [ ] feat(game): kalshi p8 $T #ask/dead1 <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] feat(game): waits on the human $T #ask/live1 <!-- id:gm-9 -->"
-  # A machine held by load still names the dead gate and fails.
+  # A machine held by load still names the dead gate, as the pass's row-state record reads it, and fails.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'board rows gated on what can never clear:'
-  assert_output --partial 'gm-8 (game, #ask/dead1: '
+  assert_output --partial 'gm-8 (game, human): #ask/dead1 never clears: '
   refute_output --partial 'gm-9'
 }
 
@@ -47,11 +48,12 @@ load 'main'
   row game agent gm-5 "- [x] feat(game): a row that was dropped $T <!-- id:gm-5 dropped: stale -->"
   row game agent gm-4 "- [ ] feat(game): waits on a dropped row $T #after/gm-5 <!-- id:gm-4 -->"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'board rows gated on what can never clear:'
-  assert_output --partial 'gm-3 (game, #after/gm-404: after gm-404: no board row has that id)'
-  assert_output --partial 'gm-4 (game, #after/gm-5: after gm-5: that row was dropped'
+  assert_output --partial 'gm-3 (game, waits): #after/gm-404 never clears: after gm-404: no board row has that id'
+  assert_output --partial 'gm-4 (game, waits): #after/gm-5 never clears: after gm-5: that row was dropped'
   refute_output --partial 'gm-2 ('
 }
 
@@ -63,12 +65,14 @@ load 'main'
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
   # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'trainee pool dry since '
-  assert_equal "${lines[-1]}" '  gm-3 (game, #after/ask-Zz9: after ask-Zz9: no board row has that id)'
-  # Negative control: with the gate gone, the dry pool alone trips nothing.
+  assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/ask-Zz9 never clears: after ask-Zz9: no board row has that id'
+  # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
   notes ptask game --agent tag --remove after/ask-Zz9 gm-3
+  run row_state_write; assert_success
   run cmd_starved
   assert_success
   refute_output --partial 'can never clear'
