@@ -7,12 +7,14 @@
 # project's agent rows with its 7-day net.
 #
 # It computes nothing: `hub projects --json` is hub-core's join (projects::gather), the same cards
-# the hub Projects tab, agent-web and the phone read, and its `figures` are the Projects card's
+# the hub Projects tab, agent-web and the phone read. The fleet lease holder's agent-mqtt-publish sends
+# it retained as agents/<host>/summary/projects (every few minutes; a call here every minute cost
+# about 9 CPU-s on each bar, ar-7707), and the newest `as_of` wins. Its `figures` are the Projects card's
 # (in flight, the project count), which hub drops on a partial read, so those then read -. The
 # board figures are the notes feed's `totals` as hub passes them: `board_open` (agent),
 # `board_human`, `board_profiles` (both per org), `board_running`, `board_queued`,
 # `board_waiting`, `board_epics` and `board_7d`; a project's rows are its `agent_tiers.board`.
-# An unread feed reads A:? H:? in amber; hub unreadable reads ? in amber.
+# An unread feed reads A:? H:? in amber; no document, or one older than RETAINED_STALE_SECS (retained.sh), reads ? in amber.
 
 set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
@@ -23,9 +25,11 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 ICON=$'\uf0ae'
 title="<b>Projects</b>"
 
-err="$(mktemp)"; trap 'rm -f "$err"' EXIT
-raw="$(timeout "$HUB_TIMEOUT" "$HUB" projects --json 2>"$err")" || waybar_unknown "$ICON" "$title" "hub projects failed: $(head -c 200 "$err")"
-jq -e '.cards | type == "array"' <<< "$raw" > /dev/null 2>&1 || waybar_unknown "$ICON" "$title" "hub projects: not JSON"
+# shellcheck source=retained.sh
+. "$here/retained.sh"
+retained_newest projects '.cards | type == "array"' 'projects document' ||
+  waybar_unknown "$ICON" "$title" "$RETAINED_WHY (the lease holder's agent-mqtt-publish sends hub projects --json; is it stopped, or does hub projects fail there?)"
+raw="$(jq -c '.doc' <<< "$RETAINED")"
 
 # The hover body: one row per project in flight (running or waiting), in hub's order, with its
 # counts and, when it is due (on track, at risk, late), its state in its hue and its window; then one line of its

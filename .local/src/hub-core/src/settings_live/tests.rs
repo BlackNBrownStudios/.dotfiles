@@ -352,6 +352,7 @@ fn a_hold_is_for_a_listed_span_and_ends_on_its_own() {
         resource: r.into(),
         hours: h,
         reason: "  deploy   now ".into(),
+        ..HoldReq::default()
     };
     let a = hold_argv(&req("dispatch", 4), NOW).unwrap();
     assert_eq!(

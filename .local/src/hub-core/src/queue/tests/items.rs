@@ -170,7 +170,7 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     let items = list(&fake, "all").unwrap();
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --points --state all"
+        "agent-queue list --json --state all"
     );
     let slugs: Vec<&str> = items.iter().map(|i| i.slug.as_str()).collect();
     assert_eq!(slugs, ["w", "q", "d"], "no state is not an item");
@@ -234,6 +234,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         start: None,
         session: Seen::NotRead,
         stuck: None,
+        today: false,
     };
     use crate::table::Row;
     assert_eq!(
@@ -350,9 +351,25 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     assert_eq!(list_since(&fake, "all", "2026-10-30").unwrap().len(), 3);
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --points --state all --since 2026-10-30"
+        "agent-queue list --json --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
+    // Points are joined only in a process that draws them (join_points, ar-7707).
+    assert_eq!(
+        list_argv(true, &["--state", "all"]),
+        [
+            "agent-queue",
+            "list",
+            "--json",
+            "--points",
+            "--state",
+            "all"
+        ]
+    );
+    assert_eq!(
+        list_argv(false, &["--state", "all"]),
+        ["agent-queue", "list", "--json", "--state", "all"]
+    );
     assert_eq!(days_ago(0).len(), 10);
 }
 
@@ -690,6 +707,23 @@ fn a_candidate_starts_through_the_boards_start() {
         human.last().map(String::as_str),
         Some("- [ ] backtest report")
     );
+}
+
+/// The repo a hold scopes: the first ref that names one, its forge name as written.
+#[test]
+fn an_items_repo_is_its_first_refs_forge_name() {
+    let pr = |p: &str| Item {
+        pr: Some(p.into()),
+        ..Default::default()
+    };
+    assert_eq!(pr("Kblack0610/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
+    assert_eq!(
+        pr("7 https://forge.example/o/game/pulls/12").repo(),
+        Some("game")
+    );
+    // Negative control: an older item's bare number names no repo.
+    assert_eq!(pr("1796").repo(), None);
 }
 
 #[test]
