@@ -493,7 +493,7 @@ fn the_feed_counts_feature_epics_aimed_and_untagged() {
 // The feed is what both board UIs read: every lane, each row parsed into the shared fields,
 // and `raw` exactly the line so `ptask --exact` can find it again.
 #[test]
-fn the_feed_reads_all_three_lanes_into_one_row_shape() {
+fn the_feed_reads_both_lanes_into_one_row_shape() {
     let dir = sheet(
         "feed",
         "# demo\nVersion: v0.3.0\n\n## Tasks\n\
@@ -505,16 +505,17 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
             "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n\
              - [ ] fix(fleet): break it down #low #tier/2 #requested #worker/requested #keep #size/m <!-- id:dm-7 ask:Ab12 -->\n",
         );
+    // A playtest.md left from the retired lane (2026-12-01) is read by nothing.
     std::fs::write(
-        crate::playtest::path(&dir),
+        dir.join("playtest.md"),
         "# Playtest\n\n## Arena\n- [ ] spawn 4 bots <!-- pr:812 -->\n",
     )
     .unwrap();
     let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
     let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
     assert_eq!(
-        (proj.open, proj.agent_open, proj.playtest_open),
-        (2, 1, 1),
+        (proj.open, proj.agent_open),
+        (2, 1),
         "the later row and the closed row are not on the board"
     );
     assert_eq!(proj.version.as_deref(), Some("v0.3.0"));
@@ -526,19 +527,18 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     assert_eq!(
         Totals::of(&with_focus, std::slice::from_ref(&proj)).without_profiles(),
         Totals {
-            open: 4,
+            open: 3,
             doing: 1,
             queued: 1,
             human: 2,
             agent: 1,
             backlog: 1,
-            playtest: 1,
             ..Default::default()
         },
-        "the board's count: every open row of the three sheets, never a Focus or closed row"
+        "the board's count: every open row of both sheets, never a Focus or closed row"
     );
     let lanes: Vec<&str> = rows.iter().map(|r| r.lane).collect();
-    assert_eq!(lanes, ["human", "human", "agent", "playtest"]);
+    assert_eq!(lanes, ["human", "human", "agent"]);
     let open_agent: Vec<Option<&str>> = rows
         .iter()
         .filter(|r| r.lane == "agent" && r.state == "open")
@@ -588,14 +588,6 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
     assert_eq!(r.marker.as_deref(), Some("id:dm-7 ask:Ab12"));
     assert!(r.sheet.ends_with("agent/README.md"), "{}", r.sheet);
 
-    let r = &rows[3];
-    assert_eq!(
-        (r.version.clone(), r.game.as_deref()),
-        (None, Some("Arena"))
-    );
-    assert_eq!(r.marker.as_deref(), Some("pr:812"));
-    assert_eq!(r.text, "spawn 4 bots");
-
     // The serialized names are the contract the UIs read.
     let v = serde_json::to_value(&rows[0]).unwrap();
     for k in FEED_KEYS {
@@ -605,12 +597,11 @@ fn the_feed_reads_all_three_lanes_into_one_row_shape() {
 }
 
 // The serialized names of a feed row: the contract the UIs read.
-const FEED_KEYS: [&str; 34] = [
+const FEED_KEYS: [&str; 33] = [
     "profile",
     "project",
     "lane",
     "version",
-    "game",
     "state",
     "priority",
     "tier",
@@ -653,7 +644,6 @@ fn a_row_carries_its_target_mode_go_and_ask_gate_as_fields() {
             project: Some("demo"),
             lane: "agent",
             version: Some("v0.3.0"),
-            game: None,
             sheet,
             sheet_row: true,
             aim: None,
@@ -692,7 +682,6 @@ fn an_open_agent_row_with_no_brief_is_unbriefed() {
             project: Some("demo"),
             lane,
             version: Some("v0.3.0"),
-            game: None,
             sheet,
             sheet_row: true,
             aim: None,
@@ -784,7 +773,6 @@ fn urgent_findings_flag_a_pile_or_an_aged_row_per_board() {
             project: Some(project),
             lane: "agent",
             version: Some("v1"),
-            game: None,
             sheet: std::path::Path::new("x.md"),
             sheet_row: true,
             aim: None,
@@ -1176,55 +1164,6 @@ fn a_rollup_line_is_one_line_with_the_counts_and_the_agent_lane_next() {
         "next is a board row:\n{a}"
     );
 
-    let _ = std::fs::remove_dir_all(&dir);
-}
-
-#[test]
-fn open_playtest_checks_are_one_counted_line_on_the_human_board_only() {
-    let dir = sheet(
-        "playtest",
-        "# game\nVersion: v0.1.0\n\n## Tasks\n- [ ] a sheet row\n",
-    );
-    std::fs::write(
-        crate::playtest::path(&dir),
-        "# Playtest\n\n## General\n- [ ] lobby: two pads join\n- [x] title: fades\n\n\
-             ## Dodgeball\n- [ ] arena: ball never clips\n- [ ] menu: back exits\n",
-    )
-    .unwrap();
-
-    let vault = dir.parent().unwrap();
-    let name = dir.file_name().unwrap().to_str().unwrap();
-    assert_eq!(
-        playtest_line_for(&dir, vault).unwrap(),
-        format!("- 3 playtest checks waiting -> [[{name}/playtest|playtest.md]]\n")
-    );
-
-    let b = project_block("game", &dir, Lane::Human).unwrap();
-    assert_eq!(b.matches("playtest check").count(), 1, "{b}");
-    assert!(b.contains("3 playtest checks waiting -> "), "{b}");
-    assert!(
-        !b.contains("lobby") && !b.contains("arena"),
-        "never the rows:\n{b}"
-    );
-    let r = project_rollup_line("game", &dir, Lane::Human).unwrap();
-    assert!(r.contains("\n  - 3 playtest checks waiting -> "), "{r}");
-    write_agent_sheet(
-        &dir,
-        "# game - agent board\nVersion: v0.1.0\n\n## Tasks\n- [ ] sub\n",
-    );
-    let a = project_block("game", &dir, Lane::Agent).unwrap();
-    assert!(!a.contains("playtest"), "{a}");
-
-    // every check ticked: no line at all
-    std::fs::write(
-        crate::playtest::path(&dir),
-        "# Playtest\n\n## General\n- [x] done\n",
-    )
-    .unwrap();
-    assert!(playtest_line_for(&dir, vault).is_none());
-    assert!(!project_block("game", &dir, Lane::Human)
-        .unwrap()
-        .contains("playtest"));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
