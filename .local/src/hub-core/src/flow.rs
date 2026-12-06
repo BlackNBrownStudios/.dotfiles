@@ -31,12 +31,15 @@ use agent_core::stages::{MoveDef, StateDef};
 /// The tab a click opens, as a tab or `tab/inner` (`projects/all`, the agent backlog's Board),
 /// and the state chip it filters to (`""` for none: the Queue's on the hub TUI, Board's `agents`
 /// on agent-web) and the section agent-web opens it at (`state`, the Flow tab's one table under
-/// that chip; `candidates`; `""` for none).
+/// that chip; `candidates`; `""` for none), and the filter on that chip's table (`waiting`, the
+/// running state's waiting rows; `""` for none).
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 pub struct Target {
     pub tab: &'static str,
     pub state: &'static str,
     pub section: &'static str,
+    #[serde(skip_serializing_if = "str::is_empty")]
+    pub only: &'static str,
 }
 
 /// The tab the states open: the Flow tab, whose one table holds the queue's items.
@@ -58,6 +61,7 @@ fn target(tab: &'static str, state: &'static str, section: &'static str) -> Opti
         tab,
         state,
         section,
+        only: "",
     })
 }
 
@@ -137,7 +141,8 @@ impl From<&Problem> for Trouble {
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Sub {
     pub text: String,
-    /// Where it opens, when somewhere else owns it: `N waiting` opens Home's Needs you.
+    /// Where it opens, when it has a place of its own: `N waiting` opens the running table's
+    /// WAITING filter.
     pub to: Option<Target>,
     /// Amber: past a bound, or stuck.
     pub hot: bool,
@@ -518,8 +523,16 @@ fn sourced(
         "queued" => (n(State::Queued), queue_to("ready"), queue_to("ready")),
         "running" => (n(State::Running), queue_to("running"), queue_to("running")),
         "review" => (n(State::Review), queue_to("on a PR"), queue_to("on a PR")),
-        // What waits on the human is Home's Needs you, the one place that lists and answers it.
-        "waiting" => (n(State::Waiting), target("home", "", ""), None),
+        // A part of running: its rows are the running table's WAITING filter, each answered from
+        // its Home Needs you card, so the rail never sends it out to Home.
+        "waiting" => (
+            n(State::Waiting),
+            queue_to("running").map(|t| Target {
+                only: "waiting",
+                ..t
+            }),
+            None,
+        ),
         // Today's finished items are the queue table's `done` chip, where Reopen is; Log keeps the
         // days before. The count is the items shipped since local midnight (`Queue::done_today`),
         // never the runs agent-queue's rolling `done_24h` counts.

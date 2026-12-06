@@ -352,7 +352,7 @@ cmd_requeue() {
 # review with `pr:` set instead of queued, so no fresh session starts at once only to wait again: fleet-dispatch
 # own_parked_pr starts a lander on a green PR or a fix-ci session on a red one once its session is gone, and the next
 # brief reads the note (handoff_line). `awaiting:` records the PR for that brief. A partial item (one PR merged with
-# --partial) hands off the same way: reap's settle_partial parks it on that PR (partial_awaits) instead of requeueing it.
+# --partial) hands off the same way: reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
 cmd_handoff() {
   local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]"
   local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued

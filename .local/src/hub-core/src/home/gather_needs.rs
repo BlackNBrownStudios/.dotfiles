@@ -111,6 +111,7 @@ impl<'a> Ctx<'a> {
 pub(super) fn stopped_needs(state: &Value) -> Vec<Need> {
     let rows = state["stopped"].as_array().into_iter().flatten();
     rows.map(|st| Need {
+        item: None,
         kind: Kind::Stopped,
         need: NeedKind::Stopped,
         rank: 0,
@@ -186,6 +187,7 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
         let item = ctx.item_of(name);
         let since = ctx.now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
         out.push(Need {
+            item: item.map(|i| i.slug.clone()),
             kind: Kind::Session,
             need: NeedKind::of_dialog(str_of(s, "dialog")),
             rank: 0,
@@ -222,6 +224,7 @@ pub(super) fn queue_needs(ctx: &Ctx, claimed: &Claimed) -> Vec<Need> {
                 .and_then(|s| target_in(&ctx.sessions, tmux_name(s)));
             let since = i.waiting.as_deref().or(i.started.as_deref()).and_then(ts);
             Need {
+                item: Some(i.slug.clone()),
                 kind: Kind::Queue,
                 need: NeedKind::Blocked,
                 rank: 0,
@@ -260,6 +263,7 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
         let mut score = Score::new(true, false, 0, 0, ctx.age_min(since));
         score.priority = Some(r.priority.clone());
         out.push(Need {
+            item: None,
             kind: Kind::Sheet,
             need: NeedKind::Todo,
             rank: 0,
@@ -279,6 +283,7 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
 /// A condition row of `kind`: no project, no score, `text` kept short.
 fn condition(kind: Kind, id: String, text: String, since: Option<i64>) -> Need {
     Need {
+        item: None,
         kind,
         need: NeedKind::of_condition(kind),
         rank: 0,
@@ -322,6 +327,7 @@ pub(super) fn night_needs(ctx: &Ctx) -> Vec<Need> {
     let failed = ctx.items.iter().filter(|i| pr_item_failed(i) && recent(i));
     failed
         .map(|i| Need {
+            item: None,
             project: i.project.clone(),
             ..condition(
                 Kind::Night,
@@ -362,6 +368,7 @@ pub(super) fn janitor_needs(state: &Value) -> Vec<Need> {
 pub(super) fn main_needs(state: &Value) -> Vec<Need> {
     let rows = state["main"].as_array().into_iter().flatten();
     rows.map(|m| Need {
+        item: None,
         kind: Kind::Nightly,
         need: NeedKind::Red,
         rank: 0,
@@ -392,6 +399,7 @@ pub(super) fn red_needs(infra: Option<&Infra>) -> Vec<Need> {
     red.dedup();
     red.into_iter()
         .map(|r| Need {
+            item: None,
             kind: Kind::Red,
             need: NeedKind::Red,
             rank: 0,

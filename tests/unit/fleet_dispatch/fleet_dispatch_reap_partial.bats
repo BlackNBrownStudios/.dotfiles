@@ -97,7 +97,7 @@ handed_off_partial() {
 }
 
 @test "reap: a partial handed off awaiting its open PR waits on the checks, then gets a lander" {
-  # NEGATIVE CONTROL: without partial_awaits this first pass requeued it for its final landing while the checks ran.
+  # NEGATIVE CONTROL: without awaits_checks this first pass requeued it for its final landing while the checks ran.
   handed_off_partial
   printf 'OPEN - %s PENDING\n' "$H1" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap

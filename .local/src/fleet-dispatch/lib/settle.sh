@@ -170,7 +170,7 @@ reap_seen() { [ ! -e "$DIR/reap-miss/$1" ] || rm -f "$DIR/reap-miss/$1"; }
 # agent row (#red, so fix-red works it) says what to do, then nothing more while it stands; no
 # human-sheet row and no page (ar-4765: a stuck item is the fleet's to fix, and triage asks the human
 # only for a step a final item names as theirs). A refused row is filed again on the next pass (file_row says each
-# refusal on stderr). $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
+# refusal on stderr); a held one counts as filed, and stall_flush files it once intake reopens. $DIR/stuck/<slug> holds "<first epoch> <filed 0|1>" and the title; each pass rewrites it, so
 # a marker no pass has seen in a day is pruned by cmd_reap. reap_unstuck clears it once the item settles.
 reap_stuck() {
   local f="$DIR/stuck/$1" first='' filed=0 was='' now where
@@ -223,6 +223,8 @@ reap_close_ok() {
 # notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
 # from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first
 # line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
+# While intake is held no board is asked: the row waits in stall_row and the answer starts "held:", which each
+# caller takes as filed (its stamp stays), so it is said once and stall_flush files it when intake reopens.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
 # board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
@@ -231,6 +233,7 @@ file_row() {
   [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
   for l in "${@:4}"; do [ -z "$l" ] || det+=(--detail "$l"); done
   IFS=$'\x1f' read -r prof sheet < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
+  if intake_held; then stall_row "$2" "$3"; return 0; fi
   row=$(item_board_row "$2")
   if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
   else b=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_board "$sheet"); sheet=${b:-$sheet}
@@ -242,11 +245,53 @@ file_row() {
   re='<!-- id:([A-Za-z0-9_-]+)'
   [[ $out =~ $re ]] && id=${BASH_REMATCH[1]}
   case "$rc" in
+    0|3|4) rm -f "$(stall_file "$2" "$3")" ;;&
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
     *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
   esac
+}
+
+# intake_held -> 0 while the human's intake hold stands (stage_held intake). A switch that cannot be read is no
+# hold here: stage_held reads one as held to stop its stage, but a row parked on it would wait for a release
+# nobody can give, so file_row asks the board and notes decides.
+intake_held() { local h; h=$(stage_held intake) && [[ $h != *"cannot be read" ]]; }
+
+# stall_file <item json> <row> -> $DIR/stalled/<slug>.<sum of the row's kind, the text before its first colon>:
+# one record per item and kind, so reap_stuck's row and own_parked_pr's on one item do not overwrite each other.
+stall_file() { printf '%s/stalled/%s.%s\n' "$DIR" "$(jq -r .slug <<<"$1")" "$(cksum <<<"${2%%:*}" | cut -d' ' -f1)"; }
+
+# stall_row <item json> <row> -- intake is held (intake_held, the human's hold that only they release), so the
+# row file_row would file waits here, not on a board that refuses it every pass (notes exit 6; 2026-12-06: rows
+# for ucp#3693 and fin-8 were refused 23 times each, said only on stderr). The record keeps the first epoch and
+# the row; `fleet-dispatch stopped` lists it (stall_stopped) and the item's note says it. The caller takes the
+# "held:" answer as filed, so it comes once per row; stall_flush files it after the hold lifts.
+stall_row() {
+  local f first=''
+  f=$(stall_file "$1" "$2")
+  read -r first 2>/dev/null < "$f"
+  mkdir -p "${f%/*}" && printf '%s\n%s\n' "${first:-$(date +%s)}" "$2" > "$f"
+  agent-queue set "$(jq -r .slug <<<"$1")" "note=intake is held, so its row waits in fleet-dispatch stopped: ${2%% #*}" >/dev/null
+  echo "held: intake is closed, so the row waits in fleet-dispatch stopped"
+}
+
+# stall_flush -- after each reap: a held row whose item is done is dropped, and once intake is free each other
+# one goes to its board (file_row clears its record when a board takes it; a refusal is said there and tried
+# again next reap). An item agent-queue cannot read keeps its record, since a failed read is not a closed item.
+stall_flush() {
+  local f slug it held=0 where
+  [ -d "$DIR/stalled" ] || return 0
+  intake_held && held=1
+  for f in "$DIR"/stalled/*; do
+    [ -e "$f" ] || continue
+    slug=${f##*/} slug=${slug%.*}
+    it=$(agent-queue show "$slug" --json 2>/dev/null) || continue
+    if [ "$(jq -r .state <<<"$it")" = done ]; then rm -f "$f"; continue; fi
+    [ "$held" = 0 ] || continue
+    where=$(file_row agent "$it" "$(sed -n 2p "$f")")
+    logline "queue item $slug: intake reopened, so its held row went to its board: $where"
+  done
 }
 
 host_lost() {
@@ -541,7 +586,7 @@ after_cleared_since() {
 # one repo landed, and with its session gone nobody makes the final landing (ucp-162 sat in review from
 # 2026-11-08): the next start finishes it (pr_line), once. A second run that also ends without it parks in
 # review instead of looping: with its last PR open, own_parked_pr owns that PR from there (stamped partial_parked),
-# as it does at once for a run that handed off awaiting that PR's checks (partial_awaits),
+# as it does at once for a run that handed off awaiting that PR's checks (awaits_checks),
 # else with its own note (PARTIAL_PARKED) and a row; "second" is read from
 # note_head, so a run an ask's answer started (ar-6900) is a first run. A parked one that waits on something
 # outside it goes back for one more start once that changes after it parked: its last after: item closes
@@ -587,7 +632,7 @@ settle_partial() {
     [ -n "$cleared" ] || merged=$(partial_rest_merged "$it" "$since") || merged=''
   fi
   # Handed off awaiting its open PR's checks: parked on that PR; one no longer open goes on below like any other run.
-  [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! partial_awaits "$it" ||
+  [ "$st" != review ] || [ -n "$cleared$merged" ] || partial_owned "$it" || ! awaits_checks "$it" ||
     ! partial_own_open_pr "$1" "$2" "$it" || return 0
   head=$(note_head "$it")
   if [ -n "$cleared$merged" ] || { [[ "$head" != *"ended: $PARTIAL_REQUEUED"* && "$head" != *"$PARTIAL_PARKED"* ]] &&
@@ -624,12 +669,27 @@ partial_own_open_pr() {
   own_parked_pr "$1" "$2" "$3" "${head#-}" "$ci" "$mergeable" "$reruns" "$redjobs" || :
 }
 
-# partial_awaits <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
-# wait_handoff: end_reason handoff, awaiting: that PR), so it is parked on that PR as partial_own_open_pr parks one: a
-# requeue would start a session only to wait on the same checks. agent-queue refused that handoff for a partial, and
-# bar-231's session waited 14h on unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once
-# parked partial_owned holds it; a PR no longer open gets the run's usual requeue or park.
-partial_awaits() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
+# awaits_checks <item json> -- the run that ended handed the item off waiting on its open PR's checks (agent-land
+# wait_handoff: end_reason handoff, awaiting: that PR). reap reads its session as ended whatever its pane does
+# (reap_once), and a partial is parked on that PR as partial_own_open_pr parks one: a requeue would start a session
+# only to wait on the same checks. agent-queue refused that handoff for a partial, and bar-231's session waited 14h on
+# unity-core-playground#3683 (ar-7559). end_reason goes when a run starts, and once parked partial_owned holds it; a
+# PR no longer open gets the run's usual requeue or park.
+awaits_checks() { jq -e '.end_reason == "handoff" and (.awaiting // "") != ""' <<<"$1" >/dev/null; }
+
+# handoff_ended <slug> <state> <server> <session> <host> <live> -- exit 0 for an item in review on this host whose run
+# handed it off awaiting its PR's checks (awaits_checks): that run has ended whatever its pane does. Told to wind down,
+# it may idle at its prompt for good, and reap_once leaves a live session parked on a PR to itself, so own_parked_pr
+# never owned the PR: P1 of can-we-do-a-frolicking-mitten handed off .dotfiles#4709 at 19:27 and its cancelled image
+# job sat 14h with no rerun, then behind a lost pane record that restore never consumed (ar-7748). A session still
+# open (<live> 0) is closed as its /wind-down would have, so the fix-ci or lander own_parked_pr starts is the PR's
+# only agent; one that will not close leaves the item for the next pass. A peer host's item keeps host_lost's witness.
+handoff_ended() {
+  [ "$2" = review ] && [ -z "$5" ] && awaits_checks "$(agent-queue show "$1" --json 2>/dev/null)" || return 1
+  [ "$6" = 0 ] && [ -n "$4" ] || return 0
+  tmux-close -L "$3" session "$4" >/dev/null 2>&1 || return 1
+  logline "closed $4: queue item $1 was handed off to review awaiting its PR's checks, and its session never wound down"
+}
 
 # partial_owned <item json> -- own_parked_pr owns this partial's open PR: partial_parked names the pr: it
 # parked on. A later --partial landing grows pr: (agent-land), and that stage gets its own one requeue.
@@ -1153,6 +1213,7 @@ cmd_reap() {
   }
   pass_mark "reap wait"
   reap_once || rc=$?
+  stall_flush
   exec {fd}>&-
   return "$rc"
 }
@@ -1200,9 +1261,9 @@ reap_once() {
     # A session or conversation a lost pane record still holds is owed a reopen by restore, so its
     # absence is no witness, and clears any miss, until restore consumes the record (ar-2140). One
     # whose tmux session is back is read as usual.
-    gone='' lost='' live=0
-    [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
-    if [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
+    gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
+    if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
+    elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
     elif [ "$live" = 1 ]; then gone=1
     # A headless run whose replay opened: the run and its tail ended, and the replay is a viewer, not an
     # owner. Running, the tail did not move the item, as a closed window used to say (gateway_launch). In

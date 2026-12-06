@@ -172,7 +172,7 @@ mod tests {
     #[test]
     fn the_sections_are_work_agents_then_ops_and_no_money() {
         let p = Palette { no_color: true };
-        let mut cards = vec![hub_core::cards::needs(&Default::default(), 0)];
+        let mut cards = vec![hub_core::cards::needs(&Default::default())];
         cards.extend(hub_core::cards::grid(&Default::default()));
         let text = page(None, cards, p, 100)
             .iter()

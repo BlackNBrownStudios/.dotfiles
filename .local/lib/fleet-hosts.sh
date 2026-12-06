@@ -230,6 +230,19 @@ fleet_host_run() {
   _fh_ssh "$dest" -p "$port" -- "$@"
 }
 
+# fleet_put <name> <path> [<stale path>...] -- stdin: a document the lease holder publishes; written on the
+# worker as <path> under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees
+# half of it, then each <stale path> (same root) removed. An empty stdin writes nothing and leaves the
+# worker's last copy. The one write path for a document pushed to a peer: fleet-sessions' state.json
+# (worker_state_push) and fleet-bench's pipeline.json (pipeline_push). Rc is fleet_host_run's.
+fleet_put() {
+  local h="$1"; shift
+  # shellcheck disable=SC2016 # the worker's shell expands these
+  FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift
+    mkdir -p "${f%/*}" && cat > "$f.tmp" && [ -s "$f.tmp" ] && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }
+    for s; do rm -f "$r/$s"; done' fleet-put "$@"
+}
+
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's

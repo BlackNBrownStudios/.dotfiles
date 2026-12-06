@@ -53,15 +53,15 @@ fn page(all: Vec<Card>) -> Vec<Card> {
 /// cards from it and `/api/home/cards` sends its `page`.
 pub(crate) async fn read(s: &Shared) -> Vec<Card> {
     let (grid, home) = tokio::join!(grid(s), crate::home_read(s));
-    let mut all = home_cards(home, hub_core::jobs::now());
+    let mut all = home_cards(home);
     all.extend(grid);
     all
 }
 
 /// Needs you and Main red, from Home's read; a Home that could not be read is NO DATA on both.
-fn home_cards(home: Result<hub_core::home::Home, String>, now: i64) -> Vec<Card> {
+fn home_cards(home: Result<hub_core::home::Home, String>) -> Vec<Card> {
     match home {
-        Ok(h) => vec![cards::needs(&h, now), cards::main_red(&h)],
+        Ok(h) => vec![cards::needs(&h), cards::main_red(&h)],
         Err(e) => vec![
             Card::failed("needs", "Needs you", "", e.clone()),
             Card::failed("red", "Main red", "", e),
@@ -126,7 +126,7 @@ mod tests {
 
     #[test]
     fn needs_you_leads_the_page_and_needs_and_red_the_widget() {
-        let mut all = home_cards(Ok(hub_core::home::Home::default()), 0);
+        let mut all = home_cards(Ok(hub_core::home::Home::default()));
         all.extend(cards::grid(&Default::default()));
         let tabs: Vec<_> = all.iter().map(|c| c.tab).collect();
         assert_eq!(tabs, cards::ORDER, "the widget reads every card");
@@ -141,7 +141,7 @@ mod tests {
 
     #[test]
     fn a_home_that_could_not_be_read_is_no_data_on_both_cards() {
-        let c = home_cards(Err("fleet-sessions: timed out".into()), 0);
+        let c = home_cards(Err("fleet-sessions: timed out".into()));
         assert!(c
             .iter()
             .all(|c| c.level == hub_core::home::Level::Nodata && c.error.is_some()));

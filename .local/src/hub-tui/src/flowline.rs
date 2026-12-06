@@ -482,6 +482,7 @@ mod tests {
                 tab: "flow",
                 state: "",
                 section: "",
+                only: "",
             }),
             table: None,
             stop: None,
@@ -633,6 +634,7 @@ mod tests {
             tab: "flow",
             state: "",
             section: hub_core::flow::INBOX_TABLE,
+            only: "",
         });
         r.open = "inbox".into();
         let t = text(&r, &LineView::default(), 80);

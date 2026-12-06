@@ -351,6 +351,46 @@ OUT
   assert_not_called "tmux-close -L lab session game-agent-rep"
 }
 
+# 2026-12-05: P1's session handed .dotfiles#4709 off at 19:27 and idled at its prompt; its cancelled image job sat 14h (ar-7748).
+@test "reap: a review item its run handed off on its PR gets its owner while the Claude idles in its pane, or a lost pane record holds it" {
+  pr_item OPEN
+  stub agent-panel 'exit 0'
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  fix_ended 1111111111111111111111111111111111111111 FAIL
+  echo game-agent-1 > "$NOTES_FIXTURE/tmux.sessions.lab"
+  # NEGATIVE CONTROL: a live session parked on its PR with no handoff is idle at its PR and keeps it.
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  assert_not_called "tmux-close -L lab session game-agent-1"
+  agent-queue set fix-crash end_reason=handoff >/dev/null
+  sed -i 's/^agent: claude$/agent: claude\nawaiting: o\/game#12/' "$AGENT_QUEUE_DIR"/review/*-fix-crash.md
+  # A session that will not close is left for the next pass: two agents never work one PR.
+  stub tmux-close 'exit 1'
+  run cmd_reap
+  assert_success
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" review
+  stub tmux-close 'echo "tmux-close $*" >> "$NOTES_FIXTURE/calls.log"'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 111111111111, try 1 of 2)'
+  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" queued
+  assert_called "tmux-close -L lab session game-agent-1"
+  grep -q 'closed game-agent-1: queue item fix-crash was handed off' "$FLEET_DISPATCH_DIR/log.md"
+  # The same handoff with its tmux server gone and a lost pane record holding the session: restore owes it nothing.
+  agent-queue move fix-crash running >/dev/null
+  agent-queue set fix-crash session=lab:game-agent-1 >/dev/null
+  agent-queue move fix-crash review --end handoff >/dev/null
+  printf 'OPEN - %s FAIL\n' 2222222222222222222222222222222222222222 > "$NOTES_FIXTURE/pr.state"
+  : > "$NOTES_FIXTURE/tmux.sessions.lab"
+  mkdir -p "$FLEET_DISPATCH_DIR/panes"
+  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-1"}]}' \
+    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'fix-ci queue item fix-crash (PR o/game#12 red at 222222222222'
+}
+
 # 2026-11-09: 16 of 20 PRs parked in review were red and nothing restarted them.
 @test "reap: a red PR parked in review gets a fix-ci owner twice per head, then one agent row, no page (ar-4765); a new head starts again" {
   local h1=1111111111111111111111111111111111111111 h2=2222222222222222222222222222222222222222
@@ -519,6 +559,52 @@ OUT
   assert_equal "$(agent-queue show fix-crash --json | jq -r .fix_human)" "$h1 fix"
   fix_ended "$h1" FAIL; run cmd_reap
   refute_output --partial 'fix-crash'
+}
+
+# 2026-12-06: with intake held, ucp#3693's and fin-8's rows were refused 23 times each (notes exit 6), said only on stderr.
+hold_intake() { stub agent-hold '[ "$2" != intake ] || { echo "held: intake since 2026-12-05T11:22 by human: board cleanup"; exit 1; }'; }
+
+@test "reap: while intake is held a spent PR's row waits in fleet-dispatch stopped, said once; the first reap after the hold files it" {
+  local h1=1111111111111111111111111111111111111111 out=''
+  pr_item OPEN
+  run cmd_reap
+  printf '6\nintake is closed\n' > "$NOTES_FIXTURE/refuse.game"
+  hold_intake
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; out+=$output$'\n'; done
+  refute grep -q 'not filed' <<<"$out"
+  assert_equal "$(grep -c 'agent row for queue item fix-crash (PR o/game#12 red after 2 fix-ci tries, held: intake is closed' <<<"$out")" 1
+  assert_equal "$(grep -c 'queue item fix-crash: .*held: intake is closed' "$LOG")" 1
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.fix_human // ""')" "$h1 fix"
+  run cmd_stopped
+  assert_output --partial ': fix(ci): PR o/game#12 is red at 111111111111 after 2 fix-ci tries; fix it or close it (queue item fix-crash). Filed once intake reopens.'
+  # A switch that cannot be read is no hold: the board is asked, and notes refuses
+  stub agent-hold 'exit 2'
+  run file_row agent "$(agent-queue show fix-crash --json)" "chore(x): probe"
+  assert_output --partial 'not filed: the game board did not take the row (notes exit 6)'
+  # NEGATIVE CONTROL: the hold released, the next reap files the held row once and the stall is gone
+  rm "$NOTES_FIXTURE/refuse.game"
+  stub agent-hold 'exit 0'
+  run cmd_reap; run cmd_reap
+  assert_equal "$(grep -c 'queue item fix-crash: intake reopened, so its held row went to its board: on the game board' "$LOG")" 1
+  run cmd_stopped
+  refute_output --partial 'Stalled since'
+}
+
+@test "reap: a held row whose item closed is dropped, never filed" {
+  local h1=1111111111111111111111111111111111111111
+  pr_item OPEN
+  run cmd_reap
+  hold_intake
+  for _ in 1 2 3; do fix_ended "$h1" FAIL; run cmd_reap; done
+  run cmd_stopped
+  assert_output --partial 'queue item fix-crash). Filed once intake reopens.'
+  agent-queue cancel fix-crash --why test >/dev/null
+  run cmd_reap
+  run cmd_stopped
+  refute_output --partial 'Stalled since'
+  stub agent-hold 'exit 0'
+  run cmd_reap
+  refute grep -q 'intake reopened' "$LOG"
 }
 
 # ar-4229 (2026-11-23): its green PR got a lander while ask yaEAMh, which an earlier run of it posted with no --task, held the merge.
