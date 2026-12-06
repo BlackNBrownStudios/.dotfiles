@@ -72,11 +72,11 @@ Try Steam/Proton on the host first (ProtonDB lists each game). Games that only f
 | --- | --- |
 | virt-manager asks for a password or shows no connection | Log out and back in after the group change; check `id -nG` lists `libvirt` |
 | `network 'default' is not active` | `sudo virsh net-start default`; `sudo virsh net-autostart default` |
-| Guest has no internet but the NIC is up | Docker's iptables FORWARD drop can block libvirt NAT: `sudo iptables -I DOCKER-USER -i virbr0 -j ACCEPT; sudo iptables -I DOCKER-USER -o virbr0 -j ACCEPT` |
+| Guest has no internet but the NIC is up | Docker's iptables FORWARD drop can block libvirt NAT: `sudo iptables -I DOCKER-USER -i virbr0 -j ACCEPT; sudo iptables -I DOCKER-USER -o virbr0 -j ACCEPT`. Docker must be running (it owns that chain), and the rules last until reboot or a Docker restart; to keep them, add them to the firewall's saved rules (`iptables-save`) |
 | `Permission denied` opening the ISO | Move it under `/var/lib/libvirt/images`; the qemu user cannot read your home |
 | Windows setup says the PC cannot run Windows 11 | The domain lacks TPM or Secure Boot; check `virsh dumpxml win11` has `<tpm` and `secure='yes'` on the loader |
 | Screen does not resize, no shared clipboard | Install `virtio-win-guest-tools.exe` in the guest |
 
 ## Installation Script
 
-`setup_windows_vm()` in [install_arch.sh](../../.local/src/installation_scripts/linux/install_arch.sh), module `vm` (opt-in: `install.sh --with vm` or `--only vm`). Every step checks first, so re-running is a no-op.
+`setup_windows_vm()` in [install_arch.sh](../../.local/src/installation_scripts/linux/install_arch.sh), module `vm` (opt-in: `install.sh --with vm` or `--only vm`). Every step checks first, so it is safe to re-run; it stops with the missing package names if an install failed.

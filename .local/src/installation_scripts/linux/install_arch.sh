@@ -556,10 +556,21 @@ setup_windows_vm() {
         install_pacman_package "$pkg"
     done
     install_aur_package "virtio-win"
+    # The install helpers only warn on failure (a qemu-full conflict with
+    # qemu-desktop, say), so stop here rather than report a host with no hypervisor.
+    local missing=()
+    for pkg in qemu-full edk2-ovmf libvirt swtpm virtio-win; do
+        pacman -Q "$pkg" &>/dev/null || missing+=("$pkg")
+    done
+    if (( ${#missing[@]} )); then
+        log_warn "Windows VM host not set up, missing: ${missing[*]}"
+        return 1
+    fi
 
     $SUDO systemctl enable --now libvirtd.socket
 
-    if id -nG "$USER" | grep -qw libvirt; then
+    # /etc/group, not this session's groups, so a re-run before re-login is a no-op.
+    if getent group libvirt | cut -d: -f4 | tr , '\n' | grep -qx "$USER"; then
         log_info "$USER already in the libvirt group"
     else
         $SUDO usermod -aG libvirt "$USER"
@@ -570,8 +581,11 @@ setup_windows_vm() {
     if $SUDO virsh -c qemu:///system net-info default 2>/dev/null | grep -q '^Autostart: *yes'; then
         log_info "libvirt default network already autostarts"
     else
-        $SUDO virsh -c qemu:///system net-autostart default
-        $SUDO virsh -c qemu:///system net-start default 2>/dev/null || true
+        if $SUDO virsh -c qemu:///system net-autostart default; then
+            $SUDO virsh -c qemu:///system net-start default 2>/dev/null || true
+        else
+            log_warn "libvirt default network missing; see Troubleshooting in docs/operations/windows-vm.md"
+        fi
     fi
 
     # On btrfs, copy-on-write fragments a qcow2 image under VM writes. +C only
