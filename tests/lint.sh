@@ -36,20 +36,40 @@ set -uo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.." || exit 1
 
 # `lint.sh --only [file...]` checks just those shell files (.githooks/pre-push passes the ones a push
-# changes); the house rules that read the tree still run whole. No flag is the whole tree.
-if [ "${1-}" = --only ]; then
-  shift
-  FILES=("$@")
-else
-  mapfile -t FILES < <(tests/lint-files.sh)
-  # An empty list is a BROKEN GATE, not a clean tree - this repo has ~235 shell scripts, so
-  # zero can only mean lint-files.sh could not enumerate them. Exiting 0 here would report
-  # "clean" having checked nothing.
-  [ "${#FILES[@]}" -gt 0 ] || {
-    echo "lint: refusing to pass - the file list came back EMPTY (see lint-files.sh)" >&2
-    exit 1
-  }
-fi
+# changes); `lint.sh --changed` checks the listed shell files the branch changes against its merge base
+# with origin/main, committed, staged or not (a file git does not track is not listed). Either way the house rules that read the tree
+# still run whole. No argument is the whole tree, CI's run: 630 files took 249 CPU-s on one core
+# (2026-12-05), and a session iterating on a change needs only its own files (ar-7708). Any other
+# argument is refused: a bare file list once linted the whole tree with nothing said.
+usage() { echo "usage: tests/lint.sh [--only <file>... | --changed]" >&2; exit 2; }
+case "${1-}" in
+  --only)
+    shift
+    FILES=("$@")
+    ;;
+  --changed)
+    [ "$#" -eq 1 ] || usage
+    base=$(git merge-base HEAD origin/main) || { echo "lint: no merge base with origin/main (git fetch origin)" >&2; exit 1; }
+    listed=$(tests/lint-files.sh) || exit 1
+    # A diff against a commit reads the working tree, so it holds committed, staged and unstaged changes.
+    # quotePath off: lint-files.sh prints raw paths, and a quoted one would never match.
+    mapfile -t FILES < <(comm -12 <(git -c core.quotePath=false diff --name-only "$base" | sort -u) <(sort -u <<<"$listed"))
+    echo "lint: --changed names ${#FILES[@]} shell file(s) against $(git rev-parse --short "$base")"
+    mapfile -t untracked < <(git -c core.quotePath=false ls-files --others --exclude-standard)
+    [ "${#untracked[@]}" -eq 0 ] || { echo "lint: not checked, git does not track them (git add to include):"; printf '  %s\n' "${untracked[@]}"; }
+    ;;
+  '')
+    mapfile -t FILES < <(tests/lint-files.sh)
+    # An empty list is a BROKEN GATE, not a clean tree - this repo has ~235 shell scripts, so
+    # zero can only mean lint-files.sh could not enumerate them. Exiting 0 here would report
+    # "clean" having checked nothing.
+    [ "${#FILES[@]}" -gt 0 ] || {
+      echo "lint: refusing to pass - the file list came back EMPTY (see lint-files.sh)" >&2
+      exit 1
+    }
+    ;;
+  *) usage ;;
+esac
 
 rc=0
 ran=() skipped=()
@@ -207,7 +227,7 @@ rm -rf "$rn_plant"
 ran+=("retired-names")
 
 if [ "${#FILES[@]}" -eq 0 ]; then
-  echo "shellcheck: no shell file named (--only)"
+  echo "shellcheck: no shell file to check (--only or --changed named none)"
 elif command -v "$SHELLCHECK" >/dev/null 2>&1; then
   if "$SHELLCHECK" --severity="$SEVERITY" -x "${FILES[@]}"; then
     echo "shellcheck: clean at severity=$SEVERITY (${#FILES[@]} files)"
