@@ -197,9 +197,8 @@ impl Tab {
     fn dashboard(self) -> Option<&'static str> {
         match self {
             Tab::Home => Some("kb-command-center"),
-            Tab::Overview => Some("kb-agents-overview"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
             | Tab::Reports
             | Tab::Projects
@@ -505,8 +504,10 @@ pub enum Msg {
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
     Queue(Box<Queue>),
-    /// A queue cancel, bump or promote ended: its output, or why it failed.
+    /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
+    /// The Flow tab's inbox read (`hub_core::intake_review`).
+    Inbox(Box<hub_core::intake_review::Review>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.
@@ -521,14 +522,14 @@ pub enum Msg {
 
 /// One background read: never two at once, and a request during one runs once after it.
 #[derive(Default)]
-struct Read {
+pub(crate) struct Read {
     busy: bool,
     again: bool,
 }
 
 impl Read {
     /// True when the caller should start a read now.
-    fn want(&mut self) -> bool {
+    pub(crate) fn want(&mut self) -> bool {
         if self.busy {
             self.again = true;
             false
@@ -538,7 +539,7 @@ impl Read {
         }
     }
     /// A read finished; true when another was asked for meanwhile.
-    fn done(&mut self) -> bool {
+    pub(crate) fn done(&mut self) -> bool {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
@@ -813,6 +814,8 @@ pub struct App {
 const DETAIL: &str = "detail";
 
 mod read;
+
+mod acts;
 
 mod handle;
 
