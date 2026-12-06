@@ -318,9 +318,10 @@ load_names() {
   [ -f "$RETIRED_LIST" ] || return 0
   while IFS= read -r line; do
     n=$((n + 1))
-    case "$line" in ''|'#'*) continue ;; 'exempt: '*) NAME_EXEMPT+=(":(exclude,glob)${line#exempt: }"); continue ;; esac
+    case "$line" in ''|'#'*) continue ;; 'exempt: '*) NAME_EXEMPT+=(":(top,exclude,glob)${line#exempt: }"); continue ;; esac
     IFS='|' read -r name say _ <<<"$line"
-    name="${name// /}" say="${say#"${say%%[! ]*}"}" say="${say%"${say##*[! ]}"}"
+    name="${name#"${name%%[! ]*}"}" name="${name%"${name##*[! ]}"}"
+    say="${say#"${say%%[! ]*}"}" say="${say%"${say##*[! ]}"}"
     if ! [[ "$line" == *'|'*'|'* && "$name" =~ ^[A-Za-z0-9_.-]+$ && -n "$say" ]]; then
       NAME_BAD+=("line $n|is not \`name | say instead | when and why\`, so it is not enforced")
     elif [ -n "${NAME_SAY[$name]+x}" ]; then
@@ -336,7 +337,7 @@ load_names() {
 # line with `skill-drift: ignore` and an `exempt:` file are skipped. A grep that cannot run (no git
 # checkout, a git without PCRE) is a finding, never a clean tree.
 check_names() {
-  local dir="$1" label="${1/#$HOME/\~}" list="${RETIRED_LIST/#$HOME/\~}" b alts re hits rc name say file n first
+  local dir="$1" label="${1/#$HOME/\~}" list="${RETIRED_LIST/#$HOME/\~}" b alts re hits err rc name say file n first
   load_names
   # The list's own faults once per run, not once per checkout: reported, then cleared.
   for b in ${NAME_BAD[@]+"${NAME_BAD[@]}"}; do add WORDS "$list" "${b%%|*}" "${b#*|}"; done
@@ -344,9 +345,11 @@ check_names() {
   [ ${#NAME_SAY[@]} -gt 0 ] || return 0
   alts=$(printf '\\Q%s\\E|' "${!NAME_SAY[@]}")
   re="(?<![\\w-])(?:${alts%|})(?![\\w-])"
-  hits=$(git -C "$dir" grep -nIP -e "$re" -- . ${NAME_EXEMPT[@]+"${NAME_EXEMPT[@]}"} 2>&1)
+  err=$(mktemp)
+  hits=$(git -C "$dir" grep -nIP -e "$re" -- . ${NAME_EXEMPT[@]+"${NAME_EXEMPT[@]}"} 2>"$err")
   rc=$?
-  if [ "$rc" -gt 1 ]; then add WORDS "$label" "git grep" "the retired-name scan did not run (status $rc): ${hits%%$'\n'*}"; return 0; fi
+  if [ "$rc" -gt 1 ]; then add WORDS "$label" "git grep" "the retired-name scan did not run (status $rc): $(head -1 "$err")"; rm -f "$err"; return 0; fi
+  rm -f "$err"
   hits=$(grep -v 'skill-drift: ignore' <<<"$hits") && [ -n "$hits" ] || return 0
   # One pass: -o prints each hit's file:line: prefix, then each name the same match found on that line.
   while IFS=$'\t' read -r file name n first; do
@@ -355,6 +358,6 @@ check_names() {
   done < <(grep -oP "^[^:]+:\\d+:|$re" <<<"$hits" | awk '
     /:[0-9]+:$/ { sub(/:$/, ""); i = match($0, /:[0-9]+$/); f = substr($0, 1, i - 1); l = substr($0, i + 1); next }
     { k = f "\t" $0; if (!(k in n)) first[k] = l; if (seen[k] != l) n[k]++; seen[k] = l }
-    END { for (k in n) print k "\t" n[k] "\t" first[k] }')
+    END { for (k in n) print k "\t" n[k] "\t" first[k] }' | sort)
   return 0
 }

@@ -194,8 +194,10 @@ fi
 # not exempt, is the negative control: a scan that stops matching fails here instead of passing.
 rn_plant=$(mktemp -d)
 cp .config/skill-drift/retired "$rn_plant/planted" && git -C "$rn_plant" init -q && git -C "$rn_plant" add planted
-if .local/bin/skill-drift --words "$rn_plant" >/dev/null 2>&1; then
-  echo "house-rules: FAILED - skill-drift --words missed the planted retired names (its scan is broken)" >&2
+rn_out=$(.local/bin/skill-drift --words "$rn_plant" 2>&1); rn_rc=$?
+if [ "$rn_rc" -ne 1 ] || ! grep -q 'planted .* retired: ' <<<"$rn_out"; then
+  echo "house-rules: FAILED - skill-drift --words missed the planted retired names (status $rn_rc, its scan is broken):" >&2
+  printf '%s\n' "$rn_out" | sed 's/^/  /' >&2
   rc=1
 elif ! .local/bin/skill-drift --words .; then
   echo "  A retired name is back: use what replaced it, or mark a history line \`skill-drift: ignore\`." >&2

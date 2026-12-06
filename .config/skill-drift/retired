@@ -1,8 +1,9 @@
 # Retired names: the identifiers (a command, a variable, a function, a file) a change removed, read by
 # skill-drift's WORDS check over every file git tracks in a checkout, code, tests and confs included
-# (`skill-drift --words DIR`, in tests/lint.sh for the PR gate, and in the nightly --docs run over both
-# repos). The prose words the work flow retired stay in ARCHITECTURE.md Words (`not:`), a docs-only check,
-# since in code those words are also a live subcommand (`notes ingest record`) or a sheet's Backlog.
+# (`skill-drift --words DIR`). tests/lint.sh runs it in the public repo's PR gate; the private repo is
+# checked by the nightly --docs run, which scans both repos. The prose words the work flow retired
+# stay in ARCHITECTURE.md Words (`not:`), a docs-only check, since in code those words are also a
+# live subcommand (`notes ingest record`) or a sheet's Backlog.
 #
 # When a change retires a name, it removes every use and adds the name here in the same PR, so no
 # later change brings it back. A name still used on purpose (history a reader needs, a kept shim) is

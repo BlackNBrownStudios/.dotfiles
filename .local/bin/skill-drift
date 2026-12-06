@@ -463,6 +463,8 @@ if [ "$MODE" = docs ]; then
   done < <(doc_set)
   # The retired names in both repos' tracked files; a fixture run (DRIFT_DOCS) reads only its docs.
   if [ -z "${DRIFT_DOCS:-}" ]; then
+    load_names
+    [ ${#NAME_SAY[@]} -gt 0 ] || add WORDS "${RETIRED_LIST/#$HOME/\~}" list "no retired name was read, so no name is checked in code"
     for r in "$PUB" "$PRIV"; do is_repo_root "$r" && check_names "$r"; done
   fi
   # A run that scanned nothing is a failure, never a clean report.
