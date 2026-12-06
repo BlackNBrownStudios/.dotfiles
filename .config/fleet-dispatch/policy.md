@@ -6,6 +6,8 @@ A row carrying `#worker/<name>` was assigned to that unattended worker. An agent
 
 A row's kind is its type prefix (`fix(area):` and so on), and `kinds.json` beside this file routes each kind. Rows of a kind it turns off, epics, and parent rows whose children are still open never reach you: today that is `decide`, `epic`, `design`, `legal` and `market`, which go to the human or, once enabled, to a session that drafts a doc and files an ask (its `propose` rung), never to one that merges. `research` is enabled on that rung, so its rows do reach you. A privacy or terms draft is the one `legal` kind of work that reaches you, as a `docs` or `feat` row under `legal-pr`.
 
+A row tagged `#needs/cluster` starts only on the `tools` lease holder, the one machine with the admin cluster login and rbw, and so the Forgejo write token rbw holds; a step that needs one of those is no reason to skip it. A row without the tag whose step needs one is `unclear`, its reason naming the missing `#needs/cluster` tag, so its plan adds the tag. Why: rows were skipped as "needs the workstation" while dispatch already routes a `needs:cluster` item there (ar-7762).
+
 A row that comes with `size` carries that size as its own `#size/` tag. Use it as the size; do not judge the size again.
 
 A row tagged `#requested` holds the human's own words or a plan they approved, and an agent assigned it after checking it. The ask is already decided, so do not skip it for wish wording ("ideally", "would be cool", "maybe"). Size, clarity, tier and every other skip below still apply, and a design choice the row leaves open still means skip.
