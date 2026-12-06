@@ -281,17 +281,25 @@ impl App {
         };
         let now = jobs::now();
         let cands = cands_of(&self.candidates);
-        let m = if let Some(i) = self.qv.selected(q, now) {
-            let acts = queuetab::acts::actions_of(&self.rail(q, now), i);
+        let rail = self.rail(q, now);
+        // With the rail on the inbox, `a` off an inbox line is the inbox's own menu (Propose,
+        // Apply, the switches), which an item or candidate row would otherwise shadow.
+        let on_inbox = matches!(self.qv.line.picked(&rail), Some(hub_core::flow::Pick::Node(n))
+            if n.table.as_ref().is_some_and(|t| t.section == hub_core::flow::INBOX_TABLE));
+        let line = self.qv.selected_line(q, cands, now);
+        let inbox = self.qv.inbox.as_ref().filter(|_| self.qv.inbox_open);
+        let m = if let Some(r) = inbox.filter(|_| arm.is_none() && (line.is_some() || on_inbox)) {
+            Ok(queuetab::acts::inbox(r, line, &self.qv.approved))
+        } else if let Some(i) = self.qv.selected(q, now) {
+            let acts = queuetab::acts::actions_of(&rail, i);
             match arm {
                 Some(_) => queuetab::acts::cancel(i, &acts),
                 None => Ok(queuetab::acts::item(i, &acts)),
             }
         } else if let Some(c) = self.qv.selected_cand(q, cands, now) {
             Ok(queuetab::acts::candidate(c))
-        } else if let Some(r) = self.qv.inbox.as_ref().filter(|_| self.qv.inbox_open) {
-            let l = self.qv.selected_line(q, cands, now);
-            Ok(queuetab::acts::inbox(r, l, &self.qv.approved))
+        } else if let Some(r) = inbox {
+            Ok(queuetab::acts::inbox(r, None, &self.qv.approved))
         } else {
             Err("j/k onto a row, a candidate or an inbox line (I opens the inbox)".into())
         };

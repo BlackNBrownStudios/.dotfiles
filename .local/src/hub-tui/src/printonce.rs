@@ -156,6 +156,11 @@ fn once_flow(a: &mut App, section: Option<String>) {
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.
     a.open_query(section);
+    // `--tab 'flow inbox'` opens the INBOX fold, so it prints the read, never `reading`.
+    if a.qv.inbox_open {
+        let r = hub_core::intake_review::read(&hub_core::session_actions::System);
+        a.qv.read_inbox(r);
+    }
     // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
     a.infra = Some(hub_core::infra::Infra {
         grafana: hub_core::infra::grafana(),

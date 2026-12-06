@@ -39,7 +39,7 @@ fn vitals_or_why(infra: Option<&Infra>, p: Palette, w: usize) -> Vec<Line<'stati
         Some(i) => match hub_core::vitals::read(i) {
             Some(v) => {
                 let mut out = vitals(&v, p, w);
-                out.extend(graph(i, p));
+                out.extend(graph(i, p, w));
                 out
             }
             None => vec![Line::styled(
@@ -55,12 +55,10 @@ fn vitals_or_why(infra: Option<&Infra>, p: Palette, w: usize) -> Vec<Line<'stati
 
 /// The vitals' trends: Grafana's Agents / Overview, as the web's `graph` link beside them; no line
 /// when no Grafana is set.
-fn graph(i: &Infra, p: Palette) -> Option<Line<'static>> {
+fn graph(i: &Infra, p: Palette, w: usize) -> Option<Line<'static>> {
     let u = i.board(hub_core::costs::DASHBOARD)?;
-    Some(Line::from(vec![
-        Span::styled("  graph   ", p.dim()),
-        Span::raw(u),
-    ]))
+    let l = Line::from(vec![Span::styled("  graph   ", p.dim()), Span::raw(u)]);
+    Some(clip_line(l, w))
 }
 
 /// VITALS: the head, then a row per question unless all are on target (dashboards rule 4). A row
@@ -191,11 +189,11 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            graph(&with, p).map(|l| plain(&l)).as_deref(),
+            graph(&with, p, 80).map(|l| plain(&l)).as_deref(),
             Some("  graph   https://grafana.example/d/kb-agents-overview")
         );
         // NEGATIVE CONTROL: no Grafana set draws no line.
-        assert!(graph(&Infra::default(), p).is_none());
+        assert!(graph(&Infra::default(), p, 80).is_none());
     }
 
     #[test]
