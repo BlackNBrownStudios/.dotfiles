@@ -118,16 +118,12 @@ pub struct Filing {
 }
 
 impl Filing {
-    /// The row's text: `fix(ci): flake: <case> flipped on <sha>`.
+    /// The row's text: `fix(ci): flake: <case>`. No sha, so every flip of one case files the same
+    /// line, and `notes ptask add` joins a repeat to the open row or the waiting outbox line; the
+    /// flips are in `details()` and `flake.json`. A long case keeps its end, the part that tells
+    /// two tests of one class or bats file apart.
     pub fn title(&self) -> String {
-        let sha = self
-            .flips
-            .first()
-            .map_or("", |f| f.sha.get(..7).unwrap_or(&f.sha));
-        format!(
-            "fix(ci): flake: {} flipped on {sha}",
-            crate::text::cap(&self.case, 80)
-        )
+        format!("fix(ci): flake: {}", crate::text::cap_start(&self.case, 80))
     }
 
     /// The evidence under the row: the case, each flipping commit with the run that failed, and
@@ -406,10 +402,42 @@ mod tests {
         let g = parse(&more).unwrap();
         let (p, t) = pass(&g, &[], &seen, NOW + 200);
         assert_eq!((p.filed, t.len()), (1, 1));
-        assert_eq!(t[0], "fix(ci): flake: Yard.Gate.Opens flipped on bbbbbbb");
+        assert_eq!(t[0], "fix(ci): flake: Yard.Gate.Opens");
         let (p, t) = pass(&g, &[], &seen, NOW + 300);
         assert_eq!((p.filed, p.recorded, t.len()), (0, 0, 0));
+        // a later flip of the same case files the same line, so the board or outbox joins it
+        let third = more.replace(
+            r#""run":12,"at":1796000100}]"#,
+            r#""run":12,"at":1796000100},{"sha":"ccccccc3333","run":13,"at":1796000200}]"#,
+        );
+        let (p, t2) = pass(&parse(&third).unwrap(), &[], &seen, NOW + 400);
+        assert_eq!((p.filed, t2.len()), (1, 1));
+        assert_eq!(t2[0], "fix(ci): flake: Yard.Gate.Opens");
         std::fs::remove_dir_all(&d).unwrap();
+    }
+
+    #[test]
+    fn a_long_case_keeps_its_end_so_two_tests_of_one_file_are_two_titles() {
+        let path = "/__w/.dotfiles/.dotfiles/tests/integ/agent_ask/agent_ask_blockers.bats.";
+        let title = |name: &str| {
+            Filing {
+                repo: "Org/yard".into(),
+                case: format!("{path}{name}"),
+                flips: vec![],
+                keys: vec![],
+                fails: String::new(),
+                bound: String::new(),
+                cause: String::new(),
+            }
+            .title()
+        };
+        let a =
+            title("a gh-login ask from a roster worker is checked there, and sweep answers it too");
+        let b =
+            title("a shared blocker ask's answer is typed into every live session waiting on it");
+        assert_ne!(a, b);
+        assert!(a.ends_with("and sweep answers it too"), "{a}");
+        assert!(a.chars().count() <= "fix(ci): flake: ".len() + 80, "{a}");
     }
 
     #[test]
