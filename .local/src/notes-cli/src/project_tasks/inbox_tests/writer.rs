@@ -1,4 +1,4 @@
-//! Who files directly (the person, the ingest runners, an ingest-bypass red) and who waits in the
+//! Who files directly (the person, the intake runners, an ingest-bypass red) and who waits in the
 //! outbox (every other automated writer, the human's own claude session included), and the keyed
 //! outbox dedupe.
 
@@ -61,7 +61,7 @@ fn an_ingest_runner_is_its_unit_and_its_name_alone_is_no_ingest() {
     assert!(!derived(&triage, None).checks_epic_system());
     assert!(derived(&triage, Some(TRIAGE)).checks_epic_system());
     // NEGATIVE CONTROL: the same name from another unit, a claude under the unit, a queue item, or
-    // a session kind is no ingest runner, so its row waits.
+    // a session kind is no intake runner, so its row waits.
     let other = caller(Kind::Machine, "", "", "agentctl@fleet-bench.service");
     let named = derived(&other, Some(TRIAGE));
     assert!(!named.ingest && named.inboxes());

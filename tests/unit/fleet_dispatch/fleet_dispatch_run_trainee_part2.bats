@@ -44,7 +44,7 @@ load 'fleet_dispatch_run_trainee'
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_open":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
+  local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
   local fb=',"reviewer_fallback":{"harness":"codex","model":"sol"}'
   for s in w-1 w-2; do
     agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null

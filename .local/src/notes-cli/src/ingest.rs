@@ -1,4 +1,4 @@
-//! The ingest record: one JSONL event per line an intake step moved, filed or left, and per
+//! The chain event log: one JSONL event per line an intake step moved, filed or left, and per
 //! row a CLI verb wrote, at `<state_dir>/ingest.jsonl`. It is the one source for "what happened
 //! to this row": `notes log` and the inbox status page read it, and the triager's eval scores
 //! against it. Hand edits never pass through here; vault git history holds those. Runtime

@@ -43,10 +43,10 @@ setup() {
   : > "$INGEST"
 }
 
-# ago <date -d offset>: that time as the ingest record writes it
+# ago <date -d offset>: that time as the chain event log writes it
 ago() { date -d "$1" +%Y-%m-%dT%H:%M:%S.123456789%:z; }
 
-# ev <action> <id> <at> [key=value]...: one ingest record line, by the triager unless a pair says
+# ev <action> <id> <at> [key=value]...: one chain event log line, by the triager unless a pair says
 ev() {
   local a="$1" id="$2" at="$3" kv; shift 3
   { printf '{"action":"%s","id":"%s","ts":"%s","from":"demo","by":"","text":"row %s"}' "$a" "$id" "$at" "$id"

@@ -237,7 +237,7 @@ bats_require_minimum_version 1.5.0
 }
 
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
-# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
+# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty chain event log
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
@@ -317,7 +317,7 @@ loose_from_item_fixture() {
   refute [ -n "$(grep -F gone.md <<<"$stderr")" ]
 }
 
-@test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the ingest record cannot be read (P3)" {
+@test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the chain event log cannot be read (P3)" {
   loose_fixture
   sed -i '/^epic:/d' "$SANDBOX/done.md"
   printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"

@@ -18,7 +18,7 @@ size_batch() {
     case "$pts" in 1|2|3|5|8|13) ;; *) continue ;; esac   # off the scale: the row is left
     [ -z "${seen[n]:-}" ] || continue   # one answer per row
     seen[n]=1
-    # The ingest record names the writer inbox-size, as --priority does.
+    # The chain event log names the writer inbox-size, as --priority does.
     AGENTCTL_NAME=inbox-size \
       pt "$p" "$lane" tag --add "pts/$pts" "${ids[n - 1]}" && SCORED=$((SCORED + 1))
   done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$SIZE_JQ")

@@ -20,7 +20,7 @@ adds() { [ -e "$NOTES_FIXTURE/aq-adds" ] && wc -l < "$NOTES_FIXTURE/aq-adds" || 
 
 # loose_plan [phases] [epic line] -- the fixture plan, every phase ticked (or the given checklist), with an `epic:` line;
 # loose_row <id> <parent> <text> [state] [details json] -- an agent-lane board row, as `notes board --json` gives it
-# (a readable, empty ingest record comes with the first row)
+# (a readable, empty chain event log comes with the first row)
 loose_plan() {
   plan_reconcile_fixture
   printf '# Plan\n\nepic: %s\n\n## Phases\n\n%b\n' "${2:-ar-9}" "${1:-- [x] P1 one\n- [x] P2 two}" > "$SANDBOX/orphan.md"
@@ -252,7 +252,7 @@ esac; exit 0'
   assert_output 'ar-91'
 }
 
-@test "a row the plan's item filed, named by #from/<item> in the ingest record, is as loose as an #of/ row (P3)" {
+@test "a row the plan's item filed, named by #from/<item> in the chain event log, is as loose as an #of/ row (P3)" {
   loose_plan '- [x] P1 one' ''
   sed -i '/^epic:/d' "$SANDBOX/orphan.md"
   stub agent-queue 'case "$*" in
@@ -275,7 +275,7 @@ esac; exit 0'
   assert_equal "$(grep -c 'takes ar-92' "$SANDBOX/orphan.md")" 1
 }
 
-@test "an unreadable board or ingest record: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
+@test "an unreadable board or chain event log: plan_open_loose_rows fails and reconcile_plans files nothing (P3)" {
   loose_plan
   loose_row ar-91 ar-9 'fix(x): the loose one'
   local before; before="$(cat "$SANDBOX/orphan.md")"

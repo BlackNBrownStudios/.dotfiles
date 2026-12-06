@@ -79,7 +79,7 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   settings set intake.daily_cap 1 >/dev/null
   agent_sheet '- [ ] feat(brand): a brand kit #size/s #plan #high <!-- id:sc-1 -->\n'
   answer '{"goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "l", "split": ["docs(brand): the brand guide #size/m", "feat(brand): the logo set #size/s"]}'
-  # The cap holds an unattended writer only; the runner is an ingest runner by its unit, so its rows file.
+  # The cap holds an unattended writer only; the runner is an intake runner by its unit, so its rows file.
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
   assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"

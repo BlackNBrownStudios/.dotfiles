@@ -787,7 +787,7 @@ fn reopen_undoes_a_close_on_the_board_and_from_the_archive() {
 }
 
 // `board` with the `reopened:` tokens off, once each row in `ids`, and only those, carries one to
-// the UTC second: a host whose ingest record lacks the reopen reads it there (ar-6521).
+// the UTC second: a host whose chain event log lacks the reopen reads it there (ar-6521).
 fn unstamped(board: &str, ids: &[&str]) -> String {
     for row in board.lines().filter(|l| l.contains("<!--")) {
         let stamp = crate::md::marker_token(row, "reopened:")

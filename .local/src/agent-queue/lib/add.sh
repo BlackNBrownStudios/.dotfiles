@@ -131,11 +131,11 @@ row_brief() {
 # on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
 # daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
 # any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
-# way notes files it at once only from the human or an ingest runner (its unit): every other writer, a
+# way notes files it at once only from the human or an intake runner (its unit): every other writer, a
 # session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
 # (exit 4) while inbox-triage reads it and the item is queued with no row, and is filed gated and capped
 # while triage is off. A kept row that goes to the outbox prints `inbox` instead of a row. `--origin agent-queue` is notes-cli's
-# ORIGIN_STORY (ingest.rs): the ingest record marks the row a story, which `notes log --steps` leaves
+# ORIGIN_STORY (ingest.rs): the chain event log marks the row a story, which `notes log --steps` leaves
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
 # row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
@@ -869,7 +869,7 @@ add_write() {
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
-  # Under the lock, like item_event: every ingest record is written by the lock's holder (agent_queue_lock.bats, ar-5532).
+  # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
   [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
   echo "$state $slug -> $f"

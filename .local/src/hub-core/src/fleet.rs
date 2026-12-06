@@ -59,7 +59,7 @@ pub struct Paths {
     pub calls: PathBuf,
     /// The judge scorer; `JUDGE_EVAL` overrides it (tests, a checkout).
     pub judge_eval: String,
-    /// The notes CLI's state dir, which holds the ingest record (`ingest.jsonl`).
+    /// The notes CLI's state dir, which holds the chain event log (`ingest.jsonl`).
     pub notes_state: PathBuf,
     /// fleet-sessions' `state.json`: the live sessions a lead row counts.
     pub state: PathBuf,

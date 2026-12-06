@@ -744,7 +744,7 @@ churn_fixture() {
   BENCH_CHURN_MERGES_CMD=false run "$SUBJECT" kpi --json
   run jq -c '[.churn_merges_per_day["7d"], .churn_followups_per_pr["7d"], .churn_filed_per_closed["7d"]]' <<<"$output"
   assert_output '[null,null,2.5]'
-  # no ingest record reads none, never 0
+  # no chain event log reads none, never 0
   BENCH_INGEST="$SANDBOX/none" run "$SUBJECT" kpi --json
   run jq -c '.churn_filed_per_closed["7d"]' <<<"$output"
   assert_output null

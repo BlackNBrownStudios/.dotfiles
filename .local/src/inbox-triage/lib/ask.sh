@@ -94,7 +94,7 @@ ask_line() {
   fi
 }
 
-# note <action> <from> <why> <text> [near]: a left or refused line in the ingest record, which keeps
+# note <action> <from> <why> <text> [near]: a left or refused line in the chain event log, which keeps
 # it out of later sweeps until its words change (a left one, until this script changes; see pass).
 # near: the projects the lines written beside it were filed to, comma-separated.
 note() {

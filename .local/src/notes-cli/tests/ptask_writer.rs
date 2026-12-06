@@ -1275,7 +1275,7 @@ fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files
     );
     assert_eq!(o.status.code(), Some(4));
     assert!(!h.sheet().contains("epic(stage)"), "{}", h.sheet());
-    // The ingest runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
+    // The intake runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
     let plan = [("AGENTCTL_NAME", "inbox-plan")];
     ok(&add_human(&h, &plan, "epic(stage): beta to standard"));
     assert!(

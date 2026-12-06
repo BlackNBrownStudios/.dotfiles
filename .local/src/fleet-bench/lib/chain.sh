@@ -199,7 +199,7 @@ chain_counts() {
   for s in board prio local plans routes queue reds spent pipeline; do cat "$PAR/$s"; done
 }
 
-# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the ingest record; {} when
+# row_last <action regex> -> {"<project>:<id>": <epoch of its newest event of a matching action>} from the chain event log; {} when
 # it cannot be read, so the KPI reading it over-counts (merged_open_rows every reopened row), never hides a lost close.
 # The record is this host's only: merged_open_rows reads a reopen another host wrote from the row's reopened: marker token instead.
 row_last() {
@@ -752,7 +752,7 @@ cmd_pipeline() {
     ([.steps[], .stages[]? | select((.problems_n // 0) > 0) | "\(.step // .stage) \(.problems_n)"]
       | if length > 0 then "problems over 24h: \(join(", "))" else empty end),
     "drift: \(.drift | c) queue items the record and the queue folders place apart (it sees queue items from \(.items_since // "-"))",
-    (.doors_24h | if . == null then "doors 24h: the ingest record is unreadable"
+    (.doors_24h | if . == null then "doors 24h: the chain event log is unreadable"
       elif length == 0 then "doors 24h: nothing filed"
       else "doors 24h (rows filed, + inbox lines): \(map("\(.door) \(.rows)\(if .lines > 0 then " +\(.lines)" else "" end)") | join(", "))" end),
     (.out_24h | if . == null then empty
