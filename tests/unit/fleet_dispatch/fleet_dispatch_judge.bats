@@ -332,7 +332,9 @@ EOF
     [ -n "$f" ] || fail "no item for gm-${k%:*}"
     assert_equal "$(qfield "$f" priority) $(qfield "$f" from)" "${k#*:} board:game:gm-${k%:*}"
   done
-  assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.human")" 5
+  # each queued human row moved to the agent board, id kept (ar-7495)
+  assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.agent")" 5
+  assert_equal "$(grep -c 'id:gm-' "$NOTES_FIXTURE/rows.game.human")" 0
 }
 
 @test "promote: a row whose item already finished ok is never queued again; a human row goes back recorded failed" {
@@ -420,8 +422,9 @@ EOF
   assert_success
   assert_output --partial 'queued game: gm-3'
   f=$(qitem queued gm-3)
-  assert_equal "$(qfield "$f" priority) $(qfield "$f" from) $(qfield "$f" lane)" 'low board:game:gm-3 human'
-  grep -qF -- '- [/] the row #low' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  # the human's Start makes the row agent work: it and its item move to the agent board (ar-7495)
+  assert_equal "$(qfield "$f" priority) $(qfield "$f" from) $(qfield "$f" lane)" 'low board:game:gm-3 agent'
+  grep -qF -- '- [/] the row #low' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
 }
 
 # A promote under a dispatch caller (fleet-triage triage promotes its reds from a service, kind dispatch) is a capped

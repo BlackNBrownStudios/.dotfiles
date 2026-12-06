@@ -853,6 +853,20 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// Move the open row with this id to the other lane of the same project, keeping its id:
+    /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
+    /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
+    Lane {
+        /// The lane it goes to
+        #[arg(value_parser = ["agent", "human"])]
+        to: String,
+        /// A detail line to add under the row as it moves (repeatable), such as the
+        /// `capability:` line saying why it is the human's
+        #[arg(long = "detail", value_name = "LINE")]
+        details: Vec<String>,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
     /// either lane, so `--agent` is not needed
