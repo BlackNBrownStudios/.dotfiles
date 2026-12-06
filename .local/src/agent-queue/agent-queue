@@ -223,7 +223,7 @@ AQ_SCHEDULES="$AQ_BIN/schedules-sync"
 # An `ask:<id>[=<option>]` item waits on that agent-ask's answer, read from its file here.
 # shellcheck source=../lib/ask-store.sh
 . "$AQ_BIN/../lib/ask-store.sh"
-AQ_ASKS="$(ask_root)"
+AQ_ASKS="$(ask_root)" || exit 2
 # shellcheck source=../lib/fmt.sh
 . "$AQ_BIN/../lib/fmt.sh"   # now_utc, oneline
 # shellcheck source=../lib/frontmatter.sh

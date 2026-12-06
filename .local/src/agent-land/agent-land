@@ -104,6 +104,7 @@ LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
 . "$LAND_BIN/../lib/submodule-follow.sh"
 # shellcheck source=../lib/plan-phases.sh
 . "$LAND_BIN/../lib/plan-phases.sh"
+plan_store_ready || exit 2
 # shellcheck source=../lib/judge.sh
 . "$LAND_BIN/../lib/judge.sh"
 # shellcheck source=../lib/caller.sh

@@ -1,6 +1,6 @@
 //! Each pipeline stage's switch as the views show it: the stage registry (`agent_core::stages`) joined to
-//! the holds in force. Settings > Switches draws one row per stage from it and the flow strip marks a
-//! stage's arrow stopped from it, so both read one stage list and one hold store (plan
+//! the holds in force. The Flow rail draws each stage's switch on its connector from it and the flow strip
+//! marks a stage's arrow stopped from it, so both read one stage list and one hold store (plan
 //! lib-caller-sh-69-caller-hand-breezy-prism P4, ar-7248). A stage is held while a hold stands on the
 //! resource its row names, as `stage_held` (`.local/lib/stage-hold.sh`) reads it; a registry or hold
 //! store that cannot be read is said, and then no stage reads as running.
@@ -22,8 +22,10 @@ pub struct Switch {
     pub path: String,
     /// The agent-hold resource Hold and Release write.
     pub hold: String,
-    /// Who moves work along it, in the registry's words.
+    /// Who moves work along it, in the registry's words: what its hold stops.
     pub owner: String,
+    /// What goes through while it is held (`ArrowDef::passes`).
+    pub passes: Option<String>,
     /// The hold in force on it; None while it runs.
     pub held: Option<HoldRow>,
 }
@@ -64,6 +66,7 @@ impl Stages {
                 path: format!("{} -> {}", reg.label(&s.from), reg.label(&s.to)),
                 hold: s.hold.clone(),
                 owner: s.owner.clone(),
+                passes: s.passes.clone(),
                 held: holds.rows.iter().find(|h| h.resource == s.hold).cloned(),
             })
             .collect();
@@ -89,18 +92,22 @@ impl Stages {
         }
         row.held.as_ref().map(|h| {
             let why = h.reason.full();
-            // `-` is a hold with no end; a human's always has one.
-            let until = match h.until.as_str() {
-                "" | "-" => String::new(),
-                u => format!(" until {u}"),
+            // `-` is a hold with no end: the human's is one set until released, which only their
+            // release ends (agent-hold release takes `--by human` for it, ar-7723).
+            let human = h.by == crate::holds::HUMAN;
+            let until = match (h.until.as_str(), human) {
+                ("" | "-", true) => " until released".to_string(),
+                ("" | "-", false) => String::new(),
+                (u, _) => format!(" until {u}"),
             };
             format!(
-                "held by {} since {}{until}{}{} (agent-hold release {})",
+                "held by {} since {}{until}{}{} (agent-hold release {}{})",
                 h.by,
                 h.since,
                 if why.is_empty() { "" } else { ": " },
                 why,
-                h.resource
+                h.resource,
+                if human { " --by human" } else { "" }
             )
         })
     }
@@ -151,14 +158,23 @@ mod tests {
         assert!(promote.held.is_some());
         assert_eq!(
             s.stop("promote").as_deref(),
-            Some("held by human since Dec 01 10:00: verify (agent-hold release promote)")
+            Some("held by human since Dec 01 10:00 until released: verify (agent-hold release promote --by human)")
+        );
+        // Negative control: an agent's hold with no end is no "until released", and anyone releases it.
+        let mut agent = holds.clone();
+        agent.rows[0].by = "fleet-pace".into();
+        assert_eq!(
+            Stages::of(Ok(reg.clone()), &agent)
+                .stop("promote")
+                .as_deref(),
+            Some("held by fleet-pace since Dec 01 10:00: verify (agent-hold release promote)")
         );
         // A hold with an end says it.
         let mut until = holds.clone();
         until.rows[0].until = "Dec 01 14:00".into();
         assert_eq!(
             Stages::of(Ok(reg.clone()), &until).stop("promote").as_deref(),
-            Some("held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release promote)")
+            Some("held by human since Dec 01 10:00 until Dec 01 14:00: verify (agent-hold release promote --by human)")
         );
         // A hold on a resource no stage names stops none.
         assert_eq!(s.rows.iter().filter(|r| r.held.is_some()).count(), 1);

@@ -215,18 +215,11 @@ impl Candidates {
         self.backlog() - self.shown().len()
     }
 
-    /// The agent backlog (`Candidate::in_backlog`). The Flow rail's backlog state, the Candidates
-    /// heading and the rows the fold and the table open on all count this one set.
+    /// The agent backlog (`Candidate::in_backlog`). The Candidates heading and the rows the fold
+    /// and the table open on count this one set; the Flow rail's backlog is the board feed's
+    /// `totals.backlog`, not this.
     pub fn backlog(&self) -> usize {
         self.rows.iter().filter(|r| r.in_backlog()).count()
-    }
-
-    /// The backlog as a live count at `now`: None once the snapshot is past
-    /// `bar::SNAPSHOT_STALE_SECS`, so the rail and the bar read `-` for a stale pass, never a number.
-    pub fn backlog_at(&self, now: i64) -> Option<usize> {
-        let stale =
-            (self.written_epoch()).is_some_and(|t| now - t > crate::bar::SNAPSHOT_STALE_SECS);
-        (!stale).then(|| self.backlog())
     }
 
     /// When the snapshot was written, unix seconds; None when the rows came from no file.

@@ -133,3 +133,25 @@ JSON
   assert_success
   assert_output "stores=2 one_writer=1 many_writers=1 no_writer=0 paths=1 paths_pinned=1"
 }
+
+@test "agent_store.py: store_dir resolves like the shell helper, and write=True answers only the declared writer" {
+  export AGENT_STORES_REGISTRY="$R/.config/agent-stores/stores.json" AGENT_STORE_DIR="$BATS_TEST_TMPDIR/store"
+  py() {
+    mkdir -p "$(dirname "$R/$1")"
+    printf 'import sys\nsys.path.insert(0, "%s")\nfrom agent_store import store_dir, StoreError\ntry:\n    print(store_dir(sys.argv[1], write=sys.argv[2] == "w"))\nexcept StoreError as e:\n    print(e)\n    sys.exit(3)\n' "$REPO_ROOT/.local/lib" >"$R/$1"
+  }
+  py .local/bin/agent-hold
+  run python3 "$R/.local/bin/agent-hold" holds w
+  assert_success
+  assert_output "$AGENT_STORE_DIR/holds"
+  py .local/bin/other
+  run python3 "$R/.local/bin/other" holds r
+  assert_success
+  assert_output "$AGENT_STORE_DIR/holds"
+  run python3 "$R/.local/bin/other" holds w
+  assert_failure 3
+  assert_output --partial "does not write 'holds'; its writer is .local/bin/agent-hold"
+  run python3 "$R/.local/bin/other" no-such-store r
+  assert_failure 3
+  assert_output --partial "no store 'no-such-store'"
+}

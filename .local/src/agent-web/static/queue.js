@@ -3,15 +3,16 @@
 // items in the state the rail picked (/api/queue `?s=`: up next, running or on a PR), on the shared
 // table (table.js) with only the columns that state needs. hub-core filters, sorts and pages, and
 // the durations are its `timing` minutes. Running and on a PR carry `[all N] [stuck M]`, the stuck
-// rows amber. A row opens in place with everything the table cuts, with cancel and re-rank for an
+// rows amber. A row opens in place with everything the table cuts, with the row actions flow.json names for its state (actbar.js) and re-rank for an
 // active one and a linked count of what its session waits on you for (Home holds the cards). What
-// waits on the human is Home's and finished work Log's: their panels link there. The page never
+// waits on the human is Home's; the done chip lists what finished today, and Log what came before. The page never
 // writes the store itself; every change goes through agent-queue, and the SSE `queue` event
 // re-reads it. Design: ~/.config/agentctl/QUEUE.md.
 // The agent backlog's panel is the Candidates table instead: the ranked board rows
 // (/api/queue/candidates, hub-core over fleet-dispatch's snapshot, `as of` its time) under their
-// own view keys (cq, cs, csort, cdir, cpg), each with a Promote that is the board's Start. Its rows
-// are read only while that panel is picked (dashboards rule 10).
+// own view keys (cq, cs, csort, cdir, cpg), each with the board verbs flow.json's backlog names
+// (Start, Sooner, Later, Priority, Drop). Its rows are read only while that panel is picked
+// (dashboards rule 10).
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.
@@ -52,7 +53,7 @@ const qst = tblTab({
 // a link to one (`#flow/state?s=running`, `#flow/candidates`) scrolls there, never names an item.
 const Q_SECS = ["flow", "state", "candidates"];
 // The states the one table lists, by their chip; an old `s=stuck` is running with its filter on.
-const Q_PICKS = ["ready", "running", "on a PR"];
+const Q_PICKS = ["ready", "running", "on a PR", "done"];
 const qUrlState = () => {
   const s = (new URLSearchParams(st.views.flow || "").get("s") || "").toLowerCase();
   return s === "stuck" ? "running" : Q_PICKS.find((x) => x.toLowerCase() === s) || "";
@@ -68,13 +69,13 @@ function qParams() {
 }
 
 // The candidates are fleet-dispatch's snapshot, read while the backlog's panel is picked (on its
-// pick, on the snapshot's own event and after a promote, which takes its row out of the file) and
+// pick, on the snapshot's own event and after a board verb, which can move its row) and
 // dropped when another is. The rows are the shared table under their own view keys (cq, cs, csort,
 // cdir, cpg): the server searches every row and sends one page, with the pager under it.
 const CAND_COLS = { rank: ["#", "n"], project: ["project"], key: ["key"], task: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
 const qcd = tblTab({
   tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: "/api/queue/candidates",
-  hint: "search, or project:dotfiles", state: { msg: "", promoting: null },
+  hint: "search, or project:dotfiles", state: { msg: "", busy: null, dropping: null, why: "" },
   // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
   got: (t) => { if (!qCandShown()) t.data = null; },
   wrap: (h) => `<div data-tbl="c">${h}</div>`,
@@ -206,6 +207,7 @@ const Q_COLS = {
   ready: { "#": ["#", "n"], title: ["title"], project: ["project"], priority: ["priority"], in: ["waited", "n"] },
   running: { title: ["title"], project: ["project"], run: ["run", "n"], pr: ["pr"], ci: ["ci"] },
   "on a PR": { title: ["title"], project: ["project"], hold: ["waiting on"], in: ["age", "n"], pr: ["pr"], ci: ["ci"] },
+  done: { title: ["title"], project: ["project"], state: ["closed"], pr: ["pr"], run: ["run", "n"] },
 };
 // The table's columns the picked state draws.
 const qCols = (t) => t.columns.filter((c) => (Q_COLS[qst.state] || Q_COLS.ready)[c.key]);
@@ -249,6 +251,7 @@ function qCell(key, i, links) {
     case "project": return `<td>${tblLink(links.project, i.project)}</td>`;
     case "priority": return `<td${i.priority === "urgent" ? ` class="warn"` : ""}>${i.priority ? esc(i.priority) : "-"}</td>`;
     case "hold": return qHoldCell(i);
+    case "state": return i.state === "done" ? `<td${i.status === "failed" ? ` class="bad"` : ""}>${esc(i.status || "ok")}</td>` : `<td>${esc(i.state_word || i.state)}</td>`;
     case "in": return `<td class="n">${qMin(t.in_state)}</td>`;
     case "run": return `<td class="n">${qMin(t.run)}</td>`;
     case "pr": return qPrCell(i);
@@ -301,12 +304,11 @@ function qDetail(i) {
     `${esc(s.step)}${s.at ? " " + stamp(s.at) : s.sha ? " " + esc(s.sha.slice(0, 8)) : ""}${s.gap_min != null ? ` (+${qMin(s.gap_min)})` : ""}`).join(" -> ");
   const prio = i.priority && i.priority !== "low" ? cchip(`prio ${esc(i.priority)}`, esc(i.priority)) : "";
   const prios = Q_PRIORITIES.map((x) => `<option${x === i.priority ? " selected" : ""}>${x}</option>`).join("");
+  const bars = qBars(i);
   const acts = active
     ? `<div class="opts">${a && a.question && a.question.kind === "plan" ? "" : approveButtons(a)}${a ? `<button class="btn sm${a.actions && a.actions.includes("approve-plan") ? "" : " primary"}" data-open="${esc(i.slug)}">Open session</button>` : ""}` +
-      (i.state === "queued" ? actBar(`item:${i.slug}`, ["dispatch-start"], { target: i.slug }, refreshQueue) : "") +
-      `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select>` +
-      `<button class="btn sm quiet" data-cancel="${esc(i.slug)}">${i.state === "queued" ? "Cancel" : "Stop and cancel"}</button></div>`
-    : "";
+      bars + `<select data-bump="${esc(i.slug)}" title="priority">${prios}</select></div>`
+    : bars ? `<div class="opts">${bars}</div>` : "";
   return `<div class="kb-card qitem ${esc(i.state)}">${cardHead(shownFull(i.title) || i.slug, [prio])}` +
     cardLine([esc(i.project), i.harness && `<span title="harness">${esc(i.harness)}</span>`, p ? `phase ${p.done}/${p.total}` : "", active ? etaText(p) : "", qPr(i), qCost(i), qProof(i)]) + qLinks(i) +
     (line ? `<div class="cline">${line}</div>` : "") +
@@ -318,6 +320,24 @@ function qDetail(i) {
       ["cancelled by", i.cancelled_by], ["cancel reason", i.cancel_why], ["slug", i.slug], ["mode", [i.mode, i.weight].filter(Boolean).join(", ")], ["tags", i.tags], ["from", i.from],
       ["session", i.session], ["plan", i.plan], ["phases", i.phases],
     ]) + `<div class="q">${esc(i.task || "")}</div>`, qst.open) + qHist(i) + acts + `</div>`;
+}
+
+// The registry's row actions for a state (flow.json `actions`, served on the rail's node).
+const qActs = (state) => qfl.data?.line?.nodes?.find((n) => n.key === state)?.actions || [];
+
+// An opened row's actions, each on its record: an item row on the slug, the repo hold on the
+// repo its PR is in, for 4 hours. A session row is the agent's (approveButtons, Open session).
+// A done item reopens only from a failed close: agent-queue refuses an ok one without the PR
+// that was not its work (--unland), which is no button's call.
+function qBars(i) {
+  const names = qActs(i.state).filter((n) => n !== "item-reopen" || i.status === "failed");
+  if (!names.length) return "";
+  // Each bar keeps its own record's rows as they are read (actbar.js opts.on), so a detail drawn
+  // before /api/action answers fills in when it does.
+  const label = i.state === "running" ? { label: "Stop and cancel" } : {};
+  return actBar(`item:${i.slug}`, names, { target: i.slug }, refreshQueue, { on: "item", ...label }) +
+    (i.repo ? actBar(`repo:${i.slug}`, names, { target: i.repo, hours: "4" }, refreshQueue,
+      { on: "hold", ask: `Hold ${i.repo} for 4 hours? Dispatch skips its rows and agent-land merges no PR into it.` }) : "");
 }
 
 // An opened row's History fold (hub-core item_history): read when it opens, dropped when it shuts.
@@ -423,13 +443,27 @@ function qPanelBody(h) {
   return qOpened();
 }
 
+// The board verbs on a candidate row, as flow.json's backlog `actions` name them: Start queues it,
+// Sooner and Later are the board's promote and demote (one release), Priority re-ranks it, and
+// Drop asks why before it posts.
+const CAND_ACTS = { start: "Start", promote: "Sooner", demote: "Later", drop: "Drop" };
+function qCandActs(c) {
+  if (qcd.dropping === c.rank) {
+    return `<input data-cdropwhy="${c.rank}" value="${esc(qcd.why || "")}" placeholder="why drop it"> <button class="btn sm danger" data-cdropgo="${c.rank}">Drop</button> <button class="btn sm" data-cdropno="1">Keep</button>`;
+  }
+  const off = qcd.busy ? " disabled" : "";
+  // A held row does not start: the board's own Row::actions withholds Start from it.
+  return qActs("backlog").filter((n) => n !== "start" || !c.held).map((n) => n === "prio"
+    ? `<select data-cprio="${c.rank}" title="priority"${off}>${Q_PRIORITIES.map((x) => `<option${x === c.priority ? " selected" : ""}>${x}</option>`).join("")}</select>`
+    : CAND_ACTS[n] ? `<button class="btn sm" data-cact="${n}" data-rank="${c.rank}"${off}>${qcd.busy === `${n}:${c.rank}` ? "..." : CAND_ACTS[n]}</button>` : "").join(" ");
+}
+
 // One ranked row: rank, project, key, title, how it would start (hub-core's label) with its
-// Promote, why, and each reason nothing would start it.
+// board verbs, why, and each reason nothing would start it.
 function qCandRow(c, L) {
-  const busy = qcd.promoting === c.rank;
   const blocked = (c.blocked || []).map((b) => `<span class="cchip ${c.prio === 0 ? "bad" : "warn"}">${esc(b)}</span>`).join(" ");
   return `<tr><td class="n">${c.rank}</td><td>${tblLink(L.project, c.project)}</td><td>${esc(c.key)}</td><td class="wrap">${esc(c.title)}</td>` +
-    `<td class="${c.held ? "warn" : ""}">${esc(c.start_label)} <button class="btn sm" data-promote="${c.rank}"${qcd.promoting ? " disabled" : ""}>${busy ? "Promoting..." : "Promote"}</button></td>` +
+    `<td class="${c.held ? "warn" : ""}">${esc(c.start_label)} ${qCandActs(c)}</td>` +
     `<td class="wrap muted">${esc(c.why)}</td><td>${blocked || "-"}</td></tr>`;
 }
 
@@ -439,7 +473,7 @@ function qCandBody(t) {
   return `<div class="panel scroll"><table class="tbl">${tblHead(v, CAND_COLS)}${rows.map((c, i) => qCandRow(c, tblLinks(v, i))).join("")}</table></div>`;
 }
 
-// Over the bar: a failed read, urgent rows blocked, a promote's answer, the projects worked on today
+// Over the bar: a failed read, urgent rows blocked, a board verb's answer, the projects worked on today
 // that no worker covers, and the auto count with the read time.
 function qCandHead(t) {
   const d = t.data, gap = d.uncovered || [];
@@ -468,19 +502,19 @@ function qCandPaint() {
 const qCandRead = () => { if (qCandShown() && !qcd.data) qcd.refresh(); };
 
 // A row is found by its rank, unique in a snapshot; a key is a row's text when it has no id.
-async function qPromote(rank) {
+// `body` is the verb and its own fields; the row's address is added here, as board.js sends it.
+async function qBoard(rank, body) {
   const c = (qcd.data?.rows || []).find((r) => r.rank === rank);
-  if (!c || qcd.promoting) return;
-  qcd.promoting = rank; qcd.msg = "";
+  if (!c || qcd.busy) return;
+  qcd.busy = `${body.verb === "priority" ? "prio" : body.verb}:${rank}`; qcd.msg = ""; qcd.dropping = null; qcd.why = "";
   qcd.render();
   try {
-    // The board's Start: fleet-dispatch promote, as board.js and the hub TUI's p run it.
-    const r = await post("/api/board", { verb: "start", profile: c.profile, project: c.project, lane: c.lane, raw: c.text });
-    qcd.msg = (r && r.out) || `Promoted ${c.key}.`;
+    const r = await post("/api/board", { ...body, profile: c.profile, project: c.project, lane: c.lane, raw: c.text });
+    qcd.msg = (r && r.out) || `${body.verb} ${c.key}: done.`;
   } catch (e) {
     qcd.msg = e.message;
   }
-  qcd.promoting = null;
+  qcd.busy = null;
   qcd.render();
   refreshQueue();
   if (qCandShown()) qcd.refresh();
@@ -525,7 +559,6 @@ async function qAct(path, body) {
   refreshQueue();
 }
 
-const qPending = {};
 // A rail entry picked: one whose view is a state of the table sets that chip in the URL (the
 // stuck filter and page drop) and reads it; any other opens its panel; the open one again shuts.
 function qRailPick(key) {
@@ -548,19 +581,18 @@ $("flow").addEventListener("click", (e) => {
   if (point) { qRailPick(point.dataset.rail); return; }
   const stuck = t.closest("[data-qstuck]");
   if (stuck) { setQuery(tblSet(st.views.flow, { s: qst.state, stuck: stuck.dataset.qstuck })); refreshQueue(); return; }
-  if (t.dataset.promote) { qPromote(Number(t.dataset.promote)); return; }
+  if (t.dataset.cact === "drop") { qcd.dropping = Number(t.dataset.rank); qcd.why = ""; qcd.render(); return; }
+  if (t.dataset.cact) { qBoard(Number(t.dataset.rank), { verb: t.dataset.cact }); return; }
+  if (t.dataset.cdropno) { qcd.dropping = null; qcd.render(); return; }
+  if (t.dataset.cdropgo) {
+    const why = qcd.why.trim();
+    if (!why) { qcd.msg = "Say why it is dropped."; qcd.render(); return; }
+    qBoard(Number(t.dataset.cdropgo), { verb: "drop", why });
+    return;
+  }
   if (t.dataset.open) {
     const a = qAgent(qst.items.find((i) => i.slug === t.dataset.open) || qst.selRow || {});
     if (a) openAgent(a);
-    return;
-  }
-  if (t.dataset.cancel) {
-    // The page has no confirm dialog to lean on, so the button asks twice.
-    const s = t.dataset.cancel;
-    if (qPending[s]) { delete qPending[s]; qAct("/api/queue/cancel", { slug: s }); return; }
-    qPending[s] = true;
-    t.textContent = "Click again to cancel";
-    setTimeout(() => { delete qPending[s]; }, 4000);
     return;
   }
   // A click on a row (not its PR link) opens its detail; the same row again shuts it.
@@ -570,9 +602,12 @@ $("flow").addEventListener("click", (e) => {
     qst.render();
   }
 });
+// The drop reason is kept as it is typed, so a redraw of the candidates draws it again.
+$("flow").addEventListener("input", (e) => { if (e.target.dataset?.cdropwhy) qcd.why = e.target.value; });
 $("flow").addEventListener("change", (e) => {
   const t = e.target;
   if (t.dataset.bump) qAct("/api/queue/bump", { slug: t.dataset.bump, priority: t.value });
+  if (t.dataset.cprio) qBoard(Number(t.dataset.cprio), { verb: "priority", priority: t.value });
 });
 // A History fold reads on opening, and the toggle a redraw fires while it reads asks for none.
 $("flow").addEventListener("toggle", (e) => {

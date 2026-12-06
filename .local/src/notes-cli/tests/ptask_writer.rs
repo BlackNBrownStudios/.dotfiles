@@ -1292,6 +1292,50 @@ fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files
 }
 
 #[test]
+fn board_json_counts_what_waits_once_the_outbox_plus_every_sheet_inbox() {
+    let h = Home::new("one-inbox-count");
+    let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
+    ok(&add_human(&h, &[sess], "the menu flickers"));
+    ok(&h.run(&["outbox", "add", "the shop closes at nine"]));
+    ok(&h.run(&["outbox", "add", "the shop closes at nine"]));
+    let out = h.run(&["board", "--json"]);
+    ok(&out);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let w = &v["inbox"];
+    assert_eq!(
+        (
+            w["total"].as_u64(),
+            w["outbox"].as_u64(),
+            w["sheets"].as_u64()
+        ),
+        (Some(2), Some(1), Some(1)),
+        "a text filed twice waits once; {w}"
+    );
+    let lines = w["lines"].as_array().expect("lines");
+    assert_eq!(lines.len(), 2, "every counted line is listed: {w}");
+    let sheet = lines
+        .iter()
+        .find(|l| l["source"] == "sheet")
+        .expect("sheet line");
+    assert_eq!(
+        (sheet["project"].as_str(), sheet["text"].as_str()),
+        (Some("demo"), Some("the menu flickers"))
+    );
+    assert_eq!(w["projects"][0]["count"], 1);
+    let projects = v["projects"].as_array().expect("projects");
+    let inbox: u64 = projects.iter().filter_map(|p| p["inbox"].as_u64()).sum();
+    assert_eq!(
+        inbox,
+        w["sheets"].as_u64().unwrap(),
+        "the per-project count is the sheets' share of the total"
+    );
+    assert_eq!(
+        v["totals"]["backlog"], 0,
+        "no agent row, so nothing in the backlog"
+    );
+}
+
+#[test]
 fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
     let h = Home::new("not-listed");
     let o = add_as(

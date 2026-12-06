@@ -30,11 +30,13 @@ HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
 
-: "${DAYLOG_DIR:=$HOME/.agent/daylog}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+DAYLOG_DIR="${DAYLOG_DIR:-$(store_dir daylog --write)}" || exit 2
 : "${SCHEDULES_SYNC:=schedules-sync}"
 : "${DAYLOG_STATE:=${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 : "${DAYLOG_GROUPS:=$HOME/.config/areas/groups}"
-: "${DAYLOG_WATCH_LOG:=$HOME/.agent/shepherd/watch.log}"
+DAYLOG_WATCH_LOG="${DAYLOG_WATCH_LOG:-$(store_dir shepherd)/watch.log}" || exit 2
 : "${DAYLOG_BENCH_CMD:=fleet-bench}"
 # Seconds the Sunday gate-changes report may run: it reads every repo's week over the network (ar-6838), and
 # an unbounded read held the nightly past 590 s. A timeout names `gates` as failed, like any failed step.
@@ -43,7 +45,7 @@ SNAPSHOTS="$HERE/../lib/day-log-snapshots.py"
 : "${DAYLOG_HOLD_CMD:=agent-hold}"
 : "${DAYLOG_UNITY_CMD:=pgrep -cx Unity}"
 : "${DAYLOG_NEEDS_CMD:=hub-figure}"   # hub-core card figures: Needs you (needs_question), Sessions (sessions_*), Done today (done_shipped, done_checks)
-: "${DAYLOG_OUTCOMES_DIR:=$HOME/.agent/outcomes}"
+DAYLOG_OUTCOMES_DIR="${DAYLOG_OUTCOMES_DIR:-$(store_dir outcomes)}" || exit 2
 : "${DAYLOG_REFS_DIR:=$HOME/.notes/journal/refs}"
 : "${DAYLOG_OPEN_DAYS:=7}"    # an open PR untouched longer than this is counted, not listed
                               # (the hub Log tab keeps its own OPEN_DAYS = 7)

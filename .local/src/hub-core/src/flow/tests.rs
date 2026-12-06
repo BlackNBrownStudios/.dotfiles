@@ -75,19 +75,6 @@ pub(crate) fn shipped(mut q: Queue, at: i64) -> Queue {
     q
 }
 
-/// Three agent rows and two of the human's: the agent backlog is 3, never the 5 rows.
-pub(crate) fn candidates() -> crate::queue::Candidates {
-    let row = |key: &str, lane: &str| format!(r#"{{"key":"{key}","lane":"{lane}"}}"#);
-    let lines = [
-        row("a1", "agent"),
-        row("h1", "human"),
-        row("a2", "agent"),
-        row("h2", "human"),
-        row("a3", "agent"),
-    ];
-    crate::queue::parse_candidates(&lines.join("\n"))
-}
-
 /// The mockup's snapshot: dispatch stopped by the slots gate, up next far past its bound, and
 /// three problems at the inbox.
 fn stuck() -> Pipeline {
@@ -130,7 +117,7 @@ fn stuck() -> Pipeline {
 }
 
 fn build(q: Option<&Queue>, p: Option<Pipeline>, st: &Stages) -> Rail {
-    Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, Some(312), 0)
+    Rail::build(q, p.map(|p| Ok(Some(p))).as_ref(), st, 0)
 }
 
 fn node_at<'a>(r: &'a Rail, key: &str) -> &'a Node {
@@ -193,6 +180,17 @@ fn six_states_and_four_links_in_flow_order_each_with_its_count() {
 }
 
 #[test]
+fn each_state_carries_the_registrys_row_actions() {
+    let r = fresh();
+    assert_eq!(node_at(&r, "review").actions, ["item-requeue", "hold-repo"]);
+    assert_eq!(node_at(&r, "done").actions, ["item-reopen"]);
+    assert_eq!(
+        node_at(&r, "queued").actions,
+        ["dispatch-start", "item-return", "item-cancel"]
+    );
+}
+
+#[test]
 fn each_state_opens_its_table_and_each_link_joins_two_states() {
     let r = fresh();
     let tables: Vec<_> = r
@@ -208,7 +206,7 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
             Some(("flow", "state")),
             Some(("flow", "state")),
             Some(("flow", "state")),
-            Some(("log", ""))
+            Some(("flow", "state"))
         ]
     );
     let running = node_at(&r, "running");
@@ -239,7 +237,7 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
     assert_eq!(node_at(&r, "done").facts, ["1 check closed with no merge"]);
 }
 
-/// The rail on the fixture: a fresh snapshot, one item shipped today and 312 agent rows.
+/// The rail on the fixture: a fresh snapshot (312 agent rows in its backlog) and one item shipped today.
 fn fresh() -> Rail {
     let now = 1_794_010_893;
     let mut p = pipe(0.5);
@@ -248,7 +246,6 @@ fn fresh() -> Rail {
         Some(&shipped(queue(), now)),
         Some(&Ok(Some(p))),
         &stages(),
-        Some(312),
         now,
     )
 }
@@ -495,6 +492,19 @@ fn a_held_stage_is_held_red_with_its_hold_and_no_other_is() {
     let promote = link_at(&r, "promote");
     assert_eq!(promote.state, LinkState::Held);
     assert!(promote.held.is_some());
+    assert_eq!(
+        promote.passes.as_deref(),
+        Some("the human's own Start on a row")
+    );
+    assert!(link_at(&r, "dispatch").passes.is_none());
+    // Each loop and exit names the arrow whose switch governs it, held while that hold stands.
+    let mv = |n: &str, id: &str| {
+        let m = node_at(&r, n).moves.iter().find(|m| m.id == id).unwrap();
+        (m.switch.clone(), m.held)
+    };
+    assert_eq!(mv("queued", "return"), (Some("promote".into()), true));
+    assert_eq!(mv("running", "requeue"), (Some("dispatch".into()), false));
+    assert_eq!(mv("running", "ask"), (None, false));
     let stop = promote.stop.as_deref().unwrap();
     assert!(stop.contains("agent-hold release promote"), "{stop}");
     assert_eq!(
@@ -738,18 +748,16 @@ fn waiting_past_its_bound_heads_the_rail_under_running() {
 }
 
 #[test]
-fn the_backlog_is_the_candidates_agent_rows_one_count_for_both() {
-    let c = candidates();
-    assert_eq!((c.rows.len(), c.backlog()), (5, 3));
-    let r = Rail::build(Some(&queue()), None, &stages(), Some(c.backlog()), 0);
-    assert_eq!(
-        node_at(&r, "backlog").count,
-        Some(c.backlog().to_string()),
-        "never the {} rows the human's lane adds",
-        c.rows.len()
-    );
-    let unread = Rail::build(Some(&queue()), None, &stages(), None, 0);
+fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
+    let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
+    assert_eq!(node_at(&r, "backlog").count.as_deref(), Some("312"));
+    // NEGATIVE CONTROL: no snapshot, or one with no backlog step, is no count, never 0.
+    let unread = build(Some(&queue()), None, &stages());
     assert_eq!(node_at(&unread, "backlog").count, None);
+    let mut p = pipe(0.5);
+    p.steps.retain(|s| s.step != "backlog");
+    let no_step = build(Some(&queue()), Some(p), &stages());
+    assert_eq!(node_at(&no_step, "backlog").count, None);
 }
 
 #[test]
@@ -875,26 +883,20 @@ fn a_parts_problems_are_its_parents() {
 #[test]
 fn negative_control_nothing_read_is_dash_never_zero() {
     let now = 1_794_010_893;
-    let none = Rail::build(None, None, &stages(), None, now);
+    let none = Rail::build(None, None, &stages(), now);
     assert!(none.reading);
     assert!(none.nodes.iter().all(|n| n.count.is_none()));
     assert!(none.links.iter().all(|l| l.count.is_none()));
     let mut p = pipe(0.5);
     p.as_of = Some(now - STALE_SECS - 1);
-    assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), &stages(), None, now).stale);
+    assert!(Rail::build(None, Some(&Ok(Some(p.clone()))), &stages(), now).stale);
     p.as_of = None;
-    assert!(Rail::build(None, Some(&Ok(Some(p))), &stages(), None, now).stale);
-    let bad = Rail::build(
-        Some(&queue()),
-        Some(&Err("broken".into())),
-        &stages(),
-        None,
-        now,
-    );
+    assert!(Rail::build(None, Some(&Ok(Some(p))), &stages(), now).stale);
+    let bad = Rail::build(Some(&queue()), Some(&Err("broken".into())), &stages(), now);
     assert_eq!(bad.error.as_deref(), Some("broken"));
     assert_eq!(node_at(&bad, "inbox").count, None);
     assert_eq!(node_at(&bad, "queued").count.as_deref(), Some("2"));
-    assert!(Rail::build(None, Some(&Ok(None)), &stages(), None, now).absent);
+    assert!(Rail::build(None, Some(&Ok(None)), &stages(), now).absent);
 }
 
 #[test]
@@ -961,7 +963,7 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
     let now = chrono::DateTime::parse_from_rfc3339("2026-11-06T12:00:00Z")
         .unwrap()
         .timestamp();
-    let at_rest = Rail::build(Some(&q), None, &stages(), None, now);
+    let at_rest = Rail::build(Some(&q), None, &stages(), now);
     assert_eq!(subs(node_at(&at_rest, "running")), ["1 waiting"]);
     q.sessions = Some(std::collections::HashMap::from([(
         "a".to_string(),
@@ -970,7 +972,7 @@ fn up_next_says_its_ready_part_and_running_its_stuck_part() {
             ..Default::default()
         },
     )]));
-    let r = Rail::build(Some(&q), None, &stages(), None, now);
+    let r = Rail::build(Some(&q), None, &stages(), now);
     assert_eq!(subs(node_at(&r, "queued")), ["1 ready"]);
     let running = node_at(&r, "running");
     assert_eq!(subs(running), ["1 stuck", "1 waiting"]);
@@ -1065,7 +1067,7 @@ fn negative_control_a_snapshot_that_could_not_count_says_so_and_never_zero() {
         .as_deref()
         .unwrap()
         .contains("no counts for them"));
-    let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), None, 0);
+    let none = Rail::build(Some(&queue()), Some(&Ok(None)), &stages(), 0);
     assert!(none.moves_note.is_none());
     // A planted loop the snapshot did not count lands on its state and reads `-`.
     let mut reg = agent_core::stages::fixture();
@@ -1130,9 +1132,21 @@ fn home_problems(reg: &serde_json::Value) -> Vec<String> {
         if !found {
             bad.push(format!("{id}: table {table:?} is no layout section"));
         }
+        // The backlog is open agent board rows, so its actions are the Board's row verbs.
+        let board = if id == "backlog" {
+            crate::tasks::Row {
+                state: "open".into(),
+                lane: "agents".into(),
+                id: Some("ar-1".into()),
+                ..Default::default()
+            }
+            .actions()
+        } else {
+            Vec::new()
+        };
         for a in step["actions"].as_array().into_iter().flatten() {
             let a = a.as_str().unwrap_or_default();
-            if crate::action_table::find(a).is_none() {
+            if crate::action_table::find(a).is_none() && !board.contains(&a) {
                 bad.push(format!("{id}: action {a:?} is no action row"));
             }
         }
@@ -1158,10 +1172,13 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     let mut reg = registry_json();
     reg["states"][0]["table"] = "flow/nowhere".into();
     reg["arrows"][2]["actions"] = serde_json::json!(["dispatch-reap", "vanished"]);
+    // A Board row verb is no action on a queue item: it holds only on the backlog.
+    reg["states"][2]["actions"] = serde_json::json!(["prio"]);
     assert_eq!(
         home_problems(&reg),
         vec![
             r#"inbox: table "flow/nowhere" is no layout section"#.to_string(),
+            r#"queued: action "prio" is no action row"#.to_string(),
             r#"dispatch: action "vanished" is no action row"#.to_string(),
         ]
     );

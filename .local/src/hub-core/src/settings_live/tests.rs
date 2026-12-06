@@ -87,7 +87,7 @@ fn holds_in_force_are_listed_and_a_hold_past_its_until_is_not() {
 }
 
 #[test]
-fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
+fn a_stage_hold_is_on_flow_and_out_of_the_holds_list() {
     let root = scratch("stages");
     let p = paths(&root);
     let fixture = concat!(
@@ -100,28 +100,25 @@ fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
         "promote",
         "kind: resource\nby: human\nsince: 2027-01-14T08:00:00+0000\nuntil: 2099-01-01T00:00:00+0000\nreason: verify\n",
     );
-    let live = read_at(&fake(MODE_JSON), &p, NOW);
-    let reg = agent_core::stages::fixture();
-    let rows: Vec<_> = live.stages.rows.iter().map(|r| r.stage.as_str()).collect();
-    let want: Vec<_> = reg.arrows.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(
-        rows, want,
-        "one Switches row per registry stage, in its order"
+    hold_file(
+        &root,
+        "unity",
+        "kind: resource\nby: coordinator\nsince: 2027-01-14T08:00:00+0000\nreason: hot\n",
     );
-    assert_eq!(live.stages.error, None);
-    let held: Vec<_> = live
-        .stages
+    let live = read_at(&fake(MODE_JSON), &p, NOW);
+    let rows: Vec<_> = live
+        .holds
         .rows
         .iter()
-        .filter(|r| r.held.is_some())
-        .map(|r| r.stage.as_str())
+        .map(|r| r.resource.as_str())
         .collect();
-    assert_eq!(held, ["promote"]);
-    // Negative control: with no registry there is no stage row and the section says why.
+    assert_eq!(rows, ["unity"], "a stage's hold is its switch on Flow");
+    assert_eq!(live.holds.on_flow, ["promote"]);
+    // Negative control: with no registry to say which holds are stages, every hold stays listed.
     std::fs::remove_file(&p.stages).unwrap();
     let live = read_at(&fake(MODE_JSON), &p, NOW);
-    assert!(live.stages.rows.is_empty());
-    assert!(live.stages.error.as_deref().unwrap().contains("flow.json"));
+    assert_eq!(live.holds.rows.len(), 2);
+    assert!(live.holds.on_flow.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -347,12 +344,21 @@ fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
 }
 
 #[test]
-fn a_hold_is_for_a_listed_span_and_ends_on_its_own() {
+fn a_hold_is_for_a_listed_span_or_until_released() {
     let req = |r: &str, h: u32| HoldReq {
         resource: r.into(),
-        hours: h,
+        hours: Some(h),
         reason: "  deploy   now ".into(),
+        ..HoldReq::default()
     };
+    let kept = HoldReq {
+        hours: None,
+        ..req("intake", 1)
+    };
+    assert_eq!(
+        hold_argv(&kept, NOW).unwrap().join(" "),
+        "agent-hold set intake --by human --kind resource --until released -- deploy now"
+    );
     let a = hold_argv(&req("dispatch", 4), NOW).unwrap();
     assert_eq!(
         a.join(" "),
@@ -413,7 +419,7 @@ fn a_release_names_a_hold_in_force_and_never_a_claim() {
     let rel = |r: &str| release_argv(&h, &ReleaseReq { resource: r.into() });
     assert_eq!(
         rel("dispatch").unwrap(),
-        ["agent-hold", "release", "dispatch"]
+        ["agent-hold", "release", "dispatch", "--by", "human"]
     );
     assert!(rel("mac-desktop").unwrap_err().contains("claim"));
     assert!(rel("nothing").unwrap_err().contains("not held"));

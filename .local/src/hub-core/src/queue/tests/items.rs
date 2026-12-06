@@ -234,6 +234,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         start: None,
         session: Seen::NotRead,
         stuck: None,
+        today: false,
     };
     use crate::table::Row;
     assert_eq!(
@@ -674,12 +675,6 @@ fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
         (n("agent"), n("all")),
         (Some(c.backlog()), Some(c.rows.len()))
     );
-    // A pass older than the bar's bound is no live count anywhere.
-    let mut old = c.clone();
-    old.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000));
-    let at = |secs: i64| old.backlog_at(1_000 + secs);
-    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS), Some(c.backlog()));
-    assert_eq!(at(crate::bar::SNAPSHOT_STALE_SECS + 1), None);
 }
 
 #[test]
@@ -706,6 +701,23 @@ fn a_candidate_starts_through_the_boards_start() {
         human.last().map(String::as_str),
         Some("- [ ] backtest report")
     );
+}
+
+/// The repo a hold scopes: the first ref that names one, its forge name as written.
+#[test]
+fn an_items_repo_is_its_first_refs_forge_name() {
+    let pr = |p: &str| Item {
+        pr: Some(p.into()),
+        ..Default::default()
+    };
+    assert_eq!(pr("Kblack0610/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
+    assert_eq!(
+        pr("7 https://forge.example/o/game/pulls/12").repo(),
+        Some("game")
+    );
+    // Negative control: an older item's bare number names no repo.
+    assert_eq!(pr("1796").repo(), None);
 }
 
 #[test]
