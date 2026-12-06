@@ -11,15 +11,6 @@ pub fn is_slug(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// `agent-queue cancel <slug>`: a running item's session is killed with it. Its output, or why
-/// it was refused.
-pub fn cancel(runner: &dyn Runner, slug: &str) -> Result<String, String> {
-    if !is_slug(slug) {
-        return Err("bad slug".into());
-    }
-    runner.run(&argv(&[CLI, "cancel", slug]))
-}
-
 /// `agent-queue bump <slug> <priority>`.
 pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, String> {
     if !is_slug(slug) {

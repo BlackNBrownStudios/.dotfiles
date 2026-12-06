@@ -209,21 +209,21 @@ fn trouble_lines(t: &[Trouble], n: usize, v: &LineView, p: Palette, out: &mut Ve
     }
 }
 
+/// Where the open inbox's lines are on this page.
+const INBOX_POINTER: &str = "  its lines and triage: the INBOX fold below (I opens it, a acts)";
+
 /// The open state's lines: why nothing leaves it, its facts, the loops and exits that leave it,
 /// its problems.
 fn node_detail(n: &Node, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>) {
     if let Some(s) = &n.stop {
         out.push(Line::styled(format!("STOPPED {}: {s}", n.label), p.bad()));
     }
-    // The inbox's lines and their triage actions are agent-web's Flow section; the hub lists none.
-    if let Some(t) = n
-        .table
-        .filter(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
+    // The inbox's lines and their triage are the Flow tab's Inbox fold (queuetab), as they are
+    // agent-web's `#flow/inbox` section.
+    if n.table
+        .is_some_and(|t| t.tab == "flow" && t.section == hub_core::flow::INBOX_TABLE)
     {
-        out.push(Line::styled(
-            format!("  its lines and triage: agent-web #{}/{}", t.tab, t.section),
-            p.dim(),
-        ));
+        out.push(Line::styled(INBOX_POINTER, p.dim()));
     }
     for f in &n.facts {
         out.push(Line::raw(format!("  {f}")));
@@ -247,17 +247,20 @@ fn link_detail(l: &Link, v: &LineView, p: Palette, out: &mut Vec<Line<'static>>)
             st,
         ));
     }
-    // The hub writes no hold; its switch is agent-web's Flow, or `agent-hold` here.
-    if l.switch == Toggle::Locked {
-        out.push(Line::styled(
-            "  a session's claim: its holder releases it",
-            p.dim(),
-        ));
-    }
     out.push(Line::styled(
         format!("  {}, owner: {}", l.path, l.owner),
         p.dim(),
     ));
+    // Its switch is `H` (queuetab::acts::link), as a click on agent-web's rail.
+    let switch = match l.switch {
+        Toggle::Hold => Some("  H holds it"),
+        Toggle::Release => Some("  H releases it"),
+        Toggle::Locked => Some("  a session's claim: its holder releases it"),
+        Toggle::None => None,
+    };
+    if let Some(s) = switch {
+        out.push(Line::styled(s, p.dim()));
+    }
     if let Some(g) = &l.passes {
         out.push(Line::styled(
             format!("  while held, gets through: {g}"),
@@ -617,7 +620,8 @@ mod tests {
         );
         assert_eq!(t[6], "PAUSED dispatch: no account has room");
         assert_eq!(t[7], "  queued -> running, owner: fleet-dispatch");
-        assert_eq!(t[8], "  Passes, last hour: 14 held by slots");
+        assert_eq!(t[8], "  H holds it");
+        assert_eq!(t[9], "  Passes, last hour: 14 held by slots");
         assert!(t.iter().all(|l| l.chars().count() <= 80), "{t:?}");
         assert!(
             t.iter().all(|l| !l.contains('!') && !l.contains('%')),
@@ -626,7 +630,7 @@ mod tests {
     }
 
     #[test]
-    fn the_open_inbox_names_its_table_on_agent_web() {
+    fn the_open_inbox_points_at_its_fold() {
         let mut r = rail();
         let inbox = r.nodes.iter_mut().find(|n| n.key == "inbox").unwrap();
         inbox.table = Some(Target {
@@ -637,11 +641,7 @@ mod tests {
         });
         r.open = "inbox".into();
         let t = text(&r, &LineView::default(), 80);
-        assert!(
-            t.iter()
-                .any(|l| l == "  its lines and triage: agent-web #flow/inbox"),
-            "{t:?}"
-        );
+        assert!(t.iter().any(|l| l == INBOX_POINTER), "{t:?}");
         // NEGATIVE CONTROL: another state open names no table.
         r.open = "running".into();
         let t = text(&r, &LineView::default(), 80);

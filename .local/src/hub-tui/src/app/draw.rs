@@ -350,13 +350,13 @@ impl App {
                 if self.log_shows("work") || self.log_shows("actions") { "Enter table  " } else { "" },
                 if self.log_shows("verdicts") { "V verdict filter  " } else { "" },
             ),
-            Tab::Flow if self.qv.confirm.is_some() => "y/Enter yes  n/Esc no".into(),
+            Tab::Flow if self.qv.menu.is_some() => crate::actmenu::HINT.into(),
             Tab::Flow if self.qv.table.typing.is_some() => QUERY_HINT.into(),
             Tab::Flow if self.qv.detail => format!(
-                "j/k another row  l link, Enter opens it  c cancel  +/- priority  Esc close  o Grafana  r refresh  {tabs} tabs  q quit"
+                "j/k another row  l link, Enter opens it  a actions  c cancel  +/- priority  Esc close  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Flow => format!(
-                "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  / f s S x table  c cancel  +/- priority  C candidates  p promote  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
+                "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects => self.projects_hint(),
             Tab::Overview => format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit"),

@@ -1131,7 +1131,8 @@ impl App {
         }
     }
 
-    /// Run a queue cancel, bump or promote in a worker; the answer comes back as Msg::QueueActed.
+    /// Run a queue bump, a promote or a menu's write in a worker; the answer comes back as
+    /// Msg::QueueActed.
     pub(super) fn queue_act(
         &mut self,
         label: String,
