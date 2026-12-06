@@ -14,12 +14,17 @@
 # reopen on its answer) wants ask_open, since a parked ask is still filed and still gets an answer.
 # agent-core asks.rs `root` is the Rust twin of ask_root.
 
-ask_root() { printf '%s\n' "${AGENT_ASK_ROOT:-$HOME/.agent/asks}"; }
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+# Resolved once a process, since ask_file runs per lookup; rc 2 and no path when the registry cannot say.
+_ASK_STORE="$(store_dir asks)"
+ask_root() { local r="${AGENT_ASK_ROOT:-$_ASK_STORE}"; [ -n "$r" ] || return 2; printf '%s\n' "$r"; }
 
 ask_file() {
-  local f
+  local f r
   case "$1" in ''|*/*) return 1 ;; esac
-  for f in "$(ask_root)"/*/"$1".md; do [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }; done
+  r="$(ask_root)" || return 1
+  for f in "$r"/*/"$1".md; do [ -f "$f" ] && { printf '%s\n' "$f"; return 0; }; done
   return 1
 }
 

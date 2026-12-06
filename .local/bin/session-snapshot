@@ -12,7 +12,9 @@
 
 set -uo pipefail
 
-MARKER="${AGENT_MAINTENANCE:-$HOME/.agent/maintenance}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+MARKER="${AGENT_MAINTENANCE:-$(store_dir maintenance --write)}" || exit 2
 # One down or up at a time on this machine. down reads the levers and writes the marker last, so
 # two overlapping downs each took the other's dispatch hold for somebody else's, and up never lifted
 # it (ar-3600). Machine-local like the levers, not beside the marker in the synced ~/.agent, and not
@@ -30,7 +32,7 @@ field() { sed -n "/^$1: /{s///p;q;}" "$MARKER" 2>/dev/null; }
 # runners hold is this machine's (runners.<host>): a reboot here leaves the other machines running,
 # and the fleet lease moves the singletons to one of them.
 LEVERS=(dispatch "$RUNNERS_HOLD_HOST")
-PANES="${FLEET_DISPATCH_DIR:-$HOME/.agent/dispatch}/panes"
+PANES="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}/panes" || exit 2
 # conversations <pane record>... -> the Claude conversations those records hold.
 conversations() {
   local f files=()

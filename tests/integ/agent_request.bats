@@ -26,7 +26,10 @@ cat > "$NOTES_FIXTURE/queue.stdin"
 echo "queued demo-slug -> /queue/demo-slug.md"
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
-  cp "$AR" "$SANDBOX/bin/agent-request"   # nvim finds it on PATH; copied, never linked
+  # nvim finds it on PATH. A stub that execs the real CLI, never a copy: store_dir --write answers
+  # only the file the registry names as the requests store's writer.
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$AR" > "$SANDBOX/bin/agent-request"
+  chmod +x "$SANDBOX/bin/agent-request"
   cd "$REPO"
 }
 

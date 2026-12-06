@@ -32,7 +32,9 @@
 # Design and runbook: ~/.config/agentctl/QUEUE.md, "The fleet lease".
 set -uo pipefail
 
-STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+STORE="$(store_root)"
 # shellcheck source=../lib/store-remote.sh
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/store-remote.sh"
 # shellcheck source=../lib/prom-textfile.sh

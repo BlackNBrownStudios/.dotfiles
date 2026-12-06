@@ -15,7 +15,9 @@
 # call. It never closes a row, and files at most ASK_SWEEP_MAX rows a run.
 set -uo pipefail
 
-: "${ASK_SWEEP_DIR:=$HOME/.agent/ask-sweep}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+ASK_SWEEP_DIR="${ASK_SWEEP_DIR:-$(store_dir ask-sweep --write)}" || exit 2
 : "${ASK_SWEEP_TRANSCRIPTS:=$HOME/.claude/projects}"
 : "${ASK_SWEEP_LOOKBACK_MIN:=2880}"            # a message older than this is never read
 : "${ASK_SWEEP_MAX:=15}"

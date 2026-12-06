@@ -27,8 +27,11 @@ import subprocess
 import sys
 import tomllib
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from agent_store import store_dir  # noqa: E402
+
 JOBS = os.path.expanduser(os.environ.get("WORK_UPDATE_JOBS", "~/.config/comms-lint/jobs"))
-DAYLOG = os.path.expanduser(os.environ.get("DAYLOG_DIR", "~/.agent/daylog"))
+DAYLOG = os.path.expanduser(os.environ.get("DAYLOG_DIR") or store_dir("daylog"))
 QUEUE = os.environ.get("WORK_UPDATE_QUEUE", "agent-queue")
 KINDS = ("eod", "weekly")
 # The comms-lint beside this script: the repo copy in a checkout, ~/.local/bin once stowed.

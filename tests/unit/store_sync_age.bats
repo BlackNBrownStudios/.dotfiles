@@ -347,3 +347,14 @@ notes_setup() {
   assert_failure 1
   assert_output --partial "stale"
 }
+
+@test "--if-peer says nothing and exits 0 on a machine that never joined the store, and reads one that did" {
+  printf '[2026-11-17 09:00:00] [h] COMPLETE: Sync finished\n' > "$LOG"
+  run "$BIN" --if-peer "$LOG"
+  assert_success
+  assert_output ""
+  : > "$BATS_TEST_TMPDIR/peer"
+  run "$BIN" --if-peer "$LOG"
+  assert_failure 1
+  assert_output --partial "stale"
+}
