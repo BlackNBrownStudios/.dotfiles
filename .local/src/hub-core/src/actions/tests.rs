@@ -149,7 +149,10 @@ fn a_labelled_dispatch_line_names_its_verb_once_and_a_bulleted_note_drops_its_bu
     assert_eq!(verbs(&a), ["reap", "adopt-prs", ":"]);
     assert_eq!(a[0].text, "queue item x done (merged)");
     assert_eq!(a[2].text, ": odd", "a bare colon is not a label");
-    let n = parse_shepherd("## 2026-12-06 10:00 UTC pass\n- 10:01 UTC 12-06: - churn: 52 sessions closed\n").0;
+    let n = parse_shepherd(
+        "## 2026-12-06 10:00 UTC pass\n- 10:01 UTC 12-06: - churn: 52 sessions closed\n",
+    )
+    .0;
     assert_eq!(n[0].text, "churn: 52 sessions closed");
 }
 
