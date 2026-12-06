@@ -102,7 +102,6 @@ cmd_set() {
     case "$kv" in
       takes=*) kv="takes=$takes_set" ;;
       session=*) kv="session=$(qualified "${kv#*=}")" || exit 1 ;;
-      # an after: set by hand wins over the plan marker the reap sweep follows (phase_after)
       after=*) kv="after=$(word_list "${kv#*=}")"; [ -z "$(fm_get "$f" phase_keys)" ] || fm_set "$f" after_by_hand yes ;;
       # pr: is a space list, as agent-land and reap split it: a comma list read as one ref, and agent-land
       # failed all five PRs of release-lane-reserve 'no merge recorded' (2026-11-09, ar-1228).
