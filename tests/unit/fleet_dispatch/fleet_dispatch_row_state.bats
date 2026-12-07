@@ -617,6 +617,9 @@ lab_states() {
   agent-queue set game-holder row=game:gs-2 >/dev/null
   run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5 ge-6
   assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false -'
+  # A live row has no why of its own; its link line says what it links.
+  run cmd_route --dry-run
+  assert_line $'link\tgame\tgs-1\tthe story row of open item game-soak-2, which has no row'
   run cmd_route
   assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
   assert_line 'fleet-dispatch: linked 3 story row(s) to their queue item'

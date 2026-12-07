@@ -348,7 +348,7 @@ exits_pass() {
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json moved=0 linked=0
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -383,8 +383,8 @@ route_rows() {
         done
         np "$prof" ptask "$p" --agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
       link)
-        agent-queue link "$item" "$p:$id" ${prof:+"profile=$prof"} </dev/null >/dev/null 2>&1 ||
-          { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; }
+        out=$(agent-queue link "$item" "$p:$id" ${prof:+"profile=$prof"} --free </dev/null 2>&1) ||
+          { say "route: $p agent row $id names queue item $item, which has no row, but would not link ($(tail -n 1 <<<"$out"))"; continue; }
         logline "route: link $p agent row $id to queue item $item"; linked=$(( linked + 1 )); continue ;;
       project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;
     esac
@@ -399,7 +399,8 @@ route_rows() {
 
 # route_records <board json> <row-state json file> -> route_rows' input, one row a line, fields split by \x1f: move,
 # profile, project, id, gate, rec (the line's recommendation, ar-7830), item, gated (an open row gates #after/ on it), why, and the row's raw text,
-# for each open agent row of <board json> with no live owner and a move route_rows takes, and each live one carrying a link.
+# for each open agent row of <board json> with no live owner and a move route_rows takes, and each live one carrying a link
+# (a live row has no why, so a link's says what it links).
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
     ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
@@ -410,7 +411,8 @@ route_records() {
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
-       (.why | gsub("[\t\n\u001f]"; " ")), $row.raw] | join("\u001f")' "$2"
+       (if (.why // "") == "" then "the story row of open item \(.item), which has no row" else .why end | gsub("[\t\n\u001f]"; " ")),
+       $row.raw] | join("\u001f")' "$2"
 }
 
 # exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
