@@ -686,7 +686,7 @@ json_rows() {
       labels: (if .[25] == "-" then [] else .[25] | split(",") end),
       activity: (if .[26] == "-" then null else .[26] end),
       age_min: (if (.[27] // "-") == "-" then null else .[27] | tonumber end),
-      asks: ((.[28] // "0") | tonumber),
+      asks: ((.[28] // "0") | tonumber), parked_asks: ((.[71] // "0") | tonumber? // 0),
       fact: .[29],
       blockers: (if (.[30] // "-") == "-" then [] else .[30] | split("; ") end),
       prs: ((.[31] // "[]") | fromjson),

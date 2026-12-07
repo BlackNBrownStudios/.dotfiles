@@ -487,6 +487,23 @@ fn an_ask_finds_its_session_by_claude_session_never_by_name() {
 }
 
 #[test]
+fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
+    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step (ar-7872).
+    let mut st = state();
+    st["asks"] = json!([]);
+    st["sessions"][0]["parked_asks"] = json!(1);
+    let h = build(Some(&st), None, None, None, NOW);
+    assert!(!h.needs.iter().any(|n| n.id == "lab/repo-agent-1:1"));
+    // negative control: one of two asks parked, the other is owed now
+    st["sessions"][0]["asks"] = json!(2);
+    let h = build(Some(&st), None, None, None, NOW);
+    assert!(h
+        .needs
+        .iter()
+        .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1"));
+}
+
+#[test]
 fn a_row_carries_its_label_holds_and_kind_words_and_an_ask_row_its_whole_record() {
     let h = build_all(Some(&state()), None, None, None, NOW);
     let rows = serde_json::to_value(&h).unwrap()["needs"].clone();

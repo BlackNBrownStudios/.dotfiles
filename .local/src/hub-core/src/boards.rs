@@ -141,7 +141,8 @@ const PLAN_WAITING: &str = "plan awaiting approval";
 /// neither a dialog open nor a pending ask stops being NEEDS the moment it is answered, and one
 /// at a dialog is NEEDS the moment it opens, so every reader of this document agrees with the
 /// tmux status line. Only an open dialog makes a row NEEDS here: an ask held by a queue item is
-/// handed over and stays the pass's call. A row with no live agent keeps what the pass said, which
+/// handed over and stays the pass's call, and so does a row whose every ask the human parked (agent-core
+/// skips a parked ask, ar-7872). A row with no live agent keeps what the pass said, which
 /// is every worker host's. A partial read applies to the agents it saw.
 fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
     if !gaps.is_empty() {
@@ -160,7 +161,11 @@ fn live_waits(state: &mut Value, (agents, gaps): (Vec<Agent>, Gaps)) {
                 s["reason"] = AT_PROMPT.into();
                 s["activity"] = a.status.as_str().into();
             }
-            Some(s) if !a.needs_attention() && s["bucket"] == "NEEDS" => {
+            Some(s)
+                if !a.needs_attention()
+                    && s["bucket"] == "NEEDS"
+                    && !crate::home::waits_on_parked(s) =>
+            {
                 s["bucket"] = "WORKING".into();
                 s["reason"] = "answered, the next pass reads where it stands".into();
                 s["activity"] = a.status.as_str().into();
