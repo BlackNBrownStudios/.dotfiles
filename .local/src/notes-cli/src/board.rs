@@ -1066,6 +1066,12 @@ fn is_field_tag(t: &str) -> bool {
         || t == "requested"
 }
 
+/// An open row on the agent sheet that needs a brief: the sheet's, not its owner's, because the
+/// backfill writes the brief through `ptask --agent` (ar-7683 P2 moves it to the owner).
+fn unbriefed(lane: &str, line: &str, details: &[String]) -> bool {
+    lane == "agent" && md::is_open_task(line) && crate::projects::needs_brief(line, details)
+}
+
 /// The feed row for one open task `line`. Priority is the line's tag, else the rank's default
 /// (`md::default_priority`) with `untriaged` set, so a reader orders it and triage still finds it. `tags` are the hashtags no other field already
 /// carries: not the priority, tier, worker, requested, size, release tag or created tag
@@ -1092,7 +1098,6 @@ fn feed_row(
     let ask = all.iter().any(|t| t.starts_with("ask/"));
     let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
-    let owner = crate::agent_sheet::owner_of(line).map(Lane::name);
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
@@ -1102,7 +1107,7 @@ fn feed_row(
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
         lane: o.lane,
-        owner,
+        owner: crate::agent_sheet::owner_of(line).map(Lane::name),
         version: o.version.map(str::to_string),
         state: row_state(line),
         priority,
@@ -1129,9 +1134,7 @@ fn feed_row(
         sheet: o.sheet.display().to_string(),
         line: line_no,
         raw: line.trim_end().to_string(),
-        unbriefed: o.lane == "agent"
-            && md::is_open_task(line)
-            && crate::projects::needs_brief(line, &details),
+        unbriefed: unbriefed(o.lane, line, &details),
         details,
         automation: true,
         untriaged: md::task_priority(line).is_none(),
@@ -1411,6 +1414,8 @@ fn done_for_dir(
     out
 }
 
+#[cfg(test)]
+mod owner_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

@@ -462,15 +462,19 @@ pub(crate) fn shape_findings(dir: &Path, name: &str, o: &Overlays) -> Vec<String
         owners.count(&content, lane);
         rootless.extend(tree.rootless(label, &content));
     }
-    if let Some(first) = rootless.first() {
-        out.push(format!(
-            "{} open row(s) reach no epic, file each under one with #of/<epic> (first: {first})",
-            rootless.len()
-        ));
-    }
+    out.extend(rootless_finding(&rootless));
     out.extend(owners.finding(name));
     out.extend(tree.findings());
     out
+}
+
+/// The open rows of both sheets that reach no epic (`epics::Index::rootless`), as one count.
+fn rootless_finding(rootless: &[String]) -> Option<String> {
+    let first = rootless.first()?;
+    Some(format!(
+        "{} open row(s) reach no epic, file each under one with #of/<epic> (first: {first})",
+        rootless.len()
+    ))
 }
 
 /// Who owns a project's open rows, over both sheets: a `#owner/` tag, else the sheet's lane
@@ -707,6 +711,33 @@ pub(crate) fn filer_types() -> impl Iterator<Item = &'static str> {
     ROW_TYPES.iter().copied().filter(|t| *t != "epic")
 }
 
+/// The findings on row `n`'s own tags (`tags`, its hashtags before the marker): a retired
+/// priority word or tag, a malformed tier, and an owner tag that is doubled or names no owner.
+fn tag_findings(n: usize, tags: &[String], line: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for t in tags {
+        if RETIRED_PRIORITIES.contains(&t.as_str()) {
+            out.push(format!(
+                "line {n}: #{t} is not a priority (urgent, high, normal or low)"
+            ));
+        } else if RETIRED_TAGS.contains(&t.as_str()) {
+            out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
+        } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
+            out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
+        }
+    }
+    let owners = crate::agent_sheet::owner_words(line);
+    if owners.len() > 1 {
+        out.push(format!("line {n}: {} #owner/ tags, keep one", owners.len()));
+    }
+    for w in owners.iter().filter(|w| Lane::parse(w).is_none()) {
+        out.push(format!(
+            "line {n}: #owner/{w} names no owner (#owner/human or #owner/agent)"
+        ));
+    }
+    out
+}
+
 /// The row grammar the board feed parses, per top-level row: a retired priority word, two
 /// priorities, two created stamps on an open row, a retired tag or `since:` stamp, a malformed tier, `#size/xl` on a row that
 /// is not an epic, an epic on the agent board or with a priority tag, and on the agent board a
@@ -726,26 +757,7 @@ pub(crate) fn row_findings(content: &str, agent: bool) -> Vec<String> {
         let n = i + 1;
         let (head, marker) = line.find("<!--").map_or((line, ""), |i| line.split_at(i));
         let tags = md::find_hashtags(head);
-        for t in &tags {
-            if RETIRED_PRIORITIES.contains(&t.as_str()) {
-                out.push(format!(
-                    "line {n}: #{t} is not a priority (urgent, high, normal or low)"
-                ));
-            } else if RETIRED_TAGS.contains(&t.as_str()) {
-                out.push(format!("line {n}: #{t} is retired (nothing reads it)"));
-            } else if md::looks_like_tier(t) && md::tier_tag(t).is_none() {
-                out.push(format!("line {n}: #{t} is not a tier (#tier/1, 2 or 3)"));
-            }
-        }
-        let owners = crate::agent_sheet::owner_words(line);
-        if owners.len() > 1 {
-            out.push(format!("line {n}: {} #owner/ tags, keep one", owners.len()));
-        }
-        for w in owners.iter().filter(|w| Lane::parse(w).is_none()) {
-            out.push(format!(
-                "line {n}: #owner/{w} names no owner (#owner/human or #owner/agent)"
-            ));
-        }
+        out.extend(tag_findings(n, &tags, line));
         let prios: Vec<&String> = tags
             .iter()
             .filter(|t| md::PRIORITIES.iter().any(|(w, _, _)| w == t))

@@ -236,7 +236,6 @@ pub(super) fn ptask_add(
     else {
         unreachable!("ptask_add takes the add verb only");
     };
-    let owner = owner.as_deref().and_then(Lane::parse);
     project_tasks::add(
         prof,
         log,

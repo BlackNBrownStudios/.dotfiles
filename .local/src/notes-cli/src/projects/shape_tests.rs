@@ -1228,7 +1228,12 @@ fn doctor_reads_each_rows_owner_for_its_brief_capability_and_count() {
     }
     // NEGATIVE CONTROL: every row reaches the epic dm-1, so no rootless line.
     assert!(!f.iter().any(|l| l.contains("reach no epic")), "{f:?}");
-    // Every open row tagged: the count goes quiet.
+}
+
+/// The owner count is listed while any open row is owned only by its sheet, and goes quiet once
+/// every open row carries its tag.
+#[test]
+fn the_owner_count_goes_quiet_once_every_open_row_is_tagged() {
     let mut o = Owners::default();
     o.count(
         "## Tasks\n- [ ] fix(a): x #owner/agent\n- [x] fix(a): closed\n",

@@ -38,7 +38,7 @@ pub fn sheet_path(dir: &Path) -> PathBuf {
 /// The two are not symmetric. `Human` is the QUEUE - every open item, whoever does it, and
 /// where done-ness is recorded. `Agent` is the WORKING board - subtasks and state under a
 /// queue row, so interrupted work can be resumed. Neither is a filtered view of the other.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub(crate) enum Lane {
     Human,
     Agent,
