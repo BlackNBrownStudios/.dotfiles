@@ -47,6 +47,19 @@ struct Ev {
     session_id: Option<String>,
     pr: Option<String>,
     sha: Option<String>,
+    /// The intake join key notes stamps on write (`Event::key`, the words folded).
+    key: Option<String>,
+}
+
+impl Ev {
+    /// The words this event's line joins by: the stamped key, else its text folded. The fold
+    /// fallback reads events written before the key (2026-12-07); drop it once the record's week
+    /// has passed, on or after 2026-12-15.
+    fn line(&self) -> String {
+        self.key
+            .clone()
+            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+    }
 }
 
 impl std::ops::Deref for Ev {
@@ -412,7 +425,7 @@ impl Joins {
 fn keys(e: &Ev) -> Vec<String> {
     let mut k = Vec::new();
     if by_words(e) && !e.text.trim().is_empty() {
-        k.push(format!("line:{}", agent_core::lines::fold_line(&e.text)));
+        k.push(format!("line:{}", e.line()));
     }
     if let Some(i) = id_of(e) {
         k.push(format!("row:{i}"));
@@ -566,17 +579,16 @@ fn attention(state: &str) -> u8 {
     }
 }
 
-/// The id of a line with no board row: its folded words, cut to `ID_MAX` with a short hash of
-/// the whole when cut, so two long briefs that share a start stay two ids.
-fn words_id(text: &str) -> String {
+/// The id of a line with no board row: its folded words (`Ev::line`), cut to `ID_MAX` with a
+/// short hash of the whole when cut, so two long briefs that share a start stay two ids.
+fn words_id(folded: &str) -> String {
     use std::hash::{Hash, Hasher};
-    let folded = agent_core::lines::fold_line(text);
     if folded.chars().count() <= ID_MAX {
-        return folded;
+        return folded.to_string();
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     folded.hash(&mut h);
-    format!("{}~{:04x}", clip(&folded, ID_MAX), h.finish() as u16)
+    format!("{}~{:04x}", clip(folded, ID_MAX), h.finish() as u16)
 }
 
 fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
@@ -586,7 +598,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     let id = evs
         .iter()
         .find_map(|(e, _)| id_of(e).map(str::to_string))
-        .unwrap_or_else(|| words_id(&evs[0].0.text));
+        .unwrap_or_else(|| words_id(&evs[0].0.line()));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
@@ -632,10 +644,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
-        words: evs
-            .iter()
-            .map(|(e, _)| agent_core::lines::fold_line(&e.text))
-            .collect(),
+        words: evs.iter().map(|(e, _)| e.line()).collect(),
     }
 }
 
@@ -860,6 +869,18 @@ mod tests {
     }
 
     #[test]
+    fn a_keyed_capture_joins_its_filing_by_the_key_not_by_refolding_its_text() {
+        let log = [
+            ev("10:00:00", r##""action":"added","from":"outbox","text":"#agent repair the gate latch","key":"fix the door","by":"ar-1","stage":"intake""##),
+            ev("10:00:31", r##""action":"filed","from":"demo","to":"demo","lane":"agent","text":"#agent fix the door","key":"fix the door","id":"de-1","by":"inbox-triage","stage":"intake""##),
+        ]
+        .join("\n");
+        let lines = build(&log);
+        assert_eq!(lines.len(), 1, "one line: {lines:?}");
+        assert_eq!(lines[0].id, "de-1");
+    }
+
+    #[test]
     fn the_landed_line_has_every_phase_in_order_with_its_records_linked() {
         let l = &build(&record())[2];
         let path: Vec<(&str, &str)> = l.steps.iter().map(|s| (s.phase, s.word.as_str())).collect();
@@ -972,8 +993,8 @@ mod tests {
     #[test]
     fn two_long_briefs_that_share_a_start_get_two_ids() {
         let brief = "check(watch): ".to_string() + &"the pool tripped ".repeat(8);
-        let a = words_id(&format!("{brief}on a"));
-        let b = words_id(&format!("{brief}on b"));
+        let a = words_id(&agent_core::lines::fold_line(&format!("{brief}on a")));
+        let b = words_id(&agent_core::lines::fold_line(&format!("{brief}on b")));
         assert_ne!(a, b);
         assert_eq!(words_id("short one"), "short one");
     }

@@ -41,9 +41,9 @@ fn step(name: &str) -> Option<&'static str> {
     steps().iter().copied().find(|s| *s == name)
 }
 
-/// An intake line's subject: its folded words ([`agent_core::lines::fold_line`]).
-fn line_key(text: &str) -> Key {
-    Key::Line(agent_core::lines::fold_line(text))
+/// An intake line's subject: its join key ([`Event::line_key`]).
+fn line_key(e: &Event) -> Key {
+    Key::Line(e.line_key())
 }
 
 /// The moves one event makes. The action-to-step table lives here and only here.
@@ -52,22 +52,22 @@ fn moves(e: &Event) -> Vec<Move> {
     let item = e.item.clone().filter(|i| !i.is_empty());
     let mv = |key, to, from| Move { key, to, from };
     match e.action.as_str() {
-        "added" if e.from == "outbox" => vec![mv(line_key(&e.text), Some("inbox"), None)],
+        "added" if e.from == "outbox" => vec![mv(line_key(e), Some("inbox"), None)],
         "moved" if e.from == "outbox" || e.from == "focus" => {
-            vec![mv(line_key(&e.text), Some("inbox"), None)]
+            vec![mv(line_key(e), Some("inbox"), None)]
         }
         "filed" => {
-            let mut v = vec![mv(line_key(&e.text), None, Some("inbox"))];
+            let mut v = vec![mv(line_key(e), None, Some("inbox"))];
             v.extend(id.map(|i| mv(Key::Row(i), Some("backlog"), None)));
             v
         }
-        "dup" => vec![mv(line_key(&e.text), None, Some("inbox"))],
-        "answered" if e.from == "outbox" => vec![mv(line_key(&e.text), None, Some("inbox"))],
+        "dup" => vec![mv(line_key(e), None, Some("inbox"))],
+        "answered" if e.from == "outbox" => vec![mv(line_key(e), None, Some("inbox"))],
         "added" => id
             .map(|i| vec![mv(Key::Row(i), Some("backlog"), None)])
             .unwrap_or_default(),
         // A drop with no row id is triage dropping an intake line, which leaves the inbox.
-        "dropped" if id.is_none() => vec![mv(line_key(&e.text), None, Some("inbox"))],
+        "dropped" if id.is_none() => vec![mv(line_key(e), None, Some("inbox"))],
         "done" | "dropped" | "archived" => id
             .map(|i| vec![mv(Key::Row(i), None, Some("backlog"))])
             .unwrap_or_default(),
@@ -780,9 +780,15 @@ mod tests {
     /// A line of tags alone has no words to key on, so it keys on its text: two such lines are two.
     #[test]
     fn a_line_of_tags_alone_is_its_own_subject() {
-        assert_eq!(line_key("#agent #high"), Key::Line("#agent #high".into()));
-        assert_ne!(line_key("#agent"), line_key("#p:ar #high"));
-        assert_eq!(line_key("#agent fix it"), line_key("fix it #high"));
+        let key = |t: &str| {
+            line_key(&Event {
+                text: t.into(),
+                ..Default::default()
+            })
+        };
+        assert_eq!(key("#agent #high"), Key::Line("#agent #high".into()));
+        assert_ne!(key("#agent"), key("#p:ar #high"));
+        assert_eq!(key("#agent fix it"), key("fix it #high"));
     }
 
     /// `left` and `refused` keep the line in its `## Inbox` for the next sweep, so neither is an
