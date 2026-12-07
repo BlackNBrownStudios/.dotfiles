@@ -338,7 +338,7 @@ fn a_state_and_an_arrow_say_their_question_from_the_registry() {
     let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
     assert_eq!(
         node_at(&r, "inbox").question.as_deref(),
-        Some("Where does a new line wait until triage files, drops or merges it?")
+        Some("Where does a new line wait until intake routes it?")
     );
     assert_eq!(
         link_at(&r, "dispatch").question.as_deref(),
