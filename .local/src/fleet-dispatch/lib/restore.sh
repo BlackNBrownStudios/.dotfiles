@@ -154,10 +154,12 @@ worker_wake() {
 # with their own older ts) and, for each stowed checkout a done line names a PR of, marks that
 # checkout pending on every roster host, this one included (the host that merged pulls again and
 # finds it current). Pending pairs live in <cursor dir>/pull.pending as `<host> <pub|priv>` lines;
-# each read launches every pair (pull_one) and keeps only those that did not start, so a laptop
-# asleep pulls once when it answers. A host gone from the roster is dropped.
+# each read launches every pair (pull_one) and keeps those that did not start: one whose host did not
+# answer until it does, so a laptop asleep pulls once it is back, any other for PULL_TRIES reads, each
+# said, with a count as a third field. A host gone from the roster is dropped.
+PULL_TRIES=3   # mechanism: a start that fails on a host that answers is a fault to say, not a minute retry
 pull_live() {
-  local dir=$1 off size refs hosts h key new='' keep='' rc pairs=() pids=() i
+  local dir=$1 off size refs hosts h key fails new='' keep='' rc pairs=() pids=() i
   local ofile="$dir/pull.offset" pfile="$dir/pull.pending"
   size=$(stat -c %s "$NOTES_INGEST" 2>/dev/null) || return 0
   off=$(cat "$ofile" 2>/dev/null)
@@ -171,7 +173,7 @@ pull_live() {
   hosts=$({ echo "$FLEET_HOST"; fleet_peers; } | awk 'NF && !s[$0]++')
   if [ "$off" -lt "$size" ]; then
     refs=$(ingest_bytes "$off" "$((size - off))" | grep -F '"action":"done"' |
-      jq -r 'select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#")) | ascii_downcase' 2>/dev/null |
+      jq -rR 'fromjson? | select(.action == "done") | .pr // empty | split(" ")[] | select(contains("#")) | ascii_downcase' 2>/dev/null |
       cut -d'#' -f1)
     for key in pub priv; do
       case $key in pub) h=$(origin_repo "$PUB") ;; priv) h=$(origin_repo "$PRIV") ;; esac || continue
@@ -181,15 +183,23 @@ pull_live() {
   fi
   # Written before the launches, so a record killed mid-launch leaves them pending, not lost.
   mapfile -t pairs < <({ cat "$pfile" 2>/dev/null; printf '%s' "$new"; } |
-    awk 'NR == FNR { if (NF) live[$0] = 1; next } NF == 2 && ($1 in live) && !s[$0]++' <(printf '%s\n' "$hosts") -)
+    awk 'NR == FNR { if (NF) live[$0] = 1; next } NF >= 2 && ($1 in live) && !s[$1 " " $2]++' <(printf '%s\n' "$hosts") -)
   { [ "${#pairs[@]}" -eq 0 ] || printf '%s\n' "${pairs[@]}"; } > "$pfile"
   echo "$size" > "$ofile"
-  for i in "${!pairs[@]}"; do pull_one "${pairs[$i]% *}" "${pairs[$i]#* }" & pids[i]=$!; done
+  for i in "${!pairs[@]}"; do read -r h key _ <<<"${pairs[$i]}"; pull_one "$h" "$key" & pids[i]=$!; done
   for i in "${!pairs[@]}"; do
     rc=0; wait "${pids[$i]}" || rc=$?
     [ "$rc" -ne 0 ] || continue
-    keep+="${pairs[$i]}"$'\n'
-    [ "$rc" -eq 255 ] || say "record: dotfiles-autopull of ${pairs[$i]#* } on ${pairs[$i]% *} failed to start (rc $rc); the next read tries again"
+    read -r h key fails <<<"${pairs[$i]}"
+    # A host that did not answer is asleep or away: tried on every read until it does, quietly.
+    [ "$rc" -ne 255 ] || { keep+="${pairs[$i]}"$'\n'; continue; }
+    fails=$(( ${fails:-0} + 1 ))
+    if [ "$fails" -lt "$PULL_TRIES" ]; then
+      keep+="$h $key $fails"$'\n'
+      say "record: dotfiles-autopull of $key on $h failed to start (rc $rc); the next read tries again"
+    else
+      say "record: dotfiles-autopull of $key on $h failed to start $fails times (rc $rc); dropped; run there: dotfiles-autopull --now ~/$(stowed_rel "$key")"
+    fi
   done
   printf '%s' "$keep" > "$pfile"
   return 0
@@ -198,6 +208,9 @@ pull_live() {
 # ingest_bytes <offset> <count> -- <count> bytes of the record from <offset>, read whole (no pipe to cut short).
 ingest_bytes() { dd if="$NOTES_INGEST" iflag=skip_bytes,count_bytes skip="$1" count="$2" status=none; }
 
+# stowed_rel <pub|priv> -> that stowed checkout's path under $HOME, the same on every host.
+stowed_rel() { if [ "$1" = pub ]; then echo "${PUB_STOWED#"$HOME"/}"; else echo "${PRIV_STOWED#"$HOME"/}"; fi; }
+
 # pull_one <host> <pub|priv> -- start `dotfiles-autopull --now <checkout> --bg` on <host>; rc is the
 # launch's (255: the host did not answer). Here, a oneshot unit's cgroup is killed when it stops, so
 # under systemd the pass starts in a scope of its own (agent-ask's detach), with --collect: a stop
@@ -205,14 +218,16 @@ ingest_bytes() { dd if="$NOTES_INGEST" iflag=skip_bytes,count_bytes skip="$1" co
 # again (ar-6516). On a peer the checkout is named under that host's $HOME, and --bg detaches it there.
 pull_one() {
   local h=$1 dir rel autopull=${DOTFILES_AUTOPULL:-$HERE/dotfiles-autopull} wrap=()
-  if [ "$2" = pub ]; then dir=$PUB rel=${PUB_STOWED#"$HOME"/}; else dir=$PRIV rel=${PRIV_STOWED#"$HOME"/}; fi
+  if [ "$2" = pub ]; then dir=$PUB; else dir=$PRIV; fi
+  rel=$(stowed_rel "$2")
   if [ "$h" = "$FLEET_HOST" ]; then
     [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
     "${wrap[@]}" "$autopull" --now "$dir" --bg </dev/null >/dev/null 2>&1
   else
     # shellcheck disable=SC2016 # the peer's shell expands $HOME
-    fleet_host_run "$h" sh -c 'command -v dotfiles-autopull >/dev/null || exit 127; exec dotfiles-autopull --now "$HOME/$1" --bg' \
-      pull "$rel" </dev/null >/dev/null 2>&1
+    # Backgrounded there too: with no setsid (macOS) --bg runs the pass inline and would hold this read.
+    fleet_host_run "$h" sh -c 'command -v dotfiles-autopull >/dev/null || exit 127
+      nohup dotfiles-autopull --now "$HOME/$1" --bg </dev/null >/dev/null 2>&1 &' pull "$rel" </dev/null >/dev/null 2>&1
   fi
 }
 

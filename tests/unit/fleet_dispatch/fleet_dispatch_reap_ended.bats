@@ -566,9 +566,17 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   touch "$NOTES_FIXTURE/down"
   echo '{"ts":"2026-11-23T22:00:00-08:00","action":"done","pr":"Me/.dotfiles#5"}' >> "$NOTES_INGEST"
   run pull_live "$dir"
-  assert_output --partial "record: dotfiles-autopull of pub on state failed to start"
+  assert_output --partial "record: dotfiles-autopull of pub on state failed to start (rc 1); the next read tries again"
   NOTES_FIXTURE="$SANDBOX/hp" assert_called "dotfiles-autopull --now $HOME/.dotfiles --bg"
-  assert_equal "$(cat "$dir/pull.pending")" 'state pub'
+  assert_equal "$(cat "$dir/pull.pending")" 'state pub 1'
+  # A new landing for a pair already pending keeps its count; one that keeps failing is said and dropped.
+  echo '{"ts":"2026-11-23T22:01:00-08:00","action":"done","pr":"Me/.dotfiles#55"}' >> "$NOTES_INGEST"
+  run pull_live "$dir"
+  assert_equal "$(cat "$dir/pull.pending")" 'state pub 2'
+  run pull_live "$dir"
+  assert_output --partial "record: dotfiles-autopull of pub on state failed to start 3 times (rc 1); dropped; run there: dotfiles-autopull --now ~/.dotfiles"
+  [ ! -s "$dir/pull.pending" ] || fail "a pair past its tries stayed pending: $(cat "$dir/pull.pending")"
+  echo 'state pub 1' > "$dir/pull.pending"
   rm "$NOTES_FIXTURE/down"; : > "$NOTES_FIXTURE/calls.log"
   run pull_live "$dir"
   assert_called "autopull --now $pub --bg"
@@ -578,9 +586,11 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   printf '%s' '{"ts":"2026-11-23T22:20:00-08:00","action":"done","pr":"Me/.dot' >> "$NOTES_INGEST"
   run pull_live "$dir"
   assert_not_called "autopull --now $SANDBOX/dot"
-  printf '%s\n' 'files-private#7"}' >> "$NOTES_INGEST"
+  # A line jq cannot read drops no done line after it.
+  printf '%s\n' 'files-private#7"}' 'not json {' '{"ts":"2026-11-23T22:21:00-08:00","action":"done","pr":"Me/.dotfiles#8"}' >> "$NOTES_INGEST"
   run pull_live "$dir"
   assert_called "autopull --now $priv --bg"
+  assert_called "autopull --now $pub --bg"
   # Under a unit the pull here starts in a scope that unloads if a stop kills systemd-run before the
   # manager attaches it, so a lost start leaves no failed run-p*.scope for triage (ar-6516).
   stub systemd-run 'echo "systemd-run $*" >> "$NOTES_FIXTURE/calls.log"'

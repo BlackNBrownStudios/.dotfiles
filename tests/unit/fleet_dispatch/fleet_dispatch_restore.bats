@@ -509,7 +509,8 @@ case "${@: -1}" in *awk*) eval "${@: -1}" ;; *dotfiles-autopull*) echo "pulled o
   echo '{"ts":"2026-12-07T14:01:00.000000000-08:00","action":"done","pr":"Me/.dotfiles#8165","stage":"backlog"}' >> "$f"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" record
   assert_success
-  assert_called "pulled on hp: 'sh' '-c' 'command -v dotfiles-autopull >/dev/null || exit 127; exec dotfiles-autopull --now \"\$HOME/\$1\" --bg' 'pull' '.dotfiles'"
+  assert_called "pulled on hp: 'sh' '-c' 'command -v dotfiles-autopull >/dev/null || exit 127"
+  assert_called "nohup dotfiles-autopull --now \"\$HOME/\$1\" --bg </dev/null >/dev/null 2>&1 &' 'pull' '.dotfiles'"
   assert_called "autopull here --now $DOTFILES --bg"
   # One pass pulls it once: the next record reads nothing new.
   : > "$NOTES_FIXTURE/calls.log"
