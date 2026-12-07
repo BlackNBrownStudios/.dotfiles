@@ -212,7 +212,7 @@ test("a picked state opens its moves, the subline another page owns and its prob
   const html = drawStrip(rail(), null, "running");
   assert.match(html, /class="rnode sel" data-rail="running"/);
   assert.match(html, /<div class="ract"><a class="glink" href="#flow\/state\?s=running&amp;only=waiting">7 waiting<\/a><\/div>/, "waiting is running's part: it opens running filtered to it, from the controls row");
-  assert.match(html, /<div class="rmoves" role="table"><span class="rmh">Leaves by<\/span><span class="rmh rmn">24h<\/span><span class="rmh">Path<\/span><span class="rmh">Switch<\/span><span>loop requeue<\/span><span class="rmn">64<\/span><span class="muted">running -&gt; up next<\/span><span class="muted">dispatch \(held\)<\/span>/, "the moves are one aligned grid");
+  assert.match(html, /<div class="rmoves"><span class="rmh">Leaves by<\/span><span class="rmh rmn">24h<\/span><span class="rmh">Path<\/span><span class="rmh">Switch<\/span><span>loop requeue<\/span><span class="rmn">64<\/span><span class="muted">running -&gt; up next<\/span><span class="muted">dispatch \(held\)<\/span>/, "the moves are one aligned grid");
   assert.doesNotMatch(drawStrip(rail(), null, "queued"), /requeue/, "a move sits on the state it leaves only");
   assert.match(html, /<details class="cfold" data-k="rprob:running" open><summary[^>]*>Problems, 24h <span class="n">11<\/span><\/summary>/, "the problems are a fold that starts open");
   assert.match(html, /<a class="rprob" href="#flow\/ucp-412" title="01:16  ucp-412  failed  died"><span class="rpt">01:16<\/span><span class="rpw"><b>failed<\/b> died<\/span><span class="rps">ucp-412<\/span><\/a>/, "time, what and why, then what it was about");
@@ -1202,13 +1202,17 @@ test("a failed read of the projects says so in the add dialog, and Add says it t
 test("the rail's head says its verdict line once, with that line's links; a stage's question heads its panel", () => {
   const LINE = "An urgent item sat ready too long.";
   const said = [{ line: LINE, tone: "bad", to: "#fleet/dispatch", run: "fleet-dispatch" }, { line: "22 more could start.", tone: "warn", to: "", run: "" }];
-  const r = rail({ links: { dispatch: { said, question: "What starts a session on a ready item?" } }, head: { text: `Bottleneck: dispatch, ${LINE}`, tone: "bad", key: "dispatch" } });
+  const r = rail({ links: { dispatch: { said, question: "What starts a session on a ready item?" } }, head: { text: `Bottleneck: dispatch, ${LINE}`, tone: "bad", key: "dispatch", said: 0 } });
   const h = drawStrip(r, null, "dispatch");
   assert.equal(h.split(LINE).length - 1, 1, "the head's line is said once");
   assert.match(h, /Bottleneck: dispatch, An urgent item sat ready too long\. <a class="glink" href="#fleet\/dispatch">open<\/a>/, "the head carries the line's open link");
   assert.equal((h.match(/data-abar="flow:fleet-dispatch"/g) || []).length, 1, "and its Run now, once");
   assert.match(h, /<b>dispatch<\/b> 22 more could start\./, "the other lines stay");
   assert.match(h, /<div class="muted fq">What starts a session on a ready item\?<\/div>/);
+  // NEGATIVE CONTROL: the same head text with no said index matches nothing, so both lines show
+  // and the head has no links: the match is hub-core's index, never the sentence.
+  const bare = drawStrip(rail({ links: { dispatch: { said } }, head: { text: `Bottleneck: dispatch, ${LINE}`, tone: "bad", key: "dispatch" } }), null, "dispatch");
+  assert.equal(bare.split(LINE).length - 1, 2);
   // NEGATIVE CONTROL: a head built from no said line (a held link) leaves every said line in place.
   const held = drawStrip(rail({ links: { dispatch: { said } } }), null, "dispatch");
   assert.equal(held.split(LINE).length - 1, 1);

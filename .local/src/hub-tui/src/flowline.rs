@@ -664,6 +664,7 @@ mod tests {
                 text: "Bottleneck: dispatch paused.".into(),
                 tone: Level::Warn,
                 key: "dispatch".into(),
+                said: None,
             }),
             open: "dispatch".into(),
             as_of: Some("09:41".into()),

@@ -330,6 +330,9 @@ pub struct Head {
     pub tone: Level,
     /// The state or link it names, which starts open.
     pub key: String,
+    /// The index in that entry's `said` of the verdict line it repeats, when it came from one:
+    /// a surface draws that line's links on the head and skips the line below it.
+    pub said: Option<usize>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -779,6 +782,7 @@ fn head(text: String, tone: Level, key: &str) -> Head {
         text,
         tone,
         key: key.to_string(),
+        said: None,
     }
 }
 
@@ -867,14 +871,18 @@ fn said_ranks<'a>(
     label: &'a str,
     said: &'a [Said],
 ) -> impl Iterator<Item = Ranked> + 'a {
-    said.iter().filter_map(move |l| {
+    said.iter().enumerate().filter_map(move |(i, l)| {
         let (rank, order) = match l.tone {
             Level::Bad => (2, 3.0),
             Level::Warn => (1, -1.0),
             _ => return None,
         };
         let text = format!("Bottleneck: {label}, {}", l.line);
-        Some((rank, order, head(text, l.tone, key)))
+        let h = Head {
+            said: Some(i),
+            ..head(text, l.tone, key)
+        };
+        Some((rank, order, h))
     })
 }
 

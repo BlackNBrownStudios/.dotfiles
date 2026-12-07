@@ -750,6 +750,11 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
             "dispatch"
         )
     );
+    // The head names the verdict line it repeats, so a surface draws it once.
+    let said = &link_at(&r, "dispatch").said;
+    assert_eq!(said[h.said.unwrap()].line, "No pass in 40m.");
+    // NEGATIVE CONTROL: a head from a bound, not a verdict line, names none.
+    assert_eq!(calm.head.as_ref().unwrap().said, None);
 }
 
 #[test]

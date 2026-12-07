@@ -140,7 +140,7 @@ function railMoves(moves) {
   if (!moves.length) return "";
   const row = (m) => `<span>${esc(m.kind)} ${esc(m.label)}</span><span class="rmn">${esc(m.count ?? "-")}</span>` +
     `<span class="muted">${esc(m.path)}</span><span class="muted">${m.switch ? esc(m.switch) + (m.held ? " (held)" : "") : ""}</span>`;
-  return `<div class="kb-scroll"><div class="rmoves" role="table"><span class="rmh">Leaves by</span><span class="rmh rmn">24h</span>` +
+  return `<div class="kb-scroll"><div class="rmoves"><span class="rmh">Leaves by</span><span class="rmh rmn">24h</span>` +
     `<span class="rmh">Path</span><span class="rmh">Switch</span>${moves.map(row).join("")}</div></div>`;
 }
 
@@ -204,9 +204,9 @@ const saidRow = (who, l, text) => `<div class="cline qverdict ${toneClass(l.tone
 // The verdict line the head was built from (hub-core `said_ranks`: `Bottleneck: <label>, <line>`).
 function railHeadSaid(r, walk) {
   const h = r?.head;
-  if (!h) return null;
-  for (const [e] of walk) for (const l of e.said || []) if (e.key === h.key && h.text === `Bottleneck: ${e.label}, ${l.line}`) return l;
-  return null;
+  if (h?.said == null) return null;
+  const e = walk.map(([x]) => x).find((x) => x.key === h.key);
+  return e?.said?.[h.said] || null;
 }
 // The rail's one worst thing, in its tone, with the links of the line it came from.
 function railHeadLine(r) {
