@@ -1,7 +1,7 @@
 ---
 name: sprint
 description: >-
-  Run a project sprint on the notes board: lock one for N hours, check it, take a mid-sprint ask, read the cut score. Use for "set up a sprint", "is the sprint set up", "lock a sprint". Fix or re-send a cut: release.
+  Run a project sprint on the notes board: lock one for N hours, check it, mid-sprint asks, the cut score. Use for "set up a sprint", "is the sprint set up", "lock a sprint". Fix or re-send a cut: release.
 metadata:
   category: workstreams
   tags: [sprint, release-window, notes, board]

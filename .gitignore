@@ -85,7 +85,7 @@ Media/Music
 # settings.json names a custom theme by slug, so the theme file has to travel with
 # it or "custom:ember" resolves to nothing on every other machine.
 !.claude/themes/
-# Path-scoped rules for sessions in this repo (CLAUDE.md "Path-scoped rules"): text moved out of the
+# Path-scoped rules for sessions in this repo (AGENTS.md "Path-scoped rules"): text moved out of the
 # public CLAUDE.md, so as public as it.
 !.claude/rules/
 # .mcp.json (personal MCP endpoints) lives in the private overlay.
