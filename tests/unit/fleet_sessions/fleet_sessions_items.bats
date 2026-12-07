@@ -222,6 +222,7 @@ load 'common'
 
 @test "an open PR another open item names in its pr: is handed to it: DONE naming the item, close --self now (ar-5184)" {
   # 2026-11-24: agent-60 handed red #3320 to the re-gate item ucp-3413 and read STALLED CI red, close --self keep
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
   local h='handed:ucp-3413 pr 9'
   run b idle 0 0 0 30 1 0 2 9 OPEN FAIL 1 - - - - - - - "$h"
   assert_output 'DONE PR #9 handed to item ucp-3413, which owns it'
@@ -308,6 +309,49 @@ load 'common'
   assert_output 'review:a pr 9'
   run handed_item - - MERGED "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
   [ "$output" = - ]
+}
+
+@test "an open PR a gated board row names was handed back to that row: DONE naming it, close --self now (ar-8167)" {
+  # 2026-12-03: agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600 and read keep forever
+  CACHE="$SANDBOX/pass"; mkdir -p "$CACHE"
+  git init -q "$SANDBOX/c"; git -C "$SANDBOX/c" remote add origin 'git@github.com:O/c.git'
+  local q; q="$(jq -nc '{slug: "own", state: "done", pr: "o/c#9"}')"
+  jq -n '{rows: [
+    {id: "u1", state: "open", tags: ["size/s"], text: "land o/c#9"},
+    {id: "w1", state: "open", tags: ["pr/o/c/9"], text: "follow-up once o/c#9 lands #pr/o/c/9"},
+    {id: "x1", state: "open", tags: ["after/x"], text: "t", details: ["land other/c#9, c-d#9 and c#90"]},
+    {id: "d1", state: "done", tags: ["after/x"], text: "land o/c#9"},
+    {id: "db-527", state: "open", tags: ["at/2026-12-04/0600"], text: "feat(gameplay): dive", details: ["land unity branch and C#9 once the gate clears"]}]}' \
+    > "$CACHE/board.json"
+  run pr_owner "$q" "$SANDBOX/c" - 9
+  assert_output 'row:db-527'
+  # an open item that names it outranks the row; a sibling PR is read in its own repo, a full name or a pull URL names it
+  run pr_owner "$(jq -nc '{slug: "ucp-3413", state: "queued", pr: "o/c#9"}')" "$SANDBOX/c" - 9
+  assert_output 'ucp-3413'
+  run gated_row_owner o/s 4
+  assert_output ''
+  jq '.rows += [{id: "s1", state: "open", tags: ["hold/gpu"], text: "t", details: ["https://github.com/O/S/pull/4"]}]' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
+  run gated_row_owner o/s 4
+  assert_output 'row:s1'
+  run handed_item 'moved:db-527 moved on (cancelled)' moved OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  assert_output 'handed:row:db-527 pr 9'
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  assert_output 'handed:row:db-527 pr 9'
+  local h='handed:row:db-527 pr 9'
+  run b idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
+  assert_output 'DONE PR #9 handed back to board row db-527, which owns it'
+  session_finished idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h"
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - "$h")" ]
+  [ "$(SELF=s1 verdict '{session_id: "s1", bucket: "DONE", idle_min: 30, reason: "PR #9 handed back to board row db-527, which owns it"}' | cut -d: -f1)" = now ]
+  # no new owner: a row with no gate, one gated on the PR itself, a closed one, or one naming another repo or number;
+  # the PR stays the session's and reads green, not merged
+  jq '.rows |= map(select(.id != "db-527"))' "$CACHE/board.json" > "$CACHE/b" && mv "$CACHE/b" "$CACHE/board.json"
+  run pr_owner "$q" "$SANDBOX/c" - 9
+  assert_output ''
+  run handed_item - - OPEN "$q" "$SANDBOX/c" - 9 0 1 - sid-9 lab:s1
+  [ "$output" = - ]
+  run b idle 0 0 0 30 1 0 2 9 OPEN PASS 1 - - - - - - - -
+  assert_output 'STALLED PR #9 green, not merged'
 }
 
 @test "item_of: sessions: matches by Claude session, session: only for a lone claude, a done one only after it started" {

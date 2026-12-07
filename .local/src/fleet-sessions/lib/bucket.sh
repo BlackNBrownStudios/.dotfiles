@@ -18,7 +18,8 @@
 #                 own:<slug>[,<slug>...] while one runs here, moved:<slug> (<where>) once it is done,
 #                 requeued or running in another session, here:<slug> waiting here,
 #                 review:<slug> pr <n|-> parked here in review (<n>, the item's PR, is handed off),
-#                 handed:<slug> pr <n> when another open item names the open PR in its pr: (handed_item), or ->
+#                 handed:<slug> pr <n> when another open item names the open PR in its pr: (handed_item), handed:row:<id> pr <n>
+#                 when a gated board row names it (handed back), or ->
 #                [<landing wait: "train #T", the open landing train the OPEN PR rides (train_of), "the landing queue" (queued_in),
 #                 "slot holder #H", the PR whose slot refused it (slot_refuser), "lapsed train #T" when nothing lands
 #                 that train (train_landing), the item's validate wait or "failed <validate slug>" (validate_hold), or ->]
@@ -640,6 +641,7 @@ bucket_facts() {
       if handed_off "$item" "$pr" "$dirty" "$inpr" "${17:--}"; then
         local slug="${item#*:}"; slug="${slug%% *}"; local why="PR #$pr parked for review, its item $slug owns it"
         [[ "$item" != handed:* ]] || why="PR #$pr handed to item $slug, which owns it"
+        [[ "$item" != handed:row:* ]] || why="PR #$pr handed back to board row ${slug#row:}, which owns it"
         case "$phases" in
           -|none) echo "DONE $why" ;;
           missing) echo "STALLED $why, its plan file is missing" ;;
@@ -734,7 +736,7 @@ pr_left() {
 # running in the background. The PR is its parked item's (item_of's "review:<slug> pr <n>", the item's own pr:),
 # which fleet-dispatch's reap owns once the session ends (own_parked_pr gives a red one a fix-ci session and a
 # green one a lander), or an open item's that names it in its pr: (pr_owner, collect's "handed:<slug> pr <n>"),
-# such as a re-gate item it was handed to. Either way it is no longer the session's to finish: agent-60 handed
+# such as a re-gate item it was handed to, or a gated board row's (pr_owner's row:<id>, the PR handed back to it). Either way it is no longer the session's to finish: agent-60 handed
 # red #3320 to ucp-3413 and read STALLED CI red, close --self keep, so it could never wind down (ar-5184).
 handed_off() {
   [[ "$1" == review:*" pr "* || "$1" == handed:*" pr "* ]] && [ "${1##* pr }" = "${2##*#}" ] && [ "$3" = 0 ] && [ "$4" = 1 ] \
@@ -743,7 +745,8 @@ handed_off() {
 
 # handed_item <item_of's answer> <its relation> <pr state> <queue lines: q_row> <clone|-> <sibling repo|-> <pr> <dirty>
 # <in_pr> <job> <session id> <server:tmux session> -> the item the bucket reads: handed:<slug> pr <n> when the PR is
-# open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a re-gate item it was handed to),
+# open, the answer is - or moved:, pr_owner names an open item whose pr: lists it (a re-gate item it was handed to) or
+# a gated board row that names it (handed:row:<id>, ar-8167),
 # and handed_off passes on it, so the row reads the PR as that item's (ar-5184); else the answer, so a moved: one keeps
 # its relation everywhere the PR is still this session's (validate_failed_bucket, work_blockers).
 handed_item() {
@@ -753,7 +756,8 @@ handed_item() {
 }
 
 # pr_owner <queue lines: q_row> <clone|-> <sibling repo|-> <pr> [<session id> <server:tmux session>] -> the slug of the first
-# open item (queued, running, waiting or review) whose pr: lists <repo>#<pr>, else nothing. <repo> is the sibling repo of a
+# open item (queued, running, waiting or review) whose pr: lists <repo>#<pr>, else row:<id> of a gated board row that names
+# it (gated_row_owner: the PR was handed back to its row), else nothing. <repo> is the sibling repo of a
 # PR sibling_pr found, else the clone's origin, compared case-insensitively; a bare pr: number names no repo and so no PR
 # here. An item running, waiting or parked in this session (item_of's here rule: its session:, or its sessions: with no
 # session:) is this session's own even when item_of could not join it, so it owns nothing here.
@@ -762,7 +766,9 @@ pr_owner() {
   local repo="${3:--}"
   [[ "${4:-}" =~ ^[0-9]+$ ]] || return 0
   if [ "$repo" = - ]; then [ "${2:--}" != - ] && repo="$(origin_repo "$2")" || return 0; fi
-  open_pr_owner "${repo,,}#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
+  local o; o="$(open_pr_owner "${repo,,}#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1")"
+  [ -n "$o" ] || o="$(gated_row_owner "${repo,,}" "$4")"
+  [ -z "$o" ] || printf '%s\n' "$o"
 }
 
 # salvaged_here <queue lines: q_row> <slug> <dir> -> exit 0 when the item that moved on from this session carries this

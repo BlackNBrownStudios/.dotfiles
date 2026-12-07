@@ -178,6 +178,21 @@ board_feed() {
   cat "$CACHE/board.json"
 }
 
+# gated_row_owner <owner/repo, lowercased> <pr> -> row:<id> of the first open board row that waits on a gate (BOARD_GATED_JQ)
+# and names the PR in its text or details, as <owner/repo>#<pr>, <repo>#<pr> or its .../<owner/repo>/pull/<pr> URL, else
+# nothing. A row a session handed its PR back to (agent-queue return --gate, the row's brief naming the PR) owns it until
+# its gate clears and a run of it lands the PR. A row gated pr/<owner>/<repo>/<pr> waits on that PR (a follow-up filed
+# behind it), so it owns nothing, whatever its text names. One board read a pass (board_feed). Why: agent-20 handed unity-core#1271 back to row db-527 behind
+# at/2026-12-04/0600 and read keep forever (ar-8167).
+gated_row_owner() {
+  [[ "${2:-}" =~ ^[0-9]+$ ]] && [[ "${1:-}" == */* ]] || return 0
+  board_feed | jq -r --arg r "$1" --arg n "$2" "$BOARD_GATED_JQ"'($r | gsub("\\."; "\\.")) as $e | ($e | sub("^[^/]*/"; "")) as $b
+    | "(^|[^a-z0-9_./-])(\($e)|\($b))#\($n)([^0-9]|$)|/\($e)/pulls?/\($n)([^0-9]|$)" as $re
+    | first(.rows[]? | select(.state == "open" and (.id // "") != "" and gated and (any(.tags[]?; . == "pr/\($r)/\($n)") | not))
+      | select([.text // "", ((.details // []) | if type == "array" then join("\n") else tostring end)] | join("\n")
+        | ascii_downcase | test($re)) | "row:" + .id) // empty' 2>/dev/null
+}
+
 # critical_rows <row id> -> the open #high and #urgent board rows gated #after/<row id>, as "<id> #<priority>"
 # joined by commas, or nothing: the rows a session's held PR keeps waiting, so a green PR held by the landing slot
 # reads as their critical path (ar-3761: on 2026-11-19 P1 #2935 read WORKING in the slot while ucp-2712 waited 5h).

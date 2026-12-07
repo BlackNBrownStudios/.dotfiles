@@ -367,6 +367,32 @@ reviewer_item() {
   [[ "$(jq -r .close.why <<<"$output")" == "land it: PR #9 open, CI "* ]]
 }
 
+@test "end to end: a session whose open PR a gated board row names reads close; one whose PR has no new owner keeps (ar-8167)" {
+  # agent-20 handed unity-core#1271 back to row db-527 behind at/2026-12-04/0600; close --self read keep forever
+  bats_require_minimum_version 1.5.0
+  landed_fixture
+  export FLEET_MAIN_TTL=0 MAIN_CACHE="$SANDBOX/cache"
+  panel "$SANDBOX/wt"
+  ledger feat/x '[]'; open_pr PASS
+  # the clone's origin is a local path: origin_repo reads its last two parts as <owner>/<repo>
+  local repo; repo="$(sed -E 's#\.git$##; s#.*/([^/]+/[^/]+)$#\1#' <<<"$SANDBOX/origin.git")"
+  jq -n --arg t "handed back: land ${repo}#9 once the gate clears" \
+    '{rows: [{project: "dodginballs", id: "db-527", state: "open", tags: ["at/2026-12-04/0600"], text: "feat(gameplay): dive", details: [$t]}], done: []}' \
+    > "$NOTES_FIXTURE/board.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -c '[.bucket, .reason, .close.verdict]' <<<"$output")" = '["DONE","PR #9 handed back to board row db-527, which owns it","now"]' ]
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_success
+  assert_output --regexp '^now: '
+
+  # negative control: the row gone, nobody else owns the PR, so it is still the session's to land
+  rm "$NOTES_FIXTURE/board.json"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self sid-9
+  assert_failure 1
+  assert_line --index 0 --partial 'keep: land it: PR #9 open'
+}
+
 @test "end to end: a clone on a Forgejo host, or a GitHub mirror of one, the PR store does not list is never an unreadable source (ar-1116)" {
   landed_fixture
   export SO_FORGEJO_HOSTS='git.example.lan git.example.test'
