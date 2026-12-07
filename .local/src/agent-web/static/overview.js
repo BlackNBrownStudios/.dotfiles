@@ -19,7 +19,7 @@ const ovst = { data: null, err: null, secs: null, secsErr: null, dir: null, dirE
 function siteHref(site) {
   const to = SITE && SITE.origins && SITE.origins[site];
   if (to && to !== location.origin) return to + "/";
-  return "#" + (TAB_NAMES.find((n) => TAB_SITE[n] === site) || HOME_TAB);
+  return hrefTo("tab", TAB_NAMES.find((n) => TAB_SITE[n] === site) || HOME_TAB);
 }
 const siteHost = (site) => { const to = SITE && SITE.origins && SITE.origins[site]; return to ? to.replace(/^https?:\/\//, "") : ""; };
 
