@@ -48,8 +48,9 @@ fn one_line(text: &str) -> String {
 const HEALTH_EXIT: i32 = 3;
 
 /// Why `text` is health work, not a nice-to-have, or `None`. Health work closes a named
-/// stage-standard criterion, adds a test for shipped behaviour that has none, or fixes a CI, perf
-/// or alerting fault backed by a number; the human wants all of it done, so it never goes to
+/// stage-standard criterion, adds a test for shipped behaviour that has none, fixes a CI, perf
+/// or alerting fault backed by a number, or fixes a security fault or broken behaviour (no number
+/// needed; ar-7912); the human wants all of it done, so it never goes to
 /// `improvements.md` (2026-11-24: 100 such rows were moved there and restored by hand). A false
 /// positive keeps one row on the board; a false negative loses the work, so the lists lean wide.
 fn health(text: &str) -> Option<&'static str> {
@@ -125,8 +126,73 @@ fn health(text: &str) -> Option<&'static str> {
     if measured && fault {
         return Some("fixes a CI, perf or alerting fault with a number");
     }
+    let stem = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
+    if VULN.iter().any(|p| has(p)) || (SECRET.iter().any(|p| has(p)) && stem(&EXPOSED)) {
+        return Some("fixes a security fault");
+    }
+    if BROKEN.iter().any(|p| has(p)) || stem(&BROKEN_STEMS) {
+        return Some("fixes broken behaviour");
+    }
     None
 }
+
+// A security fault needs no number: one leaked key is the fault (pmp-345, a Square bearer token
+// logged to pmp-api.log on the prod path, sat in improvements.md on no board). A secret counts only
+// next to the way it got out, so `a token count chip` stays a nicety.
+const SECRET: [&str; 8] = [
+    "token",
+    "bearer",
+    "credential",
+    "password",
+    "secret",
+    "api key",
+    "private key",
+    "session cookie",
+];
+const EXPOSED: [&str; 11] = [
+    "leak",
+    "expos",
+    "logged",
+    "logging",
+    "logs",
+    "plaintext",
+    "unredact",
+    "unencrypt",
+    "committed",
+    "print",
+    "served",
+];
+const VULN: [&str; 10] = [
+    "auth bypass",
+    "bypasses auth",
+    "authentication bypass",
+    "sql injection",
+    "command injection",
+    "xss",
+    "csrf",
+    "ssrf",
+    "path traversal",
+    "privilege escalation",
+];
+// Behaviour broken now, said as such. `breaks`, `logs twice` and `restarts` are left out: the
+// intake gate's negative controls are rows like those that block nobody.
+const BROKEN: [&str; 14] = [
+    "fails",
+    "failed",
+    "failing",
+    "hangs",
+    "stuck",
+    "regressed",
+    "unusable",
+    "data loss",
+    "loses data",
+    "does not work",
+    "doesn t work",
+    "not working",
+    "no longer works",
+    "is down",
+];
+const BROKEN_STEMS: [&str; 5] = ["broke", "crash", "panic", "corrupt", "deadlock"];
 
 /// Append `- <text>` to `file` in `dir`, the header first when the file is new. `Ok(false)`
 /// when the line is already there, so a retried write adds nothing. Any `file` but
@@ -362,6 +428,16 @@ mod tests {
             ("build performance dropped 30% on the nightly", "stem"),
             ("3 timeouts a day in the sweep", "stem"),
             ("add tests for the parser", "plural"),
+            // ar-7912: a security fault or broken behaviour needs no number (pmp-345).
+            (
+                "Square bearer token logged to pmp-api.log on the prod path",
+                "security",
+            ),
+            ("the api key is printed in the deploy output", "security"),
+            ("an auth bypass on the admin route", "security"),
+            ("the export crashes on an empty board", "broken"),
+            ("saving a note fails and loses data", "broken"),
+            ("the hub is down after a reload", "broken"),
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -383,6 +459,12 @@ mod tests {
             "add testimonial carousel, up to standardize labels",
             "memory icon for the 3 settings tabs",
             "alert dialog redesign (2026-11-24)",
+            "tidy the help text wording",
+            // a secret named with no way out, and a fault word with no fault
+            "a token count chip on the usage tab",
+            "a show password toggle on the login form",
+            "the menu logs twice",
+            "a reaped item restarts",
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -390,7 +472,7 @@ mod tests {
                 "{text}"
             );
         }
-        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 6);
+        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 11);
         let _ = fs::remove_dir_all(&root);
     }
 
