@@ -104,7 +104,7 @@ mod tests {
     fn gathered() -> Gathered {
         let ev = |ts: &str, rest: &str| format!(r#"{{"ts":"2026-11-30T{ts}-08:00",{rest}}}"#);
         let log = [
-            ev("10:00:00", r#""action":"capped","from":"demo","lane":"agent","text":"a check","why":"demo has taken its 10 new agent rows for today","stage":"intake""#),
+            ev("10:00:00", r#""action":"capped","from":"demo","lane":"agent","text":"a check","why":"demo's board is full: 20 rows wait to start","stage":"intake""#),
             ev("10:10:00", r#""action":"filed","from":"demo","to":"demo","lane":"agent","text":"a fix","id":"de-1","stage":"intake""#),
         ]
         .join("\n");
@@ -134,7 +134,7 @@ mod tests {
         assert_eq!(v["rows"][0]["steps"][0]["tone"], "bad");
         assert_eq!(v["table"]["total"], 2);
         let q = Q {
-            iq: "daily".into(),
+            iq: "full board".into(),
             ..Q::default()
         };
         let v = shown(&g, &q);
@@ -142,7 +142,7 @@ mod tests {
         assert_eq!(
             v["rows"][0]["stopped"]
                 .as_str()
-                .map(|s| s.contains("10 new")),
+                .map(|s| s.contains("20 rows wait")),
             Some(true)
         );
     }
