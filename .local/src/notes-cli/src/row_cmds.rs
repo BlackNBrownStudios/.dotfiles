@@ -230,16 +230,18 @@ pub(super) fn ptask_add(
         origin,
         why,
         key,
+        owner,
         text,
     } = add
     else {
         unreachable!("ptask_add takes the add verb only");
     };
+    let owner = owner.as_deref().and_then(Lane::parse);
     project_tasks::add(
         prof,
         log,
         name,
-        &reasons::add_text(&text, why.as_deref())?,
+        &crate::agent_sheet::with_owner(&reasons::add_text(&text, why.as_deref())?, owner)?,
         &detail,
         to.as_deref(),
         want.as_deref(),

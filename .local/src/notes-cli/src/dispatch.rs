@@ -330,6 +330,10 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Owner { id, who } => {
+            let who = Lane::parse(&who).expect("clap takes human or agent only");
+            project_tasks::set_owner(prof, log, name, &id, who, writer)
+        }
         PtaskCmd::Unfile { why, query } => {
             project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
         }

@@ -543,7 +543,12 @@ struct FeedRow {
     profile: String,
     /// None for a Focus row: the daily cockpit belongs to the profile, not a project.
     project: Option<String>,
+    /// The sheet the row sits on, `human` or `agent`. Readers still write back through it
+    /// (`ptask --agent`, verdict keys), so it stays the file until the lane retires (ar-7683 P4).
     lane: &'static str,
+    /// The row's `#owner/<human|agent>` tag, `None` on a row with none, which its sheet owns:
+    /// who does the row is `owner // lane` (README "The task row", owner).
+    owner: Option<&'static str>,
     version: Option<String>,
     state: &'static str,
     /// The row's tag as its word; an epic's is its most urgent open row's, or `empty` with none
@@ -1042,16 +1047,22 @@ fn row_state(line: &str) -> &'static str {
 }
 
 /// A tag another feed field already carries (release, created, done, backlog, tier, worker,
-/// size, points, priority reason, requested), so `tags` leaves it out.
+/// size, points, priority reason, owner, requested), so `tags` leaves it out.
 fn is_field_tag(t: &str) -> bool {
     md::is_version_tag(t)
         || md::is_created_tag(t)
         || md::is_done_tag(t)
         || md::is_backlog_tag(t)
         || md::looks_like_tier(t)
-        || ["worker/", "size/", "pts/", crate::reasons::TAG]
-            .iter()
-            .any(|p| t.starts_with(p))
+        || [
+            "worker/",
+            "size/",
+            "pts/",
+            crate::reasons::TAG,
+            crate::agent_sheet::OWNER,
+        ]
+        .iter()
+        .any(|p| t.starts_with(p))
         || t == "requested"
 }
 
@@ -1081,6 +1092,7 @@ fn feed_row(
     let ask = all.iter().any(|t| t.starts_with("ask/"));
     let size = crate::projects::size_name(line);
     let (ty, area) = crate::projects::row_type_area(line).unzip();
+    let owner = crate::agent_sheet::owner_of(line).map(Lane::name);
     let (tags, tags_cased): (Vec<String>, Vec<String>) = all
         .into_iter()
         .zip(cased)
@@ -1090,6 +1102,7 @@ fn feed_row(
         profile: o.profile.to_string(),
         project: o.project.map(str::to_string),
         lane: o.lane,
+        owner,
         version: o.version.map(str::to_string),
         state: row_state(line),
         priority,
