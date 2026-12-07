@@ -711,7 +711,7 @@ fn cmd_projects_lifecycle(prof: &Prof, log: &Log, a: ProjectsArgs) -> Result<()>
             projects::migrate(prof, log, &n)?;
             lab_refresh::kick();
         }
-        (_, _, _, _, _, Some(n), ..) => projects::show_version(prof, &n)?,
+        (_, _, _, _, _, Some(n), ..) => projects::show_version(prof, &n, a.cut)?,
         (_, _, _, _, _, _, Some(n), ..) => projects::show_roadmap(prof, &n, a.json)?,
         (_, _, _, _, _, _, _, Some(n), ..) => {
             projects::show_agent_note(prof, &n, a.version.as_deref())?
