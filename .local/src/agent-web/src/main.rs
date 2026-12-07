@@ -28,6 +28,7 @@ mod epics;
 mod feed;
 mod fleet;
 mod focus;
+mod heap;
 mod hosts;
 mod infra;
 mod intake;
@@ -227,8 +228,11 @@ fn new_state(
     }
 }
 
-#[tokio::main]
-async fn main() -> Result<()> {
+fn main() -> Result<()> {
+    heap::runtime()?.block_on(serve())
+}
+
+async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
