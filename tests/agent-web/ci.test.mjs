@@ -154,12 +154,18 @@ const job = (i, o = {}) => ({
   name: `PlayMode ${i}`, class: "aws/on-demand", wait_text: "1m", took_text: "32m45", cost_text: "33m no rate", runner: "aws-burst-1-pool-2",
   steps_text: "checkout 2s, PlayMode 32m40", ...o,
 });
-const rdetail = (o = {}) => ({
-  key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: { role: "title", text: "#77 Tests red 46m" },
-  header: "end to end 46m | before first job 2m | runner time 1h42 | tested abc1234 | partial", coverage: "partial",
-  coverage_text: "partial: the archive holds 2 of the run's jobs so far", attempts: [1, 2],
-  jobs: [job(1), job(2, { class: "hosted", runner: "github-hosted" })], ...o,
-});
+// A served table summary of n rows over these columns, as hub_core::table::View::summary sends it.
+const tsum = (cols, n, o = {}) => ({ q: "", state: "", sort: "", dir: "", total: n, shown: n, states: [{ name: "all", n }], facets: [], columns: cols.map(bcol), ...o });
+const JOB_KEYS = ["job", "result", "class", "wait", "took", "cost", "runner"];
+const rdetail = (o = {}) => {
+  const d = {
+    key: { forge: "github.com", repo: "binks", id: 77, attempt: 2 }, title: { role: "title", text: "#77 Tests red 46m" },
+    header: "end to end 46m | before first job 2m | runner time 1h42 | tested abc1234 | partial", coverage: "partial",
+    coverage_text: "partial: the archive holds 2 of the run's jobs so far", attempts: [1, 2],
+    jobs: [job(1), job(2, { class: "hosted", runner: "github-hosted", conclusion: "success" })], ...o,
+  };
+  return { jobs_table: tsum(JOB_KEYS, d.jobs.length), ...d };
+};
 
 test("an opened run shows its header, every job, the steps and the coverage", async () => {
   detail = rdetail({ jobs: Array.from({ length: 130 }, (_, i) => job(i)) });
@@ -169,8 +175,9 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   const b = runs.innerHTML;
   assert.match(b, /<b>#77 Tests red 46m<\/b>/);
   assert.match(b, /end to end 46m \| before first job 2m/);
-  assert.equal((b.match(/<td data-label="job"/g) || []).length, 130, "every job, none capped");
-  assert.match(b, /<td data-label="cost" class="n">33m no rate<\/td>/, "a job with minutes and no rate says its minutes, never $0");
+  assert.equal((b.match(/<td class="wrap">PlayMode \d+<\/td>/g) || []).length, 130, "every job the page was sent, none capped here");
+  assert.match(b, /<td class="wrap">PlayMode 0<\/td><td class="muted">running<\/td>/, "a job with no conclusion yet is running");
+  assert.match(b, /<td class="n">32m45<\/td><td class="n">33m no rate<\/td>/, "a job with minutes and no rate says its minutes, never $0");
   assert.match(b, /<b>Steps<\/b>/);
   assert.match(b, /<b>Coverage<\/b> <span class="muted">partial<\/span>/);
   assert.match(b, /<b>Attempts<\/b> 1, 2/);
@@ -178,7 +185,29 @@ test("an opened run shows its header, every job, the steps and the coverage", as
   detail = rdetail();
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   await settled();
-  assert.match(runs.innerHTML, /<td data-label="runner" class="wrap muted">github-hosted<\/td><\/tr>/);
+  assert.match(runs.innerHTML, /<td>success<\/td><td class="muted">hosted<\/td>.*<td class="wrap muted">github-hosted<\/td><\/tr>/);
+  fire(runs, "click", { type: "click", target: brow(BKEY) });
+});
+
+// The search box of a table's bar, typed into: tblOf finds its block by data-tbl.
+const typed = (id, tbl, value) => ({ type: "input", target: { id, value, dataset: { tsearch: "" }, closest: (s) => (s === "[data-tbl]" ? { dataset: { tbl } } : null) } });
+
+test("an opened run's Jobs are a table of their own under the j keys, which a search re-reads the run's detail with", async () => {
+  detail = rdetail();
+  showBuilds();
+  fire(runs, "click", { type: "click", target: brow(BKEY) });
+  await settled();
+  assert.match(runs.innerHTML, /<div data-tbl="j"><div id="bldj-tiles"><\/div><div class="tqbar"><input id="bldj-q" data-tsearch/, "the Jobs bar sits in its own j block");
+  asked.length = 0;
+  fire(runs, "input", typed("bldj-q", "j", "class:hosted"));
+  await settled();
+  assert.deepEqual(asked, ["/api/builds/detail?forge=github.com&repo=binks&run_id=77&attempt=2&jq=class%3Ahosted"], "the detail alone, not the log");
+  assert.equal(run("st.views.infra"), "jq=class%3Ahosted");
+  assert.equal(run("bld.q"), undefined, "the Runs table did not re-read");
+  fire(runs, "click", { type: "click", target: brow(BKEY) });
+  fire(runs, "click", { type: "click", target: brow(BKEY) });
+  await settled();
+  assert.equal(run("st.views.infra"), "", "opening a run starts its Jobs on the plain view");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
 });
 
@@ -690,7 +719,8 @@ test("the Pipelines table states each pipeline with its why, its night's schedul
 test("opening a pipeline reads its detail then, and only then, and shows why, purpose, crons, jobs and its last runs", async () => {
   showPipes();
   pdetail = { row: prow(), purpose: "Every test, nightly", crons: ["0 2 * * *"], jobs: "EditMode, PlayMode", night_title: "Tests (all) night",
-    runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }] };
+    runs: [{ id: 41, attempt: 1, started: NOW() - 7200, branch: "main", event: "schedule", title: { role: "title", text: "nightly" }, state: "red", conclusion: "failure", took: 1500, link: "#infra/runs/o%2Fplay%2F41" }],
+    runs_table: tsum(["started", "result", "branch", "event", "title", "took"], 1, { links: [{ started: "#infra/runs/o%2Fplay%2F41" }] }) };
   const KEY = "o/play|.github/workflows/test.yml";
   asked.length = 0;
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });
@@ -702,7 +732,14 @@ test("opening a pipeline reads its detail then, and only then, and shows why, pu
   assert.match(b, /<b>Crons<\/b> 0 2 \* \* \*/);
   assert.match(b, /<b>Jobs<\/b> EditMode, PlayMode/);
   assert.match(b, /<b>Night title<\/b> Tests \(all\) night/);
-  assert.match(b, /<td data-label="started" class="n"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">[^<]+<\/a><\/td><td data-label="result" class="bad">failure<\/td><td data-label="branch" class="wrap muted">main<\/td>/);
+  assert.match(b, /<div data-tbl="lr"><div id="prun-tiles"><\/div><div class="tqbar"><input id="prun-q" data-tsearch/, "the Last runs bar sits in its own lr block");
+  assert.match(b, /<td class="n"><a class="tl" href="#infra\/runs\/o%2Fplay%2F41">[^<]+<\/a><\/td><td class="bad">failure<\/td><td class="wrap muted">main<\/td>/, "started links the run the server named");
+  asked.length = 0;
+  fire(pipes_, "input", typed("prun-q", "lr", "branch:main"));
+  await settled();
+  assert.deepEqual(asked, ["/api/pipelines/detail?repo=o%2Fplay&file=.github%2Fworkflows%2Ftest.yml&lrq=branch%3Amain"], "a search re-reads the detail with the lr keys");
+  assert.match(pipes_.innerHTML, /<b>Purpose<\/b> Every test, nightly/, "and the detail stays drawn");
+  run("st.views.infra = ''");
   // A click on the open row closes it.
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });
   assert.doesNotMatch(pipes_.innerHTML, /wdet/);
@@ -714,7 +751,7 @@ test("the Pipelines table filters under its own l keys, apart from the Pools tab
   run("st.views.infra = 'pq=pool&lq=repo%3Aplay&ls=red'");
   assert.equal(run("tblParams(st.views.infra, PIP_PRE).toString()"), "lq=repo%3Aplay&ls=red");
   const pre = [...Object.values(run("INFRA_TABLES")), ...Object.values(run("MACHINE_TABLES")), ...Object.values(run("POOL_TABLES")),
-    run("PROV_PRE"), run("RUNS_PRE"), run("PIP_PRE"), run("TESTS_PRE"), run("QTN_PRE"), run("CASES_PRE"), run("FLK_PRE"), ""];
+    run("PROV_PRE"), run("RUNS_PRE"), run("RJOBS_PRE"), run("PIP_PRE"), run("PRUN_PRE"), run("TESTS_PRE"), run("QTN_PRE"), run("CASES_PRE"), run("FLK_PRE"), ""];
   assert.equal(new Set(pre).size, pre.length, `every Infra table has its own view-key prefix: ${pre}`);
   // Jobs keeps the plain keys (""), so no prefix's keys may be another's: "h" + "sq" would read "hs" + "q".
   const keys = pre.flatMap((p) => ["q", "s", "sort", "dir", "pg"].map((k) => p + k));
@@ -785,6 +822,22 @@ test("a run's page reads the run by its repo and id, shows its newest attempt wi
   h = run("runPage()");
   assert.match(h, /No CI run 99 in the ledger's 30 days\./);
   run('st.page = ""; showRunPage()');
+  builds = {};
+});
+
+test("a run's page keeps its own Jobs table under the j keys, which a search re-reads, and leaving the page drops", async () => {
+  builds = bdata({ rows: [red] });
+  detail = rdetail();
+  run('st.tab = "infra"; st.page = "runs/binks/77"; st.views.infra = ""; showRunPage()');
+  for (let i = 0; i < 4; i++) await settled();
+  assert.match(run("runPage()"), /<div data-tbl="j"><div id="runj-tiles"><\/div><div class="tqbar"><input id="runj-q" data-tsearch/);
+  asked.length = 0;
+  fire(infraMain, "input", typed("runj-q", "j", "result:success"));
+  await settled();
+  assert.deepEqual(asked, ["/api/builds/detail?forge=github.com&repo=binks&run_id=77&attempt=2&jq=result%3Asuccess"]);
+  assert.equal(run("st.views.infra"), "jq=result%3Asuccess");
+  run('st.page = ""; showRunPage()');
+  assert.equal(run("st.views.infra"), "", "leaving the run's page drops its Jobs view");
   builds = {};
 });
 

@@ -18,6 +18,7 @@ use std::collections::HashMap;
 use serde::{Deserialize, Serialize};
 
 use crate::builds::{Run, RunKey};
+use crate::table::{Row, Val};
 
 /// A run that finished this recently may still get its jobs from the next 10-minute import.
 pub const PENDING_SECS: i64 = 1200;
@@ -156,6 +157,59 @@ pub struct JobRow {
     pub steps: Vec<StepRow>,
     /// `checkout 2s, submodules 11s, PlayMode 43m10`.
     pub steps_text: String,
+}
+
+/// A job is the opened run's Jobs table (`hub_core::table`): agent-web serves it under the `j` view
+/// keys of `/api/builds/detail`. It keeps the workflow's own order until a header is clicked.
+impl Row for JobRow {
+    const COLUMNS: &'static [&'static str] =
+        &["job", "result", "class", "wait", "took", "cost", "runner"];
+    /// `failed` is a failure, a time-out or a cancel; `running` has no conclusion yet.
+    const STATES: &'static [&'static str] = &["all", "failed", "running", "passed"];
+    const FACETS: &'static [&'static str] = &["result", "class"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "job";
+    const GLANCE: &'static [&'static str] = &["result", "took", "cost"];
+
+    fn val(&self, col: &str) -> Val {
+        let secs = |s: Option<i64>| Val::from(s.map(|s| s as f64));
+        match col {
+            "job" => Val::word(&self.name),
+            "result" => Val::word(&self.conclusion),
+            "class" => Val::word(&self.class),
+            "wait" => secs(self.wait),
+            "took" => secs(self.took),
+            "cost" => Val::from(self.cost_usd),
+            "runner" => Val::word(&self.runner),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "failed" => matches!(
+                self.conclusion.as_str(),
+                "failure" | "timed_out" | "cancelled" | "startup_failure"
+            ),
+            "running" => self.conclusion.is_empty(),
+            "passed" => self.conclusion == "success",
+            _ => true,
+        }
+    }
+
+    /// A bare word finds a job by its steps too (`PlayMode`).
+    fn text(&self) -> String {
+        [
+            &self.name,
+            &self.conclusion,
+            &self.class,
+            &self.runner,
+            &self.steps_text,
+        ]
+        .map(String::as_str)
+        .join("\n")
+        .to_lowercase()
+    }
 }
 
 /// The opened run: the header, the jobs table and its folds.
@@ -492,5 +546,36 @@ mod tests {
         assert_eq!(bad, 1, "only the line in the middle is counted");
         assert_eq!(got.len(), 1);
         assert!(got.values().next().unwrap().complete, "the last line wins");
+    }
+
+    #[test]
+    fn the_jobs_table_filters_by_facet_chip_and_a_step_word() {
+        use crate::table::View;
+        let job = |name: &str, conclusion: &str, class: &str, steps: &str| JobRow {
+            name: name.into(),
+            conclusion: conclusion.into(),
+            class: class.into(),
+            steps_text: steps.into(),
+            ..JobRow::default()
+        };
+        let jobs = [
+            job("lint", "success", "light", "checkout 2s"),
+            job("unit", "failure", "pool", "PlayMode 43m10"),
+            job("e2e", "", "pool", ""),
+        ];
+        let names = |v: View| -> Vec<String> {
+            v.summary(&jobs).0.iter().map(|j| j.name.clone()).collect()
+        };
+        assert_eq!(
+            names(View::new::<JobRow>("class:pool", "", "", "")),
+            ["unit", "e2e"]
+        );
+        assert_eq!(names(View::new::<JobRow>("", "failed", "", "")), ["unit"]);
+        assert_eq!(names(View::new::<JobRow>("", "running", "", "")), ["e2e"]);
+        assert_eq!(
+            names(View::new::<JobRow>("playmode", "", "", "")),
+            ["unit"],
+            "a step's name"
+        );
     }
 }

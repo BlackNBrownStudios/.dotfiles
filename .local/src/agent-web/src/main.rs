@@ -1235,13 +1235,21 @@ async fn build_log(Query(key): Query<hub_core::builds::RunKey>) -> ApiResult<Res
 }
 
 /// The opened run's header, jobs and steps.
+/// The run `key` names, its jobs cut to the view keys under `j` (`builds::JOBS_PRE`).
 async fn build_detail(
     State(s): State<Shared>,
     Query(key): Query<hub_core::builds::RunKey>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = builds::detail(key, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, builds::JOBS_PRE);
+    let body = builds::detail(
+        key,
+        keys.view::<hub_core::run_detail::JobRow>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
@@ -1290,13 +1298,21 @@ async fn pipelines_list(State(s): State<Shared>, Query(q): Query<pipelines::Quer
         .into_response()
 }
 
+/// The pipeline `q` names, its last runs cut to the view keys under `lr` (`pipelines::RUNS_PRE`).
 async fn pipelines_detail(
     State(s): State<Shared>,
     Query(q): Query<pipelines::DetailQuery>,
+    Query(view): Query<std::collections::HashMap<String, String>>,
 ) -> ApiResult<Response> {
-    let body = pipelines::detail(q, s.queue.items().await)
-        .await
-        .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
+    let keys = hub_core::table::Keys::of(&view, pipelines::RUNS_PRE);
+    let body = pipelines::detail(
+        q,
+        keys.view::<hub_core::pipelines::DetailRun>(),
+        keys.page(),
+        s.queue.items().await,
+    )
+    .await
+    .map_err(|e| bad(StatusCode::NOT_FOUND, e))?;
     Ok(([(header::CONTENT_TYPE, "application/json")], body).into_response())
 }
 
