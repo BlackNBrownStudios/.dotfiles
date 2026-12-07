@@ -14,6 +14,34 @@ reason_levels() {
     | jq -Rnc '[inputs | split("\t")] | group_by(.[0]) | map({key: .[0][0], value: (map(.[1]) | join(", "))}) | from_entries'
 }
 
+# closest_reason <why> <target_priority>: the reason of <target_priority> closest in kind to <why>
+# (ask 90S7AX: keep the row's own level, give it the closest reason). Falls back to the first
+# listed reason of <target_priority> in REASONS_TSV.
+closest_reason() {
+  local why="$1" target="$2" kind cand=""
+  case "$why" in
+    outage|quick-fault|red-main|runtime-fault|firing-alert|fault|minor-fault) kind=fault ;;
+    live-exposure|access-hole) kind=sec ;;
+    *) kind=work ;;
+  esac
+  case "$kind:$target" in
+    sec:urgent) cand=live-exposure ;;
+    sec:high) cand=access-hole ;;
+    fault:urgent|work:urgent) cand=outage ;;
+    fault:high) cand=runtime-fault ;;
+    work:high) cand=blocks-work ;;
+    fault:normal|sec:normal) cand=fault ;;
+    work:normal) cand=feature ;;
+    fault:low|sec:low) cand=minor-fault ;;
+    work:low) cand=upkeep ;;
+  esac
+  if [ -n "$cand" ] && [ "$(reason_priority "$cand")" = "$target" ]; then
+    printf '%s\n' "$cand"
+    return 0
+  fi
+  awk -F'\t' -v p="$target" '$1 !~ /^#/ && $2 == p { print $1; exit }' "$REASONS_TSV"
+}
+
 # priority_batch <project> <lane> <batch json> [again]: one call gives each row a priority and its
 # reason, and one `ptask tag --why` writes both (a new priority and reason replace the old). A row
 # with no id is written by its raw line (`ptask --exact`): a hand row the person wrote has none, and
@@ -22,8 +50,9 @@ reason_levels() {
 # --reasons keeps a priority a row has unless --retag names it: the listing names that priority's
 # reasons, an answer with one of them is written at the row's priority whatever priority it says,
 # and the rows answered with another level's reason are asked once more on their own (`again`),
-# whose wrong answers are said, not written (ask 90S7AX: keep the level, give it the closest
-# reason). Even under --retag the human lane's lowering is said, never written.
+# whose wrong answers are said and written with that level's closest reason (ask 90S7AX: keep the
+# level, give it the closest reason). Even under --retag the human lane's lowering is said, never
+# written.
 priority_batch() {
   local p="$1" lane="$2" batch="$3" again="${4:-}" listing n prio why want levels label
   local -a ids raws cur curwhy st redo=()
@@ -58,7 +87,15 @@ priority_batch() {
       elif [ -z "$again" ]; then
         redo+=("$((n - 1))"); continue
       else
-        say "$p ($lane): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): --reasons keeps a row's own priority"; continue
+        local closest
+        closest="$(closest_reason "$why" "${cur[n - 1]}")"
+        if [ -z "$closest" ]; then
+          say "$p ($lane): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): --reasons keeps a row's own priority"; continue
+        fi
+        say "$p ($lane): ${ids[n - 1]} would go #${cur[n - 1]} -> #$prio (#why/$why): --reasons keeps a row's own priority (using #why/$closest)"
+        prio="${cur[n - 1]}"
+        why="$closest"
+        want="$prio"
       fi
     fi
     [ -n "$want" ] && [ "$prio" = "$want" ] || continue
