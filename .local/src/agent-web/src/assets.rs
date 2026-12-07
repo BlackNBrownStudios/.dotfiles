@@ -541,6 +541,26 @@ mod tests {
     }
 
     #[test]
+    fn the_runner_page_headers_are_hub_cores_columns() {
+        // Rule 8: each list on a runner's page draws the columns hub_core sorts and filters, in
+        // its order; the runs leave out what every row of one runner shares (its name, source, host).
+        use hub_core::fleet::{Call, Cell, Outcome, Score};
+        use hub_core::table::Row;
+        let keys = |name: &str| col_keys(FLEET_JS, &format!("const {name} = {{"));
+        assert_eq!(keys("ACT_COLS"), Outcome::COLUMNS);
+        assert_eq!(keys("CALL_COLS"), Call::COLUMNS);
+        assert_eq!(keys("EVAL_COLS"), Score::COLUMNS);
+        assert_eq!(keys("CELL_COLS"), Cell::COLUMNS);
+        let runs = keys("RUNS_COLS");
+        let job: Vec<&str> = hub_core::jobs::Job::COLUMNS
+            .iter()
+            .copied()
+            .filter(|c| runs.contains(c))
+            .collect();
+        assert_eq!(runs, job, "every run column is the Job table's, in its order");
+    }
+
+    #[test]
     fn the_project_headers_are_hub_cores_columns() {
         // Rule 8, as above; `"7d"` is a quoted key, so quotes come off each key here.
         use hub_core::table::Row;
@@ -877,6 +897,11 @@ mod tests {
                 "infra.js",
                 "POOL_TABLES",
                 prefixes(&crate::infra::POOL_TABLES),
+            ),
+            (
+                "fleet.js",
+                "RUNNER_TABLES",
+                prefixes(&crate::fleet::RUNNER_TABLES),
             ),
             (
                 "infra.js",

@@ -11,10 +11,9 @@ const INFRA_REFRESH_MS = 60e3;
 const ist = { data: null, err: null, open: {} };
 
 // The URL's view keys of the tables under `pres`, as a query (blank with none).
-const infraView = (pres) => new URLSearchParams(pres.flatMap((pre) => [...tblParams(st.views.infra, pre)])).toString();
 
 const refreshInfra = coalesce(async () => {
-  const view = infraView([...Object.values(INFRA_TABLES), PROV_PRE]);
+  const view = tblViews(st.views.infra, [...Object.values(INFRA_TABLES), PROV_PRE]);
   try { ist.data = await api("/api/infra" + (view ? "?" + view : "")); ist.err = null; } catch (e) { ist.err = e.message; }
   // An open page re-reads with the board, so its numbers move and a failed read retries.
   if (infraPage()) refreshPage();
@@ -202,18 +201,6 @@ const QUEUED_CELLS = {
   starts: (q) => td("muted", q.starts == null ? "-" : `${q.starts === 0 ? "now" : `in ${secs(q.starts)}`} ${esc(q.at)}`),
 };
 
-// One table's rows from its read `d` (rows and their summary), cells in the summary's column order.
-// `labels` is a map, or a function giving one at draw time for a table whose headers come with the
-// read (Space's classes).
-function tableRows(d, labelsOf, cells, empty) {
-  const t = d.table, rows = d.rows;
-  const labels = typeof labelsOf === "function" ? labelsOf() : labelsOf;
-  if (!rows.length) return `<div class="panel">${tblEmpty(t, empty, "empty")}</div>`;
-  const keys = t.columns.map((c) => c.key).filter((k) => labels[k] && cells[k]);
-  return tblPanel(tblHead(t, labels), rows.map((r, i) =>
-    `<tr>${keys.map((k) => cells[k](r, tblLinks(t, i))).join("")}</tr>`));
-}
-
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
 // `pre`, read again with `refresh`. `empty` is said when it has no row at all.
 const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
@@ -330,7 +317,7 @@ const refreshPage = coalesce(async () => {
   const o = infraPage(), page = st.page;
   if (!o || pgst.page !== page) return;
   let data = null, err = null;
-  const view = infraView(Object.values(o.p.tables));
+  const view = tblViews(st.views.infra, Object.values(o.p.tables));
   try { data = await api(o.p.api(o.name) + (view ? "&" + view : "")); } catch (e) { err = e.message; }
   if (pgst.page !== page) return;
   if (data) pgst.data = data;
