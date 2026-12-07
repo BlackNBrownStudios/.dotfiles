@@ -572,7 +572,7 @@ mod tests {
         assert!(flow.contains("function railHtml(") && flow.contains("data-rail="));
         assert!(queue.contains("railHtml(r, qPicked())") && queue.contains("[data-rail]"));
         assert!(
-            queue.contains("railPanel(e, isLink)"),
+            queue.contains("railPanel(e, isLink, qst.open, acts)"),
             "the picked entry's panel is under the rail"
         );
         assert!(
@@ -606,7 +606,7 @@ mod tests {
         // The rail is a header, never a fold, drawn in hub-core's order with each state's loops
         // and exits in its own panel (flow.js `railPanel`).
         let flow = include_str!("../static/flow.js");
-        assert!(flow.contains("r.order.map") && flow.contains("e.moves.map(railMove)"));
+        assert!(flow.contains("r.order.map") && flow.contains("railMoves(e.moves)"));
         assert!(!flow.contains("pfold"));
     }
 
@@ -748,15 +748,16 @@ mod tests {
             .collect::<String>()
     }
 
-    /// The body of the `TONE_WORD` declaration: `home::Level::word` by tone, in lower case, since a
-    /// pill is sentence case (ui.md rule 6). The no-data word is written as ui.js's NO_DATA, the
-    /// mirror above it, so the page spells that word once (hub_core::reading's guard test).
-    fn tone_words() -> String {
+    /// The body of a declaration keyed by tone: `word` of each `home::Level`, in lower case,
+    /// since a pill is sentence case (ui.md rule 6). The no-data word is written as ui.js's
+    /// NO_DATA, the mirror above it, so the page spells that word once (hub_core::reading's guard
+    /// test). TONE_WORD is `home::Level::word`, ALERT_WORD `alerts::head_word`.
+    fn tone_words(word: fn(hub_core::home::Level) -> String) -> String {
         hub_core::home::Level::ALL
             .iter()
             .map(|l| {
                 let tone = serde_json::to_value(hub_core::vocab::Level::from(*l)).unwrap();
-                let word = l.word().to_lowercase();
+                let word = word(*l).to_lowercase();
                 if word == hub_core::reading::NO_DATA {
                     format!("{tone}: NO_DATA")
                 } else {
@@ -767,9 +768,20 @@ mod tests {
             .join(", ")
     }
 
+    /// The body of TILE_WORD: each `vocab::TILES` label in lower case, which `.kb-tile .tl`
+    /// uppercases (ui.md rule 6).
+    fn tile_words() -> String {
+        hub_core::vocab::TILES
+            .iter()
+            .map(|(k, label)| format!("\"{k}\": \"{}\"", label.to_lowercase()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
     /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
-    /// link shapes and the health words are written once, in hub_core, and these are what it writes.
+    /// link shapes, the health words and the tile labels are written once, in hub_core, and these
+    /// are what it writes.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
         let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
             hub_core::layout::TABS
@@ -793,35 +805,21 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let tone_word = tone_words();
-        vec![
-            (
-                "app.js",
-                "TAB_NAMES",
-                format!("const TAB_NAMES = [{tab_names}];"),
-            ),
-            (
-                "app.js",
-                "TAB_SITE",
-                format!("const TAB_SITE = {{ {tab_site} }};"),
-            ),
-            (
-                "app.js",
-                "RETIRED_TABS",
-                format!("const RETIRED_TABS = {{ {retired} }};"),
-            ),
-            ("app.js", "MOVED", format!("const MOVED = {{\n{moved}}};")),
-            (
-                "ui.js",
-                "LINK_KINDS",
-                format!("const LINK_KINDS = {{ {kinds} }};"),
-            ),
-            (
-                "ui.js",
-                "TONE_WORD",
-                format!("const TONE_WORD = {{ {tone_word} }};"),
-            ),
+        let tone_word = tone_words(hub_core::home::Level::word);
+        let alert_word = tone_words(hub_core::alerts::head_word);
+        [
+            ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
+            ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
+            ("app.js", "RETIRED_TABS", format!("{{ {retired} }}")),
+            ("app.js", "MOVED", format!("{{\n{moved}}}")),
+            ("ui.js", "LINK_KINDS", format!("{{ {kinds} }}")),
+            ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
+            ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
+            ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
         ]
+        .into_iter()
+        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
+        .collect()
     }
 
     /// `text` with the declaration of `name` swapped for `new`: from its `const` line to the first

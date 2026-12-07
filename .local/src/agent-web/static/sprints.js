@@ -14,10 +14,9 @@ const sprst = { data: null, err: null, scope: null, across: null, acrossScope: n
 
 // One window's page: its view keys carry the `sp` prefix, so they never read the Board tab's.
 const spgShown = () => st.tab === "projects" && !!pst.open && pst.inner === "sprint" && !!pst.sprint;
-const SPG_COLS = {
-  id: ["id", "", false], type: ["type", "", false], scope: ["scope", "", false], group: ["area", "", false], title: ["title", "", false],
-  pts: ["pts", "n", false], outcome: ["outcome", "", false], state: ["state", "", false], interrupt: ["interrupt", "", false],
-};
+// The rows' tblHead labels: each column's word is the page's `heads` (hub_core::sprint_page::ROW_HEADS);
+// only PTS is a number column.
+const spgCols = (heads) => Object.fromEntries(Object.entries(heads).map(([k, h]) => [k, [h, k === "pts" ? "n" : "", false]]));
 const SPG_CELL = { type: "kind" };
 const spg = tblTab({
   tab: "projects", id: "spg", el: "p-spg", on: "projects", pre: "sp", api: "/api/sprints/page", hint: "search, or group:engineering outcome:carried -type:chore",
@@ -51,7 +50,7 @@ function spgHead(d) {
 }
 
 function spgRows(d) {
-  const t = d.table, cols = t.columns.filter((c) => SPG_COLS[c.key]);
+  const t = d.table, labels = spgCols(d.heads), cols = t.columns.filter((c) => labels[c.key]);
   const cell = (r, i, k) => {
     if (k === "pts") return `<td class="n">${r.pts}</td>`;
     if (k === "interrupt") return `<td>${r.interrupt ? `<span class="qtag">interrupt</span>` : "-"}</td>`;
@@ -61,7 +60,7 @@ function spgRows(d) {
     return `<td>${k === "id" ? tblLink(tblLinks(t, i).id, v) : pDash(v)}</td>`;
   };
   return d.rows.length
-    ? tblPanel(tblHead(t, SPG_COLS), d.rows.map((r, i) => `<tr>${cols.map((c) => cell(r, i, c.key)).join("")}</tr>`))
+    ? tblPanel(tblHead(t, labels), d.rows.map((r, i) => `<tr>${cols.map((c) => cell(r, i, c.key)).join("")}</tr>`))
     : tblEmpty(t, "No row in this window.");
 }
 
@@ -116,35 +115,44 @@ function sprTable(d, rows) {
   return tblPanel(`<tr>${keys.map(th).join("")}</tr>`, body);
 }
 
+// A header cell of a sprint table: `word` is the head /api/sprints sends (`.tbl th` uppercases it),
+// `role` how a phone draws the column (lead, glance, or empty for one that waits for a tap).
+const sprTh = (word, role = "", cls = "") => `<th${cls ? ` class="${cls}"` : ""} data-role="${role}" data-label="${esc(word)}">${esc(word)}</th>`;
+// A row of header cells, one per key of `heads` ({key: word}), each with its phone role.
+const sprHead = (heads, roles) => `<tr>${Object.entries(heads).map(([k, h]) => sprTh(h, roles[k])).join("")}</tr>`;
+
 // Projects' Sprints inner tab: every project's open and queued windows, then each project's last score.
+const SPR_LAST_ROLE = { project: "lead", version: "glance", line: "glance" };
 function sprAll(d) {
   const last = d.last || [];
   return secHead("sprints", "Sprints", d.rows.length) +
     (d.rows.length ? sprTable(d, d.rows) : `<div class="kb-card muted">No window is open or queued.</div>`) +
     secHead("", "Last score", last.length) +
-    (last.length ? tblPanel(`<tr><th data-role="lead">project</th><th data-role="glance">version</th><th data-role="glance">score</th></tr>`,
+    (last.length ? tblPanel(sprHead(d.last_heads, SPR_LAST_ROLE),
       last.map((l) => `<tr><td>${esc(l.project)}</td><td>${esc(l.version)}</td><td class="wrap muted">${esc(l.line)}</td></tr>`))
       : `<div class="kb-card muted">No project has a scored window.</div>`);
 }
 
-// [key, phone role]: the key is the header word, which `.tbl th` uppercases.
-const SPR_PAST = [["version", "lead"], ["opened", ""], ["cut", ""], ["committed", ""],
-  ["delivered", "glance"], ["carried", ""], ["dropped", ""], ["interrupted", ""], ["timing", "glance"]];
+// Past's columns are the keys of `d.past_heads` (hub_core::project_sprints::PAST_HEADS), each a
+// field of the window; the phone leads with the version and glances at two.
+const SPR_PAST_ROLE = { version: "lead", delivered: "glance", timing: "glance" };
 // The scored windows, newest first; the version links to its page.
-function sprPast(past) {
+function sprPast(d, past) {
   if (!past.length) return `<div class="kb-card muted">No window has been cut with a score yet.</div>`;
-  const body = past.map((p) => `<tr>${SPR_PAST.map(([k]) => k === "version" ? `<td>${tblLink(p.link, p.version)}</td>` :
+  const keys = Object.keys(d.past_heads);
+  const body = past.map((p) => `<tr>${keys.map((k) => k === "version" ? `<td>${tblLink(p.link, p.version)}</td>` :
     `<td${p.timing && p.timing !== "on time" && k === "timing" ? ` class="warn"` : ""}>${pDash(p[k])}</td>`).join("")}</tr>`).join("");
-  return tblPanel(`<tr>${SPR_PAST.map(([h, r]) => `<th data-role="${r}" data-label="${h}">${h}</th>`).join("")}</tr>`, body);
+  return tblPanel(sprHead(d.past_heads, SPR_PAST_ROLE), body);
 }
 
 // By area across sprints (hub_core::sprint_page::Across): one row per area, one column per window,
 // oldest first; a cell is the PTS of that window's own By area table, points delivered of the area's.
-function sprAcross(a) {
+// The area column's head is `d.group_head`, the same word as By area's.
+function sprAcross(d, a) {
   if (!a) return `<div class="muted">Reading the sprints...</div>`;
   const errs = errPanels(a.errors);
   if (!a.lines.length) return errs + `<div class="kb-card muted">No window has a row yet.</div>`;
-  const head = `<tr><th data-role="lead" data-label="area">area</th>${a.heads.map((h) => `<th class="n" data-label="${esc(h.version)}">${tblLink(h.link, h.version)}</th>`).join("")}</tr>`;
+  const head = `<tr>${sprTh(d.group_head, "lead")}${a.heads.map((h) => `<th class="n" data-label="${esc(h.version)}">${tblLink(h.link, h.version)}</th>`).join("")}</tr>`;
   const row = (l) => `<tr><td>${esc(l.group)}</td>${l.cells.map((c) => (c == null ? `<td class="n muted">-</td>` : `<td class="n">${esc(c)}</td>`)).join("")}</tr>`;
   return errs + tblPanel(head, a.lines.map(row));
 }

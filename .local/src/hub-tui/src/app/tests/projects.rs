@@ -345,10 +345,8 @@ fn home_draws_what_needs_you_and_green_collapses() {
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
     assert!(at("BOARD") < at("NEEDS YOU"), "the cards lead: {s}");
-    assert!(
-        !s.contains("ci NODATA"),
-        "the health chips are Alerts': {s}"
-    );
+    let chip = format!("ci {}", hub_core::home::Level::Nodata.word());
+    assert!(!s.contains(&chip), "the health chips are Alerts': {s}");
     assert!(!s.contains("MACHINES"), "the machinery is Infra's: {s}");
     assert!(s.lines().last().unwrap().contains("r refresh"));
 }
