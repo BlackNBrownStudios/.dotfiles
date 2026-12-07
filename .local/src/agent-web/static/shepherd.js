@@ -34,12 +34,13 @@ function rundownCard(r) {
 // Minutes since an epoch in seconds, as "12m"; "-" when the ledger does not say.
 const shepAge = (t) => (t ? dur((Date.now() / 1e3 - t) / 60) : "-");
 
-// Skip asks why; the shepherd keeps the line out of its passes while it stays due.
+// Skip asks why; the shepherd keeps the line out of its passes while it stays due. Its bar is keyed
+// by the line's key (fleet-shepherd due_key), since the line's minutes move with every check.
 function dueRow(d) {
   const flag = d.unhandled ? `<span class="pill ask">unhandled</span>` : "";
   return `<div class="kb-card"><div class="pills">${flag}<span class="pill">${esc(d.role || "?")}</span>` +
     `<span class="pill">due ${shepAge(d.first_seen)}</span></div><div class="rd-body">${esc(d.line)}</div>` +
-    `<div class="rd-body">${actBar(`due:${d.line}`, ["shepherd-skip"], { line: d.line }, refreshShepherd)}</div></div>`;
+    `<div class="rd-body">${actBar(`due:${d.key}`, ["shepherd-skip"], { line: d.line }, refreshShepherd)}</div></div>`;
 }
 
 // The pass card: hub-core shepherd::Card words `fleet-shepherd stats`, the numbers the Queue chip and Home Assistant show.

@@ -268,3 +268,38 @@ test("a failed count read shows `?`, and the next good read shows the count", as
     ctx.fetch = fetch0;
   }
 });
+
+test("a reply to a dialog whose Escape went out but whose text failed says so, and the retry sends no second Escape", async () => {
+  const input = { value: "use the other branch", readOnly: false }, err = { textContent: "" };
+  const card = { dataset: { t: "lab:w-1", kind: "tool" }, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [input],
+    querySelector: (q) => (q === "[data-free]" ? input : q === ".err" ? err : q === ".cstat" ? { innerHTML: "" } : null) };
+  const click = { target: { dataset: { reply: "" }, closest: () => null } };
+  const sent = [];
+  let failText = true;
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (path, o) => {
+    const b = JSON.parse(o.body);
+    sent.push(b.key || b.text);
+    if (b.text && failText) return { ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "tmux: no pane" };
+    return { ok: true, status: 204, headers: { get: () => "" } };
+  };
+  doc.querySelectorAll = () => [card];
+  ctx.card = card; ctx.click = click;
+  try {
+    await vm.runInContext("answerCard(card, click)", ctx);
+    assert.deepEqual(sent, ["Escape", "use the other branch"]);
+    assert.match(err.textContent, /dialog was closed.*reply did not go.*tmux: no pane/s);
+    assert.equal(input.value, "use the other branch", "the reply stays typed");
+    failText = false;
+    await vm.runInContext("answerCard(card, click)", ctx);
+    assert.deepEqual(sent.slice(2), ["use the other branch"], "the retry sends only the text: a second Escape would interrupt the turn");
+    assert.equal(input.value, "");
+    // NEGATIVE CONTROL: once sent, the next reply to a dialog closes it first again.
+    input.value = "next";
+    await vm.runInContext("answerCard(card, click)", ctx);
+    assert.deepEqual(sent.slice(3), ["Escape", "next"]);
+  } finally {
+    doc.querySelectorAll = () => [];
+    ctx.fetch = fetch0;
+  }
+});

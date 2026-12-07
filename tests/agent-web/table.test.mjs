@@ -265,6 +265,7 @@ test("an open session's action buttons are one fold, and a confirm or a result s
   const acts = { hidden: true, innerHTML: "" }, real = doc.getElementById;
   doc.getElementById = (id) => (id === "acts" ? acts : real(id));
   run(`st.opts = { actions: [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false }, { name: "stop", label: "Stop session", describe: "end it", danger: true }], accounts: [] }`);
+  run("AB.err = null");
   run(`st.sel = { target: "t1", account: "a", actions: ["interrupt"] }; st.act = { confirm: null, busy: false, msg: "done", err: false }; renderActs()`);
   assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><button class="btn" data-act="interrupt"[^>]*>Interrupt<\/button> <span class="abar" data-abar="say:t1"><\/span><\/div><\/details><div class="msg">done<\/div>$/, "the Nudge bar sits in the fold, empty until the action rows are read");
   run(`st.act.confirm = { action: "interrupt", target: "t1" }; renderActs()`);

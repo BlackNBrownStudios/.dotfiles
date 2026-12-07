@@ -506,3 +506,42 @@ test("a stale row is refused by the CLI and shown, a declined confirm sends noth
   assert.match(box("d-note").innerHTML, /<span class="muted">\/n\/zettel\/20261130T1200-an-idea.md<\/span><a class="btn sm" href="#daily\/zettel\/20261130T1200-an-idea">Open<\/a>/);
   run("fcs.acts = null; fcs.did = null;");
 });
+
+test("Move with no profile, tag or untag asks nothing and sends nothing; it says why and keeps the menu", async () => {
+  const menu = { n: 8, line: "- [ ] fix the menu #p:demo #urgent" };
+  draw(live, { acts: ACTS, menu });
+  const asked = [];
+  ctx.confirm = (q) => (asked.push(q), true);
+  const sent = acting(200, {});
+  ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: " " }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: false }] };
+  assert.equal(await run("runRowAction(input)"), false);
+  assert.deepEqual(sent, [], "nothing is posted");
+  assert.deepEqual(asked, [], "no confirm is shown for a form the server refuses");
+  assert.match(box("d-note").innerHTML, /<div class="panel down">Move needs a profile to move to, a tag, or untag\.<\/div>/);
+  assert.match(box("d-note").innerHTML, /class="tmenu" data-menu="8"/, "the menu stays open");
+  ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "" }, { type: "text", name: "tag", value: "x" }, { type: "checkbox", name: "untag", checked: true }] };
+  await run("runRowAction(input)");
+  assert.deepEqual(sent, [], "a tag and untag together are refused too");
+  assert.match(box("d-note").innerHTML, /Move takes a tag or untag, not both\./);
+  run("fcs.err = null; fcs.menu = null");
+});
+
+test("a refused row action keeps its menu open with what was typed in it; a done one closes it", async () => {
+  draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu #p:demo #urgent" } });
+  ctx.confirm = () => true;
+  run(`fcs.menu.vals = { "focus-move": { to: "work", tag: "later" } }`);
+  let sent = acting(400, "no profile named work");
+  ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "work" }, { type: "text", name: "tag", value: "" }, { type: "checkbox", name: "untag", checked: false }] };
+  assert.equal(await run("runRowAction(input)"), false);
+  assert.equal(sent.length, 1);
+  let h = box("d-note").innerHTML;
+  assert.match(h, /class="tmenu" data-menu="8"/, "a refusal keeps the menu");
+  assert.match(h, /<input name="to" data-free value="work"/, "and the words typed into it");
+  assert.match(h, /<input name="tag" data-free value="later"/);
+  assert.match(h, /no profile named work/);
+  // NEGATIVE CONTROL: a run that went through closes the menu.
+  sent = acting(200, { action: "focus-move", output: "moved" });
+  await run("runRowAction(input)");
+  assert.doesNotMatch(box("d-note").innerHTML, /class="tmenu"/);
+  run("fcs.err = null; fcs.menu = null; fcs.did = null");
+});

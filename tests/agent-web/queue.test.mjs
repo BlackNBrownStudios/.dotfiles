@@ -959,7 +959,7 @@ test("an opened item carries the row actions its state names in flow.json, and a
     h = draw();
     assert.doesNotMatch(h, /data-abar|data-bump/, "an ok finish is not reopened from here");
     // A detail drawn before /api/action answered fills in when the rows arrive.
-    run("AB.rows = null");
+    run("AB.rows = null; AB.err = null");
     load(answer([item("q2")], "ready"), { sel: "q2" });
     run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { queued: acts.queued } }), grafana: null })}`);
     assert.match(draw(), /<span class="abar" data-abar="item:q2"><\/span>/, "the bar is there, empty, while the rows are read");
@@ -985,6 +985,79 @@ test("the repo hold asks in Flow's words and posts the PR's repo for 4 hours", a
     await settle(); await settle();
     assert.deepEqual(posted.filter((p) => p.startsWith("/api/action/")), [`/api/action/hold-repo ${JSON.stringify({ confirm: true, target: "home-config", hours: "4", reason: "bad merge" })}`]);
   } finally { run("AB.rows = null; AB.armed = {}; AB.msg = {}; AB.vals = {}"); }
+});
+
+// Bug bash 2026-12-07, findings 3 to 6: the bar sends only complete forms and keeps its state.
+const plainOf = (v) => JSON.parse(JSON.stringify(v));
+const abReset = () => run("AB.rows = null; AB.err = null; AB.armed = {}; AB.msg = {}; AB.vals = {}; AB.busy = {}");
+
+test("a required input left blank keeps Yes disabled and posts nothing; typing it enables Yes in place", async () => {
+  run(`AB.rows = ${JSON.stringify(ROWS)}`);
+  try {
+    run(`actBar("item:r1", ["item-return"], { target: "r1" })`);
+    run(`abPress("item:r1", { abn: "item-return" })`);
+    let h = run(`abInner("item:r1")`);
+    assert.match(h, /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/);
+    assert.match(h, /<button class="btn sm" data-abgo disabled>Yes, return to board<\/button>/, "Yes waits for the why");
+    posted = [];
+    run(`abPress("item:r1", { abgo: "" })`);
+    await settle(); await settle();
+    assert.deepEqual(posted.filter((p) => p.startsWith("/api/action/")), [], "NEGATIVE CONTROL: a blank why posts nothing");
+    assert.match(run(`abInner("item:r1")`), /Type why first\./);
+    assert.equal(run(`AB.armed["item:r1"].name`), "item-return", "the confirm stays armed");
+    // The input listener enables Yes without a redraw, so the field keeps its focus.
+    run(`var __yes = { disabled: true }; abType({ value: "dup", dataset: { abin: "why" }, closest: () => ({ dataset: { abar: "item:r1" }, querySelector: () => __yes }) })`);
+    assert.equal(run("__yes.disabled"), false);
+    run(`abType({ value: "  ", dataset: { abin: "why" }, closest: () => ({ dataset: { abar: "item:r1" }, querySelector: () => __yes }) })`);
+    assert.equal(run("__yes.disabled"), true, "blank space is blank");
+    run(`AB.vals["item:r1"] = { why: "dup" }; abPress("item:r1", { abgo: "" })`);
+    await settle(); await settle();
+    assert.deepEqual(posted.filter((p) => p.startsWith("/api/action/")), [`/api/action/item-return ${JSON.stringify({ confirm: true, target: "r1", why: "dup" })}`]);
+  } finally { abReset(); }
+});
+
+test("a refused run keeps the armed confirm, its second step and the typed text, and says why", async () => {
+  run(`AB.rows = ${JSON.stringify(ROWS)}`);
+  reply = (url) => { if (url.startsWith("/api/action/")) throw new Error("item-cancel refused"); return {}; };
+  try {
+    run(`actBar("item:c1", ["item-cancel"], { target: "c1" })`);
+    run(`abPress("item:c1", { abn: "item-cancel" }); abPress("item:c1", { abgo: "" }); abPress("item:c1", { abgo: "" })`);
+    await settle(); await settle();
+    assert.deepEqual(plainOf(run(`AB.armed["item:c1"]`)), { name: "item-cancel", twice: true }, "both steps kept: the next Yes posts again");
+    const h = run(`abInner("item:c1")`);
+    assert.match(h, /^<span class="capask">Sure\? Cancel\?/);
+    assert.match(h, /Cancel \(c1\) failed\. [^<]*item-cancel refused/);
+    run(`actBar("item:r2", ["item-return"], { target: "r2" }); abPress("item:r2", { abn: "item-return" }); AB.vals["item:r2"] = { why: "dup" }; abPress("item:r2", { abgo: "" })`);
+    await settle(); await settle();
+    assert.equal(run(`AB.vals["item:r2"].why`), "dup", "the typed why stays for the next try");
+  } finally { reply = {}; abReset(); }
+});
+
+test("a failed read of the action rows says so on every bar with a Retry, and Retry reads them again", async () => {
+  abReset();
+  reply = (url) => { if (url === "/api/action") throw new Error("Could not read action (HTTP 502)"); return {}; };
+  try {
+    run(`actBar("item:n1", ["item-return"], { target: "n1" })`);
+    await settle(); await settle();
+    const h = run(`abInner("item:n1")`);
+    assert.match(h, /Actions not read: Could not read action \(HTTP 502\)/);
+    assert.match(h, /<button class="btn sm" data-abretry>Retry<\/button>/);
+    reply = (url) => (url === "/api/action" ? ROWS : {});
+    run(`abPress("item:n1", { abretry: "" })`);
+    await settle(); await settle();
+    assert.match(run(`abInner("item:n1")`), /data-abn="item-return"/);
+    assert.doesNotMatch(run(`abInner("item:n1")`), /not read/);
+  } finally { reply = {}; abReset(); }
+});
+
+test("a running item's Stop and cancel label is on its Cancel only, not on every row of the bar", () => {
+  run(`AB.rows = ${JSON.stringify(ROWS)}`);
+  try {
+    load(answer([item("a2", { state: "running" })], "running"), { sel: "a2" });
+    run(`qfl.data = ${JSON.stringify({ line: rail({ actions: { running: ["item-requeue", "item-cancel"] } }), grafana: null })}`);
+    const h = draw();
+    assert.match(h, /data-abn="item-requeue"[^>]*>Back to queue<\/button> <button class="btn sm danger" data-abn="item-cancel"[^>]*>Stop and cancel</);
+  } finally { abReset(); }
 });
 
 test("negative control: an item with no PR and no report is flagged, and an unknown cost reads -", () => {

@@ -8,7 +8,8 @@
 // Which folds are open, by data-k: a section (`sec:<name>`) or a card's details. `sending` holds
 // the answer in flight per card key (`ask:<id>`, `ses:<target>`), so a redraw mid-send keeps the
 // card locked and saying what it sent.
-const askst = { open: {}, sending: {} };
+// escaped: sessions whose dialog a reply's Escape closed while its text has not gone yet.
+const askst = { open: {}, sending: {}, escaped: {} };
 
 function drawAsks() {
   if (st.tab === "home") renderHome();
@@ -161,8 +162,11 @@ async function answerSession(card, e) {
   if (!key && !text.trim()) return;
   if (key) await post("/api/send", { t, key });
   else {
-    if (card.dataset.kind !== "text") await post("/api/send", { t, key: "Escape" });
-    await post("/api/send", { t, text });
+    // An Escape that went out already closed the dialog; a second one would interrupt the turn.
+    if (card.dataset.kind !== "text" && !askst.escaped[t]) { await post("/api/send", { t, key: "Escape" }); askst.escaped[t] = true; }
+    try { await post("/api/send", { t, text }); }
+    catch (x) { throw askst.escaped[t] ? new Error(`The dialog was closed, but the reply did not go: ${x.message}`) : x; }
+    delete askst.escaped[t];
   }
   card.querySelector("[data-free]").value = "";
 }
