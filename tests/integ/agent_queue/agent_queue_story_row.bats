@@ -25,15 +25,7 @@ load 'common'
 
 @test "an epic of another board's code is tagged #of/ when this board's sheet holds it (a verify of ar-4938 on home-config, hc-1842)" {
   story_notes
-  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-story"
-  cat > "$SANDBOX/bin/notes" <<'STUB'
-#!/usr/bin/env bash
-case " $* " in
-*' epics '*) printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:zz-4938 -->\n'; exit 0 ;;
-esac
-exec notes-story "$@"
-STUB
-  chmod +x "$SANDBOX/bin/notes"
+  printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:zz-4938 -->\n' > "$NOTES_FIXTURE/epics.out"
   run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "fix(menu): check an outcome"
   assert_success
   run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
