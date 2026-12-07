@@ -517,12 +517,14 @@ intake_passes() {
 # every worker's events in (fleet-dispatch worker_records), so another machine's own record lacks each move made
 # elsewhere since it last held the lease: on 2026-12-07 the workstation read a chain drift of 204 beside the
 # holder's 27 (ar-7910). Off the holder the command runs there; a holder that does not answer leaves the record
-# unread (drift null), never this machine's partial one. No holder known, or this machine: the record here.
+# unread (drift null), never this machine's partial one, and so does a holder a worker cannot reach (the workstation, from a
+# worker). No holder known, or this machine: the record here.
 pipeline_record() {
   local h
+  h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-${HOSTNAME%%.*}}" ] ||
+    { $BENCH_STEPS_CMD; return; }
   # shellcheck source=/dev/null
   declare -F fleet_host_run >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" || return 1
-  h=$("${FLEET_LEASE:-fleet-lease}" holder 2>/dev/null) && [ -n "$h" ] && [ "$h" != "$FLEET_HOST" ] || { $BENCH_STEPS_CMD; return; }
   # shellcheck disable=SC2086 # the command and its flags are one setting, split as the local call splits it
   fleet_host_run "$h" $BENCH_STEPS_CMD
 }
@@ -555,8 +557,8 @@ pipeline_feed() {
 # drift counts the queue items the record and the queue folders place apart: at another step, held
 # by the record but gone from the queue, or queued after the record began with no event of it. A fleet
 # worker's closes reach the lease holder's record through fleet-dispatch's worker_records, and every
-# machine reads that record (pipeline_record), so a gap that stays is an event no writer sent. inbox_drift sets the lines the record holds in the inbox step (`notes log
-# --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
+# machine reads that record (pipeline_record), so a gap that stays is an event no writer sent.
+# inbox_drift sets the lines the record holds in the inbox step (`notes log --steps` open) against the lines the outbox and every `## Inbox` hold here (the inbox WIP), apart
 # either way: more in the record is a line that left with no event, or one a worker's session wrote
 # to that worker's own outbox (its add event is imported, the line arrives only by its notes sync),
 # fewer is a line the record never saw added. Null when either cannot be read.

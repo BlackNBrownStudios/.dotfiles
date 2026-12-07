@@ -264,6 +264,7 @@ pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64>
 pub fn record(p: &Profile, ev: &Event) {
     let path = path(p);
     let res = (|| -> std::io::Result<()> {
+        let _one_writer = lock(&path)?;
         if append(&path, ev)? > MAX_BYTES || outlived(&path) {
             prune(&path, PRUNE_TO_BYTES)?;
         }
@@ -317,6 +318,7 @@ fn lines_to_import<'a>(
 /// next read starts from, which the caller hands back to the worker's reader.
 pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String>)> {
     let path = path(p);
+    let _one_writer = lock(&path)?;
     let have_text = fs::read_to_string(&path).unwrap_or_default();
     let have: std::collections::HashSet<&str> = have_text.lines().collect();
     let (take, newest) = lines_to_import(&have, input);
@@ -367,6 +369,13 @@ fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Result<()> {
         .map(|(_, l)| format!("{l}\n"))
         .collect();
     crate::md::write_atomic(path, &kept).map_err(std::io::Error::other)
+}
+
+/// The lock every writer of the record holds: `record` and `import` around each append, and a prune
+/// around its read and rename, so a line appended between the two is never lost. The age prune
+/// ([`outlived`]) runs that rewrite daily on every machine, where the size one ran rarely (ar-7910).
+fn lock(path: &std::path::Path) -> std::io::Result<crate::md::FileLock> {
+    crate::md::lock_file(&path.with_extension("lock")).map_err(std::io::Error::other)
 }
 
 /// Whether the record's first line is more than a day past [`KEEP_DAYS`], so a prune runs about once
