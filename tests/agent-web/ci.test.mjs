@@ -76,9 +76,11 @@ const pdata = (o = {}) => ({
   ...o,
 });
 pipes = pdata(); // every Infra show reads the pipelines too
-const showPipes = (d = pdata()) => { run("st.tab = 'infra'; st.arg = 'pipelines'"); Object.assign(run("pip"), { data: d, err: null, sel: null, detail: null }); run("pip.render()"); };
+// A table's read answered with d, as query.js hands it to the tab (the tab takes it from there).
+const answered = (t, d) => run("querySet")(run(`${t}.path()`), d);
+const showPipes = (d = pdata()) => { run("st.tab = 'infra'; st.arg = 'pipelines'"); Object.assign(run("pip"), { err: null, sel: null, detail: null }); answered("pip", d); run("pip.render()"); };
 const prowEl = (key) => ({ dataset: { pkey: key }, closest: (sel) => (sel === "tr.pipr" ? { dataset: { pkey: key } } : null) });
-const showBuilds = (d = bdata()) => { run("st.tab = 'infra'; st.arg = 'runs'"); Object.assign(run("bld"), { data: d, err: null, sel: null, log: null, detail: null }); run("bld.render()"); };
+const showBuilds = (d = bdata()) => { run("st.tab = 'infra'; st.arg = 'runs'"); Object.assign(run("bld"), { err: null, sel: null, log: null, detail: null }); answered("bld", d); run("bld.render()"); };
 const brow = (key) => ({ dataset: { bkey: key }, closest: (sel) => (sel === "tr.br" ? { dataset: { bkey: key } } : null) });
 const BKEY = "github.com|binks|77|2";
 
@@ -277,7 +279,8 @@ test("a run's own page draws the same sections and its job boxes open a log", as
   builds = bdata({ rows: [red] });
   detail = rdetail({ page: rpage() });
   asked.length = 0;
-  run('st.tab = "infra"; st.page = "runs/binks/77"; showRunPage()');
+  run('st.tab = "infra"; st.arg = "runs"; st.page = "runs/binks/77"');
+  await run("TABS.infra.show()");
   for (let i = 0; i < 4; i++) await settled();
   const h = run("runPage()");
   assert.ok(["<b>Summary</b>", "<b>Changes</b>", "<b>Tests</b>", "<b>Jobs</b>", "<b>Artifacts</b>", "<b>Chain</b>"].every((t) => h.includes(t)));
@@ -327,14 +330,19 @@ test("the runs table sorts and filters under its own view keys", () => {
   run("st.views.infra = ''");
 });
 
-test("a builds event re-reads the runs, the pipelines and the tests, and only while Infra is open", async () => {
+test("a builds event re-reads what the open inner tab shows, the rest on their own show, and nothing while Infra is shut", async () => {
   builds = bdata();
-  run("st.tab = 'infra'");
+  const show = async (arg) => { run(`st.tab = 'infra'; st.page = ''; st.arg = '${arg}'`); await run("TABS.infra.show()"); };
+  for (const arg of ["tests", "pipelines", "runs"]) await show(arg);
   asked.length = 0;
   run("TABS.infra").onEvent({ kind: "builds" });
   await settled();
-  assert.deepEqual(asked, ["/api/builds", "/api/pipelines", "/api/tests"]);
+  assert.deepEqual(asked, ["/api/builds"], "Runs is open: its runs alone, never the slow Tests read behind another inner tab");
+  asked.length = 0;
+  await show("tests");
+  assert.deepEqual(asked, ["/api/tests"], "Tests reads what the event made stale when it shows");
   // A state.json write re-reads the pipelines alone: a night's schedule changed, no run did.
+  await show("pipelines");
   asked.length = 0;
   run("TABS.infra").onEvent({ kind: "pipelines" });
   await settled();
@@ -347,12 +355,15 @@ test("a builds event re-reads the runs, the pipelines and the tests, and only wh
 });
 
 test("Infra shown before its reads answer says reading in Runs, Pipelines and Tests, never a blank tab", async () => {
-  run("bld.data = null; bld.err = null; pip.data = null; pip.err = null; tst.data = null; tst.err = null; st.tab = 'infra'");
+  // Nothing read yet in this page: no answer in memory either.
+  run("QUERY.clear(); bld.data = null; bld.err = null; pip.data = null; pip.err = null; tst.data = null; tst.err = null; st.tab = 'infra'");
   for (const b of [runs, pipes_, tests_]) b.innerHTML = "";
   try {
-    run("TABS.infra.show()");
     // Before any read settles: each section already holds its heading and the word.
-    for (const [name, b] of [["Runs", runs], ["Pipelines", pipes_], ["Tests", tests_]]) assert.match(b.innerHTML, new RegExp(`${name}</h2><div class="empty">Reading\\.\\.\\.`), name);
+    for (const [name, b] of [["Runs", runs], ["Pipelines", pipes_], ["Tests", tests_]]) {
+      run(`st.arg = '${name.toLowerCase()}'; TABS.infra.show()`);
+      assert.match(b.innerHTML, new RegExp(`${name}</h2><div class="empty">Reading\\.\\.\\.`), name);
+    }
   } finally {
     await settled();
     run("st.tab = 'home'");
@@ -381,7 +392,7 @@ const qdata = (o = {}) => ({
     links: [{ repo: "#projects?q=unity-core-playground", row: "#projects/all?q=id:=ucp-1" }, { repo: "#projects?q=unity-core-playground", row: "#projects/all?q=id:=db-265" }] },
   ...o,
 });
-const showTests = (d = tdata()) => { run("st.tab = 'infra'; st.arg = 'tests'; st.views.infra = ''"); Object.assign(run("tst"), { data: d, err: null, sel: null }); Object.assign(run("cas"), { run: null, tier: "", suite: "", key: null, data: null, err: null }); run("tst.render()"); };
+const showTests = (d = tdata()) => { run("st.tab = 'infra'; st.arg = 'tests'; st.views.infra = ''"); Object.assign(run("cas"), { run: null, tier: "", suite: "", key: null, data: null, err: null }); Object.assign(run("tst"), { err: null, sel: null }); answered("tst", d); run("tst.render()"); };
 // An opened suite's tests as /api/tests/cases sends them: the summary counts every test of the
 // suite (`n`, result -> count), the rows only the page it sent, placed by `pager` when it pages.
 const cdata = (rows, n, pager) => {
@@ -769,7 +780,8 @@ test("a run's page reads the run by its repo and id, shows its newest attempt wi
   builds = bdata({ rows: [red, { ...red, attempt: 1, started: red.started - 600 }] }); // the ledger order: newest attempt first
   detail = rdetail();
   asked.length = 0;
-  run('st.tab = "infra"; st.page = "runs/binks/77"; showRunPage()');
+  run('st.tab = "infra"; st.arg = "runs"; st.page = "runs/binks/77"');
+  await run("TABS.infra.show()");
   for (let i = 0; i < 4; i++) await settled();
   assert.equal(asked[0], "/api/builds?bq=repo%3A%3Dbinks+id%3A%3D77", "a Forgejo run id is an index within its repo");
   assert.ok(asked.includes("/api/builds/log?forge=github.com&repo=binks&run_id=77&attempt=2"), "the newest attempt's log");
@@ -779,7 +791,8 @@ test("a run's page reads the run by its repo and id, shows its newest attempt wi
   assert.match(h, /<pre class="joblog">FAIL: step 3 exited 1<\/pre>/);
   builds = bdata({ rows: [] });
   // The retired #infra/ci/<id> still opens the run.
-  run('st.page = "ci/99"; showRunPage()');
+  run('st.page = "ci/99"');
+  await run("TABS.infra.show()");
   for (let i = 0; i < 4; i++) await settled();
   assert.equal(asked.at(-1), "/api/builds?bq=id%3A%3D99", "a bare id is that id in any repo");
   h = run("runPage()");

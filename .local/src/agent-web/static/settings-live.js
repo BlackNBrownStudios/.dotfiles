@@ -184,10 +184,8 @@ function settingsWatches(d) {
 
 const settingsLiveBody = (render) => (slive.data ? stalePanel(slive.err) + render(slive.data) : readPanel(slive.err, "Reading the switches..."));
 
-const settingsLiveRefresh = coalesce(async () => {
-  try { slive.data = await api("/api/settings/live"); slive.err = null; } catch (e) { slive.err = e.message; }
-  settingsRender();
-});
+// Read again (after a write): the switches' inner tab reads them now.
+const settingsLiveRefresh = () => { queryStale("/api/settings/live"); return settingsLiveQ.read(); };
 
 // A write: busy until it answers, the refusal under its section, then the switches are read again.
 // `undo` is the write an Undo posts: its own body, and no toast of its own.
@@ -204,7 +202,12 @@ async function settingsLiveAct(kind, arg, undo = null) {
     // The Undo of a mode names the switch it was shown for, which only the machine mode knows once the write is done.
     if (toast && kind === "mode") {
       let unread = "";
-      try { slive.data = await api("/api/settings/live"); } catch (e) { unread = e.message; }
+      // A read sent before the write lands stale (queryStale), so the second query reads after it.
+      try {
+        queryStale("/api/settings/live");
+        await query("/api/settings/live", { stale: 0 }).catch(() => null);
+        slive.data = await query("/api/settings/live");
+      } catch (e) { unread = e.message; }
       const at = !unread && slive.data?.mode?.undo_at;
       if (at) toast.undo.body.at = at; else delete toast.undo;
       if (unread) toast.text += ` No Undo: the mode was not read again: ${unread}`;
@@ -251,5 +254,11 @@ $("settings").addEventListener("click", (e) => {
   else if (b.dataset.renew !== undefined) settingsRenew();
 });
 
-// Read while Switches or Watches shows (settings.js SETTINGS_LIVE), and stopped once neither does.
-const pollSettingsLive = poll("settings", settingsLiveRefresh, SETTINGS_LIVE_MS, () => settingsShows(SETTINGS_LIVE));
+// Read while Switches or Watches shows (settings.js SETTINGS_LIVE), its tick stopped once neither does.
+const settingsLiveQ = queryTab("settings", {
+  shown: () => settingsShows(SETTINGS_LIVE),
+  reads: () => ["/api/settings/live"],
+  got(p) { if (p.data !== undefined) slive.data = p.data; slive.err = p.err; },
+  draw: () => settingsRender(),
+  ms: SETTINGS_LIVE_MS,
+});

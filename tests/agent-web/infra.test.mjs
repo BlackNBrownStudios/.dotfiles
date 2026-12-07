@@ -360,9 +360,9 @@ test("each machine page list is a shared table under its own view keys, read wit
   assert.match(h, /Pods <span class="n">1 of 3<\/span>/, "a view hiding rows says N of M");
   const fetch0 = ctx.fetch, asked = [];
   try {
-    run(`st.views.infra = "mq=up&hrq=pool%3Aunity&hppg=2&omq=x"; Object.assign(pgst, { page: "machines/ws", data: null, err: null }); st.page = "machines/ws"`);
+    run(`st.tab = "infra"; st.views.infra = "mq=up&hrq=pool%3Aunity&hppg=2&omq=x"; Object.assign(pgst, { page: "machines/ws", data: null, err: null }); st.page = "machines/ws"`);
     ctx.fetch = async (path) => { asked.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => machinePage() }; };
-    await run("refreshPage()");
+    await run("TABS.infra.read()");
     assert.deepEqual(asked, ["/api/infra/machine?host=ws&hrq=pool%3Aunity&hppg=2"], "the page's own list keys ride along, not the tab's or the pool page's");
   } finally {
     ctx.fetch = fetch0;
@@ -490,15 +490,21 @@ test("each page reads its own API, a read that lands after another page opened i
   const fetch0 = ctx.fetch, asked = [];
   const answer = (body) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body });
   try {
-    run(`st.tab = "infra"; st.page = "machines/a"; Object.assign(pgst, { page: "machines/a", data: null, err: null })`);
-    ctx.fetch = async (path) => { asked.push(path); run(`st.page = "pools/b"; pgst.page = "pools/b"`); return answer(machinePage({ host: "a" })); };
-    await run("refreshPage()");
-    assert.equal(run("pgst.data"), null, "machine a's read does not land on pool b's page");
-    ctx.fetch = async (path) => { asked.push(path); return answer(poolPage({ pool: "b" })); };
-    await run("refreshPage()");
-    assert.equal(run("pgst.data.pool"), "b");
+    run(`st.tab = "infra"; st.views.infra = ""; st.page = "machines/a"; Object.assign(pgst, { page: "machines/a", data: null, err: null })`);
+    // Machine a's answer comes back once pool b's page is open: pool b reads its own and shows it.
+    ctx.fetch = async (path) => {
+      asked.push(path);
+      if (!path.startsWith("/api/infra/machine")) return answer(poolPage({ pool: "b" }));
+      run(`st.page = "pools/b"; pgst.page = "pools/b"`);
+      return answer(machinePage({ host: "a" }));
+    };
+    await run("TABS.infra.read()");
+    // The read in flight is machine a's, which the open page no longer asks for: let it land.
+    for (let i = 0; i < 4; i++) await new Promise((r) => setImmediate(r));
+    await run("TABS.infra.settle()");
+    assert.equal(run("pgst.data.pool"), "b", "machine a's read does not land on pool b's page");
     ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", text: async () => "" });
-    await run("refreshPage()");
+    await run("TABS.infra.refresh()");
     assert.equal(run("pgst.data.pool"), "b", "the last read stays up");
     assert.match(run("pgst.err"), /HTTP 502/);
     assert.deepEqual(asked, ["/api/infra/machine?host=a", "/api/infra/pool?name=b"]);

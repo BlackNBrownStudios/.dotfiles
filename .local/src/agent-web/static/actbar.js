@@ -18,16 +18,17 @@
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
 
 const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
-// The rows, read once a page, here and nowhere else: every page that names a row (a bar, Daily's
-// capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can disagree. A failed
-// read (a restart, a 401 before sign-in) says so on every bar with a Retry (abErr), and is read
-// again by the next bar drawn, so bars come back with the page's next refresh. The promise never
-// throws: it gives the rows, or null with the reason in AB.err. The bars redraw off a branch of it,
-// so a throw in a redraw is its own error in the console, never this promise's.
-function abLoad() {
-  if (AB.rows) return Promise.resolve(AB.rows);
-  if (AB.read) return AB.read;
-  AB.read = api("/api/action").then((r) => {
+// The rows, read once a page through query.js, here and nowhere else: every page that names a row
+// (a bar, Daily's capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can
+// disagree. The browser keeps them, so a page opened again draws its bars at once from the last
+// rows while the page's one read replaces them. A failed read with no rows held (a restart, a 401
+// before sign-in) says so on every bar with a Retry (abErr), and is read again by the next bar
+// drawn, so bars come back with the page's next refresh. The promise never throws: it gives the
+// rows, or null with the reason in AB.err. The bars redraw off a branch of it, so a throw in a
+// redraw is its own error in the console, never this promise's.
+const AB_PATH = "/api/action";
+function abRead() {
+  AB.read = query(AB_PATH, { stale: 0, keep: true }).then((r) => {
     if (!Array.isArray(r)) throw new Error("the answer is not a list of rows");
     AB.rows = r; AB.err = null;
   }).catch((e) => { AB.err = e.message; })
@@ -35,7 +36,10 @@ function abLoad() {
   AB.read.then(abRedrawAll);
   return AB.read;
 }
-abLoad();
+// The read out, else the rows held, else a read.
+const abLoad = () => AB.read || (AB.rows ? Promise.resolve(AB.rows) : abRead());
+{ const k = queryPeek(AB_PATH); if (k && Array.isArray(k.data)) AB.rows = k.data; }
+abRead();
 
 const abRow = (n) => (AB.rows || []).find((r) => r.name === n);
 // The failed read of the rows, for a page that draws them outside a bar; nothing once they are read.

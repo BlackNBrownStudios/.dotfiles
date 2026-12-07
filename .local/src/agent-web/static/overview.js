@@ -11,7 +11,7 @@
 // draw their own section of the same read: its cards, red first, and on Agents the vitals.
 
 // Prometheus is read on a minute's cache server-side, and the cards' reads are the ones Home keeps,
-// so a faster poll would only repeat them.
+// so a faster re-read would only repeat them.
 const OVERVIEW_REFRESH_MS = 60e3;
 // The sites the strip links to, in the sidebar's order (hub_core::layout::SITES after the Overview).
 const OVERVIEW_SITES = [["work", "Work"], ["agents", "Agents"], ["ops", "Ops"]];
@@ -26,30 +26,15 @@ function siteHref(site) {
 }
 const siteHost = (site) => { const to = SITE && SITE.origins && SITE.origins[site]; return to ? to.replace(/^https?:\/\//, "") : ""; };
 
-// The site roots that draw a section of the Overview's read.
-const SITE_ROOTS = ["agents", "ops"];
-// Repaints whichever page of this file is open.
-function drawOpen() {
-  if (st.tab === "kblab") drawOverview();
-  else if (SITE_ROOTS.includes(st.tab)) drawSite(st.tab);
+// What each read fills in ovst: its answer and its error. The last good answer stays up under a
+// failed re-read, said above it.
+const OVERVIEW_READS = { "/api/vitals": ["data", "err"], "/api/overview": ["secs", "secsErr"], "/api/directory": ["dir", "dirErr"] };
+function ovTake(p) {
+  const [k, ek] = OVERVIEW_READS[p.key] || [];
+  if (!k) return;
+  if (p.data !== undefined) ovst[k] = p.data;
+  ovst[ek] = p.err;
 }
-
-const refreshVitals = coalesce(async () => {
-  try { ovst.data = await api("/api/vitals"); ovst.err = null; } catch (e) { ovst.err = e.message; }
-  drawOpen();
-});
-
-// The last good sections stay up under a failed read, said above them.
-const refreshSections = coalesce(async () => {
-  try { ovst.secs = await api("/api/overview"); ovst.secsErr = null; } catch (e) { ovst.secsErr = e.message; }
-  drawOpen();
-});
-
-// The last good Directory stays up under a failed read, said above it. Only the Overview draws it.
-const refreshDirectory = coalesce(async () => {
-  try { ovst.dir = await api("/api/directory"); ovst.dirErr = null; } catch (e) { ovst.dirErr = e.message; }
-  if (st.tab === "kblab") drawOverview();
-});
 
 const DIR_HEAD = `<tr><th data-role="lead">system</th><th data-role="glance">host</th></tr>`;
 
@@ -135,20 +120,23 @@ function drawOverview() {
   packCards(el);
 }
 
-const refreshAll = () => Promise.all([refreshVitals(), refreshSections(), refreshDirectory()]);
-const pollOverview = poll("kblab", refreshAll, OVERVIEW_REFRESH_MS);
-TABS.kblab = {
-  show() { drawOverview(); pollOverview(); },
-  onEvent(ev) { if (ev.kind === "resync" && st.tab === "kblab") refreshAll(); },
-};
+// The Overview reads the vitals, the sections and the Directory, all at once.
+const ovQ = queryTab("kblab", {
+  reads: () => ["/api/vitals", "/api/overview", "/api/directory"],
+  got: ovTake,
+  draw: drawOverview,
+  ms: OVERVIEW_REFRESH_MS,
+});
+TABS.kblab = { show: ovQ.show, onEvent: ovQ.onEvent };
 // A root reads only what it draws: the sections, and on Agents the vitals.
 function siteTab(id) {
-  const refresh = () => Promise.all([refreshSections(), id === "agents" ? refreshVitals() : null]);
-  const pollRoot = poll(id, refresh, OVERVIEW_REFRESH_MS);
-  return {
-    show() { drawSite(id); pollRoot(); },
-    onEvent(ev) { if (ev.kind === "resync" && st.tab === id) refresh(); },
-  };
+  const q = queryTab(id, {
+    reads: () => ["/api/overview", id === "agents" && "/api/vitals"],
+    got: ovTake,
+    draw: () => drawSite(id),
+    ms: OVERVIEW_REFRESH_MS,
+  });
+  return { show: q.show, onEvent: q.onEvent };
 }
 TABS.agents = siteTab("agents");
 TABS.ops = siteTab("ops");

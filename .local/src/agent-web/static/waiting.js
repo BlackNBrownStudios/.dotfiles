@@ -16,22 +16,34 @@ function drawAsks() {
 }
 // Only the Parked fold reads asks here: the asks that wait on you are Home's Needs you rows, each
 // carrying its own record (`need.ask`), so no second read of them exists to disagree with it.
-const refreshAsks = coalesce(async () => {
-  const parked = pkd.refresh();
-  await refreshWaiting();
-  await parked;
+async function refreshAsks() {
+  await Promise.all([pkd.refresh(), refreshWaiting()]);
   drawAsks();
-});
+}
 
 // The sidebar badge: the server's count of Needs you rows (/api/home/waiting, hub_core
-// Home::waiting), the same number Home lists and Queue and Log link. A read that failed says
-// NOT_READ, never 0, and nothing is drawn before the first answer.
-const refreshWaiting = coalesce(async () => {
-  try { st.waiting = await api("/api/home/waiting"); } catch (e) { st.waiting = null; }
-  renderBadge();
-  if (st.tab === "flow") qst.render();
-  if (st.tab === "infra") renderInfra();
+// Home::waiting), the same number Home lists and Queue and Log link. Read through query.js on every
+// page (the sidebar always shows), and kept, so a page opened again draws the last count at once;
+// a cache it is made from landing (QUERY_READY) reads it again. A read that failed with no count
+// held says NOT_READ, never 0, and nothing is drawn before the first answer.
+const WAITING = "/api/home/waiting";
+function takeWaiting(p) {
+  if (!p) return;
+  if (p.data !== undefined) st.waiting = p.data;
+  else if (p.err) st.waiting = null;
+}
+const waitQ = queryTab("waiting", {
+  shown: () => true,
+  reads: () => [WAITING],
+  got: takeWaiting,
+  draw() {
+    renderBadge();
+    if (st.tab === "flow") qst.render();
+    if (st.tab === "infra") renderInfra();
+  },
 });
+// Resolves when the read has landed.
+const refreshWaiting = () => waitQ.refresh();
 function renderBadge() {
   const w = st.waiting;
   const badge = (n) => w === undefined ? "" : w === null ? `<span class="kb-badge" title="${NOT_READ}">?</span>` : n ? `<span class="kb-badge">${n}</span>` : "";
@@ -39,6 +51,8 @@ function renderBadge() {
   // Sessions' tab shows its own share of that count (Waiting.sessions), not a count of /api/agents.
   $("wait-badge").innerHTML = badge(w?.sessions);
 }
+takeWaiting(queryPeek(WAITING));
+renderBadge();
 
 // The band a Needs you card opens with: its kind label (hub_core::home::NeedKind::label, sent on
 // the row and on a session's `need`), then where and how long, as quiet text. The card's kind
@@ -101,7 +115,7 @@ async function askTrace(e, draw) {
   askst.seen[k] = e.target.open;
   if (!e.target.open || was) return;
   const id = k.slice(6);
-  try { askst.trace[id] = traceHtml(await api(`/api/asks/${encodeURIComponent(id)}/trace`)); }
+  try { askst.trace[id] = traceHtml(await query(`/api/asks/${encodeURIComponent(id)}/trace`)); }
   catch (err) { askst.trace[id] = errPanel(err.message); }
   draw();
 }

@@ -318,9 +318,6 @@ $("alerts").addEventListener("click", (e) => {
   alst.render();
 });
 
-const pollAlerts = poll("alerts", alst.refresh, ALERTS_REFRESH_MS);
-const ALERTS_KINDS = ["alerts", "actions", "queue", "resync"];
-TABS.alerts = {
-  show() { alst.render(); pollAlerts(); abLoad().then(() => alst.render()); },
-  onEvent(ev) { if (ALERTS_KINDS.includes(ev.kind) && st.tab === "alerts") alst.refresh(); },
-};
+// The action rows (/api/action) draw its controls, so their answer redraws the tab too.
+const alertsTab = tblReads(alst, { ms: ALERTS_REFRESH_MS, kinds: ["alerts", "actions", "queue"], keys: ["/api/action"] });
+TABS.alerts = { ...alertsTab, show() { abLoad().then(() => alst.render()); return alertsTab.show(); } };

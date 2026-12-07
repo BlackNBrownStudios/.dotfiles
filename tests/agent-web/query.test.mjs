@@ -222,8 +222,33 @@ test("with frames, many landings paint once, and the drawn mark waits for that p
   await p.answer("/api/b", {});
   await s;
   assert.equal(log.draws, 1, "no paint until the frame");
-  assert.equal(p.run(`drawnFrames.has("a")`), true, "the mark waits for the frame");
+  assert.equal(p.run(`[...drawnFrames].filter((m) => m.tab === "a").length`), 1, "the mark waits for the frame");
   p.frame();
   assert.equal(log.draws, 2, "one paint for both");
   assert.equal(p.run(`drawnFrames.size`), 0);
+});
+
+test("two parts of one tab (Log's, Settings') each hold the drawn mark until their own paint", async () => {
+  const p = page(new Map(), { frames: true });
+  p.run(`u = queryTab("a", { reads: () => ["/api/u"], draw() {} }); v = queryTab("a", { reads: () => ["/api/v"], draw() {} })`);
+  const su = p.run("u.show()"), sv = p.run("v.show()");
+  await p.answer("/api/u", {});
+  await p.answer("/api/v", {});
+  await Promise.all([su, sv]);
+  assert.equal(p.run("drawnFrames.size"), 2, "one frame due per part, not one per tab name");
+  p.frame();
+  assert.equal(p.run("drawnFrames.size"), 0);
+});
+
+test("an entry made again for a key (the map cleared) never repeats a rev a tab drew", async () => {
+  const p = page();
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 1 });
+  const was = p.peek("/api/x").rev;
+  p.run("QUERY.clear()");
+  p.q("/api/x");
+  await p.answer("/api/x", { n: 2 });
+  const now = p.peek("/api/x");
+  assert.deepEqual(now.data, { n: 2 });
+  assert.ok(now.rev > was, `rev ${now.rev} after ${was}: a tab that drew rev ${was} sees the new answer`);
 });

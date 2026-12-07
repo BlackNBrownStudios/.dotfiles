@@ -55,7 +55,7 @@ const directory = () => ({ sections: [
 ], skipped: [], unlisted: [] });
 const draw = async (d, secs = sections(), dir = { sections: [], skipped: [], unlisted: [] }) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
-  run("st.tab = 'kblab'");
+  run("st.tab = 'kblab'; queryStale(() => true)");
   run("TABS.kblab").show();
   await settled(); await settled();
   return box.innerHTML;
@@ -63,7 +63,7 @@ const draw = async (d, secs = sections(), dir = { sections: [], skipped: [], unl
 // A site root, as draw() opens the Overview.
 const drawRoot = async (id, d, secs = sections()) => {
   vitalsNow = d; secsNow = secs; reads.length = 0;
-  run(`st.tab = '${id}'`);
+  run(`st.tab = '${id}'; queryStale(() => true)`);
   run(`TABS.${id}`).show();
   await settled(); await settled();
   return box.innerHTML;

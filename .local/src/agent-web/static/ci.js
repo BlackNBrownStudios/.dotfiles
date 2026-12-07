@@ -114,8 +114,8 @@ async function readRun(o, r) {
   const log = (o.log = { key, text: "Loading..." });
   const detail = (o.detail = { key, d: null });
   const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
-  const got = api("/api/builds/detail?" + q).then((d) => { detail.d = d; }, (e) => { detail.err = e.message; });
-  try { log.text = (await api("/api/builds/log?" + q)) || "(empty)"; } catch (e) { log.text = e.message; }
+  const got = query("/api/builds/detail?" + q, { stale: 0 }).then((d) => { detail.d = d; }, (e) => { detail.err = e.message; });
+  try { log.text = (await query("/api/builds/log?" + q, { stale: 0 })) || "(empty)"; } catch (e) { log.text = e.message; }
   await got;
 }
 
@@ -123,7 +123,7 @@ async function readRun(o, r) {
 async function readDetail(o, r) {
   const detail = (o.detail = { key: bldKey(r), d: o.detail && o.detail.d });
   const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
-  try { detail.d = await api("/api/builds/detail?" + q); } catch (e) { detail.err = e.message; }
+  try { detail.d = await query("/api/builds/detail?" + q, { stale: 0 }); } catch (e) { detail.err = e.message; }
 }
 
 // One run's page (docs/dashboards.md, "Run page"): Summary, Changes, Tests, Jobs, Artifacts and Chain, in that
@@ -209,7 +209,7 @@ function runStages(s, o, r) {
 // record, found through the runs read (runQuery), its newest attempt with its jobs and log.
 // infra.js draws it in place of the Runs table while the URL names it. `#infra/ci/...`, its old
 // address (links::RETIRED_PAGES), still opens it.
-const runFresh = (id) => ({ id, data: null, run: null, err: null, log: null, detail: null, jobLog: null });
+const runFresh = (id) => ({ id, at: 0, data: null, run: null, err: null, log: null, detail: null, jobLog: null });
 const runst = runFresh("");
 const ciRunId = () => pageId("infra", "runs") || pageId("infra", "ci");
 // The runs query a run's page names, as hub_core::builds::run_query: `<repo>/<id>` is that repo's
@@ -218,11 +218,15 @@ const runQuery = (page) => {
   const at = page.lastIndexOf("/");
   return at < 0 ? `id:=${page}` : `repo:=${page.slice(0, at)} id:=${page.slice(at + 1)}`;
 };
-const refreshRunPage = coalesce(async () => {
-  const id = ciRunId();
-  if (!id) return;
-  try { runst.data = await api("/api/builds?" + new URLSearchParams({ [RUNS_PRE + "q"]: runQuery(id) })); runst.err = null; } catch (e) { runst.err = e.message; }
-  if (ciRunId() !== id) return;
+// The page's read, through TABS.infra (infra.js), which re-reads it on each ledger event.
+const runPath = () => "/api/builds?" + new URLSearchParams({ [RUNS_PRE + "q"]: runQuery(ciRunId()) });
+// Its answer (queryPeek's shape), once per answer however often the tab is handed it.
+async function runGot(p) {
+  const id = ciRunId(), want = runPath();
+  runst.err = p.errPath === want ? p.err : null;
+  if (p.path !== want || p.data === undefined || p.at === runst.at) return;
+  runst.at = p.at;
+  runst.data = p.data;
   // The ledger's own order (hub_core::builds, live then newest) puts the newest attempt first, the row the hub opens too.
   const run = runst.data?.rows?.[0];
   // A ledger line for another run leaves this one's jobs and log as they were read.
@@ -231,20 +235,20 @@ const refreshRunPage = coalesce(async () => {
   if (run && !same) { const read = readRun(runst, run); renderInfra(); await read; }
   // A run still going re-reads its jobs on each ledger event, never on a timer.
   else if (run && !["green", "red", "other"].includes(run.state)) await readDetail(runst, run);
+  else return;
   if (ciRunId() === id) renderInfra();
-});
+}
+// Another run's page drops what was read for the last.
 function showRunPage() {
-  const id = ciRunId(), moved = id !== runst.id;
-  if (moved) Object.assign(runst, runFresh(id));
-  if (id) runFeed.show(moved);
+  const id = ciRunId();
+  if (id !== runst.id) Object.assign(runst, runFresh(id));
 }
 function runPage() {
   const id = ciRunId();
   const h = `<div class="bhead" id="sec-run"><span>CI runs / <b>${esc(id)}</b></span><a class="btn sm" href="${hrefTo("section", "infra/runs")}">All runs</a></div>`;
-  if (runst.err) return h + errPanel(runst.err, { card: true });
-  if (!runst.data) return h + `<div class="empty">Loading...</div>`;
-  if (!runst.run) return h + `<div class="panel">No CI run ${esc(id)} in the ledger's 30 days.</div>`;
-  return h + `<div class="panel">${runDetail(runst.run, runst, CI_OPEN)}</div>`;
+  if (!runst.data) return h + readPanel(runst.err, "Loading...");
+  if (!runst.run) return h + stalePanel(runst.err) + `<div class="panel">No CI run ${esc(id)} in the ledger's 30 days.</div>`;
+  return h + stalePanel(runst.err) + `<div class="panel">${runDetail(runst.run, runst, CI_OPEN)}</div>`;
 }
 
 // The run's own page: a job box opens that job's log (the table's open row has its own handler).
@@ -300,7 +304,7 @@ async function openJob(o, r, id, render) {
   if (!j.log) {
     const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run_id: r.id, attempt: r.attempt });
     const detail = (o.detail = { key, d: o.detail.d });
-    try { detail.d = await api("/api/builds/detail?" + q); } catch (e) { detail.err = e.message; }
+    try { detail.d = await query("/api/builds/detail?" + q, { stale: 0 }); } catch (e) { detail.err = e.message; }
     render();
     j = find();
     if (!j || !j.log) return;
@@ -308,7 +312,7 @@ async function openJob(o, r, id, render) {
   const lg = (o.jobLog = { key, id, name: j.name, text: "Loading..." });
   render();
   const q = new URLSearchParams({ forge: r.forge, repo: r.repo, run: r.id, attempt: r.attempt, job: id });
-  try { lg.text = (await api("/api/builds/joblog?" + q)) || "(empty)"; } catch (e) { lg.text = e.message; }
+  try { lg.text = (await query("/api/builds/joblog?" + q, { stale: 0 })) || "(empty)"; } catch (e) { lg.text = e.message; }
   render();
 }
 
@@ -401,7 +405,7 @@ async function openPipeline(key, r) {
   const o = pip.detail = { key, d: null };
   pip.render();
   const q = new URLSearchParams({ repo: r.repo, file: r.file });
-  try { o.d = await api("/api/pipelines/detail?" + q); } catch (e) { o.err = e.message; }
+  try { o.d = await query("/api/pipelines/detail?" + q, { stale: 0 }); } catch (e) { o.err = e.message; }
   if (st.tab === "infra" && pip.detail === o) pip.render();
 }
 
@@ -673,9 +677,4 @@ $("ci-tests").addEventListener("click", (e) => {
   if (hit) openSuite(key, ...hit);
 });
 
-// A new ledger line re-reads each while Infra is open, and a state.json write Pipelines too;
-// TABS.infra (infra.js) drives them.
-const bldFeed = pushed("infra", ["builds"], bld.refresh);
-const pipFeed = pushed("infra", ["pipelines", "builds"], pip.refresh);
-const tstFeed = pushed("infra", ["builds"], tst.refresh);
-const runFeed = pushed("infra", ["builds"], refreshRunPage);
+// TABS.infra (infra.js) reads the open one, again on a new ledger line, and Pipelines on a state.json write too.

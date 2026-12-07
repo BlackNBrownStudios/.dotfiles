@@ -84,7 +84,7 @@ function qParams() {
 // cdir, cpg): the server searches every row and sends one page, with the pager under it.
 const CAND_COLS = { rank: ["#", "n"], project: ["project"], key: ["key"], task: ["task"], start: ["start"], why: ["why"], blocked: ["blocked"] };
 const qcd = tblTab({
-  tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: "/api/queue/candidates", query: true,
+  tab: "flow", id: "qc", el: "qc-fold", on: "flow", pre: "c", api: "/api/queue/candidates",
   hint: "search, or project:dotfiles", state: { msg: "", busy: null, dropping: null, why: "" },
   // Picked away while the read ran: no rows are kept, so a pick again reads afresh.
   got: (t) => { if (!qCandShown()) t.data = null; },
@@ -398,7 +398,7 @@ function qSelect(slug) {
 }
 async function readHist(slug) {
   const h = (qst.hist[slug] = {});
-  try { h.data = await api(`/api/queue/history?slug=${encodeURIComponent(slug)}`); } catch (e) { h.err = e.message; }
+  try { h.data = await query(`/api/queue/history?slug=${encodeURIComponent(slug)}`, { stale: 0 }); } catch (e) { h.err = e.message; }
   // A fold shut while it read dropped this read; only the current one paints.
   if (qst.hist[slug] === h) qst.render();
 }
@@ -734,7 +734,6 @@ TABS.flow = {
     if (qInboxShown()) TRIAGE.onEvent(ev);
     if (qIntakeShown()) INTAKE.onEvent(ev);
   },
-  query: true,
 };
 // The nav badge needs one read on any tab. It waits for app.js's route (whose listener runs first:
 // app.js loads before this file) so a linked view (`#flow?s=ready`) reads once, with its view,

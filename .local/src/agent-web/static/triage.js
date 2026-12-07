@@ -29,7 +29,7 @@ const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], sin
 // same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
 // so a filter or a page change keeps them; `busy` names the action running.
 const tri = tblTab({
-  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review", query: true,
+  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review",
   hint: "search, or project:dotfiles source:red -lane:agent",
   shown: () => st.tab === "flow" && !!$("q-inbox"),
   state: { approved: new Set(), busy: "", said: null, built: false, timer: null },

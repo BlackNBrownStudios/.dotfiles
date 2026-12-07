@@ -98,15 +98,25 @@ function firstRead(text) {
 const putOutbox = (base, text) => putBase("/api/outbox", { base, text }, "the outbox", " Your text is still here; it saves again on the next change.");
 
 // One read or write at a time: a reply from an older state merged after a newer one would bring
-// back lines the sweep took.
-const sync = coalesce(async () => {
+// back lines the sweep took. Asked again while one runs, it runs once more after, so a burst of
+// changes is one trailing save (no timer). The doc is read fresh each time and never kept in this
+// browser: its hash is the base a save names.
+let syncing = null, syncAgain = false;
+function sync() {
+  if (syncing) { syncAgain = true; return syncing; }
+  syncing = (async () => {
+    try { do { syncAgain = false; await syncOnce(); } while (syncAgain); } finally { syncing = null; }
+  })();
+  return syncing;
+}
+async function syncOnce() {
   // Send asks for this one save only; a failed read must not leave it on for the next autosave.
   const flush = obx.flush;
   obx.flush = false;
   try {
     if (obx.wantRead || !obx.view) {
       obx.wantRead = false;
-      const v = await api("/api/outbox");
+      const v = await query("/api/outbox", { stale: 0 });
       if (!obx.view) { obx.view = v; obx.baseText = v.doc.text; obx.base = v.doc.hash; firstRead(v.doc.text); }
       else { obx.view = v; adopt(v.doc); }
       renderHandled();
@@ -127,7 +137,7 @@ const sync = coalesce(async () => {
     obx.err = stale ? "The outbox kept changing while saving. Your text is still here; it saves again on the next change." : null;
   } catch (e) { obx.err = e.message; }
   renderStatus();
-});
+}
 
 function soon() {
   clearTimeout(obx.timer);

@@ -1,8 +1,7 @@
 "use strict";
-// What every tab shares: fetch helpers, the refetch coalescer, the formatters, the keep-your-place
-// render, and when a tab re-reads (poll, pushed). Loaded first; app.js and the tab files
-// (static/*.js) only use these, never each other's copies. poll and pushed read app.js's `st`
-// and `behind` when called, by which time every script has loaded.
+// What every tab shares: fetch helpers, the formatters and the keep-your-place render. When a tab
+// reads is query.js's (queryTab). Loaded first; app.js and the tab files (static/*.js) only use
+// these, never each other's copies.
 
 const $ = (id) => document.getElementById(id);
 // The renderers every kblab site shares are web-kit's (kb-ui.js, loaded before this file): the
@@ -63,7 +62,7 @@ const rowTarget = (r) => ({ profile: r.profile, project: r.project, lane: r.lane
 // reads, the sessions and asks, have started) and every path read since the tab was shown has
 // answered at least once, and the frame after the last answer asked for no new one: all the tab
 // asked for has painted (a placeholder shows only until its first answer). agent-web-shot waits
-// on it. A refetch of a path answered since (a poll, a pushed event) does not count: on a busy
+// on it. A refetch of a path answered since (a timed or pushed re-read) does not count: on a busy
 // fleet those overlap and would hold the mark off forever. A first read takes it off; setTab
 // (drawnReset) takes it off and forgets what was heard, and the stream's open checks again.
 const drawnWait = new Set(), drawnHeard = new Set();
@@ -78,7 +77,7 @@ function drawnCheck() {
   // The frame comes after every microtask, so a read chained on the last one (`await api(a);
   // await api(b)`) has started by then and holds the mark off.
   // drawnAt is the page's own clock (performance.now) at that frame, so agent-web-shot --time reads
-  // when the tab drew, not when its poll next looked.
+  // when the tab drew, not when its timer next looked.
   requestAnimationFrame(() => {
     if (drawnWait.size || drawnFrames.size || drawnHold.has(st.tab) || !conn.open || drawnGone) return;
     const m = $("main");
@@ -125,21 +124,6 @@ async function putBase(path, body, what, then = "") {
   if (r.ok || r.status === 409) return { stale: r.status === 409, doc: await r.json() };
   const said = ((await r.text()) || r.statusText).trim().slice(0, 300);
   throw new Error(`Could not save ${what} (HTTP ${r.status})${said ? ": " + said : ""}.${then}`);
-}
-
-// Run fn, and if it is asked for again while running, run it once more after.
-// An event storm becomes at most one trailing refetch, with no timer involved. Every call returns
-// the run, trailing refetch included, so a caller can wait for the read to land.
-function coalesce(fn) {
-  let running = null, again = false;
-  return function run() {
-    if (running) { again = true; return running; }
-    running = (async () => {
-      do { again = false; try { await fn(); } catch (e) { console.warn(e); } } while (again);
-      running = null;
-    })();
-    return running;
-  };
 }
 
 // Epoch milliseconds as HH:MM local time.
@@ -388,35 +372,6 @@ function stripInView(el) {
   }
 }
 
-// A tab whose source pushes nothing (Prometheus, journald) re-reads on a timer while it is
-// the open tab (or, given `shown`, while its part shows: an inner tab) and the page is visible. A
-// tick that falls while the page is hidden marks it behind, so the resync on coming back (app.js)
-// reads it once; the tab's onEvent must refresh on "resync". One interval per tab, cleared as soon
-// as it is not shown; `ms` is the source's own cadence. Returns the tab's show(): read now, then
-// keep reading.
-function poll(tab, refresh, ms, shown = () => st.tab === tab) {
-  let timer = null;
-  const tick = () => {
-    if (!shown()) { clearInterval(timer); timer = null; return; }
-    if (document.hidden) behind = true; else refresh();
-  };
-  return () => { refresh(); if (!timer) timer = setInterval(tick, ms); };
-}
-
-// A tab whose source pushes file events re-reads on them (`kinds`, plus resync) only while it
-// is open (`shown`; a Log part, while its inner tab is); one that changed while closed is read
-// once, the next time it is shown. show(force)
-// also reads when the tab has nothing yet, so a failed first read is retried on the next visit.
 // A folded Log section lists at most this many rows, then says how many older ones it left out.
 const LOG_ROWS = 50;
 const older = (n) => (n > 0 ? `<div class="muted more">+${n} older</div>` : "");
-function pushed(tab, kinds, refresh, shown = () => st.tab === tab) {
-  let stale = true;
-  return {
-    show(force) { if (stale || force) { stale = false; refresh(); } },
-    onEvent(ev) {
-      if (ev.kind !== "resync" && !kinds.includes(ev.kind)) return;
-      if (shown()) refresh(); else stale = true;
-    },
-  };
-}
