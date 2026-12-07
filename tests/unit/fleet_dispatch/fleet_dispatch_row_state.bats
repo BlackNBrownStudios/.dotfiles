@@ -5,7 +5,7 @@
 # report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, ungate, link), and starved reads
 # the pass's record of it (stuck_rows).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 25 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 28 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -682,4 +682,51 @@ gz-1 skipped none -"
   run starved_side ''
   assert_success
   assert_output ''
+}
+
+@test "starved: board_unowned_rows above its bar on two pass records in a row pages; one record, or a pass at the bar, does not (mighty-dawn P16)" {
+  contract_board
+  run unowned_streak
+  assert_output ''
+  run row_state_write; assert_success
+  # Each pass appends one record to the dispatch store: the count, whether it was over the bar, the unowned keys.
+  assert_equal "$(jq -c '[.board_unowned_rows, .over, (.unowned | length), (.unowned | index("go-1") != null), (.ts | test("^[0-9]{4}-"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
+    '[12,true,12,true,true]'
+  # One pass above the bar is route's to move in that pass: no page yet.
+  run unowned_streak
+  assert_output ''
+  run row_state_write; assert_success
+  run unowned_streak
+  assert_equal "${#lines[@]}" 2
+  assert_line --index 0 --regexp '^rows unowned on the last pass: .*go-1'
+  assert_line --index 1 'board_unowned_rows read 12 then 12, above its kpi-thresholds bar board_unowned_rows_max on two passes in a row (fleet-dispatch row-state --dry-run says why)'
+  local kpi=$output
+  run starved_side '' "$kpi"
+  assert_failure
+  # The KPI line is last, so the red triage files from it signs the same whichever rows are unowned.
+  assert_line --index -1 --partial 'board_unowned_rows read 12 then 12, above its kpi-thresholds bar'
+  refute_line --partial 'board rows gated on what can never clear'
+  # A promote hold stops route, so the count it leaves is no page.
+  local held_fn; held_fn=$(declare -f stage_held)
+  stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  run unowned_streak
+  assert_output ''
+  eval "$held_fn"
+  # NEGATIVE CONTROL: a pass at or under the bar ends the streak.
+  kpi_bar 99
+  run row_state_write; assert_success
+  assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over]')" '[12,false]'
+  run unowned_streak
+  assert_output ''
+  run starved_side '' ''
+  assert_success
+  assert_output ''
+}
+
+@test "unowned_record keeps the newest DISPATCH_UNOWNED_KEEP records once the log passes twice that" {
+  local i
+  for i in 1 2 3 4; do DISPATCH_UNOWNED_KEEP=2 unowned_record "{\"board_unowned_rows\":$i,\"rows\":[]}" 0; done
+  assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/unowned.jsonl")" 4
+  DISPATCH_UNOWNED_KEEP=2 unowned_record '{"board_unowned_rows":5,"rows":[{"key":"x-1","live":false},{"key":"x-2","live":true}]}' 1
+  assert_equal "$(jq -c '[.board_unowned_rows, .over, .unowned]' "$FLEET_DISPATCH_DIR/unowned.jsonl" | paste -sd' ')" '[4,false,[]] [5,true,["x-1"]]'
 }

@@ -110,7 +110,7 @@ stopped_line() {
 # low water starves: runnable under the low water (DISPATCH_LOW_WATER), rows a pass would pick, and no run start in
 # twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling.
 cmd_starved() {
-  local items board low last cut started why stopped dead dry queue qrc human mine
+  local items board low last cut started why stopped dead kpi dry queue qrc human mine
   load_gates   # once, for the picks and unjudged rows it counts
   cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
   queue=$(runnable); qrc=$?
@@ -138,26 +138,26 @@ cmd_starved() {
   # "trainee pool dry" (ar-5747).
   dry=$(trainee_dry "$cut")
   [ -z "$dry" ] || echo "$dry"
-  dead=$(stuck_rows)
+  dead=$(stuck_rows) kpi=$(unowned_streak)
   # A run start in the window proves the passes move the queue, which clears the high items they work
   # through in order. It does not clear an urgent item they passed over: that one sits first in the
   # order, so a pass that started others and not it is held by something specific to it (2026-11-10:
   # four human urgent items sat 2h behind a weekly pace while run-floor starts kept this healthy; a fresh ask too, ar-3468).
   if [ -z "$stopped" ] && [ -n "$started" ] && [ "$(date -d "$started" +%s 2>/dev/null || echo 0)" -ge "$cut" ] &&
     ! jq -e --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'select(runs_now($now; $h) and .t != null and .t < $cut)' <<<"$queue" >/dev/null 2>&1; then
-    starved_side "$dead"; return
+    starved_side "$dead" "$kpi"; return
   fi
   # Away, the target's carry and gate share one room read (ACCT_ROWS); here, a full fleet reads none.
   local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE room=0
   human_here || ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
   local TARGET TARGET_WHEN TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
-  [ "$qrc" = 0 ] || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  starved_items "$cut" "$queue" "$started" || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
+  [ "$qrc" = 0 ] || { starved_side "$dead" "$kpi" || :; echo "agent-queue unreadable"; return 1; }
+  starved_items "$cut" "$queue" "$started" || { starved_side "$dead" "$kpi" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
-  [ -n "$stopped$items$board$low" ] || { starved_side "$dead"; return; }
+  [ -n "$stopped$items$board$low" ] || { starved_side "$dead" "$kpi"; return; }
   # A full fleet is working, not blocked (cmd_run): at its pace target no pass starts a high item,
   # so one waits on sessions finishing, and no pass reaches the fill there, so unjudged board rows
   # wait too (board_starved is not read). Only that case holds: an urgent item or fresh ask may preempt a runner session there, and the red
@@ -167,7 +167,7 @@ cmd_starved() {
   if [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] && [ -z "$stopped$low" ] &&
     ! grep -qE '\(urgent, |, (red|ask), ' <<<"$items"; then
     echo "held by a full fleet ($TOTAL_LIVE live sessions, the $TARGET_WHEN pace target is $TARGET$NEEDS_NOTE), so nothing is starved"
-    starved_side "$dead"; return
+    starved_side "$dead" "$kpi"; return
   fi
   # Held by load only when every closed gate is a load gate; an account with no room still starves,
   # and gate leaves that one out while another source has room, so room is read here from the verdict
@@ -184,14 +184,14 @@ cmd_starved() {
     if [ "${DISPATCH_PLAN_LOAD_FLOOR:-0}" -gt 0 ] 2>/dev/null && [ "$live_pl" -ge "$DISPATCH_PLAN_LOAD_FLOOR" ]; then
       human=$(jq -r 'select((.plan // "") == "") | '"$fmt" <<<"$mine")
     fi
-    [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; starved_side "$dead"; return; }
+    [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; starved_side "$dead" "$kpi"; return; }
     echo "held by load ($why), and the human's urgent items wait on it ($note):"
     sed 's/^/  /' <<<"$human"
   fi
   # shellcheck source=/dev/null
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null &&
     last=$(tail -n 1 "$(proof_state_dir)/fleet-dispatch/activity.log" 2>/dev/null)
-  starved_side "$dead" || :
+  starved_side "$dead" "$kpi" || :
   [ -z "$stopped" ] || echo "$stopped"
   if [ -n "$items" ]; then
     echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
@@ -222,13 +222,33 @@ starved_items() {
   [ -z "$items" ] || items=$(jq -r 'select(.held | not) | .line + ")"' <<<"$items")
 }
 
-# starved_side <stuck_rows lines> -> those rows under their header, and rc 1 when there are any:
-# what trips cmd_starved on a return nothing else trips.
+# starved_side <stuck_rows lines> [<unowned_streak lines>] -> those rows under their header, then the KPI lines, and rc 1
+# when there is either: what trips cmd_starved on a return nothing else trips.
 starved_side() {
-  [ -n "$1" ] || return 0
-  echo "board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
-  sed 's/^/  /' <<<"$1"
+  [ -n "$1$2" ] || return 0
+  if [ -n "$1" ]; then
+    echo "board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
+    sed 's/^/  /' <<<"$1"
+  fi
+  [ -z "$2" ] || echo "$2"
   return 1
+}
+
+# unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
+# board_unowned_rows above its bar: the rows unowned on the latest, then the KPI line, last, so the red triage files
+# from the evidence's last line (watch_red_lines) signs the same on every pass whichever rows they are. Else nothing.
+# The Board contract's KPI must read 0 (QUEUE.md): a row unowned at one pass's record is route's to move in that pass,
+# so a second record above the bar means a move did not happen or rows fall out of contract faster than route moves
+# them (plan mighty-dawn Telemetry, P16). Nothing while promote is held, since route moves nothing then (exits_pass),
+# as stuck_rows reads it.
+unowned_streak() {
+  [ -f "$UNOWNED_LOG" ] || return 0
+  ! stage_held promote >/dev/null || return 0
+  tail -n 2 "$UNOWNED_LOG" | jq -rs '
+    select(length == 2 and all(.[]; .over == true))
+    | "rows unowned on the last pass: \(.[1].unowned | .[:20] | join(", "))\(if (.[1].unowned | length) > 20 then ", ..." else "" end)",
+      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max on two passes in a row (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+  return 0
 }
 
 # stuck_rows -> one `<id> (<project>, <state>): <why>` line per open agent row the last pass's row-state record
@@ -646,6 +666,23 @@ row_state_write() {
   mkdir -p "${ROW_STATE%/*}"
   [ ! -f "$ROW_STATE" ] || mv -f "$ROW_STATE" "$ROW_STATE_PREV"
   printf '%s\n' "$out" > "$ROW_STATE.$$" && mv -f "$ROW_STATE.$$" "$ROW_STATE"
+  unowned_record "$out" "$rc"
+}
+
+# unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts, board_unowned_rows,
+# over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), unowned: the unowned rows'
+# keys}, so the count has a history and starved can page on two passes above the bar (unowned_streak; plan mighty-dawn
+# P16: P7 found "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines
+# it keeps the newest DISPATCH_UNOWNED_KEEP. A failed write is said, never fails the pass.
+unowned_record() {
+  local n
+  mkdir -p "${UNOWNED_LOG%/*}" &&
+    jq -c --arg ts "$(date -Is)" --argjson over "$([ "$2" = 1 ] && echo true || echo false)" \
+      '{ts: $ts, board_unowned_rows, over: $over, unowned: [.rows[] | select(.live | not) | .key]}' <<<"$1" >> "$UNOWNED_LOG" ||
+    { say "row-state: could not append the KPI record to $UNOWNED_LOG"; return 0; }
+  n=$(wc -l < "$UNOWNED_LOG")
+  [ "$n" -le $(( DISPATCH_UNOWNED_KEEP * 2 )) ] ||
+    { tail -n "$DISPATCH_UNOWNED_KEEP" "$UNOWNED_LOG" > "$UNOWNED_LOG.$$" && mv -f "$UNOWNED_LOG.$$" "$UNOWNED_LOG"; } || true
 }
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
