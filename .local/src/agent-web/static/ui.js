@@ -123,15 +123,7 @@ async function apiKept(path, key = path.split("?")[0]) {
 // "2m ago" for a kept answer's `at`.
 const keptAge = (at) => { const s = Math.max(0, Math.round((Date.now() - at) / 1000)); return s < 60 ? `${s}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`; };
 const post = (path, body) => api(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-// hub-core's action table (GET /api/action), read once a session: a page draws a row's button with
-// the row's own label and asks as many times as its `confirm` says (no, once, twice). A failed read
-// is tried again on the next ask.
-let actionRows = null, actionRead = null;
-const actionDef = (name) => actionRows?.find((r) => r.name === name);
-function actionTable() {
-  actionRead ||= api("/api/action").then((rows) => { actionRows = rows; return rows; }, (e) => { actionRead = null; throw e; });
-  return actionRead;
-}
+// A row's `confirm` (hub-core's action table, read by actbar.js abLoad) as the number of asks.
 const ACTION_ASKS = { no: 0, once: 1, twice: 2 };
 // Run one row of the action table (POST /api/action/<name>, hub_core::action_table) with its params.
 // `ask` is the row's confirm: none, one prompt, [first, second] for a row that asks twice, or true
@@ -286,8 +278,13 @@ const secOpen = (open, k) => !open || open[k] !== false;
 // A per-row detail starts shut; a section (`section` true) starts open, as secOpen says.
 const cfold = (k, summary, inner, open, section) =>
   fold("cfold", summary, inner, { k, open: section ? secOpen(open, k) : open && open[k] });
-// A page that has not drawn yet: the read's error (text) in a down panel, else the wait word (text).
-const readPanel = (err, wait) => `<div class="${err ? "panel down" : "empty"}">${esc(err || wait)}</div>`;
+// A page that has not drawn yet: the read's error (text) as an error card, else the wait word (text).
+const readPanel = (err, wait) => (err ? errPanel(err, { card: true }) : `<div class="empty">${esc(wait)}</div>`);
+// The errors an answer carries (its `errors`, a source that was not read), one error card each.
+const errPanels = (errs) => (errs || []).filter(Boolean).map((e) => errPanel(e, { card: true })).join("");
+// A page drawn from its last good read whose re-read failed: says so and why (text), above what it
+// kept; nothing when the last read was good.
+const stalePanel = (err) => (err ? errPanel(`Not read again, showing the last read: ${err}`, { card: true }) : "");
 // A part of a tab that a phone folds to one line, so what needs attention comes first; a wider
 // screen always shows it and never sees the summary (app.css). summary is html and says the part's
 // state, because it is all a phone shows. PFOLD holds what was opened, so no tab keeps its own map.
@@ -336,7 +333,7 @@ const atBottom = (el) => el.scrollHeight - el.scrollTop - el.clientHeight < 40;
 const toBottom = (el) => { el.scrollTop = el.scrollHeight; };
 
 // Replace a board's HTML without moving the reader. Three rules keep a board still:
-//  - the folds: each <details data-k> is remembered in the `open` map its root was painted with,
+//  - the folds: each fold with a data-k is remembered in the `open` map its root was painted with,
 //    by the one document-level toggle listener below, so a fold opened since the last paint is
 //    drawn open by the next build, on every tab, with no listener of its own;
 //  - unchanged html is not painted again, so the scroll, the folds and a draft in an input all stay;

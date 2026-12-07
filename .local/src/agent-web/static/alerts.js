@@ -71,8 +71,7 @@ const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 function alertsHead(d) {
   const tone = d.tone || "neutral";
   let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_SAYS[tone]), tone);
-  if (alst.err) html += `<div class="panel down">${esc(alst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  html += errPanels(d.errors);
   const chips = d.health || [];
   const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
@@ -166,7 +165,7 @@ function alertsFixes(d) {
   const r = d.fixes, failed = (d.errors || []).some((e) => e.startsWith("fleet-bench reds:"));
   const open = r.open.length ? `<div class="panel">${r.open.map(alertsFixRow).join("")}</div><div data-tbl="${FIX_PRE}">${tblPager(d.fixes_table)}</div>` : "";
   const settled = r.settled.length ? fold("sec-d", `+${r.settled.length} settled`, `<div class="panel">${r.settled.map(alertsFixRow).join("")}</div>`, { k: "fixes-settled", open: alertsOpen["fixes-settled"], sum: ' class="muted fold"' }) : "";
-  const empty = failed ? `<div class="panel down">${NOT_READ}: the fixes.</div>` : open || settled ? "" : `<div class="panel muted">No red was queued as a fix this week.</div>`;
+  const empty = failed ? errPanel(`${NOT_READ}: the fixes.`, { card: true }) : open || settled ? "" : `<div class="panel muted">No red was queued as a fix this week.</div>`;
   return innerWrap("alerts", "fixes", alertsFold("fixes", "Fixes", failed ? null : d.counts.fixes_open, failed ? "bad" : "", open + settled + empty));
 }
 
@@ -220,7 +219,7 @@ const prRef = (url) => { const m = /\/([^/]+\/[^/]+)\/pulls?\/(\d+)/.exec(url ||
 
 // A row's button, or while it is being asked, the ask with a way out. Nothing until the table is read.
 function alActButton(name, target, label = "") {
-  const d = actionDef(name), key = alActKey(name, target);
+  const d = abRow(name), key = alActKey(name, target);
   if (!d) return "";
   const a = ` data-act="${esc(name)}" data-at="${esc(target || "")}"`;
   if (alAct.ask === key) {
@@ -240,9 +239,9 @@ function alActMsg(name, target) {
 // Recheck and Resolve on one watch; Resolve opens its PR form (alWatchForm, or inline in a firing row).
 // The open form is keyed by where it opened ("f:" a firing row, "w:" Watches), so one form is drawn.
 function alWatchActs(name, pr, inTable = false) {
-  if (!actionDef("recheck")) return "";
+  if (!abRow("recheck")) return "";
   const at = `${inTable ? "w" : "f"}:${name}`, open = alAct.open === at;
-  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(actionDef("resolve")?.label || "Resolve")}</button>`;
+  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(abRow("resolve")?.label || "Resolve")}</button>`;
   const msgs = inTable ? "" : alActMsg("recheck", name) + alActMsg("resolve", name);
   return ` <span class="set-row">${alActButton("recheck", name)} ${resolve}</span>${msgs}`;
 }
@@ -259,7 +258,7 @@ function alWatchForm(name) {
 
 // Sentinel as a whole, over the Watches table.
 function alertsSentinel() {
-  if (!actionDef("sentinel-run")) return "";
+  if (!abRow("sentinel-run")) return abErr();
   return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
     alActMsg("recheck", "") + alActMsg("sentinel-run", "") +
     `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel. Quarantine is on Settings, beside each watch's pause.</div></div>`;
@@ -272,8 +271,8 @@ async function alActRun(name, target) {
   alst.render();
   try {
     // The page asked already (alActButton), so a row that asks posts its confirm.
-    const r = await actRun(name, ACTION_ASKS[actionDef(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
-    alAct.msg[key] = { ok: true, text: r?.output || `${actionDef(name)?.label || name}: done.` };
+    const r = await actRun(name, ACTION_ASKS[abRow(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
+    alAct.msg[key] = { ok: true, text: r?.output || `${abRow(name)?.label || name}: done.` };
     if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
   } catch (e) { alAct.msg[key] = { ok: false, text: e.message }; }
   alAct.busy = "";
@@ -296,7 +295,7 @@ function alActClick(b) {
     alst.render();
     return;
   }
-  const want = ACTION_ASKS[actionDef(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
+  const want = ACTION_ASKS[abRow(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
   if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
   alActRun(name, target);
 }
@@ -321,6 +320,6 @@ $("alerts").addEventListener("click", (e) => {
 const pollAlerts = poll("alerts", alst.refresh, ALERTS_REFRESH_MS);
 const ALERTS_KINDS = ["alerts", "actions", "queue", "resync"];
 TABS.alerts = {
-  show() { alst.render(); pollAlerts(); actionTable().then(() => alst.render(), () => {}); },
+  show() { alst.render(); pollAlerts(); abLoad().then(() => alst.render()); },
   onEvent(ev) { if (ALERTS_KINDS.includes(ev.kind) && st.tab === "alerts") alst.refresh(); },
 };

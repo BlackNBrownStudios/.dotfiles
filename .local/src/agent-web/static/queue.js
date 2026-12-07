@@ -35,7 +35,7 @@ const qst = tblTab({
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
     table: null, items: [], state: "", all: 0, stuck: 0, waiting: null, only: "", selRow: null, needs: 0, sel: "",
-    projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
+    projects: [], projectsErr: null, busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
     // need: an opened waiting row's Needs you rows, by slug: {rows} once read (empty when none
@@ -43,7 +43,7 @@ const qst = tblTab({
     need: {},
     open: {},
   },
-  head: (t) => qHead() + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
+  head: (t) => qHead() + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
   lead: () => qHead(),
   // The picked panel holds the table, the Candidates instead, or no table at all.
   wrap: (h) => qPanelBody(h),
@@ -363,7 +363,7 @@ const HIST_K = "hist:";
 function qHist(i) {
   const h = qst.hist[i.slug], d = h && h.data;
   const sum = d ? `History, ${d.attempts} attempt${d.attempts === 1 ? "" : "s"} (${d.steps} step${d.steps === 1 ? "" : "s"}${d.steps > d.lines.length ? `, last ${d.lines.length}` : ""})` : "History";
-  const inner = !h ? "" : h.err ? `<div class="panel down">No history: ${esc(h.err)}</div>` : !d ? `<div class="muted">Reading history...</div>`
+  const inner = !h ? "" : h.err ? errPanel(`History ${NOT_READ}: ${h.err}`, { card: true }) : !d ? `<div class="muted">Reading history...</div>`
     : d.lines.length ? d.lines.map((l) => `<div class="cline"><span class="muted">${stamp(l.at)}</span> ${esc(l.text)}</div>`).join("")
     : `<div class="muted">No steps in the last ${d.days} days.</div>`;
   return cfold(HIST_K + i.slug, sum, inner, qst.open);
@@ -407,13 +407,16 @@ function qFields() {
   const opt = (list, cur) => list.map((v) => `<option${v === cur ? " selected" : ""}>${esc(v)}</option>`).join("");
   return `<label>Task<textarea id="q-task" placeholder="The whole task, as you would type it to a session (Ctrl+Enter adds it)" autofocus>${esc(d.task)}</textarea></label>` +
     `<div class="kb-dlg-row">` +
-    `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select></label>` +
+    `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select>${qProjectsErr()}</label>` +
     `<label>Start<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select></label>` +
     `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
     `<label>Tags<input id="q-tags" placeholder="ui, at:02:30" value="${esc(d.tags)}" autocomplete="off"></label>` +
     `<label>After<input id="q-after" placeholder="ar-7149, fix-x" value="${esc(d.after)}" autocomplete="off"></label>` +
     `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time. After holds it until each named item or row closed ok. A row already on the board is queued with its Start, not here.</div>`;
 }
+
+// The projects' failed read, in the dialog under their select; the next show of Flow reads again.
+const qProjectsErr = () => (qst.projectsErr ? errPanel(`Projects ${NOT_READ}: ${qst.projectsErr}`) : "");
 
 // Mount the dialog once, and draw its fields again when the project list changes, never while it
 // is open; a change that came while it was open is drawn when it closes.
@@ -426,7 +429,7 @@ function qDialog() {
     dlg.addEventListener("keydown", (e) => { if (e.target.id === "q-task" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); qAdd(); } });
     dlg.addEventListener("close", qDialog);
   }
-  const key = qst.projects.join(",");
+  const key = qst.projects.join(",") + "|" + (qst.projectsErr || "");
   if ((key === qst.fieldsKey && $("q-task")) || dlg.open) return;
   qst.fieldsKey = key;
   $(Q_DLG + "-body").innerHTML = qFields();
@@ -512,12 +515,11 @@ function qCandBody(t) {
   return tblPanel(tblHead(v, CAND_COLS), rows.map((c, i) => qCandRow(c, tblLinks(v, i))));
 }
 
-// Over the bar: a failed read, urgent rows blocked, a board verb's answer, the projects worked on today
+// Over the bar (a failed re-read is tblTab's stalePanel, above it): urgent rows blocked, a board verb's answer, the projects worked on today
 // that no worker covers, and the auto count with the read time.
 function qCandHead(t) {
   const d = t.data, gap = d.uncovered || [];
-  return (t.err ? `<div class="panel down">No candidates: ${esc(t.err)}</div>` : "") +
-    (d.urgent_blocked ? `<div class="cline warn">${d.urgent_blocked} urgent blocked</div>` : "") +
+  return (d.urgent_blocked ? `<div class="cline warn">${d.urgent_blocked} urgent blocked</div>` : "") +
     (t.msg ? errPanel(t.msg) : "") +
     (gap.length ? `<div class="cline warn">Worked on today, and no worker covers a row: ${gap.map(esc).join(", ")}</div>` : "") +
     `<div class="cline muted"><b>auto</b> ${d.auto}${d.as_of ? `, <b>as of</b> ${esc(d.as_of)}` : ""}</div>`;
@@ -527,7 +529,7 @@ function qCandHead(t) {
 const qCandShown = () => st.tab === "flow" && qPick()?.[0]?.key === "backlog";
 function qCandFold() {
   if (qcd.data) return qcd.html();
-  return qcd.err ? `<div class="panel down">No candidates: ${esc(qcd.err)}</div>` : `<div class="kb-card muted">Reading candidates...</div>`;
+  return qcd.err ? errPanel(`Candidates ${NOT_READ}: ${qcd.err}`, { card: true }) : `<div class="kb-card muted">Reading candidates...</div>`;
 }
 
 // A read of the candidates repaints their panel alone, so the queue's search box and a reply half
@@ -573,7 +575,7 @@ async function qAdd() {
   if (qst.busy) return;
   qSaveDraft();
   const d = qst.draft;
-  if (!d.project) { dialogSay(Q_DLG, "Pick a project."); $("q-project").focus(); return; }
+  if (!d.project) { dialogSay(Q_DLG, qst.projectsErr ? `Projects ${NOT_READ}, so none can be picked: ${qst.projectsErr}` : "Pick a project."); $("q-project").focus(); return; }
   if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
   qst.busy = true; qst.msg = ""; dialogSay(Q_DLG, "", true, "Adding...");
   try {
@@ -675,7 +677,7 @@ TABS.flow = {
     refreshQueue().then(() => { qCandRead(); if (qInboxShown()) qInboxRead(); });
     pollFlow();
     if (!qst.projects.length) {
-      try { qst.projects = await api("/api/queue/projects"); } catch (e) { /* the select stays empty; add says why */ }
+      try { qst.projects = await api("/api/queue/projects"); qst.projectsErr = null; } catch (e) { qst.projectsErr = e.message; }
       if (st.tab === "flow") renderQueue();
     }
   },

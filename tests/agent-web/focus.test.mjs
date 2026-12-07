@@ -50,7 +50,7 @@ const run = (code) => vm.runInContext(code, ctx);
 const reply = (status, body) => async () => ({ ok: status < 300, status, statusText: "", headers: { get: () => "application/json" }, json: async () => body, text: async () => JSON.stringify(body) });
 function draw(data, { raw = false, arg = "", acts = null, menu = null } = {}) {
   ctx.input = { data, raw, arg, acts, menu };
-  vm.runInContext(`st.tab = "daily"; st.arg = input.arg; fcs.data = input.data; fcs.err = null; fcs.raw = input.raw; fcs.open = {}; fcs.undo = null; fcs.acts = input.acts; fcs.menu = input.menu; fcs.did = null; renderFocus();`, ctx);
+  vm.runInContext(`st.tab = "daily"; st.arg = input.arg; fcs.data = input.data; fcs.err = null; fcs.raw = input.raw; fcs.open = {}; fcs.undo = null; AB.rows = input.acts; fcs.menu = input.menu; fcs.did = null; renderFocus();`, ctx);
   return box("d-note").innerHTML;
 }
 
@@ -119,7 +119,7 @@ test("Raw is the note's markdown, escaped, with Copy; a missing day says so and 
   assert.doesNotMatch(raw, /class="wl"/, "raw does not render links");
   const none = draw({ note: { ...day.note, exists: false, markdown: "", links: [] }, focus: null, sections: [] });
   assert.match(none, /No note for 2026-11-05 yet\./);
-  assert.doesNotMatch(none, /panel down/);
+  assert.doesNotMatch(none, /class="[^"]*\berr\b/);
 });
 
 test("a hash routes to its tab and the note it opens, decoded", () => {
@@ -390,7 +390,7 @@ test("a note changed since the read writes nothing and is shown as it is now; a 
   const sent = putting(409);
   ctx.input = { dataset: { ln: "8" }, checked: true };
   assert.equal(await run("tickRow(input)"), false);
-  assert.match(box("d-note").innerHTML, /panel down">The note changed somewhere else, so nothing was written/);
+  assert.match(box("d-note").innerHTML, /kb-card err">The note changed somewhere else, so nothing was written/);
   draw(live);
   ctx.input = { dataset: { ln: "11" }, checked: true };
   sent.length = 0;
@@ -492,7 +492,7 @@ test("a stale row is refused by the CLI and shown, a declined confirm sends noth
   ctx.confirm = () => true;
   sent = acting(400, "no open focus item matches '- [ ] fix the menu'");
   assert.equal(await run(`runAction("focus-start", { target: "- [ ] fix the menu" })`), false);
-  assert.match(box("d-note").innerHTML, /<div class="panel down">Could not send to action \(HTTP 400\): .*no open focus item matches/);
+  assert.match(box("d-note").innerHTML, /<div class="kb-card err">Could not send to action \(HTTP 400\): .*no open focus item matches/);
   // The menu keeps the line it opened on: a note re-read under it changes what is drawn, not what is sent.
   draw(live, { acts: ACTS, menu: { n: 8, line: "- [ ] fix the menu" } });
   sent = acting(400, "no open focus item matches");
@@ -504,7 +504,7 @@ test("a stale row is refused by the CLI and shown, a declined confirm sends noth
   assert.equal(await run(`runAction("zettel-create", { target: "an idea" })`), true);
   assert.deepEqual(sent[0].body, { target: "an idea" });
   assert.match(box("d-note").innerHTML, /<span class="muted">\/n\/zettel\/20261130T1200-an-idea.md<\/span><a class="btn sm" href="#daily\/zettel\/20261130T1200-an-idea">Open<\/a>/);
-  run("fcs.acts = null; fcs.did = null;");
+  run("AB.rows = null; fcs.did = null;");
 });
 
 test("Move with no profile, tag or untag asks nothing and sends nothing; it says why and keeps the menu", async () => {
@@ -517,7 +517,7 @@ test("Move with no profile, tag or untag asks nothing and sends nothing; it says
   assert.equal(await run("runRowAction(input)"), false);
   assert.deepEqual(sent, [], "nothing is posted");
   assert.deepEqual(asked, [], "no confirm is shown for a form the server refuses");
-  assert.match(box("d-note").innerHTML, /<div class="panel down">Move needs a profile to move to, a tag, or untag\.<\/div>/);
+  assert.match(box("d-note").innerHTML, /<div class="kb-card err">Move needs a profile to move to, a tag, or untag\.<\/div>/);
   assert.match(box("d-note").innerHTML, /class="tmenu" data-menu="8"/, "the menu stays open");
   ctx.input = { dataset: { actName: "focus-move" }, querySelectorAll: () => [{ type: "text", name: "to", value: "" }, { type: "text", name: "tag", value: "x" }, { type: "checkbox", name: "untag", checked: true }] };
   await run("runRowAction(input)");

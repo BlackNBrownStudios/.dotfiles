@@ -92,8 +92,7 @@ const chTable = (rows) => `<div class="kb-scroll">${tblTable(CH_HEAD, rows.map(c
 function appPage(d) {
   const name = relApp(), view = st.views.releases;
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
-  const errs = [relst.err, ...(d?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+  const down = (d ? stalePanel(relst.err) : errPanels([relst.err])) + errPanels(d?.errors);
   // A read asked for another app (or none) is still the old page's: wait for this one's.
   if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">reading...</div>`;
   const a = d.app;
@@ -221,9 +220,7 @@ function releasesHead(d) {
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
   if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
-  if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 // Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
@@ -367,8 +364,7 @@ function relFlowBlock() {
   const days = `<span class="muted">or</span> <input type="date" class="tdate" data-flow-from value="${esc(from)}"${lim} title="from day" aria-label="from day"> <span class="muted">to</span> <input type="date" class="tdate" data-flow-to value="${esc(to)}"${lim} title="to day" aria-label="to day">`;
   const wins = `<div class="seg fseg"><span class="muted">window</span>` + d.windows.map((w) => `<button class="${w === d.window ? "on" : ""}" data-flow-win="${esc(w)}">${esc(w)}</button>`).join("") + days + `</div>`;
   let h = `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
-  const errs = [d.clipped, relFlow.err && `refresh failed, showing the last read: ${relFlow.err}`, ...d.errors].filter(Boolean);
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += stalePanel(relFlow.err) + errPanels([d.clipped, ...d.errors]);
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(empty)}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
 }
@@ -404,13 +400,11 @@ function flagsBody(d) {
   return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
     `${d.apps.map(flagsApp).join("")}${links}</div>`;
 }
-const flagsStale = (err) => (err ? errPanel(`The last read failed, these are from an earlier one: ${err}`, { card: true }) : "");
-
 function relFlagsBlock() {
   const d = flst.data;
   if (!d) return readPanel(flst.err, "Reading the app flags...");
   if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
-  return secHead("flags", "Flags", d.apps.length) + flagsStale(flst.err) + flagsBody(d);
+  return secHead("flags", "Flags", d.apps.length) + stalePanel(flst.err) + flagsBody(d);
 }
 
 const flagsRefresh = coalesce(async () => {
@@ -457,7 +451,7 @@ function appFlags() {
   if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
   if (d.error) return secHead("", "Flags", 0) + errPanel(d.error, { card: true });
   if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
-  return secHead("", "Flags", d.apps.length) + flagsStale(afst.err) + flagsBody(d);
+  return secHead("", "Flags", d.apps.length) + stalePanel(afst.err) + flagsBody(d);
 }
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
@@ -535,8 +529,7 @@ function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
   const back = p?.app_href ? `<a class="btn sm" href="${esc(p.app_href)}">${esc(app)}</a>` : "";
   const head = (inner) => `<div class="bhead"><span>Releases / ${esc(app)} / ${inner}</span>${back}</div>`;
-  const errs = [rlst.err, ...(d?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+  const down = (p ? stalePanel(rlst.err) : errPanels([rlst.err])) + errPanels(d?.errors);
   // The server echoes the version it was asked for, so an answer for another page is never drawn.
   if (!p || d.asked !== ver) return head(esc(ver)) + down + (rlst.err ? "" : `<div class="empty">reading...</div>`);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
@@ -562,8 +555,7 @@ const VER_BAR = [["done", "ok"], ["doing", "doing"], ["open", ""], ["dropped", "
 function versionPage() {
   const [project, version] = relVersionOf(), d = vrst.data, p = d?.page;
   const head = (inner) => `<div class="bhead"><span>Releases / ${p?.project_href ? `<a href="${esc(p.project_href)}">${esc(project)}</a>` : esc(project)} / ${inner}</span></div>`;
-  const errs = [vrst.err, ...(d?.errors || []), ...(p?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+  const down = (p ? stalePanel(vrst.err) : errPanels([vrst.err])) + errPanels([...(d?.errors || []), ...(p?.errors || [])]);
   if (!p) return head(esc(version)) + down + (vrst.err ? "" : `<div class="empty">reading...</div>`);
   const b = p.bar, total = b.done + b.doing + b.open + b.dropped;
   const bar = total ? `<div class="kbar">${VER_BAR.map(([k, c]) => (b[k] ? `<i class="${c}" style="flex:${b[k]}" title="${b[k]} ${k}"></i>` : "")).join("")}</div>` : "";
@@ -632,8 +624,7 @@ function appStatus() {
     `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(d.banner)}</span> <span class="muted">${esc(checked)}</span>` +
     (d.monitor ? ` <a href="${esc(d.monitor)}" target="_blank" rel="noopener">Gatus</a>` : "") + `</div>` +
     d.context.map(pagePart).join("") + pageRow("Read", clock(d.at * 1e3)) + `</div>`;
-  const errs = apst.err ? [`refresh failed, showing the last read: ${apst.err}`, ...d.errors] : d.errors;
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += stalePanel(apst.err) + errPanels(d.errors);
   h += secHead("", "Checks", d.checks.length || null);
   if (d.checks.length && d.unchecked.length) h += `<div class="cline muted">No Gatus check yet: ${esc(d.unchecked.join(", "))}</div>`;
   h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;

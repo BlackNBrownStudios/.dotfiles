@@ -3,9 +3,9 @@
 // shared renderers (web-kit kb-ui.js, which ui.js takes) replace: a record list (<ul>, <li>: `tblRec`), an error block
 // (class="err": `errPanel`) and a fold (<details>: `fold`, `cfold`, `pfold`). The migration is
 // done, so the allowance is zero (the sweep reads the literal markup, so a node built with
-// createElement is for review to catch): a new tab that builds one fails here. Two files are exempt by
-// kind, ui.js because readPanel draws its own down panel, and md.js because it turns the human's own
-// markdown into HTML, where a list is the content and not a record. Run by `node --test` from
+// createElement is for review to catch): a new tab that builds one fails here. One file is exempt by
+// kind, md.js, because it turns the human's own markdown into HTML, where a list is the content and
+// not a record. Run by `node --test` from
 // tests/unit/agent_web_queue.bats. The Rust side is hub-core's display.rs (`no_prose_field_is_a_string`),
 // the live side `comms-lint report` on the `ui` channel.
 import { test } from "node:test";
@@ -16,7 +16,7 @@ import vm from "node:vm";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
-const EXEMPT = new Set(["ui.js", "md.js"]);
+const EXEMPT = new Set(["md.js"]);
 const SHAPES = {
   list: [/<(?:ul|li)[\s>]/g, "tblRec"],
   err: [/class=["'][^"']*\berr\b/g, "errPanel"],

@@ -42,7 +42,7 @@ function spgHead(d) {
     ` ${near(g.prev, "previous")} ${near(g.next, "next")}</nav>` +
     secHead("p-sprint-page", `Sprint ${g.version}`, null) +
     `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
-    (g.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join("") +
+    errPanels(g.errors) +
     secHead("p-sprint-areas", "By area", g.by_area.length) +
     (g.by_area.length
       ? tblPanel(`<tr>${keys.map((k) => `<th${k === "group" ? "" : ` class="n"`}${AREA_ROLE[k] ? ` data-role="${AREA_ROLE[k]}" data-named` : ""}>${esc(heads[k])}</th>`).join("")}</tr>`, g.by_area.map(area), "", { data: { tbl: "sp" } })
@@ -140,7 +140,7 @@ function sprPast(past) {
 // oldest first; a cell is the PTS of that window's own By area table, points delivered of the area's.
 function sprAcross(a) {
   if (!a) return `<div class="muted">Reading the sprints...</div>`;
-  const errs = a.errors.map((e) => `<div class="panel down">${esc(e)}</div>`).join("");
+  const errs = errPanels(a.errors);
   if (!a.lines.length) return errs + `<div class="kb-card muted">No window has a row yet.</div>`;
   const head = `<tr><th data-role="lead" data-label="AREA">AREA</th>${a.heads.map((h) => `<th class="n" data-label="${esc(h.version)}">${tblLink(h.link, h.version)}</th>`).join("")}</tr>`;
   const row = (l) => `<tr><td>${esc(l.group)}</td>${l.cells.map((c) => (c == null ? `<td class="n muted">-</td>` : `<td class="n">${esc(c)}</td>`)).join("")}</tr>`;

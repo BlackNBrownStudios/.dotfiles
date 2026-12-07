@@ -20,7 +20,7 @@ const pst = tblTab({
   tab: "projects", id: "projects", el: "p-cards", refresh: () => refreshProjects(),
   shown: () => st.tab === "projects" && !pst.open && pTab() === "list", wait: "Reading notes projects...", hint: "search, or stage:alpha profile:personal -prio:focus",
   state: { open: null, inner: "overview", dept: "", sprint: "", unlinked: true, page: {}, folds: {}, viewed: "" },
-  head: (t) => pageHead("cards", "Projects", tblCount(t.data.table), t.data.focus?.all.length ? dialogButton(P_FOCUS_DLG, "Focus a project") : "") + pFocus(t.data.focus) + (t.data.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join(""),
+  head: (t) => pageHead("cards", "Projects", tblCount(t.data.table), t.data.focus?.all.length ? dialogButton(P_FOCUS_DLG, "Focus a project") : "") + pFocus(t.data.focus) + errPanels(t.data.errors),
   body: () => pList(),
 });
 
@@ -254,8 +254,8 @@ function pOpened(c) {
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
     html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
     html += pActions(c, pg);
-    html += pg.errors.map((e) => `<div class="panel down">${esc(e)}</div>`).join("");
-  } else if (got && got.err) html += `<div class="panel down">${esc(got.err)}</div>`;
+    html += errPanels(pg.errors);
+  } else if (got && got.err) html += errPanel(got.err, { card: true });
   const counts = { departments: deptTotal(pKey(c)), ...(pg ? { overview: pg.need_count, stage: pg.gate ? pg.gate.fail : 0 } : {}) };
   return html + `</div>` + stripHtml(pPage(c), pst.inner, "ptab", [], counts);
 }
@@ -395,7 +395,7 @@ const pAppRow = (a, fl) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></
   `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td>${pFlagCell(a, fl)}</tr>`;
 function pReleases(pg, name) {
   const t = pg.release_tab, fl = pst.flags[name], row = (a) => pAppRow(a, fl);
-  const errs = t.errors.length ? `<div class="panel down">${t.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+  const errs = errPanels(t.errors);
   const away = t.elsewhere.map((e) => `<div class="cline"><a href="${esc(e.href)}">${esc(e.text)}</a></div>`).join("");
   let html = secHead("p-versions", "Versions", t.versions.length) + errs + `<div class="cline muted">${esc(t.line_text)}</div>` + away +
     (t.versions.length ? tblPanel(P_VER_HEAD, t.versions.map(pVerRow)) : "") +
@@ -429,7 +429,7 @@ function pActivity(c, pg) {
 function pSprint(c, pg) {
   if (pst.sprint) return `<div id="p-spg"></div>`;
   const d = sprData();
-  if (!d) return sprst.err ? `<div class="panel down">${esc(sprst.err)}</div>` : `<div class="muted">Reading the sprints...</div>`;
+  if (!d) return readPanel(sprst.err, "Reading the sprints...");
   const open = d.rows.filter((r) => !r.queued), queued = d.rows.filter((r) => r.queued);
   const none = (what) => `<div class="kb-card muted">${what}</div>`;
   const past = pg ? pg.sprint_past : null;
@@ -485,7 +485,7 @@ function pKnowledge(pg) {
   html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
     `<div class="kb-card">${s.asks.length ? `<a href="${esc(asks)}">${s.asks.length} open ask${s.asks.length === 1 ? "" : "s"} on Home's Needs you</a>` : `<div class="muted">No open asks.</div>`}</div>` +
     `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
-  return html + (s.errors.length ? `<div class="panel down">${s.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "");
+  return html + errPanels(s.errors);
 }
 
 // The inner tabs' own panes, each in its data-pin group, around the board's (Rows) and
@@ -646,7 +646,7 @@ function renderProjects() {
   if (!pst.open) {
     const top = pOn = pTab();
     if (top === "all") renderBoard();
-    if (top === "sprints") paint($("p-sprints"), sprData() ? sprAll(sprData()) : sprst.err ? `<div class="panel down">${esc(sprst.err)}</div>` : `<div class="muted">Reading the sprints...</div>`, pst.folds);
+    if (top === "sprints") paint($("p-sprints"), sprData() ? sprAll(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
     else if (top === "coverage") covst.render();
     else if (top === "ladder") { ladst.render(); reqst.render(); }

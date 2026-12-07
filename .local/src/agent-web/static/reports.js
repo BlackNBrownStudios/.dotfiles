@@ -24,7 +24,7 @@ const allReports = (d) => [...d.sections.flatMap((s) => s.rows), ...d.archive.fl
 
 function reportBody(r) {
   const b = rps.body[r.id];
-  const inner = !b ? `<div class="empty">reading</div>` : b.err ? readPanel(b.err) : `<div class="md">${b.html}</div>`;
+  const inner = !b ? `<div class="empty">reading</div>` : b.err ? errPanel(`Report ${NOT_READ}: ${b.err}`, { card: true }) : `<div class="md">${b.html}</div>`;
   return `<tr class="wdet"><td colspan="4">${inner}</td></tr>`;
 }
 
@@ -97,6 +97,7 @@ const refreshReports = coalesce(async () => {
 });
 
 // A report's body, read once per open: the note's sections as the Daily tab's reader splits them.
+// A failed read is kept only to say why; the next open reads it again.
 async function readBody(r) {
   try {
     const v = await api("/api/focus?t=" + encodeURIComponent(r.target));
@@ -133,7 +134,7 @@ function openArg() {
   st.section = "r-" + r.id;
   const day = d.archive.find((x) => x.rows.some((y) => y.id === r.id));
   if (day) { rps.open["day:" + day.date] = true; innerGo("reports", "archive"); }
-  if (!rps.body[r.id]) readBody(r);
+  if (!rps.body[r.id] || rps.body[r.id].err) readBody(r);
   markRead(r);
 }
 
