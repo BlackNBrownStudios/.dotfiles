@@ -226,7 +226,7 @@ starve_mark() {
 # starve_record <marks file> -- STARVED_REC rewritten from those marks: starve_<branch> 0 or 1, starve_rows how many
 # rows, each counted once, and ts.
 starve_record() {
-  mkdir -p "${STARVED_REC%/*}" && jq -Rn '[inputs] as $m | {ts: (now | floor)}
+  mkdir -p "${STARVED_REC%/*}" && jq -cRn '[inputs] as $m | {ts: (now | floor)}
     + ([("hold", "item", "unjudged", "low") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
     + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$STARVED_REC.tmp" &&
     mv "$STARVED_REC.tmp" "$STARVED_REC" || :
