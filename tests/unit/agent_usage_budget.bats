@@ -210,9 +210,11 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
 }
 
 @test "--write under agentctl declares the fleet-budget runner's outcome, and a hand run declares none" {
-  # agentctl promotes a pass that declares no outcome to STALLED, which trips fleet-liveness.
+  # agentctl seeds PENDING at a pass's start and promotes a pass that leaves it to STALLED, which trips fleet-liveness.
   export AGENTCTL_STATE_DIR="$HOME/agentctl-state"
   local o="$AGENTCTL_STATE_DIR/fleet-budget"
+  mkdir -p "$o"
+  printf PENDING > "$o/last-outcome"
   : > "$FIX/do"
   AGENTCTL_NAME=fleet-budget run "$AU" budget --write
   assert_success
