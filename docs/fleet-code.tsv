@@ -728,6 +728,7 @@ fleet-dispatch	held_load	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	asker_map	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_asker	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	queue_areas	.local/src/fleet-dispatch/lib/row-facts.sh
+fleet-dispatch	busy_areas	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_lane	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	prio_word_set	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_priority_set	.local/src/fleet-dispatch/lib/row-facts.sh
@@ -1289,7 +1290,6 @@ fleet-shepherd	hand_due	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	run_locked	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	close_early	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_run	.local/src/fleet-shepherd/lib/pass.sh
-fleet-shepherd	cmd_open	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_passes	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	lines	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	shepherd_stats	.local/src/fleet-shepherd/lib/pass.sh
