@@ -451,10 +451,9 @@ async fn serve_until(
     .with_graceful_shutdown(async move {
         signal.await;
         eprintln!("agent-web: stopping; answering the requests in flight first");
-        cache::save_on_stop();
         let _ = stop.send(true);
     });
-    tokio::select! {
+    let served = tokio::select! {
         r = serve => r,
         _ = async {
             let _ = stopped.wait_for(|s| *s).await;
@@ -463,7 +462,10 @@ async fn serve_until(
             eprintln!("agent-web: stopped with requests still in flight after {drain:?}");
             Ok(())
         }
-    }
+    };
+    // After the drain, so a refresh that landed during it is the one kept.
+    let _ = tokio::task::spawn_blocking(cache::save_on_stop).await;
+    served
 }
 
 /// `stream` until `stopping` turns true.

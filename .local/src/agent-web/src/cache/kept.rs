@@ -3,8 +3,9 @@
 //! A cache that opts in (`keep_across_restarts`) writes its kept read to
 //! `~/.cache/agent-web/kept/<name>.json` when a refresh lands (at most once per `EVERY`) and at a
 //! graceful stop (`save_on_stop`), and loads it at start as a stale read: answered at once, and
-//! refreshed behind by the first request. The file names the build that wrote it; a file that
-//! does not parse as this build's type is deleted, and that cache starts cold.
+//! refreshed behind by the first request. The file names the build that wrote it and when; a
+//! file that does not parse as this build's type, reads back different, or is older than
+//! `MAX_AGE` is deleted, and that cache starts cold. A failed read is never written.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -21,20 +22,29 @@ use super::{EventCache, Inner, Kept, ReadCache};
 // mechanism: bounds disk writes per cache, not an operator setting
 const EVERY: Duration = Duration::from_secs(60);
 
+/// A snapshot older than this is not loaded: its sessions and counts are too old to show even
+/// for the seconds before the first refresh lands (a host that was off overnight).
+// mechanism: bounds how old a loaded read can be, not an operator setting
+const MAX_AGE: Duration = Duration::from_secs(30 * 60);
+
 /// A cache's write of a landed read: rate-limited by `EVERY`, the file written off the runtime.
 pub(super) type Save<T, K> = Box<dyn Fn(&Kept<T, K>) + Send + Sync>;
 
 /// Each opted-in cache's write of what it keeps, for the stop.
-static ON_STOP: Mutex<Vec<Box<dyn Fn() + Send>>> = Mutex::new(Vec::new());
+static ON_STOP: Mutex<Vec<Box<dyn Fn() -> bool + Send>>> = Mutex::new(Vec::new());
 
 /// Write every opted-in cache's kept read, at a graceful stop. A cache whose lock is held (a
-/// cold read in flight) is skipped: its last landing is on disk already.
+/// cold read in flight) or whose read is unsettled is skipped: its last landing is on disk.
 pub fn save_on_stop() {
     let saves = ON_STOP.lock().unwrap_or_else(|e| e.into_inner());
-    for save in saves.iter() {
-        save();
-    }
-    eprintln!("agent-web: wrote {} kept reads", saves.len());
+    let wrote = saves.iter().filter(|save| save()).count();
+    eprintln!("agent-web: wrote {wrote} of {} kept reads", saves.len());
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
 }
 
 /// Where the kept reads live.
@@ -58,6 +68,8 @@ fn build() -> &'static str {
 #[derive(Serialize)]
 struct Out<'a, K, T> {
     build: &'a str,
+    /// Unix seconds when written, for `MAX_AGE`.
+    saved: u64,
     key: &'a K,
     value: &'a T,
 }
@@ -65,6 +77,8 @@ struct Out<'a, K, T> {
 /// The file as read back: `build` is only named when a file is dropped.
 #[derive(Deserialize)]
 struct In<K, T> {
+    #[serde(default)]
+    saved: u64,
     key: K,
     value: T,
 }
@@ -72,21 +86,21 @@ struct In<K, T> {
 fn encode<T: Serialize, K: Serialize>(k: &Kept<T, K>) -> Option<Vec<u8>> {
     let out = Out {
         build: build(),
+        saved: now_secs(),
         key: &k.key,
         value: &*k.value,
     };
     serde_json::to_vec(&out).ok()
 }
 
-/// Write through a temp file and a rename, so a stop mid-write never leaves half a file.
-fn write(path: &Path, bytes: &[u8]) {
-    let tmp = path.with_extension("json.tmp");
-    let done = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
-        .and_then(|()| std::fs::write(&tmp, bytes))
-        .and_then(|()| std::fs::rename(&tmp, path));
-    if let Err(e) = done {
-        eprintln!("agent-web: cannot keep {}: {e}", path.display());
+/// Owner-only, through its own temp file and a rename (`auth::write_private`): a snapshot holds
+/// every session's task, and a stop mid-write never leaves half a file.
+fn write(path: &Path, bytes: &[u8]) -> bool {
+    let done = crate::auth::write_private(path, bytes);
+    if let Err(e) = &done {
+        eprintln!("agent-web: cannot keep {}: {e:#}", path.display());
     }
+    done.is_ok()
 }
 
 /// The read a file holds, or None. A file that does not parse as this build's type, or does not
@@ -119,6 +133,10 @@ fn parse<T: Serialize + DeserializeOwned, K: DeserializeOwned>(
     was: &Value,
 ) -> Result<In<K, T>, String> {
     let f = In::<K, T>::deserialize(was).map_err(|e| e.to_string())?;
+    let age = now_secs().saturating_sub(f.saved);
+    if age > MAX_AGE.as_secs() {
+        return Err(format!("written {age}s ago, past {}s", MAX_AGE.as_secs()));
+    }
     match serde_json::to_value(&f.value).ok().as_ref() == Some(&was["value"]) {
         true => Ok(f),
         false => Err("its value does not write back the same".to_string()),
@@ -169,13 +187,14 @@ where
         }));
         let weak = Arc::downgrade(&inner);
         let on_stop = move || {
-            let Some(inner) = weak.upgrade() else { return };
-            let Ok(slot) = inner.kept.try_lock() else {
-                return;
+            let Some(inner) = weak.upgrade() else {
+                return false;
             };
-            if let Some(bytes) = slot.as_ref().and_then(encode) {
-                write(&path, &bytes);
-            }
+            let Ok(slot) = inner.kept.try_lock() else {
+                return false;
+            };
+            let bytes = slot.as_ref().filter(|k| k.settled).and_then(encode);
+            bytes.is_some_and(|b| write(&path, &b))
         };
         ON_STOP
             .lock()
@@ -196,9 +215,10 @@ where
 }
 
 impl<T, K> Inner<T, K> {
-    /// A read landed in the slot: write it, if this cache is kept across restarts.
+    /// A read landed in the slot: write it, if this cache is kept across restarts and `keep`
+    /// settled it (a failed read is never what a restart starts from).
     pub(super) fn landed(&self, kept: &Option<Kept<T, K>>) {
-        if let (Some(save), Some(k)) = (self.save.get(), kept) {
+        if let (Some(save), Some(k)) = (self.save.get(), kept.as_ref().filter(|k| k.settled)) {
             save(k);
         }
     }
@@ -272,6 +292,17 @@ mod tests {
     }
 
     #[test]
+    fn a_snapshot_past_its_age_is_dropped() {
+        let dir = scratch("old");
+        let old = dir.join("kept-test-old.json");
+        write(&old, br#"{"build":"x","saved":1,"key":null,"value":3}"#);
+        let c: ReadCache<u32, 60> = ReadCache::new("kept-test-old");
+        c.keep_in(&dir);
+        assert!(!old.exists(), "a snapshot from 1970 is not loaded");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
     fn a_snapshot_that_reads_back_different_is_dropped() {
         #[derive(Serialize, Deserialize, PartialEq, Default)]
         struct Lossy {
@@ -280,7 +311,11 @@ mod tests {
         }
         let dir = scratch("lossy");
         let path = dir.join("kept-test-lossy.json");
-        write(&path, br#"{"build":"x","key":null,"value":{"shown":3}}"#);
+        let file = format!(
+            r#"{{"build":"x","saved":{},"key":null,"value":{{"shown":3}}}}"#,
+            now_secs()
+        );
+        write(&path, file.as_bytes());
         let lossy: ReadCache<Lossy, 60> = ReadCache::new("kept-test-lossy");
         lossy.keep_in(&dir);
         assert!(
