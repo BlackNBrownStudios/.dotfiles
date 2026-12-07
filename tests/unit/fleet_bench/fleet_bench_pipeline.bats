@@ -96,6 +96,44 @@ bats_require_minimum_version 1.5.0
   [ "$(jq '.drift' <<<"$output")" = 2 ]
 }
 
+@test "pipeline: off the lease holder the drift reads the holder's record, never this machine's own (ar-7910)" {
+  pipeline_fixture
+  export FLEET_HOST=peer FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_LEASE=lease-stub
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
+  printf '#!/usr/bin/env bash\n[ "$1" = holder ] && cat "%s/holder-name"\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
+  # This machine's own record still holds r1 in review, its move back to running made elsewhere, and x9, an
+  # item closed on another machine: two gaps the holder's record does not have.
+  jq -c '.steps |= map(if .step == "running" then .items = ["x9"] elif .step == "review" then .items = ["v1", "r1"] else . end)' "$RJSON" > "$SANDBOX/own.json"
+  printf '#!/usr/bin/env bash\ncat "${RECORD:-%s}"\n' "$SANDBOX/own.json" > "$SANDBOX/bin/steps-stub"
+  # ssh runs the command here, on the holder's record, which took every worker's events in.
+  cat > "$SANDBOX/bin/ssh" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ssh.log"
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+shift
+RECORD="$RJSON" exec bash -c "\$*"
+SH
+  chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/steps-stub" "$SANDBOX/bin/ssh"
+  # NEGATIVE CONTROL: this machine holds the lease, so it reads its own record, both gaps in it.
+  echo peer > "$SANDBOX/holder-name"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = 2 ]
+  [ ! -e "$SANDBOX/ssh.log" ]
+  # Another machine holds it: the holder's record, read over ssh, places every item where the queue does.
+  echo holder > "$SANDBOX/holder-name"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = 0 ]
+  run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
+  assert_output 1
+  # A holder that does not answer leaves the drift unread, never this machine's 2.
+  printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = null ]
+}
+
 @test "pipeline: an inbox line the record holds open but no inbox holds is inbox drift, and chain --check trips on it" {
   # NEGATIVE CONTROL: the record holds four lines open in the inbox step, the outbox and ## Inbox three
   pipeline_fixture
