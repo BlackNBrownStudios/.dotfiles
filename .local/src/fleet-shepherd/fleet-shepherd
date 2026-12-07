@@ -4,7 +4,7 @@
 #   fleet-shepherd run     one scheduled pass (agentctl runner `shepherd`): refresh the state
 #                          document, score the last pass and start a fresh `/<skill> pass` (the conf's SKILL=, fleet-lead) in
 #                          its place, in the same pane of window hub:shepherd on the hub
-#                          server (Prefix o). A run starts nothing while the
+#                          server of the lease holder (Prefix P, its `shepherd` row). A run starts nothing while the
 #                          lease holder is mid-sweep and nobody is talking to it, or while the
 #                          human is talking to the pass and it is answering or under
 #                          FLEET_SHEPHERD_PASS_MAX_MIN old. With nothing due it starts none, and
@@ -13,8 +13,6 @@
 #                          no model; a fresh pass does). The pass starts lean (PASS_TOOLS, skills
 #                          outside the routing table by name only) and every CANARY_EVERY-th one
 #                          runs on CANARY_MODEL: `fleet-bench canary shepherd` compares the lanes
-#   fleet-shepherd open    go to the pass running now, to watch it or talk to it; with no pass
-#                          pane, to hub:shepherd or session hub. It never starts or resumes a session
 #   fleet-shepherd passes [n]
 #                          the pass running now and the last n scored, newest first
 #   fleet-shepherd stats   one JSON object of shepherd numbers for the feed (agent-mqtt-publish
@@ -190,7 +188,7 @@ AGENT_RUN_LIB="$SHEPHERD_BIN/../src/agent-run/lib"
 # window churn of one window per pass is why passes had a server of their own from 2026-11-04 to
 # 2026-11-05, and the hub crash that day was Prefix+w tree mode, fixed in the patched tmux.
 SESSION="${FLEET_SHEPHERD_SESSION:-hub}"
-SERVER="${FLEET_SHEPHERD_SERVER:-$(tmux-world session "$SESSION")}"  # hub; Prefix o (fleet-shepherd open) goes to the pass from any world
+SERVER="${FLEET_SHEPHERD_SERVER:-$(tmux-world session "$SESSION")}"  # hub
 WINDOW="${FLEET_SHEPHERD_WINDOW:-shepherd}"
 PASS_CWD="${FLEET_SHEPHERD_CWD:-$PUB}"
 ATTACH="tmux -L $SERVER attach -t $SESSION:$WINDOW"
@@ -420,7 +418,7 @@ FUNCTIONS="${FLEET_LEAD_FUNCTIONS:-$SHEPHERD_BIN/../../.config/fleet-lead/functi
 
 # --- the pass: an interactive claude in one tmux pane, a fresh one per run --------------------
 # A pass is a fresh `/<skill> pass` session (the conf's SKILL=, fleet-lead) in window $WINDOW of session $SESSION on server
-# $SERVER, so the human can attach, watch it work and type to it (`fleet-shepherd open`). The runner
+# $SERVER, so the human can attach, watch it work and type to it (Prefix P, its `shepherd` row). The runner
 # does not wait for it: the next run scores it and starts the next in the same pane.
 
 # The jq for a transcript entry's text, and for one of the human's own turns.
@@ -432,7 +430,6 @@ case "${1:-}" in
   stats) shepherd_stats ;;
   budget) shift; cmd_budget "$@" ;;
   stuck) cmd_stuck ;;
-  open)  shift; cmd_open "$@" ;;
   passes) shift; cmd_passes "$@" ;;
   check) run_locked check ;;
   route) shift; line_route "${1:-}" ;;
@@ -447,5 +444,5 @@ case "${1:-}" in
   ghost-runs) cmd_holds || exit; cmd_ghost_runs ;;
   say)   cmd_holds || exit; shift; cmd_say "$@" ;;
   -h|--help|"") sed -n '2,/^$/p' "$0" | sed 's/^# \{0,1\}//' ;;
-  *) die "unknown verb: $1 (run|open|passes|stats|budget|stuck|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs)" ;;
+  *) die "unknown verb: $1 (run|passes|stats|budget|stuck|check|due|say|skip|infra|lease|holds|log|sweep-cancel|ghost-runs)" ;;
 esac
