@@ -54,7 +54,7 @@
       "doc": "~/.local/src/fleet-dispatch/docs/contract.md#fleet-dispatch",
       "table": "flow/flow",
       "actions": ["dispatch-reap", "dispatch-restore"],
-      "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun"], "forward": [{"action": "started"}], "distinct": "item"},
+      "ledger": {"stage": "dispatch", "actions": ["started", "reaped", "parked", "unparked", "requeued", "rerun", "skipped"], "forward": [{"action": "started"}], "distinct": "item"},
       "folds": ["park and unpark", "reap", "requeue", "rerun"]
     },
     {
