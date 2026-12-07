@@ -16,7 +16,7 @@
 #   mkt scorecard [--project P] [--json]          per channel and kind: sent, hand vs adapter, review time
 #   mkt metrics <id> <json>      how a sent item did: {metrics: {name: n}, window: {from, to, final}}
 #                                (the same numbers again write nothing)
-#   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified; exit 1 when any
+#   mkt costs <costs.csv> [--max-age-days N] [--age-only]   the rows older than N days (183) or not verified (--age-only: by date only); exit 1 when any
 set -uo pipefail
 
 SELF_DIR="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
