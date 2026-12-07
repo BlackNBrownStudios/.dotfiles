@@ -43,8 +43,8 @@ conf() { printf 'STORE_PRIMARY_URL="%s"\nSTORE_BACKUP_URL="%s"\n' "$1" "$BACKUP"
 # peer <name>: a joined store at $SANDBOX/<name>.
 peer() { mkdir -p "$SANDBOX/$1/.sync"; echo joined > "$SANDBOX/$1/.sync/peer"; }
 
-# on <name> <args...>: fleet-lease as that machine.
-on() { local m="$1"; shift; AGENT_STORE_DIR="$SANDBOX/$m" FLEET_HOST="$m" "$BIN" "$@"; }
+# on <name> <args...>: fleet-lease as that machine, with its own store and Sentinel state.
+on() { local m="$1"; shift; AGENT_STORE_DIR="$SANDBOX/$m" FLEET_HOST="$m" SENTINEL_STATE="${SENTINEL_STATE:-$SANDBOX/$m/watch-companion}" "$BIN" "$@"; }
 
 # holder <bare repo> -> the holder its lease branch names.
 holder() { git -C "$1" show lease/fleet:lease | sed -n 's/^holder=//p'; }
