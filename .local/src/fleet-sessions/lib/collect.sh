@@ -412,7 +412,7 @@ watch_wait_text() {
     [[ "$text" == *"$held"* ]] || continue
     w="$(json_watch "$(q_items "$s" | jq -nc 'first(inputs | select(.state == "running" and (.pr // "") != ""))' 2>/dev/null)")"
     [ -n "$w" ] && watch_tripped "$w" || continue
-    text="${text//"$held"/"its item $s waits on watch $w to read OK, every phase done or queued"}"
+    text="${text//"$held"/"its item $s waits until watch $w reads OK, every phase done or queued"}"
   done
   printf '%s' "$text"
 }

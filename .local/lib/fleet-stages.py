@@ -46,7 +46,7 @@ STALLED = (("main_red", ("nightly red after", "main red after")), ("plan_missing
            ("ahead", ("not on the default branch",)), ("dirty", ("dirty file",)),
            ("pr_closed", ("closed without merging",)), ("item_running", ("is running here",)),
            ("item_open", ("is still open with every phase",)),
-           ("item_watch", ("to read OK, every phase",)), ("train_lapsed", ("with nobody landing it",)),
+           ("item_watch", ("reads OK, every phase",)), ("train_lapsed", ("with nobody landing it",)),
            ("validate_failed", ("failed validation",)))
 FLICKER_MIN = 2   # a gone and a new of one window this close is one session the probe missed for a tick
 UNKNOWN = "(unknown)"   # a session the log has no project line for: one that ended before projects were logged

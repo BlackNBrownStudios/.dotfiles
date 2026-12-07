@@ -614,7 +614,7 @@ held_pr_now() {
 }
 
 # held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
-# phase done or queued", or "waits on watch <w> to read OK, ...") blocker whose item this worker's queue already reads closed. agent-land moves the item done
+# phase done or queued", or "waits until watch <w> reads OK, ...") blocker whose item this worker's queue already reads closed. agent-land moves the item done
 # here, and the holder reads the queue store only once it has synced, so its row still held the session on the
 # item it had just closed (hc-1550: hc-1547 after home-config#1996). A read that fails, or an item still running,
 # waiting or in review, keeps the blocker.
@@ -625,10 +625,10 @@ held_item_now() {
     [ -n "$slug" ] || continue
     st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
     [ "$st" = "done" ] && done_slugs+=("$slug")
-  done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits on watch [^ ]+ to read OK, every phase done or queued)$").s' <<<"$row" 2>/dev/null)
+  done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued)$").s' <<<"$row" 2>/dev/null)
   [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
   jq -c --args '($ARGS.positional) as $d
-    | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits on watch [^ ]+ to read OK, every phase done or queued)$").s // "") as $s
+    | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued)$").s // "") as $s
                      | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
 }
 

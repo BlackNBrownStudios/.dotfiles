@@ -346,7 +346,7 @@ CLOSE_JQ='
       as $unlanded
     | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
     | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
-    | [$other[] | capture("^its item (?<s>[^ ]+) waits on watch (?<w>[^ ]+) to read OK, every phase done or queued$")] as $probe_items
+    | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
     | ($close_items + [$probe_items[].s]) as $open_items
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet

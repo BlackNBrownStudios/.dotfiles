@@ -562,8 +562,8 @@ SH
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
   # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
-  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits on watch queue-age to read OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
-  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits on watch queue-age to read OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -1201,9 +1201,9 @@ exec %q "$@"
     tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
   held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
   run watch_wait_text own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
-  assert_output "its item ar-1 waits on watch queue-age to read OK, every phase done or queued; $(held plain); $(held nopr)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; $(held plain); $(held nopr)"
   run watch_wait_text own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
-  assert_output "STALLED PR #1 merged, its item ar-1 waits on watch queue-age to read OK, every phase done or queued"
+  assert_output "STALLED PR #1 merged, its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
   # Not its own item: nothing to read.
   run watch_wait_text moved:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
