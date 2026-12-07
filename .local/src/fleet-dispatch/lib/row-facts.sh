@@ -538,8 +538,7 @@ judged_keys() {
 # gates could not be read (GATES_FAILED) it lists no row but under suggest. CLEANUP_ONLY,
 # REQUESTED_ONLY, GATED_ONLY, SPRINT_ONLY, ASK_ONLY and FLOOR_PROJECTS (fill_day's floors) read only their rows (floor_row), in the projects
 # that can hold one (floor_project); ONLY_PROJECT reads that one project alone (trainee_rows' split). A project off_project names is no candidate: it says why under OFF_SAY (the `candidates`
-# command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason. Under
-# UNLISTED_TO it records why it lists no row of a project, or of a draft outside its stage scope (unlisted).
+# command, and a pass's one judge read, so not once per read), and suggest lists its agent rows with that reason.
 cmd_candidates() {
   local judged table prof name sheet _v stage draft scope repo lane key text rank worker tier line today nobody active poff recs
   local x planned dj dsig plan off kind board gates gwait pidle fgates prio priority cleanup sprint uncommitted rsize
@@ -560,11 +559,11 @@ cmd_candidates() {
       [ -n "$name" ] || continue
       [ -z "${ONLY_PROJECT:-}" ] || [ "$name" = "$ONLY_PROJECT" ] || continue
       ! floor_pass || floor_project "$name" || continue
-      stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || { unlisted "$prof" "$name" stage; continue; }
+      stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
       repo=$(project_repo_path "$name")
-      repo_walks "$prof" "$name" "$repo" "$draft" "$stage" || continue
+      [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       # suggest marks a project worked on in the last day, so a gap in worker cover shows.
       active=false
@@ -638,30 +637,6 @@ cmd_candidates() {
   done
 }
 
-# unlisted <profile> <project> <cause: stage, repo or draft> [repo or stage] -- under UNLISTED_TO (row_state_facts), one
-# `<project> TAB <why> TAB <rollup>` line for a project cmd_candidates walks no row of (no stage on the ladder, no
-# checkout), or a draft, whose rows outside its stage scope it skips, with the first open stage rollup they wait on. It
-# is the one record of why dispatch does not list a row, which row_state gives an owner by (ar-7864).
-unlisted() {
-  [ -n "${UNLISTED_TO:-}" ] || return 0
-  local why rollup=''
-  case "$3" in
-    stage) why="its project $2 has no stage on the ladder (stages.md), so dispatch takes none of its rows until the human sets one (notes projects --stage $2 --set <stage>)" ;;
-    repo) if [ -n "${4:-}" ]; then why="no checkout of its project $2's repo $4 is here, so no worker takes its rows"
-          else why="its project $2 names no repo in the project map, so no worker takes its rows"; fi ;;
-    draft) why="its project $2 is at stage $4, so dispatch takes only its stage rollup row and the rows under it until the human moves it to dev (notes projects --stage $2 --set dev)"
-           rollup=$(draft_scope "$(rows "$1" "$2" agent)" roots) ;;
-  esac
-  printf '%s\t%s\t%s\n' "$2" "$why" "$rollup" >> "$UNLISTED_TO"
-}
-
-# repo_walks <profile> <project> <repo> <draft: 1 or empty> <stage> -> rc 0 when cmd_candidates walks the project's rows:
-# its repo is a checkout here. A draft it walks is still recorded (unlisted), since it skips the rows outside its scope.
-repo_walks() {
-  [ -n "$3" ] && [ -d "$3" ] || { unlisted "$1" "$2" repo "$3"; return 1; }
-  [ -z "$4" ] || unlisted "$1" "$2" draft "$5"
-}
-
 # floor_pass -> 0 when fill_day reads the board for its floors' rows alone (CLEANUP_ONLY, REQUESTED_ONLY,
 # GATED_ONLY, SPRINT_ONLY, ASK_ONLY, FLOOR_PROJECTS), which every scan under it then filters by floor_project and floor_row.
 floor_pass() { [ -n "${CLEANUP_ONLY:-}${REQUESTED_ONLY:-}${GATED_ONLY:-}${SPRINT_ONLY:-}${ASK_ONLY:-}${FLOOR_PROJECTS:-}" ]; }
@@ -692,6 +667,35 @@ floor_row() {
 
 # all_open -- candidates without the judged filter: every open, eligible row
 all_open() { VERDICTS=/dev/null cmd_candidates; }
+
+# unlisted_projects <project>... -> `<project>\t<why>` for each named project whose agent rows cmd_candidates leaves
+# out by the project's own gates, in its order: no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no
+# checkout here, or a draft, which lists only its stage rollup rows and the rows under them (draft_scope). A project
+# listed in full prints nothing, so a row it still leaves out (a hold, a plan) is no project's question. row_state
+# reads it: each such row goes on its project's one decision-sheet line (route_rows, plan mighty-dawn P14).
+unlisted_projects() {
+  local prof name sheet _v stage draft repo w list
+  local -A why=()
+  # A project read failed is no unlisted project: rc 1, so row-state reads unreadable, never a sheet line for each.
+  [ -n "$LAB_STAGES" ] || { say "unlisted_projects: no lab stages (notes projects --stages)" >&2; return 1; }
+  for name in "$@"; do why[$name]="it is no lab project of profile $DISPATCH_PROFILES (notes projects)"; done
+  for prof in $DISPATCH_PROFILES; do
+    list=$(notes --profile "$prof" projects 2>/dev/null) || { say "unlisted_projects: notes --profile $prof projects failed" >&2; return 1; }
+    while IFS=$'\t' read -r name sheet _v _; do
+      [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
+      # A stage read that failed is no "no lab stage": rc 1 as above, or a healthy project's rows would join the sheet.
+      stage=$(stage_of "$sheet") || { say "unlisted_projects: the lab stage of $name could not be read" >&2; return 1; }
+      repo=$(project_repo_path "$name")
+      if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
+      elif [ -z "$repo" ]; then w="its project map names no repo"
+      elif [ ! -d "$repo" ]; then w="no checkout of $repo on ${HOSTNAME%%.*}"
+      elif [ -n "$draft" ]; then w="it is a draft (stage $stage): only its stage rollup rows and the rows under them dispatch"
+      else w=''; fi
+      why[$name]=$w
+    done <<<"$list"
+  done
+  for name in "$@"; do [ -z "${why[$name]}" ] || printf '%s\t%s\n' "$name" "${why[$name]}"; done
+}
 
 # cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
 # DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no new draft row for a worker), with a repo, and not off (off_project); none
