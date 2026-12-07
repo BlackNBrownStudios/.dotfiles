@@ -522,7 +522,7 @@ cmd_hosts() {
   [ "${1:-}" = --json ] || fleet-lease status 2>&1
   cap=$(holder_cap)
   [ "${1:-}" = --json ] || [ -z "$cap" ] || ! fleet-lease held >/dev/null 2>&1 ||
-    say "$FLEET_HOST holds the lease and runs at most $cap run units of its own (DISPATCH_HOLDER_MAX_LIVE); the rest place on the workers"
+    say "$FLEET_HOST holds the lease and runs at most $cap run units of its own, or the pace target when that is lower (DISPATCH_HOLDER_MAX_LIVE); the rest place on the workers"
   probe_hosts "$(live_runs)"
   queue=$(agent-queue list --json --state active 2>/dev/null)
   rows=$(host_rows "$queue")

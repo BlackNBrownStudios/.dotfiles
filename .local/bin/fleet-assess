@@ -588,10 +588,9 @@ agent_count() {
 # (heavy 2, light 1, fleet-dispatch weight_units). A fleet worker places only light runs, so its units are its
 # live Claude session count, hand starts included, and its size its fleet_max_live. The lease holder (fleet-lease
 # held) is in the roster too (every lease peer is) but no worker while it holds: its units (the runner's own
-# sessions only) and its size (the pace target, or its holder cap) are the last pass's headroom.json (live_runs,
-# units_max, else max_live from a pass before the cap), so they
-# lag a pass behind a worker's live count. The lease decides, not the file: store-sync gives every peer the
-# holder's fresh copy. Nothing, so no series, on a machine that is neither, or when that file is older than
+# sessions only) and its size (its holder cap, else the pace target) are the last pass's headroom.json (live_runs,
+# units_max, or max_live from a pass before the cap), so they lag a pass behind a worker's live count. The lease
+# decides, not the file: store-sync gives every peer the holder's fresh copy. Nothing, so no series, on a machine that is neither, or when that file is older than
 # FLEET_RUN_UNITS_FRESH_MIN or lacks the two numbers: a missing reading must not publish as 0 units, or as "null".
 run_units() {
   local row hr
