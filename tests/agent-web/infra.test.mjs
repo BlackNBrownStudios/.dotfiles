@@ -590,37 +590,63 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.equal(run(`pendingLine(${JSON.stringify({ ...glance, pending_line: null })})`), "");
 });
 
-// hub_core::workload::Space as /api/infra sends it under space.
+// hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
+// under tables.space.
+const SPACE_KEYS = ["machine", "cores", "free", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk", "runaway"];
 const space = {
-  head: "cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
-  done: 759, done_link: "#infra", columns: ["class", "cores used", "reserved", "room", "mem used", "reserved", "machines"],
-  classes: [
-    { cells: ["ci", "31.2", "48", "16.8", "120G", "200G", "9"], note: sh("") },
-    { cells: ["agents", "9.1", "-", "-", "40G", "-", "6"], note: sh("run units 6.4 of 16") },
-    { cells: ["other", "no data", "-", "-", "no data", "-", "0"], note: sh("") },
-  ],
+  head: "cores 54 of 236 busy, mem 310 of 640G, disk 3.1 of 9.8T free, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
+  other_line: "other 12% of busy", other_warn: true, notes: "agents: run units 6 of 16",
+  done: 759, done_link: "#infra",
+  labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
+  columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
+};
+const hostRow = (host, cells, o = {}) => ({ host, hot: [], runaways: [], ...o,
+  cells: { machine: host, cores: "32", free: "20.1", c1: "-", c2: "-", c3: "-", c4: "-", c5: "-", c6: "-", c7: "-", c8: "-", other: "-", mem: "40/64G", disk: "190G/1.8T", runaway: "-", top: "", ...cells } });
+const spaceRows = [
+  hostRow("workstation", { c2: "6.5", other: "0.4", runaway: "trader-bot 6.5c", top: "trader 6.5" }, { hot: ["runaway", "mem"], runaways: [{ class: "trader", owner: "trader-bot", cores: 6.5 }] }),
+  hostRow("razer-laptop", { c1: "11.0", top: "ci 11.0" }),
+];
+const spaceTbl = (rows) => {
+  const t = tbl(rows, SPACE_KEYS.filter((k) => space.labels[k]));
+  t.table.columns.forEach((c) => { c.label = space.labels[c.key]; c.role = c.key === "machine" ? "lead" : ["free", "mem", "runaway"].includes(c.key) ? "glance" : ""; });
+  t.table.links = rows.map((r) => ({ machine: `#machine/${r.host}` }));
+  return t;
+};
+const spaceOf = (sp, rows) => {
+  ist.data = { ok: true, space: sp, tables: { ...tables({ rows: [], queue: [] }), space: spaceTbl(rows) } };
+  return run(`spaceSection(${JSON.stringify(sp)})`);
 };
 
-test("Space leads Machines with the cluster's split by class, laid out as hub_core words it", () => {
-  const h = run(`spaceSection(${JSON.stringify(space)})`);
-  assert.match(h, /^<h3 class="sec">Space<\/h3>/);
-  assert.match(h, /cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
-  assert.match(h, /<th data-role="lead" data-label="class">class<\/th><th class="n" data-role="glance" data-named data-label="cores used">cores used<\/th><th class="n" data-label="reserved">/);
-  // A phone shows each class with the cores and memory it uses; the other columns wait for a tap.
-  assert.match(h, /<th class="n" data-role="glance" data-named data-label="mem used">/);
-  assert.equal((h.match(/data-role="glance"/g) || []).length, 2);
-  assert.match(h, /<td>agents<\/td><td class="n">9\.1<\/td><td class="n">-<\/td>[\s\S]*<td class="muted wrap">run units 6\.4 of 16<\/td>/);
-  // The negative control: an unread class says no data, never 0.
-  assert.match(h, /<td>other<\/td><td class="n">no data<\/td>/);
-  assert.match(h, /no split: mac-mini \(no node inventory there\)<\/div>$/);
+test("Space is one shared table, a row per machine, its class columns the served labels", () => {
+  const h = spaceOf(space, spaceRows);
+  assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
+  assert.match(h, /disk 3\.1 of 9\.8T free, 17 of 19 machines read, <span class="warn">other 12% of busy<\/span> <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
+  // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
+  const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(heads, ["machine", "cores", "free", "ci", "trader", "other", "mem free", "disk free", "runaway"]);
+  assert.match(h, /data-tsort="c2"[^>]*>trader</, "a class column sorts by its slot key");
+  assert.match(h, /<option value="c2\|desc">sort: trader<\/option>/, "the phone's sort menu says the class");
+  // A phone row: the machine leads with its biggest class under it, then free, mem and runaway.
+  assert.match(h, /data-role="lead" data-label="machine"/);
+  assert.equal((h.match(/data-role="glance"/g) || []).length, 3);
+  assert.match(h, /data-role="glance" data-label="free" data-named/);
+  assert.match(h, /<a class="tl" href="#machine\/workstation">workstation<\/a><\/div><div class="c1 muted" title="trader 6\.5">trader 6\.5<\/div>/);
+  // The runaway and the low memory are amber, as Rust's `hot` marks them; the rest plain.
+  assert.match(h, /<td class=" warn">trader-bot 6\.5c<\/td>/);
+  assert.match(h, /<td class="n warn">40\/64G<\/td>/);
+  assert.match(h, /<td class="">-<\/td><\/tr>/, "no runaway is a dash, not amber");
+  assert.match(h, /<td class="n" title="also holds docker">0\.4<\/td>/, "other's hover names what it folds in");
+  assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: mac-mini \(no node inventory there\)<\/div>$/);
 });
 
-test("Space says no data before the first read and when no class series exists, never an empty table", () => {
+test("Space's other share is muted under the bar and says no data before the first read", () => {
+  assert.match(spaceOf({ ...space, other_warn: false }, spaceRows), /<span class="muted">other 12% of busy<\/span>/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
-  const bare = run(`spaceSection(${JSON.stringify({ ...space, classes: [], head: "cores no data, mem no data, 0 of 0 machines read", done: 0 })})`);
-  assert.match(bare, /cores no data, mem no data, 0 of 0 machines read<\/div><div class="empty">no data<\/div>/);
+  const bare = spaceOf({ ...space, labels: {}, columns: [], other_line: "", notes: "", head: "cores no data, mem no data, disk no data, 0 of 0 machines read", done: 0 }, []);
+  assert.match(bare, /cores no data, mem no data, disk no data, 0 of 0 machines read<\/div>/);
+  assert.match(bare, /No machine reports its cores\./);
   assert.doesNotMatch(bare, /<table/);
-  assert.doesNotMatch(bare, /24h/, "no jobs done, no badge");
+  assert.doesNotMatch(bare, /24h|of busy/, "no jobs done, no badge; no share read, no other");
 });
 
 test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {
