@@ -112,14 +112,14 @@ WT_NEW_CMD="${WT_NEW_CMD:-}"
 # The tmux server `new --server` targets. Empty = whichever server $TMUX points at. Every
 # tmux call in this script goes through the function below, so one setting routes them
 # all; a call that names its own server with -L (the cross-server liveness checks) is
-# passed through untouched.
+# passed through untouched. A new-session runs under tmux_server_scope, since it may start the
+# server: dispatch runs `wt new`, and a server left in its unit died with each run (2026-12-07).
 WT_SERVER=""
 tmux() {
-  if [ -n "$WT_SERVER" ] && [ "${1:-}" != -L ]; then
-    command tmux -L "$WT_SERVER" "$@"
-  else
-    command tmux "$@"
-  fi
+  local args=("$@") wrap=()
+  [ -z "$WT_SERVER" ] || [ "${1:-}" = -L ] || args=(-L "$WT_SERVER" "$@")
+  [[ " ${args[*]:0:3} " != *" new-session "* ]] || mapfile -t wrap < <(tmux_server_scope)
+  if [ ${#wrap[@]} -gt 0 ]; then "${wrap[@]}" tmux "${args[@]}"; else command tmux "${args[@]}"; fi
 }
 # Repo discovery for --list, so the picker sees worktrees of repos that have none under
 # $WT_ROOT yet (platform's siblings, for one). Same file the hooks resolve projects through.

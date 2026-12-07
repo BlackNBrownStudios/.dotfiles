@@ -886,3 +886,18 @@ EOF
   assert_success
   [ ! -e "$WT_ROOT/platform-agent-2/tests/vendor" ] && [ ! -L "$WT_ROOT/platform-agent-2/tests/vendor" ] || fail "linked an unignored path"
 }
+
+@test "under a systemd unit a new-session runs in a scope of its own, so the server outlives the unit" {
+  unset INVOCATION_ID
+  # 2026-12-07: dispatch's `wt new` started razer's lab server in the dispatch unit, and each run's stop killed it.
+  mkdir -p "$SANDBOX/scopebin"
+  printf '#!/bin/sh\nprintf "systemd-run %%s\\n" "$*" >> "%s/scope.log"\nshift 4; exec "$@"\n' "$SANDBOX" > "$SANDBOX/scopebin/systemd-run"
+  chmod +x "$SANDBOX/scopebin/systemd-run"
+  PATH="$SANDBOX/scopebin:$PATH"
+  WT_SERVER=lab
+  INVOCATION_ID=abc tmux new-session -ds s1 -c /tmp
+  INVOCATION_ID=abc tmux ls
+  tmux new-session -ds s2 -c /tmp
+  run cat "$SANDBOX/scope.log"
+  assert_output "systemd-run --user --scope --quiet --collect tmux -L lab new-session -ds s1 -c /tmp"
+}

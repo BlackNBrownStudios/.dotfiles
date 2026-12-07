@@ -57,3 +57,11 @@ sock() { unix_sock "$DIR/$1"; }
   run tmux_live_servers
   assert_output $'hub\nstale'
 }
+
+@test "tmux_server_scope is a scope of its own under a systemd unit, nothing outside one" {
+  INVOCATION_ID=abc run tmux_server_scope
+  assert_output "$(printf '%s\n' systemd-run --user --scope --quiet --collect)"
+  INVOCATION_ID='' run tmux_server_scope
+  assert_success
+  assert_output ''
+}

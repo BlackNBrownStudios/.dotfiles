@@ -93,7 +93,7 @@ dispatch_tag() {
 # cgroup would make every human shell in it a machine caller (agent-panel caller). That server takes none of
 # this process's lock descriptors (no_inherit).
 new_session() {
-  local wrap=(); [ -z "${INVOCATION_ID:-}" ] || wrap=(systemd-run --user --scope --quiet --collect)
+  local wrap=(); mapfile -t wrap < <(tmux_server_scope)
   no_inherit "${wrap[@]}" tmux -L "$1" new-session -d -P -F '#{pane_id}' -s "$2" ${3:+-n "$3"} -c "$4" "$5"
 }
 

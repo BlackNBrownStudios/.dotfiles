@@ -61,6 +61,8 @@ SAY_PREFIX='fleet-dispatch'; . "$SPLIT_BIN/../lib/say.sh"   # say
 . "$SPLIT_BIN/../lib/dispatch-conf.sh"   # dispatch_conf_pairs, dispatch_switches, dispatch_off_project (dispatch_conf_load, off_project)
 # shellcheck source=../../../lib/accounts.sh
 . "$SPLIT_BIN/../lib/accounts.sh"   # name_of, dir_of: the account= a start records and where its transcripts live
+# shellcheck source=../../../lib/tmux-servers.sh
+. "$SPLIT_BIN/../lib/tmux-servers.sh"   # tmux_server_scope: new_session starts a server outside this unit
 
 logline() { mkdir -p "$DIR"; printf -- '- %s %s\n' "$(date '+%Y-%m-%d %H:%M')" "$*" >> "$LOG"; }
 

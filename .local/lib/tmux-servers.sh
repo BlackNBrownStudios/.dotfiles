@@ -31,3 +31,10 @@ tmux_live_servers() {
   done < <(tmux_servers_all)
   return 0
 }
+
+# tmux_server_scope -- the command words, one per line, that a tmux call which may START a server
+# runs under: a systemd scope of its own when the caller runs in a unit (INVOCATION_ID set), else
+# none. A server started in a unit's cgroup is killed when that unit stops (KillMode=control-group),
+# and every session on it with it: razer's lab server died with each fleet-dispatch run (2026-12-07).
+# Words, not a runner, so a caller that execs (no_inherit) or wraps tmux in a function can use it.
+tmux_server_scope() { [ -z "${INVOCATION_ID:-}" ] || printf '%s\n' systemd-run --user --scope --quiet --collect; }
