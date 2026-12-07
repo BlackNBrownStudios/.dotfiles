@@ -34,13 +34,16 @@ async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Ou
 /// (`fleet-bench rules`), took 34 s on razer on 2026-12-07.
 const STEP_MAX: Duration = Duration::from_secs(60);
 
-/// One warm read as its own task, waited on at most `STEP_MAX`.
-async fn step<F, R>(s: &Shared, name: &str, read: F)
-where
-    F: FnOnce(Shared) -> R,
-    R: std::future::Future<Output = ()> + Send + 'static,
-{
-    bounded(name, STEP_MAX, tokio::spawn(read(s.clone()))).await;
+/// One warm read as its own task, waited on at most `STEP_MAX`; `read` uses its own clone of `s`.
+macro_rules! step {
+    ($s:ident, $name:literal, $read:expr) => {{
+        #[allow(unused_variables)]
+        let $s = $s.clone();
+        let read = tokio::spawn(async move {
+            let _ = $read.await;
+        });
+        bounded($name, STEP_MAX, read).await;
+    }};
 }
 
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
@@ -54,81 +57,36 @@ where
 /// behind the next one, so a hung CLI holds up no other. A tab opened before its turn
 /// reads cold, as it would with no warm at all.
 pub(crate) async fn rest(s: Shared) {
-    step(&s, "watch", |s| async move {
-        let _ = s.watch.get_if((), read_watch, |(_, keep)| *keep).await;
-    })
-    .await;
-    step(&s, "queue", |s| async move {
-        let _ = s.queue.recent().await;
-    })
-    .await;
-    step(&s, "home", |s| async move {
-        let _ = home_read(&s).await;
-    })
-    .await;
-    step(&s, "cards", |s| async move {
-        let _ = cards::read(&s).await;
-    })
-    .await;
-    step(&s, "briefing", |s| async move {
-        let _ = s.briefing.get(home_inputs(s.clone())).await;
-    })
-    .await;
-    step(&s, "judge-eval", |s| async move {
-        let _ = s.fleet.judge_eval().await;
-    })
-    .await;
-    step(&s, "shepherd-stats", |s| async move {
-        let _ = s.shepherd.stats().await;
-    })
-    .await;
-    step(&s, "worklog", |s| async move {
-        let _ = s.work.gathered().await;
-    })
-    .await;
-    step(&s, "intake", |s| async move {
-        let _ = s
-            .intake
-            .gathered(hub_core::intake_trace::DAYS_DEFAULT)
-            .await;
-    })
-    .await;
-    step(&s, "feed", |s| async move {
-        let _ = feed::kept(&s, None).await;
-    })
-    .await;
-    step(&s, "epics", |_| async move {
-        let _ = epics::chains().await;
-    })
-    .await;
-    step(&s, "ranked", |_| async move {
-        let _ = outcomes::kept().await;
-    })
-    .await;
-    step(&s, "settings", |_| async move {
-        let _ = settings::read().await;
-    })
-    .await;
-    step(&s, "settings-live", |_| async move {
-        let _ = settings::live_read().await;
-    })
-    .await;
-    step(&s, "builds", |s| async move {
-        let _ = builds::current(s.queue.items().await).await;
-    })
-    .await;
-    step(&s, "suites", |s| async move {
-        suites::keep_newest(s.queue.items().await).await;
-    })
-    .await;
-    step(&s, "providers", |_| async move {
-        let _ = infra::providers().await;
-    })
-    .await;
-    step(&s, "stack", |s| async move {
-        let _ = s.stack.read().await;
-    })
-    .await;
+    step!(
+        s,
+        "watch",
+        s.watch.get_if((), read_watch, |(_, keep)| *keep)
+    );
+    step!(s, "queue", s.queue.recent());
+    step!(s, "home", home_read(&s));
+    step!(s, "cards", cards::read(&s));
+    step!(s, "briefing", s.briefing.get(home_inputs(s.clone())));
+    step!(s, "judge-eval", s.fleet.judge_eval());
+    step!(s, "shepherd-stats", s.shepherd.stats());
+    step!(s, "worklog", s.work.gathered());
+    step!(
+        s,
+        "intake",
+        s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT)
+    );
+    step!(s, "feed", feed::kept(&s, None));
+    step!(s, "epics", epics::chains());
+    step!(s, "ranked", outcomes::kept());
+    step!(s, "settings", settings::read());
+    step!(s, "settings-live", settings::live_read());
+    step!(s, "builds", async {
+        builds::current(s.queue.items().await).await
+    });
+    step!(s, "suites", async {
+        suites::keep_newest(s.queue.items().await).await
+    });
+    step!(s, "providers", infra::providers());
+    step!(s, "stack", s.stack.read());
 }
 
 #[cfg(test)]
