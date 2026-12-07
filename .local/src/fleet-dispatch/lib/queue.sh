@@ -79,67 +79,40 @@ run_queue() {
 }
 
 # start_items <item json lines> <room> -- past the pass's gate: start up to <room> items in
-# queue order, each the first nothing holds. Every start after the first reads the gate again, so
-# one pass cannot stack Unity runs past the load pace. A pass's main start loop (wake_loop) that has used
-# its room reads it again when a wake landed since it last did (pass_wake_room). Only a stop before anything started
-# is settled; a later one is said, so a pass that started a session still publishes WORKED.
+# queue order, each the first nothing holds. A round picks and prepares items one at a time (pick_item,
+# start_item_prep: quick reads), then launches every one it picked at once (start_item_launch) and
+# finishes them in pick order (start_item_done). A launch takes 15 to 60 s (wt new, ssh, account link):
+# launched one after another, the fleet started one session a minute and a kick was capped at one start a
+# round so it would not hold the lock (KICK_STARTS, ar-5068, deleted 2026-12-07). Each pick after the first
+# reads the gate again, counting the picks not yet launched as fresh starts (START_PENDING, pending_load), so
+# one round cannot stack starts past the load pace; the units, a worker's units and the project share are
+# taken at the pick and given back for a launch that did not start. A pass's main start loop (wake_loop) that
+# has used its room reads it again when a wake landed since it last did (pass_wake_room). Only a stop before
+# anything started is settled; a later one is said, so a pass that started a session still publishes WORKED.
 # A failed launch (any rc but 0, 3, 4, 5) is that item's own: its slug joins START_FAILED, it is dropped for the
 # rest of the process and the pass goes on as if it were not queued, however many fail, rc 0; start_failed_end
 # makes FAILED the outcome again when nothing started; DISPATCH_LAUNCH_FAIL_RUN (3) failures in a row with
-# none started between end the pass, rc 1, so a fault every start hits tries three items, not the queue. rc 3 (usage unreadable) alone ends the pass: no item
-# behind it could be routed either. Why: from 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red
-# item tmux would not take ("command too long") and started nothing, with 21 of 26 runnable, which held the
-# queued age p90 at 667m (watch queue-age, ar-4554); a second failed start still ended the pass (ar-6687).
+# none started between end the pass after its round, rc 1, so a fault every start hits stops at one round, not
+# the queue. rc 3 (usage unreadable) alone ends the pass: no item behind it could be routed either. Why: from
+# 00:46 to 03:28 on 2026-11-29 every pass and kick ended on one red item tmux would not take ("command too
+# long") and started nothing, with 21 of 26 runnable, which held the queued age p90 at 667m (watch queue-age,
+# ar-4554); a second failed start still ended the pass (ar-6687).
 start_items() {
-  local items="$1" room="$2" n=0 taken=0 why rc fails=0
+  local items="$1" room="$2" n=0 taken=0 why fails=0 gated usage cap fail_run=${DISPATCH_LAUNCH_FAIL_RUN:-3}
+  local -a r_it r_host r_note r_slug r_harness r_floor r_verdict r_acct r_model r_door
   [ -z "${START_FAILED:-}" ] || items=$(jq -c --arg s "$START_FAILED" 'select(.slug as $x | ($s | split(" ") | index($x)) == null)' <<<"$items")
   while [ -n "$items" ] && { [ "$n" -lt "$room" ] || pass_wake_room "$n"; }; do
-    if [ "$n" -gt 0 ]; then
-      why=$(gate)
-      [ -z "$why" ] || { say "$why, the pass stops after $n started"; return 0; }
+    gated='' usage=0 cap=$room
+    # Until a launch has worked this pass, or while launches fail, a round launches no more than the failures
+    # DISPATCH_LAUNCH_FAIL_RUN has left: a launch fault every item would hit (tmux down, no disk) fails that
+    # many, as the serial loop did, not the whole room at once (ar-4554).
+    if [ "${STARTED:-0}" -eq 0 ] || [ "$fails" -gt 0 ]; then   # mechanism: no start counted yet is none
+      (( n + fail_run - fails >= cap )) || cap=$(( n + fail_run - fails ))
     fi
-    # The chain floor's items only: a runner parked for an unrelated urgent item is no chain start.
-    if ! pick_item "$items" && { [ "${CHAIN_PASS:-0}" = 1 ] || ! preempt_pick; }; then
-      # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
-      if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
-      elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
-      # A full project share, a sprint's slots or no checkout here (the queue-age watch and hosts' unplaceable line report one no worker ever takes) hold by design: cmd_run goes on to the board for another project's
-      # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
-      elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* || "$PICK_WHY" == "no checkout here"* ]]; then
-        if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
-      # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
-      elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
-      else settle BLOCKED "$PICK_WHY"; fi
-      return 0
-    fi
-    start_item "$PICKED"; rc=$?
-    case "$rc" in
-      0 | 4 | 5) ;;
-      3) return 0 ;;
-      *) START_FAILED="${START_FAILED:+$START_FAILED }$(jq -r .slug <<<"$PICKED")"; rc=1; fails=$((fails + 1))
-        # A launch fault every item would hit (tmux down, no disk) must not run cmd_start on the whole queue:
-        # this many failures in a row, none started between, end the pass (the FAILED settle stands).
-        [ "$fails" -lt "${DISPATCH_LAUNCH_FAIL_RUN:-3}" ] || return 1
-        # Something started earlier in this process: the pass is WORKED, the failure said.
-        [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY" ;;
-    esac
-    [ "$rc" -ne 0 ] || fails=0
-    items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
-    [ "$rc" -ne 5 ] && [ "$rc" -ne 1 ] || continue
-    [ "$rc" -eq 0 ] && STARTED=$(( ${STARTED:-0} + 1 )) && share_count "$PICKED"
-    [ "$rc" -eq 0 ] && is_red "$PICKED" && RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
-    [ "$rc" -eq 0 ] && [ "${CHAIN_PASS:-0}" = 1 ] && CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
-    # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
-    [ "$rc" -eq 0 ] && jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$PICKED" >/dev/null 2>&1 && PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
-    if [ "$rc" -eq 0 ] && [ "${HUMAN_PASS:-0}" = 1 ]; then
-      local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
-      [ -z "$plan" ] || PLANS_STARTED="${PLANS_STARTED:+$PLANS_STARTED$'\n'}$plan"
-    fi
-    if [ "$rc" -eq 0 ] && [ -n "$PLACE_HOST" ]; then HOST_FREE[$PLACE_HOST]=$(( HOST_FREE[$PLACE_HOST] - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
-    elif [ "$rc" -eq 0 ]; then
-      UNITS_FREE=$(( UNITS_FREE - $(weight_units "$(jq -r '.weight // "light"' <<<"$PICKED")") ))
-    fi
-    [ "$rc" -eq 4 ] && taken=$((taken + 1)) || n=$((n + 1))
+    start_round_pick || return 0
+    [ "${#r_it[@]}" -eq 0 ] || start_round_run || return 1
+    [ "$usage" = 0 ] || return 0
+    [ -z "$gated" ] || { say "$gated, the pass stops after $n started"; return 0; }
   done
   # No item it tried had a source with room it may run on: held, so BLOCKED, naming what it tried.
   if [ "$n" -eq 0 ] && [ "$taken" -eq 0 ] && [ "${#NO_ROUTE[@]}" -gt 0 ] && [ "${SPRINT_PASS:-0}${TRAINEE_PASS:-0}${BATCH_PASS:-0}${OTHER_PASS:-0}" = 0000 ]; then
@@ -154,14 +127,111 @@ start_items() {
   # A limit, not the machine, stopped the pass: say which, so the human can raise it (headroom).
   # Not on a floor past a full fleet: the pace target already holds the rest, by design.
   [ "${FLOOR_QUIET:-0}" = 0 ] || return 0
-  # A kick at its cap stops by design, and kick_start names the cap: no gate read for an under-used line.
-  [ "${KICK_AT_CAP:-0}" = 0 ] || return 0
   why=$(gate)
   [ -z "$why" ] || return 0
   local limit="the $TARGET_WHEN pace target $TARGET"; [ "$PER_PASS" -gt 0 ] && [ "${PASS_AT_CAP:-0}" = 1 ] && limit=DISPATCH_PER_PASS
   settle WORKED "under-used: started $n, $limit is the limit while $(grep -c . <<<"$items") runnable wait and the gates are open (fleet-dispatch headroom)"; item_skip "$(head -n 1 <<<"$items")" "$([ "$limit" = DISPATCH_PER_PASS ] && echo pass-cap || echo pace)"
   [ "$DRY" = 1 ] || logline "under-used: started $n, $limit is the limit, $(grep -c . <<<"$items") runnable left"
   return 0
+}
+
+# start_units <item json> <host> <sign> -- take (-1) or give back (1) the run units an item's start holds:
+# its worker's (HOST_FREE) when placed on one, else this runner's (UNITS_FREE). start_items takes them at the
+# pick, so the next pick of its round sees them gone, and gives them back for a launch that did not start.
+start_units() {
+  local u; u=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
+  if [ -n "$2" ]; then HOST_FREE[$2]=$(( HOST_FREE[$2] + $3 * u ))
+  else UNITS_FREE=$(( UNITS_FREE + $3 * u )); fi
+}
+
+# start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until <cap>
+# with those it started, reading the gate before each pick after the first. The picks not yet launched count as
+# fresh starts there (START_PENDING, pending_load), and each takes its units and share at the pick. Sets the
+# caller's gated or usage when the gate or the account read ends the round; rc 1 when a pick ended the pass
+# (pick_stop said or settled why).
+start_round_pick() {
+  local START_PENDING=0 rc i
+  r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
+  while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$cap" ]; do
+    if [ $(( n + START_PENDING )) -gt 0 ]; then
+      why=$(gate)
+      [ -z "$why" ] || { gated=$why; return 0; }
+    fi
+    if ! pick_item "$items"; then
+      # A pick that fails with launches pending launches them first: the next round picks against what they
+      # freed or took. A park (preempt_pick) reads the live units, which a pending launch is not in yet.
+      [ "$START_PENDING" -eq 0 ] || return 0
+      # The chain floor's items only: a runner parked for an unrelated urgent item is no chain start.
+      if [ "${CHAIN_PASS:-0}" = 1 ] || ! preempt_pick; then pick_stop; return 1; fi
+    fi
+    items=$(jq -c --arg s "$(jq -r .slug <<<"$PICKED")" 'select(.slug != $s)' <<<"$items")
+    i=${#r_it[@]}
+    start_item_prep "$PICKED" "$i"; rc=$?
+    [ "$rc" -ne 3 ] || { usage=1; return 0; }
+    [ "$rc" -eq 0 ] || continue
+    r_it[i]=$PICKED r_host[i]=$PLACE_HOST r_note[i]=${PICK_NOTE:-}
+    start_units "$PICKED" "$PLACE_HOST" -1; share_count "$PICKED"
+    START_PENDING=$(( START_PENDING + 1 ))
+  done
+}
+
+# pick_stop -- say or settle why pick_item started nothing more (PICK_WHY), once a round has no launch pending.
+pick_stop() {
+  # Every item too heavy for the units left is a full fleet, not a block: NOOP, as cmd_run says.
+  if [ "$n" -gt 0 ] || [ "${FLOOR_QUIET:-0}" = 1 ]; then say "$PICK_WHY"
+  elif [ "$PICK_FULL" = 1 ]; then settle NOOP "$PICK_WHY"
+  # A full project share, a sprint's slots or no checkout here (the queue-age watch and hosts' unplaceable line report one no worker ever takes) hold by design: cmd_run goes on to the board for another project's
+  # row, and a pass that starts none is NOOP, the hold named, never the BLOCKED fleet-liveness reads as a stall.
+  elif [[ "$PICK_WHY" == "project share full"* || "$PICK_WHY" == "sprint slots full"* || "$PICK_WHY" == "no checkout here"* ]]; then
+    if [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then SHARE_HELD=$PICK_WHY; say "$PICK_WHY"; else settle NOOP "$PICK_WHY"; fi
+  # cmd_run goes on to the board and settles the pass there, BLOCKED by this unless a row starts.
+  elif [ "${HELD_FALLS_THROUGH:-0}" = 1 ]; then QUEUE_HELD=$PICK_WHY; say "$PICK_WHY"
+  else settle BLOCKED "$PICK_WHY"; fi
+}
+
+# start_round_run -- launch every item start_round_pick picked at once (start_item_launch, each in its own
+# subshell), then replay each one's output and finish it in pick order (start_round_one). rc 1 when
+# DISPATCH_LAUNCH_FAIL_RUN launches failed in a row with none started between: the pass stops.
+start_round_run() {
+  local d i rc stop=0
+  local -a pids
+  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX") || { say "start: no temp dir for the round's launches"; return 1; }
+  for i in "${!r_it[@]}"; do
+    start_item_launch "$i" "$d" &
+    pids[i]=$!
+  done
+  for i in "${!r_it[@]}"; do
+    wait "${pids[i]}"; rc=$?
+    cat "$d/$i.out" 2>/dev/null; cat "$d/$i.err" >&2 2>/dev/null
+    start_round_one "$i" "$rc" "$(cat "$d/$i.cause" 2>/dev/null)" || stop=1
+  done
+  rm -rf "$d"
+  [ "$stop" = 0 ]
+}
+
+# start_round_one <i> <rc> <cause> -- finish round item <i> of start_items, whose launch exited <rc> saying <cause>
+# on stderr: publish it (start_item_done) and count it, or give its units and share back. rc 1 once
+# DISPATCH_LAUNCH_FAIL_RUN launches have failed in a row.
+start_round_one() {
+  local i=$1 rc START_CAUSE=$3 PICKED=${r_it[$1]} PLACE_HOST=${r_host[$1]} PICK_NOTE=${r_note[$1]}
+  start_item_done "$i" "$2"; rc=$?
+  if [ "$rc" -ne 0 ]; then
+    start_units "$PICKED" "$PLACE_HOST" 1; share_count "$PICKED" -1
+    [ "$rc" -ne 4 ] || { taken=$((taken + 1)); return 0; }
+    START_FAILED="${START_FAILED:+$START_FAILED }${r_slug[i]}"; fails=$((fails + 1))
+    # Something started earlier in this process: the pass is WORKED, the failure said.
+    [ "${STARTED:-0}" -eq 0 ] || settle WORKED "started ${STARTED} queue item(s), then one launch failed: $START_FAILED_WHY"
+    [ "$fails" -lt "$fail_run" ]; return
+  fi
+  fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
+  ! is_red "$PICKED" || RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
+  [ "${CHAIN_PASS:-0}" != 1 ] || CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
+  # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
+  ! jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$PICKED" >/dev/null 2>&1 || PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
+  if [ "${HUMAN_PASS:-0}" = 1 ]; then
+    local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
+    [ -z "$plan" ] || PLANS_STARTED="${PLANS_STARTED:+$PLANS_STARTED$'\n'}$plan"
+  fi
 }
 
 # launch_failed_only <STARTED before> <START_FAILED before> -- a start_items call that returned 0 did nothing
@@ -509,15 +579,18 @@ start_run() {
   return "$rc"
 }
 
-# start_item <item json> -- past the gates: route it (route) and start it, and publish what happened.
-# rc 3 when usage cannot be read, which ends the pass: the next item could not be routed either. rc 4
-# when another start (a hand start, say) took the item first: that is not a failed launch, and the
-# pass goes on. rc 5 when no candidate it may run on has room (an Opus item while only lazer-reserve has room,
-# a pinned harness whose source is spent): the pass goes on to the next item, which may.
-start_item() {
-  local it="$1" slug rc verdict='' cached floor='' harness=claude
-  local ACCT_ROWS='' ACCT_DIR ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
+# start_item_prep <item json> <i> -- past the gates: route it (route) and say where it starts, into slot <i> of
+# start_items' round arrays (r_slug, r_harness, r_floor, r_verdict, r_acct, r_model, r_door) for start_item_launch
+# and start_item_done. The quick part of a start, run one item at a time; the launch runs beside the round's others.
+# rc 0 when it is ready to launch (a dry run says what it would start and is ready too). rc 3 when usage cannot
+# be read, which ends the pass: the next item could not be routed either. rc 5 when no candidate it may run on
+# has room (an Opus item while only lazer-reserve has room, a pinned harness whose source is spent), or its
+# project is hidden here: the pass goes on to the next item, which may.
+start_item_prep() {
+  local it="$1" i="$2" slug verdict='' cached floor='' harness=claude
+  local ACCT_ROWS='' ACCT_DIR='' ACCT_WHY ACCT_PAST_PACE ACCT_RC=0 SHORT_PASS=${SHORT_PASS:-0}
   slug=$(jq -r .slug <<<"$it")
+  r_slug[i]=$slug r_harness[i]='' r_floor[i]='' r_verdict[i]='' r_acct[i]='' r_model[i]='' r_door[i]=''
   # A client's work project is hidden here (project_visible); agent-queue add refuses one, and this
   # catches an item queued before that guard or written by hand (ar-6083).
   local project; project=$(jq -r '.project // ""' <<<"$it")
@@ -551,8 +624,15 @@ start_item() {
     item_skip "$it" "$([ "$ACCT_RC" = 0 ] && echo no-route || echo room)"; return 5
   fi
   harness=$ROUTE_HARNESS
-  local START_SHARE_DOOR; share_state; START_SHARE_DOOR=$(share_door_of "$it")
-  local plan_past; plan_past=$(plan_load_past)
+  share_state; r_door[i]=$(share_door_of "$it")
+  prep_floor "$it"
+  r_harness[i]=$harness r_floor[i]=$floor r_verdict[i]=$verdict r_acct[i]=$ACCT_DIR r_model[i]=${ROUTE_MODEL:-}
+}
+
+# prep_floor <item json> -- start_item_prep's words for the floor or route its start goes through, into its floor
+# (it reads that function's harness, verdict and ACCT_* locals).
+prep_floor() {
+  local it="$1" plan_past; plan_past=$(plan_load_past)
   [ -z "$plan_past" ] || plan_past=", past $plan_past on the plan load floor (DISPATCH_PLAN_LOAD_FLOOR=$DISPATCH_PLAN_LOAD_FLOOR)"
   if [ "$harness" = claude ]; then
     if [ "${BATCH_PASS:-0}" = 1 ]; then
@@ -570,7 +650,6 @@ start_item() {
     elif floor_open; then
       floor=" on the run floor (DISPATCH_RUN_FLOOR=$DISPATCH_RUN_FLOOR)"
     fi
-    START_ORIGIN=run START_SHARE_DOOR=$START_SHARE_DOOR START_VERDICT=$verdict RUN_ACCOUNT=$ACCT_DIR start_run --item "$slug" ${PLACE_HOST:+--host "$PLACE_HOST"}
   else
     if item_pinned "$it"; then floor=" on $harness ($ROUTE_MODEL), the harness it is pinned to"
     elif [ -n "$(harness_sandbox "$harness")" ] && direct_why "$it" "$harness" "$ROUTE_MODEL" "$verdict" >/dev/null; then floor=" on $harness ($ROUTE_MODEL), a direct run (model-lane promoted it for the class) it lands on CI with no review"
@@ -580,12 +659,37 @@ start_item() {
     if [ "${TRAINEE_PASS:-0}" = 1 ]; then floor="$floor, on the trainee floor (lanes.yaml trainee:, a free slot)"; fi
     if [ "${BATCH_PASS:-0}" = 1 ]; then floor="$floor, on the trainee floor: a batch review of the waiting trainee diffs"; fi
     [ -z "$plan_past" ] || floor="$floor$plan_past"
-    START_ORIGIN=run START_SHARE_DOOR=$START_SHARE_DOOR START_VERDICT=$verdict start_run --item "$slug" --harness "$harness" --model "$ROUTE_MODEL" ${PLACE_HOST:+--host "$PLACE_HOST"}
   fi
-  rc=$?; exec 7>&-
+}
+
+# start_item_launch <i> <dir> -- launch round item <i> (start_items' r_* arrays) through start_run, run in a
+# background subshell beside the round's other launches: its stdout, stderr and START_CAUSE go to <dir>/<i>.out,
+# .err and .cause for start_items to replay in pick order; its exit is start_run's. A dry run launches nothing.
+start_item_launch() {
+  local i=$1 d=$2 rc=0
+  {
+    if [ "$DRY" = 1 ]; then :
+    elif [ "${r_harness[i]}" = claude ]; then
+      START_ORIGIN=run START_SHARE_DOOR=${r_door[i]} START_VERDICT=${r_verdict[i]} RUN_ACCOUNT=${r_acct[i]} start_run --item "${r_slug[i]}" ${r_host[i]:+--host "${r_host[i]}"}
+    else
+      START_ORIGIN=run START_SHARE_DOOR=${r_door[i]} START_VERDICT=${r_verdict[i]} start_run --item "${r_slug[i]}" --harness "${r_harness[i]}" --model "${r_model[i]}" ${r_host[i]:+--host "${r_host[i]}"}
+    fi
+    rc=$?
+    printf '%s' "${START_CAUSE:-}" >"$d/$i.cause"
+  } >"$d/$i.out" 2>"$d/$i.err"
+  return "$rc"
+}
+
+# start_item_done <i> <rc> -- publish what round item <i>'s launch did (start_round_one sets PICKED, PLACE_HOST
+# and PICK_NOTE to its own, and START_CAUSE to its launch's). rc 0 when it started (a dry run's would-start too). rc 4 when another start
+# (a hand start, say) took the item first: that is not a failed launch, and the pass goes on. rc 1 when the
+# launch failed.
+start_item_done() {
+  local i=$1 rc=$2 slug=${r_slug[$1]} harness=${r_harness[$1]} floor=${r_floor[$1]}
+  [ "$DRY" = 0 ] || return 0
   if [ "$rc" -eq 0 ]; then
     # The route is recorded beside the `agent:` cmd_start set, so a requeued item routes again.
-    [ "$harness" = claude ] || item_pinned "$it" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
+    [ "$harness" = claude ] || item_pinned "$PICKED" || agent-queue set "$slug" "routed=$harness" >/dev/null ||
       say "could not record routed=$harness on queue item $slug"
     # A floor start: the claude chain above reached a floor branch (floor is set only there), or a trainee floor pass.
     PASS_STARTED=1 PASS_FLOOR=0

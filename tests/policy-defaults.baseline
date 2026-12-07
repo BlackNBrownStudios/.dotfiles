@@ -316,7 +316,6 @@
 .local/src/fleet-bench/prio-defaults.sh PRIO_PASS_GAP
 .local/src/fleet-bench/progress.sh BENCH_PROGRESS_SEAL_BYTES
 .local/src/fleet-dispatch/fleet-dispatch KICK_ROUNDS
-.local/src/fleet-dispatch/fleet-dispatch KICK_STARTS
 .local/src/fleet-dispatch/fleet-dispatch KICK_WAIT_S
 .local/src/fleet-dispatch/fleet-dispatch LANE_FALLBACK_TTL
 .local/src/fleet-dispatch/fleet-dispatch PLANNED_REBOOT_WINDOW_S
@@ -369,7 +368,6 @@
 .local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
-.local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh UNITS_FREE
 .local/src/fleet-dispatch/lib/queue.sh BATCH_PASS
 .local/src/fleet-dispatch/lib/queue.sh BATCH_PASS
@@ -387,7 +385,6 @@
 .local/src/fleet-dispatch/lib/queue.sh HELD_FALLS_THROUGH
 .local/src/fleet-dispatch/lib/queue.sh HELD_FALLS_THROUGH
 .local/src/fleet-dispatch/lib/queue.sh HUMAN_PASS
-.local/src/fleet-dispatch/lib/queue.sh KICK_AT_CAP
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS

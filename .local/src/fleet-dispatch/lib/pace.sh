@@ -139,10 +139,11 @@ share_set() {
     | .full = any(.projects[]; .full)' <<<"$1")
 }
 
-# share_count <item json> -- count a start this pass made into SHARE_STATE, once it has been read.
+# share_count <item json> [<delta>] -- count a start this pass made into SHARE_STATE, once it has been read; start_items
+# counts it at the pick and gives it back (-1) for a launch that did not start.
 share_count() {
   [ -n "${SHARE_STATE:-}" ] || return 0
-  share_set "$(jq -c --argjson it "$1" '($it.project // "") as $p | .total += 1 | if .projects[$p] then .projects[$p].n += 1 else . end' <<<"$SHARE_STATE")"
+  share_set "$(jq -c --argjson it "$1" --argjson d "${2:-1}" '($it.project // "") as $p | .total += $d | if .projects[$p] then .projects[$p].n += $d else . end' <<<"$SHARE_STATE")"   # bounded: one queue item's json line and a count
 }
 
 # share_floor -> the floor a pass starts on whose items the project share never holds, its door: `sprint`
@@ -706,7 +707,8 @@ short_floor_start() {
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
 # pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
 # restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
-# count instead, and it stops where the real pass would. An unreadable window refuses, like every gate.
+# count instead, and it stops where the real pass would; so do the picks of a start_items round not yet launched
+# (START_PENDING). An unreadable window refuses, like every gate.
 # When the cores busy now are the lower reading (pace_load), a start counts only until that reading
 # shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
@@ -723,7 +725,8 @@ pending_load() {
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
-  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + unparsed ))" '
+  local pend=${START_PENDING:-0}   # mechanism: the picks of a start_items round not yet launched, a count
+  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + pend + unparsed ))" '
     NF { age = now - $1 - 59; if (age < 0) age = 0
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }
