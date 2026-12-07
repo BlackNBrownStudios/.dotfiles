@@ -1206,12 +1206,10 @@ pub(crate) mod tests {
                 v.to_string(),
             )
         };
-        let more: Vec<(Value, String)> = [
+        let names = [
             "ci", "apps", "docker", "trader", "hand", "system", "user", "media",
-        ]
-        .iter()
-        .map(|c| class(c, "0.1"))
-        .collect();
+        ];
+        let more: Vec<(Value, String)> = names.iter().map(|c| class(c, "0.1")).collect();
         i.instant.get_mut("cc").unwrap().extend(series(
             more.iter().map(|(j, v)| (j.clone(), v.as_str())).collect(),
         ));
@@ -1220,14 +1218,12 @@ pub(crate) mod tests {
         for c in ["FREE", "RUNAWAY", "MEM FREE", "OTHER", "AGENTS"] {
             assert!(head.contains(c), "{c}: {head}");
         }
-        let names = [
-            "CI", "APPS", "DOCKER", "TRADER", "HAND", "SYSTEM", "USER", "MEDIA",
-        ];
-        let classes = names
+        let words: Vec<&str> = head.split_whitespace().collect();
+        let shown = names
             .iter()
-            .filter(|c| head.split_whitespace().any(|w| w == **c));
+            .filter(|c| words.contains(&c.to_uppercase().as_str()));
         assert!(
-            classes.count() < names.len(),
+            shown.count() < names.len(),
             "a class drops before other: {head}"
         );
         assert!(has(&narrow, "other 0% of busy"), "{narrow}");
