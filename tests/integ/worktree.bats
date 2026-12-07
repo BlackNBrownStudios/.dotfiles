@@ -353,21 +353,23 @@ declare_game_in_hub() {
   cat > "$SANDBOX/gitbin/git" <<EOS
 #!/usr/bin/env bash
 case " \$* " in *" fetch "*) step=fetch ;; *" worktree add "*) step=add ;; *) step='' ;; esac
-if [ -n "\$step" ] && mkdir "$SANDBOX/held-\$step" 2>/dev/null; then
-  echo in > "$SANDBOX/at-\$step"; cat "$SANDBOX/go-\$step" >/dev/null
+if [ -n "\$step" ] && mkdir "$SANDBOX/held-\$step" 2>/dev/null; then # each wait has a guard: a failed check leaves none hung
+  timeout 30 bash -c 'echo in > "\$1"' _ "$SANDBOX/at-\$step"; timeout 30 cat "$SANDBOX/go-\$step" >/dev/null
 fi
 exec $(printf '%q' "$real") "\$@"
 EOS
   chmod +x "$SANDBOX/gitbin/git"
-  PATH="$SANDBOX/gitbin:$PATH" "$WT" new -c "$MAIN" > "$SANDBOX/first.out" 2>&1 &
+  # fd 3 closed: bats waits on whatever holds it, and a check that fails leaves the first new parked.
+  PATH="$SANDBOX/gitbin:$PATH" "$WT" new -c "$MAIN" > "$SANDBOX/first.out" 2>&1 3>&- &
   local first=$!
   go() { timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go-$1" || true; }
-  timeout 30 cat "$SANDBOX/at-fetch" >/dev/null || { kill "$first"; fail "the first new never fetched: $(cat "$SANDBOX/first.out")"; }
-  [ -L "$st/slot-repo-agent-1.claim" ] || { go fetch; go add; fail "the first new holds no claim on its slot"; }
+  bail() { kill "$first" 2>/dev/null; fail "$1: $(cat "$SANDBOX/first.out")"; }
+  timeout 30 cat "$SANDBOX/at-fetch" >/dev/null || bail "the first new never fetched"
+  [ -L "$st/slot-repo-agent-1.claim" ] || bail "the first new holds no claim on its slot"
   # Fetches of one repo take turns: four racing ones could each lose the ref race twice.
-  ! flock -n "$st/fetch-repo.lock" true || { go fetch; go add; fail "the fetch holds no turn on fetch-repo.lock"; }
+  ! flock -n "$st/fetch-repo.lock" true || bail "the fetch holds no turn on fetch-repo.lock"
   go fetch
-  timeout 30 cat "$SANDBOX/at-add" >/dev/null || { kill "$first"; fail "the first new never added its tree: $(cat "$SANDBOX/first.out")"; }
+  timeout 30 cat "$SANDBOX/at-add" >/dev/null || bail "the first new never added its tree"
   # No wait on the lock: the first let it go, and its claim keeps slot 1 out of this pick.
   WT_LOCK_WAIT=0 run "$WT" new -c "$MAIN"
   go add
