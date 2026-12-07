@@ -840,6 +840,13 @@ pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
 }
 
+/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`, ar-7872):
+/// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
+pub(crate) fn waits_on_parked(s: &Value) -> bool {
+    let parked = s["parked_asks"].as_i64().unwrap_or(0);
+    parked > 0 && parked >= s["asks"].as_i64().unwrap_or(0)
+}
+
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
 fn short(s: &str) -> String {
     let line = s.lines().find(|l| !l.trim().is_empty()).unwrap_or("");

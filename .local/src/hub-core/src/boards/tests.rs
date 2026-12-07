@@ -516,6 +516,18 @@ fn a_row_with_a_pending_ask_or_no_live_agent_keeps_what_the_pass_said() {
 }
 
 #[test]
+fn a_row_whose_every_ask_is_parked_stays_needs_though_the_live_agent_has_no_ask() {
+    // agent-core skips a parked ask, so the live agent shows none; the pass's NEEDS stands (ar-7872).
+    let rows = json!([{"target": "hub/a:1", "bucket": "NEEDS", "asks": 1, "parked_asks": 1}]);
+    let st = waits(rows.clone(), vec![live("hub/a:1", '~', None)], vec![]);
+    assert_eq!(st["sessions"], rows);
+    // negative control: one of two asks parked, the agent has none live, so it was answered
+    let rows = json!([{"target": "hub/a:1", "bucket": "NEEDS", "asks": 2, "parked_asks": 1}]);
+    let st = waits(rows, vec![live("hub/a:1", '~', None)], vec![]);
+    assert_eq!(st["sessions"][0]["bucket"], "WORKING");
+}
+
+#[test]
 fn a_handed_over_ask_does_not_bring_a_finished_session_back() {
     let rows = json!([{"target": "hub/a:1", "bucket": "DONE", "reason": "handed off"}]);
     let st = waits(rows.clone(), vec![live("hub/a:1", '-', Some("id"))], vec![]);

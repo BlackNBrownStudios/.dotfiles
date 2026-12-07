@@ -985,12 +985,16 @@ J
   printf 'id: d\nstatus: answered\nsession: dotfiles\nclaude_session: sid-asker\n' > "$ASK_ROOT/demo/d.md"
   run asks_for sid-asker
   assert_output a
-  # agent-ask decides what is pending: a parked ask waits on the human's later step and holds
-  # nobody until its date; one whose date has passed is back
+  # agent-ask decides what is pending and what is parked: a parked ask still holds its session, which waits on
+  # the human's later step (ar-7872), and pending_asks marks it with its date; one whose date has passed is plain pending
   printf 'id: e\nstatus: pending\nsession: dotfiles\nclaude_session: sid-asker\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/e.md"
   printf 'id: f\nstatus: pending\nsession: dotfiles\nclaude_session: sid-asker\nparked_until: 2000-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/f.md"
   run sort <<<"$(asks_for sid-asker)"
-  assert_output "$(printf 'a\nf')"
+  assert_output "$(printf 'a\ne\nf')"
+  run parked_of a,e,f
+  assert_output 1
+  run parked_of a,f
+  assert_output 0
   # a blocker ask is every session's it names, each owner line, not only its first
   printf 'id: g\nstatus: pending\nsession: dotfiles\nclaude_session: sid-one\nclaude_session: sid-two\n' > "$ASK_ROOT/demo/g.md"
   run asks_for sid-two
