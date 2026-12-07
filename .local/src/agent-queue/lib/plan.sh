@@ -445,9 +445,11 @@ phases_resolve() {
 # before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
 # P<N>-labelled line, since an unlabelled line's number moves when lines go in above it; a named phase on an
 # unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is, and so
-# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. Succeeds when it wrote after:.
+# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. A plan copy that is not
+# the one the item was filed from leaves after: too: one older than the item's queued:, or one with no line for
+# a phase after: names (plan_copy_behind). Succeeds when it wrote after:.
 phase_after() {
-  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new
+  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new why
   slug="$(fm_get "$f" slug)"
   [[ "$first" =~ ^[0-9]+$ && "$slug" =~ ^(.+)-p[0-9]+$ ]] || return 1
   prefix="${BASH_REMATCH[1]}"   # the last match is the slug's
@@ -471,6 +473,10 @@ phase_after() {
   done
   # Already the wait its line gives: nothing to map, and nothing said on every reap pass.
   [ "$(tr ' ' '\n' <<<"$want" | sort -u)" != "$(tr ' ' '\n' <<<"$sib" | sort -u)" ] || return 1
+  if why="$(plan_copy_behind "$f" "$plan" "$sib")"; then
+    [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: $cur is kept, as $plan here $why" >&2
+    return 1
+  fi
   labelled=" $(plan_phase_list "$plan" | jq -r "$PHASE_KEY_JQ"'[.[] | select((.name | phase_label) == (.n | tostring)) | .n] | join(" ")') "
   sib=''
   for n in $want; do
@@ -484,6 +490,26 @@ phase_after() {
   new="$keep${keep:+${sib:+ }}$sib"
   if [ -n "$new" ]; then fm_set "$f" after "$new"; else header_del "$f" after; fi
   echo "agent-queue: $slug: after: ${cur:-none} -> ${new:-none}, as its line in $plan reads now" >&2
+}
+
+# plan_copy_behind <file> <plan> <phase numbers> -> why this host's copy of <plan> is not the one the item
+# <file> was filed from: older than its queued: (the edit add --plan read has not synced here), or with no line
+# for one of the phases its after: names. Fails when neither holds. The item rides store-sync's --now write and
+# the plan only its timer, so another host can hold an item newer than its plan for up to 15 minutes. Why:
+# razer's reap read a plan 13 minutes behind, whose P7 line said (after P6) and had no P12 to P14 lines, and
+# dropped after: p12 p13 p14 from the P7 the workstation had filed from the newer copy, so dispatch started it
+# while its deps ran (ar-7949).
+plan_copy_behind() {
+  local q qs n have
+  q="$(fm_get "$1" queued)"
+  if [ -n "$q" ] && qs="$(date -d "$q" +%s 2>/dev/null)" && [ "$(date -r "$2" +%s)" -lt "$qs" ]; then
+    echo "is older than the item, so it is not the copy the item was filed from"; return 0
+  fi
+  have=" $(plan_phase_list "$2" | jq -r '[.[].n | tostring] | join(" ")') "
+  for n in $3; do
+    [[ "$have" == *" $n "* ]] || { echo "has no line for phase $n, which after: waits on"; return 0; }
+  done
+  return 1
 }
 
 # phases-resolve --all -- phases_resolve on every queued and waiting plan item, each under the lock:
