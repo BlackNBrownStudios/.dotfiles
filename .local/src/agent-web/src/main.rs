@@ -232,22 +232,25 @@ fn main() -> Result<()> {
     heap::runtime()?.block_on(serve())
 }
 
-/// The most address space one command agent-web runs may take: `AGENT_WEB_CHILD_MEM_MB`, else
-/// `CHILD_MEM_MB`. It sits above the largest reader seen (`fleet-bench kpi`, 1.7 GB resident on
-/// 2026-12-07) and under the unit's `MemoryMax`, so one runaway `jq` fails its own read.
-fn child_address_space() -> u64 {
-    const CHILD_MEM_MB: u64 = 3072; // mechanism: default above the largest reader, see above
+/// The most heap one command agent-web runs through `System` may take: `AGENT_WEB_CHILD_MEM_MB`
+/// when it is a whole number of at least `MIN_MB`, else `CHILD_MEM_MB`. The default sits above the
+/// largest reader seen (`fleet-bench kpi`, 1.7 GB resident on 2026-12-07) and under the unit's
+/// `MemoryMax`, so one runaway `jq` fails its own read.
+fn child_data_limit() -> u64 {
+    const CHILD_MEM_MB: u64 = 4096; // mechanism: default above the largest reader, see above
+    const MIN_MB: u64 = 256; // mechanism: under this no reader starts, so it is a typo, not a cap
     let mb = std::env::var("AGENT_WEB_CHILD_MEM_MB")
         .ok()
-        .and_then(|v| v.trim().parse().ok())
+        .and_then(|v| v.trim().parse::<u64>().ok())
+        .filter(|mb| *mb >= MIN_MB)
         .unwrap_or(CHILD_MEM_MB);
-    mb << 20
+    mb.saturating_mul(1 << 20)
 }
 
 async fn serve() -> Result<()> {
     // A request is held open while its command runs, so the runner answers at RUN_MAX.
     actions::answer_within(actions::RUN_MAX);
-    actions::cap_children(child_address_space());
+    actions::cap_children(child_data_limit());
     // The queue table draws a `pts` column, so every list here joins the board rows' points.
     hub_core::queue::join_points();
     let oauth = auth::OAuth::load()?;

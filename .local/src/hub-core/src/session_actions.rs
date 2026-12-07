@@ -361,22 +361,24 @@ pub fn answer_within(limit: Duration) {
     let _ = ANSWER_WITHIN.set(limit);
 }
 
-/// The address space each command `System` runs may take, set once by `cap_children`.
-static CHILD_AS: OnceLock<u64> = OnceLock::new();
+/// The data (heap) limit each command `System` runs starts with, set once by `cap_children`.
+static CHILD_DATA: OnceLock<u64> = OnceLock::new();
 
-/// agent-web calls this once at start: every command `System` runs from then on starts with
-/// `RLIMIT_AS` at `bytes`, so one runaway reader (a `jq` slurping a ledger took about 1 GB
-/// resident each, 19 at once, on 2026-12-06) fails its own allocation and its read says so,
-/// instead of leaving the kernel to pick victims across the machine. The server itself is not
-/// limited, since the limit is set in the child between fork and exec. Linux only: elsewhere
+/// agent-web calls this once at start: every command `System` runs from then on starts with its
+/// soft `RLIMIT_DATA` at `bytes` (never above the hard limit it inherited), so one runaway reader
+/// (a `jq` slurping a ledger took about 1 GB resident each, 19 at once, on 2026-12-06) fails its
+/// own allocation and its read says so, instead of leaving the kernel to pick victims across the
+/// machine. The limit counts private writable memory, not address space, so a runtime that
+/// reserves a large virtual range it never touches (node, go) is not caught by it. It is set in
+/// the child between fork and exec, so the server is not limited. Linux only (64-bit): elsewhere
 /// there is no limit to set. The unit's `MemoryMax` bounds all of them together.
 pub fn cap_children(bytes: u64) {
-    let _ = CHILD_AS.set(bytes);
+    let _ = CHILD_DATA.set(bytes);
 }
 
-/// `command` set to start with `RLIMIT_AS` at `bytes`.
+/// `command` set to start with its soft `RLIMIT_DATA` at `bytes`.
 #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-fn limit_address_space(command: &mut Command, bytes: u64) {
+fn limit_data(command: &mut Command, bytes: u64) {
     use std::os::unix::process::CommandExt;
     /// `struct rlimit` of a 64-bit Linux (`rlim_t` is `unsigned long`).
     #[repr(C)]
@@ -384,27 +386,29 @@ fn limit_address_space(command: &mut Command, bytes: u64) {
         cur: u64,
         max: u64,
     }
-    const RLIMIT_AS: std::ffi::c_int = 9; // mechanism: the Linux number, see setrlimit(2)
+    const RLIMIT_DATA: std::ffi::c_int = 2; // mechanism: the Linux number on every architecture, setrlimit(2)
     extern "C" {
+        fn getrlimit(resource: std::ffi::c_int, rlim: *mut Rlimit) -> std::ffi::c_int;
         fn setrlimit(resource: std::ffi::c_int, rlim: *const Rlimit) -> std::ffi::c_int;
     }
-    // SAFETY: the closure runs in the forked child before exec and makes one system call on a
-    // value on its own stack: no allocation, no lock. A refusal is ignored, so the command runs
-    // uncapped rather than not at all.
+    // SAFETY: the closure runs in the forked child before exec and makes two system calls on a
+    // value on its own stack: no allocation, no lock. The hard limit is kept, so a command that
+    // needs more may raise its own soft one. A refusal is ignored, so the command runs uncapped
+    // rather than not at all.
     unsafe {
         command.pre_exec(move || {
-            let lim = Rlimit {
-                cur: bytes,
-                max: bytes,
-            };
-            setrlimit(RLIMIT_AS, &lim);
+            let mut lim = Rlimit { cur: 0, max: 0 };
+            if getrlimit(RLIMIT_DATA, &mut lim) == 0 {
+                lim.cur = bytes.min(lim.max);
+                setrlimit(RLIMIT_DATA, &lim);
+            }
             Ok(())
         });
     }
 }
 
 #[cfg(not(all(target_os = "linux", target_pointer_width = "64")))]
-fn limit_address_space(_command: &mut Command, _bytes: u64) {}
+fn limit_data(_command: &mut Command, _bytes: u64) {}
 
 /// The most of a failed command's stdout its error carries: the first line, cut here. A refusal
 /// said on stdout is one line; a JSON report a check prints before it exits 1 is not an error.
@@ -527,26 +531,26 @@ impl System {
             argv,
             input,
             ANSWER_WITHIN.get().copied(),
-            CHILD_AS.get().copied(),
+            CHILD_DATA.get().copied(),
         )
     }
 }
 
 /// The command with no shell, answered within `limit` (none: it waits for the command to end), and
-/// its address space capped at `address_space` bytes when given.
+/// its data limit capped at `data` bytes when given.
 fn exec_capped(
     argv: &[String],
     input: Option<&str>,
     limit: Option<Duration>,
-    address_space: Option<u64>,
+    data: Option<u64>,
 ) -> Result<Output, Failure> {
     let (cmd, args) = argv
         .split_first()
         .ok_or_else(|| Failure::new(Fail::Refused, "empty command"))?;
     let not_run = |e: std::io::Error| Failure::new(Fail::NotRun, format!("{cmd}: {e}"));
     let mut command = Command::new(cmd);
-    if let Some(bytes) = address_space {
-        limit_address_space(&mut command, bytes);
+    if let Some(bytes) = data {
+        limit_data(&mut command, bytes);
     }
     let mut child = command
         .args(args)
@@ -829,13 +833,17 @@ mod tests {
 
     #[test]
     #[cfg(all(target_os = "linux", target_pointer_width = "64"))]
-    fn a_capped_command_starts_with_its_address_space_limited() {
-        // `ulimit -v` prints KiB; the shell reads the limit the child started with.
-        let ask = argv(&["sh", "-c", "ulimit -v"]);
+    fn a_capped_command_starts_with_its_data_limit_lowered() {
+        // `ulimit -d` prints KiB; the shell reads the limit the child started with.
+        let ask = argv(&["sh", "-c", "ulimit -d"]);
         let out = exec_capped(&ask, None, None, Some(3 << 30)).unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "3145728");
         let out = exec_capped(&ask, None, None, None).unwrap();
         assert_ne!(String::from_utf8_lossy(&out.stdout).trim(), "3145728");
+        // Its own soft limit is raisable up to the hard one, which the cap leaves alone.
+        let raise = argv(&["sh", "-c", "ulimit -S -d unlimited 2>&1 || echo refused"]);
+        let out = exec_capped(&raise, None, None, Some(3 << 30)).unwrap();
+        assert!(!String::from_utf8_lossy(&out.stdout).contains("refused"));
     }
 
     #[test]
