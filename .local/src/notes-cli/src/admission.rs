@@ -35,10 +35,10 @@ pub const CAP_PERSON: &str = "notes-cap-person";
 pub const CAP_STORY: &str = "notes-cap-story";
 /// The daily cap: a plan's phase row, whose plan came in through a row the cap counted.
 pub const CAP_PLAN: &str = "notes-cap-plan";
-/// The daily cap and the intake hold: a row whose `#why/` is a reason at level urgent, a fault
+/// The daily cap and the per-project pause: a row whose `#why/` is a reason at level urgent, a fault
 /// happening now. A `#why/` at high still waits.
 pub const CAP_URGENT: &str = "notes-cap-urgent";
-/// The daily cap and the intake hold: the rows `ptask split` writes in place of a board row.
+/// The daily cap and the per-project pause: the rows `ptask split` writes in place of a board row.
 pub const CAP_SPLIT: &str = "notes-cap-split";
 /// The cap's count: an epic is no new agent row.
 pub const CAP_EPIC: &str = "notes-cap-epic";

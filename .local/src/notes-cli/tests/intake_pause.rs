@@ -172,39 +172,25 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
 }
 
 #[test]
-fn the_fleet_switch_closes_every_board_at_once_and_one_flip_reopens_them() {
+fn an_intake_hold_closes_no_board_and_a_paused_board_still_refuses() {
     let h = Home::new();
-    // `agent-hold set intake`, as its store holds it: one flat `key: value` file the stage registry names.
-    let holds = h.0.join(".agent/holds");
-    fs::create_dir_all(&holds).unwrap();
-    fs::write(
-        holds.join("intake"),
-        "resource: intake\nkind: resource\nsince: 2026-12-01T09:00:00Z\nby: test\nreason: board audit\n",
-    )
-    .unwrap();
-    // The project's own tag is open and the cap is untouched: the fleet switch alone holds the row.
+    // `agent-hold set intake` on this HOME: no intake check reads it, so the row is filed.
+    h.hold();
     assert_eq!(h.intake(), "open");
-    let o = h.add(&MACHINE, &[], ROW);
-    let err = String::from_utf8_lossy(&o.stderr);
-    assert_eq!(o.status.code(), Some(6), "{err}");
-    assert!(
-        err.contains("intake is closed for every board")
-            && err.contains("agent-hold release intake")
-            && err.contains("board audit")
-            && err.contains("--want human"),
-        "{err}"
-    );
-    assert!(!h.board().contains("export stalls"), "{}", h.board());
-    // The person's own words still pass, from a session filing its own row while triage is off.
-    ok(&h.add(
-        &[("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"), TRIAGE_OFF],
-        &["--want", "human"],
-        "feat(w1): a json flag the person asked for #high #size/s",
-    ));
-    // NEGATIVE CONTROL: the hold released, the same row from the same writer goes in.
-    fs::remove_file(holds.join("intake")).unwrap();
     ok(&h.add(&MACHINE, &[], ROW));
     assert!(h.board().contains("export stalls"), "{}", h.board());
+    // NEGATIVE CONTROL: the per-project pause still refuses a new agent row, hold or not.
+    h.pause();
+    let o = h.add(
+        &MACHINE,
+        &[],
+        "fix(a2): the import drops the last row #size/s",
+    );
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(err.contains("paused for intake"), "{err}");
+    assert!(!err.contains("intake hold"), "{err}");
+    assert!(!h.board().contains("import drops"), "{}", h.board());
 }
 
 #[test]
@@ -298,7 +284,7 @@ fn a_switch_refuses_a_word_it_does_not_know() {
 }
 
 impl Home {
-    /// `agent-hold set intake`, as its store holds it.
+    /// `agent-hold set intake`, as its store holds it: one flat `key: value` file.
     fn hold(&self) {
         let holds = self.0.join(".agent/holds");
         fs::create_dir_all(&holds).unwrap();
@@ -307,6 +293,11 @@ impl Home {
             "resource: intake\nkind: resource\nsince: 2026-12-01T09:00:00Z\nby: test\nreason: board audit\n",
         )
         .unwrap();
+    }
+
+    /// `#intake/paused` on demo's project page (`notes projects --intake demo --set paused`).
+    fn pause(&self) {
+        ok(&self.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     }
 
     /// An agent board holding one big open row, `dm-2`, under the epic `dm-1` on the human sheet.
@@ -338,9 +329,9 @@ const EXPORT: &str = "fix(a1): the export stalls #high #size/s\n  goal: the expo
 const MENU: &str = "fix(a2): the menu fails on resume #high #size/s\n  goal: the menu opens after resume\n  check: resume twice, the menu opens";
 
 #[test]
-fn with_intake_held_a_fault_happening_now_files_and_a_high_reason_still_waits() {
+fn on_a_paused_board_a_fault_happening_now_files_and_a_high_reason_still_waits() {
     let h = Home::new();
-    h.hold();
+    h.pause();
     ok(&h.add(
         &SESSION,
         &[],
@@ -355,7 +346,7 @@ fn with_intake_held_a_fault_happening_now_files_and_a_high_reason_still_waits() 
         let o = h.add(&SESSION, &[], held);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{held}: {err}");
-        assert!(err.contains("intake is closed for every board"), "{err}");
+        assert!(err.contains("paused for intake"), "{err}");
     }
     let board = h.board();
     assert!(
@@ -365,10 +356,10 @@ fn with_intake_held_a_fault_happening_now_files_and_a_high_reason_still_waits() 
 }
 
 #[test]
-fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_write() {
+fn on_a_paused_board_a_split_files_its_children_and_closes_the_parent_in_one_write() {
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     // A `#from/` typed on a row is the caller's, and the split's own replaces it.
     let menu = MENU.replacen("#size/s", "#size/s #from/zz-9", 1);
     ok(&h.split(&SESSION, &[EXPORT, &menu]));
@@ -409,7 +400,7 @@ fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_writ
         board.contains("goal: the menu opens after resume"),
         "{board}"
     );
-    // Each child the hold would have refused is on the record as a pass, and the split as one event.
+    // Each child the pause would have refused is on the record as a pass, and the split as one event.
     let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
     let passed = record
         .lines()

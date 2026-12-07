@@ -851,7 +851,7 @@ enum PtaskCmd {
     },
     /// Move the open row with this id to the other lane of the same project, keeping its id:
     /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
-    /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
+    /// can do it). Not intake, so the pause and cap do not gate it; `--agent` is not needed
     Lane {
         /// The lane it goes to
         #[arg(value_parser = ["agent", "human"])]
@@ -984,7 +984,7 @@ enum PtaskCmd {
     /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
     /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
     /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
-    /// each must pass the ready check, and the intake hold and cap pass them (`notes-cap-split`)
+    /// each must pass the ready check, and the pause and cap pass them (`notes-cap-split`)
     Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,

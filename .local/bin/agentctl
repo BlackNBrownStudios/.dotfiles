@@ -47,7 +47,7 @@ mkdir -p "$STATE_DIR"
 # carries its own who, why and since.
 # shellcheck source=../lib/runners-hold.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/runners-hold.sh"
-# A runner's conf may name the flow stage it serves (STAGE=intake): that stage's hold stops its
+# A runner's conf may name the flow stage it serves (STAGE=promote): that stage's hold stops its
 # oneshot starts too (cmd_stage_free, the unit's ExecCondition), so one switch stops the whole step.
 # shellcheck source=../lib/stage-hold.sh
 . "$(dirname "$SETTINGS_BIN")/../lib/stage-hold.sh"
