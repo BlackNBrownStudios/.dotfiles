@@ -250,9 +250,9 @@ sheet_rejoin() {
   fi
 }
 
-# settle_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
+# settle_other_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
 # no decision sheet, its gate still dead: a skip drops the row, any other answer puts it on the sheet.
-settle_answer() {
+settle_other_answer() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans who why skip pick i
   local -a os ns
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
@@ -334,7 +334,7 @@ settle_answered_gates() {
         [ "$st" = answered ] || continue
       fi
       if [ -n "$sheet" ]; then settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"
-      else settle_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
+      else settle_other_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
       continue 2
     done
   # Open rows only: a started row's item already passed its gates. A unit separator, not a tab: read
