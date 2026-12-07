@@ -111,6 +111,8 @@ const MAX_ANSWER: usize = 8 * 1024;
 struct AppState {
     oauth: auth::OAuth,
     sessions: auth::Sessions,
+    /// The front site's one-time codes that sign another host in (`signin::handoff`).
+    handoffs: auth::Handoffs,
     /// The kblab sites and which host serves each (`sites`); none means every tab on every host.
     sites: Arc<sites::Sites>,
     events: broadcast::Sender<String>,
@@ -198,6 +200,7 @@ fn new_state(
         stopping,
         oauth,
         sessions,
+        handoffs: auth::Handoffs::default(),
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
@@ -370,12 +373,7 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
-    let app = Router::new()
-        .route("/", get(signin::index))
-        .route("/login", get(signin::login))
-        .route("/login/key", post(signin::login_key))
-        .route("/oauth/callback", get(signin::callback))
-        .route("/logout", post(signin::logout))
+    let app = signin::routes()
         .route("/healthz", get(|| async { "ok" }))
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.

@@ -509,14 +509,17 @@ mod tests {
     #[test]
     fn every_mutating_route_is_named() {
         // main.rs routes most, and a tab's own `routes()` is merged into it, so every source file
-        // is read: a new file that routes is scanned with no list here to keep up. This file and
-        // tests.rs hold made-up routes for their own checks.
+        // is read, in every directory: a new file that routes is scanned with no list here to keep
+        // up. This file and tests.rs (with its `tests/` modules) hold made-up routes for their own
+        // checks.
         let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let (mut files, mut dirs) = (vec![], vec![src.clone()]);
         while let Some(dir) = dirs.pop() {
             for p in std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()) {
                 if p.is_dir() {
-                    dirs.push(p);
+                    if !p.ends_with("tests") {
+                        dirs.push(p);
+                    }
                 } else if p.extension().is_some_and(|x| x == "rs")
                     && !["audit.rs", "tests.rs"].iter().any(|n| p.ends_with(n))
                 {

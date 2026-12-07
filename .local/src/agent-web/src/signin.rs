@@ -1,15 +1,36 @@
 //! Sign-in: the page, the Forgejo OAuth flow, the local key, sign-out, and the `?next=` page
 //! each one returns to.
+//!
+//! Under a site list only the front site signs in. Another host sets a nonce cookie
+//! (`auth::HANDOFF_COOKIE`) and sends a signed-out visit to the front's
+//! `/handoff?to=<site>&n=<nonce>&next=<path>`; the front, once signed in, mints a one-time code
+//! bound to that site and nonce (`auth::Handoffs`) and sends the browser back to
+//! `<host>/oauth/handoff`, which redeems it with the nonce cookie and sets that host's own cookie. A
+//! browser that keeps no cookie for the host gets an error page there, not a redirect loop. So one sign-in covers every host, the Forgejo app lists one
+//! callback, and the cookies stay host-only.
 
 use axum::extract::{Form, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::Extension;
+use axum::routing::{get, post};
+use axum::{Extension, Router};
 use serde::Deserialize;
 
 use crate::assets::{self, LOGIN};
 use crate::hosts::Here;
 use crate::{auth, cookie_header, signed_in, AppState, Shared};
+
+/// The sign-in routes: the page, both ways in, the front's handoff and its redemption, sign-out.
+pub(crate) fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/", get(index))
+        .route("/login", get(login))
+        .route("/login/key", post(login_key))
+        .route("/oauth/callback", get(callback))
+        .route("/handoff", get(handoff))
+        .route("/oauth/handoff", get(redeem))
+        .route("/logout", post(logout))
+}
 
 /// `?next=<path>`: the page a sign-in returns to (`auth::next_path` checks it).
 #[derive(Deserialize)]
@@ -37,7 +58,184 @@ pub(crate) async fn index(
         // Signed in on another tab since this link was made: go where it was headed.
         Some(_) if next != "/" => see_other(next, &[]),
         Some(_) => Html(app_page(&s, &here)).into_response(),
-        None => Html(login_page(&s, &here, "", next)).into_response(),
+        None => match front_of(&s, &here) {
+            Some(front) => via_front(&s, &front, &here, next),
+            None => Html(login_page(&s, &here, "", next)).into_response(),
+        },
+    }
+}
+
+/// The front site's origin when the request is on another site of the list, which signs in
+/// through it. None on the front itself and with no list: that host runs the Forgejo flow.
+fn front_of(s: &AppState, here: &Here) -> Option<String> {
+    let list = s.sites.current()?;
+    let site = here.site.as_deref()?;
+    let front = list.front();
+    (front.id != site).then(|| list.origin(front))
+}
+
+/// To the front's `/handoff`, which signs in there and hands the session back to this host: a
+/// fresh nonce in this host's cookie and in the URL, so the code comes back to this browser only.
+fn via_front(s: &AppState, front: &str, here: &Here, next: &str) -> Response {
+    let Ok(nonce) = auth::random_hex(16) else {
+        return denied(
+            s,
+            here,
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Could not start sign-in.",
+            next,
+        );
+    };
+    let to = here.site.as_deref().unwrap_or_default();
+    see_other(
+        &handoff_path(front, to, &nonce, next),
+        &[auth::handoff_cookie(&nonce)],
+    )
+}
+
+/// `<front>/handoff?to=&n=&next=`, the `next` dropped to `/` when the whole would pass
+/// `auth::NEXT_MAX`: the front's sign-in page carries this path as its own `next`.
+fn handoff_path(front: &str, to: &str, nonce: &str, next: &str) -> String {
+    let path = |next: &str| {
+        format!(
+            "/handoff?to={}&n={nonce}&next={}",
+            auth::pct_encode(to),
+            auth::pct_encode(next)
+        )
+    };
+    let full = path(next);
+    let path = if full.len() > auth::NEXT_MAX {
+        path("/")
+    } else {
+        full
+    };
+    format!("{front}{path}")
+}
+
+/// `/handoff?to=<site>&n=<nonce>&next=<path>` and `/oauth/handoff?code=<code>&next=<path>`. A
+/// query that does not read is all None, never a rejection, so every refusal is the handler's.
+#[derive(Deserialize, Default)]
+pub(crate) struct HandoffQuery {
+    to: Option<String>,
+    n: Option<String>,
+    code: Option<String>,
+    next: Option<String>,
+}
+
+impl HandoffQuery {
+    /// The checked page to land on (`auth::next_path`).
+    fn next(&self) -> &str {
+        auth::next_path(self.next.as_deref())
+    }
+}
+
+impl<S: Send + Sync> axum::extract::FromRequestParts<S> for HandoffQuery {
+    type Rejection = std::convert::Infallible;
+
+    async fn from_request_parts(
+        parts: &mut axum::http::request::Parts,
+        _: &S,
+    ) -> Result<Self, Self::Rejection> {
+        Ok(Query::<Self>::try_from_uri(&parts.uri)
+            .map(|q| q.0)
+            .unwrap_or_default())
+    }
+}
+
+/// On the front site only: hand this browser's sign-in to the site `to`. Signed in, the browser
+/// goes to that site's `/oauth/handoff` with a one-time code; signed out, it gets the front's
+/// sign-in page, which comes back here. The target's origin is built from the list entry, never
+/// from the request, and a `to` that is not another site of the list, or a request with no nonce
+/// from it, is a 404.
+pub(crate) async fn handoff(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    headers: HeaderMap,
+    q: HandoffQuery,
+) -> Response {
+    let next = q.next();
+    let list = s.sites.current();
+    let target = list.as_deref().and_then(|l| {
+        let front = l.front();
+        let to = l.site(q.to.as_deref()?)?;
+        (here.site.as_deref() == Some(front.id.as_str()) && to.id != front.id)
+            .then(|| (to.id.clone(), l.origin(to), l.origin(front)))
+    });
+    let nonce =
+        q.n.as_deref()
+            .filter(|n| n.len() == 32 && n.bytes().all(|b| b.is_ascii_hexdigit()));
+    let (Some((to, origin, front)), Some(nonce)) = (target, nonce) else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let id = auth::cookie(cookie_header(&headers), auth::SESSION_COOKIE);
+    let user = id.and_then(|id| s.sessions.user(id).map(|u| (id, u)));
+    let Some((id, user)) = user else {
+        let back = handoff_path(&front, &to, nonce, next);
+        let back = back.strip_prefix(&front).unwrap_or("/");
+        return Html(login_page(&s, &here, "", back)).into_response();
+    };
+    match s.handoffs.mint(&to, nonce, &user, id) {
+        Ok(code) => see_other(
+            &format!(
+                "{origin}/oauth/handoff?code={code}&next={}",
+                auth::pct_encode(next)
+            ),
+            &[],
+        ),
+        Err(e) => {
+            eprintln!("agent-web: could not mint a handoff: {e:#}");
+            denied(
+                &s,
+                &here,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not start sign-in.",
+                "/",
+            )
+        }
+    }
+}
+
+/// The words for a handoff this host refused: no nonce cookie means the browser kept none.
+const NO_COOKIE: &str =
+    "This browser did not keep this site's sign-in cookie. Allow cookies for it and try again.";
+const SPENT: &str = "That sign-in link was used or has expired. Try again.";
+
+/// On a site other than the front: redeem the front's one-time code, with this browser's nonce
+/// cookie, for this host's own session.
+pub(crate) async fn redeem(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    headers: HeaderMap,
+    q: HandoffQuery,
+) -> Response {
+    let site = here.site.as_deref().unwrap_or_default();
+    let next = q.next();
+    let nonce = auth::cookie(cookie_header(&headers), auth::HANDOFF_COOKIE);
+    let redeemed = q
+        .code
+        .as_deref()
+        .and_then(|c| s.handoffs.redeem(c, site, nonce.unwrap_or_default()));
+    let Some((user, from)) = redeemed else {
+        eprintln!("agent-web: handoff refused on site {site:?}: code missing, spent, expired, for another site or browser");
+        record_signin("handoff", "signin.refused", Some("handoff"));
+        let why = if nonce.is_none() { NO_COOKIE } else { SPENT };
+        return denied(&s, &here, StatusCode::BAD_REQUEST, why, next);
+    };
+    match s.sessions.create_from(&user, Some(&from)) {
+        Ok(id) => {
+            record_signin(&user, "signin.started", Some("handoff"));
+            signed_in_to(&id, next)
+        }
+        Err(e) => {
+            eprintln!("agent-web: could not store session: {e:#}");
+            denied(
+                &s,
+                &here,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not start a session.",
+                next,
+            )
+        }
     }
 }
 
@@ -101,7 +299,8 @@ fn record_signin(actor: &str, action: &str, method: Option<&str>) {
 const KEY_FORM: &str = r#"<form method="post" action="/login/key"><input type="hidden" name="next" value="{{next}}"><input type="password" name="key" autocomplete="current-password" placeholder="Sign-in key" required><button class="btn" type="submit">Sign in with key</button></form>"#;
 
 /// Start the OAuth flow: remember a random state, and the checked `?next=`, in short-lived
-/// cookies and hand the browser to Forgejo. Forgejo shows its own sign-in form if there is no
+/// cookies and hand the browser to Forgejo. Under a site list only the front runs it; another
+/// host goes through `via_front`. Forgejo shows its own sign-in form if there is no
 /// session there.
 pub(crate) async fn login(
     State(s): State<Shared>,
@@ -110,6 +309,9 @@ pub(crate) async fn login(
 ) -> Response {
     let next = next_of(&uri);
     let next = auth::next_path(next.as_deref());
+    if let Some(front) = front_of(&s, &here) {
+        return via_front(&s, &front, &here, next);
+    }
     let Ok(state) = auth::random_hex(16) else {
         return denied(
             &s,
@@ -148,6 +350,7 @@ fn signed_in_to(id: &str, next: &str) -> Response {
             auth::session_cookie(id),
             auth::clear_cookie(auth::STATE_COOKIE),
             auth::clear_cookie(auth::NEXT_COOKIE),
+            auth::clear_cookie(auth::HANDOFF_COOKIE),
         ],
     )
 }
@@ -348,9 +551,9 @@ mod tests {
             .iter()
             .map(|v| v.to_str().unwrap())
             .collect();
-        assert_eq!(set.len(), 3, "{set:?}");
+        assert_eq!(set.len(), 4, "{set:?}");
         assert!(set[0].starts_with("__Host-agent_web=abc;"), "{set:?}");
-        for name in [auth::STATE_COOKIE, auth::NEXT_COOKIE] {
+        for name in [auth::STATE_COOKIE, auth::NEXT_COOKIE, auth::HANDOFF_COOKIE] {
             assert!(
                 set.iter()
                     .any(|c| c.starts_with(&format!("{name}=;")) && c.contains("Max-Age=0")),
