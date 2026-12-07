@@ -768,6 +768,16 @@ mod tests {
             .join(", ")
     }
 
+    /// The body of TILE_WORD: each `vocab::TILES` label in lower case, which `.kb-tile .tl`
+    /// uppercases (ui.md rule 6).
+    fn tile_words() -> String {
+        hub_core::vocab::TILES
+            .iter()
+            .map(|(k, label)| format!("\"{k}\": \"{}\"", label.to_lowercase()))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
     /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
     /// link shapes, the health words and the tile labels are written once, in hub_core, and these
@@ -797,50 +807,19 @@ mod tests {
             .join(", ");
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
-        // A tile label in lower case, which `.kb-tile .tl` uppercases (ui.md rule 6).
-        let tile_word = hub_core::vocab::TILES
-            .iter()
-            .map(|(k, label)| format!("\"{k}\": \"{}\"", label.to_lowercase()))
-            .collect::<Vec<_>>()
-            .join(", ");
-        vec![
-            (
-                "app.js",
-                "TAB_NAMES",
-                format!("const TAB_NAMES = [{tab_names}];"),
-            ),
-            (
-                "app.js",
-                "TAB_SITE",
-                format!("const TAB_SITE = {{ {tab_site} }};"),
-            ),
-            (
-                "app.js",
-                "RETIRED_TABS",
-                format!("const RETIRED_TABS = {{ {retired} }};"),
-            ),
-            ("app.js", "MOVED", format!("const MOVED = {{\n{moved}}};")),
-            (
-                "ui.js",
-                "LINK_KINDS",
-                format!("const LINK_KINDS = {{ {kinds} }};"),
-            ),
-            (
-                "ui.js",
-                "TONE_WORD",
-                format!("const TONE_WORD = {{ {tone_word} }};"),
-            ),
-            (
-                "ui.js",
-                "TILE_WORD",
-                format!("const TILE_WORD = {{ {tile_word} }};"),
-            ),
-            (
-                "alerts.js",
-                "ALERT_WORD",
-                format!("const ALERT_WORD = {{ {alert_word} }};"),
-            ),
+        [
+            ("app.js", "TAB_NAMES", format!("[{tab_names}]")),
+            ("app.js", "TAB_SITE", format!("{{ {tab_site} }}")),
+            ("app.js", "RETIRED_TABS", format!("{{ {retired} }}")),
+            ("app.js", "MOVED", format!("{{\n{moved}}}")),
+            ("ui.js", "LINK_KINDS", format!("{{ {kinds} }}")),
+            ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
+            ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
+            ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
         ]
+        .into_iter()
+        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
+        .collect()
     }
 
     /// `text` with the declaration of `name` swapped for `new`: from its `const` line to the first
