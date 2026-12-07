@@ -695,10 +695,12 @@ load 'common'
   [ "$(jq -r .reason <<<"$output")" = "1 pending ask(s) parked for the human's later step" ]
   [ "$(jq -r .asks <<<"$output")" = 1 ]
   [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Pk1' ]
+  [ "$(jq -r .parked_asks <<<"$output")" = 1 ]
   # negative control: the same ask unparked is a plain pending ask
   sed -i '/^parked_until: /d' "$ASK_ROOT/demo/Pk1.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s)' ]
+  [ "$(jq -r .parked_asks <<<"$output")" = 0 ]
   # one parked and one not: the human owes an answer now, so the reason is a plain pending one
   printf 'id: Pk2\nstatus: pending\nsession: s1\nclaude_session: sid-9\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/Pk2.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
