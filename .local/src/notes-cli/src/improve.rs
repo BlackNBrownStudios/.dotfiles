@@ -133,12 +133,12 @@ fn has_phrase(words: &[&str], phrase: &str) -> bool {
 }
 
 /// Why `words` name a security fault or broken behaviour, which needs no number, or `None`. A row
-/// typed as new work (`feat`, `chore`, `docs`, `style`) names no fault: `feat(sessions): a watch for
+/// typed as new work ([`projects::NEW_WORK_TYPES`]) names no fault: `feat(sessions): a watch for
 /// stuck panes` is a feature, and the intake gate admits what this returns.
 fn fault_now(words: &[&str]) -> Option<&'static str> {
     if words
         .first()
-        .is_some_and(|w| ["feat", "chore", "docs", "style"].contains(w))
+        .is_some_and(|w| projects::NEW_WORK_TYPES.contains(w))
     {
         return None;
     }
