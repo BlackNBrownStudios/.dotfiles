@@ -17,16 +17,30 @@ pub(crate) async fn sidebar(s: &Shared, max: Duration) -> bool {
     let read = tokio::spawn(async move {
         let _ = tokio::join!(s.live.get((), Live::read), s.queue.active());
     });
-    bounded(max, read).await
+    bounded("sidebar", max, read).await
 }
 
-/// `read` finished within `max`; logs when it did not.
-async fn bounded<T>(max: Duration, read: impl std::future::Future<Output = T>) -> bool {
+/// `read` finished within `max`; logs when it did not, and the read goes on behind.
+async fn bounded<T>(name: &str, max: Duration, read: impl std::future::Future<Output = T>) -> bool {
     let done = tokio::time::timeout(max, read).await.is_ok();
     if !done {
-        eprintln!("agent-web: sidebar not warm after {max:?}; listening without it");
+        eprintln!("agent-web: {name} not warm after {max:?}; going on without it");
     }
     done
+}
+
+/// How long the warm waits on one read before it starts the next, the slow one going on behind
+/// it, so a hung CLI cannot keep every read after it cold. Stack's cold read, the slowest
+/// (`fleet-bench rules`), took 34 s on razer on 2026-12-07.
+const STEP_MAX: Duration = Duration::from_secs(60);
+
+/// One warm read as its own task, waited on at most `STEP_MAX`.
+async fn step<F, R>(s: &Shared, name: &str, read: F)
+where
+    F: FnOnce(Shared) -> R,
+    R: std::future::Future<Output = ()> + Send + 'static,
+{
+    bounded(name, STEP_MAX, tokio::spawn(read(s.clone()))).await;
 }
 
 /// Read once at start what the first page draws (Home, its cards and briefing; the sidebar is
@@ -36,27 +50,85 @@ async fn bounded<T>(max: Duration, read: impl std::future::Future<Output = T>) -
 ///
 /// One read at a time, Home's first: several of these run `fleet-bench`, whose readers each take
 /// hundreds of MB to 1.7 GB, so started together they summed past 5 GB in agent-web's cgroup and
-/// the OOM killer took razer's agent-web on every restart (2026-12-06). A tab opened before its turn
+/// the OOM killer took razer's agent-web on every restart (2026-12-06). A read past `STEP_MAX` goes on
+/// behind the next one, so a hung CLI holds up no other. A tab opened before its turn
 /// reads cold, as it would with no warm at all.
 pub(crate) async fn rest(s: Shared) {
-    let _ = s.watch.get_if((), read_watch, |(_, keep)| *keep).await;
-    let _ = s.queue.recent().await;
-    let _ = home_read(&s).await;
-    let _ = cards::read(&s).await;
-    let _ = s.briefing.get(home_inputs(s.clone())).await;
-    let _ = s.fleet.judge_eval().await;
-    let _ = s.shepherd.stats().await;
-    let _ = s.work.gathered().await;
-    let _ = s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT).await;
-    let _ = feed::kept(&s, None).await;
-    let _ = epics::chains().await;
-    let _ = outcomes::kept().await;
-    let _ = settings::read().await;
-    let _ = settings::live_read().await;
-    let _ = builds::current(s.queue.items().await).await;
-    let _ = suites::keep_newest(s.queue.items().await).await;
-    let _ = infra::providers().await;
-    let _ = s.stack.read().await;
+    step(&s, "watch", |s| async move {
+        let _ = s.watch.get_if((), read_watch, |(_, keep)| *keep).await;
+    })
+    .await;
+    step(&s, "queue", |s| async move {
+        let _ = s.queue.recent().await;
+    })
+    .await;
+    step(&s, "home", |s| async move {
+        let _ = home_read(&s).await;
+    })
+    .await;
+    step(&s, "cards", |s| async move {
+        let _ = cards::read(&s).await;
+    })
+    .await;
+    step(&s, "briefing", |s| async move {
+        let _ = s.briefing.get(home_inputs(s.clone())).await;
+    })
+    .await;
+    step(&s, "judge-eval", |s| async move {
+        let _ = s.fleet.judge_eval().await;
+    })
+    .await;
+    step(&s, "shepherd-stats", |s| async move {
+        let _ = s.shepherd.stats().await;
+    })
+    .await;
+    step(&s, "worklog", |s| async move {
+        let _ = s.work.gathered().await;
+    })
+    .await;
+    step(&s, "intake", |s| async move {
+        let _ = s
+            .intake
+            .gathered(hub_core::intake_trace::DAYS_DEFAULT)
+            .await;
+    })
+    .await;
+    step(&s, "feed", |s| async move {
+        let _ = feed::kept(&s, None).await;
+    })
+    .await;
+    step(&s, "epics", |_| async move {
+        let _ = epics::chains().await;
+    })
+    .await;
+    step(&s, "ranked", |_| async move {
+        let _ = outcomes::kept().await;
+    })
+    .await;
+    step(&s, "settings", |_| async move {
+        let _ = settings::read().await;
+    })
+    .await;
+    step(&s, "settings-live", |_| async move {
+        let _ = settings::live_read().await;
+    })
+    .await;
+    step(&s, "builds", |s| async move {
+        let _ = builds::current(s.queue.items().await).await;
+    })
+    .await;
+    step(&s, "suites", |s| async move {
+        suites::keep_newest(s.queue.items().await).await;
+    })
+    .await;
+    step(&s, "providers", |_| async move {
+        let _ = infra::providers().await;
+    })
+    .await;
+    step(&s, "stack", |s| async move {
+        let _ = s.stack.read().await;
+    })
+    .await;
 }
 
 #[cfg(test)]
@@ -66,7 +138,7 @@ mod tests {
     #[tokio::test(start_paused = true)]
     async fn the_warm_gives_up_at_its_bound_and_not_before() {
         let never = std::future::pending::<()>();
-        assert!(!bounded(Duration::from_secs(8), never).await);
-        assert!(bounded(Duration::from_secs(8), async {}).await);
+        assert!(!bounded("sidebar", Duration::from_secs(8), never).await);
+        assert!(bounded("sidebar", Duration::from_secs(8), async {}).await);
     }
 }
