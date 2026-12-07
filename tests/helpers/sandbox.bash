@@ -11,14 +11,9 @@ REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 TESTS_DIR="$REPO_ROOT/tests"
 export REPO_ROOT TESTS_DIR
 
-# bats runs a stack capture (bats_debug_trap) before every command in the test process, our own
-# scripts included: sourcing fleet-dispatch took 2,260 ms in a test against 180 ms in plain bash,
-# and an empty fleet_dispatch case 2,430 ms. bats' own exclude list skips the capture for the code
-# under test, so a failure inside a sourced function reports at the test line that called it
-# (fleet_dispatch_policy.bats 158 s -> 91 s, plan pasted-content-id-0926-4872-jazzy-music).
-if declare -F bats_add_debug_exclude_path >/dev/null; then
-  bats_add_debug_exclude_path "$REPO_ROOT/.local/"
-fi
+# bats runs a stack capture before every command in the test process; skipping it in our own
+# scripts makes sourcing them about 12x cheaper, and a failure still reports at the calling test line.
+bats_add_debug_exclude_path "$REPO_ROOT/.local/"
 
 FLEET="$REPO_ROOT/.local/src/tmux/fleet.sh"
 STATUS_SH="$REPO_ROOT/.local/src/tmux/claude-status.sh"
