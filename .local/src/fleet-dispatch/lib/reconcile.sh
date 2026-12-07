@@ -683,11 +683,15 @@ INBOX_SHAPE_JQ='.[]? | select(.text | test("(^|\\s)#(size/x?l|plan)(\\s|$)"; "i"
 # a one-phase plan, ~/.agent/plans/<project>/inbox-shape-<key>.md, whose session plans the line in S or M phases,
 # queues that plan and takes the line off the Inbox. <key> hashes the project and the line's words, and the item is the
 # plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or closed, gets none, and agent-queue refuses a plan
-# whose phase an item holds or landed. An add that fails is logged and tried again next pass.
+# whose phase an item holds or landed. An add that fails is logged and tried again next pass. A project switched
+# `inbox off` (no sweep reads its Inbox) or off dispatch (DISPATCH_OFF_PROJECTS) is left; a switch read that fails
+# reads no Inbox, never every one.
 inbox_plan_items() {
-  local board lines prof p text key slug plan out rc n=0
+  local board sw lines prof p text key slug plan out rc n=0
+  sw=$(dispatch_switches 2>/dev/null) || { say "inbox plan: the project switches could not be read, so no Inbox is read"; return 0; }
   board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
   lines=$(while IFS=$'\x1f' read -r prof p; do
+      ! grep -qxF "$p"$'\tinbox\toff' <<<"$sw" && [ -z "$(off_project "$p")" ] || continue
       np "$prof" ptask "$p" inbox --json </dev/null 2>/dev/null | jq -c --arg prof "$prof" --arg p "$p" "$INBOX_SHAPE_JQ" 2>/dev/null
     done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
   while IFS= read -r line; do

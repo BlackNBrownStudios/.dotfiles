@@ -41,8 +41,16 @@ key() { printf 'inbox-shape-%s' "$(printf '%s\t%s' "$1" "$2" | sha1sum | cut -c1
   items "$s1-p1"
   printf '%s\n' '- rework the save system #size/l' '- think about menus #plan' '- tidy a test #size/s' > "$NOTES_FIXTURE/inbox.game"
   : > "$NOTES_FIXTURE/inbox.other"
+  # a project switched inbox off, or off dispatch, is not read at all
+  printf '%s\n' '- big thing #size/l' > "$NOTES_FIXTURE/inbox.quiet"
+  printf '%s\n' '- big thing #size/l' > "$NOTES_FIXTURE/inbox.offd"
+  printf 'quiet\tinbox\toff\n' > "$SANDBOX/switches"
+  export DISPATCH_SWITCHES_CMD="$SANDBOX/switches.sh" DISPATCH_OFF_PROJECTS=offd
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/switches" > "$DISPATCH_SWITCHES_CMD"; chmod +x "$DISPATCH_SWITCHES_CMD"
   run inbox_plan_items
   assert_success
+  run grep -cE 'ptask (quiet|offd) inbox' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
   grep -qxF "agent-queue show $s1-p1 --json" "$NOTES_FIXTURE/calls.log"
   run grep -c '^agent-queue add ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
