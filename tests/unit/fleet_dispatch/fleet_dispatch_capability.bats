@@ -24,23 +24,23 @@ cap_fixture() {
   stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
 }
 
-@test "skip_exits: a needs-person skip naming no capability takes the inbox exit (a wait while route is off); one naming physical takes the sheet" {
+@test "skip_exits: a needs-person skip naming no capability takes the inbox exit; one naming physical takes the sheet" {
   cap_fixture
   run skip_exits --dry-run
   assert_success
-  assert_output 'inbox-wait	game	gc-1	needs-person
+  assert_output 'inbox	game	gc-1	needs-person
 sheet	game	gc-2	needs-person
-inbox-wait	game	gc-3	needs-person
-exits: inbox-wait 2 sheet 1'
+inbox	game	gc-3	needs-person
+exits: inbox 2 sheet 1'
   # negative control: the same verdict with its key removed is agent work, so it goes to the Inbox
   jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_line 'inbox-wait	game	gc-2	needs-person'
+  assert_line 'inbox	game	gc-2	needs-person'
   # a verdict recorded before the field existed (no capability key) goes to the Inbox, so the planner reads it again (ar-7699)
   jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_line 'inbox-wait	game	gc-2	needs-person'
+  assert_line 'inbox	game	gc-2	needs-person'
   # the row itself moves to the human lane, id kept, saying which step is the person's (ar-7495): no copy, no drop
   mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   skip_exits
@@ -64,9 +64,9 @@ exits: inbox-wait 2 sheet 1'
   assert_success
   assert_output 'sheet	game	gc-1	needs-person
 sheet	game	gc-2	needs-person
-inbox-wait	game	gc-3	needs-person
+inbox	game	gc-3	needs-person
 sheet	game	gc-4	needs-person
-exits: inbox-wait 1 sheet 3'
+exits: inbox 1 sheet 3'
   : > "$NOTES_FIXTURE/calls.log"
   skip_exits
   run grep '^agent-ask' "$NOTES_FIXTURE/calls.log"

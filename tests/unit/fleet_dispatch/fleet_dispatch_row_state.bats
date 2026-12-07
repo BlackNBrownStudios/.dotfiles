@@ -1,10 +1,11 @@
 #!/usr/bin/env bats
 # fleet-dispatch row-state: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751). Each open agent
 # row gets one state of the contract's table and the owner that moves it, and a row whose owner is not live is unowned
-# and counted in board_unowned_rows. The report moves nothing; `route` moves the rows it reads (cmd_route), and starved reads
+# and counted in board_unowned_rows. The judge's skip is read raw, by its rule (skip_move), never by an exit stamp. The
+# report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, link), and starved reads
 # the pass's record of it (stuck_rows).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
-# shard-seconds: 20 (estimated: eight tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 25 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
 
 load 'main'
 
@@ -40,14 +41,15 @@ contract_board() {
   row game agent go-4 "- [ ] fix(game): a playtest tier no worker takes #tier/3 <!-- id:go-4 -->"
   row game agent go-5 "- [ ] fix(game): after a row that is gone $T #after/gx-404 <!-- id:go-5 -->"
   row game agent go-6 "- [ ] fix(game): a key nobody asked for $T #rbw/infra/key2 <!-- id:go-6 -->"
-  row game agent go-7 "- [ ] fix(game): parked by an exit $T <!-- id:go-7 -->"
+  # go-7's waits skip names an open row, and the judge read the rest as one it would start: route gates it on that row.
+  row game agent go-7 "- [ ] fix(game): waits on another row $T <!-- id:go-7 -->"
   row game agent go-8 "- [ ] fix(game): failed and held $T <!-- id:go-8 -->"
   row game agent go-9 "- [ ] fix(game): after an unowned row $T #after/go-4 <!-- id:go-9 -->"
   row game agent go-10 "- [ ] fix(game): one half of a cycle $T #after/go-11 <!-- id:go-10 -->"
   row game agent go-11 "- [ ] fix(game): the other half $T #after/go-10 <!-- id:go-11 -->"
   row game agent go-12 "- [ ] fix(game): sent to its Inbox, back on the board $T <!-- id:go-12 -->"
   row game agent go-13 "- [ ] fix(game): a judge skip with no exit $T <!-- id:go-13 -->"
-  # go-14 was skipped, then its exit was written: the exit record parks it, not the exit-less skip before it.
+  # go-14 was skipped twice, the last with an ask exit stamped: its latest skip's rule says what it is, not the stamp.
   row game agent go-14 "- [ ] fix(game): skipped, then given its exit $T <!-- id:go-14 -->"
   board_item gm-2 "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
   stub agent-ask 'printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 and infra/key20 to rbw?\n"'   # key20 is not key2: an ask names a key as a whole word
@@ -58,11 +60,11 @@ contract_board() {
   verdict game agent go-7 skip
   verdict game agent go-8 failed
   verdict game agent go-12 skip
-  jq -c 'if .key == "go-7" then .exit = "ask" | .reason = "waits on the vendor" elif .key == "go-12" then .exit = "inbox" | .reason = "too vague"
+  jq -c 'if .key == "go-7" then .rule = "waits" | .reason = "waits on gm-1 landing" elif .key == "go-12" then .exit = "inbox" | .reason = "too vague"
     elif .key == "go-8" then .hold = true
     elif .key == "go-13" then .rule = "prod-write" | .reason = "writes prod data" elif .key == "gm-13" then .line = "an older text" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   verdict game agent go-14 skip
-  { head -n -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl"; tail -n 1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -c '.exit = "ask" | .reason = "waits on the vendor"'; } > "$SANDBOX/v" \
+  { head -n -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl"; tail -n 1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -c '.exit = "ask" | .rule = "bundle" | .reason = "two tasks in one"'; } > "$SANDBOX/v" \
     && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
@@ -86,42 +88,44 @@ contract_board() {
   assert_line '  gm-12 (game): human, owner the human, by one ask: needs shaping (#plan), which its open ask decides: #ask/a1'
   assert_line '  ar-1 (arc): project off, owner none while the project is off: no worker covers arc: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human'
   assert_line '  go-1 (game): started, owner its queue item: started with no live queue item [unowned]'
-  assert_line --regexp '^  go-3 \(game\): human, owner the human, by one ask: kind design is off, and no ask puts it to the human \[unowned\]$'
-  assert_line '  go-4 (game): none, owner none: no worker takes it: tier3 skip: playtest [unowned]'
+  # A kind the lane turns off, and a row no worker takes for a DISPATCH_T3_SKIP word, go to the human sheet.
+  assert_line '  go-3 (game): human, owner the human sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
+  assert_line '  go-4 (game): human, owner the human sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   assert_line --regexp '^  go-5 \(game\): waits, owner the clearer of its gate: #after/gx-404 never clears: .+ \[unowned\]$'
   assert_line '  go-6 (game): human, owner the human, by one ask: #rbw/infra/key2 has no open ask for the human to add it [unowned]'
-  assert_line '  go-7 (game): human, owner the human, by one ask: parked by its ask exit: waits on the vendor, and no ask puts it to the human [unowned]'
+  assert_line '  go-7 (game): waits, owner the clearer of its gate, by route: judge: waits: waits on gm-1 landing, to be gated #after/gm-1 [unowned]'
   assert_line '  go-8 (game): human, owner the human, by one ask: held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold), and no ask puts it to the human [unowned]'
   assert_line '  go-9 (game): waits, owner the clearer of its gate: #after/go-4, whose owner is not live [unowned]'
   assert_line '  go-10 (game): waits, owner the clearer of its gate: #after/go-11, whose owner is not live [unowned]'
   assert_line '  go-11 (game): waits, owner the clearer of its gate: #after/go-10, whose owner is not live [unowned]'
   # A row its inbox exit moved off the board and the human put back is judged afresh: that exit is no longer in force.
   assert_line '  go-12 (game): ready, owner dispatch'
-  # A skip with no exit holds the row from dispatch, never ready. The pass records this after skip_exits, so a skip
-  # still without an exit is one skip_exits did not take (promote held, a cap, a row it leaves): unowned.
-  assert_line '  go-13 (game): skipped, owner skip_exits: judge: prod-write: writes prod data, and skip_exits gave it no exit [unowned]'
-  assert_line '  go-14 (game): human, owner the human, by one ask: parked by its ask exit: waits on the vendor, and no ask puts it to the human [unowned]'
+  # A skip holds the row from dispatch, never ready. A human rule that names no person is shaping, as a plan rule is.
+  assert_line '  go-13 (game): shaping, owner a shaping item, by route: judge: prod-write: writes prod data, and it names no person [unowned]'
+  assert_line '  go-14 (game): shaping, owner a shaping item, by route: judge: bundle: two tasks in one [unowned]'
   # The unowned rows come first, so the report leads with what is wrong.
   assert_line --index 1 --partial ' [unowned]'
   assert_line --index 12 --partial ' [unowned]'
   refute_line --index 13 --partial ' [unowned]'
-  assert_line '  human, the human, by one ask: 8 (5 unowned)'
-  assert_line '  none, none: 1 (1 unowned)'
+  assert_line '  human, the human, by one ask: 5 (2 unowned)'
+  assert_line '  human, the human sheet, by route: 2 (2 unowned)'
+  refute_line --partial '  none, none: '
   assert_line '  parent, its child rows: 1'
   assert_line '  project off, none while the project is off: 1'
   assert_line '  ready, dispatch: 5'
-  assert_line '  skipped, skip_exits: 1 (1 unowned)'
+  assert_line '  shaping, a shaping item, by route: 2 (2 unowned)'
   assert_line '  shaping, the planner: 1'
   assert_line '  started, its queue item: 2 (1 unowned)'
   assert_line '  waits, the clearer of its gate: 6 (4 unowned)'
+  assert_line '  waits, the clearer of its gate, by route: 1 (1 unowned)'
   assert_line --index -1 'board_unowned_rows=12'
   run cmd_row_state --json --dry-run
   assert_failure 1
   assert_equal "$(jq -c '[.board_unowned_rows, (.rows | length), (.counts | map(.rows) | add), (.rows[0] | keys)]' <<<"$output")" \
-    '[12,26,26,["key","live","owner","project","state","why"]]'
+    '[12,26,26,["cap","key","live","move","owner","profile","project","rule","state","why"]]'
 }
 
-@test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) is the planner's and unowned on the board; a briefed M row is ready" {
+@test "row-state: a row that needs shaping (size L, no brief, #plan with inbox-plan off) gets a shaping item by route; a briefed M row is ready" {
   kpi_bar 0
   project game beta "$SANDBOX/repos/game"
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no); agentctl enable inbox-plan turns it on" >&2; exit 1; }; exit 0'
@@ -137,15 +141,21 @@ contract_board() {
     "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run cmd_row_state --dry-run
   assert_failure 1
-  assert_line '  gs-1 (game): shaping, owner the planner: needs shaping (size L), which the planner does from the Inbox, not the board [unowned]'
-  assert_line '  gs-2 (game): shaping, owner the planner: needs shaping (no brief), which the planner does from the Inbox, not the board [unowned]'
-  assert_line --regexp '^  gs-3 \(game\): shaping, owner the planner: #plan, waits on inbox-plan, but inbox-plan is off .+ \[unowned\]$'
+  assert_line '  gs-1 (game): shaping, owner a shaping item, by route: needs shaping (size L) [unowned]'
+  assert_line '  gs-2 (game): shaping, owner a shaping item, by route: needs shaping (no brief) [unowned]'
+  assert_line --regexp '^  gs-3 \(game\): shaping, owner a shaping item, by route: #plan, waits on inbox-plan, but inbox-plan is off .+ \[unowned\]$'
   # NEGATIVE CONTROL: the same feed, a briefed M row with no gate, is ready.
   assert_line '  gs-4 (game): ready, owner dispatch'
   # An epic sized L is not too big, as dispatch's TOO_BIG_JQ reads it: this fixture's kind policy holds it, not its size.
   assert_line '  gs-5 (game): human, owner the human, by one ask: kind epic is off, and no ask puts it to the human [unowned]'
-  assert_line '  shaping, the planner: 3 (3 unowned)'
+  assert_line '  shaping, a shaping item, by route: 3 (3 unowned)'
   assert_line --index -1 'board_unowned_rows=4'
+  # A shaping row behind a gate of its own reads that gate: promote would refuse it until the gate clears.
+  sed -i 's|<!-- id:gs-1 -->|#at/2099-01-01/0000 <!-- id:gs-1 -->|' "$NOTES_FIXTURE/rows.game.agent"
+  jq -c 'if .id == "gs-1" then .tags = ["at/2099-01-01/0000"] | .raw |= sub(" <!--"; " #at/2099-01-01/0000 <!--") | .text = .raw else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  run cmd_row_state --dry-run
+  assert_line '  gs-1 (game): waits, owner the clearer of its gate: #at/2099-01-01/0000'
 }
 
 @test "row-state: negative control, a healthy gated row is not flagged and the same row with a dead clearer is; the KPI bar sets the rc" {
@@ -224,88 +234,138 @@ contract_board() {
   assert_line --index -1 'board_unowned_rows=0'
 }
 
-@test "route: an unowned shaping row is unfiled to its Inbox; it posts no ask, and a human row, a gated shaping row and a row on an open ask stay (2026-12-06)" {
+# route_board -- policy rules for each move, inbox-plan off, a ready row (gm-1) and one row per move route takes: gr-1's
+# plan-rule skip is shaping, gr-2's needs-person skip names its capability (the sheet), gr-3's waits skip names gm-1.
+route_board() {
   kpi_bar 0
+  printf '%s\n' '- (needs-person) a device run' '- (waits) waits on another' '- (bundle) several tasks' >> "$DISPATCH_POLICY"
   project game beta "$SANDBOX/repos/game"
-  gate_rbw
   stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; case "$1" in post) echo ask-1 ;; list) printf "q1\tgame\t\tpending\tquestion\tAdd infra/key1 to rbw?\n" ;; esac; exit 0'
+  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
   row game agent gm-1 "- [ ] fix(game): plain and startable $T <!-- id:gm-1 -->"
-  row game agent gs-3 "- [ ] feat(game): split me first $T #plan <!-- id:gs-3 -->"
-  row game agent go-3 "- [ ] design(game): a new menu look $T #low <!-- id:go-3 -->"
-  row game agent go-6 "- [ ] fix(game): a key nobody asked for $T #rbw/infra/key2 <!-- id:go-6 -->"
-  # gs-4 is shaping too, but gm-2 waits #after/ on it: an unfile would leave that gate dead (ar-1380), so it stays.
-  row game agent gs-4 "- [ ] feat(game): split me too $T #plan <!-- id:gs-4 -->"
-  row game agent gm-2 "- [ ] fix(game): after the split $T #after/gs-4 <!-- id:gm-2 -->"
-  # gs-5 is shaping and already on an ask: the ask owns it.
-  row game agent gs-5 "- [ ] feat(game): asked already $T #plan #ask/q1/start <!-- id:gs-5 -->"
+  row game agent gr-1 "- [ ] fix(game): two tasks in one $T <!-- id:gr-1 -->"
+  row game agent gr-2 "- [ ] fix(game): a device run $T <!-- id:gr-2 -->"
+  row game agent gr-3 "- [ ] fix(game): after the plain one $T <!-- id:gr-3 -->"
+  skipv gr-1 bundle; skipv gr-2 needs-person; skipv gr-3 waits 'waits on gm-1 landing'
+}
+
+@test "route: each unowned row takes its move (shape starts a shaping item on the row, sheet, gate); a ready row stays, and no ask is posted (ar-7824)" {
+  route_board
   run cmd_route --dry-run
   assert_success
-  assert_output --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
-  # NEGATIVE CONTROL: a ready row, the human rows (go-3, go-6), the gated shaping row, the row behind it and a row on
-  # an open ask all stay: route moves only an ungated shaping row.
-  assert_equal "$(wc -l <<<"$output")" 1
-  ! grep -qsE ' unfile |agent-ask post' "$NOTES_FIXTURE/calls.log" || fail "the dry run moved a row"
+  assert_output $'sheet\tgame\tgr-2\tjudge: needs-person: r (physical)\nshape\tgame\tgr-1\tjudge: bundle: r\ngate\tgame\tgr-3\tjudge: waits: waits on gm-1 landing, to be gated #after/gm-1'
+  run grep -E ' (lane|tag|start|unfile) ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  [ -z "$(qitem queued gr-1)" ] || fail "the dry run queued gr-1"
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_route
   assert_success
-  assert_output --partial 'routed 1 unowned row(s) to their owner'
-  # the why loses its # on the way into the drop stamp, where it would read as a tag
-  grep -q 'ptask game --agent unfile --why dispatch routes it to the planner: plan, waits.* gs-3$' "$NOTES_FIXTURE/calls.log" || fail "gs-3 not unfiled: $(cat "$NOTES_FIXTURE/calls.log")"
-  grep -q '(was gs-3)$' "$NOTES_FIXTURE/inbox.game" || fail "no Inbox line for gs-3"
-  run grep -E '^agent-ask post|tag --add ask/|(unfile|lane|drop|tag) .*(gm-1|gs-4|gs-5|go-3|go-6)$' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial 'routed 3 unowned row(s) to their owner'
+  # shape: one item under the row's own id, the row started on the board, its task to shape the row and change no code
+  grep -q 'Shape agent row gr-1 of game, which no worker can take as it reads (judge: bundle: r)\. Split it' "$(qitem queued gr-1)" || fail "no shaping item for gr-1"
+  grep -q 'Change no code' "$(qitem queued gr-1)"
+  grep -q '^gr-1	- \[/\] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-1 not started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  # sheet: the row moves to the human lane, id kept, with the person's capability
+  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gr-2' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  # gate: the row waits on the open row its skip named
+  grep -qxF 'notes --profile bnb ptask game --agent tag --add after/gm-1 gr-3' "$NOTES_FIXTURE/calls.log"
+  # NEGATIVE CONTROL: the ready row is untouched, no ask is posted, and no row goes to an Inbox.
+  run grep -E 'ptask .* gm-1$|^agent-ask|unfile' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # a second run finds each moved row owned, so it moves none again
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route --dry-run
+  refute_output --partial 'gr-1'
+  refute_output --partial 'gr-2'
 }
 
-@test "route: a #requested row that needs shaping stays where it is, never unfiled or asked; the same row not requested goes to its Inbox (mighty-dawn P5, 2026-12-06)" {
-  kpi_bar 0
-  project game beta "$SANDBOX/repos/game"
-  stub agentctl '[ "$1 $2" = "enabled inbox-plan" ] && { echo "inbox-plan is off (ENABLED=no)" >&2; exit 1; }; exit 0'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; case "$1" in post) echo ask-1 ;; esac; exit 0'
-  row game agent gs-3 "- [ ] feat(game): split me first $T #plan <!-- id:gs-3 -->"
-  row game agent gs-6 "- [ ] feat(game): the human asked for this $T #plan #requested <!-- id:gs-6 -->"
+@test "route: an L row gets one shaping item, and one an open row gates #after/ on is shaped in place, keeping its id (ar-1380)" {
+  route_board
+  row game agent gr-4 "- [ ] feat(game): the whole store #size/l $T <!-- id:gr-4 -->"
+  row game agent gm-2 "- [ ] fix(game): after the store $T #after/gr-4 <!-- id:gm-2 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  board_row game agent gs-3 '["plan"]' '[]'
-  board_row game agent gs-6 '["plan"]' '[]'
-  # As notes gives it: #requested is the row's requested field, not one of its tags.
-  jq -c 'if .id == "gs-6" then .requested = true else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  board_row game agent gm-1 '[]' '[]'; board_row game agent gr-4 '[]' '[]'; board_row game agent gm-2 '["after/gr-4"]' '[]'
+  jq -c 'if .id == "gr-4" then .size = "l" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run cmd_route --dry-run
-  assert_success
-  refute_output --partial 'gs-6'
-  # NEGATIVE CONTROL: the same shape without #requested is unfiled.
-  assert_line --regexp $'^inbox\tgame\tgs-3\t#plan, waits on inbox-plan'
+  assert_output $'shape\tgame\tgr-4\tneeds shaping (size L)'
   run cmd_route
   assert_success
-  run grep -E '(unfile|lane|drop|tag) .*gs-6$|^agent-ask post' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial 'routed 1 unowned row(s) to their owner'
+  grep -q 'An open row gates #after/ on gr-4, so keep its id: rewrite the row in place' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
+  run grep -c -- '--agent split' "$(qitem queued gr-4)"
+  assert_output 0
+  # NEGATIVE CONTROL: the row behind it waits on it and is not moved.
+  run grep -E 'ptask .* gm-2$' "$NOTES_FIXTURE/calls.log"
   assert_failure
 }
 
-@test "starved: with route off it names the rows whose gate never clears; with route on, a row unowned on two passes in a row" {
+@test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run and the next takes the rest (ar-7563)" {
+  route_board
+  row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gm-1 gr-1 gx-8; do board_row game agent "$k" '[]' '[]'; done
+  jq -c 'if .id == "gx-8" then .details = ["item: game-phase-2"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  skipv gx-8 needs-person
+  agent-queue add --project game --slug game-phase-2 "phase 2" >/dev/null
+  [ -z "$(agent-queue show game-phase-2 --json | jq -r '.row // empty')" ] || agent-queue set game-phase-2 row= >/dev/null
+  run cmd_route --dry-run
+  assert_output $'shape\tgame\tgr-1\tjudge: bundle: r\nlink\tgame\tgx-8\tthe story row of open item game-phase-2, which has no row'
+  DISPATCH_EXIT_MAX=1 run cmd_route
+  assert_output --partial 'routed 1 unowned row(s) to their owner'
+  [ -n "$(qitem queued gr-1)" ] || fail "gr-1 not shaped"
+  assert_equal "$(agent-queue show game-phase-2 --json | jq -r '.row // ""')" ''
+  run cmd_route
+  assert_output --partial 'routed 1 unowned row(s) to their owner'
+  assert_equal "$(agent-queue show game-phase-2 --json | jq -r .row)" game:gx-8
+  # NEGATIVE CONTROL: the story row goes to no sheet, though its skip alone would send it there
+  run grep -E 'lane human .*gx-8' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
+@test "route: a skip whose rule no route maps, and a row fleet-triage filed by key, carry no move" {
+  route_board
+  row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
+  row game agent gz-1 "- [ ] fix(game): judged by an old rule $T <!-- id:gz-1 -->"
+  skipv gk-1 needs-person; skipv gz-1 fits
+  run cmd_row_state --dry-run --json
+  assert_equal "$(jq -r '.rows[] | select(.key | IN("gk-1", "gz-1")) | "\(.key) \(.state) \(.owner) \(.move // "-")"' <<<"$output")" \
+    "gk-1 skipped fleet-triage triage, its route -
+gz-1 skipped none -"
+  run cmd_route --dry-run
+  refute_output --partial 'gk-1'
+  refute_output --partial 'gz-1'
+}
+
+@test "starved: a row whose gate never clears trips at once; a row route could move and did not, on the second record" {
   contract_board
   run stuck_rows
   assert_output ''
   run row_state_write; assert_success
-  DISPATCH_ROUTE=''
   run stuck_rows
   assert_output --regexp '^go-5 \(game, waits\): #after/gx-404 never clears: '
   assert_equal "${#lines[@]}" 1
   run starved_side "$output"
   assert_failure
-  assert_line --index 0 --partial 'board rows gated on what can never clear:'
-  # Route on: one record is not two passes, so nothing yet; a second pass that moved nothing names every unowned row.
-  DISPATCH_ROUTE=1
-  run stuck_rows
-  assert_output ''
+  assert_line --index 0 --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
+  # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run stuck_rows
-  assert_equal "${#lines[@]}" 12
-  assert_line 'go-6 (game, human): #rbw/infra/key2 has no open ask for the human to add it'
-  # A skip skip_exits left on two passes (promote held, a cap) is named, not counted as ready.
-  assert_line 'go-13 (game, skipped): judge: prod-write: writes prod data, and skip_exits gave it no exit'
-  run starved_side "$output"
-  assert_failure
-  assert_line --index 0 --partial 'board rows no owner moved on two passes in a row:'
-  # NEGATIVE CONTROL: no stuck rows, no header and rc 0.
+  assert_equal "${#lines[@]}" 6
+  assert_line 'go-13 (game, shaping): judge: prod-write: writes prod data, and it names no person'
+  assert_line 'go-7 (game, waits): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
+  # NEGATIVE CONTROL: an unowned row no route moves (no ask names its key) is the row-state report's, not a trip.
+  refute_line --partial 'go-6 '
+  refute_line --partial 'go-8 '
+  # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
+  DISPATCH_EXIT_MAX=1 run stuck_rows
+  assert_equal "${#lines[@]}" 1
+  assert_line --regexp '^go-5 '
+  local held_fn; held_fn=$(declare -f stage_held)
+  stage_held() { echo "held: test"; }
+  run stuck_rows
+  assert_equal "${#lines[@]}" 1
+  eval "$held_fn"
+  # No stuck rows, no header and rc 0.
   run starved_side ''
   assert_success
   assert_output ''
