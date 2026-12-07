@@ -121,7 +121,6 @@ function drawSite(id) {
   const body = s ? cardsOf(s) : ovst.secsErr ? "" : '<div class="empty">Reading...</div>';
   const title = (s && s.title) || id;
   paint(el, pageHead("", title) + (id === "agents" ? vitalsLine() : "") + err + body, ovst.open);
-  packCards(el);
 }
 
 function drawOverview() {
@@ -132,7 +131,6 @@ function drawOverview() {
   const vitals = ovst.secs && ovst.secs.some((s) => s.site === "agents") ? "" : vitalsLink();
   const el = $("kblab");
   paint(el, pageHead("", "Overview") + strip + vitals + err + body + directoryHtml(), ovst.open);
-  packCards(el);
 }
 
 const refreshAll = () => Promise.all([refreshVitals(), refreshSections(), refreshDirectory()]);

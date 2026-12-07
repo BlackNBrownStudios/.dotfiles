@@ -65,6 +65,10 @@ pub struct Rows {
 /// The heading over a card's one list when it has nothing more particular to say.
 pub const FIRST_HEAD: &str = "Where to look first";
 
+/// The rows a drawn card keeps across all its lists (`Card::drawn`), so every card in a grid is
+/// about the same height and the rest are one click away on its tab.
+pub const ROWS_SHOWN: usize = 3;
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Card {
     /// The card's id: the `hub_core::layout` tab it opens, or for a card with no tab of its own
@@ -88,6 +92,8 @@ pub struct Card {
     /// Why the reader could not answer; the card then says NO DATA, never green.
     pub error: Option<String>,
     pub link: Link,
+    /// The rows `drawn` left off, which its tab lists; 0 on a card not drawn.
+    pub more: usize,
 }
 
 impl Card {
@@ -104,15 +110,57 @@ impl Card {
             counted: counted.into(),
             error: None,
             link: Link::tab(opens(tab)),
+            more: 0,
         }
     }
 
-    /// The card as Home's grid draws it: a chip counting none is left out, since a count of zero
-    /// says nothing is there, and only the headline (`big`) stays when it is zero. Every reader
-    /// that looks a part up by its label (the widget, the phone, the waybar chips) takes the
-    /// whole card, so this is applied only where a grid is drawn.
+    /// The card as a grid draws it: a chip counting none is left out, since a count of zero
+    /// says nothing is there, and only the headline (`big`) stays when it is zero. Its lists keep
+    /// `ROWS_SHOWN` rows between them, worst first (red, then amber and no data, then green;
+    /// list order within a level), with the last list's first row always among them, since the
+    /// last list is the card's verdict (Queue's Flow); each kept row stays in its own list and
+    /// place, a list left with none is dropped, and `more` counts what was left off. Every reader
+    /// that looks a part up by its label or wants every row (the widget, the phone, the waybar
+    /// chips) takes the whole card, so this is applied only where a grid is drawn.
     pub fn drawn(mut self) -> Card {
         self.parts.retain(|p| !p.is_zero());
+        let rank = |l: Level| match l {
+            Level::Red => 0,
+            Level::Warn | Level::Nodata => 1,
+            Level::Ok => 2,
+        };
+        // Every row as (level rank, list, place), worst first, then the verdict row moved to the front.
+        let mut at: Vec<(usize, usize, usize)> = self
+            .lists
+            .iter()
+            .enumerate()
+            .flat_map(|(i, l)| {
+                l.rows
+                    .iter()
+                    .enumerate()
+                    .map(move |(j, f)| (rank(f.level), i, j))
+            })
+            .collect();
+        at.sort_unstable();
+        let verdict = self.lists.len().checked_sub(1);
+        if let Some(v) = at.iter().position(|a| Some(a.1) == verdict && a.2 == 0) {
+            let row = at.remove(v);
+            at.insert(0, row);
+        }
+        self.more = at.len().saturating_sub(ROWS_SHOWN);
+        let keep: std::collections::HashSet<(usize, usize)> = at
+            .iter()
+            .take(ROWS_SHOWN)
+            .map(|&(_, i, j)| (i, j))
+            .collect();
+        for (i, l) in self.lists.iter_mut().enumerate() {
+            let mut j = 0;
+            l.rows.retain(|_| {
+                j += 1;
+                keep.contains(&(i, j - 1))
+            });
+        }
+        self.lists.retain(|l| !l.rows.is_empty());
         self
     }
 

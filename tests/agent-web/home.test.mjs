@@ -347,6 +347,13 @@ test("a look-first row opens its record, and is pilled only when it is not ok", 
   assert.match(html, /<a class="kf" href="#sessions"><span><b>binks<\/b><\/span><\/a>/, "no record: the row opens the tab, and an ok row has no pill");
 });
 
+test("a card hub_core::cards::Card::drawn capped ends in +N more, opening its tab; one not capped has none", () => {
+  const rows = [{ head: "Running", rows: [{ text: "r1", sub: "", tone: "bad", link: null }] }];
+  const html = drawCards([card("queue", { lists: rows, more: 4 }), card("sessions", { lists: rows, more: 0 })]);
+  assert.match(html, /data-card="queue">.*<a class="kmore" href="#queue">\+4 more -&gt;<\/a><\/section>/);
+  assert.equal(html.match(/class="kmore"/g).length, 1, "a card with nothing left off has no more link");
+});
+
 test("a card whose read failed says NO DATA and why, never an all-clear", () => {
   const html = drawCards([card("alerts", { big: "-", unit: "no data", tone: "neutral", bar: [], parts: [], error: "Prometheus: down" })]);
   assert.match(html, /<div class="kbig ">-<span class="ku">no data<\/span><\/div><div class="kbar" title="no data"><i><\/i><\/div><div class="cline warn">Prometheus: down<\/div>/);

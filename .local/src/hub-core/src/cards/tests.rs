@@ -1259,6 +1259,58 @@ fn a_drawn_card_leaves_out_a_counted_zero_but_never_an_unread_part() {
     assert_eq!(d.parts[1].value, crate::reading::NOT_READ);
 }
 
+/// A drawn card keeps `ROWS_SHOWN` rows: the verdict list's first, then the worst, each in its
+/// own list and place, and counts the rest, so one long card no longer sets a grid row's height.
+#[test]
+fn a_drawn_card_keeps_three_rows_worst_first_with_the_verdict_and_counts_the_rest() {
+    let row = |text: &str, level| First {
+        text: text.into(),
+        sub: String::new(),
+        level,
+        link: None,
+    };
+    let list = |head: &str, rows: Vec<First>| Rows {
+        head: head.into(),
+        rows,
+    };
+    let mut c = Card::new("queue", "Queue", "items");
+    c.lists = vec![
+        list(
+            "Running",
+            vec![
+                row("r1", Level::Ok),
+                row("r2", Level::Ok),
+                row("r3", Level::Warn),
+            ],
+        ),
+        list("On a PR", vec![row("p1", Level::Ok), row("p2", Level::Ok)]),
+        list("Up next", vec![row("u1", Level::Ok)]),
+        list("Flow", vec![row("f1", Level::Ok)]),
+    ];
+    let d = c.clone().drawn();
+    let kept: Vec<(&str, Vec<&str>)> = d
+        .lists
+        .iter()
+        .map(|l| {
+            (
+                l.head.as_str(),
+                l.rows.iter().map(|f| f.text.as_str()).collect(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        kept,
+        [("Running", vec!["r1", "r3"]), ("Flow", vec!["f1"])],
+        "the green verdict, the amber row, then the first green; a list with none kept is gone"
+    );
+    assert_eq!(d.more, 4);
+    // Negative control: under the cap nothing is cut and nothing is counted.
+    c.lists.truncate(1);
+    let d = c.drawn();
+    assert_eq!(d.lists[0].rows.len(), 3);
+    assert_eq!(d.more, 0);
+}
+
 /// Every coloured piece of a card sends its tone: the card, each bar run, each part, each row.
 #[test]
 fn a_card_sends_a_tone_on_the_card_its_bar_parts_and_rows() {

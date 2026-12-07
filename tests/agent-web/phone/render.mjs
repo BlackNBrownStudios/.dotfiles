@@ -29,7 +29,7 @@
 // shades off and fails unless the check reports it at both widths.
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
-// --control it forces one card per row and the unpacked grid, and fails unless both are reported.
+// --control it forces one card per row and cards that do not fill their row, and fails unless both are reported.
 // The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
 // its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
 // cap off and fails unless the check reports it.
@@ -56,9 +56,9 @@ const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-na
 const CONTROL_CSS = "body { min-width: 900px !important; }";
 const DESK = { width: 1400, height: 900 };
 // Home holds the work site's three cards (hub_core::cards::site), which run in one row at DESK's
-// four columns; between 600 and 1199px they run two across (app.css .kgrid), the width a card
-// sits under another and the grid packs.
-const PACK = { width: 1000, height: 900 };
+// auto-fill columns; at 1000px they run two across (app.css .kgrid), the width a card sits under
+// another, so a row that does not stretch to its tallest card shows as a gap.
+const GRID = { width: 1000, height: 900 };
 const BUDGET_SCREENS = 3; // dashboards.md rule 4: no tab past three screens at 1400x900.
 const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !important; }";
 
@@ -596,13 +596,13 @@ async function oneMenuCheck(browser, page0) {
 
 // Home's cards at phone width: every card shown (none inside a closed fold), two across, the whole
 // grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
-// At phone and desk width each card starts one gap under the card above it in its column (cards.js
-// packCards), never under the tallest card of a grid row. `css` is the --control breakage: one card
-// per row on the phone and the unpacked grid on the desk, each of which must be reported. A count
+// At phone and desk width each card starts one gap under the card above it in its column: a grid row
+// stretches its cards to the tallest (app.css .kgrid). `css` is the --control breakage: one card
+// per row on the phone and cards that keep their own height on the desk, each of which must be reported. A count
 // line cut mid-word ("Domains w") is the old nowrap line in a narrow card, which must be reported too.
 const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; } " +
   "#home .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #home .kp { flex-shrink: 0 !important; }";
-const PACK_CONTROL_CSS = "#home .kgrid.packed { grid-auto-rows: auto !important; row-gap: 10px !important; } #home .kcard { grid-row-end: auto !important; }";
+const GRID_CONTROL_CSS = "#home .kcard { align-self: start !important; }";
 async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
   const errors = [];
   const { context, page, seen } = await openPage(browser, page0, viewport, phone);
@@ -655,7 +655,7 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
   ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
   ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
-const packCheck = (browser, page0, css = null) => homeCards(browser, page0, PACK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
+const gridCheck = (browser, page0, css = null) => homeCards(browser, page0, GRID, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
 // The shared pager (table.js tblPager over hub_core::table::page), on Stack Rules: the server's
 // first page only, every page reachable, next reads page 2 with the page in the URL, and a search
@@ -797,7 +797,7 @@ async function main() {
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
-    wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => gridCheck(browser, page, control ? GRID_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => pagerCheck(browser, page, control)),
     wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => flowCheck(browser, page, VIEWPORT, true, "stack-flow-open.png")),
@@ -828,7 +828,7 @@ async function main() {
   if (control && !menuErrors.some((e) => e.includes("second menu"))) { console.log("FAIL: --control: the one-menu check did not report the injected second menu"); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
   if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
-  if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
+  if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the gaps under cards that keep their own height"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
     console.log("no-kit control ok: the nav check reported the missing menu button");
