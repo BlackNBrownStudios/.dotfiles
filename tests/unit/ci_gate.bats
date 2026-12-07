@@ -628,7 +628,20 @@ for s in steps:
         print(f"{name(s)}: gated on a pick step the job no longer has")
     if name(s) in ("Restore cargo", "Build notes", "Save the notes binary") and "steps.bin.outputs.cache-hit != 'true'" not in s.get("if", ""):
         print(f"{name(s)}: runs on a binary cache hit")
-key = next((s["with"]["key"] for s in steps if s.get("id") == "bin"), "")
+# Each test step runs on exactly one matrix part, and each part runs a test step.
+parts = job.get("strategy", {}).get("matrix", {}).get("part", [])
+ran = set()
+for s in steps:
+    if "test-files" not in s.get("run", ""):
+        continue
+    on = [p for p in parts if s.get("if", "") == f"matrix.part == '{p}'"]
+    if not on:
+        print(f"{name(s)}: runs on no matrix part")
+    ran.update(on)
+for p in parts:
+    if p not in ran:
+        print(f"part {p}: runs no test step")
+key =next((s["with"]["key"] for s in steps if s.get("id") == "bin"), "")
 crates, todo = [], [".local/src/notes-cli"]
 while todo:
     c = os.path.normpath(todo.pop())
@@ -658,9 +671,12 @@ PY
   sed 's/idle+=(notes)/:/' "$WF" >"$BATS_TEST_TMPDIR/noidle.yml"
   run notes_faults "$BATS_TEST_TMPDIR/noidle.yml"
   assert_output 'weights does not name notes idle when it picks nothing'
-  sed "/^      - name: Credit propose, on the real notes\$/a\\        if: steps.pick.outputs.run == 'true'" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
+  sed "/^      - name: Credit propose, on the real notes\$/{n;s/if: .*/if: steps.pick.outputs.run == 'true'/}" "$WF" >"$BATS_TEST_TMPDIR/oldgate.yml"
   run notes_faults "$BATS_TEST_TMPDIR/oldgate.yml"
-  assert_output 'Credit propose, on the real notes: gated on a pick step the job no longer has'
+  assert_output "$(printf '%s\n' 'Credit propose, on the real notes: gated on a pick step the job no longer has' 'Credit propose, on the real notes: runs on no matrix part')"
+  sed "/^      - name: Inbox triager session and planner, on the real notes\$/{n;s/'plan'/'triage'/}" "$WF" >"$BATS_TEST_TMPDIR/nopart.yml"
+  run notes_faults "$BATS_TEST_TMPDIR/nopart.yml"
+  assert_output 'part plan: runs no test step'
   sed "/^      - name: Build notes\$/{n;s/steps.bin.outputs.cache-hit != 'true'/always()/}" "$WF" >"$BATS_TEST_TMPDIR/hit.yml"
   run notes_faults "$BATS_TEST_TMPDIR/hit.yml"
   assert_output 'Build notes: runs on a binary cache hit'

@@ -816,10 +816,18 @@ jobs:
   # With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
   # and tests/Makefile resolves it against the checkout.
+  # Two pods, each under the guard: the inbox files on one core (p50 170 s, p90 252 s) cut the job at
+  # 10 min under load (PR #4856: run 47877499285 at test 123 of 150, run 47882059011 after the last
+  # inbox test). `plan` runs the session and planner files, `triage` the sweep and outbox files and
+  # every other step. Each step's FILES stays literal, because pick.sh reads them from this job.
   notes:
-    name: notes bats (real notes binary)
+    name: notes bats (real notes binary, ${{ matrix.part }})
     needs: [image, weights]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.notes == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [triage, plan]
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
@@ -872,18 +880,27 @@ jobs:
           path: .local/src/notes-cli/target/debug/notes
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
-      - name: Inbox triager and planner, on the real notes
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Inbox triager sweep and outbox, on the real notes
+        if: matrix.part == 'triage'
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Inbox triager session and planner, on the real notes
+        if: matrix.part == 'plan'
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Credit propose, on the real notes
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:
