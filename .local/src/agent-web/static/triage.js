@@ -2,8 +2,9 @@
 // The inbox's panel on Flow (`#flow/inbox`, queue.js draws it under the rail when the inbox is
 // picked): one row per line waiting in the outbox and in each project's `## Inbox`, the lines the
 // rail counts (notes-cli `board --json` `inbox`), with who put it there, how long it has waited,
-// why it is held and the answer a triage dry run kept for it (hub_core::intake_review, served by
-// GET /api/outbox/review). Every button is a row of the action table, so the page writes nothing
+// why it is held and the answer a triage dry run kept for it (hub_core::intake_review). It is the
+// shared table (tblTab, view keys under `i`): GET /api/outbox/review narrows the review agent-web
+// keeps in its event cache and sends the page of rows with their summary. Every button is a row of the action table, so the page writes nothing
 // itself: Propose is `intake-propose` (the dry run that keeps answers), File as, Dup of and Skip
 // change a kept answer (`intake-change`), To sheet sets it to file the line on the human's sheet
 // (`intake-change` with lane human, QUEUE.md's `to-sheet` exit), Apply files the approved ones
@@ -15,7 +16,8 @@
 // or on an agent sheet) shows with Drop alone and says why.
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
-// autosaves every 1.5s while typing and each save is an event, and one read runs every reader.
+// autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
+// the server's copy (outbox.rs REVIEW_KINDS), plus resync; change both together.
 const TRI_EVENT_IDLE_MS = 5000;
 // The columns drawn, by the summary's keys (hub_core::intake_review `Row for Line`); `lane` is
 // not drawn, so its facet sits in the bar. The approve box leads the line, the buttons follow the answer.

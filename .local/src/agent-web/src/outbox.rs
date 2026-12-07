@@ -27,7 +27,7 @@ use crate::cache::EventCache;
 use crate::{bad, cli, ApiResult, Shared};
 
 /// The kinds that move a waiting line or a switch: the outbox doc and the chain event log, and
-/// a project's `#inbox/off`.
+/// a project's `#inbox/off`. triage.js TRIAGE.onEvent re-reads on the same kinds; change both together.
 const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// The backstop for a change no event names (a sweep's kept answers), should none arrive.
 const REVIEW_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
@@ -60,6 +60,20 @@ impl ReviewCache {
 
     pub fn clear(&self) {
         self.0.clear();
+    }
+
+    /// The review every inbox view narrows. A failed read is shown and read again on the next
+    /// request, never kept.
+    pub async fn gathered(&self) -> std::sync::Arc<Review> {
+        self.0
+            .get_if((), || intake_review::read(&System), |r| r.errors.is_empty())
+            .await
+            .unwrap_or_else(|e| {
+                std::sync::Arc::new(Review {
+                    errors: vec![e],
+                    ..Review::default()
+                })
+            })
     }
 }
 
@@ -96,17 +110,7 @@ pub async fn review(
     State(s): State<Shared>,
     Query(q): Query<HashMap<String, String>>,
 ) -> Json<Value> {
-    let r = s
-        .inbox
-        .0
-        .get_if((), || intake_review::read(&System), |r| r.errors.is_empty())
-        .await
-        .unwrap_or_else(|e| {
-            std::sync::Arc::new(Review {
-                errors: vec![e],
-                ..Review::default()
-            })
-        });
+    let r = s.inbox.gathered().await;
     Json(shown(&r, Keys::of(&q, "i")))
 }
 

@@ -47,6 +47,7 @@ pub(crate) async fn rest(s: Shared) {
         s.shepherd.stats(),
         s.work.gathered(),
         s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT),
+        s.inbox.gathered(),
         feed::kept(&s, None),
         epics::chains(),
         outcomes::kept(),
