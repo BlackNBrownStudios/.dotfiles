@@ -1,7 +1,7 @@
 ---
 name: rigor
 description: >-
-  Modifier (`/rigor <ask>`, `/rigor /one-shot X`): staff-architect mode. Investigate fully, design modular and reusable for the stated load, nothing sloppy or flaky. Use for "do it properly", "best practices", "no shortcuts". Autonomy is go.
+  Modifier (`/rigor <ask>`, `/rigor /one-shot X`): staff-architect mode. Investigate fully, design modular for the stated load, nothing flaky. Use for "do it properly", "best practices", "no shortcuts". Autonomy is go.
 metadata:
   category: workstreams
   tags: [modifier, architecture, quality, investigation]

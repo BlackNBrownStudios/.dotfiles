@@ -1,7 +1,7 @@
 ---
 name: project-index
 description: >-
-  Create or refresh a project anchor at ~/.agent/anchors/{project}.md (auto block only). Use for "update the anchor", "refresh the project index", "scaffold an anchor for X", or after plans and lessons land.
+  Create or refresh a project anchor at ~/.agent/anchors/{project}.md (its auto block). Use for "update the anchor", "refresh the project index", "scaffold an anchor for X", or after plans and lessons land.
 metadata:
   category: memory
   tags: [anchor, project-bus, index]
