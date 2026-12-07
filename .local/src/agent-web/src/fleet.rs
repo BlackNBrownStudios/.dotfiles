@@ -351,6 +351,10 @@ mod tests {
             v["dispatch"]["table"]["total"], 3,
             "the summary counts every verdict"
         );
+    }
+
+    #[test]
+    fn a_runner_query_takes_its_name_the_verdicts_view_and_its_lists_keys() {
         let uri = "/api/fleet/runner?name=ask-judge&vs=passed&uaq=outcome:FAILED"
             .parse()
             .unwrap();
