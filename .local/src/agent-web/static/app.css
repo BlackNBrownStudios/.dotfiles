@@ -494,7 +494,7 @@ span.warn { color: var(--b-stalled); }
 /* An expanded table row: Schedules and Proposals. */
 .tbl tr.wdet > td { white-space: normal; padding: 6px 10px 10px; }
 .tbl tr.wdet .tbl { margin-top: 6px; }
-/* Schedules: an open row reads at the box's width, however far the table is scrolled. */
+/* Schedules and Stack (a table given the class by tblPanel): an open row reads at the box's width, however far the table is scrolled. */
 .sched { container-type: inline-size; }
 .sdet { position: sticky; left: 10px; max-width: calc(100cqw - 20px); overflow-wrap: anywhere; }
 /* An opened Stack flow (stack.js flowHead): its identity and facts as a head, the doc under it at a reading width. */
