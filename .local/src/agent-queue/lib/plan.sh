@@ -183,13 +183,14 @@ plan_check_markers() {
 # belongs to no session (as settle_post's), and a plan with an ask in any state but cancelled posts no second
 # one, so a drop is not asked again. A dry run posts none. Prints that ask's id, or nothing when there is none.
 plan_epic_ask() {
-  local planf="$1" project="$2" dry="$3" slug title id env=(AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP")
+  local planf="$1" project="$2" dry="$3" slug title id
   slug="$(basename "$planf" .md)"
   [ -z "$dry" ] || return 0
-  id="$(env "${env[@]}" "$AQ_ASK" list --all 2>/dev/null | awk -F'\t' -v r="plan-epic-answer $planf " '$4 != "cancelled" && index($0, r) { print $1; exit }')"
+  id="$(env AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" "$AQ_ASK" list --all 2>/dev/null | awk -F'\t' -v r="plan-epic-answer $planf " '$4 != "cancelled" && index($0, r) { print $1; exit }')"
   if [ -z "$id" ]; then
     title="$(plan_epic_new "$planf")"
-    id="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME "${env[@]}" \
+    id="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME \
+      AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP" \
       "$AQ_ASK" post ${project:+--project "$project"} --kind approval \
       --options 'approve=file the epic and queue the plan'"'"'s phases|drop=leave the plan unqueued' --recommend approve \
       --why 'a plan that was never approved is work nobody queued' \
