@@ -68,8 +68,8 @@ impl Lane {
 /// The body a fresh agent sheet starts with: title, a link home, and the empty sections. No
 /// `Version:` line: the board follows its sheet, whose `Version:` an untagged row belongs to.
 ///
-/// Deliberately the same skeleton `projects::sheet_body` writes for the human, because every
-/// reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
+/// Deliberately the skeleton `projects::sheet_body` writes for the human, less its typing slot,
+/// because every reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
 /// human sheet's reader. A different skeleton here would mean a second parser, and a second
 /// parser is a second set of bugs.
 fn body(project: &str, home: &str) -> String {
@@ -80,7 +80,7 @@ fn body(project: &str, home: &str) -> String {
     };
     format!(
         "# {project} - agent board\n{link}\n{}",
-        crate::sheet::skeleton()
+        crate::sheet::board_skeleton()
     )
 }
 
@@ -660,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_sheet_is_the_same_skeleton_the_human_gets() {
+    fn a_fresh_board_is_the_human_skeleton_less_its_slot() {
         let b = body("notes-cockpit", "lab/projects/current/notes-cockpit/README");
         assert!(
             b.starts_with("# notes-cockpit - agent board\nHuman sheet: "),
@@ -670,7 +670,11 @@ mod tests {
             !b.contains("Version:"),
             "the board follows its sheet's version:\n{b}"
         );
-        assert!(b.ends_with(&crate::sheet::skeleton()), "{b}");
+        assert!(b.ends_with(&crate::sheet::board_skeleton()), "{b}");
+        assert!(
+            !b.lines().any(crate::md::is_empty_unchecked),
+            "no slot on a board:\n{b}"
+        );
         // The human's reader must find the section, or nothing downstream sees this file.
         assert!(crate::sheet::has_tasks(&b), "{b}");
     }
