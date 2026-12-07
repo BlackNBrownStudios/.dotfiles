@@ -410,6 +410,22 @@ $1"
   assert_equal "$(running_n)" 5
 }
 
+@test "each pick of a round reads the room with the round's earlier picks pending on their account (ar-4935)" {
+  five_items
+  acct main:ok
+  # The room stub notes how many starts each ask carried as pending.
+  mv "$SANDBOX/bin/claude-acct" "$SANDBOX/bin/claude-acct-room"
+  stub claude-acct '[ "$1 ${2:-}" != "room --json" ] || grep -c "^claude" <<<"${CLAUDE_ACCT_PENDING:-}" >> "$NOTES_FIXTURE/pending.log"
+exec claude-acct-room "$@"'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" kick
+  assert_success
+  assert_equal "$(running_n)" 5
+  # Round one picks three (the fail-run cap until a launch works), round two the last two; each pick's own
+  # ask sees the picks before it in its round, never one already launched.
+  run sort -u "$NOTES_FIXTURE/pending.log"
+  assert_output $'0\n1\n2'
+}
+
 # wake_left_unread: .wake moved after the read .wake-read notes, as an exit line leaves it (ar-7894).
 wake_left_unread() {
   [ "$(cut -d' ' -f2- "$FLEET_DISPATCH_DIR/.wake-read")" != "$(stat -c %y "$FLEET_DISPATCH_DIR/.wake")" ] || fail "the exit line noted the wake it left as read"

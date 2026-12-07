@@ -378,7 +378,6 @@
 .local/src/fleet-dispatch/lib/queue.sh CHAIN_PASS
 .local/src/fleet-dispatch/lib/queue.sh CHAIN_PASS
 .local/src/fleet-dispatch/lib/queue.sh CHAIN_PASS
-.local/src/fleet-dispatch/lib/queue.sh CHAIN_STARTED
 .local/src/fleet-dispatch/lib/queue.sh DISPATCH_LAUNCH_FAIL_RUN
 .local/src/fleet-dispatch/lib/queue.sh FLOOR_QUIET
 .local/src/fleet-dispatch/lib/queue.sh FLOOR_QUIET
@@ -389,10 +388,8 @@
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh OTHER_PASS
 .local/src/fleet-dispatch/lib/queue.sh PASS_AT_CAP
-.local/src/fleet-dispatch/lib/queue.sh PLAN_STARTED
 .local/src/fleet-dispatch/lib/queue.sh PREEMPTED
 .local/src/fleet-dispatch/lib/queue.sh RED_PASS
-.local/src/fleet-dispatch/lib/queue.sh RED_STARTED
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHARE_LET_GO
 .local/src/fleet-dispatch/lib/queue.sh SHORT_PASS

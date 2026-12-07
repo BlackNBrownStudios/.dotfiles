@@ -145,12 +145,16 @@ start_units() {
 }
 
 # start_round_pick -- one round of start_items: pick and prepare items in turn into its r_* arrays until <cap>
-# with those it started, reading the gate before each pick after the first. The picks not yet launched count as
-# fresh starts there (START_PENDING, pending_load), and each takes its units and share at the pick. Sets the
+# with those it started, reading the gate before each pick after the first. Each pick takes its units and share
+# at once, and until the round launches it counts as a start where every later pick of the round looks: a
+# fresh start to the load gate (START_PENDING, pending_load), one on the floors (RED_, CHAIN_ and PLAN_PENDING,
+# start_tally), and live on its account or source in claude-acct's room (CLAUDE_ACCT_PENDING), so a round
+# starts no more on an account, a source's max_live or a floor than one start after another did. Sets the
 # caller's gated or usage when the gate or the account read ends the round; rc 1 when a pick ended the pass
 # (pick_stop said or settled why).
 start_round_pick() {
-  local START_PENDING=0 rc i
+  local START_PENDING=0 RED_PENDING=0 CHAIN_PENDING=0 PLAN_PENDING=0 rc i
+  local -x CLAUDE_ACCT_PENDING=''
   r_it=() r_host=() r_note=() r_slug=() r_harness=() r_floor=() r_verdict=() r_acct=() r_model=() r_door=()
   while [ -n "$items" ] && [ $(( n + START_PENDING )) -lt "$cap" ]; do
     if [ $(( n + START_PENDING )) -gt 0 ]; then
@@ -171,7 +175,8 @@ start_round_pick() {
     [ "$rc" -eq 0 ] || continue
     r_it[i]=$PICKED r_host[i]=$PLACE_HOST r_note[i]=${PICK_NOTE:-}
     start_units "$PICKED" "$PLACE_HOST" -1; share_count "$PICKED"
-    START_PENDING=$(( START_PENDING + 1 ))
+    START_PENDING=$(( START_PENDING + 1 )) CLAUDE_ACCT_PENDING+="${r_harness[i]}"$'\t'"${r_acct[i]}"$'\n'
+    start_tally "$PICKED" PENDING
   done
 }
 
@@ -195,7 +200,11 @@ pick_stop() {
 start_round_run() {
   local d i rc stop=0
   local -a pids
-  d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX") || { say "start: no temp dir for the round's launches"; return 1; }
+  if ! d=$(mktemp -d "${TMPDIR:-/tmp}/fleet-dispatch-starts.XXXXXX"); then
+    say "start: no temp dir for the round's launches"
+    for i in "${!r_it[@]}"; do start_units "${r_it[i]}" "${r_host[i]}" 1; share_count "${r_it[i]}" -1; done
+    return 1
+  fi
   for i in "${!r_it[@]}"; do
     start_item_launch "$i" "$d" &
     pids[i]=$!
@@ -224,14 +233,21 @@ start_round_one() {
     [ "$fails" -lt "$fail_run" ]; return
   fi
   fails=0 STARTED=$(( ${STARTED:-0} + 1 )) n=$((n + 1))
-  ! is_red "$PICKED" || RED_STARTED=$(( ${RED_STARTED:-0} + 1 ))
-  [ "${CHAIN_PASS:-0}" != 1 ] || CHAIN_STARTED=$(( ${CHAIN_STARTED:-0} + 1 ))
-  # Any approved plan phase a start of this pass took, by any path, counts toward the plan load floor (live_plans' test).
-  ! jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$PICKED" >/dev/null 2>&1 || PLAN_STARTED=$(( ${PLAN_STARTED:-0} + 1 ))
+  start_tally "$PICKED" STARTED
   if [ "${HUMAN_PASS:-0}" = 1 ]; then
     local plan; plan=$(jq -r '.plan // ""' <<<"$PICKED")
     [ -z "$plan" ] || PLANS_STARTED="${PLANS_STARTED:+$PLANS_STARTED$'\n'}$plan"
   fi
+}
+
+# start_tally <item json> <STARTED|PENDING> -- count a start of <item> on the floors that count it by kind:
+# RED_<2> for a red item, CHAIN_<2> on the chain floor, PLAN_<2> for an approved plan phase (any path, the plan
+# load floor's live_plans test). STARTED once it started; PENDING, start_round_pick's locals, while picked.
+start_tally() {
+  local v
+  ! is_red "$1" || { v=RED_$2; printf -v "$v" '%s' $(( ${!v:-0} + 1 )); }
+  [ "${CHAIN_PASS:-0}" != 1 ] || { v=CHAIN_$2; printf -v "$v" '%s' $(( ${!v:-0} + 1 )); }
+  ! jq -e "$HUMAN_ASK_JQ"' human_plan_item' <<<"$1" >/dev/null 2>&1 || { v=PLAN_$2; printf -v "$v" '%s' $(( ${!v:-0} + 1 )); }
 }
 
 # launch_failed_only <STARTED before> <START_FAILED before> -- a start_items call that returned 0 did nothing

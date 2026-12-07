@@ -180,7 +180,7 @@ item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips
 item_skips_put() {
   mkdir -p "${ITEM_SKIPS%/*}" || return 0
   (
-    flock -w 30 9 || exit 0
+    flock -w 30 9 || { say "item skips: $ITEM_SKIPS.lock held 30 s, the stamp of $1 is not written"; exit 0; }
     { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
       [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$BASHPID" && mv -f "$ITEM_SKIPS.$BASHPID" "$ITEM_SKIPS"
   ) 9>"$ITEM_SKIPS.lock"
