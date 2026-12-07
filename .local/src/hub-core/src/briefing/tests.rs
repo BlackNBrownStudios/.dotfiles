@@ -1235,3 +1235,22 @@ fn overnight_folds_a_flood_of_one_kind_after_three() {
     assert_eq!(o.len(), OVERNIGHT_EACH + 1, "{o:?}");
     assert_eq!(o[OVERNIGHT_EACH], "and 4 more failed work items.");
 }
+
+#[test]
+fn the_sessions_line_splits_the_sessions_as_the_sessions_card_does() {
+    let mut i = green();
+    i.state = json!({
+        "generated_epoch": NOW,
+        "counts": {"WORKING": 2, "NEEDS": 1, "STALLED": 1},
+        "sessions": [
+            {"target": "hub/a:1", "session_id": "a", "bucket": "NEEDS", "reason": "waiting on a prompt or permission"},
+            {"target": "hub/c:1", "session_id": "c", "bucket": "WORKING"},
+            {"target": "hub/d:1", "session_id": "d", "bucket": "WORKING"},
+            {"target": "hub/e:1", "session_id": "e", "bucket": "STALLED", "idle_min": 5},
+        ],
+        "asks": [{"id": "q1", "project": "p", "kind": "question", "question": "Which?", "claude_session": "c", "created": 1}],
+    });
+    i.home = crate::home::build(Some(&i.state), None, None, None, NOW);
+    // The working session with an open ask is Need you, never Working too (the raw counts say 2).
+    assert_eq!(sessions(&i).line, "1 working, 2 need you, 1 stalled");
+}

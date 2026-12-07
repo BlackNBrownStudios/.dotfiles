@@ -1,5 +1,6 @@
-//! Infra's four tables (Machines: machines and pools; Runners: runners and queued), drawn from
-//! the rows `hub_core` builds once for both surfaces (`hub_core::machines`, `hub_core::ci`) on the
+//! Infra's five tables (Machines: space, machines and pools; Runners: runners and queued), drawn
+//! from the rows `hub_core` builds once for both surfaces (`hub_core::workload`,
+//! `hub_core::machines`, `hub_core::ci`) on the
 //! shared data table. Each table keeps its own view; the tables of the inner tab shown take the
 //! table keys (`/ f s S x`) one at a time, and `c` passes them to the next. agent-web draws the
 //! same rows from the same summary.
@@ -10,6 +11,7 @@ use hub_core::jobpods::Booked;
 use hub_core::links::Link;
 use hub_core::machines::{Machine, Pool};
 use hub_core::table::Row;
+use hub_core::workload::{self, HostSpace};
 use ratatui::crossterm::event::{KeyCode, KeyEvent};
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
@@ -19,13 +21,14 @@ use crate::fit::{cell, clip_line, Cell, Table};
 use crate::fmt::{clock, dash, pct, Palette};
 use agent_core::fmt::dur_secs;
 
-/// The tables in `hub_core::layout` section order; an index here is a table's view.
-pub const TABLES: [&str; 4] = ["machines", "pools", "runners", "queued"];
+/// The tables, an index here being a table's view. Space came last, so the keys still open on
+/// Machines though Space is drawn above it.
+pub const TABLES: [&str; 5] = ["machines", "pools", "runners", "queued", "space"];
 
 /// Each table's view, and which one has the keys.
 #[derive(Debug, Default)]
 pub struct InfraTables {
-    pub views: [DataTable; 4],
+    pub views: [DataTable; 5],
     pub at: usize,
     /// The Runners tab shows each job pod's row (`e`); folded, the machine rows say what runs.
     pub pods: bool,
@@ -37,7 +40,7 @@ impl InfraTables {
     /// The tables an inner tab shows, as indexes into `TABLES`.
     pub fn on(inner: &str) -> &'static [usize] {
         match inner {
-            "machines" => &[0, 1],
+            "machines" => &[0, 1, 4],
             "runners" => &[2, 3],
             _ => &[],
         }
@@ -114,6 +117,7 @@ impl InfraTables {
                 0 => v.cycle_shown(&r.machines),
                 1 => v.cycle_shown(&r.pools),
                 2 => v.cycle_shown(&r.ci.rows),
+                4 => v.cycle_shown(&r.space.rows()),
                 _ => v.cycle_shown(&r.ci.queue),
             }
             t.sel = 0;
@@ -123,6 +127,7 @@ impl InfraTables {
             0 => t.key::<Machine>(code),
             1 => t.key::<Pool>(code),
             2 => t.key::<Slot>(code),
+            4 => t.key::<HostSpace>(code),
             _ => t.key::<Queued>(code),
         }
     }
@@ -134,6 +139,7 @@ impl InfraTables {
             0 => v.apply(&infra.machines).len(),
             1 => v.apply(&infra.pools).len(),
             2 => v.apply(&infra.ci.rows).len(),
+            4 => v.apply(&infra.space.rows()).len(),
             _ => v.apply(&infra.ci.queue).len(),
         }
     }
@@ -178,6 +184,7 @@ impl InfraTables {
             0 => sel(t, &infra.machines),
             1 => sel(t, &infra.pools),
             2 => sel(t, &infra.ci.rows),
+            4 => sel(t, &infra.space.rows()),
             _ => sel(t, &infra.ci.queue),
         }
     }
@@ -224,6 +231,7 @@ impl InfraTables {
                 out
             }
             2 => folded(&d, &infra.ci.rows),
+            4 => space(&d, &infra.space),
             _ => queued(&d, &infra.ci.queue),
         }
     }
@@ -416,6 +424,64 @@ impl Draw<'_> {
 
 fn num(v: Option<f64>) -> Cell {
     v.map_or("-".into(), |x| format!("{x:.0}").into())
+}
+
+/// One row per machine that reports its cores (`hub_core::workload::HostSpace`): its cores, what
+/// is free, a column per owner class headed by `Space::labels` (a slot no class fills is not
+/// drawn), free memory and disk of the total and a runaway owner, amber where hub-core marks it.
+/// Narrowing keeps the machine, what is free, a runaway, memory and other longest, then the
+/// busiest classes: other is ahead of every class because it is the cores no owner claims and the
+/// only trace of the classes folded past the cap.
+fn space(d: &Draw, sp: &workload::Space) -> Vec<Line<'static>> {
+    let p = d.p;
+    let cols = HostSpace::COLUMNS;
+    let header: Vec<&'static str> = cols
+        .iter()
+        .map(|k| {
+            sp.labels
+                .get(k)
+                .map_or("", |l| workload::intern(&l.to_uppercase()))
+        })
+        .collect();
+    let at = |k: &str| cols.iter().position(|c| *c == k).unwrap_or(0);
+    let shown = |ks: &[&str]| -> Vec<usize> {
+        ks.iter()
+            .filter(|k| sp.labels.contains_key(*k))
+            .map(|k| at(k))
+            .collect()
+    };
+    let mut keep = shown(&["machine", "free", "runaway", "mem", "other"]);
+    keep.extend(
+        cols.iter()
+            .enumerate()
+            .filter(|(_, k)| k.starts_with('c') && k.len() == 2 && sp.labels.contains_key(*k))
+            .map(|(i, _)| i),
+    );
+    keep.extend(shown(&["cores", "disk"]));
+    d.table(
+        "BY MACHINE".into(),
+        &sp.rows(),
+        "no machine reports its cores",
+        None,
+        |h| {
+            cols.iter()
+                .map(|k| {
+                    let text = h.cells.get(k).cloned().unwrap_or_else(|| "-".into());
+                    match h.hot.contains(k) {
+                        true => cell(text, p.warn()),
+                        false => text.into(),
+                    }
+                })
+                .collect()
+        },
+        Table {
+            header,
+            keep,
+            right: (1..at("runaway")).collect(),
+            cap: vec![(at("machine"), 20), (at("runaway"), 22)],
+            ..Default::default()
+        },
+    )
 }
 
 /// `Machine::COLUMNS` in capitals.
@@ -756,6 +822,8 @@ mod tests {
         );
         t.cycle("machines");
         assert_eq!(t.focus("machines"), Some(1));
+        t.cycle("machines");
+        assert_eq!(t.focus("machines"), Some(4), "then Space");
         t.cycle("machines");
         assert_eq!(t.focus("machines"), Some(0), "c wraps");
         // On Runners the keys are its own tables'; Esc clears a view, then is the page's.
