@@ -89,14 +89,7 @@ fn health(text: &str) -> Option<&'static str> {
         .split(|c: char| !c.is_ascii_alphanumeric())
         .filter(|w| !w.is_empty())
         .collect();
-    let has = |phrase: &str| {
-        let p: Vec<&str> = phrase.split(' ').collect();
-        words.windows(p.len()).any(|w| {
-            w.iter()
-                .zip(&p)
-                .all(|(a, b)| a == b || a.strip_suffix('s') == Some(*b))
-        })
-    };
+    let has = |phrase: &str| has_phrase(&words, phrase);
     if STAGE.iter().any(|p| has(p)) {
         return Some("closes a stage-standard criterion");
     }
@@ -126,11 +119,27 @@ fn health(text: &str) -> Option<&'static str> {
     if measured && fault {
         return Some("fixes a CI, perf or alerting fault with a number");
     }
+    fault_now(&words)
+}
+
+/// `phrase` as whole words in `words`, a plural counting as the word (`test` is `tests`).
+fn has_phrase(words: &[&str], phrase: &str) -> bool {
+    let p: Vec<&str> = phrase.split(' ').collect();
+    words.windows(p.len()).any(|w| {
+        w.iter()
+            .zip(&p)
+            .all(|(a, b)| a == b || a.strip_suffix('s') == Some(*b))
+    })
+}
+
+/// Why `words` name a security fault or broken behaviour, which needs no number, or `None`.
+fn fault_now(words: &[&str]) -> Option<&'static str> {
+    let any = |list: &[&str]| list.iter().any(|p| has_phrase(words, p));
     let stem = |stems: &[&str]| words.iter().any(|w| stems.iter().any(|s| w.starts_with(s)));
-    if VULN.iter().any(|p| has(p)) || (SECRET.iter().any(|p| has(p)) && stem(&EXPOSED)) {
+    if any(&VULN) || (any(&SECRET) && stem(&EXPOSED)) {
         return Some("fixes a security fault");
     }
-    if BROKEN.iter().any(|p| has(p)) || stem(&BROKEN_STEMS) {
+    if any(&BROKEN) || stem(&BROKEN_STEMS) {
         return Some("fixes broken behaviour");
     }
     None
