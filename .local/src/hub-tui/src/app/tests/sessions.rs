@@ -1029,9 +1029,8 @@ fn hub_cards_is_the_widget_document_over_every_card_in_homes_order() {
 }
 
 #[test]
-fn four_opens_the_queue_tab_and_home_counts_the_queue() {
+fn four_opens_the_queue_tab_and_the_overview_counts_the_queue() {
     let mut a = app(Tab::Home);
-    assert!(screen(&mut a, 140, 30).contains("Prometheus: reading"));
     a.handle(Msg::Queue(Box::new(queuetab::tests::fixture())));
     let s = screen(&mut a, 140, 50);
     let lines: Vec<&str> = s.lines().collect();
@@ -1039,7 +1038,11 @@ fn four_opens_the_queue_tab_and_home_counts_the_queue() {
         lines[0].contains("1  2 Home  3  4  5  6  7  8  9  0  Alerts  Infra  Releases  Schedules"),
         "{s}"
     );
-    // The Queue card counts the queue Home holds; the others read until their tab answers.
+    // Home draws the work site's cards only (`cards::home`); the Queue card is the Overview's.
+    assert!(!s.contains("QUEUE  ") && !s.contains("SESSIONS  "), "{s}");
+    a.handle(key(Tab::Overview.digit()));
+    let s = screen(&mut a, 140, 50);
+    // The Queue card counts the queue the App holds; the others read until their tab answers.
     assert!(
         s.contains("QUEUE  1 running")
             && !s.contains("On a PR")
