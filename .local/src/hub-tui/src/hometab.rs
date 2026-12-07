@@ -1,4 +1,4 @@
-//! The Home tab: a status card per tab (`hub_core::cards`), what needs you, what
+//! The Home tab: the work site's status cards (`hub_core::cards::home`), what needs you, what
 //! changed since last night and what analysis proposes, one row per stream, from `hub_core::home`
 //! and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
 //! tab's. The machines, pools and CI that sat under it until phase 4 are the Infra tab's
@@ -379,7 +379,7 @@ pub fn chain_lines(c: Option<&Chain>, p: Palette, w: usize) -> Vec<Line<'static>
     out
 }
 
-/// Home's errors, then the chain, then a card per tab, each its tab's own read (dashboards rule 3, Tile pattern).
+/// Home's errors, then the chain, then the work site's cards, each its tab's own read (dashboards rule 3, Tile pattern).
 fn head(
     h: &Home,
     chain: Option<&Chain>,
@@ -507,7 +507,7 @@ mod tests {
 
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
         let v = NightView { night: n, fixes };
-        let grid = hub_core::cards::grid(&Default::default());
+        let grid = hub_core::cards::home(hub_core::cards::grid(&Default::default()));
         page(
             h,
             (None, &grid),
@@ -682,13 +682,13 @@ mod tests {
     #[test]
     fn the_cards_lead_and_home_lists_nothing_the_queue_tab_lists() {
         let out = text(&home());
-        // The chain heads the page, then the cards, Health first, reading until each read answers; no
-        // Flow or Spend line (HEALTH is now a card's title, so it is no longer a sign of the old Health line).
+        // The chain heads the page, then the work site's cards, Board first, reading until each read
+        // answers; no Flow or Spend line, and no other site's card (those are the Overview's).
         assert!(
-            out.starts_with("CHAIN     reading\n\nHEALTH  - reading"),
+            out.starts_with("CHAIN     reading\n\nBOARD  - reading"),
             "{out}"
         );
-        for gone in ["FLOW", "SPEND"] {
+        for gone in ["FLOW", "SPEND", "HEALTH", "ALERTS", "COSTS"] {
             assert!(!out.contains(gone), "{gone}: {out}");
         }
         assert!(!out.contains("RUNNING"), "Running is the Flow tab's: {out}");

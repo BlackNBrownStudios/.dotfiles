@@ -235,7 +235,7 @@ cmd_requests() {
   first=$(jq -rs --argjson s "$since" '[$s] + [.[] | select(.priority == "urgent" and .after != null) | .queued | fromdateiso8601] | min' <<<"$items")
   done_items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$first" +%F)") || { say "the agent queue's done items are unreadable"; return 1; }
   [ -r "$STATE_FILE" ] && sessions=$(jq -c '.sessions // []' "$STATE_FILE")
-  etas=$(latest_live | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
+  etas=$(live_now | jq -cs "$JQ_LIB"'map(select(.eta != null or .finished)
     | {key: .target, value: (if .finished then "finished" else eta_cell end)}) | from_entries')
   out=$(printf '%s\n%s\n' "$items" "$done_items" | jq -cs --argjson since "$since" \
     --slurpfile sessions <(printf '%s\n' "$sessions") --slurpfile etas <(printf '%s\n' "$etas") "$REQUESTS_JQ") || return 1
@@ -800,7 +800,7 @@ cmd_sources() {
 # climb: inverted when l is not slower than m or m not slower than s (a tie counts), each pair
 # read only when both its bands have BENCH_SIZES_MIN items; thin when no pair is out of order
 # but a band is under that.
-# the size rubric's minutes (.config/inbox-size/prompt.md, agentctl-inbox-triage) are provisional on that order.
+# the size rubric's minutes (.config/inbox-size/rubric.md) are provisional on that order.
 sizes_json() {
   local since bands_since rows projects p items
   since=$(( $1 - BENCH_SIZES_DAYS * 86400 )) bands_since=$(( $1 - BENCH_BANDS_DAYS * 86400 ))

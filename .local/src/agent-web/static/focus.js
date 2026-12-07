@@ -406,9 +406,10 @@ function rowMenu(l) {
   const m = fcs.menu;
   if (!m || !rowActs() || !l.lines.includes(m.n)) return "";
   const forms = actsOn("focus").map((a) => {
+    const typed = (m.vals || {})[a.name] || {};
     const fields = a.params.filter((p) => p.name !== "target").map((p) => p.kind === "flag"
-      ? `<label class="muted"><input type="checkbox" name="${esc(p.name)}"> ${esc(p.name)}</label>`
-      : `<input name="${esc(p.name)}" data-free placeholder="${esc(p.name)}" aria-label="${esc(p.name)}" autocomplete="off" size="8">`).join("");
+      ? `<label class="muted"><input type="checkbox" name="${esc(p.name)}"${typed[p.name] ? " checked" : ""}> ${esc(p.name)}</label>`
+      : `<input name="${esc(p.name)}" data-free value="${esc(typed[p.name] || "")}" placeholder="${esc(p.name)}" aria-label="${esc(p.name)}" autocomplete="off" size="8">`).join("");
     return `<form class="tactf" data-id="act:${esc(a.name)}" data-act-name="${esc(a.name)}" title="${esc(a.describe)}">${fields}<button class="btn sm">${esc(a.label)}</button></form>`;
   }).join("");
   return `<div class="tmenu" data-menu="${m.n}"><span class="muted">${esc(m.line.replace(TASK, "").trim())}</span>${forms}<button class="btn sm" data-f="menu-close">Close</button></div>`;
@@ -424,6 +425,7 @@ function didLine(out) {
   return { text, href };
 }
 
+const ROW_GONE = /no open focus item matches/;
 // Runs a notes row of the action table with `params`, asking first when the row says to; then
 // reads the note again and says what it printed or why it refused. True when it ran.
 async function runAction(name, params) {
@@ -436,7 +438,9 @@ async function runAction(name, params) {
   try { res = await actRun(name, params, ask); } catch (e) { err = e.message; }
   fcs.busy = false;
   if (!res && !err) return false;
-  fcs.undo = null; fcs.menu = null;
+  // A refusal keeps the menu and what was typed in it, so the reader fixes it and sends again,
+  // unless it says the row is gone (notes-cli focus_move.rs): then there is nothing to fix.
+  fcs.undo = null; if (!err || ROW_GONE.test(err)) fcs.menu = null;
   await refreshFocus();
   fcs.err = err; fcs.did = err ? null : didLine(res.output);
   redraw();
@@ -529,9 +533,25 @@ function runRowAction(form) {
   for (const el of form.querySelectorAll("input[name]")) {
     if (el.type === "checkbox") { if (el.checked) params[el.name] = "1"; } else if (el.value.trim()) params[el.name] = el.value.trim();
   }
+  const why = rowRefused(form.dataset.actName, params);
+  if (why) { fcs.err = why; fcs.did = null; renderFocus(); return Promise.resolve(false); }
   return runAction(form.dataset.actName, params);
 }
+// What the table would refuse in a row's form, said before any confirm (hub-core notes.rs `mv`).
+function rowRefused(name, p) {
+  if (name !== "focus-move") return "";
+  if (p.tag && p.untag) return "Move takes a tag or untag, not both.";
+  return p.to || p.tag || p.untag ? "" : "Move needs a profile to move to, a tag, or untag.";
+}
+// What is typed in the open menu is kept by row and field, so a repaint after a refusal draws it back.
+const keepMenuField = (ev) => {
+  const f = ev.target.closest && ev.target.closest("form.tactf"), m = fcs.menu;
+  if (!f || !m || !ev.target.name) return;
+  ((m.vals ||= {})[f.dataset.actName] ||= {})[ev.target.name] = ev.target.type === "checkbox" ? ev.target.checked : ev.target.value;
+};
+$("d-note").addEventListener("change", keepMenuField);
 $("d-note").addEventListener("input", (ev) => {
+  keepMenuField(ev);
   const e = fcs.edit;
   if (!e || ev.target.id !== "f-edit") return;
   e.text = ev.target.value; keepDraft(e); editStatus();

@@ -56,25 +56,35 @@ handed_asks() {
     <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") <(printf '%s\n' "$1") | sort -u
 }
 
-# pending_asks -> "<claude session>\t<ask id>" per pending ask, per owner line (a blocker ask names
-# every session it stops). agent-ask decides which asks are pending: a parked one (`parked_until`
-# still ahead) waits on the human's later step, so it holds no session in NEEDS. A failed read
-# returns 1 with nothing, and collect marks its pass blind (tick keeps every last cell, as for a
-# failed panel read) rather than drop every NEEDS.
+# pending_asks -> "<claude session>\t<ask id>\t<parked_until>" per pending ask, per owner line (a blocker ask
+# names every session it stops). agent-ask decides which asks are pending and which of them are parked
+# (`list --open`, its parked_until column filled only while the date is ahead). A parked ask still holds its
+# session: it waits on the human's later step, so the session is NEEDS with a reason that says parked, which
+# the shepherd neither escalates nor nudges (ar-7872: with parked asks dropped here, the 11-29 parks moved three
+# sessions with work left to STALLED and into the fleet-bottleneck KPI). The third column is empty for an
+# unparked ask. A failed read returns 1 with nothing, and collect marks its pass blind (tick keeps every
+# last cell, as for a failed panel read) rather than drop every NEEDS.
 pending_asks() {
   local l
-  l="$(AGENT_ASK_ROOT="$ASK_ROOT" agent-ask list --all --pending 2>/dev/null)" || return 1
+  l="$(AGENT_ASK_ROOT="$ASK_ROOT" agent-ask list --all --open 2>/dev/null)" || return 1
   [ -n "$l" ] || return 0
-  awk -v ids="$(cut -f1 <<<"$l")" '
-    BEGIN { n = split(ids, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+  awk -v ids="$(cut -f1,27 <<<"$l")" '
+    BEGIN { n = split(ids, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], c, "\t"); want[c[1]] = c[2] } }
     function flush(   i, id) {
       id = file; sub(/.*\//, "", id); sub(/\.md$/, "", id)
-      if (id in want) for (i = 1; i <= k; i++) print owner[i] "\t" id
+      if (id in want) for (i = 1; i <= k; i++) print owner[i] "\t" id "\t" want[id]
       k = 0
     }
     FNR == 1 { if (file != "") flush(); file = FILENAME }
     /^claude_session: ./ { owner[++k] = substr($0, 17) }
     END { if (file != "") flush() }' "$ASK_ROOT"/*/*.md 2>/dev/null
+}
+
+# parked_of <ask ids, comma-separated> -> how many of them pending_asks reads as parked.
+parked_of() {
+  [ -n "$1" ] || { echo 0; return; }
+  awk -F'\t' -v ids=",$1," '$3 != "" && index(ids, "," $2 ",") && !seen[$2]++ { n++ } END { print n + 0 }' \
+    <<<"${PENDING_ASKS-$(pending_asks)}"
 }
 
 # Panes (<server>/<pane id>, agent-panel's .pane) holding a heavy process, one per line, from

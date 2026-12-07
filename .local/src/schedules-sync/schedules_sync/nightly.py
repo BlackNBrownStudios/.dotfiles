@@ -410,10 +410,11 @@ def last_nightly(repo, base, runs_last, old):
     return had, no_summary
 
 
-def quarantine_pass(repos, runs_last, t):
+def quarantine_pass(repos, runs_last, t, spent=lambda: False):
     """Write QUARANTINE: one lane per GitHub repo whose base has a quarantine, each with its
     report and its last nightly's counts. A lane whose read fails keeps its last good numbers with
-    `error` set, as sync.json does for a repo; a failure here never fails the pass."""
+    `error` set, as sync.json does for a repo; a failure here never fails the pass. Once `spent()`
+    (the pass budget), the lanes left keep what they had and are read next pass."""
     try:
         with open(QUARANTINE) as f:
             prev = json.load(f)
@@ -426,6 +427,12 @@ def quarantine_pass(repos, runs_last, t):
         if forge != "github":
             continue
         old = lanes.get(repo) or {}
+        if spent():
+            if old:
+                out.append(old)
+            elif repo in absent:
+                gone[repo] = absent[repo]
+            continue
         if not old and repo in absent and (when(absent[repo]) or t) > t - QUARANTINE_RECHECK:
             gone[repo] = absent[repo]
             continue

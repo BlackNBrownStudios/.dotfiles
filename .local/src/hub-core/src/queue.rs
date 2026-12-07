@@ -435,6 +435,11 @@ impl Item {
         Some((now - from).num_minutes().max(0))
     }
 
+    /// The slugs its `after:` names, split on spaces or commas as `--after` takes them.
+    pub fn after_slugs(&self) -> impl Iterator<Item = &str> {
+        words(self.after.as_deref())
+    }
+
     /// The words of its `pr:` field, each a PR ref (`owner/repo#N`, `#N` or `N`), split on
     /// spaces or commas.
     pub fn pr_refs(&self) -> impl Iterator<Item = &str> {

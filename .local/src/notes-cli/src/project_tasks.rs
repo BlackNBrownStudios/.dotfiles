@@ -50,6 +50,9 @@ pub use closing::*;
 mod unfile;
 pub use unfile::*;
 
+mod split;
+pub use split::*;
+
 mod sweep;
 pub use sweep::*;
 

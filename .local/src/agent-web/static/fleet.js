@@ -123,9 +123,9 @@ const firstRows = (list, cap) => (cap == null ? list : list.slice(0, cap));
 // The dispatch judge's verdicts the server sent, newest first.
 function dispatchList(d) {
   const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.lane || "-")}</td><td>${cut(v.key)}</td>` +
-    `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td>${esc(v.exit || "-")}</td><td class="n">${v.tier ?? "-"}</td>` +
+    `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason), v.reason)}</td></tr>`).join("");
-  return rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th>project</th><th>lane</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th>exit</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>', rows, "", { data: { list: "dispatch" } })
+  return rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th>project</th><th>lane</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>', rows, "", { data: { list: "dispatch" } })
     : `<div class="panel kb-scroll" data-list="dispatch"><div class="empty">No verdicts yet.</div></div>`;
 }
 

@@ -289,10 +289,6 @@ pub struct Verdict {
     /// `agent` or `human`: whose board lane the row sat in, so a held human-lane skip reads as one.
     #[serde(default)]
     pub lane: String,
-    /// Where the row went after the verdict: `hold`, `plan`, `sheet`, `after/<item>`, `pr/<n>`; empty
-    /// until the next pass writes it.
-    #[serde(default)]
-    pub exit: String,
     pub tier: Option<f64>,
     pub clear: Option<bool>,
     /// RFC 3339 as written; `ts` is it in unix seconds.

@@ -1,24 +1,9 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --backlog rewrites.
+# agentctl-inbox-triage, the sweep: typed lines, the daily cap, #of/ epics and the --report review.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 # shard-seconds: 96 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-
-# keyed_row_left <row text>: a row fleet-bench keys by its prefix (lib/board-keys.sh) is never
-# listed to the model, so it keeps its words. It sorts first, so the answer for row 1, were it
-# listed, would rewrite it: the menu row taking that answer shows it was not (ar-2482).
-keyed_row_left() {
-  sheet '' "- [ ] $1 <!-- id:sc-1 -->\n- [ ] the menu flickers <!-- id:sc-2 -->\n"
-  answer '{"n": 1, "action": "rewrite", "row": "fix(ui): the menu flickers #size/s"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'rewrote 1, moved 0, dropped 0, kept 0'
-  grep -qF -- "$1" "$NOTES_FIXTURE/prompt.txt" && fail "the keyed row reached the model"
-  run tasks
-  assert_output --partial "- [ ] $1 <!-- id:sc-1 -->"
-  assert_output --partial 'fix(ui): the menu flickers'
-}
 
 @test "a notes with no row types asks no model, keeps the line and says why" {
   sheet '- the gun sound is off since the top-down patch\n' ''
@@ -101,39 +86,6 @@ keyed_row_left() {
   grep -q 'outcome=BLOCKED budget: .*why: stopped at its budget' "$st/activity.log" || fail "$(cat "$st/activity.log")"
   grep -q '"action":"sweep-stopped"' "$HOME/.local/state/notes/ingest.jsonl" || fail "the stopped sweep was not recorded"
   inbox | grep -q 'the gun sound is off'
-}
-
-@test "--backlog: a budget stop ends the pass BLOCKED with exit 75 after one call, and any other exit stays FAILED" {
-  sheet '' '- [ ] fix(ui): the menu <!-- id:sc-1 -->\n'
-  printf '%s\n' '- [ ] fix(ui): the other menu <!-- id:ot-1 -->' >>"$PROJ/other/README.md"
-  printf '#!/usr/bin/env bash\necho called >> "$NOTES_FIXTURE/model.log"\nexit 75\n' >"$SANDBOX/bin/model-stub"
-  run "$TRIAGE" --backlog
-  assert_failure 75
-  [ "$(wc -l < "$NOTES_FIXTURE/model.log")" = 1 ] || fail "model calls: $(wc -l < "$NOTES_FIXTURE/model.log")"
-  st="$HOME/.local/state/agentctl/inbox-backlog"
-  grep -qx BLOCKED "$st/last-outcome"
-  grep -q 'outcome=BLOCKED budget: backlog: ' "$st/activity.log" || fail "$(cat "$st/activity.log")"
-  # negative control: an exit that is not the budget's is still a failed pass
-  printf '#!/usr/bin/env bash\nexit 1\n' >"$SANDBOX/bin/model-stub"
-  run "$TRIAGE" --backlog
-  assert_failure 1
-  grep -qx FAILED "$st/last-outcome"
-}
-
-@test "--backlog: its calls go to the inbox-backlog agent, never the intake sweep's, so a cleanup cannot spend intake's budget" {
-  sheet '' '- [ ] fix(ui): the menu <!-- id:sc-1 -->\n'
-  printf '#!/usr/bin/env bash\necho intake >> "$NOTES_FIXTURE/model.log"\nexit 1\n' >"$SANDBOX/bin/intake-stub"
-  chmod +x "$SANDBOX/bin/intake-stub"
-  printf '%s\n' INBOX-TRIAGE-START '{"n": 1, "action": "keep"}' INBOX-TRIAGE-END >"$NOTES_FIXTURE/model.out"
-  INBOX_TRIAGE_CMD=intake-stub run "$TRIAGE" --backlog
-  assert_success
-  assert_equal "$(cat "$NOTES_FIXTURE/model.log")" called
-  grep -qx NOOP "$HOME/.local/state/agentctl/inbox-backlog/last-outcome"
-  [ ! -e "$HOME/.local/state/agentctl/inbox-triage/last-outcome" ] || fail "the backlog pass reported as the intake sweep"
-  # negative control: a runner that names itself keeps its own name
-  AGENTCTL_NAME=inbox-triage run "$TRIAGE" --backlog
-  assert_success
-  grep -qx NOOP "$HOME/.local/state/agentctl/inbox-triage/last-outcome"
 }
 
 @test "a reply with no answer block names that reason in the outcome" {
@@ -433,33 +385,6 @@ keyed_row_left() {
   assert_equal "$(cat "$SHEET")" "$before"
 }
 
-@test "--backlog: open rows are rewritten, moved, dropped or joined as the model says, each through ptask" {
-  sheet '' '- [ ] the menu flickers on resize #requested #high <!-- id:sc-4 -->\n- [ ] menu flicker again <!-- id:sc-5 -->\n- [ ] other needs a logo <!-- id:sc-6 -->\n- [ ] scratch <!-- id:sc-7 -->\n- [/] the save is slow <!-- id:sc-8 -->\n'
-  # rows reach the model sorted by text: sc-5, sc-6, sc-7, sc-4, sc-8; a row in progress is never dropped
-  answer '{"n": 1, "action": "dup", "id": "sc-4"}' '{"n": 2, "action": "rewrite", "row": "feat(brand): a logo #size/s", "project": "other"}' \
-    '{"n": 3, "action": "drop", "why": "a header, not a task"}' \
-    '{"n": 4, "action": "rewrite", "row": "fix(ui): the menu flickers on resize #size/s"}' \
-    '{"n": 5, "action": "drop", "why": "in progress anyway"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'backlog: rewrote 2, moved 1, dropped 2, kept 1, refused 0'
-  grep -qx '2. \[sc-6\] other needs a logo' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  run tasks
-  assert_output --regexp '- \[ \] fix\(ui\): the menu flickers on resize #size/s #requested .*#high.*id:sc-4'
-  assert_output --partial '  was: the menu flickers on resize #requested'
-  # a dropped row is no finished work, so it leaves Done at once for the version note
-  refute_output --partial 'menu flicker again'
-  run cat "$PROJ/scratch/agent/versions/v0.1.0.md"
-  assert_output --regexp '- \[x\] menu flicker again .*dup:sc-4'
-  assert_output --regexp '- \[x\] scratch .*dropped: triage: a header, not a task'
-  run tasks
-  assert_output --partial '- [/] the save is slow <!-- id:sc-8 -->'
-  refute_output --partial 'logo'
-  # rewritten, then moved by its id, its old words with it
-  grep -q 'feat(brand): a logo #size/s.*id:sc-6' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  grep -qx '  was: other needs a logo' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-}
-
 @test "a filed row keeps an #of/ naming an open epic of its project and only loses a bad one" {
   sheet '- the gun sound is off\n- the menu flickers\n' '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n'
   answer '{"n": 1, "action": "file", "rows": ["fix(audio): the gun sound is off #high #size/s #of/sc-9"]}' \
@@ -545,329 +470,7 @@ keyed_row_left() {
   refute_line --regexp '^- \[ \] fix\(ui\): the menu flickers .*#of/sc-404'
 }
 
-@test "--backlog: a rewrite keeps an #of/ naming an open epic and only loses a bad one" {
-  sheet '' '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [ ] gun sound is off #low <!-- id:sc-1 -->\n- [ ] menu flickers #low <!-- id:sc-2 -->\n'
-  answer '{"n": 1, "action": "keep"}' \
-    '{"n": 2, "action": "rewrite", "row": "fix(audio): the gun sound is off #size/s #of/sc-9"}' \
-    '{"n": 3, "action": "rewrite", "row": "fix(ui): the menu flickers #size/s #of/sc-404"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  run tasks
-  assert_output --regexp 'fix\(audio\): the gun sound is off .*#of/sc-9'
-  assert_output --partial 'fix(ui): the menu flickers'
-  refute_output --partial 'sc-404'
-  grep -q 'sc-9	scratch	epic(audio): the sound pass' "$NOTES_FIXTURE/prompt.txt" || fail "the epics never reached the model"
-}
-
-@test "--backlog: a rewrite moves a row off its standing epic onto the feature epic it names, through tag" {
-  # edit keeps a row's parent and refuses an #of/ naming another (#3267), so the parent goes on with tag
-  sheet '' '- [ ] epic(audio): audio to standard <!-- id:sc-5 -->\n- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [ ] gun sound is off #low #of/sc-5 <!-- id:sc-1 -->\n'
-  answer '{"n": 1, "action": "keep"}' '{"n": 2, "action": "keep"}' \
-    '{"n": 3, "action": "rewrite", "row": "fix(audio): the gun sound is off #size/s #of/sc-9"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  refute_output --partial 'refused:'
-  run tasks
-  assert_output --regexp 'fix\(audio\): the gun sound is off .*#of/sc-9 .*id:sc-1'
-  refute_line --regexp 'gun sound is off .*#of/sc-5'
-}
-
-@test "--backlog: negative control: a rewrite of a row under a feature epic keeps its parent" {
-  sheet '' '- [ ] epic(audio): the sound pass #size/l <!-- id:sc-9 -->\n- [ ] epic(audio): the gun pass #size/l <!-- id:sc-8 -->\n- [ ] gun sound is off #low #of/sc-8 <!-- id:sc-1 -->\n'
-  answer '{"n": 1, "action": "keep"}' '{"n": 2, "action": "keep"}' \
-    '{"n": 3, "action": "rewrite", "row": "fix(audio): the gun sound is off #size/s #of/sc-9"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  refute_output --partial 'refused:'
-  run tasks
-  assert_output --regexp 'fix\(audio\): the gun sound is off .*#of/sc-8 .*id:sc-1'
-  refute_output --partial '#of/sc-9'
-}
-
-@test "--backlog: a check(watch) row fleet-bench keys is left as it is" {
-  keyed_row_left 'check(watch): disk-free tripped since 2026-11-01, expected: disk-free is healthy.'
-}
-
-@test "--backlog: a check(alert) row fleet-bench keys is left as it is" {
-  keyed_row_left 'check(alert): NodeDown hp-victus firing, alertmanager-fleet tripped since 2026-11-01, expected: -'
-}
-
-@test "--backlog: a check(red) row fleet-bench keys is left as it is" {
-  keyed_row_left 'check(red): watch voice-puck is red'
-}
-
-@test "--backlog: a check(lesson) guard row fleet-bench keys is left as it is" {
-  keyed_row_left 'check(lesson): guard 0a1b2c3d: lesson "x" (a.md, last 2026-11-01) was found again in 4 dream sweeps'
-}
-
-@test "--backlog: a fix(hold) row fleet-bench keys is left as it is" {
-  keyed_row_left 'fix(hold): ci-lint went red after cleanup merge ar-1 (pr 12): -'
-}
-
-@test "--backlog: a fix(logs) row fleet-bench keys is left as it is" {
-  keyed_row_left 'fix(logs): dream error 0a1b2c3d: Traceback in the sweep'
-}
-
-@test "--backlog: a fix(unit) row fleet-bench keys is left as it is" {
-  keyed_row_left 'fix(unit): foo.service failed: exit-code'
-}
-
-@test "--backlog: a fix(runner) row fleet-bench keys is left as it is" {
-  keyed_row_left 'fix(runner): dream is FAILED: no detail'
-}
-
-@test "--backlog: an answer cached for a keyed row before it was left alone is neither reported nor applied" {
-  local raw='- [ ] fix(unit): foo.service failed: exit-code <!-- id:sc-1 -->' cache
-  sheet '' "$raw\n"
-  cache="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage/backlog-scratch.jsonl"
-  mkdir -p "$(dirname "$cache")"
-  jq -cn --arg r "$raw" '{lane: "human", raw: $r, action: "rewrite", id: "", project: "", row: "fix(systemd): foo fails #size/s", why: "", epic: "", priority: ""}' >"$cache"
-  run "$TRIAGE" --backlog --report
-  assert_success
-  assert_output --partial 'Open rows read: 0 (agent 0, human 0) on 0 projects. Judged: 0.'
-  assert_line '| rewrite | 0 |'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  run tasks
-  assert_output --partial "$raw"
-  refute_output --partial 'fix(systemd)'
-}
-
-@test "--backlog: an untyped rewrite, a dup of itself, a dup of no listed row and a drop of a heading change nothing" {
-  sheet '' '- [ ] the menu flickers <!-- id:sc-4 -->\n- [ ] the save is slow <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n'
-  # sorted by text: jump (sc-6), menu (sc-4), save (sc-5)
-  answer '{"n": 1, "action": "rewrite", "row": "make the jump less floaty"}' '{"n": 2, "action": "dup", "id": "sc-4"}' \
-    '{"n": 3, "action": "dup", "id": "sc-99"}' '{"n": 4, "action": "drop", "why": "just the project name"}'
-  printf '%s\n' '- [ ] world <!-- id:sc-7 -->' '    - [ ] dust in the air' >>"$SHEET"
-  before="$(cat "$SHEET")"
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'rewrote 0, moved 0, dropped 0, kept 4, refused 1'
-  assert_equal "$(cat "$SHEET")" "$before"
-  grep -qx '   - dust in the air' "$NOTES_FIXTURE/prompt.txt" || fail "the child row never reached the model"
-}
-
-@test "--backlog --dry-run on the agent board: one line per command, the homes named, nothing written" {
-  echo '{"trackers": {"scratch": {"code": "sc"}, "other": {"code": "ot", "repo": "scratch"}}}' >"$PROJECT_MAP_FILE"
-  sheet '' ''
-  mkdir -p "$PROJ/scratch/agent"
-  printf '%s\n' '# scratch agent board' '' '## Inbox' '' '## Tasks' '- [ ] other needs a logo <!-- id:sc-6 -->' >"$PROJ/scratch/agent/README.md"
-  answer '{"n": 1, "action": "rewrite", "row": "feat(brand): a logo #size/s", "project": "other"}'
-  before="$(cat "$PROJ/scratch/agent/README.md")"
-  run "$TRIAGE" --dry-run --backlog --project scratch
-  assert_success
-  assert_line --regexp '^would run: notes ptask scratch --agent --exact edit --was --text .*id:sc-6'
-  assert_line 'would run: notes ptask scratch --agent move --project other sc-6'
-  grep -q 'other (in scratch)' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  assert_equal "$(cat "$PROJ/scratch/agent/README.md")" "$before"
-}
-
-@test "--backlog --dry-run keeps its answers; a second dry run and the apply reuse them, and the apply leaves a row new since alone" {
-  cache="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage/backlog-scratch.jsonl"
-  sheet '' '- [ ] the menu flickers on resize <!-- id:sc-4 -->\n- [ ] menu flicker again <!-- id:sc-5 -->\n- [ ] scratch <!-- id:sc-7 -->\n- [ ] audio pass <!-- id:sc-2 -->\n    - [ ] the gun is late\n- [ ] jump is floaty <!-- id:sc-3 -->\n'
-  # sorted by text: sc-2, sc-3, sc-5, sc-7, sc-4; a heading (sc-2) is never dropped, and the cache keeps it a keep
-  answer '{"n": 1, "action": "drop", "why": "a heading"}' '{"n": 2, "action": "keep"}' '{"n": 3, "action": "dup", "id": "sc-4"}' \
-    '{"n": 4, "action": "drop", "why": "a header, not a task"}' '{"n": 5, "action": "rewrite", "row": "fix(ui): the menu flickers on resize #size/s"}'
-  before="$(cat "$SHEET")"
-  run "$TRIAGE" --dry-run --backlog --project scratch
-  assert_success
-  assert_output --partial 'backlog: rewrote 1, moved 0, dropped 2, kept 2'
-  assert_output --partial "answers kept in $cache"
-  assert_equal "$(cat "$SHEET")" "$before"
-  [ "$(wc -l <"$cache")" = 5 ] || fail "$(cat "$cache")"
-  # A second dry run (one stopped at its budget, say) resumes: its answers come from the cache.
-  : >"$NOTES_FIXTURE/model.log"
-  run "$TRIAGE" --dry-run --backlog --project scratch
-  assert_success
-  assert_output --partial 'backlog: rewrote 1, moved 0, dropped 2, kept 2'
-  [ ! -s "$NOTES_FIXTURE/model.log" ] || fail "the second dry run asked the model again"
-  [ "$(wc -l <"$cache")" = 5 ]
-  # The apply writes what the dry run printed, though the model would now say drop. A row new or
-  # changed since has no reviewed answer, so it is left as it is with no model call, and the heading
-  # whose child went stays.
-  sed -i -e '/the gun is late/d' -e 's/jump is floaty/jump is too floaty/' "$SHEET"
-  printf '%s\n' '- [ ] zebra row <!-- id:sc-9 -->' >>"$SHEET"
-  answer '{"n": 1, "action": "drop", "why": "never asked"}' '{"n": 2, "action": "drop", "why": "never asked"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'backlog: rewrote 1, moved 0, dropped 2, kept 3'
-  assert_output --partial 'scratch (human): 2 rows new or changed since the dry run left as they are'
-  [ ! -s "$NOTES_FIXTURE/model.log" ] || fail "the apply asked the model $(wc -l <"$NOTES_FIXTURE/model.log") times"
-  [ ! -e "$cache" ] || fail "the apply left its cache"
-  run tasks
-  assert_output --regexp 'fix\(ui\): the menu flickers on resize #size/s .*id:sc-4'
-  assert_output --partial '- [ ] audio pass <!-- id:sc-2 -->'
-  assert_output --partial 'jump is too floaty'
-  refute_output --partial 'menu flicker again'
-  assert_output --partial 'zebra row'
-  run cat "$PROJ/scratch/agent/versions/v0.1.0.md"
-  assert_output --regexp '- \[x\] menu flicker again .*dup:sc-4'
-  assert_output --regexp '- \[x\] scratch .*dropped: triage: a header, not a task'
-}
-
-@test "--backlog: an apply whose write is refused keeps the cache, so the retry writes the reviewed verdict, not a new one" {
-  cache="${AGENTCTL_STATE_DIR:-$HOME/.local/state/agentctl}/inbox-triage/backlog-scratch.jsonl"
-  sheet '' '- [ ] the menu flickers on resize <!-- id:sc-4 -->\n'
-  answer '{"n": 1, "action": "rewrite", "row": "fix(ui): the menu flickers on resize #size/s"}'
-  run "$TRIAGE" --dry-run --backlog --project scratch
-  assert_success
-  # Replace the link, never write through it: it points at the built binary.
-  rm -f "$SANDBOX/bin/notes"
-  printf '#!/usr/bin/env bash\n[ "$1" = ptask ] && [[ " $* " == *" edit "* ]] && exit 1\nexec "%s" "$@"\n' "$NOTES_BIN" >"$SANDBOX/bin/notes"
-  chmod +x "$SANDBOX/bin/notes"
-  : >"$NOTES_FIXTURE/model.log"
-  run "$TRIAGE" --backlog --project scratch
-  assert_output --partial 'refused 1'
-  [ -s "$cache" ] || fail "the refused apply removed its cache"
-  ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  answer '{"n": 1, "action": "keep"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  [ ! -s "$NOTES_FIXTURE/model.log" ] || fail "the retry asked the model again"
-  [ ! -e "$cache" ] || fail "the apply left its cache"
-  run tasks
-  assert_output --regexp 'fix\(ui\): the menu flickers on resize #size/s .*id:sc-4'
-}
-
-@test "--backlog: by the rubric a raise tags a row up, an improvement leaves the agent board for improvements.md, a done closes; ideas.md is untouched" {
-  printf '# scratch - ideas\n\nmine, by hand\n' >"$PROJ/scratch/ideas.md"
-  cp "$PROJ/scratch/ideas.md" "$BATS_TEST_TMPDIR/ideas.before"
-  sheet '' ''
-  agent_board '- [ ] a: the save crashes on quit #low <!-- id:sc-1 -->\n- [ ] b: a glow on the menu like #12 #low <!-- id:sc-2 -->\n- [ ] c: ship the logo, done in #12 #low <!-- id:sc-3 -->\n- [ ] d: a bloom pass #requested #low <!-- id:sc-4 -->\n- [ ] e: prod is down #urgent <!-- id:sc-5 -->\n- [ ] f: polish the hud #low <!-- id:sc-6 -->\n    - [ ] the ammo count\n'
-  answer '{"n": 1, "action": "raise", "priority": "high", "why": "a fault every player hits"}' \
-    '{"n": 2, "action": "improvement", "why": "polish nobody asked for"}' \
-    '{"n": 3, "action": "done", "why": "says done in #12"}' \
-    '{"n": 4, "action": "improvement", "why": "a nice-to-have"}' \
-    '{"n": 5, "action": "raise", "priority": "high", "why": "lower it"}' \
-    '{"n": 6, "action": "improvement", "why": "a heading"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'backlog: rewrote 0, moved 0, dropped 0, kept 3, refused 0, raised 1, improvements 1, done 1'
-  # The rubric and each row's own priority reach the model; an untagged row shows none.
-  grep -q 'Not a row at all: a nice-to-have' "$NOTES_FIXTURE/prompt.txt" || fail "the rubric never reached the model"
-  grep -q 'Never add or guess one the words do not name' "$NOTES_FIXTURE/prompt.txt" || fail "the backlog call lost the file rule"
-  grep -qx '1. \[sc-1\] (#low) a: the save crashes on quit' "$NOTES_FIXTURE/prompt.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.txt")"
-  board="$PROJ/scratch/agent/README.md"
-  grep -q 'a: the save crashes on quit .*#high' "$board" || fail "$(cat "$board")"
-  grep -q 'a: the save crashes on quit .*#low' "$board" && fail "the raise kept #low"
-  grep -q '\[ \] d: a bloom pass' "$board" || fail "a #requested row became an improvement"
-  grep -q '\[ \] e: prod is down #urgent' "$board" || fail "a raise lowered a row"
-  grep -q '\[ \] f: polish the hud' "$board" || fail "a heading over child rows left the board"
-  grep -q '\[ \] b: a glow' "$board" && fail "the improvement stayed on the board"
-  run cat "$PROJ/scratch/agent/versions/v0.1.0.md"   # an agent board has no Version: line; its rows file under the human sheet's open version
-  assert_output --regexp 'b: a glow on the menu .*dropped: triage: improvement: kept in improvements.md'
-  assert_output --regexp 'c: ship the logo.*dropped: triage: done: says done in #12'
-  run cat "$PROJ/scratch/improvements.md"
-  assert_output --partial '- b: a glow on the menu like #12 ('
-  refute_output --partial '#low'
-  refute_output --partial 'bloom'
-  cmp "$PROJ/scratch/ideas.md" "$BATS_TEST_TMPDIR/ideas.before" || fail "ideas.md changed"
-}
-
-@test "--backlog: a row an open row waits on (#after/) is never dropped, closed done or made an improvement (negative control: one nobody waits on goes)" {
-  sheet '' ''
-  agent_board '- [ ] a: probe the api #low <!-- id:sc-1 -->\n- [ ] b: the adapter #after/sc-1 #low <!-- id:sc-2 -->\n- [ ] c: a stale idea #low <!-- id:sc-3 -->\n- [ ] d: polish the hud #low <!-- id:sc-4 -->\n- [ ] e: after the hud #after/sc-4 #low <!-- id:sc-5 -->\n- [ ] f: ship the logo #low <!-- id:sc-6 -->\n- [ ] g: after the logo #after/sc-6 #low <!-- id:sc-7 -->\n'
-  answer '{"n": 1, "action": "drop", "why": "stale"}' '{"n": 2, "action": "keep"}' '{"n": 3, "action": "drop", "why": "stale"}' \
-    '{"n": 4, "action": "improvement", "why": "polish"}' '{"n": 5, "action": "keep"}' '{"n": 6, "action": "done", "why": "shipped in #12"}' '{"n": 7, "action": "keep"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'dropped 1, kept 6'
-  assert_output --partial 'improvements 0, done 0'
-  assert_output --partial 'sc-1 kept: sc-2 wait on it (#after/sc-1)'
-  board="$PROJ/scratch/agent/README.md"
-  grep -q '\[ \] a: probe the api' "$board" || fail "a row sc-2 waits on was dropped"
-  grep -q '\[ \] d: polish the hud' "$board" || fail "a row sc-5 waits on became an improvement"
-  grep -q '\[ \] f: ship the logo' "$board" || fail "a row sc-7 waits on was closed done, which reads dropped"
-  grep -q '\[ \] c: a stale idea' "$board" && fail "the control row nobody waits on stayed"
-  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "an improvement was written for a waited-on row"
-}
-
 # Two open rows filed from two lines of one item are its passes, never each other's dup (ar-5824).
-@test "--backlog: a dup between two rows filed from differently worded lines of one item is kept; one from the same line or another item still drops" {
-  sheet '' ''
-  agent_board '- [ ] fix(ci): a CI focus pass #high <!-- id:sc-4 -->\n  was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-8\n- [ ] fix(ci): focus pass over the 65 CI rows, reds first #high <!-- id:sc-2 -->\n  was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): focus pass over the 32 notes rows, reds first #high <!-- id:sc-1 -->\n  was: fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass again #high <!-- id:sc-3 -->\n  was: fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n'
-  # sorted by text: a CI focus pass (sc-4), the 65 CI rows (sc-2), the 32 notes rows (sc-1), the notes again (sc-3)
-  answer '{"n": 1, "action": "dup", "id": "sc-2"}' '{"n": 2, "action": "dup", "id": "sc-1"}' '{"n": 3, "action": "keep"}' '{"n": 4, "action": "dup", "id": "sc-1"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'sc-2 kept: sc-1 is a sibling from sc-9, not its twin'
-  assert_output --partial 'dropped 2, kept 2'
-  board="$PROJ/scratch/agent/README.md"
-  grep -q '\[ \] fix(ci): focus pass over the 65 CI rows' "$board" || fail "the CI pass was dropped as the notes pass's dup"
-  grep -q '\[ \] fix(notes): focus pass over the 32 notes rows' "$board" || fail "the kept row went"
-  # NEGATIVE CONTROLS: sc-3 came from sc-1's own line, sc-4 from another item.
-  run grep -c '\[ \] fix(notes): the notes focus pass again\|\[ \] fix(ci): a CI focus pass' "$board"
-  assert_output 0
-}
-
-@test "--backlog: an improvement whose drop ptask refuses (open #of/ children) writes nothing to improvements.md (ar-5182; negative control: a childless row goes)" {
-  sheet '' ''
-  agent_board '- [ ] a: barrel roll and a chase camera #low <!-- id:sc-1 -->\n- [ ] b: the roll camera #of/sc-1 #low <!-- id:sc-2 -->\n- [ ] c: a glow on the menu #low <!-- id:sc-3 -->\n'
-  answer '{"n": 1, "action": "improvement", "why": "polish"}' '{"n": 2, "action": "keep"}' '{"n": 3, "action": "improvement", "why": "polish"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_output --partial 'refused: --exact drop'
-  assert_output --partial 'improvements 1'
-  board="$PROJ/scratch/agent/README.md"
-  grep -q '\[ \] a: barrel roll' "$board" || fail "the parent left the board"
-  grep -q '\[ \] c: a glow' "$board" && fail "the control row stayed on the board"
-  run cat "$PROJ/scratch/improvements.md"
-  assert_output --partial '- c: a glow on the menu ('
-  refute_output --partial 'barrel roll'
-}
-
-@test "--backlog: an improvement whose improvements.md write fails after the drop is reopened, not lost (ar-5182 review)" {
-  sheet '' ''
-  # A ready row (typed, briefed): the reopen puts it back through the board's door.
-  agent_board '- [ ] chore(ui): a glow on the menu #low <!-- id:sc-3 -->\n  goal: the menu glows\n  check: the menu test passes\n'
-  # a directory where the file goes: --check passes, the write after the drop cannot
-  mkdir -p "$PROJ/scratch/improvements.md"
-  answer '{"n": 1, "action": "improvement", "why": "polish"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_output --partial 'not written to improvements.md'
-  refute_output --partial 'improvements 1'
-  grep -q '\[ \] chore(ui): a glow on the menu' "$PROJ/scratch/agent/README.md" || fail "the row is in neither place"
-}
-
-@test "--backlog: health work is never an improvement: a stage criterion, a missing test and a CI fault with a number stay on the board, polish still leaves (ar-5401)" {
-  sheet '' ''
-  agent_board '- [ ] a: meet the prod stage standard #low <!-- id:sc-1 -->\n- [ ] b: add a bats case for the parser #low <!-- id:sc-2 -->\n- [ ] c: the nightly CI takes 14 min #low <!-- id:sc-3 -->\n- [ ] d: a glow on the menu #low <!-- id:sc-4 -->\n'
-  answer '{"n": 1, "action": "improvement", "why": "a nice-to-have"}' \
-    '{"n": 2, "action": "improvement", "why": "a nice-to-have"}' \
-    '{"n": 3, "action": "improvement", "why": "a nice-to-have"}' \
-    '{"n": 4, "action": "improvement", "why": "polish nobody asked for"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'kept 3, refused 0, raised 0, improvements 1'
-  board="$PROJ/scratch/agent/README.md"
-  grep -q '\[ \] a: meet the prod stage standard' "$board" || fail "the stage criterion left the board"
-  grep -q '\[ \] b: add a bats case' "$board" || fail "the missing test left the board"
-  grep -q '\[ \] c: the nightly CI' "$board" || fail "the CI fault left the board"
-  grep -q '\[ \] d: a glow' "$board" && fail "the polish stayed on the board"
-  run cat "$PROJ/scratch/improvements.md"
-  assert_output --partial '- d: a glow on the menu ('
-  refute_output --partial 'stage standard'
-  refute_output --partial 'bats case'
-  refute_output --partial 'nightly CI'
-}
-
-@test "--backlog: a verify pass's gap is never an improvement, its #from/ read off the was: line (ar-6520; negative control: another item's polish leaves)" {
-  sheet '' ''
-  mkdir -p "$HOME/.local/state/notes"
-  echo '{"ts":"2026-11-25T16:28:00-08:00","action":"item-added","from":"scratch","to":"queued","lane":"","text":"check(epics): verify sc-40 the menu epic","item":"verify-sc-40-2"}' >>"$HOME/.local/state/notes/ingest.jsonl"
-  agent_board '- [ ] fix(ui): the menu drops its focus ring #low #of/sc-40 <!-- id:sc-1 -->\n  was: fix(ui): the menu drops its focus ring #agent #from/verify-sc-40-2\n- [ ] fix(ui): a glow on the menu #low <!-- id:sc-2 -->\n  was: fix(ui): a glow on the menu #agent #from/sc-9\n'
-  answer '{"n": 1, "action": "improvement", "why": "a nice-to-have"}' \
-    '{"n": 2, "action": "improvement", "why": "polish nobody asked for"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'board work, not an improvement, kept'
-  assert_output --partial 'kept 1, refused 0, raised 0, improvements 1'
-  board="$PROJ/scratch/agent/README.md"
-  grep -q '\[ \] fix(ui): the menu drops its focus ring' "$board" || fail "the verify gap left the board"
-  grep -q '\[ \] fix(ui): a glow' "$board" && fail "the polish stayed on the board"
-  run cat "$PROJ/scratch/improvements.md"
-  refute_output --partial 'focus ring'
-}
-
 @test "session line: a health-work line with an improvement verdict stays where it is and files nothing (negative control: polish is kept)" {
   sheet '- [ ] chore(ui): meet the prod stage standard #agent #from/ab12cd34\n- [ ] chore(ui): a nicer empty state #agent #from/ab12cd34\n' ''
   answer '{"n": 1, "action": "improvement", "project": "scratch", "why": "a nice-to-have"}' \
@@ -881,62 +484,6 @@ keyed_row_left() {
   run inbox
   assert_output --partial 'meet the prod stage standard'
   refute_output --partial 'empty state'
-}
-
-@test "--backlog: the human's own board never loses a row to an improvement (negative control: the same answer on the agent board moves it)" {
-  sheet '' '- [ ] a glow on the menu #low <!-- id:sc-2 -->\n'
-  answer '{"n": 1, "action": "improvement", "why": "polish nobody asked for"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'kept 1, refused 0, raised 0, improvements 0'
-  run tasks
-  assert_output --partial '- [ ] a glow on the menu'
-  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "a human row became an improvement"
-  sheet '' ''
-  agent_board '- [ ] a glow on the menu #low <!-- id:sc-2 -->\n'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  assert_output --partial 'improvements 1'
-}
-
-@test "--backlog --report: the dry run's kept answers by verdict, the old rows, and counts that add up to the rows read; nothing written" {
-  sheet '' '- [ ] the human list row <!-- id:sc-9 -->\n'
-  agent_board '- [ ] a: the save crashes on quit #low <!-- id:sc-1 -->\n- [ ] b: a glow on the menu | bright #low <!-- id:sc-2 -->\n- [ ] c: the save crash again #low <!-- id:sc-3 -->\n- [ ] d: old and fine #low <!-- id:sc-4 filed:2026-01-02 -->\n'
-  answer '{"n": 1, "action": "raise", "priority": "high", "why": "a fault every player hits"}' \
-    '{"n": 2, "action": "improvement", "why": "polish nobody asked for"}' \
-    '{"n": 3, "action": "dup", "id": "sc-1"}'
-  run "$TRIAGE" --backlog --report
-  assert_success
-  assert_output --partial 'Open rows read: 5 (agent 4, human 1) on 1 projects. Judged: 0. Not judged yet: 5.'
-  # The human board's call gets the same canned answers: its one row is raised too.
-  run "$TRIAGE" --dry-run --backlog --project scratch
-  assert_success
-  before="$(cat "$PROJ/scratch/agent/README.md")"
-  : >"$NOTES_FIXTURE/model.log"
-  run "$TRIAGE" --backlog --report
-  assert_success
-  [ ! -s "$NOTES_FIXTURE/model.log" ] || fail "the report asked the model"
-  assert_equal "$(cat "$PROJ/scratch/agent/README.md")" "$before"
-  [ ! -e "$PROJ/scratch/improvements.md" ] || fail "the report wrote an improvement"
-  # d had no answer: not judged, and the 4 judged plus it make the 5 read.
-  assert_output --partial 'Judged: 4. Not judged yet: 1.'
-  assert_line '| raise | 2 |'
-  assert_line '| improvement | 1 |'
-  assert_line '| dup | 1 |'
-  assert_line '| not judged yet | 1 |'
-  assert_line '| scratch | sc-1 | agent | a: the save crashes on quit | #high: a fault every player hits |'
-  assert_line '| scratch | sc-2 | agent | b: a glow on the menu / bright | polish nobody asked for |'
-  assert_line '| scratch | sc-3 | agent | c: the save crash again | dup of sc-1 |'
-  assert_line --regexp '^## Agent rows open since before .* \(1\)$'
-  assert_line '| scratch | sc-4 | 2026-01-02 | d: old and fine | not judged yet |'
-  # A row changed since its answer counts as not judged: the apply would leave it too.
-  sed -i 's/a: the save crashes on quit/a: the save crashes on exit/' "$PROJ/scratch/agent/README.md"
-  run "$TRIAGE" --backlog --report
-  assert_output --partial 'Judged: 3. Not judged yet: 2.'
-  # --project limits it to one board: another project's rows and answers stay out.
-  run "$TRIAGE" --backlog --report --project nosuch
-  assert_success
-  assert_output --partial 'Open rows read: 0 (agent 0, human 0) on 0 projects. Judged: 0. Not judged yet: 0.'
 }
 
 @test "a bare --report is the intake report, --report with --priority is refused, and neither asks a model" {
@@ -993,4 +540,16 @@ keyed_row_left() {
   assert_success
   assert_line --regexp ' moved outbox -> scratch.*: chore\(build\): drop the old cache.*\[#p: tag\]$'
   assert_line --regexp ' filed sc-1 scratch.*\[typed\]$'
+}
+
+@test "inboxes past 128 KB together still reach the model: the sweep never passes them as one argument" {
+  # other sorts before scratch, so its 200 lines of 800 bytes are already gathered when scratch's line joins them.
+  local pad; pad=$(printf 'x%.0s' {1..800})
+  { printf '# other\n\nVersion: v0.1.0\n\n## Inbox\n'; for i in $(seq 200); do printf -- '- the other line %s %s\n' "$i" "$pad"; done; printf '\n## Tasks\n\n'; } >"$PROJ/other/README.md"
+  sheet '- the gun sound is off since the top-down patch\n' ''
+  answer '{"n": 1, "action": "skip"}'
+  run "$TRIAGE"
+  refute_output --partial 'Argument list too long'
+  grep -q 'the other line 1 ' "$NOTES_FIXTURE/prompt.1.txt" || fail "other's inbox never reached the model: $output"
+  grep -q 'gun sound' "$NOTES_FIXTURE/prompt.1.txt" || fail "scratch's line never reached the model: $output"
 }

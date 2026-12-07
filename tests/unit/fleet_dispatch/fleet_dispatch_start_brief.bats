@@ -78,6 +78,32 @@ load 'common'
   refute_output --partial 'dropped'
 }
 
+# ar-7884: ar-3360 and ar-3430 were cancelled by their sessions as a duplicate and as done, and reap
+# un-started their rows, back to Next up.
+@test "a board item a session cancelled as a duplicate drops its row with the cancel_why; a plain cancel hands it back" {
+  game_ready
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
+  # NEGATIVE CONTROL: a cancel with no --as is a run's end, so the row goes back to be judged again.
+  CLAUDE_CODE_SESSION_ID=sess-9 agent-queue cancel gm-1 --why "duplicate of gm-0"
+  run cmd_reap
+  assert_output --partial 'un-started game: gm-1 (queue item gm-1 ended cancelled)'
+  grep -qF -- '- [ ] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "plain cancel did not un-start the row"
+  # The same cancel said as a duplicate drops it with the why, and records no failure.
+  f=$(ls "$AGENT_QUEUE_DIR"/done/*/*-gm-1.md)
+  sed -i '/^cancel_why: /a cancel_as: duplicate' "$f"
+  sed -i 's/- \[ \] fix crash on load/- [\/] fix crash on load/' "$NOTES_FIXTURE/rows.game.agent"
+  : > "$NOTES_FIXTURE/calls.log"; : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'dropped game: gm-1 (queue item gm-1 cancelled: duplicate of gm-0)'
+  grep -qF -- 'dropped: duplicate of gm-0' "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started"
+  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a duplicate was recorded failed"
+  run cmd_reap
+  refute_output --partial 'dropped'
+}
+
 @test "an answered ask drops the row too, but a return that names an ask, or an ask mentioned mid-why, hands it back" {
   game_ready
   run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
@@ -149,7 +175,7 @@ load 'common'
   assert_output --partial 'unjudged  game (beta) human: fix crash on load'
 }
 
-@test "ask_failed_rows: a row at DISPATCH_FIX_TRIES failures gets one ask with their reasons, is gated on it, and its hold ends" {
+@test "ask_failed_rows: a row at DISPATCH_FIX_TRIES failures joins the decision sheet with their reasons, is gated on its line, and its hold ends (plan naur P4)" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): crash on load $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] fix(game): one failure $T <!-- id:gm-2 -->"
@@ -159,29 +185,29 @@ load 'common'
   f gm-1 'queue item gm-1 ended failed, timeout'; f gm-1 'started 72h with no queue item'
   f gm-2 'queue item gm-2 ended failed'
   f gm-3 'x'; f gm-3 'y'
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo ask1; exit 0'
+  sheet_asks
   run ask_failed_rows
   assert_success
-  assert_output 'asked about game: gm-1 (failed 2 times, ask ask1)'
-  # the ask carries both reasons and is a gate the judge answers, with retry and drop
+  assert_output 'asked about game: gm-1 (failed 2 times, decision sheet sheet1)'
+  # one line on one sheet, an approval only the human answers, recommended to start, with both reasons; no drop option
   local post; post=$(grep '^agent-ask post' "$NOTES_FIXTURE/calls.log")
-  [[ $post == *'--kind gate --project game'* ]] || fail "not a gate for game: $post"
-  [[ $post == *'retry=judge the row again and start it, with 2 more tries|drop=drop the row from the board'* ]] || fail "options: $post"
-  [[ $post == *'queue item gm-1 ended failed, timeout; started 72h with no queue item'* ]] || fail "reasons: $post"
-  [[ $post == *'Start board row gm-1 again after its last 2 runs failed?'* ]] || fail "question: $post"
+  [[ $post == *'--kind approval --project game'* ]] || fail "not an approval for game: $post"
+  [[ $post != *'drop='* ]] || fail "offers a drop: $post"
   [ "$(grep -c '^agent-ask post' "$NOTES_FIXTURE/calls.log")" = 1 ] || fail "asked about a row under the limit or started"
-  grep -q '#ask/ask1/retry <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "row not gated on the ask"
-  assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r '"\(.key) \(.verdict) \(.ask)"')" 'gm-1 cleared ask1'
+  grep -q '^context: .* - gm-1 (start): its last 2 runs failed: queue item gm-1 ended failed, timeout; started 72h with no queue item; ' "$HOME/.agent/asks/game/sheet1.md" ||
+    fail "line: $(cat "$HOME/.agent/asks/game/sheet1.md")"
+  grep -q '#ask/sheet1/line <!-- id:gm-1 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "row not gated on its line"
+  assert_equal "$(tail -1 "$FLEET_DISPATCH_DIR/verdicts.jsonl" | jq -r '"\(.key) \(.verdict) \(.ask)"')" 'gm-1 cleared sheet1'
   # the gate holds it now, not the failures, and a second pass asks nothing
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-3'
   : > "$NOTES_FIXTURE/calls.log"
   run ask_failed_rows
   assert_output ''
-  run grep -c '^agent-ask post' "$NOTES_FIXTURE/calls.log"
+  run grep -cE '^agent-ask (post|line)' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
 
-@test "ask_failed_rows: an ask that does not post leaves the hold; a gate that fails cancels the ask and the row is judged again" {
+@test "ask_failed_rows: a sheet that does not post, or a row the board will not gate, keeps the hold, and a sheet left with no row is cancelled" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] fix(game): crash on load $T <!-- id:gm-1 -->"
   mkdir -p "$FLEET_DISPATCH_DIR"
@@ -191,15 +217,27 @@ load 'common'
   run ask_failed_rows
   assert_success
   assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
-  grep -q 'the ask for game agent row gm-1 did not post' "$FLEET_DISPATCH_DIR/log.md" || fail "no log line"
-  # a board that will not take the tag: the ask is cancelled, and the row goes back to the judge
-  stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo ask2; exit 0'
+  grep -q 'ask_failed_rows: game agent row gm-1 did not join its board.s decision sheet' "$FLEET_DISPATCH_DIR/log.md" || fail "no log line"
+  # a board that will not take the tag: the new sheet is cancelled, and the hold stays for the next reap to retry
+  sheet_asks
   mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes-real"
   stub notes '[[ " $* " == *" tag "* ]] && exit 1; exec notes-real "$@"'
   run ask_failed_rows
   assert_success
-  grep -q '^agent-ask cancel ask2' "$NOTES_FIXTURE/calls.log" || fail "ask not cancelled"
-  assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" ''
+  grep -q '^agent-ask cancel sheet1' "$NOTES_FIXTURE/calls.log" || fail "sheet not cancelled"
+  assert_equal "$(judged_keys | awk -F'\t' '$4 == "*" { print $3 }')" 'gm-1'
+  run jq -r 'select(.verdict == "cleared") | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  assert_output ''
+  # an open sheet on the board: the gate goes on before the line, so a refused tag leaves no line on it
+  row game agent gm-7 "- [ ] fix(game): on the sheet $T #ask/sheet9/line <!-- id:gm-7 -->"
+  printf 'id: sheet9\nstatus: pending\nquestion: Decision sheet: x\ncontext: c - gm-7 (leave): y\n' > "$HOME/.agent/asks/game/sheet9.md"
+  : > "$NOTES_FIXTURE/calls.log"
+  run ask_failed_rows
+  assert_success
+  run grep -E '^agent-ask (line|post)' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  run grep -c 'gm-1' "$HOME/.agent/asks/game/sheet9.md"
+  assert_output 0
 }
 
 @test "ask_failed_rows: a row whose done item's PR merged is closed on merge proof, not asked about; a failed run's open PR does not hold it (ar-4678)" {

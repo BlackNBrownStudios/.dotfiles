@@ -20,19 +20,23 @@ plan_store_ready 2>/dev/null || true
 # mode=count prints "done \t total \t first unchecked"; mode=list prints "state \t name" per
 # phase in file order, state one of done, deferred, open. With sup=1 (a superseded plan, plan_superseded)
 # an unchecked phase is another plan's now: it counts as done, and lists as deferred.
+# With multi=1, list reads many files and leads each line with "file \t"; supf names a file listing the
+# superseded ones (sup per file), so one pass reads every plan (epic_plans).
 _PLAN_PHASES_AWK='
+  BEGIN { if (supf != "") while ((getline l < supf) > 0) S[l] = 1 }
+  FNR == 1 { inp = 0; pre = (multi ? FILENAME "\t" : ""); if (supf != "") sup = (FILENAME in S) }
   /^## / { inp = ($0 ~ /^## Phases([[:space:]]|$)/); next }
   !inp { next }
   /^[-*] \[[xX-]\] / {
     d++; t++
     if (mode == "list") { n = $0; st = (n ~ /^[-*] \[-\] / ? "deferred" : "done")
-      sub(/^[-*] \[[xX-]\] /, "", n); gsub(/\t/, " ", n); printf "%s\t%s\n", st, n }
+      sub(/^[-*] \[[xX-]\] /, "", n); gsub(/\t/, " ", n); printf "%s%s\t%s\n", pre, st, n }
     next
   }
   /^[-*] \[ \] / {
     t++; n = $0; sub(/^[-*] \[ \] /, "", n); gsub(/\t/, " ", n)
-    if (sup) { d++; if (mode == "list") printf "deferred\t%s\n", n; next }
-    if (mode == "list") printf "open\t%s\n", n
+    if (sup) { d++; if (mode == "list") printf "%sdeferred\t%s\n", pre, n; next }
+    if (mode == "list") printf "%sopen\t%s\n", pre, n
     if (nx == "") nx = n
   }
   END { if (mode == "count" && t) printf "%d\t%d\t%s\n", d, t, (nx == "" ? "-" : nx) }'
@@ -54,8 +58,11 @@ plan_has_open_phase() {
 
 # plan_superseded <plan file> -> succeeds when the first line under its `# ` title says `Superseded by`
 # (`~/.local/src/docs/planning.md`, Phases), in any case: its open phases are another plan's now.
+# _PLAN_SUP_AWK prints each superseded file of those it reads, so one pass judges many (epic_plans).
+_PLAN_SUP_AWK='FNR == 1 { t = 0; seen = 0 } seen { next } !t { t = /^# /; next } /^[[:space:]]*$/ { next }
+  { seen = 1; if (tolower($0) ~ /^[>*_ ]*superseded by/) print FILENAME }'
 plan_superseded() {
-  [ -f "$1" ] && awk '!t { t = /^# /; next } /^[[:space:]]*$/ { next } { s = tolower($0) ~ /^[>*_ ]*superseded by/; exit } END { exit !s }' "$1"
+  [ -f "$1" ] && [ -n "$(awk "$_PLAN_SUP_AWK" "$1")" ]
 }
 
 # plan_left <plan file> -> how many phases are not done yet (0 once all are, and for a superseded plan), or
@@ -95,14 +102,17 @@ plan_phase_key() {
 
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
-# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand).
+# `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
+# replays a landed phase's task word for word and owns no phase, so its task never names the plan
+# (a canary is filed with no `plan:` field, so that branch needs no guard).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
-PLAN_ITEMS_JQ='def names_plan($p): ($p | split("/") | last) as $b
-  | (((.plan // "") | split("/") | last) == $b) or ((.task // "") | contains("/" + $b));
+PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
+  def names_plan($p): ($p | split("/") | last) as $b
+  | (((.plan // "") | split("/") | last) == $b) or ((replay | not) and ((.task // "") | contains("/" + $b)));
   def holds_plan($p): ($p | split("/") | last) as $b
   | (((.plan // "") | split("/") | last) == $b)
-    or ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
-         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0);'
+    or ((replay | not) and ([(.task // "") | match("(?i)\\bphase [^\\s:,]+ of (the plan )?([~/][^\\n]*)"; "g").captures[1].string
+         | (index("/" + $b)) as $i | select($i != null and (.[:$i] | test("[:;] |\\.md ") | not))] | length > 0));'
 # A jq def, the one rule for who owns a started board row, read by fleet-dispatch's orphan pass and fleet-bench's
 # board_orphan_started so the two agree (ar-6517): an item of $items (active items plus plan_gated_rows) on its lane
 # names it as its `row` or the board:<project>:<id> it came from, or in its `takes` (either lane); or it is a plan
@@ -187,7 +197,7 @@ plan_session_phases() {
 
 # plan_epic <plan file> -> the `<code>-<N>` of the plan's lowercase `epic:` line, or nothing. An
 # `epic: new` proposal reads as the epic inbox-triage filed or joined it to (plan_epic_verdict), and
-# as nothing while it waits or once it was dropped.
+# as nothing while it waits or once it was dropped. epic_plans applies the same rule to many plans at once.
 plan_epic() {
   local id v
   id=$(_epic_line epic "$1")
@@ -269,26 +279,40 @@ plan_epic_tag() { printf '#plan/%s\n' "$(basename "$1" .md)"; }
 # "none" when nothing was proposed, "unknown" when the record could not be read (notes missing or
 # failing: it exits 1 with "no event in the record matches" only when nothing matched). Nothing for a
 # plan with no `epic: new` line.
-plan_epic_verdict() {
-  [ -n "$(plan_epic_new "$1")" ] || return 0
-  local tag log rc
-  tag=$(plan_epic_tag "$1")
-  log=$(notes log --trace "$tag" --json 2>&1)
+plan_epic_verdict() { plan_epic_verdicts "$1" | cut -f2-; }
+
+# plan_epic_verdicts <plan file>... -> "file \t verdict" (plan_epic_verdict) for each plan with an `epic: new`
+# line, from one read of the record: many plans trace the tags' shared prefix `#plan/`, whose events hold
+# every one of theirs, and each verdict reads only the events whose words hold its own tag. A trace per
+# plan was 0.47 s each, ten of them on every fleet-bench epics read (ar-7871).
+plan_epic_verdicts() {
+  local f files=() tags=() trace log rc v
+  for f; do
+    [ -n "$(plan_epic_new "$f")" ] || continue
+    files+=("$f"); tags+=("$(plan_epic_tag "$f")")
+  done
+  [ "${#files[@]}" -gt 0 ] || return 0
+  if [ "${#files[@]}" -eq 1 ]; then trace=${tags[0]}; else trace='#plan/'; fi
+  log=$(notes log --trace "$trace" --json 2>&1)
   rc=$?
   if [ "$rc" -ne 0 ]; then
-    if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then echo none; else echo unknown; fi
+    if [ "$rc" -eq 1 ] && [[ "$log" == "no event in the record matches"* ]]; then v=none; else v=unknown; fi
+    for f in "${files[@]}"; do printf '%s\t%s\n' "$f" "$v"; done
     return 0
   fi
-  jq -rsc --arg t "$tag" '
-    map(select(any((.text // "") | splits("\\s+"); . == $t)))
-    | if length == 0 then "none" else
-        (map(select((.action == "dup" and (.id // "") != "")
-                 or (.action == "added" and (.lane // "") != "" and (.id // "") != "" and (.text | test("(^|\\s)epic\\(")))
-                 or .action == "dropped")) | last) as $v
-        | if $v == null then "pending"
-          elif $v.action == "dropped" then "dropped \($v.why // "no why")"
-          else "epic \($v.id)" end
-      end' <<<"$log" 2>/dev/null || echo unknown
+  # shellcheck disable=SC2016  # literal jq
+  jq -rsc --args 'def verdict($t): map(select((.text // "") | contains($t) and any(splits("\\s+"); . == $t)))
+      | if length == 0 then "none" else
+          (map(select((.action == "dup" and (.id // "") != "")
+                   or (.action == "added" and (.lane // "") != "" and (.id // "") != "" and (.text | test("(^|\\s)epic\\(")))
+                   or .action == "dropped")) | last) as $v
+          | if $v == null then "pending"
+            elif $v.action == "dropped" then "dropped \($v.why // "no why")"
+            else "epic \($v.id)" end
+        end;
+    $ARGS.positional as $a | ($a | length / 2) as $n
+    | range(0; $n) as $i | "\($a[$i])\t" + verdict($a[$n + $i])' "${files[@]}" "${tags[@]}" <<<"$log" 2>/dev/null \
+    || for f in "${files[@]}"; do printf '%s\tunknown\n' "$f"; done
 }
 
 # plan_epic_settle <plan file> <id>: the plan's `epic: new` line becomes `epic: <id>`, so the epic reads
@@ -311,13 +335,12 @@ plan_epic_settle() {
 
 # epic_plans -> one JSON line per plan whose `epic:` line names an epic: {file, epic, phases}, from
 # the colon-separated PLAN_DIRS (grep -r skips ~/.agent/plans' project links into _live).
-# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here. About seven forks a plan
-# over 400 plans was 3.5s serial: the files are split into PLAN_JOBS contiguous chunks read side by side
-# (output order unchanged), and one jq builds every line from tab-separated file, epic and phases (ar-1737).
-: "${PLAN_JOBS:=8}"
+# fleet-bench epics and fleet-dispatch take_epic both read an epic's plans here. Each parser makes one
+# pass over every plan (_PLAN_SUP_AWK, _EPIC_LINE_AWK, _PLAN_PHASES_AWK) and one jq numbers every phase
+# list (PHASE_LIST_JQ); an `epic: new` plan takes its verdict from one record read (plan_epic_verdicts).
+# Five forks a plan, chunked side by side, was 4.7 s over 655 plans (ar-1737, ar-7871).
 epic_plans() {
-  local d f e seen=" " dirs files=() tmp i n=$PLAN_JOBS size pids=()
-  [[ "$n" =~ ^[1-9][0-9]*$ ]] || n=8
+  local d f seen=" " dirs files=() noid=() tmp rc=0
   IFS=: read -ra dirs <<<"$PLAN_DIRS"
   for d in "${dirs[@]}"; do
     [ -d "$d" ] || continue
@@ -329,19 +352,22 @@ epic_plans() {
   done
   [ "${#files[@]}" -gt 0 ] || return 0
   tmp=$(mktemp -d) || return 1
-  size=$(( (${#files[@]} + n - 1) / n ))
-  for ((i = 0; i < n; i++)); do
-    ( for f in "${files[@]:i*size:size}"; do
-        e=$(plan_epic "$f"); [ -n "$e" ] || continue
-        printf '%s\t%s\t%s\n' "$f" "$e" "$(plan_phase_list "$f")"
-      done >"$tmp/$i" ) &
-    pids+=("$!")
-  done
-  wait "${pids[@]}"
-  # a plan whose phase list came back empty is skipped on its own, as before; it never ends the stream
-  for ((i = 0; i < n; i++)); do cat "$tmp/$i"; done |
-    jq -cR 'split("\t") | select((.[2] // "") != "") | {file: .[0], epic: .[1], phases: (.[2] | fromjson)}'
+  awk "$_PLAN_SUP_AWK" "${files[@]}" >"$tmp/sup"
+  awk -v k=epic -v multi=1 "$_EPIC_LINE_AWK" "${files[@]}" >"$tmp/epic"
+  # a plan with no epic id may name one through its `epic: new` verdict (plan_epic)
+  # the ids are read in BEGIN, not by NR == FNR: with no id at all that test would hold for the list too
+  mapfile -t noid < <(printf '%s\n' "${files[@]}" | awk -v ef="$tmp/epic" \
+    'BEGIN { while ((getline l < ef) > 0) { split(l, a, "\t"); id[a[1]] = 1 } } !($0 in id)')
+  plan_epic_verdicts "${noid[@]}" \
+    | awk -F'\t' '$2 ~ /^epic / { sub(/^epic /, "", $2); print $1 "\t" $2 }' >>"$tmp/epic"
+  awk -v mode=list -v multi=1 -v supf="$tmp/sup" "$_PLAN_PHASES_AWK" "${files[@]}" >"$tmp/phases"
+  printf '%s\n' "${files[@]}" | jq -cRn --rawfile ep "$tmp/epic" --rawfile ph "$tmp/phases" "$PHASE_LIST_JQ"'
+    def tsv2: index("\t") as $i | [.[:$i], .[$i + 1:]];
+    ($ep | split("\n") | map(select(. != "") | tsv2 | {key: .[0], value: .[1]}) | from_entries) as $E
+    | (reduce ($ph | split("\n")[] | select(. != "") | tsv2) as $l ({}; .[$l[0]] += [$l[1]])) as $P
+    | inputs | select($E[.] != null) | {file: ., epic: $E[.], phases: ($P[.] // [] | phase_list)}' || rc=$?
   rm -rf -- "$tmp"
+  return "$rc"
 }
 
 # plan_rows <plan file> -> each `<code>-<N>` on the plan's lowercase `rows:` line, one a line: the
@@ -634,11 +660,14 @@ brief_epic() { _epic_line Epic "$1"; }
 
 # _epic_line <key> [<file>]: the one parse of an epic id after `<key>:`, outside code fences, so an
 # example in a fence is no epic. Reads stdin with no file: plan-standard.sh holds the plan as text.
+# With multi=1 it reads every file given and prints "file \t id" for each that has one (epic_plans).
+_EPIC_LINE_AWK='FNR == 1 { f = 0; got = 0 } got { next } /^```/ { f = !f; next } f { next }
+  $0 ~ "^" k ":[ \t]*[a-z0-9]+-[0-9]+([^0-9]|$)" {
+    sub("^" k ":[ \t]*", ""); match($0, /^[a-z0-9]+-[0-9]+/); id = substr($0, 1, RLENGTH)
+    if (multi) { print FILENAME "\t" id; got = 1 } else { print id; exit } }'
 _epic_line() {
   [ $# -lt 2 ] || [ -f "$2" ] || return 1
-  awk -v k="$1" '/^```/ { f = !f; next } f { next }
-    $0 ~ "^" k ":[ \t]*[a-z0-9]+-[0-9]+([^0-9]|$)" {
-      sub("^" k ":[ \t]*", ""); match($0, /^[a-z0-9]+-[0-9]+/); print substr($0, 1, RLENGTH); exit }' "${@:2}"
+  awk -v k="$1" "$_EPIC_LINE_AWK" "${@:2}"
 }
 
 # plan_phase_list <plan file> -> one compact JSON array [{state, name, n}] in file order, [] when
@@ -651,15 +680,17 @@ _epic_line() {
 # Lowercase only: `P2P sync` is a phase with a place.
 # The phases below it keep their numbers, so adding a 1b to a plan whose phases are
 # queued shifts no item (lesson 2026-11-09, `phases: 6` read as the ticked "5").
-plan_phase_list() {
-  { [ -f "$1" ] && awk -v mode=list -v sup="$(_plan_sup "$1")" "$_PLAN_PHASES_AWK" "$1"; } \
-    | jq -cRn '[inputs | split("\t") | {state: .[0], name: (.[1:] | join(" "))}]
+# shellcheck disable=SC2016  # literal jq; epic_plans applies it to many plans in one jq
+PHASE_LIST_JQ='def phase_list: map(split("\t") | {state: .[0], name: (.[1:] | join(" "))})
       | reduce .[] as $p ({pos: 0, out: []};
           (($p.name | capture("^(?<l>[0-9]+[a-z])[.:)]") | .l) // ($p.name | capture("^[Pp](?<l>[0-9]+[a-z])([^0-9A-Za-z]|$)") | .l) // null) as $sub
           | (($p.name | capture("^[Pp](?<l>[0-9]+)([^0-9A-Za-z]|$)") | .l | tonumber) // null) as $lab
           | if $sub != null then .out += [$p + {n: $sub}]
             else .pos += 1 | .out += [$p + {n: ($lab // .pos)}] end)
-      | .out'
+      | .out;'
+plan_phase_list() {
+  { [ -f "$1" ] && awk -v mode=list -v sup="$(_plan_sup "$1")" "$_PLAN_PHASES_AWK" "$1"; } \
+    | jq -cRn "$PHASE_LIST_JQ"'[inputs] | phase_list'
 }
 
 # The approved-plan ledger: one JSON line per approval, written only by the ExitPlanMode hook

@@ -1,46 +1,7 @@
 #!/usr/bin/env bash
-# agentctl-inbox-triage lib: the --size and --link passes.
+# agentctl-inbox-triage lib: the --link pass.
 # Functions only, sourced by .local/bin/agentctl-inbox-triage, which owns the globals they read and the
 # passes that call them. No top-level side effect, so the sourcing order does not matter.
-
-# size_batch <project> <lane> <batch json>: one call gives each row its points, and `ptask tag`
-# writes each (`--add pts/<n>`, which also sets the row's #size/ to their band).
-size_batch() {
-  local p="$1" lane="$2" batch="$3" listing n pts
-  local -a ids
-  mapfile -t ids < <(jq -r '.[] | .id' <<<"$batch")
-  listing="$(jq -r 'to_entries[] | "\(.key + 1). [\(.value.id)] \(.value.text)" + (([.value.details[] | select(. != "")]) as $d | if ($d | length) > 0 then "\n   " + ($d[:4] | join("\n   ")) else "" end)' <<<"$batch" | cut -c1-300)"
-  ask "$SIZE_PROMPT" "${#ids[@]}" "$p ($lane) size" "$INBOX_SIZE_CMD" sized || return
-  answered "$p ($lane) size" || return 1
-  local -a seen=()
-  while IFS=$'\x1f' read -r n pts; do
-    [ "$n" -ge 1 ] 2>/dev/null && [ "$n" -le "${#ids[@]}" ] || continue
-    case "$pts" in 1|2|3|5|8|13) ;; *) continue ;; esac   # off the scale: the row is left
-    [ -z "${seen[n]:-}" ] || continue   # one answer per row
-    seen[n]=1
-    # The chain event log names the writer inbox-size, as --priority does.
-    AGENTCTL_NAME=inbox-size \
-      pt "$p" "$lane" tag --add "pts/$pts" "${ids[n - 1]}" && SCORED=$((SCORED + 1))
-  done < <(sed -n '/^INBOX-TRIAGE-START$/,/^INBOX-TRIAGE-END$/p' <<<"$OUT" | sed '1d;$d' | jq -rR "$SIZE_JQ")
-  for ((n = 1; n <= ${#ids[@]}; n++)); do [ -n "${seen[n]:-}" ] || KEPT=$((KEPT + 1)); done
-  return 0
-}
-
-# The --size pass: every managed board's open top-level rows with no points (epics excepted: an
-# epic weighs what its leaves do; child steps too, as --link skips them), in batches, the boards
-# with the most such rows first. A row's old #size/, a hand-set one included, is in its text the
-# model reads, and the points replace it: the stamp from machine load was no estimate.
-size_pass() {
-  local board rows
-  read_board || return 1
-  board="$(managed_board <<<"$BOARD")"
-  # shellcheck disable=SC2016 # jq source, not shell
-  rows="$(jq -c --arg only "$ONLY" '[.rows[]
-    | select((.lane == "human" or .lane == "agent") and .id != null and (.state == "open" or .state == "doing")
-             and .type != "epic" and .points == null and (.raw | test("^\\s") | not)
-             and ($only == "" or .project == $only))]' <<<"$board")"
-  lane_batches size_batch "$rows"
-}
 
 # link_cache <project>: the answers a --link --dry-run got, one `{lane, raw, system, of, epic}`
 # per line. The next run reuses each whose row is still byte for byte the same, so the apply

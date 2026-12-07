@@ -18,8 +18,6 @@ ExecStartPost=-/bin/sh -c '[ -e "$$RUNTIME_DIRECTORY/holder" ] || exit 0; exec %
 # The flake score over that ledger (hub-cases score writes ~/.local/state/ci/flake.json). A reader of
 # flake.json older than 36 h reads it as stale (docs/operations/test-ledger.md).
 ExecStartPost=-/bin/sh -c '[ -e "$$RUNTIME_DIRECTORY/holder" ] || exit 0; exec %h/.local/bin/hub-cases score'
-# One fix row per new flip of a case the quarantine does not hold, from that score (hub-cases flips).
-ExecStartPost=-/bin/sh -c '[ -e "$$RUNTIME_DIRECTORY/holder" ] || exit 0; exec %h/.local/bin/hub-cases flips'
 StandardOutput=null
 StandardError=journal
 TimeoutStartSec=600

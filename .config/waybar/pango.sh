@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034  # the colours are for the scripts that source this
-# pango.sh - markup helpers for the waybar load, work chain, health, webcam and printer chips (load.sh, chain.sh, health.sh, webcam.sh, printer.sh). The
+# pango.sh - markup helpers for the waybar load, work chain, health, trader, webcam and printer chips (load.sh, chain.sh, health.sh, trader.sh, webcam.sh, printer.sh). The
 # Prometheus reader they share with the hub board is .local/lib/prom.sh.
 
 # Bar theme (Jackie Brown) colours, the set fleet_pulse.sh uses: the pale Catppuccin

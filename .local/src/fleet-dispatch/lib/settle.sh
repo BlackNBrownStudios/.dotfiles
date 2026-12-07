@@ -55,6 +55,9 @@ claude_rows() { jq -c 'select((.harness // "claude") == "claude")' 2>/dev/null; 
 # holds its item and its session: parking only takes it off the boards). Fails when agent-ask cannot be read.
 open_asks() { agent-ask list --all --open 2>/dev/null; }
 
+# ask_show <id> -- the ask as agent-ask show prints it, any answerer's; fails when there is none.
+ask_show() { agent-ask show "$1" </dev/null 2>/dev/null; }
+
 # past_reap_grace <started> -- exit 0 once an item started at least DISPATCH_REAP_GRACE seconds ago, or records
 # no start (a requeued item): date -d "" reads as today's midnight, so for DISPATCH_REAP_GRACE after midnight
 # such an item read as just started and reap left it (fleet_dispatch_reap_partial.bats red at 00:02 UTC).
@@ -240,7 +243,7 @@ file_row() {
   if intake_held; then stall_row "$2" "$3"; return 0; fi
   row=$(item_board_row "$2")
   if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
-  else b=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_board "$sheet"); sheet=${b:-$sheet}
+  else b=$(project_board "$sheet"); sheet=${b:-$sheet}
   fi
   ef=$(mktemp) || ef=/dev/null
   out=$(np "$prof" ptask "$sheet" "${lane[@]}" add "$3" "${det[@]}" --origin fleet-dispatch "${why[@]}" 2>"$ef") || rc=$?
@@ -324,9 +327,12 @@ host_lost() {
 }
 
 # restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds a conversation in that tmux session, or one of those Claude sessions: restore has not reopened
-# it yet. A record that will not read holds every session of its server, since cannot-tell is live.
-# REAP_LOST caches one read per pass.
+# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# session: restore has not reopened it yet. A record that will not read holds every session of its
+# server, since cannot-tell is live. REAP_LOST caches one read per pass.
+# Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
+# record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
+# record pinned 31 such items in running for a day (2026-12-06, ar-7853).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -340,8 +346,11 @@ restoring() {
     done
   fi
   [ -n "$REAP_LOST" ] || return 1
-  { [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"; } ||
-    { [ -n "$3" ] && grep -qxF -f <(printf 'sid:%s\n' $3) <<<"$REAP_LOST"; }
+  if [ -n "$3" ]; then
+    grep -qxF -f <(printf 'sid:%s\n' $3) -e "$1/*" <<<"$REAP_LOST"
+  else
+    [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"
+  fi
 }
 
 # cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
@@ -416,7 +425,7 @@ close_row() {
   [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
-  dir=$(pr_repo_dir "$pr" "$project")
+  dir=$(so_pr_dir "$pr" "$project")
   # A merged: that is no commit (fix-ci-ghw's held its PR ref, 2026-11-13) is re-read from the forge,
   # for an item with one PR, so the lists stay in step; agent-queue set refuses such a value now.
   if [ -n "$oid" ] && [[ ! "$oid" =~ ^[0-9a-f]+$ ]] && [ "$(jq -r '.pr // "" | split(" ") | length' <<<"$it")" = 1 ] &&
@@ -474,7 +483,7 @@ settle_row() {
   line=$(row_line "$prof" "$project" "$lane" "$key")
   [[ "$line" == '- [/]'* ]] || return 0
   ! row_newer_item "$it" || return 0
-  ! human_cancel_drop "$it" "$prof" "$project" "$key" "${flag[@]}" || return 0
+  ! cancel_drop "$it" "$prof" "$project" "$key" "${flag[@]}" || return 0
   np "$prof" ptask "$project" "${flag[@]}" unstart "$key" >/dev/null 2>&1
   end=$(jq -r '.end_reason // ""' <<<"$it")
   # A returned run whose row carries the gate the return put on it handed the row back on purpose; one
@@ -489,28 +498,32 @@ settle_row() {
   echo "un-started $project: $key (queue item $1 ended $(jq -r .status <<<"$it")${end:+, $end})"
 }
 
-# human_cancel_drop <item json> <profile> <project> <key> [--agent] -- an item cancelled on the human's words
-# (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the why with "(ask <id>)" or
-# "(the human: '...')") ended the work, not a run: its row is dropped with that why, no failure recorded, so
-# it is never judged again. A return (end_reason returned, which may carry an ask too) only handed the row
-# back, so it and any other end return 1, doing nothing. A drop notes refuses leaves the row started and is
-# reported once by reap_stuck; the next pass tries again. ar-7645: the Fable phase the human cancelled
-# ("CANCLE IT NOW") was un-started here and dispatched again within the hour.
-human_cancel_drop() {
-  local it=$1 prof=$2 project=$3 key=$4 why slug err
+# cancel_drop <item json> <profile> <project> <key> [--agent] -- an item cancelled as the end of the work, not
+# of a run: on the human's words (cancel --ask, an answered ask, or --quote; agent-queue's cancel_why ends the
+# why with "(ask <id>)" or "(the human: '...')"), or by a session that found it done or a duplicate (cancel
+# --as, cancel_as:). Its row is dropped with the cancel_why, no failure recorded, so it is never judged again.
+# A return (end_reason returned, which may carry an ask too) only handed the row back, so it and any other end
+# return 1, doing nothing. A drop notes refuses leaves the row started and is reported once by reap_stuck; the
+# next pass tries again. ar-7645: the Fable phase the human cancelled ("CANCLE IT NOW") was un-started here and
+# dispatched again within the hour; ar-7884: ar-3360, cancelled as a duplicate, went back to Next up.
+cancel_drop() {
+  local it=$1 prof=$2 project=$3 key=$4 why as slug err said
   shift 4
-  why=$(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned") | .cancel_why // ""' <<<"$it")
-  grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why" || return 1
+  IFS=$'\x1f' read -r why as < <(jq -r 'select(.status == "cancelled" and (.end_reason // "") != "returned")
+    | [.cancel_why // "", .cancel_as // ""] | join("\u001f")' <<<"$it")
+  if [ -n "$as" ] && [ -n "$why" ]; then said="cancelled as $as"
+  elif grep -qE "\((ask [A-Za-z0-9_-]+|the human: '.*')\)\$" <<<"$why"; then said="the human cancelled it"
+  else return 1; fi
   slug=$(jq -r .slug <<<"$it")
   if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
     err=$(grep -m1 . <<<"$err"); err=${err#error: }
-    reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $slug: dropping $project row $key the human cancelled failed: ${err:-notes gave no reason}" \
-      "chore(board): dispatch cannot drop $project row $key the human cancelled; run notes ptask $project drop $key --why '<why>' to see why, then fix the row or drop it"
+    reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $slug: dropping $project row $key ($said) failed: ${err:-notes gave no reason}" \
+      "chore(board): dispatch cannot drop $project row $key ($said); run notes ptask $project drop $key --why '<why>' to see why, then fix the row or drop it"
     return 0
   fi
   reap_unstuck "$slug"
-  logline "settled queue item $slug: $project row dropped on the human's cancel: $key"
-  settle_event "$project" "row dropped: the human cancelled it" --item "$slug" --id "$key"
+  logline "settled queue item $slug: $project row dropped ($said): $key"
+  settle_event "$project" "row dropped: $said" --item "$slug" --id "$key"
   echo "dropped $project: $key (queue item $slug cancelled: $why)"
 }
 
@@ -543,7 +556,7 @@ item_pr_state() {
   if [[ "$pr" == *" "* ]]; then
     for ref in $pr; do
       [[ "$ref" == */*#* ]] || return 1
-      line=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ") && [ -n "$line" ] || return 1
+      line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ") && [ -n "$line" ] || return 1
       read -r st oid _ <<<"$line"
       oids+="${oids:+,}$oid"; [ "$oid" != - ] || nooid=1
       case "$state:$st" in
@@ -557,8 +570,8 @@ item_pr_state() {
     [ "$state" != MERGED ] || { read -r _ _ line <<<"$pick"; pick="MERGED $oids $line"; }
     echo "$pick"; return
   fi
-  if [[ "$pr" == */*#* ]]; then so_pr_view "$pr" "$(pr_repo_dir "$pr" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ"; return; fi
-  so_pr_view "$pr" "$(repo_dir "$project")" "$PR_STATE_JSON,body" \
+  if [[ "$pr" == */*#* ]]; then so_pr_view "$pr" "$(so_pr_dir "$pr" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ"; return; fi
+  so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
     "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\")) | $PR_STATE_JQ"
 }
 
@@ -661,7 +674,7 @@ settle_partial() {
 # fix-ci on a red and a lander on a green or a conflict, then its own escalation row. Without this a parked
 # partial's PR had no owner: tilecast#24 sat red behind ar-5454 and held pr-blocked red (ar-6986).
 # own_parked_pr rewrites the note, so settle_partial's note markers would not hold it parked: partial_parked
-# (the pr: it parked on, partial_owned) does, or each fix-ci run, admission hold or twin note would requeue
+# (the pr: it parked on, partial_owned) does, or each fix-ci run or twin note would requeue
 # another final landing. A pending PR waits for its checks, as any parked PR does. Fails (1) when its PR is not
 # open or its forge cannot be read, for settle_partial's park note and row.
 partial_own_open_pr() {
@@ -721,7 +734,7 @@ partial_rest_merged() {
     | map(select((ascii_downcase | IN($landed[])) | not)) | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
   for ref in $refs; do
     [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
+    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
     read -r st at <<<"$line"
     [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
     [ "$n" -le "$last" ] || last=$n
@@ -892,8 +905,10 @@ settle_item() {
   fi
   # A PR read again ends any wait reap_stuck held, so a later stall logs anew; a merged one ends every
   # wait but the hold for a watch (watch_wait: reap_stuck wrote it under a fix(red) title), which the close below ends.
+  # A closed one ends it in settle_closed, which holds its own wait while the close comment cannot be read:
+  # cleared here each pass, that wait never reached DISPATCH_ORPHAN_HOURS and never filed its row (ar-7876 review).
   case "$state" in
-  OPEN | CLOSED) reap_unstuck "$1" ;;
+  OPEN) reap_unstuck "$1" ;;
   MERGED) [ -z "$oid" ] || watch_wait "$1" || reap_unstuck "$1" ;;
   esac
   # Already parked on its open PR, this pass reaps nothing: no event for every pass of the wait,
@@ -937,10 +952,7 @@ settle_item() {
       echo "review queue item $1 (PR $pr open, $2 ended)" ;;
     CLOSED)
       set_end
-      agent-queue move "$1" "done" --status failed ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
-      note_add "$1" "$it" "PR $pr closed unmerged; session $2 ended${why:+ (end_reason: $why)}"
-      logline "reaped $2: session gone, queue item $1 failed: PR $pr closed unmerged"
-      echo "failed queue item $1 (PR $pr closed unmerged)" ;;
+      settle_closed "$1" "$2" "$it" "$pr" "$st" "$why" ;;
     esac
   elif [ -n "$report" ]; then
     reap_close_ok "$1" "$it" "$2" "$st" "report $report" || return 0
@@ -973,6 +985,70 @@ settle_item() {
   fi
 }
 
+# settle_closed <slug> <session> <item json> <pr> <state> [end reason] -- settle_item's item whose PR closed
+# unmerged: failed. An adopt item's work is to land or close its PR, so a close that cites a decision
+# (adopt_close_decision) is that work done: cancelled as done, and settle_row's cancel_drop drops its row with
+# the comment. Failed, the row went back and dispatch started it again (ar-7876: ar-6458 re-ran on #3595,
+# closed on ask ywriLY).
+settle_closed() {
+  local end=() decision
+  [ -z "${6:-}" ] || end=(--end "$6")
+  local rc=0
+  decision=$(adopt_close_decision "$3" "$4") || rc=$?
+  if [ "$rc" = 2 ]; then
+    reap_stuck "$1" "$3" "$DISPATCH_ORPHAN_HOURS" "reaped $2: queue item $1 left: could not read the close comment of PR $4" \
+      "chore(review): reap has not read the close comment of PR $4 for ${DISPATCH_ORPHAN_HOURS}h; close adopt item $1 by hand"
+    return 0
+  fi
+  reap_unstuck "$1"
+  if [ "$rc" = 0 ]; then
+    agent-queue move "$1" "done" --status cancelled --as done --why "PR $4 closed unmerged by decision: $decision" \
+      ${end[@]+"${end[@]}"} --if "$5" >/dev/null || return 0
+    note_add "$1" "$3" "PR $4 closed unmerged by decision; session $2 ended${6:+ (end_reason: $6)}"
+    logline "reaped $2: session gone, queue item $1 cancelled as done: PR $4 closed unmerged by decision"
+    echo "cancelled queue item $1 as done (PR $4 closed unmerged by decision)"
+    return 0
+  fi
+  agent-queue move "$1" "done" --status failed ${end[@]+"${end[@]}"} --if "$5" >/dev/null || return 0
+  note_add "$1" "$3" "PR $4 closed unmerged; session $2 ended${6:+ (end_reason: $6)}"
+  logline "reaped $2: session gone, queue item $1 failed: PR $4 closed unmerged"
+  echo "failed queue item $1 (PR $4 closed unmerged)"
+}
+
+# adopt_close_decision <item json> <ref> -> the comment made with an adopt item's PR close, on one line and
+# cut to 300 characters, when it cites a decision: an ask by id that `agent-ask show` reads answered with a
+# DISPATCH_CLOSE_ANSWERS option that names the PR's number or the item, or what DISPATCH_CLOSE_DECISION matches (superseded by #<n>, on its base at
+# <sha>). The comment with the close is the newest one made at most DISPATCH_CLOSE_COMMENT_S before closedAt
+# (gh pr close -c posts it a second before), so an older note or any reply after the close is no reason. rc 1 for
+# any other item, a close with no such comment or one that cites none; rc 2 when the PR cannot be read, so reap
+# waits for the next pass instead of failing it. GitHub only, as adopt-prs is: so_forgejo_pr carries no
+# closedAt or comments, so a Forgejo PR's close reads as citing none (rc 1) and fails as before. The comment
+# goes on the row's id comment, so "<!--", "-->" and non-ASCII are blanked.
+adopt_close_decision() {
+  local raw text id ask ans slug about
+  # from: is adopt-prs' own stamp, kept when a session rewrites tags: whole (agent-queue set tags=...).
+  jq -e '.from == "auto:adopt" or ((.tags // "") | test("(^|[ ,])adopt([ ,]|$)"))' <<<"$1" >/dev/null 2>&1 || return 1
+  # An ask about other work is none about this PR: one that decides it names its number or the item.
+  slug=$(jq -r '.slug // ""' <<<"$1")
+  about="#${2##*#}([^0-9]|\$)${slug:+|(^|[^A-Za-z0-9_.-])$slug([^A-Za-z0-9_-]|\$)}"
+  raw=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
+    '{closedAt, comments: [.comments[]? | {body, createdAt}]} | tojson' 2>/dev/null) || return 2
+  text=$(jq -r --argjson w "$DISPATCH_CLOSE_COMMENT_S" '(.closedAt // empty | fromdateiso8601) as $c
+    | [.comments[] | select(.createdAt) | {b: (.body // ""), d: ($c - (.createdAt | fromdateiso8601))} | select(.d >= 0 and .d <= $w)]
+    | min_by(.d) // {} | .b // "" | gsub("<!--|-->"; " ") | gsub("[^ -~]"; " ") | gsub("\\s+"; " ")' <<<"$raw" 2>/dev/null) || return 2
+  [ -n "${text// /}" ] || return 1
+  grep -qiE "$DISPATCH_CLOSE_DECISION" <<<"$text" && { printf '%s\n' "${text:0:300}"; return 0; }
+  for id in $(grep -oiE '(^|[^[:alnum:]])ask [A-Za-z0-9_-]+' <<<"$text" | sed -E 's/.*[Aa][Ss][Kk] //'); do
+    # An ask id starts with a letter or digit, so a word like "-x" never reaches agent-ask as a flag.
+    [[ $id =~ ^[A-Za-z0-9][A-Za-z0-9_-]*$ ]] || continue
+    ask=$(ask_show "$id") && grep -qx 'status: answered' <<<"$ask" || continue
+    grep -qE -- "$about" <<<"$ask" || continue
+    ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ans=${ans%%[ :]*}; ans=${ans%[.,;!]}
+    grep -qixE "$DISPATCH_CLOSE_ANSWERS" <<<"$ans" && { printf '%s\n' "${text:0:300}"; return 0; }
+  done
+  return 1
+}
+
 # branch_pr <item json> -> `<owner>/<repo>#<N>` of the newest open or merged PR whose head is exactly the item's
 # recorded branch and sha (`branch: <name>@<sha>`, push_item), read from the project's checkout through
 # so_branch_prs (gh on GitHub, the API on a Forgejo-canonical checkout). A PR at an older
@@ -983,7 +1059,7 @@ branch_pr() {
   local br project dir
   IFS=$'\x1f' read -r br project < <(jq -r '[.branch // "", .project // ""] | join("\u001f")' <<<"$1")
   [[ "$br" == ?*@?* ]] || return 1
-  dir=$(repo_dir "$project")
+  dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   so_branch_prs "$dir" "${br%@*}" "${br##*@}" |
     jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
@@ -1030,7 +1106,7 @@ takeover_branch() {
   name=${br%@*} sha=${br##*@}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
   [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 1
-  dir=$(repo_dir "$project")
+  dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   # The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item pushes it.
   r=$(so_forge_remote "$dir") && MERGE_PROOF_REMOTE=${r%% *}
@@ -1115,12 +1191,12 @@ settle_landed() {
     for ref in $refs; do
       [ -z "$why" ] || break   # its own PR settles it, so its ticks cost no forge read
       if [[ "$ref" == '#'* ]]; then
-        repo=$(origin_repo "$(repo_dir "$project")") || { why="no origin repo for project $project to read $ref in"; break; }
+        repo=$(origin_repo "$(project_repo_path "$project")") || { why="no origin repo for project $project to read $ref in"; break; }
         ref=$repo$ref
       fi
       [[ " ${prs[*],,} " != *" ${ref,,} "* ]] || continue   # `#12` and `<owner>/<repo>#12` on two lines are one PR
       prs+=("$ref")
-      info=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || info=''
+      info=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || info=''
       read -r state oid _ <<<"$info"
       [ -n "$state" ] || soft=1
       if [ "$state" != MERGED ] || [ "${oid:--}" = - ]; then why="PR $ref ${state:-could not be read}${state:+, not merged}"; break; fi
@@ -1223,9 +1299,13 @@ cmd_reap() {
 
 # reap_settle_after -- the guard for queued items a failed close left waiting on it for good (ar-6144): agent-queue
 # move settles them as it closes the item, so this finds only a close from before that, or a settle that did not
-# finish. Idempotent: an item already returned or asked about is left as it is.
+# finish. Idempotent: an item already returned or asked about is left as it is. First each queued plan item
+# follows its plan lines as they read now (agent-queue phases-resolve --all), so an edited wait marker moves
+# its after: by the next pass with no session reading it (ar-7789).
 reap_settle_after() {
   local settled
+  settled=$(agent-queue phases-resolve --all </dev/null 2>&1) || logline "reap: agent-queue phases-resolve --all failed: ${settled##*$'\n'}"
+  [ -z "$settled" ] || logline "reap: phases-resolve: ${settled//$'\n'/; }"
   settled=$(agent-queue settle-after --all </dev/null 2>&1) || logline "reap: agent-queue settle-after --all failed: ${settled##*$'\n'}"
   [ -z "$settled" ] || logline "reap: settle-after: ${settled//$'\n'/; }"
 }
@@ -1261,9 +1341,9 @@ reap_once() {
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
     # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this
     # agent-panel's sight: its pane ends with its claude (wt's _prepare), so its tmux session is the witness.
-    # A session or conversation a lost pane record still holds is owed a reopen by restore, so its
-    # absence is no witness, and clears any miss, until restore consumes the record (ar-2140). One
-    # whose tmux session is back is read as usual.
+    # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
+    # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
+    # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue

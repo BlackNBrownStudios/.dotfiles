@@ -643,19 +643,66 @@ epics_fixture() {
   assert_output same
 }
 
-@test "epic_plans reads the plans side by side and prints them in the serial order: the first file of a name wins, a plan with no epic is skipped (ar-1737)" {
+@test "epic_plans reads every plan in one pass of each parser, in file order: the first file of a name wins, a plan with no epic is skipped, a superseded plan lists its open phases as deferred (ar-7871)" {
   mkdir -p "$SANDBOX/p1" "$SANDBOX/p2"
   for i in 1 2 3 4 5 6 7; do printf '# plan %s\n\nepic: gm-%s\n\n## Phases\n\n- [x] P1 one\n- [ ] P2 two\n' "$i" "$i" > "$SANDBOX/p1/plan$i.md"; done
   printf '# loose\n\nepic:\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p1/loose.md"
+  printf '# old\n\nSuperseded by plan1.md\n\nepic: gm-9\n\n## Phases\n\n- [x] one\n- [ ] 1b. sub\n- [ ] two\n' > "$SANDBOX/p1/old.md"
+  printf '# none\n\nepic: gm-10\n' > "$SANDBOX/p1/zero.md"
   printf '# dup\n\nepic: gm-99\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/plan3.md"
   printf '# extra\n\nepic: gm-8\n\n## Phases\n\n- [ ] P1 one\n' > "$SANDBOX/p2/extra.md"
-  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" PLAN_JOBS=3 epic_plans > "$2/par"; PLAN_DIRS="$2/p1:$2/p2" PLAN_JOBS=1 epic_plans > "$2/ser"
-    cmp "$2/par" "$2/ser" && jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" "$2/par" | tr "\t\n" " "' _ "$SUBJECT" "$SANDBOX"
-  assert_output "gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-8 open "
-  # a bad PLAN_JOBS reads as the default, and a plan whose phase list is empty drops alone, not the plans after it
-  run bash -c '. "$1"; plan_phase_list() { [ "${1##*/}" = plan2.md ] || echo "[]"; }
-    PLAN_DIRS="$2/p1:$2/p2" PLAN_JOBS=0 epic_plans | jq -r .epic | tr "\n" " "' _ "$SUBJECT" "$SANDBOX"
-  assert_output "gm-1 gm-3 gm-4 gm-5 gm-6 gm-7 gm-8 "
+  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | jq -r "[.epic, (.phases | map(.state) | join(\"\"))] | @tsv" | tr "\t\n" " "' _ "$SUBJECT" "$SANDBOX"
+  assert_output "gm-9 donedeferreddeferred gm-1 doneopen gm-2 doneopen gm-3 doneopen gm-4 doneopen gm-5 doneopen gm-6 doneopen gm-7 doneopen gm-10  gm-8 open "
+  # each plan's line is the one the single-plan readers give: plan_epic, and plan_phase_list (its n numbering too)
+  run bash -c '. "$1"; PLAN_DIRS="$2/p1:$2/p2" epic_plans | while IFS= read -r l; do f=$(jq -r .file <<<"$l")
+      [ "$(jq -c "[.epic, .phases]" <<<"$l")" = "$(jq -cn --arg e "$(plan_epic "$f")" --argjson p "$(plan_phase_list "$f")" "[\$e, \$p]")" ] || echo "differs: $f"; done; echo checked' _ "$SUBJECT" "$SANDBOX"
+  assert_output checked
+}
+
+@test "plan_epic_verdicts reads the record once for many plans and gives each the verdict plan_epic_verdict gives it alone (ar-7871)" {
+  mkdir -p "$SANDBOX/bin" "$SANDBOX/p"
+  for n in a b c d; do printf '# %s\n\nepic: new epic(ui): thing %s\n' "$n" "$n" > "$SANDBOX/p/$n.md"; done
+  printf '# e\n\nepic: gm-1\n' > "$SANDBOX/p/e.md"
+  { echo '{"action":"dup","id":"gm-5","text":"epic(ui): thing a #plan/a"}'
+    echo '{"action":"added","lane":"agent","id":"gm-6","text":"epic(ui): thing b #plan/b"}'
+    echo '{"action":"dropped","text":"epic(ui): thing b #plan/b","why":"not one"}'
+    echo '{"action":"filed","text":"epic(ui): thing c #plan/c"}'
+    echo '{"action":"dup","id":"gm-7","text":"epic(ui): thing #plan/cc"}'; } > "$SANDBOX/trace"
+  printf '#!/bin/sh\necho "$*" >> "%s/calls"\ncat "%s/trace"\n' "$SANDBOX" "$SANDBOX" > "$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md c.md d.md e.md; for f in a b c d e; do plan_epic_verdict $f.md; done' _ "$SUBJECT" "$SANDBOX"
+  assert_output $'a.md\tepic gm-5\nb.md\tdropped not one\nc.md\tpending\nd.md\tnone\nepic gm-5\ndropped not one\npending\nnone'
+  # one trace of the shared prefix for the batch, then each plan alone traces its own tag (e has no proposal)
+  run cat "$SANDBOX/calls"
+  assert_output $'log --trace #plan/ --json\nlog --trace #plan/a --json\nlog --trace #plan/b --json\nlog --trace #plan/c --json\nlog --trace #plan/d --json'
+  # a record that cannot be read is unknown for every plan, one with no match none
+  printf '#!/bin/sh\necho "notes: index locked" >&2; exit 2\n' > "$SANDBOX/bin/notes"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT" "$SANDBOX"
+  assert_output $'a.md\tunknown\nb.md\tunknown'
+  printf '#!/bin/sh\necho "no event in the record matches" >&2; exit 1\n' > "$SANDBOX/bin/notes"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; cd "$2/p"; plan_epic_verdicts a.md b.md' _ "$SUBJECT" "$SANDBOX"
+  assert_output $'a.md\tnone\nb.md\tnone'
+  # a store where no plan names its epic still reads each filed proposal (an empty id list once hid them all)
+  printf '#!/bin/sh\ncat "%s/trace"\n' "$SANDBOX" > "$SANDBOX/bin/notes"
+  rm "$SANDBOX/p/e.md"
+  run bash -c 'PATH="$2/bin:$PATH"; . "$1"; PLAN_DIRS="$2/p" epic_plans | jq -r "[(.file | split(\"/\") | last), .epic] | @tsv"' _ "$SUBJECT" "$SANDBOX"
+  assert_output $'a.md\tgm-5'
+}
+
+@test "live_now is latest_live without the phase history, read from the newest sample's file alone, a sealed one included (ar-7871)" {
+  mkdir -p "$FLEET_BENCH_DIR/progress.d"
+  r() { jq -cn --arg s "$1" --argjson e "$2" --argjson d "$3" '{epoch: $e, session_id: $s, target: $s, project: "game", phases_done: $d, phases_total: 4, finished: false}'; }
+  { r a 1700000060 0; r b 1700000060 1; } > "$FLEET_BENCH_DIR/progress.d/1700000060.jsonl"
+  { r a 1700000120 1; r b 1700000120 1; } > "$FLEET_BENCH_DIR/progress.d/1700000120.jsonl"
+  { r a 1700000180 2; r b 1700000180 1; } > "$FLEET_BENCH_DIR/progress.jsonl"
+  jq -cn '{session_id: "a", made_epoch: 1700000100, eta_epoch: 1700000150, phases_done: 1, phases_total: 4}' > "$FLEET_BENCH_DIR/estimates.jsonl"
+  run bash -c '. "$1"; a=$(latest_live | jq -c "del(.phase_since_epoch, .phase_active_base)"); b=$(live_now)
+    [ -n "$b" ] && [ "$a" = "$b" ] && jq -r "[.session_id, .epoch, .late_min] | @tsv" <<<"$b" | tr "\t\n" " "' _ "$SUBJECT"
+  assert_output "a 1700000180 0 b 1700000180  "
+  # the live file just sealed and empty: the newest segment holds the newest sample
+  mv "$FLEET_BENCH_DIR/progress.jsonl" "$FLEET_BENCH_DIR/progress.d/1700000180.jsonl"; : > "$FLEET_BENCH_DIR/progress.jsonl"
+  run bash -c '. "$1"; live_now | jq -r ".epoch" | sort -u' _ "$SUBJECT"
+  assert_output 1700000180
 }
 
 @test "a sample freezes an epic's ETA when first seen and on a scope change, and scores it once when its rows land" {

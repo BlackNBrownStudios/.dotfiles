@@ -80,7 +80,7 @@ pub fn fake_caller(env: &[(&str, &str)]) -> String {
 }
 
 /// `c` run as the writer `env` describes: those variables, the caller derived from them, the fixture
-/// admission table in place of the overlay's, and the settings CLI on the fixture registry. Its
+/// admission table (or the one `env` names in `AGENT_ADMISSION_FILE`) in place of the overlay's, and the settings CLI on the fixture registry. Its
 /// overrides are the test HOME's `.agent/settings/overrides` (empty until a test writes a row), so a
 /// cap is the registry's default unless the test sets one; its holds are the test HOME's
 /// `.agent/holds`, on the fixture stage registry, so intake is open unless the test holds it.
@@ -108,8 +108,13 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     ] {
         c.env_remove(k);
     }
+    // A test may plant its own admission table (a row turned off); every other run reads the fixture.
+    let admission = env
+        .iter()
+        .find(|(k, _)| *k == "AGENT_ADMISSION_FILE")
+        .map_or(ADMISSION_FILE, |(_, v)| *v);
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
-        .env("AGENT_ADMISSION_FILE", ADMISSION_FILE)
+        .env("AGENT_ADMISSION_FILE", admission)
         .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
         .env("AGENT_FLOW_FILE", STAGES_FILE)
         .env("PATH", format!("{}:{path}", settings_bin().display()));

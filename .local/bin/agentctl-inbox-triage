@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # agentctl-inbox-triage: route the outbox and file every project sheet's `## Inbox`, in one sweep.
 #
-#   agentctl-inbox-triage [--dry-run] [--project <name>] [--backlog [--priority [--retag <word>] [--reasons] | --link | --size | --report]] [--watch]
+#   agentctl-inbox-triage [--dry-run] [--project <name>] [--backlog (--priority [--retag <word>] [--reasons] | --link)] [--watch]
 #   agentctl-inbox-triage --answer <ask id>
 #   agentctl-inbox-triage [--project <name>] --report [--json] | apply [--only <hash>]... | --change <hash> <json>
 #
@@ -24,9 +24,9 @@
 # edits a sheet, and a skipped or refused line stays put, recorded in the chain event log so later
 # sweeps pass it over until its words change (a skipped one is asked once more after this script
 # changes). --watch is the runner: a sweep after each save,
-# once INBOX_SWEEP_QUIET seconds pass with no other. --backlog re-triages the rows already on the
-# boards as the inbox-backlog agent: its own budget, outcome and batch size, so a cleanup never
-# stops the intake sweep. --backlog --priority gives each open row with no priority tag one, #urgent, #high,
+# once INBOX_SWEEP_QUIET seconds pass with no other. --backlog is the prefix of the two board passes below,
+# --priority and --link, never a pass of its own: the rewrite pass (inbox-backlog) and the size pass (inbox-size) are retired, so
+# the door check (notes-cli `ready.rs`) keeps a new row at the row standard. --backlog --priority gives each open row with no priority tag one, #urgent, #high,
 # #normal or #low, from one Sonnet call per batch (the inbox-priority agent); --retag <word> also re-judges
 # the open rows tagged #<word>. Each answer is a priority and its reason, a slug of
 # .config/inbox-triage/rules/priority-reasons.tsv, written together (`notes ptask tag --why`); --reasons also asks every open row
@@ -34,17 +34,10 @@
 # --backlog --link puts each open typed row with no #of/ under an epic, one Sonnet
 # call per batch on the same lane: the model names the row's system and, when one fits, an open
 # feature epic or a new #new one; a row with neither goes under its system's standing epic
-# (`notes ptask edit --link`). --backlog --size gives each open row with no `#pts/<n>` its
-# points by the rubric in .config/inbox-size/prompt.md, one Sonnet call per batch (the inbox-size agent); the tag sets the row's
-# #size/ band too, and keeps no answers: its --dry-run shows the calls, the apply asks again.
-# The plain --backlog and the --link passes' --dry-run keep their answers, so the apply writes
-# what it printed and a dry run stopped at its budget picks up where it stopped. The plain pass
-# judges each row by the priority rubric (.config/inbox-triage/rules/priority.md) too: raise a fault filed too low, send an agent row that is a
-# nice-to-have to improvements.md, close one that says it is done. It never lists a row fleet-bench
-# keys by its prefix (lib/board-keys.sh, backlog_board), whose text fleet-bench alone writes. --backlog --report prints the
-# kept answers of every board by verdict, with no model call, for a person to confirm before the apply.
+# (`notes ptask edit --link`). The --link pass's --dry-run keeps its answers, so the apply writes
+# what it printed and a dry run stopped at its budget picks up where it stopped.
 # A plain --dry-run keeps each answer it printed, one a waiting line, in intake-<source>.jsonl beside
-# the backlog cache (lib/intake.sh): --report prints them by line hash with no model call, --change
+# the --link cache (lib/intake.sh): --report prints them by line hash with no model call, --change
 # sets one to your own answer (file as other words or on another project, dup, skip), and `apply`
 # files those whose line is still byte for byte the same through file_line, as a sweep files them
 # (--only <hash>, repeatable: just those), leaving every other line unasked. A later dry run or
@@ -55,11 +48,8 @@
 set -uo pipefail
 
 NAME="${AGENTCTL_NAME:-inbox-triage}"
-TYPES=""   # the row types from `notes row types`, read once a pass
 : "${INBOX_TRIAGE_CMD:=agentctl-run --agent inbox-triage}"
 : "${INBOX_PRIORITY_CMD:=agentctl-run --agent inbox-priority}"  # --priority: a classify call, so Sonnet (its own conf)
-: "${INBOX_SIZE_CMD:=agentctl-run --agent inbox-size}"  # --size: a classify call, so Sonnet (its own conf)
-: "${INBOX_BACKLOG_CMD:=agentctl-run --agent inbox-backlog}"  # --backlog: its own conf and budget, so a cleanup pass never spends the intake sweep's day
 : "${INBOX_ASK_CMD:=agentctl-run --agent inbox-triage --role observe --context full --max-turns 8}"  # a #ask answer: the observe role may look things up and write nothing, so it keeps the tools a lean route call drops
 : "${INBOX_INVESTIGATE_CMD:=agentctl-run --agent inbox-triage --role observe --context full --max-turns 25}"  # a #investigate look: more turns, the same per-call cap
 : "${INBOX_TRIAGE_PASSES:=3}"
@@ -96,9 +86,7 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/fmt.sh
 . "$LIB/fmt.sh"   # JQ_EPOCH: held.sh record_seen reads a record time with its offset
 # shellcheck source=../src/inbox-triage/lib/held.sh
-. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, record_seen: a daily quota holds a line
-# shellcheck source=../lib/board-keys.sh
-. "$LIB/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-bench finds by their prefix, which --backlog leaves alone
+. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, urgent_rows, reason_priority, record_seen: a daily quota holds a line
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
@@ -121,16 +109,12 @@ TRIAGE_LIB="$HERE/../src/inbox-triage/lib"
 PROMPTS="$HERE/../../.config"
 ROUTE_PROMPT="$PROMPTS/inbox-triage/route.md"        # inbox-triage
 ASK_PROMPT="$PROMPTS/inbox-triage/ask.md"            # inbox-triage, a #ask or #investigate line
-BACKLOG_PROMPT="$PROMPTS/inbox-backlog/prompt.md"    # inbox-backlog
 PRIORITY_PROMPT="$PROMPTS/inbox-priority/priority.md" # inbox-priority
 LINK_PROMPT="$PROMPTS/inbox-priority/area.md"        # inbox-priority, the --link pass
-SIZE_PROMPT="$PROMPTS/inbox-size/prompt.md"          # inbox-size
 REASONS_TSV="$PROMPTS/inbox-triage/rules/priority-reasons.tsv" # the reason list: the rubric includes it, notes reads it
 
-DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; SIZE=0; SCORED=0; RETAG=""; REASONS=0; LINK=0; LINKED=0; STANDING=0; NEW_EPICS=0; declare -A NEW_SEEN=(); TAGGED=0; WATCH=0; WAIT=0; SUMMARY=""; FILED=0; KEPT=0; FAILED=0; ROUTED=0; OVER=0
-declare -A WAITERS=()   # row id -> the open rows waiting on it with #after/<id> (backlog_pass fills it)
-declare -A ROW_WAS=()   # row id -> the session line it was filed from, its first `was:` with a #from/ (backlog_pass fills it)
-REWROTE=0; MOVED=0; DROPPED=0; RAISED=0; CLOSED_DONE=0; REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0; VERDICT=keep; VDEST=""; VPRIO=""
+DRY=0; ONLY=""; BACKLOG=0; PRIORITY=0; RETAG=""; REASONS=0; LINK=0; LINKED=0; STANDING=0; NEW_EPICS=0; declare -A NEW_SEEN=(); TAGGED=0; WATCH=0; WAIT=0; SUMMARY=""; FILED=0; KEPT=0; FAILED=0; ROUTED=0; OVER=0
+REPORT=0; IMPROVED=0; CAPPED=0; BUDGET_STOP=0; ANSWERED=0; ASKED=0
 OUT=""; ANSWER_ID=""; DEFERRED='[]'; LINES_DROPPED=0; HELD=0; HELD_WHY=""; CAP_ROOMS=""; declare -gA CAP_TAKEN=()   # -g: global when sourced from a function (tests/unit/inbox_triage_hold.bats)
 FLAG=""; RECORD=""; OUTBOX=""; APPLY=0; ONLY_HASHES=""; INTAKE_REST=""; CHANGE_H=""; CHANGE_J=""; JSON=0
 INBOX_STATE="$(proof_state_dir)"   # triage_cache and the intake records live under it
@@ -173,27 +157,8 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 # INBOX_SIMILAR_TOP: how many of the closest open rows an inbox line is shown (`notes ptask similar`).
 : "${INBOX_SIMILAR_TOP:=10}"
 
-# One --backlog answer line -> n, action, id, project, row, why, split by US.
-# shellcheck disable=SC2016 # jq source, not shell
-BACKLOG_JQ='def s: (. // "") | tostring | gsub("[[:cntrl:]]"; " ");
-  fromjson? | select(type == "object" and (.n | type) == "number")
-  | [(.n | floor | tostring), (.action | s), (.id | s), (.project | s), (.row | s), (.why | s), (.epic | s), (.priority | s)] | join("\u001f")'
-
 # shellcheck source=../src/inbox-triage/lib/priority.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, reason_priority, PRIORITY_JQ
-
-# The --size rubric, in SIZE_PROMPT: what each point count means, the one rubric the --size pass
-# scores by and a session filing a row reads (notes-cli README, "points"). The scale and its s/m/l
-# bands are notes-cli's epics::POINTS; the minutes are measured agent work, queue start to close,
-# over 1,937 items closed ok 2026-10-20 to 11-12 (p25 10, median 24, p75 54, p90 114 min).
-# Provisional: re-read when the pts-bands Sentinel watch trips (`fleet-bench sizes --check`: over
-# the last 7 days of closes of rows scored #pts, the median l is not slower than m or m not slower than s;
-# only a small share of the 1,937 items had #pts, so the watch checks the order, not these minutes).
-
-# One --size answer line -> n, pts, split by US.
-# shellcheck disable=SC2016 # jq source, not shell
-SIZE_JQ='fromjson? | select(type == "object" and (.n | type) == "number" and (.pts | type) == "number")
-  | [(.n | floor | tostring), (.pts | floor | tostring)] | join("\u001f")'
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ
 
 # One --link answer line -> n, system, of, epic, split by US.
 # shellcheck disable=SC2016 # jq source, not shell
@@ -249,9 +214,13 @@ project_inbox() {
   jq -c --arg p "$1" '[.[] | {from: $p, raw, text, details, typed}]' <<<"$got"
 }
 
+# json_join <array> <array>: the two arrays as one, read on stdin, because the inboxes a sweep gathers
+# outgrow the kernel's 128 KB cap on one argument.
+json_join() { printf '%s\n%s\n' "$1" "$2" | jq -cs '.[0] + .[1]'; }
+
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
-  local ob board all seen near rc=0 mrc p lines from raw text size r details off
+  local ob board all seen near rc=0 mrc p lines joined from raw text size r details off
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
@@ -304,7 +273,7 @@ pass() {
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(project_inbox "$p")" || { rc=1; continue; }
-    all="$(jq -c --argjson all "$all" '$all + .' <<<"$lines")"
+    joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")"
 
@@ -504,13 +473,22 @@ watch() {
 }
 
 # pass_done <rc> <done count> <runner> <summary>: a --backlog pass's end: its summary said and, outside a
-# dry run, its verdict reported (NOOP, WORKED, BLOCKED at its budget or with <runner> off, FAILED). Returns <rc>.
+# dry run, its verdict reported (NOOP, WORKED, BLOCKED at its budget, FAILED); a pass that did nothing
+# because <runner> is not enabled reports none. Returns <rc>.
 pass_done() {
   local verdict=NOOP summary="$4"
   say "$summary"
   [ "$DRY" = 1 ] && return "$1"
   [ "$2" -gt 0 ] && verdict=WORKED
-  [ "$1" = "$EX_BUDGET" ] && { verdict=BLOCKED; summary="$(stop_word "$3"): $summary"; }
+  if [ "$1" = "$EX_BUDGET" ]; then
+    # A pass whose lane is not enabled did nothing, by the human's switch: it reports no outcome, since
+    # one lands under inbox-triage and intake-stuck reads it as the sweep's (ar-7203). The switch is read
+    # again here, after the call; a flip in between is rare and costs one report. Rows done before a
+    # mid-pass switch-off still report WORKED.
+    if [ "$(stop_word "$3")" = off ]; then
+      [ "$2" -gt 0 ] || { say "the pass made no call: runner.$3.ENABLED is not yes"; return "$1"; }
+    else verdict=BLOCKED; summary="budget: $summary"; fi
+  fi
   [ "$1" = 1 ] && verdict=FAILED
   proof_report "$NAME" "$verdict" "$summary"
   return "$1"
@@ -526,7 +504,6 @@ main() {
       --reasons) REASONS=1; shift ;;
       --retag) if prio_valid "${2:-}"; then RETAG="$2"; shift 2; else say "--retag takes $PRIO_LIST"; return 2; fi ;;
       --link) LINK=1; shift ;;
-      --size) SIZE=1; shift ;;
       --report) REPORT=1; shift ;;
       --json) JSON=1; shift ;;
       apply) APPLY=1; shift ;;
@@ -543,26 +520,21 @@ main() {
   [ -z "$RETAG" ] || [ "$PRIORITY" = 1 ] || { say "--retag goes with --priority"; return 2; }
   [ "$REASONS" = 0 ] || [ "$PRIORITY" = 1 ] || { say "--reasons goes with --priority"; return 2; }
   [ "$LINK" = 0 ] || { [ "$BACKLOG" = 1 ] && [ "$PRIORITY" = 0 ]; } || { say "--link goes with --backlog, without --priority"; return 2; }
-  [ "$SIZE" = 0 ] || { [ "$BACKLOG" = 1 ] && [ "$PRIORITY" = 0 ] && [ "$LINK" = 0 ]; } || { say "--size goes with --backlog, without --priority or --link"; return 2; }
-  [ "$REPORT" = 0 ] || [ "$PRIORITY$LINK$SIZE" = 000 ] || { say "--report goes without --priority, --link or --size"; return 2; }
+  [ "$REPORT" = 0 ] || [ "$BACKLOG" = 0 ] || { say "--report goes without --backlog"; return 2; }
+  [ "$REPORT" = 0 ] || [ "$PRIORITY$LINK" = 00 ] || { say "--report goes without --priority or --link"; return 2; }
+  [ "$BACKLOG" = 0 ] || [ "$PRIORITY$LINK" != 00 ] || { say "--backlog goes with --priority or --link"; return 2; }
   [ -z "$ONLY_HASHES" ] || [ "$APPLY" = 1 ] || { say "--only goes with apply"; return 2; }
-  [ "$JSON" = 0 ] || { [ "$REPORT" = 1 ] && [ "$BACKLOG" = 0 ]; } || { say "--json goes with --report, without --backlog"; return 2; }
-  # The intake review verbs (lib/intake.sh): --report (without --backlog), --change and apply, each alone but for --project.
-  local verbs=$((APPLY + (${#CHANGE_H} > 0) + (BACKLOG == 0 ? REPORT : 0)))
+  [ "$JSON" = 0 ] || [ "$REPORT" = 1 ] || { say "--json goes with --report"; return 2; }
+  # The intake review verbs (lib/intake.sh): --report, --change and apply, each alone but for --project.
+  local verbs=$((APPLY + (${#CHANGE_H} > 0) + REPORT))
   [ "$verbs" = 0 ] || { [ "$verbs" = 1 ] && [ "$BACKLOG$WATCH$DRY" = 000 ] && [ -z "$ANSWER_ID" ]; } \
     || { say "--report, --change and apply go alone, with --project at most"; return 2; }
-  if [ "$REPORT" = 1 ]; then if [ "$BACKLOG" = 1 ]; then backlog_report; else intake_report; fi; return; fi
+  if [ "$REPORT" = 1 ]; then intake_report; return; fi
   if [ -n "$CHANGE_H" ]; then intake_change "$CHANGE_H" "$CHANGE_J"; return; fi
-  # A plain --backlog pass reports as its own agent, so its BLOCKED or batch size never lands on the intake sweep.
-  [ -z "${AGENTCTL_NAME:-}" ] && [ "$BACKLOG$PRIORITY$LINK$SIZE" = 1000 ] && NAME=inbox-backlog
-  if [ "$SIZE" = 1 ]; then size_pass; pass_done $? "$SCORED" inbox-size "size: scored $SCORED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
   if [ "$LINK" = 1 ]; then
     link_pass; pass_done $? $((LINKED + STANDING)) inbox-priority "link: feature $LINKED, standing $STANDING, new epics $NEW_EPICS, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
   fi
   if [ "$PRIORITY" = 1 ]; then priority_pass; pass_done $? "$TAGGED" inbox-priority "priority: tagged $TAGGED, left $KEPT, refused $FAILED, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return; fi
-  if [ "$BACKLOG" = 1 ]; then
-    backlog_pass; pass_done $? $((REWROTE + MOVED + DROPPED + RAISED + IMPROVED + CLOSED_DONE)) inbox-backlog "backlog: rewrote $REWROTE, moved $MOVED, dropped $DROPPED, kept $KEPT, refused $FAILED, raised $RAISED, improvements $IMPROVED, done $CLOSED_DONE, batch $(budget_batch "$NAME" "$INBOX_TRIAGE_MAX")"; return
-  fi
   cfg="$(notes config 2>/dev/null)"
   # `key   value`, the value to the end of the line: a path may hold a space.
   dir="$(sed -n '/^state  */{s///p;q;}' <<<"$cfg")"

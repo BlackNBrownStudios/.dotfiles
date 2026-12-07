@@ -34,9 +34,6 @@ field() { awk -v k="$2: " '$0 == "---" { exit } index($0, k) == 1 { print substr
 item() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md; }
 # A done item sits under its close day: the glob stays outside the quotes, since the sandbox path has a space.
 done_item() { ls "$AGENT_QUEUE_DIR"/done/*/*-"$1".md; }
-# pulled <slug>... -> each queued item becomes the board's pull of row gm-<slug> (from: board:), the only kind
-# make_room and trim return to the board (room_victims ... pulls).
-pulled() { local s; for s; do sed -i "0,/^from: .*/s//from: board:game:gm-$s/" "$(item queued "$s")"; done; }
 
 # The class mix (plan can-we-move-our-mellow-sphinx P3): fixture done items in and out of the window,
 # a held item, and the switch off as the negative control.
@@ -179,7 +176,7 @@ no_held() {
   [ -z "$held" ] || fail "queued items that hold: $held"
 }
 
-# --- admission: the cap on runnable items (ar-2918) ---------------------------------------
+# --- stacked holds and row items -----------------------------------------------------------
 
 # ar-3852: an after: on an item that is live with an open PR is stacked, not held.
 stack_gh() {

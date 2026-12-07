@@ -296,3 +296,187 @@ fn a_switch_refuses_a_word_it_does_not_know() {
         "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n"
     );
 }
+
+impl Home {
+    /// `agent-hold set intake`, as its store holds it.
+    fn hold(&self) {
+        let holds = self.0.join(".agent/holds");
+        fs::create_dir_all(&holds).unwrap();
+        fs::write(
+            holds.join("intake"),
+            "resource: intake\nkind: resource\nsince: 2026-12-01T09:00:00Z\nby: test\nreason: board audit\n",
+        )
+        .unwrap();
+    }
+
+    /// An agent board holding one big open row, `dm-2`, under the epic `dm-1` on the human sheet.
+    fn big_row(&self) {
+        let proj = self.0.join("notes/projects/current/demo");
+        fs::write(
+            proj.join("README.md"),
+            "# demo\nVersion: v0.1.0\n\n## Inbox\n\n## Tasks\n- [ ] epic(a1): exports and the menu work <!-- id:dm-1 -->\n",
+        )
+        .unwrap();
+        fs::write(
+            proj.join("agent/README.md"),
+            "# demo - agent board\nVersion: v0.1.0\n\n## Tasks\n- [ ] fix(a1): the export stalls and the menu fails on resume #high #size/l #of/dm-1 <!-- id:dm-2 -->\n",
+        )
+        .unwrap();
+    }
+
+    fn split(&self, env: &[(&str, &str)], rows: &[&str]) -> Output {
+        let mut args = vec!["ptask", "demo", "--agent", "split", "dm-2"];
+        for r in rows {
+            args.extend(["--as", r]);
+        }
+        self.run(&args, env)
+    }
+}
+
+const SESSION: [(&str, &str); 2] = [("CLAUDE_CODE_SESSION_ID", "abcdef0123456789"), TRIAGE_OFF];
+const EXPORT: &str = "fix(a1): the export stalls #high #size/s\n  goal: the export ends\n  check: an export of 10k rows ends";
+const MENU: &str = "fix(a2): the menu fails on resume #high #size/s\n  goal: the menu opens after resume\n  check: resume twice, the menu opens";
+
+#[test]
+fn with_intake_held_a_fault_happening_now_files_and_a_high_reason_still_waits() {
+    let h = Home::new();
+    h.hold();
+    ok(&h.add(
+        &SESSION,
+        &[],
+        "fix(a1): the board is down #urgent #why/outage #size/s",
+    ));
+    assert!(h.board().contains("the board is down"), "{}", h.board());
+    // NEGATIVE CONTROLS: a runtime fault at high, and a session's plain improvement, still wait.
+    for held in [
+        "fix(a2): a reaped item restarts #high #why/runtime-fault #size/s",
+        "chore(a3): tidy the chip colours #low #size/s",
+    ] {
+        let o = h.add(&SESSION, &[], held);
+        let err = String::from_utf8_lossy(&o.stderr);
+        assert_eq!(o.status.code(), Some(6), "{held}: {err}");
+        assert!(err.contains("intake is closed for every board"), "{err}");
+    }
+    let board = h.board();
+    assert!(
+        !board.contains("reaped item") && !board.contains("chip colours"),
+        "{board}"
+    );
+}
+
+#[test]
+fn with_intake_held_a_split_files_its_children_and_closes_the_parent_in_one_write() {
+    let h = Home::new();
+    h.big_row();
+    h.hold();
+    // A `#from/` typed on a row is the caller's, and the split's own replaces it.
+    let menu = MENU.replacen("#size/s", "#size/s #from/zz-9", 1);
+    ok(&h.split(&SESSION, &[EXPORT, &menu]));
+    let board = h.board();
+    let line = |needle: &str| {
+        board
+            .lines()
+            .find(|l| l.contains(needle))
+            .unwrap_or_else(|| panic!("no {needle}: {board}"))
+            .to_string()
+    };
+    // The write's sweep rolls a closed row off to the version note, as it does a drop's.
+    let note =
+        h.0.join("notes/projects/current/demo/agent/versions/v0.1.0.md");
+    let note = fs::read_to_string(note).unwrap_or_default();
+    assert!(!board.contains("id:dm-2 "), "{board}");
+    assert!(
+        note.lines().any(|l| l.starts_with("- [x]")
+            && l.contains("id:dm-2 ")
+            && l.contains("split -> dm-3, dm-4")),
+        "{note}"
+    );
+    for (id, title) in [
+        ("dm-3", "the export stalls #"),
+        ("dm-4", "menu fails on resume #"),
+    ] {
+        let row = line(&format!("id:{id}"));
+        assert!(
+            row.starts_with("- [ ]")
+                && row.contains(title)
+                && row.contains("#from/dm-2")
+                && row.matches("#from/").count() == 1
+                && row.contains("#of/dm-1"),
+            "{row}"
+        );
+    }
+    assert!(
+        board.contains("goal: the menu opens after resume"),
+        "{board}"
+    );
+    // Each child the hold would have refused is on the record as a pass, and the split as one event.
+    let record = fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap();
+    let passed = record
+        .lines()
+        .filter(|l| l.contains(r#""action":"passed""#))
+        .count();
+    assert_eq!(passed, 2, "{record}");
+    assert!(record.contains(r#""action":"split""#), "{record}");
+}
+
+#[test]
+fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
+    // NEGATIVE CONTROL: two --as rows that are the same row write nothing.
+    let h = Home::new();
+    h.big_row();
+    h.hold();
+    assert!(!h.split(&SESSION, &[EXPORT, EXPORT]).status.success());
+    assert!(!h.board().contains("dm-3"), "{}", h.board());
+    // NEGATIVE CONTROL: a row with no brief is not ready, so nothing is written, the parent stays open.
+    let h = Home::new();
+    h.big_row();
+    h.hold();
+    let o = h.split(
+        &SESSION,
+        &[EXPORT, "fix(a2): the menu fails on resume #high #size/s"],
+    );
+    assert!(!o.status.success());
+    let board = h.board();
+    assert!(
+        board.contains("- [ ] fix(a1): the export stalls and the menu fails")
+            && !board.contains("dm-3"),
+        "{board}"
+    );
+}
+
+#[test]
+fn a_split_with_its_admission_row_off_waits_on_the_hold_like_any_new_row() {
+    let h = Home::new();
+    h.big_row();
+    h.hold();
+    let fixture = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../tests/fixtures/admission/admission.json"
+    );
+    let table: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(fixture).unwrap()).unwrap();
+    let mut table = table;
+    let rows = table["exemptions"].as_array_mut().expect("admission rows");
+    for r in rows.iter_mut() {
+        if r["id"] == "notes-cap-split" {
+            r["active"] = serde_json::Value::Bool(false);
+        }
+    }
+    let off = h.0.join("admission.json");
+    fs::write(&off, serde_json::to_string(&table).unwrap()).unwrap();
+    let off = off.to_string_lossy().to_string();
+    let env = [
+        SESSION[0],
+        SESSION[1],
+        ("AGENT_ADMISSION_FILE", off.as_str()),
+    ];
+    let o = h.split(&env, &[EXPORT, MENU]);
+    let err = String::from_utf8_lossy(&o.stderr);
+    assert_eq!(o.status.code(), Some(6), "{err}");
+    assert!(
+        h.board()
+            .contains("- [ ] fix(a1): the export stalls and the menu fails"),
+        "{}",
+        h.board()
+    );
+}

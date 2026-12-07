@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agent-web-shot: which tabs --every-tab shoots, read from an app.js. tab_list is pure, so no
-# Firefox and no server: the app.js below is the shape assets.rs writes.
+# agent-web-shot: which tabs --every-tab shoots, read from an app.js, and which Firefox it starts.
+# tab_list and firefox_bin are pure, so no Firefox and no server: the app.js below is the shape assets.rs writes.
 
 setup() {
   bats_require_minimum_version 1.5.0
@@ -72,4 +72,61 @@ PY
   assert_line --index 0 "ops.localhost:8799 #infra/runs|ops.localhost_8799_infra_runs"
   assert_line --index 1 "ops.localhost:8800 #infra/runs|ops.localhost_8800_infra_runs"
   assert_line --index 2 "#infra/runs|infra_runs"
+}
+
+# firefox_bin on a PATH of stubs: a fleet node on Debian has only firefox-esr (ar-7862).
+ffbin() {
+  FIREFOX_BIN="${2:-}" PATH="$1" "$(command -v python3)" -I - "$BATS_TEST_DIRNAME/../../.local/lib" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from marionette import firefox_bin
+print(firefox_bin("agent-web-shot"))
+PY
+}
+
+@test "agent-web-shot starts FIREFOX_BIN, else firefox, else firefox-esr, and with none says to install the fleet module (ar-7862)" {
+  d="$BATS_TEST_TMPDIR/bin"; mkdir -p "$d"
+  printf '#!/bin/sh\n' >"$d/firefox-esr"; chmod +x "$d/firefox-esr"
+  run ffbin "$d"
+  assert_success
+  assert_output "$d/firefox-esr"
+  cp "$d/firefox-esr" "$d/firefox"
+  run ffbin "$d"
+  assert_output "$d/firefox"
+  run ffbin "$d" "$d/firefox-esr"
+  assert_output "$d/firefox-esr"
+  run ffbin "$d" "$d/gone"
+  assert_failure
+  assert_output --partial "FIREFOX_BIN=$d/gone is not an executable"
+  rm "$d/firefox" "$d/firefox-esr"
+  run ffbin "$d"
+  assert_failure
+  assert_output --partial "no firefox or firefox-esr on PATH: install the fleet module"
+}
+
+# A fake Marionette that records each command: the URLs a shot opens, with no Firefox.
+navs() {
+  python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+class Fake:
+    def cmd(self, name, **p):
+        if name == "WebDriver:Navigate": print("nav", p["url"])
+        if name == "WebDriver:AddCookie": print("cookie", p["cookie"]["name"], p["cookie"]["value"], p["cookie"]["secure"])
+        return {"value": ["releases", 12]}
+shot.sign_in(Fake(), "https://site.example", "__Host-agent_web=s1d")
+print(*shot.open_page(Fake(), "https://site.example", "releases/apps", "#releases/apps"))
+PY
+}
+
+@test "agent-web-shot opens only agent-web's own pages, never /healthz, which the live front door serves as a download" {
+  run navs
+  assert_success
+  assert_output "nav https://site.example/
+cookie __Host-agent_web s1d True
+nav about:blank
+nav https://site.example/#releases/apps
+12 False"
 }

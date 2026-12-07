@@ -47,7 +47,7 @@ stack_base() {
   set -- $on "$2" "$3"
   [ $# -eq 3 ] || { say "start: ${!#} is stacked on ${on// /, }: one worktree builds on one open PR; it starts once all but one have merged"; return 1; }
   ref=${1#*=}
-  dir=$(pr_repo_dir "$ref" "$2")
+  dir=$(so_pr_dir "$ref" "$2")
   sha=$(so_pr_view "$ref" "$dir" headRefOid .headRefOid) && [ -n "$sha" ] ||
     { say "start: could not read the head of $ref, which $3 is stacked on; it stays queued"; return 1; }
   if [ -n "$dir" ] && pk=$(repo_key "$dir") && ck=$(repo_key "$cwd") && [ "$pk" != "$ck" ]; then
@@ -353,7 +353,7 @@ start_log_lane() {
 
 # start_fresh: a new worktree session for a queued item; sets cmd_start's cwd, origin, harness, session, size and trn, and records, claims and logs the start. Returns 1 or 2 with the reason
 start_fresh() {
-  [ -n "$cwd" ] || cwd=$(repo_dir "$project")
+  [ -n "$cwd" ] || cwd=$(project_repo_path "$project")
   # A placed start's checkout is the worker's (start_host_checks), so the lease holder needs none: razer-laptop
   # held the lease with no unity-core clone, and its items failed here for 10h (ar-4554, 2026-12-03).
   [ -n "$cwd" ] && { [ -n "$host" ] || [ -d "$cwd" ]; } || { say "start: no repo to cut a worktree from for $project (--cwd)"; return 2; }
@@ -458,6 +458,10 @@ cmd_start() {
   echo "started $session: $label"
 }
 
+# human_decision <ask id> -> "<question> Answer: <answer>" for an ask the human answered, else nothing (agent-ask
+# decision). The one read of a human's answer: the brief (ask_decisions) and row_state's decision sheets.
+human_decision() { agent-ask decision "$1" </dev/null 2>/dev/null; }
+
 # ask_decisions <tags> -> one line per ask: tag naming what the human decided. The ask that released
 # an item has no session left to hear its answer, so the brief is where the answer reaches the work.
 ask_decisions() {
@@ -466,7 +470,7 @@ ask_decisions() {
     case "$tag" in
       ask:?*)
         id="${tag#ask:}"; id="${id%%=*}"
-        line="$(agent-ask decision "$id" 2>/dev/null)" || continue
+        line="$(human_decision "$id")" || continue
         [ -z "$line" ] || echo "The human already decided this in ask $id, so follow it: $line"
         ;;
     esac
@@ -776,7 +780,7 @@ land_brief() {
   echo
   echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
   echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in if it is behind, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug in the foreground."
-  echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, or why it is no longer wanted)$close, never deleting the branch, and end: reap fails the item on its closed PR."
+  echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted)$close, never deleting the branch, and end: reap fails the item on its closed PR, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."
   if headless "$2"; then no_human "$slug"; else echo "If the verdict is the human's call (a product decision, or a repo that needs their approval to merge), file it with agent-ask post (options land and close, your recommendation in --recommend) and end: the item waits on the answer."; fi
 }
 

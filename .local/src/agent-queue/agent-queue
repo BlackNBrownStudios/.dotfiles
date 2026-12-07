@@ -38,7 +38,6 @@
 #       Any other item not from the board files its own story row: see file_story; the daily cap holds that row unless the item continues work already on the ledger (story_owed), and a cap refusal queues nothing (exit 6). Every writer's story row takes notes' one intake path (ar-7422):
 #       it waits in the outbox while inbox-triage reads it, so the item is queued with no row. A slug that already
 #       finished ok is refused unless --repeat says this is new work under it: see finished_ok.
-#       An add over the cap (the setting queue.cap, or AGENT_QUEUE_CAP, runnable items) is not queued: its board row is left un-started, brief and all (exit AQ_EX_HELD); see admit.
 #   add --plan <plan.md> [--dry-run | --check] [--project p] [--priority p] [--tags t] [--weight w] [--after slug[,slug...]] [--slug prefix] [--repeat]
 #       one oneshot item per unchecked `## Phases` line, each after the one before, unless its line says
 #       `(independent)` (after --after alone) or `(after N; needs <result>)` (after phase N's item; `(after N, M; needs ...)` after several), where `needs` names the output the phase consumes: a missing `needs`, a shared-file reason (`edits`, `same file`, `conflicts`) or a marker that does not parse is refused; `(with N)` joins phase N's item; `(at YYYY-MM-DD HH:MM)` holds that phase alone until then (its at: tag) at no more than high priority; an `(independent)` marker may carry a note, `(independent; why)`; `--check` only reads and validates the markers. A phase that says `takes <row-id>` (or `takes board row <row-id>`) is filed at the higher of the plan's priority and that row's, and agent-land closes the row when the phase merges; its newly filed story row carries `#takes/<id>` (.local/src/agent-queue/docs/contract.md). A line opening `P<N>` is phase N, else its place counts; a `1b.` line is a sub-phase: it takes no place and is not queued
@@ -46,8 +45,9 @@
 #       that file becomes a pointer stub at the plan's first open phase, its text kept as <file>.queued (own_plan_pointer).
 #   list [--json [--points]] [--state queued|running|waiting|review|done|active|all] [--date YYYY-MM-DD | --since YYYY-MM-DD|Nd|N]
 #       list joins each item's board row (`notes board --json --id`, one read of the rows the listed items work, board_ids): the text list ends in a `<band>/<points>` column (`m/5`, the band alone when the row is unscored, `-` with none); --json joins only with --points, which adds `points` and the row's current `size`. Ordering items that work a row reads the board once more for those rows' priority (row_prios, ar-3011); done items and rowless ones pay no board read
-#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--ask <id> | --quote <words>] | bump <slug> <priority>
+#   next [--json] | show <slug> [--json [--points]] (the board join list --points does) | cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>] | bump <slug> <priority>
 #       cancel records cancelled_by: (the session id, else the item slug the caller works) and cancel_why:; --why is required from a session or script ($CLAUDE_CODE_SESSION_ID or $AGENT_QUEUE_ITEM set)
+#       cancel --as done (other work did it) or --as duplicate records cancel_as:, and fleet-dispatch reap drops the item's board row with the cancel_why instead of handing it back (ar-7884)
 #       work the human asked for (from: human, or a #requested row) cancels, returns with --drop, or returns with no
 #       board row, from a session or script only with --ask <id>, an answered ask naming the item; the ask joins cancel_why:
 #       cancel also takes --quote '<the human's words>' instead: words typed in this attended session in the last hour
@@ -73,6 +73,9 @@
 #       with the id). --all: each failed slug a queued item's dead hold names (fleet-dispatch reap runs it), then each queued item
 #       held on a closed ask (cancelled, missing, answered with another option: ask_dead), returned with the items after it to
 #       its row carrying that #ask/ gate, which the board settles; a chain item with no row asks once instead (release, drop)
+#   phases-resolve --all   each queued and waiting add --plan item follows its plan lines as they read now: phases: where its lines
+#       sit, phase_keys: their words, and a queued item's after: the wait its first line's marker gives (its plan's other phases only;
+#       a P<N> label finds a line whose words changed; an after: set by hand stays). show and the move to running do the same for one item; fleet-dispatch reap runs --all
 #   gate [--json] (--all | <tag>...)   each board gate tag clear, pending (why) or dead; exit 3 unless all clear.
 #       Board forms: after/<row-id> at/[<YYYY-MM-DD>/]<HHMM> rbw/<folder>/<name> ask/<id>[/<option>...] pr/<owner>/<repo>/<N>
 #       hold/<resource> nightly/<repo>[/<YYYY-MM-DD>]; any other tag is "none". --all: every gate tag on the board's open rows
@@ -87,7 +90,7 @@
 #       the row, so nothing is un-started (set row= un-starts it). Prints one line per item; no item works the row: no output, rc 0.
 #       --to with --slug: that one item follows its row to a new id, as store-sync's board driver renumbers a row two hosts both
 #       minted (ar-6517); the old id is the other host's row then, so it is not un-started either.
-#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--ask <id>] [--if <state>]
+#   set <slug> <key=value>... | move <slug> <state> [--status ok|failed|cancelled] [--end <reason>] [--cause <cause>] [--why <text>] [--as done|duplicate] [--ask <id>] [--if <state>]
 #       set title= retitles an item, a done one too, on one line as add --title writes it
 #       --why and --ask are cancel's: with --status cancelled they record and guard as cancel does, and are refused on any other close
 #       move <slug> running of a queued item is refused while its hold is pending (after:, a tag gate), as add --running --after is
@@ -100,7 +103,7 @@
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
 #       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox or an inbox) gets a story row with its brief: the row is the one record of a brief
-#   link <slug> <board>:<id> [profile=<p>] [lane=<l>]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row
+#   link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row, and with --free (route) when another active item works the row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing
@@ -123,9 +126,7 @@
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through
 #       `notes ptask reopen`. Items `after:` it that the ok close released stay started.
 #   stats [--json] [--flow] [--since YYYY-MM-DD|Nd|N]    Nd and N: that many days ago, a local day
-#   admission [--json] [--exemptions]    the runnable items, the cap an add is admitted under, and the adds held in 7 days
-#   trim                  over the cap, returns the last-ranked runnable items that may go back to their board rows until
-#                         the queue is at it (fleet-dispatch, once a pass); silent at or under the cap. See cmd_trim.
+#   admission [--json] [--exemptions]    the runnable items, the adds sent to the board and the land steps let in in 7 days
 #   mix [--json]          each class of service: share, runnable, started in its window, and the starved ones
 #   lock-miss [--hours H] [--max N]   the queue lock timeouts in the last H hours (1) against N (3); exit 1 over it
 # Starts at add (fleet-dispatch start --item, see start_at_add): an urgent or high plan item, and, from
@@ -191,7 +192,7 @@ PROJECT_MAP_FILE="$AQ_MAP"
 # shellcheck source=../lib/priority.sh
 . "$AQ_BIN/../lib/priority.sh"   # prio_rank, PRIO_LIST, PRIO_RANK_JSON: the one reader of the priority words
 # shellcheck source=../lib/settings.sh
-. "$AQ_BIN/../lib/settings.sh"   # settings_get (aq_cap: queue.cap), settings_json_overlay (class_cfg: classes.on)
+. "$AQ_BIN/../lib/settings.sh"   # settings_get (aq_held_days: queue.AQ_HELD_DAYS), settings_json_overlay (class_cfg: classes.on)
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$AQ_BIN/../lib/chain-event.sh}"
 # The one reader of a plan's `## Phases` checklist and `epic:` line, shared with fleet-sessions.
@@ -253,7 +254,7 @@ AQ_PRESENCE="${AGENT_QUEUE_PRESENCE:-fleet-presence}"
 # boots and claims it. The claim is the event; this bounds a session that never claims, so it
 # cannot hold the line for good.
 AQ_DESK_START_MIN=10
-# An `rbw:<folder>/<name>` item waits until this rbw lists that Bitwarden entry.
+# An `rbw:<folder>/<name>` item waits until rbw lists that Bitwarden entry, read on the tools lease holder (rbw_listing).
 AQ_RBW="${AGENT_QUEUE_RBW:-rbw}"
 AQ_RBW_TIMEOUT_S=5
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
@@ -314,24 +315,10 @@ AQ_TWIN_SIG=USR1
 # again (id-like-to-setup-abundant-seahor-p8).
 AQ_EX_FINISHED=4
 
-# Admission: the queue holds at most the cap's items (aq_cap) that can start now; one held on its after: or tags waits in
-# queued/ uncounted until that clears (admission_now). The board is the ranked backlog, the queue the
-# ready buffer dispatch pulls from, so an add over the cap leaves its board row un-started with its
-# rank and its whole brief, and dispatch promotes it as the queue drains. A hold writes no item, logs
-# one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
-# Only the board's pull and the human add at all (pull_ok, below); of those, never held: --running, a
-# hand start (fleet-dispatch start by the human), a held add (it counts once its hold clears), dispatch's trainee, canary
-# and auto:epics verify adds (its board fill stops at the cap, queue_headroom), agent-land's
-# auto:validate add (one per critical PR head, which no merge passes without), its merge-owed steps
-# (kind land: an after-merge step, one per step while one is queued, and an After deploy:
-# line, one per line a merged PR's body names), a --plan (an approved
-# plan) and the pull of a phase it filed on its board row (plan_phase_task), cap 0. Urgent and `red`
-# respect the cap too (the human, 2026-11-18): at it, make_room first returns the last-ranked board pull
-# (from: board:) to its row, so they go in without the queue growing, and with none to return they are held;
-# so does pull-after's pull of a row an ok close cleared (AGENT_QUEUE_PULL=after).
-# The cap is the setting queue.cap (aq_cap): its registry row holds the default, `settings set queue.cap N` changes
-# it live, and AGENT_QUEUE_CAP still wins for a test or a hand run. Why the number, and when to revisit it: its
-# provisional rules.jsonl row (`fleet-bench rules`).
+# Admission: only the board's pull and the human add at all (pull_ok); any other add files its board row
+# and dispatch promotes it. The queue has no cap: starts are bounded by the pace target, load and account room
+# (fleet-dispatch), never by a count of queued items (the human, 2026-12-06, ar-7863). A board hold writes no
+# item, logs one line to AQ_ADMISSION_LOG and exits AQ_EX_HELD (docs: QUEUE.md "Admission").
 AQ_EX_HELD=5
 # An add whose board row the intake gate or the daily cap refused (notes exit 6): nothing was written. A --plan
 # meets neither, since its phases are work already on the board. It shares 6 with move's AQ_EX_WATCH_OPEN: each
@@ -360,10 +347,8 @@ AQ_ADMISSION_LOG="$AQ_DIR/admission.jsonl"
 # plan_phase_task <text> -- the task is a phase of an approved plan: the line add_plan writes into each
 # phase's brief ("Phase N of the plan <path>", "Phases N and M ..."), naming a plan file that exists,
 # which a phase it filed on its board row behind #after/ still carries when fleet-dispatch pull-after
-# pulls that row. The cap never holds a --plan's phases, nor this pull: held, a phase on the
-# backlog tier (retired, ar-4626) was never pulled again, since a pass skipped that tier and a pass's fill stops at the cap
-# (2026-11-18: six plan phases sat behind closed rows, chain-after-stuck). add_plan writes the path
-# through realpath, so it is absolute; the test files its brief through add_plan itself.
+# pulls that row. add_plan writes the path through realpath, so it is absolute; the test files its brief
+# through add_plan itself.
 PHASE_BRIEF_RE='(^|[[:space:]])Phases? [0-9]+( and [0-9]+)* of the plan (/[^:]+\.md):'
 
 # A board row waits on its gate tags before it has an item (fleet-dispatch promotes it once `gate` says
@@ -384,9 +369,12 @@ AQ_GATE_DUP_HOPS=4
 
 # HDR_AWK: the awk function both header readers (header_rows, item_recs) split a line by, as fm_get
 # reads a key: hdr(line) is true for a `key: value` line and sets HK to the key, up to the first
-# colon (never empty), and HV to the value with its leading spaces dropped.
+# colon (never empty), and HV to the value with its leading spaces dropped. hdr_row(f, mt) prints the
+# header_rows line of file f from h, its header keys with the first value of each.
 HDR_AWK='function hdr(line,  i) { i = index(line, ":"); if (i < 2) return 0
-  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); sub(/^ +/, "", HV); return 1 }'
+  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); while (substr(HV, 1, 1) == " ") HV = substr(HV, 2); return 1 }
+function hdr_row(f, mt) { printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n", f, mt, h["slug"],
+  h["finished"], h["status"], h["after"], h["tags"], h["project"], h["mode"], h["phases"], h["weight"], h["priority"] }'
 
 # SKIP_AWK: skip_headerless(f), the one answer for an item file with no `slug:` header (a stray file,
 # a truncated write): item_recs leaves it out of every read, so a listing never shows it as a queued
@@ -440,14 +428,18 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # An origin this map does not name reads as written; an item with no origin (a --running record, from: session
 # or item:<slug>) has no `by`, which every reader takes as not dispatch.
 ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
-ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
+# REC_JQ: rec_kv($f), an item_recs record's header keys and values as an object, the last of a repeated key.
+# HEADS_JQ: items_json --heads, an item's header keys (as ITEM_JQ) with its state and file.
+REC_JQ='def rec_kv($f): [range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
+HEADS_JQ="$REC_JQ"'split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]})'
+ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
   def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
     | try (if test("^[0-9]{4}-") then lepoch(.) else lepoch(($q | fromdateiso8601 | localtime | strftime("%Y-%m-%d")) + "T" + .) end | todate) catch empty];
   split("\u001d") as [$side, $recs]
   | ($side | split("\u001e")[:-1] | map(split("\u001f") | {key: .[0], value: {hold: .[1], weight: .[2], afin: .[3], stack: (.[4] // "")}})
      | from_entries) as $by
   | $recs | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | ($by[$f[1]] // {}) as $x
-  | ([range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {})
+  | rec_kv($f)
     + {weight: (if $f[3] != "" then $f[3] else $x.weight end), state: $f[0], file: $f[1], task: $f[2]}
     + (if ($x.hold // "") == "" then {} else {hold: $x.hold} end)
     + (if ($x.stack // "") == "" then {} else {stacked_on: $x.stack} end)
@@ -528,31 +520,46 @@ ORDER=${ORDER//__PRIO_RANK__/$PRIO_RANK_JSON}   # the words' ranks are prioritie
 # starts nothing past the pace target. An AQ_CLASSES not
 # `on: true`, or unreadable, is no mix.
 AQ_CLASSES="${AGENT_QUEUE_CLASSES:-$HOME/.config/fleet-dispatch/classes.json}"
-CLASS_JQ='def class_of($cs): ((.tags // "") | if type == "array" then join(" ") else tostring end | [splits("\\s+")]) as $tg
-  | (.from // "") as $f
-  | (.project // "") as $p
-  | (.type // "") as $k
-  | ([$cs[] | select(any(.tags[]?; . as $t | $tg | index([$t]) != null))][0]
-     // [$cs[] | select(any(.from[]?; . == $f))][0]
-     // [$cs[] | select(any(.projects[]?; . == $p))][0]
-     // [$cs[] | select(any(.kinds[]?; . == $k))][0]
-     // [$cs[] | select(.default == true)][0]
-     // {name: "none"}).name;'
+# CLASS_KEYS: the item keys class_of reads (.tags, .from, .project, .type), and the only header keys class_started
+# reads (items_json --heads): a key class_of comes to read goes here too, or class_started counts without it.
+CLASS_KEYS="tags from project type"
+# class_index($cs) -> each class's first place by tag, from, project and kind, read once per jq call, so
+# class_of($ix) looks an item up by its own words instead of matching every class's lists: matching cost
+# 52 us an item, 0.19 s over a week's 3.7k items, read twice a listing (ar-7868). Same answer as a scan
+# in class order: the lowest place wins, a class with no name names nothing (null), and a value that is
+# not a string (no header gives one) falls back to the scan. Tags split on spaces unless they hold other
+# white space or a class has an empty tag; then by \s+, as the scan did, whose regex was half the cost.
+CLASS_JQ='def class_index($cs): [$cs | to_entries[] | .key as $i | .value
+    | ((.tags | .[]? | select(type == "string") | {k: "t", v: ., i: $i}),
+       (.from | .[]? | select(type == "string") | {k: "f", v: ., i: $i}),
+       (.projects | .[]? | select(type == "string") | {k: "p", v: ., i: $i}),
+       (.kinds | .[]? | select(type == "string") | {k: "k", v: ., i: $i}))]
+  | reduce .[] as $e ({t: {}, f: {}, p: {}, k: {}}; .[$e.k][$e.v] |= (. // $e.i))
+  | . + {cs: $cs, names: [$cs[].name], none: (.t | has("")),
+      default: ([$cs[] | select(.default == true)][0] // {name: "none"}).name};
+  def class_of($ix): def at($m; $key; $v): if ($v | type) == "string" then $ix[$m][$v]
+      else [$ix.cs | to_entries[] | select(any(.value[$key][]?; . == $v)) | .key][0] end;
+    ((.tags // "") | if type == "array" then join(" ") else tostring end
+      | if $ix.none or test("[^ \\S]") then [splits("\\s+")] else split(" ") end) as $tg
+    | (([$tg[] | $ix.t[.] // empty] | min)
+       // at("f"; "from"; .from // "") // at("p"; "projects"; .project // "") // at("k"; "kinds"; .type // "")) as $i
+    | if $i == null then $ix.default else $ix.names[$i] end;'
 # STARTED_JQ: started_counts($cfg) over an array of items -> {window, recent, live}, each {<class>: n}: the
 # started items by class, those started in the last starve_days, and those running or waiting. Its input
 # is the window's items (mix_json): class_started's own read, or the rows a listing already holds.
-STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut
+STARTED_KEYS="started"   # and these, with state (items_json --heads)
+STARTED_JQ='def started_counts($cfg): (now - ($cfg.starve_days // 3) * 86400) as $cut | class_index($cfg.classes) as $ix
   | def count: group_by(.c) | map({(.[0].c): length}) | add // {};
   [.[] | select((.started // "") != "")
-    | {c: class_of($cfg.classes), live: (.state == "running" or .state == "waiting"),
+    | {c: class_of($ix), live: (.state == "running" or .state == "waiting"),
        recent: ((.started | sub("\\.[0-9]+"; "") | fromdateiso8601? // 0) >= $cut)}]
   | {window: count, recent: (map(select(.recent)) | count), live: (map(select(.live)) | count)};'
-MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
+MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names | class_index($m.classes) as $ix
   | ($m.classes | map({(.name): (.share // 0)}) | add) as $share
   | ([$share[] | select(. > 0)] | add // 0) as $sum
   | ($m.classes | map({(.name): (.min_live // 0)}) | add) as $minlive
   | def ratio($c; $n): if ($share[$c] // 0) > 0 then (($n[$c] // 0) / $share[$c]) else infinite end;
-  def short($c; $s): ($minlive[$c] // 0) > (($s.l[$c]) // 0) and $s.q[$c][0].hold == null;
+  def short($c; $s; $q): ($minlive[$c] // 0) > (($s.l[$c]) // 0) and $q[$c][$s.p[$c] // 0].hold == null;
   def bound: if $m.lag_places == null or $sum == 0 then . else
       (.q | to_entries | map(select(($share[.key] // 0) > 0 and any(.value[]; .hold == null)) | .key)) as $in
       | if ($in | length) == 0 then . else
@@ -561,27 +568,36 @@ MIX_JQ='def mix($m; bucket): ($m.classes | map(.name)) as $names
         end
     end;
   reduce (group_by(bucket)[] | sort_by(.queued)) as $b ({out: [], n: $m.done, l: ($m.live // {})};
-    .q = ($b | map({c: class_of($m.classes), i: .}) | group_by(.c) | map({key: .[0].c, value: map(.i)}) | from_entries)
-    | bound
-    | until((.q | map(length) | add // 0) == 0;
+    ($b | map({c: class_of($ix), i: .}) | group_by(.c) | map({key: .[0].c, value: map(.i)}) | from_entries) as $q
+    | (.q = $q | bound | del(.q)) as $st
+    | ($q | keys_unsorted) as $cs
+    # Each class keeps a place in its own list ($s.p), so a step copies the counts alone: slicing the lists and
+    # appending to out under a binding of the whole state copied both every step, about 0.45 s over 3.6k items (ar-7868).
+    | [foreach range($b | length) as $_ ({n: $st.n, l: $st.l, p: {}};
         . as $s
-        | ($s.q | to_entries | map(select(.value | length > 0) | .key)
-           | min_by(. as $c | [(if short($c; $s) then 0 else 1 end), ratio($c; $s.n), ($names | map(. == $c) | index(true) // 1e9)])) as $c
-        | short($c; $s) as $short
-        | .q[$c][0] as $it
-        | .out += [if $short and $it.hold == null then $it + {short: true} else $it end] | .q[$c] |= .[1:]
-        | if $it.hold == null then .n[$c] = ((.n[$c] // 0) + 1) | .l[$c] = ((.l[$c] // 0) + 1) else . end)
-    | del(.q))
+        | ($cs | map(select(($s.p[.] // 0) < ($q[.] | length)))
+           | min_by(. as $c | [(if short($c; $s; $q) then 0 else 1 end), ratio($c; $s.n), ($names | map(. == $c) | index(true) // 1e9)])) as $c
+        | short($c; $s; $q) as $short
+        | $q[$c][$s.p[$c] // 0] as $it
+        | .p[$c] = (($s.p[$c] // 0) + 1)
+        | .it = (if $short and $it.hold == null then $it + {short: true} else $it end)
+        | if $it.hold == null then .n[$c] = ((.n[$c] // 0) + 1) | .l[$c] = ((.l[$c] // 0) + 1) else . end)] as $steps
+    | {out: (.out + [$steps[].it]), n: $steps[-1].n, l: $steps[-1].l})
   | .out;'
 
 # The one resolver of which lab project an item's work counts on, inside a repo that holds several
 # (the playground's games, dotfiles' agent-runtime and notes-cockpit): project_credit at add,
 # cmd_attribute at land. Both only move an item between projects that share one checkout.
 
-# A phase line's key: its words, without the PR numbers a landed tick appends (plan_phase_key's rule), so
-# a phase keeps its key when it is ticked or when lines are added above it (ar-3190).
+# A phase line's key: its words, without its wait markers ((with N), (after N; ...), (independent), (at ...):
+# phase_unmarked, which plan_groups strips for a brief too) and the PR numbers a landed tick appends
+# (plan_phase_key's rule), so a phase keeps its key when it is ticked, when lines are added above it (ar-3190)
+# and when its wait is edited (ar-7789). phase_label: its P<N> label, null when it has none.
 # shellcheck disable=SC2016 # literal jq
-PHASE_KEY_JQ='def phase_key: sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");'
+PHASE_KEY_JQ='def phase_unmarked: gsub(" ?\\(with [0-9]+([;,][^)]*)?\\)"; "") | gsub(" ?\\(after [Pp]?[0-9][^)]*\\)"; "") | gsub(" ?\\(independent([;,][^)]*)?\\)"; "")
+    | gsub(" ?\\(at [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}([;,][^)]*)?\\)"; "");
+  def phase_key: phase_unmarked | sub("(\\s*\\([^()]*#[0-9]+[^()]*\\))+\\s*$"; "") | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
+  def phase_label: (capture("^[Pp](?<l>[0-9]+)([^0-9A-Za-z]|$)") | .l) // null;'
 
 # plan_add_waiting: add_plan, rerun while the queue stays locked. Each take_lock already waits
 # LOCK_WAIT, so a rerun is the wait, not a delay: PLAN_LOCK_TRIES of them bound it. A rerun keeps the
@@ -710,7 +726,7 @@ command -v jq >/dev/null || die "jq not on PATH"
 case "${1:-}" in
   add) shift; work_machine_guard "$@"; client_guard "$@"; cmd_add "$@" ;;
   set) shift; client_set_guard "$@"; cmd_set "$@" ;;
-  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | trim | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
+  list | next | show | mine | claim | cancel | return | reclose | bump | retask | link | attribute | move | requeue | handoff | start | reopen | stats | admission | mix | gate) v="$1"; shift; "cmd_$v" "$@" ;;
   rehome) shift; cmd_rehome "$@" ;;
   lock-miss) shift; cmd_lock_miss "$@" ;;
   credit-of) shift; cmd_credit_of "$@" ;;
@@ -719,6 +735,7 @@ case "${1:-}" in
   ask-holds) shift; cmd_ask_holds "$@" ;;
   human-work) shift; cmd_human_work "$@" ;;
   settle-after) shift; cmd_settle_after "$@" ;;
+  phases-resolve) shift; cmd_phases_resolve "$@" ;;
   backfill-briefs) shift; cmd_backfill_briefs "$@" ;;
   backfill-outcome) shift; cmd_backfill_outcome "$@" ;;
   -h | --help | '') sed -n '2,/^# >>> fleet-split/p' "$0" | sed '$d; s/^# \{0,1\}//' ;;

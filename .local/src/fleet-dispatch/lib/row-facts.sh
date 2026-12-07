@@ -483,6 +483,9 @@ queue_areas() {
   return 0
 }
 
+# busy_areas -> queue_areas as the JSON array, lowercased, that ROW_JQ area_held reads as $busy.
+busy_areas() { queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)'; }
+
 # row_lane <profile> <project> <lane> <key> -> the lane the row is on: the one given, else the other
 # board's, said on stderr; exit 1 when it is on neither. A hand start typed without --agent found
 # nothing and was told its open agent row was "no longer open" (2026-11-19).
@@ -559,7 +562,7 @@ cmd_candidates() {
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
       poff=$(off_project "$name")
       [ -z "$poff" ] || [ "${SUGGEST:-0}" = 1 ] || { [ "${OFF_SAY:-0}" != 1 ] || say "$poff"; continue; }
-      repo=$(repo_dir "$name")
+      repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       # suggest marks a project worked on in the last day, so a gap in worker cover shows.
@@ -665,6 +668,35 @@ floor_row() {
 # all_open -- candidates without the judged filter: every open, eligible row
 all_open() { VERDICTS=/dev/null cmd_candidates; }
 
+# unlisted_projects <project>... -> `<project>\t<why>` for each named project whose agent rows cmd_candidates leaves
+# out by the project's own gates, in its order: no lab project of DISPATCH_PROFILES, no lab stage, no repo mapped, no
+# checkout here, or a draft, which lists only its stage rollup rows and the rows under them (draft_scope). A project
+# listed in full prints nothing, so a row it still leaves out (a hold, a plan) is no project's question. row_state
+# reads it: each such row goes on its project's one decision-sheet line (route_rows, plan mighty-dawn P14).
+unlisted_projects() {
+  local prof name sheet _v stage draft repo w list
+  local -A why=()
+  # A project read failed is no unlisted project: rc 1, so row-state reads unreadable, never a sheet line for each.
+  [ -n "$LAB_STAGES" ] || { say "unlisted_projects: no lab stages (notes projects --stages)" >&2; return 1; }
+  for name in "$@"; do why[$name]="it is no lab project of profile $DISPATCH_PROFILES (notes projects)"; done
+  for prof in $DISPATCH_PROFILES; do
+    list=$(notes --profile "$prof" projects 2>/dev/null) || { say "unlisted_projects: notes --profile $prof projects failed" >&2; return 1; }
+    while IFS=$'\t' read -r name sheet _v _; do
+      [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
+      # A stage read that failed is no "no lab stage": rc 1 as above, or a healthy project's rows would join the sheet.
+      stage=$(stage_of "$sheet") || { say "unlisted_projects: the lab stage of $name could not be read" >&2; return 1; }
+      repo=$(project_repo_path "$name")
+      if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
+      elif [ -z "$repo" ]; then w="its project map names no repo"
+      elif [ ! -d "$repo" ]; then w="no checkout of $repo on ${HOSTNAME%%.*}"
+      elif [ -n "$draft" ]; then w="it is a draft (stage $stage): only its stage rollup rows and the rows under them dispatch"
+      else w=''; fi
+      why[$name]=$w
+    done <<<"$list"
+  done
+  for name in "$@"; do [ -z "${why[$name]}" ] || printf '%s\t%s\n' "$name" "${why[$name]}"; done
+}
+
 # cmd_covered -> the projects whose agent rows an untagged worker takes, one a line: each project of
 # DISPATCH_PROFILES at stage dev or later (dispatchable; a draft is not listed, though its stage rollup row and the rows under it dispatch, so triage files no new draft row for a worker), with a repo, and not off (off_project); none
 # when no untagged worker reads the agent lane. inbox-triage's lane rule reads it, so a line for one
@@ -675,7 +707,7 @@ cmd_covered() {
   for prof in $DISPATCH_PROFILES; do
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] && [ -z "$(off_project "$name")" ] && dispatchable "$(stage_of "$sheet")" || continue
-      repo=$(repo_dir "$name")
+      repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] && echo "$name"
     done < <(notes --profile "$prof" projects 2>/dev/null)
   done | sort -u

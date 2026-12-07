@@ -268,6 +268,17 @@ load 'common'
   run "$AQ" add --project game --slug bare --tags "ask:o1" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
+  # A board gate naming no option (a decision sheet's line or project line) is the human's while the ask is
+  # pending (plan mighty-dawn P14); an item tag naming one is still refused (negative control).
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" gate --json ask/o1/project
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" gate --json ask/o1/lien
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  run "$AQ" add --project game --slug typo --tags "ask:o1=line" "x"
+  assert_failure
+  assert_output --partial 'that ask offers a,b,c'
   legacy go "tags: ask:o1=a+b" --project game "go"
   # Negative control: an option the tag does not list holds, and says so for row-state (and starved) to read.
   ask o1 answered 'c' human
@@ -282,6 +293,30 @@ load 'common'
   ask o1 answered 'Neither: shape the whole bowl' human
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = go ]
+  # Free text releases only what the ask offers: a decision sheet's line gate, no option, reads dead on it, so
+  # fleet-dispatch settles each line (plan naur P4); an offered option on the same answer still releases.
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  run "$AQ" gate --json ask/o1/a
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # A sheet answer opening with the gate's own word picks no line: line and project read dead on it (mighty-dawn P14).
+  ask o1 answered 'project lab inbox' human
+  run "$AQ" gate --json ask/o1/project
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  ask o1 answered 'line 3 start' human
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  # Only a sheet's words: an ask that offers project, or offers no options, releases on an answer naming it.
+  printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/project
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # Negative control: the other option it offers still reads dead for project.
+  printf 'id: o2\nstatus: answered\nanswer: skip\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/project
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  printf 'id: o3\nstatus: answered\nanswer: line 2 first\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/o3.md"
+  run "$AQ" gate --json ask/o3/line
+  assert_equal "$(jq -r .state <<<"$output")" clear
   # Negative control: an empty answer still holds.
   ask o1 answered '' human
   run "$AQ" next --json
@@ -501,6 +536,50 @@ load 'common'
   printf '\tfreellmapi-key\n' >> "$SANDBOX/rbw.list"
   run "$AQ" next --json
   [ "$(jq -r .slug <<<"$output")" = llm-key ]
+}
+
+# ar-7769: the vault is on the tools lease holder, and the fleet lease holder that runs dispatch may have
+# no rbw (razer-laptop read every #rbw/ gate as "rbw locked or missing").
+@test "an rbw gate is read on the tools lease holder: clears once the entry is listed there, holds by name until then" {
+  # Each machine's rbw reads its own fixture dir: this one's is locked, vault-host's (the ssh stub's) is unlocked.
+  # Here it is AGENT_QUEUE_RBW; the holder runs the rbw on its own PATH, the same fake.
+  printf '#!/usr/bin/env bash\necho "rbw $*" >> "$NOTES_FIXTURE/rbw.calls"\ncase "$1" in\n  unlocked) [ ! -e "$NOTES_FIXTURE/rbw.locked" ] ;;\n  list) cat "$NOTES_FIXTURE/rbw.list" ;;\n  *) exit 9 ;;\nesac\n' > "$SANDBOX/rbw-fake"
+  chmod +x "$SANDBOX/rbw-fake"
+  cp "$SANDBOX/rbw-fake" "$SANDBOX/bin/rbw"
+  export AGENT_QUEUE_RBW="$SANDBOX/rbw-fake"
+  sandbox_fleet vault-host
+  : > "$NOTES_FIXTURE/rbw.locked"
+  printf 'trading\tkalshi-key\n' > "$SANDBOX/vault-host/rbw.list"
+  st() { jq -r --arg t "$1" 'select(.tag == $t) | "\(.state)|\(.why)"' <<<"$output"; }
+  # Negative control: while this machine holds the tools lease, its own locked rbw is the one read.
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  assert_failure 3
+  [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw locked or missing)" ]
+  [ ! -e "$SANDBOX/vault-host/rbw.calls" ]
+  # vault-host holds it: one ssh there serves every rbw tag, a listed entry clears, a missing one holds by name.
+  export FLEET_LEASE_TOOLS_HOLDER=vault-host
+  run "$AQ" gate --json rbw/trading/kalshi-key rbw/trading/manifold-key
+  assert_failure 3
+  [ "$(st rbw/trading/kalshi-key)" = "clear|" ]
+  [ "$(st rbw/trading/manifold-key)" = "pending|rbw trading/manifold-key (not in rbw yet)" ]
+  [ "$(grep -c '^ssh .*192.0.2.40' "$NOTES_FIXTURE/calls.log")" = 1 ]
+  [ "$(grep -c '^rbw list' "$SANDBOX/vault-host/rbw.calls")" = 1 ]
+  [ "$(grep -c '^rbw' "$NOTES_FIXTURE/rbw.calls")" = 1 ]   # the negative control's one unlocked, nothing since
+  # The holder's list failing, its rbw locked, the holder down, off the roster or unknown: the gate holds and says which.
+  mv "$SANDBOX/vault-host/rbw.list" "$SANDBOX/vault-host/rbw.list.ok"
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw list failed on vault-host)" ]
+  mv "$SANDBOX/vault-host/rbw.list.ok" "$SANDBOX/vault-host/rbw.list"
+  : > "$SANDBOX/vault-host/rbw.locked"
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  [ "$(st rbw/trading/kalshi-key)" = "pending|rbw trading/kalshi-key (rbw locked or missing on vault-host)" ]
+  : > "$SANDBOX/vault-host/down"
+  run "$AQ" gate --json rbw/trading/kalshi-key
+  [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"vault-host, the tools lease holder, did not answer"* ]]
+  FLEET_LEASE_TOOLS_HOLDER=gone-host run "$AQ" gate --json rbw/trading/kalshi-key
+  [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"gone-host, the tools lease holder, is not in the fleet roster"* ]]
+  FLEET_LEASE_TOOLS_HOLDER=none run "$AQ" gate --json rbw/trading/kalshi-key
+  [[ "$(st rbw/trading/kalshi-key)" == "pending|"*"no machine is known to hold the tools lease"* ]]
 }
 
 # queue-held-to-board (ar-3121): a row waits on its gate on the board, so gate is the queue's own

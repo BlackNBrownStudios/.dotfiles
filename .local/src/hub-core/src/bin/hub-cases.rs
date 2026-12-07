@@ -10,12 +10,10 @@
 //! hub-cases causes [--repo NAME] [--since DAY] [--until DAY]
 //! hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]
 //! hub-cases check false-red|stale
-//! hub-cases flips
 //! ```
 //!
 //! `check` is what Sentinel's `flake-false-red` and `flake-json-stale` watches run: it prints each
-//! problem with `flake.json` a line and exits 1, or prints nothing and exits 0. `flips` runs after
-//! each score and files one fix row per new flip of a case the quarantine does not hold
+//! problem with `flake.json` a line and exits 1, or prints nothing and exits 0
 //! (`hub_core::flake_watch`).
 //!
 //! `score` with no filter scores every repo in the ledger and writes `flake.json`
@@ -38,7 +36,7 @@ use hub_core::cases::{self, Opts};
 use hub_core::class_history;
 use hub_core::flake;
 use hub_core::flake_read;
-use hub_core::flake_watch::{self, Filed, Filing};
+use hub_core::flake_watch;
 use hub_core::junit;
 use hub_core::session_actions::System;
 
@@ -46,7 +44,7 @@ use hub_core::session_actions::System;
 /// timeout, which `schedules-sync` has used some of.
 const BUDGET_SECS: u64 = 240;
 
-const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale\n       hub-cases flips";
+const USAGE: &str = "usage: hub-cases ingest [--repo OWNER/NAME] [--days N] [--cap N] [--budget-secs N] [--backfill [--bundle GLOB]...]\n       hub-cases score [--repo NAME] [--case TEXT] [--class CLASS] [--since DAY] [--until DAY] [--json] [--out FILE]\n       hub-cases causes [--repo NAME] [--since DAY] [--until DAY]\n       hub-cases class-history --repo NAME [--nights N] [--all] [--class CLASS] [--json]\n       hub-cases check false-red|stale";
 
 fn parse(args: &[String]) -> Result<Opts, String> {
     let mut o = Opts::default();
@@ -362,96 +360,6 @@ fn check_main(args: &[String]) -> ExitCode {
     ExitCode::from(!problems.is_empty() as u8)
 }
 
-/// The board a repo's fix row goes on: its project's tracker `owner`, else the project itself.
-fn board(registry: &project_map::Registry, repo: &str) -> Option<String> {
-    let (key, t) = registry.trackers().find(|(_, t)| {
-        t.get("github")
-            .and_then(|v| v.as_str())
-            .is_some_and(|s| s.eq_ignore_ascii_case(repo))
-    })?;
-    Some(
-        t.get("owner")
-            .and_then(|v| v.as_str())
-            .filter(|o| !o.is_empty())
-            .map_or_else(|| registry.canonical(key), str::to_string),
-    )
-}
-
-/// `notes ptask <board> --agent add` for one filing. Exit 0 wrote it, 3 found an open twin and 4
-/// sent it to the outbox, all of which are filed; anything else (the daily cap, the intake gate, a
-/// shortlist, a broken install) stops the pass, since `notes` would answer the next row the same.
-fn file_row(board: &str, f: &Filing) -> Filed {
-    let mut cmd = std::process::Command::new("notes");
-    cmd.args(["ptask", board, "--agent", "add", "--origin", "hub-cases"]);
-    cmd.args(["--why", "fault"]);
-    for d in f.details() {
-        cmd.args(["--detail", &d]);
-    }
-    cmd.arg(f.title());
-    match cmd.output() {
-        Ok(o) if matches!(o.status.code(), Some(0 | 3 | 4)) => Filed::Done,
-        Ok(o) => Filed::Stop(format!(
-            "notes ptask {board} add: exit {}: {}",
-            o.status.code().map_or("?".into(), |c| c.to_string()),
-            String::from_utf8_lossy(&o.stderr).trim()
-        )),
-        Err(e) => Filed::Stop(format!("notes: {e}")),
-    }
-}
-
-/// `hub-cases flips`: one fix row per new flip of a case outside the quarantine.
-fn flips_main(args: &[String]) -> ExitCode {
-    if !args.is_empty() {
-        eprintln!("hub-cases: flips takes no argument\n{USAGE}");
-        return ExitCode::from(2);
-    }
-    let reading = flake_read::read(&flake::flake_json());
-    let Some(file) = reading.file else {
-        eprintln!(
-            "hub-cases: flips: {}",
-            reading.error.as_deref().unwrap_or("flake.json is missing")
-        );
-        return ExitCode::from(1);
-    };
-    let paths = builds::Paths::from_env();
-    let lanes = match std::fs::read_to_string(&paths.quarantine) {
-        Ok(t) => match hub_core::quarantine::parse(&t) {
-            Ok(l) => l,
-            Err(e) => {
-                eprintln!("hub-cases: flips: {}: {e}", paths.quarantine.display());
-                return ExitCode::from(1);
-            }
-        },
-        // no quarantine yet: nothing is held
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => vec![],
-        Err(e) => {
-            eprintln!("hub-cases: flips: {}: {e}", paths.quarantine.display());
-            return ExitCode::from(1);
-        }
-    };
-    let registry = project_map::Registry::load();
-    let mut file_one = |f: &Filing| match registry.as_ref().and_then(|r| board(r, &f.repo)) {
-        Some(b) => file_row(&b, f),
-        None => Filed::Skip(format!("{}: no project tracker names this repo", f.repo)),
-    };
-    match flake_watch::run(
-        &file,
-        &lanes,
-        &flake_watch::seen_path(),
-        hub_core::jobs::now(),
-        &mut file_one,
-    ) {
-        Ok(pass) => {
-            eprintln!("hub-cases: {}", pass.says());
-            ExitCode::from(pass.failed() as u8)
-        }
-        Err(e) => {
-            eprintln!("hub-cases: flips: {e}");
-            ExitCode::from(1)
-        }
-    }
-}
-
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let rest = args.get(1..).unwrap_or(&[]);
@@ -461,7 +369,6 @@ fn main() -> ExitCode {
         Some("causes") => return score_main(rest, true),
         Some("class-history") => return class_history_main(rest),
         Some("check") => return check_main(rest),
-        Some("flips") => return flips_main(rest),
         _ => {
             eprintln!("{USAGE}");
             return ExitCode::from(2);

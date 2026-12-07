@@ -1,0 +1,261 @@
+//! `ptask split`: one open board row replaced by the rows it is, in one write (ar-7823)
+
+use super::*;
+
+/// A row of a split, as `--as` typed it: the row line, then its own detail lines (the brief).
+struct Child {
+    text: String,
+    details: Vec<String>,
+}
+
+/// The arguments of `ptask split`.
+#[derive(clap::Args)]
+pub struct SplitArgs {
+    /// The open row to split (its id). None splits the lists waiting in `## Inbox`
+    #[arg(value_name = "ID", requires = "rows")]
+    pub(super) id: Option<String>,
+    /// A typed row to put in its place: `type(area): title` with its tags; later lines of the
+    /// value are its own detail lines (its brief). Repeatable
+    #[arg(
+        long = "as",
+        value_name = "ROW",
+        requires = "id",
+        allow_hyphen_values = true
+    )]
+    pub(super) rows: Vec<String>,
+    /// A detail line under every row, after its own. Repeatable
+    #[arg(long, value_name = "LINE", requires = "id", allow_hyphen_values = true)]
+    pub(super) detail: Vec<String>,
+}
+
+/// `notes ptask <name> split`: with no id the inbox lists ([`inbox_split`]), with one the row.
+pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -> Result<i32> {
+    match &a.id {
+        None => inbox_split(p, name, lane),
+        Some(id) => split_row(p, log, name, id, &a.rows, &a.detail, lane),
+    }
+}
+
+/// `notes ptask <name> [--agent] split <id> --as "<row>" [--as ...] [--detail <line>]...`: the open
+/// row `id` closed `dropped: split -> <ids>` and the `--as` rows written in its place, in one write
+/// of the sheet, so the work is never on the board twice or not at all. One `--as` is a rewrite in
+/// place under a new id. Each `--as` value is a typed row line, and any later lines of the value
+/// are that row's own detail lines (its brief); `details` go under every row after them. Each row
+/// gets the parent's `#of/` when it names none, and `#from/<id>`; the CLI takes no id without a
+/// `--as`.
+///
+/// Before anything is written each row must pass what any row on the board passes
+/// ([`checked_block`]). A split replaces work already on the board, so it is no new want: the
+/// intake hold and the daily cap pass it by the admission row `notes-cap-split`, and with that row
+/// off they hold it as any new row. Refused before any write: a row with no id, an epic, and a row
+/// with open children (file or drop them first). A started row is split too, so its shaping item
+/// can split the row it owns.
+pub fn split_row(
+    p: &Profile,
+    log: &Logger,
+    name: &str,
+    id: &str,
+    rows: &[String],
+    details: &[String],
+    lane: Lane,
+) -> Result<i32> {
+    let id = id.trim().to_lowercase();
+    if !md::is_row_id(&id) {
+        bail!("split takes the id of an open row (like ar-142), not '{id}'");
+    }
+    let Some((path, content)) = sheet_and_content(p, name, lane)? else {
+        eprintln!("'{name}' has no {} sheet", lane.name());
+        return Ok(1);
+    };
+    let Some((n, parent)) = open_row(&content, &id) else {
+        eprintln!("no open row {id} on {name}'s {} lane", lane.name());
+        return Ok(1);
+    };
+    let dir = projects::project_dir(p, name)?;
+    refuse_parent(&dir, &id, &parent)?;
+    let children = rows
+        .iter()
+        .map(|r| child_of(r, &parent, &id, details))
+        .collect::<Result<Vec<_>>>()?;
+    let block = match checked_block(p, name, &dir, (&content, n), &children, lane)? {
+        Ok(block) => block,
+        Err(code) => return Ok(code),
+    };
+    let ids: Vec<String> = block.iter().filter_map(|l| md::row_id(l)).collect();
+    let why = format!("split -> {}", ids.join(", "));
+    let stamp = crate::board::id_rows::drop_stamp(p, Some(&why), None)?;
+    // Read before the write, so the report cannot fail once the row is closed.
+    let waiters = waiter_notes(name, &id, &live_rows_with_lane(p, name)?);
+    let closed_parent = md::add_marker(&closed(&parent), &stamp);
+    let new = md::insert_under_heading(
+        &with_line(&content, n, &closed_parent),
+        sheet::TASKS,
+        &block,
+    );
+    write_sheet(&path, &new)?;
+    note_ids(&dir, &block)?;
+
+    let mut ev = crate::ingest::Event::row("split", name, name, lane.name(), &parent);
+    ev.why = Some(why.clone());
+    crate::ingest::record(p, &ev);
+    log.info("ptask", &format!("{id} on {name}: {why}"));
+    for w in &waiters {
+        eprintln!("{w}");
+    }
+    println!("{id}: {why}");
+    for l in &block {
+        println!("  {l}");
+    }
+    Ok(0)
+}
+
+/// The open row `id` of `content`: its line number (1-based) and its line.
+fn open_row(content: &str, id: &str) -> Option<(usize, String)> {
+    let pick = Pick::Id(id.to_string());
+    sheet::open_rows(content)
+        .into_iter()
+        .find(|(_, l)| pick.hits(l))
+        .map(|(n, l)| (n, l.to_string()))
+}
+
+/// Refuse to split `parent` (id `id`, in the project at `dir`): an epic is split by filing rows
+/// under it, and a row with open children would leave them under a closed row.
+fn refuse_parent(dir: &Path, id: &str, parent: &str) -> Result<()> {
+    if crate::epics::is_epic(parent) {
+        bail!("{id} is an epic: an epic is split by filing rows under it, so nothing was split");
+    }
+    let open = crate::epics::Index::of(dir, projects::open_version(dir)).open_under(id);
+    if !open.is_empty() {
+        bail!(
+            "{id} has {} open child row(s) ({}): file or drop them first, so nothing was split",
+            open.len(),
+            open.join(", ")
+        );
+    }
+    Ok(())
+}
+
+/// The stamped block of `children` for `name`'s sheet (`content`, its parent on line `n`), once
+/// each row passes what any row on the board passes: no epic on the agent board, no two rows the
+/// same, no twin of an open row other than the parent (exit 3), the grammar, the ready check
+/// ([`unready_block`]: typed, a brief, sized S or M, no `#plan`), an id for every row, and the
+/// valve ([`crate::gate::split_refusal`], exit 6), which passes them while `notes-cap-split` is
+/// on. `Err` is the exit code of a refusal already printed.
+fn checked_block(
+    p: &Profile,
+    name: &str,
+    dir: &Path,
+    (content, n): (&str, usize),
+    children: &[Child],
+    lane: Lane,
+) -> Result<std::result::Result<Vec<String>, i32>> {
+    let texts: Vec<&str> = children.iter().map(|c| c.text.as_str()).collect();
+    refuse_epic_on_board(lane, &texts)?;
+    let mut keys: Vec<String> = texts.iter().map(|t| md::task_key(t)).collect();
+    keys.sort();
+    if let Some(w) = keys.windows(2).find(|w| w[0] == w[1]) {
+        bail!(
+            "two --as rows are the same row ({}), so nothing was split",
+            w[0]
+        );
+    }
+    // Without the parent, so a rewrite in place is no twin of the row it replaces.
+    let others = with_line(content, n, "");
+    if let Some((t, twin)) = texts
+        .iter()
+        .find_map(|t| twin_id(&others, t, None).map(|w| (t, w)))
+    {
+        eprintln!("'{t}' twins open row {twin}: drop the row with --dup {twin}, or split it into rows that are new, so nothing was split");
+        return Ok(Err(3));
+    }
+    let block = child_block(p, name, dir, content, children)?;
+    if let Some(why) = projects::row_findings(&block.join("\n"), lane == Lane::Agent).first() {
+        bail!("{why}, so nothing was split");
+    }
+    if let Some((row, why)) = unready_block(lane, &block) {
+        bail!(
+            "not ready for the agent board: {} ({why}), so nothing was split",
+            md::task_text(&row)
+        );
+    }
+    if let Some(row) = block
+        .iter()
+        .find(|l| md::is_open_task(l) && md::row_id(l).is_none())
+    {
+        bail!("{name} has no tracker code to id its rows (project-map.json), so the parent could not name them: {row}, and nothing was split");
+    }
+    if lane == Lane::Agent {
+        let canon = dir.file_name().map_or(name.into(), |n| n.to_string_lossy());
+        for (i, row) in block.iter().filter(|l| md::is_open_task(l)).enumerate() {
+            if let Some(why) = crate::gate::split_refusal(p, &canon, row, i)? {
+                eprintln!("{why}");
+                return Ok(Err(crate::gate::EXIT_GATED));
+            }
+        }
+    }
+    Ok(Ok(block))
+}
+
+/// `content` with its line `n` (1-based) replaced by `line`, every line ending kept.
+fn with_line(content: &str, n: usize, line: &str) -> String {
+    content
+        .split_inclusive('\n')
+        .enumerate()
+        .map(|(i, raw)| {
+            if i + 1 == n {
+                format!("{line}{}", &raw[raw.trim_end_matches(['\n', '\r']).len()..])
+            } else {
+                raw.to_string()
+            }
+        })
+        .collect()
+}
+
+/// The row `typed` stands for under `parent` (id `id`): its first line the row, `#agent`, any
+/// carried origin and any typed `#from/` off, the parent's `#of/` when it names none and
+/// `#from/<id>` on, so a child names one row it came from; its later lines and then `shared` its
+/// detail lines.
+fn child_of(typed: &str, parent: &str, id: &str, shared: &[String]) -> Result<Child> {
+    let (line, more) = typed.trim().split_once('\n').unwrap_or((typed.trim(), ""));
+    let mut text = without_tags(
+        &without_origin(&md::without_agent_tag(line.trim())),
+        "from/",
+    );
+    if !projects::is_typed(&text) {
+        bail!(
+            "'{text}' is not `type(area): title` (README \"The task row\"), so nothing was split"
+        );
+    }
+    if crate::epics::parent_of(&text).is_none() {
+        if let Some(epic) = crate::epics::parent_of(parent) {
+            text = format!("{text} #of/{epic}");
+        }
+    }
+    text = format!("{text} #from/{id}");
+    let mut details = Vec::new();
+    if !more.trim().is_empty() {
+        details.push(md::dedent(more));
+    }
+    details.extend(shared.iter().cloned());
+    Ok(Child { text, details })
+}
+
+/// The stamped rows of `children` for `name`'s sheet (`content`, in `dir`), each followed by its
+/// own detail lines, with consecutive ids from [`new_rows`].
+fn child_block(
+    p: &Profile,
+    name: &str,
+    dir: &Path,
+    content: &str,
+    children: &[Child],
+) -> Result<Vec<String>> {
+    let texts: Vec<String> = children.iter().map(|c| c.text.clone()).collect();
+    let cur = version_in(dir, content);
+    let rows = new_rows(p, name, dir, &texts, None, cur, &[], &[])?;
+    let mut block = Vec::new();
+    for (row, child) in rows.into_iter().zip(children) {
+        block.push(row);
+        block.extend(md::brief_lines("", &child.details));
+    }
+    Ok(block)
+}

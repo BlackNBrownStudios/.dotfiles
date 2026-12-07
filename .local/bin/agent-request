@@ -160,7 +160,7 @@ cmd_send() {
     local rc=0
     out="$(brief | agent-queue add --project "$PROJECT" --from human --want request --title "$(oneline "$title")")" || rc=$?
     [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || die "send: agent-queue add failed; the draft is kept"
-    [ "$rc" -ne 5 ] || out="the queue is at its cap: the request waits on a board row, which dispatch starts as slots open"
+    [ "$rc" -ne 5 ] || out="the board took the request: it waits on a board row, which dispatch promotes and starts as slots open"
     archive > /dev/null
     rm -f "$DRAFT"
     echo "$out"

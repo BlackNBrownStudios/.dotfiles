@@ -153,11 +153,12 @@ harness_prep() {
 # store_split_why -> why no worker can see what this machine writes to the store now (store-sync-age --origin's
 # red line: a merge conflict with origin, no sync that reached it in 30 minutes, or a log it cannot read), or
 # nothing while it is current. A worker starts from its own clone, so a start there would not find its item, and
-# reap cannot settle one (store_fresh) (ar-7271).
+# reap cannot settle one (store_fresh) (ar-7271). The line names this machine, the dispatcher: printed after a
+# worker's name it read as that worker's store, and razer-laptop's split read as the workstation's (ar-7832).
 store_split_why() {
   local out
   out=$(store-sync-age --origin </dev/null 2>&1) && return 0
-  echo "this machine's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
+  echo "the dispatcher $FLEET_HOST's store has not reached origin (${out##*$'\n'}), so a worker's clone would not hold the item it starts"
 }
 
 probe_hosts() {
@@ -245,17 +246,20 @@ remote_open() {
 }
 
 # host_agent <item json> -> the harness a worker would run the item on, or nothing when the item
-# stays on this machine by design: a red, a cloud-ok or trainee-batch tag, a needs:cluster item when
-# this machine holds the cluster login or no machine is known to (cluster_login_host; host_takers names
+# stays on this machine by design: a red (see below), a cloud-ok or trainee-batch tag, a needs:cluster item when
+# this machine holds the cluster login or no machine is known to (fleet_tools_host; host_takers names
 # only the login's machine for one), a thread it resumes here, or
 # a stack on an open PR (stacked_on: only a worktree here builds on it, stack_base, so a --host start refuses it).
 # A heavy item and a plan item go too: a worker runs no Unity editor (tests run on the runner pool),
 # and it reads the plan file from its store peer clone, which carries ~/.agent/plans (ar-2891).
 # host_takers and unplaced both read it, so the gap report never drifts from placement.
 host_agent() {
-  local agent
-  ! is_red "$1" || return 0
-  if cluster_login_item "$1"; then local login; login=$(cluster_login_host) && [ -n "$login" ] || return 0; fi
+  local agent login=''
+  if cluster_login_item "$1"; then login=$(fleet_tools_host) && [ -n "$login" ] || return 0; fi
+  # A red stays here, unless it needs the cluster login another machine holds: its session found it cannot
+  # fix the red here, and nowhere else may start it (cluster_login_why). Red ar-7312, needs:cluster after its
+  # first run found no rbw on razer-laptop, sat 10h unstartable and held queue-age red (ar-4554).
+  [ -n "$login" ] || ! is_red "$1" || return 0
   agent=$(jq -r 'select((.stacked_on // "") == "" and ((" " + (.tags // "") + " ") | (contains(" cloud-ok ") or contains(" trainee-batch ")) | not)) | .agent // "claude"' <<<"$1")
   [ -n "$agent" ] || return 0
   # A trainee floor start runs on the harness the floor chose for it, so the worker must run that one.
@@ -278,7 +282,7 @@ host_lacks_clone() {
 # unity-core, tilecast and audio are cloned only on the workstation, and the agy, codex and cluster logins are only there.
 here_runs() {
   local dir
-  dir=$(repo_dir "$(jq -r .project <<<"$1")")
+  dir=$(project_repo_path "$(jq -r .project <<<"$1")")
   [ -n "$dir" ] && [ -d "$dir" ] && [ -z "$(cluster_login_why "$1" '')" ] && [ -z "$(here_harness_why "$1")" ]
 }
 
@@ -304,7 +308,7 @@ here_harness_why() {
 # there, which failed in start_fresh, 60 FAILED runs on 2026-12-03 and 12-04 (ar-7614).
 here_clone_why() {
   local p dir
-  p=$(jq -r .project <<<"$1"); dir=$(repo_dir "$p")
+  p=$(jq -r .project <<<"$1"); dir=$(project_repo_path "$p")
   [ -z "$dir" ] || [ -d "$dir" ] || echo "this machine has no checkout of $dir"
 }
 
@@ -316,10 +320,10 @@ here_clone_why() {
 # a trainee batch review (it reads the diffs in this machine's TRAINEE_DIR), a red (its watch state,
 # runner logs and units are this lease holder's, and its probe needs this machine's mounts and
 # kubeconfig: ar-3613 reached razer-laptop, which has neither; a red canary too, and a red no floor
-# starts here waits for this machine) and other harnesses stay here. Roster order. With
+# starts here waits for this machine; a red tagged needs:cluster goes to the tools lease holder, host_agent) and other harnesses stay here. Roster order. With
 # "first", only the workers whose fleet_first names a class of the item, the item's own
 # canary (`from: canary`, CANARY_JQ), and trainee for a trainee floor start (TRAINEE_PASS); an item with neither has none.
-# A needs:cluster item has one taker at most: the worker that holds the tools lease (cluster_login_host).
+# A needs:cluster item has one taker at most: the worker that holds the tools lease (fleet_tools_host).
 host_takers() {
   local dir classes=null agent name need only=
   if [ "${2:-}" = first ]; then
@@ -327,8 +331,8 @@ host_takers() {
     [ "$classes" != '[]' ] || return 0
   fi
   agent=$(host_agent "$1"); [ -n "$agent" ] || return 0
-  ! cluster_login_item "$1" || only=$(cluster_login_host)
-  dir=$(repo_dir "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
+  ! cluster_login_item "$1" || only=$(fleet_tools_host)
+  dir=$(project_repo_path "$(jq -r .project <<<"$1")"); [ -n "$dir" ] || return 0
   need=$(weight_units "$(jq -r '.weight // "light"' <<<"$1")")
   while IFS= read -r name; do
     host_runs "$name" "$agent" || continue
@@ -548,7 +552,7 @@ unplaced() {
   while IFS= read -r it; do
     agent=$(host_agent "$it"); [ -n "$agent" ] || continue
     [ -z "$(host_takers "$it")" ] || continue
-    dir=$(repo_dir "$(jq -r .project <<<"$it")"); [ -n "$dir" ] || continue
+    dir=$(project_repo_path "$(jq -r .project <<<"$it")"); [ -n "$dir" ] || continue
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
     if ! jq -e --arg d "$dir" 'any(.[]; .repos | index($d))' <<<"$roster" >/dev/null; then
       why="no worker clones $dir"

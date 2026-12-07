@@ -54,13 +54,15 @@ ahead_paths() {
 }
 
 # not_landed <dir> <base> <merge bases> <paths, one per line>: the paths whose HEAD content the base has
-# not kept, one per line. A path is landed when a base commit the branch lacks (HEAD..base, a merge by
-# its first-parent diff) gave it HEAD's mode and blob or pin, so a squash the base then moved past counts 0, or
-# when HEAD moved a submodule pin forward from every merge base's to a commit the base's pin descends
-# from (checked only where the submodule is checked out). Either way the base tip must differ from
-# every merge base there: a base that reverted the path holds none of the branch's work. Only the paths
-# that differ from the base tip and every merge base get here, so the walk is bounded by them. A path
-# git quotes (core.quotePath) matches no pathspec and still counts, as diff --name-only named it.
+# not kept, one per line. A path is landed when the base tip differs from every merge base there (a base
+# that reverted the path holds none of the branch's work) and one of these holds:
+#   - a base commit the branch lacks (HEAD..base, a merge by its first-parent diff) gave it HEAD's mode and
+#     blob or pin, so a squash the base then moved past counts 0;
+#   - a submodule pin (G below): HEAD moved it forward from every merge base's to a commit the base's pin
+#     descends from (checked only where the submodule is checked out);
+#   - a file (F below): a base commit carries the branch's change to it, at the same place (patch_landed).
+# Only the paths that differ from the base tip and every merge base get here, so the walk is bounded by
+# them. A path git quotes (core.quotePath) matches no pathspec and still counts, as diff --name-only named it.
 not_landed() {
   local d="$1" base="$2" mbs="$3" top kind sha p bpin mb fwd
   local -a ps
@@ -89,12 +91,13 @@ not_landed() {
     $1 == "M" && $3 == "" { for (p in want) if (sha(tip[p]) == sha(mbe[p])) reverted[p] = 1; delete mbe; nmb++; next }
     $1 == "M" { mbe[$3] = $2; next }
     { want[$2] = 1; order[++n] = $2 }
+    # Each path left: R the base reverted (counts), G a submodule pin, F a file, as "<kind>\t<pin or ->\t<path>".
     END {
       if (!nmb) for (p in want) reverted[p] = 1
       for (i = 1; i <= n; i++) {
         p = order[i]; h = head[p]; s = sha(h); split(h, f, " ")
         if (!(p in reverted) && ((p "\t" ent(h)) in seen)) continue
-        if (!(p in reverted) && f[1] == "160000") print "G\t" s "\t" p; else print "F\t-\t" p
+        if (p in reverted) print "R\t-\t" p; else if (f[1] == "160000") print "G\t" s "\t" p; else print "F\t-\t" p
       }
     }' \
   | while IFS=$'\t' read -r kind sha p; do
@@ -108,8 +111,72 @@ not_landed() {
         done <<<"$mbs"
         [ "$fwd" = 0 ] || continue
       fi
+      if [ "$kind" = F ] && patch_landed "$top" "$base" "$mbs" "$p"; then continue; fi
       printf '%s\n' "$p"
     done
+}
+
+# patch_landed <top> <base> <merge bases> <path>: exit 0 when a first-parent commit in HEAD..<base> carries the
+# branch's own change to <path> (its diff from a merge base) and no newer one there carries it reversed. A squash
+# whose base had changed the file since the branch point gave it no blob HEAD has (2026-11-28 agent-7 and agent-16:
+# #3887 moved .local/bin/fleet-bench before squash #3895, ar-7881). Diffs have no context (-U0), so a base edit next
+# to the branch's hunk still matches; a -U0 patch-id ignores where a hunk sits, so each match must also pass
+# patch_at. The commit list is read whole before any decision: a reader that stops early would SIGPIPE git under
+# fleet-sessions' pipefail and read a landed squash as ahead.
+# The diff patch_landed and patch_at take: no context, binary in full, no renames, no user diff driver or color.
+WP_DIFF0=(-U0 --binary --no-renames --no-ext-diff --no-textconv --no-color)
+patch_landed() {
+  local top="$1" base="$2" p="$4" mb fwd rev ids id c
+  local -a g=(git -C "$top" --literal-pathspecs) o=("${WP_DIFF0[@]}")
+  # One list for every merge base, and none to read when no base commit touches the path.
+  ids="$("${g[@]}" log -p "${o[@]}" --first-parent --topo-order --diff-merges=first-parent --format='commit %H' \
+    "HEAD..$base" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null)"
+  [ -n "$ids" ] || return 1
+  while read -r mb; do
+    fwd="$("${g[@]}" diff "${o[@]}" "$mb" HEAD -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1)"
+    [ -n "$fwd" ] || continue
+    rev="$("${g[@]}" diff "${o[@]}" HEAD "$mb" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1)"
+    # Newest first: a reversal met before a match means the base took the change back out.
+    while read -r id c; do
+      [ "$id" != "$rev" ] || break
+      if [ "$id" = "$fwd" ] && patch_at "$top" "$c" "$mb" "$p"; then return 0; fi
+    done <<<"$ids"
+  done <<<"$3"
+  return 1
+}
+
+# patch_at <top> <commit> <merge base> <path>: exit 0 when the branch's change to <path> (merge base to HEAD), put on
+# <commit>'s first parent, gives exactly <commit>'s <path>, and <commit> has HEAD's mode there when the branch changed
+# it. A base commit that made the same text change on another line fails, as that line on the base still holds the
+# old text. Two ways to put it, either one enough: a 3-way merge-file, which places a pure insertion the base has
+# shifted, and the -U0 patch through git apply, which takes an edit next to one the base made (merge-file conflicts).
+# Both run outside any repo and any user or system config (apply.whitespace, autocrlf), in a scratch dir.
+patch_at() {
+  local top="$1" c="$2" mb="$3" p="$4" d want got rc=1 m_mb m_head
+  local -a g=(git -C "$top" --literal-pathspecs) iso=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null)
+  m_mb="$("${g[@]}" ls-tree "$mb" -- "$p" 2>/dev/null | cut -d' ' -f1)"
+  m_head="$("${g[@]}" ls-tree HEAD -- "$p" 2>/dev/null | cut -d' ' -f1)"
+  [ "$m_mb" = "$m_head" ] || [ "$("${g[@]}" ls-tree "$c" -- "$p" 2>/dev/null | cut -d' ' -f1)" = "$m_head" ] || return 1
+  want="$(git -C "$top" rev-parse -q --verify "$c:$p" 2>/dev/null)"
+  d="$(mktemp -d)" || return 1
+  mkdir -p "$d/t/$(dirname -- "$p")"
+  # A side that lacks the path is an empty file to merge-file; to git apply the parent's file is simply absent.
+  git -C "$top" cat-file blob "$c^:$p" >"$d/parent" 2>/dev/null && cp -- "$d/parent" "$d/t/$p"
+  git -C "$top" cat-file blob "$mb:$p" >"$d/mb" 2>/dev/null
+  git -C "$top" cat-file blob "HEAD:$p" >"$d/head" 2>/dev/null
+  # The repo's own hash, so a sha256 repo compares like for like.
+  if [ -n "$want" ] && "${iso[@]}" git merge-file -p "$d/parent" "$d/mb" "$d/head" >"$d/merged" 2>/dev/null \
+    && [ "$(git -C "$top" hash-object --no-filters -- "$d/merged" 2>/dev/null)" = "$want" ]; then
+    rc=0
+  elif "${g[@]}" diff "${WP_DIFF0[@]}" "$mb" HEAD -- "$p" >"$d/patch" \
+    && (cd "$d/t" && "${iso[@]}" GIT_CEILING_DIRECTORIES="$d" git apply --unidiff-zero --whitespace=nowarn ../patch) 2>/dev/null; then
+    got=''
+    [ ! -f "$d/t/$p" ] || got="$(git -C "$top" hash-object --no-filters -- "$d/t/$p" 2>/dev/null)"
+    [ "$got" != "$want" ] || rc=0
+  fi
+  rm -rf -- "$d"
+  return "$rc"
 }
 
 # submodule_pin <dir> [<base reader>] -> the commit the superproject's default branch pins for <dir> (when

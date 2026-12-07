@@ -143,19 +143,16 @@ reap_reconcile() {
   return 0
 }
 
-# ask_failed_rows -- an open agent-board row its failures hold (in_force: DISPATCH_FIX_TRIES failed
-# records since its last `cleared`, or one marked `hold`) gets one ask carrying each
-# failure's reason: start it again, or drop it. It is a gate, not an approval: the judge answers it
-# by its policy, and only one the judge sends on reaches the human (2026-11-23: these filled the
-# human's list with retry picks no human needed to make). The row is gated on the ask (#ask/<id>/retry) and a
-# `cleared` record naming the ask ends the hold, so only the answer decides: retry clears the gate,
-# and the row is judged (or, gated, picked) again with DISPATCH_FIX_TRIES more tries; drop settles
-# it (settle_answered_gates, agent lane only). The `cleared` goes in before the tag, so a tag that
-# fails costs at most a bounded retry, never a row held with no ask; that ask is cancelled. A started,
-# done or dropped row, a human-lane row (the human's own Start ignores verdicts) and a row with no id
-# are left alone.
+# ask_failed_rows -- an open agent-board row its failures hold (in_force: DISPATCH_FIX_TRIES failed records since its
+# last `cleared`, or one marked `hold`) joins its board's decision sheet (sheet_join) with each failure's reason,
+# recommended start (an agent tries it again with DISPATCH_FIX_TRIES more tries), or leave when one failure holds at
+# once. The sheet is an approval, so only the human answers it, and it offers no drop: only the human drops a row
+# (plan naur P4). A `cleared` record naming the sheet ends the hold once the row is on it, so only the answer
+# decides (settle_sheet_line); a row that did not join keeps its hold and joins on the next reap. A started, done or
+# dropped row, a human-lane row (the human's own Start ignores verdicts) and a row with no id are left alone.
 ask_failed_rows() {
-  local held board prof p key text fails n hold why rec ctx aid rc
+  local held board prof p key text fails n hold why rec aid rc
+  local -A sheet_of=()
   held=$(judged_keys | awk -F'\t' '$2 == "agent" && $4 == "*" && $5 == "*"')
   [ -n "$held" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
@@ -172,42 +169,176 @@ ask_failed_rows() {
        | (to_entries | map(select(.value.verdict == "cleared") | .key) | max // -1) as $c | .[$c + 1:]
        | "\(length)\t\(any(.[]; .hold == true))\t\(map(.reason // "no reason recorded") | join("; "))"' "$VERDICTS" 2>/dev/null | tr -cd '\t -~')
     IFS=$'\t' read -r n hold why <<<"$fails"
-    why=${why:0:600} rec=retry
-    [ "$hold" != true ] || rec=drop
-    ctx="$key is a row on the $p board: \"$text\". Its last $n runs failed: $why. Dispatch holds it until this is answered."
-    aid=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind gate --project "$p" ${prof:+--profile "$prof"} \
-        --options "retry=judge the row again and start it, with $DISPATCH_FIX_TRIES more tries|drop=drop the row from the board" \
-        --recommend "$rec" --why "each try is a fresh session, and $DISPATCH_FIX_TRIES more failures ask again" --context "$ctx" \
-        -- "Start board row $key again after its last $n runs failed?" </dev/null 2>/dev/null | tail -n 1)
-    [ -n "$aid" ] || { logline "ask_failed_rows: the ask for $p agent row $key did not post"; continue; }
+    why=${why:0:600} rec=start
+    [ "$hold" != true ] || rec=leave
+    sheet_join "$prof" "$p" "$key" "$rec" "its last $n runs failed: $why; $text" "$board" ||
+      { logline "ask_failed_rows: $p agent row $key did not join its board's decision sheet"; continue; }
+    aid=${sheet_of[$prof/$p]}
     jq -cn --arg p "$p" --arg k "$key" --arg a "$aid" --arg at "$(date -Iseconds)" \
-      '{project: $p, lane: "agent", key: $k, verdict: "cleared", reason: "asked the human: ask \($a)", ask: $a, at: $at}' >> "$VERDICTS" ||
-      { agent-ask cancel "$aid" "fleet-dispatch could not record it" </dev/null >/dev/null 2>&1; continue; }
-    if np "$prof" ptask "$p" --agent tag --add "ask/$aid/retry" "$key" </dev/null >/dev/null 2>&1; then
-      logline "asked about $p agent row $key after $n failures: ask $aid"
-      echo "asked about $p: $key (failed $n times, ask $aid)"
-    else
-      agent-ask cancel "$aid" "fleet-dispatch could not gate row $key on it" </dev/null >/dev/null 2>&1
-      logline "ask_failed_rows: could not gate $p agent row $key on ask $aid, so it is judged again"
-    fi
+      '{project: $p, lane: "agent", key: $k, verdict: "cleared", reason: "asked the human: decision sheet \($a)", ask: $a, at: $at}' >> "$VERDICTS" ||
+      { logline "ask_failed_rows: could not record $p agent row $key's move to sheet $aid, so its hold stays"; continue; }
+    logline "put $p agent row $key on decision sheet $aid after $n failures"
+    echo "asked about $p: $key (failed $n times, decision sheet $aid)"
   done < <(jq -r '.rows[]? | select(.state == "open" and .lane == "agent" and .id != null)
     | [.profile // "", .project, .id, ((.text // .raw // "") | gsub("[^ -~]|[#\"]"; ""))[0:120]]
     | join("\u001f")' <<<"$board")
   return 0
 }
 
-settle_answered_gates() {
-  local board prof p id t g aid ask st ans who why rsn to how rc i skip pick
+# sheet_pick <row id> <answer> <sheet context> [project] -> what the answer on a decision sheet does to that row's
+# line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
+# ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
+# then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line has none), start-all,
+# sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
+SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
+PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
+sheet_pick() {
+  local id=${1,,} a=${2,,} ctx=$3 p=${4:-} re rest o b=''
+  p=${p,,}
+  re="(^|[^a-z0-9_-])$id$SHEET_WORD"
+  if [[ $a =~ $re ]]; then
+    { [ "${BASH_REMATCH[3]}" != inbox ] || [ -n "$p" ]; } && printf '%s' "${BASH_REMATCH[3]}"
+    return 0
+  fi
+  re="(^|[^a-z0-9_-])$p$PROJECT_WORD"
+  [ -n "$p" ] && [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
+  rest=$(sed -E "s/(^|[^a-z0-9_-])[a-z]+-[0-9]+$SHEET_WORD/\1 \4/g" <<<"$a")
+  for o in recs start-all sheet-all leave-all; do
+    [[ $rest =~ (^|[^a-z0-9_-])$o([^a-z0-9_-]|$) ]] || continue
+    [ -z "$b" ] || return 0
+    b=$o
+  done
+  case "$b" in
+    recs) [ -n "$p" ] && return 0; re="(^| )- $id \\((start|sheet|leave)"; [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
+    ?*) printf '%s' "${b%-all}" ;;
+  esac
+  return 0
+}
+
+# settle_sheet_line <profile> <project> <row id> <gate> <sheet id> <ask file> <row tags> <board json> -- do what the
+# answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
+# there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
+# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names); leave retags it
+# #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
+# inbox, on a project line (#ask/<sheet>/project) alone, unfiles it to its project's Inbox, "reopen <id>" in its
+# drop; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
+# #ask/<sheet> (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.
+settle_sheet_line() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 t=$7 ans ctx pick cap="" why re g2 pl=''
+  [[ $g == */line || $g == */project ]] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "your answer on sheet $aid named several options" "$8"; return 0; }
+  [[ $g != */project ]] || pl=$p
+  ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$ask")
+  pick=$(sheet_pick "$id" "$ans" "$ctx" "$pl")
+  why="the human answered \"$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)\" on decision sheet $aid"
+  case "$pick" in
+    start|leave)
+      g2="ask/$aid"; [ "$pick" = start ] || g2="ask/$aid/left"
+      np "$prof" ptask "$p" --agent tag --add "$g2" --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+        { say "settle_answered_gates: could not retag $p row $id from #$g to #$g2"; return 0; } ;;
+    sheet)
+      re="(^| )- $id \\(sheet, capability: ([^)]+)\\)"; [[ $ctx =~ $re ]] && cap="capability: ${BASH_REMATCH[2]}"
+      sheet_row "$prof" "$p" "$id" " #${t// / #}" ${cap:+"$cap"} || { say "settle_answered_gates: notes would not move $p $id to the human lane"; return 0; }
+      np "$prof" ptask "$p" tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+        say "settle_answered_gates: $p row $id moved to the human lane, but #$g stayed on it" ;;
+    drop)
+      np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1 ||
+        { say "settle_answered_gates: could not drop $p row $id ($why)"; return 0; } ;;
+    inbox)
+      # The gate comes off first: unfile keeps the row's tags, so a row the human reopens would carry the answered gate
+      # and the next reap would unfile it again. unfile refuses a started row or one with open children; with its gate
+      # off, route reads that row again.
+      np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+        { say "settle_answered_gates: could not take #$g off $p row $id, so it stays on the agent board ($why)"; return 0; }
+      np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1 ||
+        { logline "decision sheet $aid: $p row $id -> its project's line on the next sheet ($why, but notes would not move it to its Inbox)"; return 0; } ;;
+    *) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, which did not name it" "$8"; return 0 ;;
+  esac
+  logline "decision sheet $aid: $p row $id -> $pick ($why)"
+}
+
+# sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> -- the row's line of a
+# sheet that did not settle it goes on the board's next sheet, its recommendation kept (leave when its line is gone).
+# A project line goes whole: its gate comes off, and the next route puts the project's rows on one line again.
+sheet_rejoin() {
+  local re rec=leave ctx
+  ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
+  re="(^| )- $3 \\((start|sheet|leave)([^)]*)\\)"
+  # A started project row carries the bare #ask/<sheet>: with no line of its own on a sheet that has its project's
+  # line, it goes back to route as a /project row does, never onto a row line that recommends leave.
+  if [[ $4 == */project ]] || { ! [[ $ctx =~ $re ]] && [[ $ctx == *"- $2 (project"* ]]; }; then
+    np "$1" ptask "$2" --agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1 ||
+      { say "settle_answered_gates: could not take #$4 off $2 row $3, so it stays off the next sheet ($7)"; return 0; }
+    logline "decision sheet $5: $2 row $3 -> its project's line on the next sheet ($7)"
+    return 0
+  fi
+  [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+  if sheet_join "$1" "$2" "$3" "$rec" "$7" "$8" "$4"; then
+    logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"
+  else
+    say "settle_answered_gates: $2 row $3 did not join its board's next decision sheet ($7)"
+  fi
+}
+
+# settle_other_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
+# no decision sheet, its gate still dead: the human's skip drops the row, any other answer puts it on the sheet. A
+# skip from the judge, an agent or a hold is no drop: only the human drops a row (P15, ar-7844), so it goes on the
+# sheet with the rest, the skip as its why.
+settle_other_answer() {
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans by who why skip pick i
   local -a os ns
+  ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
+  skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
+  # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
+  # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
+  # "run it, do not cancel the deploy" is no skip.
+  pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
+  if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
+    IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
+    IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"
+    for i in "${!os[@]}"; do
+      [ "${os[i],,}" = "${pick,,}" ] && [ -n "${ns[i]:-}" ] || continue
+      [ "${ans,,}" != "${pick,,}" ] || ans="$ans: ${ns[i]}"
+      grep -Eiq "^[[:space:]]*$SETTLE_SKIP_RE" <<<"${ns[i]}" && skip=1
+      break
+    done
+  fi
+  # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
+  ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
+  # Unset is the human, as the judge reads it (agent-ask judge.sh).
+  by=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$by" in ''|human) who="the human" by=human ;; *) who="the $by" ;; esac
+  why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
+  if [ -n "$skip" ] && [ "$by" = human ]; then
+    if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
+      logline "dropped $p row $id: $why"
+    else
+      say "settle_answered_gates: could not drop $p row $id ($why)"
+    fi
+    return 0
+  fi
+  # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet,
+  # recommended leave, its dead gate off in the same write, so the human decides it with the rest (plan naur P4: no
+  # unfile on an answer).
+  if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
+    logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
+  else
+    say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"
+  fi
+}
+
+settle_answered_gates() {
+  local board prof p id t g aid ask st rsn to how rc sheet
+  local -A sheet_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
   while IFS=$'\x1f' read -r prof p id t; do
     for g in $t; do
-      [[ $g == ask/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
+      [[ $g == ask/?* && $g != ask/*/left ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
       aid=${g#ask/}; aid=${aid%%/*}
-      ask=$(agent-ask show "$aid" </dev/null 2>/dev/null) || continue
+      ask=$(ask_show "$aid") || continue
       st=$(sed -n '/^status: */{s///p;q;}' <<<"$ask")
+      sheet=''; [[ $(sed -n '/^question: */{s///p;q;}' <<<"$ask") != "$SHEET_Q"* ]] || sheet=1
       # Any answer, as ask_pending reads it: the human's, the judge's or an agent's.
       if [ "$st" = cancelled ]; then
         rsn=$(sed -n '/^closed_reason: */{s///p;q;}' <<<"$ask" | tr -cd ' -~' | tr -d '#<>' | cut -c1-160)
@@ -215,7 +346,7 @@ settle_answered_gates() {
         # duplicate of the answer the human gave on it since (WArrA5, ar-4703): the gate follows, options and all.
         # The option goes with it: the other ask's answer settles the row as any answer does.
         if [[ $rsn =~ ^(joined|duplicate\ of)\ ([A-Za-z0-9_-]+): ]] && to=${BASH_REMATCH[2]} && how=${BASH_REMATCH[1]} &&
-          agent-ask show "$to" </dev/null >/dev/null 2>&1; then
+          ask_show "$to" >/dev/null; then
           [ "$how" = joined ] || how='was cancelled as a duplicate of'
           if np "$prof" ptask "$p" --agent tag --add "ask/$to${g#ask/$aid}" --remove "$g" "$id" </dev/null >/dev/null 2>&1; then
             logline "moved $p row $id from #$g to ask $to: ask $aid $how it"
@@ -229,46 +360,15 @@ settle_answered_gates() {
         rc=0; land_row "$p" "$id" || rc=$?
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
         [ "$rc" = 1 ] || continue 2
-        repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"
+        # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
+        if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
+        else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
         continue 2
       else
         [ "$st" = answered ] || continue
       fi
-      ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
-      skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
-      # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
-      # from option_notes:, pipe-aligned with options:. The meaning is a skip only when it opens with one, so
-      # "run it, do not cancel the deploy" is no skip.
-      pick=$(agent-ask answer-names "$aid" </dev/null 2>/dev/null)
-      if [ -n "$pick" ] && [[ $pick != *$'\n'* ]]; then
-        IFS='|' read -r -a os <<<"$(sed -n '/^options: */{s///p;q;}' <<<"$ask")"
-        IFS='|' read -r -a ns <<<"$(sed -n '/^option_notes: */{s///p;q;}' <<<"$ask")"
-        for i in "${!os[@]}"; do
-          [ "${os[i],,}" = "${pick,,}" ] && [ -n "${ns[i]:-}" ] || continue
-          [ "${ans,,}" != "${pick,,}" ] || ans="$ans: ${ns[i]}"
-          grep -Eiq "^[[:space:]]*$SETTLE_SKIP_RE" <<<"${ns[i]}" && skip=1
-          break
-        done
-      fi
-      # The answer goes into a drop or unfile why: one line of plain ASCII, no # (a tag) or <> (a marker end).
-      ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
-      who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
-      why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
-      if [ -n "$skip" ]; then
-        if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
-          logline "dropped $p row $id: $why"
-        else
-          say "settle_answered_gates: could not drop $p row $id ($why)"
-        fi
-        continue 2
-      fi
-      # Any other answer is no start and no drop: the row goes back to its Inbox for the planner to reshape on the
-      # answer, never a hold that waits on a person (plan mighty-dawn P3).
-      if np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1; then
-        logline "unfiled $p row $id to its Inbox: $why"
-      else
-        say "settle_answered_gates: could not unfile $p row $id to its Inbox ($why)"
-      fi
+      if [ -n "$sheet" ]; then settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"
+      else settle_other_answer "$prof" "$p" "$id" "$g" "$aid" "$ask" "$board"; fi
       continue 2
     done
   # Open rows only: a started row's item already passed its gates. A unit separator, not a tab: read
@@ -307,8 +407,26 @@ dup_chain() {
     | if $d == null or ($d | IN($seen[])) then empty else hop($d; $seen + [$d]) end); hop($id; [$id])' <<<"$1"
 }
 
-# moved_copy <dead row id> <gated row id> -> sets end and to (follow_moved_gates' locals, read with its COPY,
-# copy_json, board and dead_json): end is the first row of the dead row's dup chain (dup_chain), from that
+# moved_copies_load <dead row id>... -- what moved_copy reads, set in the caller's locals: dead_json (dead_rows), copy_of (each
+# dead row's copies its drop names: "on the <sheet> sheet as <id>", or the list after "moved:") and copy_json (those
+# copies read by id). rc 1 when a read fails: an empty read would look like a closed copy, so the caller moves nothing.
+moved_copies_load() {
+  local old to c
+  local -a ids=()
+  dead_json=$(dead_rows "$@") || return 1
+  while IFS=$'\t' read -r old to; do
+    copy_of[$old]=$to
+    for c in $to; do ids+=(--id "$c"); done
+  done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
+    | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
+       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
+    | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
+  copy_json='{}'
+  [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
+}
+
+# moved_copy <dead row id> <gated row id> -> sets end and to (its caller's locals, read with the copy_of, copy_json and
+# dead_json moved_copies_load set and the caller's open board): end is the first row of the dead row's dup chain (dup_chain), from that
 # row itself, whose drop names a copy or that an open human row names "(agent row <end>)", and to the open
 # rows its work went to; to is empty when no row of the chain names one or every copy its drop names closed.
 moved_copy() {
@@ -316,8 +434,8 @@ moved_copy() {
   to='' end=$1
   for n in $(dup_chain "$dead_json" "$1"); do
     end=$n
-    if [ -n "${COPY[$n]:-}" ]; then
-      to=$(jq -r --arg c "${COPY[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
+    if [ -n "${copy_of[$n]:-}" ]; then
+      to=$(jq -r --arg c "${copy_of[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
         | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
         | unique | join(" ")' <<<"$copy_json")
       return 0
@@ -331,7 +449,7 @@ moved_copy() {
 
 # follow_moved_gates -- each open agent- or human-lane row gated #after/<id> on a row that reads dead
 # (dropped, or gone from the board) follows that row to where its work went: the open human-sheet row,
-# of any profile and on any project's sheet, whose text says "(agent row <id>)", which skip_exits filed
+# of any profile and on any project's sheet, whose text says "(agent row <id>)", which the retired skip exits filed
 # on the dropped row's own sheet until it moved the row itself (`notes ptask lane`, id kept, so a gate on it
 # stays live; ar-7495) (a row id is unique across profiles: its code is project-map's, which
 # project-map-doctor keeps unique, and notes never reuses an id; a gate may cross projects and
@@ -347,15 +465,16 @@ moved_copy() {
 # the named parts follows none, so split siblings never wait on each other. A row dropped before its
 # drop named the copy is found by the open board's text. A dead row dup-closed into another is read
 # through its dup closes (dead_rows), each row of the chain in turn, itself first (moved_copy).
-# A dead gate with no such row, or whose copies have all closed (whatever their marker), or that moved
-# to a file ("moved: improvements.md"), stays for starved (stuck_rows) and a person. Why: on 2026-11-22 ucp-2693
+# An agent row's dead gate with no such row, or whose copies have all closed (whatever their marker), or that
+# moved to a file ("moved: improvements.md"), is route's: row_state gives the row the move ungate, and route_rows
+# takes the gate off, or follows a copy found since, as here (plan mighty-dawn P13, ar-7842); a human row's stays for the human. Why: on 2026-11-22 ucp-2693
 # and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
 # queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
 # four agent rows waited on the dropped originals (ar-5747).
 follow_moved_gates() {
   local board prof p lane id t g old to c end dead_json copy_json
-  local -a lf adds ids=() want=()
-  local -A COPY=()
+  local -a lf adds want=()
+  local -A copy_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
@@ -363,18 +482,7 @@ follow_moved_gates() {
     [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && want+=("${g#after/}")
   done
   [ ${#want[@]} -gt 0 ] || return 0
-  dead_json=$(dead_rows "${want[@]}") || return 0
-  ids=()
-  while IFS=$'\t' read -r old to; do
-    COPY[$old]=$to
-    for c in $to; do ids+=(--id "$c"); done
-  done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
-    | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
-       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
-    | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
-  # A read that fails moves nothing this pass, as the open board's does: an empty read would look like a closed copy.
-  copy_json='{}'
-  [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
+  moved_copies_load "${want[@]}" || return 0
   while IFS=$'\x1f' read -r prof p lane id t; do
     for g in $t; do
       [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue
@@ -404,7 +512,7 @@ repose_ask() {
   ctx=${A[context]}
   [[ $ctx != "$REPOSED_MARK"* ]] || return 0
   new=$(cat "$REPOSED/$aid" 2>/dev/null)
-  if ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && agent-ask show "$new" </dev/null >/dev/null 2>&1; }; then
+  if ! { [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null; }; then
     q=${A[question]} kind=${A[kind]:-question} ap=${A[project]:-$p}
     # A retry-or-drop ask ask_failed_rows posted (a `cleared` verdict names it) goes back as the gate it
     # is now, so the judge answers it; ones posted before 2026-11-23 were approvals.
@@ -421,7 +529,7 @@ repose_ask() {
     new=$(env -u CLAUDE_CODE_SESSION_ID -u TMUX -u TMUX_PANE -u AGENTCTL_NAME agent-ask post --kind "$kind" --project "$ap" ${prof:+--profile "$prof"} \
         ${opts:+--options "$opts"} ${A[recommend]:+--recommend "${A[recommend]}"} ${A[recommend_why]:+--why "${A[recommend_why]}"} \
         --context "$ctx" -- "$q" </dev/null 2>/dev/null | tail -n 1)
-    [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && agent-ask show "$new" </dev/null >/dev/null 2>&1 ||
+    [[ $new =~ ^[A-Za-z0-9_-]+$ ]] && ask_show "$new" >/dev/null ||
       { say "settle_answered_gates: could not pose cancelled ask $aid again for $p row $id"; return 0; }
     mkdir -p "$REPOSED" && printf '%s\n' "$new" > "$REPOSED/$aid" ||
       say "settle_answered_gates: could not record ask $new as the re-post of $aid"
@@ -553,13 +661,80 @@ plan_fix_row() {
   why="${3##*$'\n'}"; why="${why#agent-queue: }"; why="${why#--plan *: }"
   [[ "$why" == "could not read its Phases checklist: "* ]] || return 1
   why=$(tr -cd ' -~' <<<"${why#could not read its Phases checklist: }" | tr -d '#' | cut -c1-160)
-  board=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_board "$2")
+  board=$(project_board "$2")
   [ -n "$board" ] || return 1
   notes ptask "$board" --agent add --why fault "fix(plan): $(basename "$1" .md): agent-queue refuses its Phases checklist ($why); fix it, then agent-queue add --plan $1 #size/s" \
     >/dev/null 2>&1 || rc=$?
   # 3: an open twin; 4: the outbox took it, where inbox-triage joins a later twin.
   case "$rc" in 0|3|4) logline "filed a fix row for $(basename "$1"): agent-queue refuses its Phases checklist" ;; *) return 1 ;; esac
 }
+
+# The Inbox lines of one project (`ptask inbox --json` on stdin) that need shaping before any board takes them: size L
+# or XL, or #plan (the door check refuses both, notes-cli ready.rs). A line the person typed #plan on with no #go is
+# theirs to review (inbox-plan holds it in a plan-mode session), so it is left.
+# shellcheck disable=SC2016 # jq source, not shell
+INBOX_SHAPE_JQ='.[]? | select(.text | test("(^|\\s)#(size/x?l|plan)(\\s|$)"; "i"))
+  | select(((.text | test("(^|\\s)#plan(\\s|$)"; "i")) and (.text | test("(^|\\s)#from/\\S") | not)
+      and (.text | test("(^|\\s)#go(\\s|$)"; "i") | not)) | not)
+  | {profile: $prof, project: $p, text, details: (.details // []),
+     words: (.text | gsub("(^|\\s)#\\S+"; "") | gsub("\\s+"; " ") | ltrimstr(" ") | rtrimstr(" "))}'
+
+# inbox_plan_items -- each size L or #plan line in a project's `## Inbox` (INBOX_SHAPE_JQ) gets an `agent-queue add --plan`
+# item in the pass that sees it, the intake hold or not (plan mighty-dawn P17; QUEUE.md "Inbox"): a one-phase plan,
+# inbox-shape-<key>.md in the project's directory of the plans store (store_dir plans), whose session plans the line in S or M phases, queues that plan and
+# takes the line off the Inbox. <key> hashes the project and the line's words without its tags, so a tag triage or a
+# person adds keeps the key, and the item is the plan's phase 1 (inbox-shape-<key>-p1): a line with one, open or
+# closed, gets none. At most DISPATCH_EXIT_MAX adds a pass (0 is no cap), as route_rows' moves; the rest wait for the
+# next. An add agent-queue refuses is logged, its plan removed so no other filer reads it, and tried again next pass.
+# A project switched `inbox off` (no sweep reads its Inbox) or off dispatch (DISPATCH_OFF_PROJECTS) is left; a
+# switch read that fails reads no Inbox, never every one. Whoever files the line first (inbox-plan, once intake
+# runs, or this item's session) takes it off the Inbox; the other finds it gone and files nothing.
+inbox_plan_items() {
+  local board sw lines line prof p text words slug plan out rc n=0 tries=0
+  sw=$(dispatch_switches 2>/dev/null) || { say "inbox plan: the project switches could not be read, so no Inbox is read"; return 0; }
+  board=$(notes board --json 2>/dev/null) && [ -n "$board" ] || { say "inbox plan: notes board --json failed"; return 0; }
+  lines=$(while IFS=$'\x1f' read -r prof p; do
+      ! grep -qxF "$p"$'\tinbox\toff' <<<"$sw" && [ -z "$(off_project "$p")" ] || continue
+      np "$prof" ptask "$p" inbox --json </dev/null 2>/dev/null | jq -c --arg prof "$prof" --arg p "$p" "$INBOX_SHAPE_JQ" 2>/dev/null
+    done < <(jq -r '.projects[]? | select((.inbox // 0) > 0) | [(.profile // ""), .project] | join("\u001f")' <<<"$board"))
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$tries" -lt "$DISPATCH_EXIT_MAX" ] || break
+    IFS=$'\x1f' read -r p text words < <(jq -r '[.project, .text, .words] | join("\u001f")' <<<"$line")
+    slug="inbox-shape-$(printf '%s\t%s' "$p" "$words" | sha1sum | cut -c1-10)"
+    ! agent-queue show "$slug-p1" --json </dev/null >/dev/null 2>&1 || continue
+    tries=$((tries + 1))
+    plan="$(store_dir plans --write)/$p/$slug.md" || { say "inbox plan: the plans store did not resolve"; return 0; }
+    mkdir -p "${plan%/*}" && inbox_shape_plan "$line" > "$plan" || { say "inbox plan: could not write $plan"; continue; }
+    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$p" --slug "$slug" --from auto:inbox-shape </dev/null 2>&1); rc=$?
+    if [ "$rc" -eq 0 ] || { [ "$rc" -eq "$AQ_EX_HELD" ] && grep -q '^held ' <<<"$out"; }; then
+      logline "inbox plan: queued $slug-p1 for the $p Inbox line: ${text:0:120}"; n=$((n + 1))
+    else
+      rm -f "$plan"
+      logline "inbox plan: $p Inbox line not queued (${out##*$'\n'}): ${text:0:120}"
+    fi
+  done <<<"$lines"
+  [ "$n" = 0 ] || say "queued a shaping item for $n size L or #plan Inbox line(s)"
+  return 0
+}
+
+# inbox_shape_plan <line json> -> the one-phase plan inbox_plan_items queues for an Inbox line: the line, its details,
+# and what its session does (write a plan of S or M phases, queue it, and take the line off the Inbox, that plan its record).
+inbox_shape_plan() {
+  jq -r "$INBOX_SHAPE_PLAN_JQ" <<<"$1"
+}
+# shellcheck disable=SC2016 # jq source, not shell
+IFS= read -r -d '' INBOX_SHAPE_PLAN_JQ <<'JQ' || true
+(if .profile == "" then "" else " --profile \(.profile)" end) as $pf
+| (if (.text | test("(^|\\s)#plan(\\s|$)"; "i")) then "#plan" else "size L" end) as $why
+| "# Shape the \(.project) Inbox line: \(.text[0:80])\n",
+  "fleet-dispatch filed this (inbox_plan_items, plan mighty-dawn P17): the line below waits in the \(.project) `## Inbox` as \($why), so the board door refuses it as one row (QUEUE.md \"Board contract\", shaping). The intake hold does not stop this item.\n",
+  "Line: \(.text)\n",
+  (if (.details | length) > 0 then "Details:\n" + (.details | map("- " + .) | join("\n")) + "\n" else empty end),
+  "What the phase does: read the line, its epic (`#of/`) and the code it names, then write a plan for the work beside this one (<slug>.md in this plan's directory) that meets ~/.local/src/docs/planning.md, every phase #size/s or #size/m (plan-standard.sh refuses an L phase), with an `epic:` line naming the epic when the line has one, and queue it: `agent-queue add --plan <that plan> --project \(.project)`. Then take the line off the Inbox, its plan the record: `notes\($pf) ptask \(.project) file --skip --why \"planned: <that plan path>\" -- \"<words of the line>\"`. A line already gone from the Inbox (inbox-plan or a person filed it first) needs nothing: say so in Results and close. A line that is not agent work, or that its words cannot plan, stays in the Inbox: say why in this plan's Results. The phase is board work with no PR: tick it with the new plan's path, and close this item with `agent-queue move \"$AGENT_QUEUE_ITEM\" done`.\n",
+  "## Phases\n",
+  "- [ ] P1 shape the \(.project) Inbox line into a plan of S or M phases and queue it #size/s"
+JQ
 
 # epic_verify_task <profile> <project> <epic id> <title> -> the task of a verify item
 # (reconcile_epics): what the epic promised, proof of it seen live, and the epic closed on that proof.

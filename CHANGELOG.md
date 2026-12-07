@@ -27,6 +27,7 @@ Notable changes to the dotfiles and the agent runtime built on them, newest firs
 
 ### Fixed
 
+- `fleet-node install` puts Firefox on every fleet node (Arch `firefox`, Debian `firefox-esr`), and `agent-web-shot` and `binks-demo check` start `FIREFOX_BIN`, `firefox` or `firefox-esr`, so they run on the agent-web lease holder (razer-laptop raised FileNotFoundError) and say what to install when none is there (ar-7862).
 - agent-web Infra > Machines, Space: on a phone each class shows its cores used and mem used without a tap (it showed only the class name); `agent-web-shot` grows the window by what `#scroll` hides, so a shot holds the whole page below the fold too (ar-7406).
 - `schedules-sync`: PyYAML is imported only where a workflow file is parsed, so `sync-prs` (agent-land's PR-store refresh) runs on a host without it and a merged PR no longer reads open to `fleet-sessions close --self` (tr-469).
 - `agent-queue`, `fleet-sessions`: a `1b.` sub-phase line takes no place in a plan's numbering and `add --plan` skips it, so adding one no longer makes a queued item read another phase as ticked (ar-1277).

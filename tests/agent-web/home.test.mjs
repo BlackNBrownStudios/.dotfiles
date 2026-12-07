@@ -309,8 +309,10 @@ test("Proposals is one row per stream with its count and ages; a click searches 
 // Cards as hub_core::cards serializes them: a link is its href.
 const card = (tab, o = {}) => ({ tab, title: tab[0].toUpperCase() + tab.slice(1), big: "3", unit: "live", tone: "ok", bar: [{ tone: "ok", n: 2 }, { tone: "bad", n: 1 }],
   parts: [{ label: "Working", value: "2", tone: "ok" }], lists: [], counted: `counted on ${tab}`, error: null, link: `#${tab}`, ...o });
-// The page's cards, read from hub-core (hub_core::cards::ORDER, Needs you first, without Main red: agent-web cards.rs PAGE_SKIPS).
-const TABS = [...readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8").match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => t !== "red");
+// The page's cards, read from hub-core: hub_core::cards::home, the ORDER cards of the work site's SECTION (Needs you, Board, Projects).
+const CARDS_RS = readFileSync(new URL("../../.local/src/hub-core/src/cards.rs", import.meta.url), "utf8");
+const SECTION = new Map([...CARDS_RS.match(/pub const SECTION: &\[\(&str, &str\)\] = &\[([^\]]*)\]/)[1].matchAll(/\("(\w+)", "(\w+)"\)/g)].map((m) => [m[1], m[2]]));
+const TABS = [...CARDS_RS.match(/pub const ORDER: &\[&str\] = &\[([^\]]*)\]/)[1].matchAll(/"(\w+)"/g)].map((m) => m[1]).filter((t) => SECTION.get(t) === "work");
 const cards = () => TABS.map((t) => card(t));
 const cnode = (key, label, count, extra) => ({ key, chip: label, label, count, sub: null, tone: "ok", why: null, rows: [], more: 0, to: { tab: "queue", state: key, section: "" }, ...extra });
 const chain = (nodes = [cnode("backlog", "Inbox", "3"), cnode("running", "Session", "5", { sub: "2 stuck", tone: "warn", why: "2 past the stall bound", rows: ["ar-1 stalled 41m"] }), cnode("done", "Done", "7")]) => ({ nodes, stale: false, as_of: null, error: null, line: "" });
@@ -328,7 +330,7 @@ test("the cards lead Home, one per tab, each title opening its tab with what it 
   assert.doesNotMatch(html, /Flow|Spend|cchip warn">ci/, "the cards replace the Flow, Health and Spend lines");
   assert.match(html, /<div class="kbig ok">3<span class="ku">live<\/span><\/div>/);
   assert.match(html, /<div class="kbar"[^>]*><i class="ok" style="flex:2"><\/i><i class="bad" style="flex:1"><\/i><\/div>/);
-  assert.match(html, /<a class="kp" href="#sessions"><span>Working<\/span><b class="ok">2<\/b><\/a>/);
+  assert.match(html, /<a class="kp" href="#board"><span>Working<\/span><b class="ok">2<\/b><\/a>/);
 });
 
 test("a look-first row opens its record, and is pilled only when it is not ok", () => {
@@ -846,4 +848,19 @@ test("a failed chain read keeps the last strip up and says it is the last read",
   assert.match(html, /chain: 500, showing the last read/);
   const calm = vm.runInContext(`hst.chainErr = null; chainHtml(input.chain)`, ctx);
   assert.ok(!calm.includes("showing the last read"));
+});
+
+test("a refused budget raise keeps its armed confirm and the dollars typed, and says why", async () => {
+  const was = ctx.fetch;
+  ctx.fetch = Object.assign(async (path, init) => (init?.body === undefined ? was(path, init)
+    : { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "budget-raise: over the cap" }), { cards: true });
+  try {
+    vm.runInContext("hst.act['budget:budget:claude-a'] = { usd: '2.50', ask: true }", ctx);
+    await vm.runInContext("runNeedAction('budget:budget:claude-a', 'budget', 'claude-a')", ctx);
+    const a = vm.runInContext("hst.act['budget:budget:claude-a']", ctx);
+    assert.match(a.err, /over the cap/);
+    assert.equal(a.busy, false);
+    assert.equal(a.ask, true, "the armed confirm stays, so Yes sends again");
+    assert.equal(a.usd, "2.50");
+  } finally { ctx.fetch = was; vm.runInContext("hst.act = {}", ctx); reads.length = 0; }
 });

@@ -34,7 +34,7 @@ item_points() { jq -r 'first((.points | tostring | select(test("^[0-9]+$"))), ((
 
 # item_band <item json> -> the item's size band (s, m, l, xl) in lower case: its board row's now (`size`,
 # which runnable joins), else its task's #size/ tag (item_size), or nothing. A trainee reads it only when
-# the row has no points: the scoring runner (inbox-size) is off since 2026-11-29, so 218 of 231 rows filed
+# the row has no points: the scoring runner (inbox-size, retired) was off from 2026-11-29, so 218 of 231 rows filed
 # since carry a #size/ tag alone, and the floor took none of them (ar-7427).
 item_band() { local b; b=$(jq -r '.size // empty | ascii_downcase' <<<"$1"); [ -n "$b" ] && echo "$b" || item_size "$1"; }
 
@@ -91,7 +91,7 @@ trainee_kind_ok() {
 # such a row was refused, and the floor ran dry with 332 of them open (ar-4739).
 trainee_public_why() {
   local it="$1" repo text toks tok files f manifests
-  repo=$(repo_dir "$(jq -r '.project // ""' <<<"$it")")
+  repo=$(project_repo_path "$(jq -r '.project // ""' <<<"$it")")
   [ -n "$repo" ] && [[ " $DISPATCH_TRAINEE_REPOS " == *" $repo "* ]] ||
     { echo "its repo ${repo:-(none)} is not one a trainee may see (DISPATCH_TRAINEE_REPOS)"; return 1; }
   [ -r "$repo/.githooks/sensitive-tokens.txt" ] || { echo "$repo has no .githooks/sensitive-tokens.txt to check its words by"; return 1; }
@@ -172,7 +172,7 @@ trainee_file_ok() {
 # sandbox lets it neither commit nor reach the queue, gh or the human, so its diff goes to review.
 trainee_brief() {
   local trees
-  trees=$(trainee_manifests "$(repo_dir "$(jq -r '.project // ""' <<<"$1")")" | paste -sd, | sed 's/,/, /g')
+  trees=$(trainee_manifests "$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")" | paste -sd, | sed 's/,/, /g')
   jq -r .task <<<"$1"
   echo
   echo "You run in a sandbox that sees this worktree alone: no skills, agent-queue, gh, push or human. Ignore any step above that needs one."
@@ -318,7 +318,7 @@ cmd_trainee_patch() {
 trainee_review_task() {
   local slug repo t3=''
   slug=$(jq -r .slug <<<"$1")
-  repo=$(repo_dir "$(jq -r '.project // ""' <<<"$1")")
+  repo=$(project_repo_path "$(jq -r '.project // ""' <<<"$1")")
   # A tier-3 row lands behind agent-land's review_gate, so its review says so up front.
   [ "$(item_tier "$1")" != 3 ] || t3=" This row is tier 3: before landing, run /code-review high on the PR, fix or answer each finding, and add the PR body line \"Review: /code-review high, <what it found and what you did>\", which agent-land requires."
   cat <<EOF
@@ -610,7 +610,7 @@ trainee_rows() {
   for i in "${!projects[@]}"; do cat "$d/open.$i" 2>/dev/null; done >"$d/open"
   # t3 first: unique_by keeps a row's first copy, and a tier-3 row's copy carries its worker.
   jq -sc --argjson triage_queued "$(triage_queued_json "$(cat "$d/t3" "$d/open")")" --arg today "${DISPATCH_TODAY:-$(date +%F)}" --argjson prules "$(policy_rules)" --argjson games "$(cat "$d/t3" "$d/open" | game_areas)" \
-    --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" \
+    --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) --slurpfile b "$d/board" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | ($b[0].rows // [] | map(select(.id != null) | {key: ([.project, .lane, .id] | tostring), value: ((.details // []) | join("\n"))}) | from_entries) as $briefs
@@ -618,7 +618,7 @@ trainee_rows() {
       | select($d == null or ($d.verdict != "failed" and ($c.gated == true or $d.verdict != "skip"
           or (($d | usable($prules)) and ($d | holds($c))) == false)))
       | . + {area: row_area($d; $games), brief: ($briefs[[.project, .lane, .key] | tostring] // "")}
-      | select(.area == "" or .worker == "tier3" or ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a) | not))
+      | select(.worker == "tier3" or (area_held($busy) | not))
       | if .why == null then rank_fields($today) else . end)
     | unique_by([.project, .key]) | rank | .[]' "$d/t3" "$d/open"
   rm -rf "$d"
@@ -649,6 +649,18 @@ trainee_next_picks() {
       eligible=$(jq -c --arg k "$(jq -r .key <<<"$it")" --arg p "$(jq -r .project <<<"$it")" 'select(.key != $k or .project != $p)' <<<"$eligible")
     else jq -nc --arg h "$h" '{harness: $h, from: null}'; fi
   done
+}
+
+# trainee_route_holds <harness>... -> a JSON object, source -> why, for each source one of whose trainee routes
+# is refused (ladder_route_why, the floor's own answer), so trainee-pool shows that source shut until the
+# route's window resets and the readout and the pass say one thing (ar-7867).
+trainee_route_holds() {
+  local held='{}' src h why
+  for h; do
+    src=$(harness_source "$h"); [ -n "$src" ] || continue
+    why=$(ladder_route_why "$h") || held=$(jq -c --arg s "$src" --arg w "${why#"$src: "}" '. + {($s): $w}' <<<"$held")
+  done
+  printf '%s\n' "$held"
 }
 
 # cmd_trainee_pool [--json] -- what the trainee floor draws from (trainee_rows, the floor's own read),
@@ -693,11 +705,13 @@ cmd_trainee_pool() {
   trainee_floor_why
   local floor=open floor_why=$FLOOR_WHY
   [ -z "$floor_why" ] || floor=shut
-  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" '
+  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$(trainee_route_holds "${hs[@]}")" '
     group_by($H[0].harnesses[.harness].source // "")
     | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
       | {name: (if $s == "" then null else $s end), slots: ($r.max_live // null), basis: ($r.max_live_basis // null),
-         busy: ($r.live // null), room: ($r.room.ok // null), why: ($r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
+         busy: ($r.live // null),
+         room: (if $r.room.ok == true and $held[$s] then false else $r.room.ok end),
+         why: ((if $r.room.ok == true then $held[$s] else null end) // $r.room.why // (if $s == "" then "the harness names no source" else "claude-acct room --json has no source \($s)" end)),
          next: .})')
   [[ "$srcs" == \[* ]] || srcs='[]'
   if [ "${1:-}" = --json ]; then
@@ -814,9 +828,9 @@ trainee_land_items() {
 }
 
 # trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing
-# holds (own_parked_pr requeued it, past the queue cap), on the trainee floor, past the pace target as the batch review is,
-# while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the
-# cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
+# holds (own_parked_pr requeued it), on the trainee floor, past the pace target as the batch review is,
+# while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the old
+# queue cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
 trainee_land_start() {
   local items live
   items=$(trainee_land_items)

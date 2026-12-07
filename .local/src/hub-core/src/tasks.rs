@@ -97,8 +97,8 @@ pub struct Row {
     /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
     /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
     pub held_until: Option<String>,
-    /// An open row nothing is working and dispatch will not take: parked by a skip rule or by
-    /// the human's `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
+    /// An open row nothing is working and dispatch will not take: parked by the human's
+    /// `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
     pub parked: bool,
     pub priority: String,
     pub tier: Option<u8>,

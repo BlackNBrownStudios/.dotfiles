@@ -42,7 +42,7 @@ agent-queue	done_status	.local/src/agent-queue/lib/item.sh
 agent-queue	header_rows	.local/src/agent-queue/lib/item.sh
 agent-queue	queue_index	.local/src/agent-queue/lib/item.sh
 agent-queue	index_load	.local/src/agent-queue/lib/item.sh
-agent-queue	index_load_done	.local/src/agent-queue/lib/item.sh
+agent-queue	done_side	.local/src/agent-queue/lib/item.sh
 agent-queue	index_rows	.local/src/agent-queue/lib/item.sh
 agent-queue	item_recs	.local/src/agent-queue/lib/item.sh
 agent-queue	item_side	.local/src/agent-queue/lib/item.sh
@@ -154,6 +154,8 @@ agent-queue	add_plan	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_gate_kept	.local/src/agent-queue/lib/plan.sh
 agent-queue	phase_keys_of	.local/src/agent-queue/lib/plan.sh
 agent-queue	phases_resolve	.local/src/agent-queue/lib/plan.sh
+agent-queue	phase_after	.local/src/agent-queue/lib/plan.sh
+agent-queue	cmd_phases_resolve	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_item_rows	.local/src/agent-queue/lib/plan.sh
 agent-queue	phase_hold	.local/src/agent-queue/lib/plan.sh
 agent-queue	kept_queued	.local/src/agent-queue/lib/plan.sh
@@ -161,11 +163,7 @@ agent-queue	plan_lock_short	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_inboxed_short	.local/src/agent-queue/lib/plan.sh
 agent-queue	plan_add_waiting	.local/src/agent-queue/lib/plan.sh
 agent-queue	cmd_add_one	.local/src/agent-queue/lib/plan.sh
-agent-queue	admission_now	.local/src/agent-queue/lib/admission.sh
-agent-queue	admission_held	.local/src/agent-queue/lib/admission.sh
-agent-queue	make_room	.local/src/agent-queue/lib/admission.sh
 agent-queue	admission_since	.local/src/agent-queue/lib/admission.sh
-agent-queue	admit	.local/src/agent-queue/lib/admission.sh
 agent-queue	admission_log	.local/src/agent-queue/lib/admission.sh
 agent-queue	running_from	.local/src/agent-queue/lib/admission.sh
 agent-queue	pull_ok	.local/src/agent-queue/lib/admission.sh
@@ -176,7 +174,6 @@ agent-queue	overflow_row	.local/src/agent-queue/lib/admission.sh
 agent-queue	add_writes_work	.local/src/agent-queue/lib/admission.sh
 agent-queue	work_machine_guard	.local/src/agent-queue/lib/admission.sh
 agent-queue	add_board_hold	.local/src/agent-queue/lib/admission.sh
-agent-queue	add_cap_hold	.local/src/agent-queue/lib/admission.sh
 agent-queue	client_guard	.local/src/agent-queue/lib/admission.sh
 agent-queue	client_refuse	.local/src/agent-queue/lib/admission.sh
 agent-queue	client_set_guard	.local/src/agent-queue/lib/admission.sh
@@ -640,9 +637,7 @@ fleet-dispatch	logline	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	stage_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatchable	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	off_project	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	repo_dir	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	in_repo_dir	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	pr_repo_dir	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	dispatch_event	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	tag_of	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier	.local/src/fleet-dispatch/lib/core.sh
@@ -682,7 +677,6 @@ fleet-dispatch	item_size	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_kind	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	item_pinned	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	runnable	.local/src/fleet-dispatch/lib/core.sh
-fleet-dispatch	queue_headroom	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	main	.local/src/fleet-dispatch/lib/core.sh
 fleet-dispatch	row_tier_set	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_kinds_load	.local/src/fleet-dispatch/lib/row-facts.sh
@@ -726,6 +720,7 @@ fleet-dispatch	held_load	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	asker_map	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_asker	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	queue_areas	.local/src/fleet-dispatch/lib/row-facts.sh
+fleet-dispatch	busy_areas	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_lane	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	prio_word_set	.local/src/fleet-dispatch/lib/row-facts.sh
 fleet-dispatch	row_priority_set	.local/src/fleet-dispatch/lib/row-facts.sh
@@ -741,16 +736,10 @@ fleet-dispatch	judge	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_ask	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_schema	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	capability_names	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	sheet_detail_lines	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	judge_missing	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	size_back	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	verdict_errors	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	exits_eligible	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	exits_size_state	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	human_merge_set	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	skip_exits	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	skip_exit_pick	.local/src/fleet-dispatch/lib/verdicts.sh
-fleet-dispatch	waits_gate	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	cmd_suggest	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	candidates_write	.local/src/fleet-dispatch/lib/verdicts.sh
 fleet-dispatch	latest_verdicts	.local/src/fleet-dispatch/lib/verdicts.sh
@@ -1293,7 +1282,6 @@ fleet-shepherd	hand_due	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	run_locked	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	close_early	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_run	.local/src/fleet-shepherd/lib/pass.sh
-fleet-shepherd	cmd_open	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	cmd_passes	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	lines	.local/src/fleet-shepherd/lib/pass.sh
 fleet-shepherd	shepherd_stats	.local/src/fleet-shepherd/lib/pass.sh
@@ -1722,6 +1710,7 @@ fleet-sessions	asks_for	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	item_asks	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	held_asks	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	pending_asks	.local/src/fleet-sessions/lib/facts.sh
+fleet-sessions	parked_of	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	heavy_panes	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	restored_panes	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	quiet_before	.local/src/fleet-sessions/lib/facts.sh

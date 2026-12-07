@@ -5,7 +5,7 @@
 //! - outbox: `notes outbox show --json` (`outbox::doc`)
 //! - inbox: each project's `## Inbox` count from `notes board --json` (`tasks::feed`)
 //! - cap today: `notes ingest cap --days 1 --json`, the daily intake cap per board
-//! - queue: `agent-queue admission --json`, what can start and the adds held today
+//! - queue: `agent-queue admission --json`, what can start and the adds sent to the board this week
 //! - runners: the inbox-* runners' switches from `agentctl list --json`
 
 use std::collections::BTreeMap;
@@ -46,17 +46,8 @@ pub struct Cap {
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Admission {
-    pub on: bool,
     pub runnable: u64,
-    pub limit: u64,
-    pub day: Day,
-}
-
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
-#[serde(default)]
-pub struct Day {
-    pub held: u64,
-    pub why: BTreeMap<String, u64>,
+    pub boarded_7d: u64,
 }
 
 /// Each part, or why it could not be read.
@@ -152,20 +143,10 @@ pub fn render(i: &Intake) -> String {
             )
         }),
         line("queue", &i.admission, |a| {
-            let why = none_or(
-                a.day.why.iter().map(|(k, n)| format!("{k} {n}")).collect(),
-                ", ",
-                "",
-            );
-            let held = match (a.day.held, why.is_empty()) {
-                (0, _) => "no adds held today".to_string(),
-                (n, true) => format!("{n} adds held today"),
-                (n, false) => format!("{n} adds held today ({why})"),
-            };
-            match a.on {
-                true => format!("{} of {} can start; {held}", a.runnable, a.limit),
-                false => format!("{} can start, admission off; {held}", a.runnable),
-            }
+            format!(
+                "{} can start; {} sent to the board this week",
+                a.runnable, a.boarded_7d
+            )
         }),
         line("runners", &i.runners, |v| {
             none_or(
@@ -219,7 +200,7 @@ mod tests {
         {"profile":"home","project":"quiet","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":42}],"rows":[],"done":[]}"#;
     const CAPS: &str = "{\"date\":\"2026-11-30\",\"project\":\"agent-runtime\",\"cap\":10,\"admitted\":4,\"refused\":1}\n{\"date\":\"2026-11-30\",\"project\":\"gungan\",\"cap\":10,\"admitted\":10,\"refused\":0}\n";
-    const ADMIT: &str = r#"{"on":true,"runnable":1,"limit":30,"held_7d":177,"day":{"held":26,"why":{"cap":26}},"admits":true}"#;
+    const ADMIT: &str = r#"{"runnable":1,"boarded_7d":26,"underway_7d":3}"#;
     const LIST: &str = r#"[{"name":"dream","enabled":true},{"name":"inbox-triage","enabled":true},{"name":"inbox-size","enabled":false}]"#;
 
     #[test]
@@ -230,7 +211,7 @@ mod tests {
             "outbox      3 waiting\n\
              inbox       agent-runtime 42, trader 2\n\
              cap today   agent-runtime 4/10, 1 refused; gungan 10/10\n\
-             queue       1 of 30 can start; 26 adds held today (cap 26)\n\
+             queue       1 can start; 26 sent to the board this week\n\
              runners     inbox-triage on, inbox-size off"
         );
     }
@@ -258,18 +239,18 @@ mod tests {
     }
 
     #[test]
-    fn admission_off_and_nothing_held_read_plainly() {
+    fn nothing_sent_to_the_board_reads_plainly() {
         let f = fake([
             Ok(OUTBOX),
             Ok(r#"{"projects":[]}"#),
             Ok(CAPS),
-            Ok(r#"{"on":false,"runnable":4,"limit":0,"day":{"held":0,"why":{}}}"#),
+            Ok(r#"{"runnable":4,"boarded_7d":0,"underway_7d":0}"#),
             Ok("[]"),
         ]);
         let out = render(&read(&f));
         assert!(out.contains("inbox       none waiting"), "{out}");
         assert!(
-            out.contains("queue       4 can start, admission off; no adds held today"),
+            out.contains("queue       4 can start; 0 sent to the board this week"),
             "{out}"
         );
         assert!(out.contains("runners     no inbox-* runner"), "{out}");

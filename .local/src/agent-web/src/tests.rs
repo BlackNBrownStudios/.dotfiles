@@ -1170,6 +1170,18 @@ mod hosts {
         path: &str,
         headers: &[(&str, &str)],
     ) -> (StatusCode, String, String) {
+        send_body(app, method, host, path, headers, "").await
+    }
+
+    /// `send` with a request body.
+    async fn send_body(
+        app: &Router,
+        method: &str,
+        host: Option<&str>,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, String, String) {
         let mut req = Request::builder().method(method).uri(path);
         if let Some(h) = host {
             req = req.header("host", h);
@@ -1179,7 +1191,7 @@ mod hosts {
         }
         let res = app
             .clone()
-            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap())
             .await
             .unwrap();
         let code = res.status();
@@ -1353,6 +1365,53 @@ mod hosts {
             r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
         ));
         assert!(front.contains(r#"id="tab-kblab" hidden>"#));
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_page_names_its_own_site_on_each_host() {
+        let (app, _) = app();
+        for (host, site) in [
+            (OPS, "Ops"),
+            ("agents.example", "Agents"),
+            ("work.example", "Work"),
+            ("kblab.example", "kblab"),
+        ] {
+            // Signed out, and a refused callback: both are the sign-in page under the host's name.
+            for path in ["/", "/oauth/callback"] {
+                let body = send(&app, "GET", Some(host), path, &[]).await.2;
+                assert!(
+                    body.contains(&format!("<title>Sign in - {site}</title>"))
+                        && body.contains(&format!("<h1>{site}</h1>")),
+                    "{host} {path}: {body}"
+                );
+            }
+            // A refused key form too.
+            let origin = format!("https://{host}");
+            let form = [
+                ("origin", origin.as_str()),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ];
+            let (code, _, body) = send_body(
+                &app,
+                "POST",
+                Some(host),
+                "/login/key",
+                &form,
+                "key=wrong&next=%2F",
+            )
+            .await;
+            assert!(code.is_client_error(), "{host}: {code}");
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>")),
+                "{host} key: {body}"
+            );
+        }
+        // With no list the page keeps the bare name.
+        let (bare, _) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let body = send(&bare, "GET", Some("anything.example"), "/", &[])
+            .await
+            .2;
+        assert!(body.contains("<title>Sign in - Agents</title>"), "{body}");
     }
 
     #[tokio::test]

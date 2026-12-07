@@ -5,15 +5,11 @@
 
 load 'common'
 
-@test "reap: a green tier-3 PR's lander runs on claude, and a green PR waits for admission like a red one" {
+@test "reap: a green tier-3 PR's lander runs on claude" {
   pr_item OPEN
   run cmd_reap
   agent-queue set fix-crash agent=codex tags=tier3 >/dev/null
   fix_ended 1111111111111111111111111111111111111111 PASS
-  agent-queue add --project game --slug filler "filler" >/dev/null
-  AGENT_QUEUE_CAP=1 run cmd_reap
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .land_tries // ""] | join("|")')" "review|"
-  grep -q 'fix-crash: PR o/game#12 green at 111111111111; land held by admission' "$FLEET_DISPATCH_DIR"/log.md || fail "hold not logged"
   run cmd_reap
   assert_output --partial 'land queue item fix-crash'
   assert_equal "$(agent-queue show fix-crash --json | jq -r .agent)" claude
@@ -37,27 +33,10 @@ load 'common'
   assert_output $'model-lane outcome r-green unrated --cause land\nmodel-lane outcome r-red redo --cause fix-ci'
 }
 
-@test "reap: a trainee's green PR gets its lander past the admission cap" {
-  pr_item OPEN
-  run cmd_reap
-  agent-queue set fix-crash trainee=gotrain:glm >/dev/null
-  fix_ended 1111111111111111111111111111111111111111 PASS
-  agent-queue add --project game --slug filler "filler" >/dev/null
-  AGENT_QUEUE_CAP=1 run cmd_reap
-  assert_output --partial 'land queue item fix-crash (PR o/game#12 green at 111111111111, try 1 of 2)'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .pr_owner] | join("|")')" "queued|land"
-}
-
-@test "reap: a red PR in review waits for admission, and an item with no session recorded never reads as gone" {
+@test "reap: a red PR in review with no session recorded never reads as gone" {
   pr_item OPEN
   run cmd_reap
   fix_ended 1111111111111111111111111111111111111111 FAIL
-  agent-queue add --project game --slug filler "filler" >/dev/null
-  AGENT_QUEUE_CAP=1 run cmd_reap
-  assert_success
-  assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .fix_tries // ""] | join("|")')" "review|"
-  AGENT_QUEUE_CAP=1 run cmd_reap
-  assert_equal "$(grep -c 'fix-crash: PR o/game#12 red at 111111111111; fix-ci held by admission' "$FLEET_DISPATCH_DIR"/log.md)" 1
   # no session recorded (a cloud run): settle_sessionless keeps it parked, never requeued
   sed -i '/^session: /d; /^sessions: /d' "$(qitem review fix-crash)"
   run cmd_reap

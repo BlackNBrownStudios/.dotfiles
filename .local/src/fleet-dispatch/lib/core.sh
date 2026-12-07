@@ -94,8 +94,6 @@ off_project() {
   ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
 }
 
-repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
-
 # in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
 # a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
 # the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
@@ -113,17 +111,13 @@ in_repo_dir() {
   [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
 }
 
-# pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
-pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
-
 # pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
-# on the ref's checkout), else nothing. A brief that names gh for it reads the GitHub mirror, whose same number is
-# another PR (ar-6518). A ref no mapped checkout carries has no remote to tell its forge by, so it reads as GitHub.
+# on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
+# reads the GitHub mirror, whose same number is another PR (ar-6518).
 pr_fj() {
-  local dir fj
+  local fj
   [[ "$2" == */*#* ]] || return 0
-  dir=$(pr_repo_dir "$2" "$(jq -r '.project // ""' <<<"$1")")
-  [ -n "$dir" ] && fj=$(so_ref_forgejo "$2" "$dir" 2>/dev/null) && printf '%s\n' "$fj" || true
+  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) && printf '%s\n' "$fj" || true
 }
 
 # The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
@@ -158,8 +152,8 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it; skip_exits reads KIND_ON, so a kind
-  # turned off by hand takes its exit in the same pass.
+  # The file with each live kinds.<kind>.enabled setting laid over it; fill and row-state read KIND_ON, so a
+  # kind turned off by hand moves its rows in the same pass.
   doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
@@ -441,7 +435,7 @@ lease_guard() {
 # (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
 item_repo() {
   local dir url
-  dir=$(repo_dir "$1"); [ -n "$dir" ] || return 0
+  dir=$(project_repo_path "$1"); [ -n "$dir" ] || return 0
   url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
   url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
   printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo
@@ -489,37 +483,6 @@ runnable() {
   jq -c 'select(.hold == null and (.mode // "") != "job") | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
-# queue_headroom -> how many more items agent-queue's cap admits now (agent-queue admission): the most a
-# fill promotes, since an add over the cap is held and its row un-started again. Unreadable, it is no
-# limit here: agent-queue still holds each add past the cap.
-queue_headroom() {
-  agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
-}
-
-# trim_to_cap -- agent-queue trim: an over-cap queue's last-ranked runnable items go back to their board rows, so
-# the queue is at its cap before triage queues reds (make_room takes a red in only exactly at the cap) and before
-# the fill reads queue_headroom. Exempt adds, holds that clear and requeues raise the count with no add checked
-# (agent-queue cmd_trim, ar-5767). A failed trim is a line and never stops the pass: admission still holds each add.
-trim_to_cap() {
-  local out rc
-  out=$(agent-queue trim 2>&1); rc=$?   # stderr is each return's lines, and on a failure its reason
-  if [ "$rc" = 0 ]; then
-    out=$(grep '^trim: ' <<<"$out"); [ -z "$out" ] || say "$out"
-  else say "trim: agent-queue trim exited $rc (${out##*$'\n'}), so the queue may stay over its cap this pass"; fi
-}
-
-# low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
-# when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
-# so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
-# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). The cap is read as agent-queue's aq_cap reads it
-# (AGENT_QUEUE_CAP, else the setting queue.cap; 0 is no cap), not by `agent-queue admission`, which takes 0.8s
-# against 0.04s and held CI shards past their 10 minutes. Unreadable or 0, it is DISPATCH_LOW_WATER.
-low_water() {
-  local cap
-  cap=${AGENT_QUEUE_CAP:-$(settings get queue.cap 2>/dev/null)}
-  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
-}
-
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
@@ -530,7 +493,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | exits | route | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
   case "${1:-}" in
     run)
@@ -539,8 +502,8 @@ main() {
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }
-      pass_mark share
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }; pass_mark share
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
@@ -567,11 +530,11 @@ main() {
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
     promote) shift; cmd_promote "$@" ;;
-    pull-after) shift; PULL=after cmd_pull_after "$@" ;;
+    pull-after) shift; cmd_pull_after "$@" ;;
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
-    exits) shift; skip_exits "$@" ;; route) shift; cmd_route "$@" ;;   # one line: main() is at its shape-grow limit
+    route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;

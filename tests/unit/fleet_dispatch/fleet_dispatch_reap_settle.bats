@@ -591,7 +591,34 @@ load 'common'
   [ -z "$(qitem running hub-work)" ] || fail "kept a gone hub conversation after restore finished"
 }
 
-@test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row goes to inbox-plan" {
+@test "reap: a lost record holds an item by its Claude, so a later item in a recycled lane is reaped (ar-7853)" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_REAP_CONFIRM=0
+  # The record's conversation in lane game-agent-1 was conv-old.
+  mkdir -p "$FLEET_DISPATCH_DIR/panes"
+  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-old"}]}' \
+    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
+  # A later item wt started in the same lane name, with a Claude of its own.
+  started_item later lab:game-agent-1 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-new/' "$AGENT_QUEUE_DIR"/running/*-later.md
+  # Negative control: the item whose Claude the record holds stays owed its reopen.
+  started_item owed lab:game-agent-1 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old/' "$AGENT_QUEUE_DIR"/running/*-owed.md
+  # A record that will not read still holds an item that records its Claude: cannot-tell is live.
+  started_item blind default:game-agent-5 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-blind/' "$AGENT_QUEUE_DIR"/running/*-blind.md
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  echo '{"server": "default", "pan' > "$FLEET_DISPATCH_DIR/panes/default.lost.json"
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"someone-else\"}"'
+  stub agent-ask 'exit 0'
+  run cmd_reap; run cmd_reap
+  assert_success
+  [ -z "$(qitem running later)" ] || fail "a lost record held a later item by its recycled lane name"
+  [ -n "$(qitem running owed)" ] || fail "reaped an item whose Claude the lost record still owes a reopen"
+  [ -n "$(qitem running blind)" ] || fail "an unreadable lost record let reap settle an item that records its Claude"
+}
+
+@test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row is left to route" {
   pr_lane_ready
   row agent-runtime agent 'drop the dead timer' '- [ ] chore(timer): drop the dead timer #tier/3 #low'
   row agent-runtime agent 'prune the hooks' '- [ ] refactor(hooks): prune the dead hooks #tier/3'
@@ -613,7 +640,7 @@ load 'common'
   refute_output --partial -- '--pr-only'
   assert_output --partial 'agent-land refuses a tier-3 PR without that line'
   assert_output --partial 'Merge with agent-land'
-  # The L row the judge skipped is neither started nor queued: skip_exits sends it to its Inbox.
+  # The L row the judge skipped is neither started nor queued by fill: route gives it a shaping item (route_rows).
   [ "$(state_of 'prune the hooks')" = '- [ ]' ] || fail "an L cleanup row was started"
   assert_equal "$(pr_lane_keys)" 'add a panel,bump jq'
   g=$(agent-queue list --json --state queued | jq -r 'select(.title | test("add a timer panel")) | .slug')

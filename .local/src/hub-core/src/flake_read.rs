@@ -12,9 +12,8 @@
 //! | the file does not parse     | the parse error, red, with no rows                            |
 //!
 //! `patterns` are the cause table's static code patterns a case's class contains; the score does
-//! not write them yet, so the column reads `-` until it does. `flipped` (the latest flipping
-//! commits) is kept for `flake_watch`, which files a fix row for a new one, and is not sent to a
-//! page.
+//! not write them yet, so the column reads `-` until it does. A file from before 2026-12-07 still
+//! carries each case's `flipped` commits; nothing reads them, and the next score drops them.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -23,7 +22,6 @@ use std::time::SystemTime;
 
 use serde::{Deserialize, Serialize};
 
-use crate::flake::Flip;
 use crate::releases::Level;
 use crate::table::{Row, Val};
 
@@ -54,8 +52,6 @@ pub struct Entry {
     /// The cause, empty when the case has none.
     pub cause: String,
     pub patterns: Vec<String>,
-    #[serde(skip)]
-    pub flipped: Vec<Flip>,
 }
 
 impl Entry {
@@ -194,7 +190,6 @@ struct RawCase {
     cause: Option<String>,
     patterns: Vec<String>,
     pooled: RawBlock,
-    flipped: Vec<Flip>,
 }
 
 #[derive(Deserialize, Default)]
@@ -228,7 +223,6 @@ fn entry(key: String, c: RawCase) -> Entry {
         upper: b.upper,
         cause: c.cause.unwrap_or_default(),
         patterns: c.patterns,
-        flipped: c.flipped,
     }
 }
 
@@ -420,7 +414,6 @@ pub(crate) mod tests {
         assert_eq!((flaky.flips.as_str(), flaky.flip_count), ("3o", 3));
         assert_eq!(flaky.cause, "clock");
         assert_eq!(flaky.patterns, ["wait", "clock"]);
-        assert_eq!(flaky.flipped.len(), 1);
         // a case with no fullname keeps its key, and none has a cause when the score has none
         assert_eq!(r.cases[2].case, "Yard.Fence.Holds");
         assert_eq!(r.cases[0].cause, "");

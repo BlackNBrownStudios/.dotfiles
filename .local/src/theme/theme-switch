@@ -230,9 +230,9 @@ apply_kitty() {
 
 apply_termux() {
     # The phone's terminal. Generated from the palette rather than kept as four
-    # per-theme templates, so a palette edit reaches Android with nothing to sync
-    # by hand. Termux reads this at ~/.termux/colors.properties; termux-style
-    # links it there.
+    # per-theme templates, so a palette edit reaches Android through git alone.
+    # Termux reads this at ~/.termux/colors.properties; termux-style copies it
+    # there after a pull.
     local dst="$PUB/.termux/colors.properties"
 
     if [[ ! -d "$(dirname "$dst")" ]]; then
@@ -280,10 +280,10 @@ EOF
     info "termux: regenerated colors.properties from palette"
 
     # Only present when the switcher is running ON the phone; a desktop just
-    # commits the file and the phone picks it up.
+    # commits the file and the phone picks it up. Termux reads its own copy in
+    # ~/.termux, so termux-style copies the new file there and reloads.
     if command -v termux-reload-settings &>/dev/null; then
-        termux-reload-settings 2>/dev/null || true
-        info "termux: reloaded settings"
+        "$SCRIPT_DIR/../../bin/termux-style" || caution "termux: termux-style failed"
     fi
 }
 

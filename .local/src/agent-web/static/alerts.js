@@ -290,6 +290,12 @@ function alActClick(b) {
     return;
   }
   const name = b.dataset.act, target = b.dataset.at || "", key = alActKey(name, target);
+  // Resolve needs its PR (the table refuses a blank one): say so in place, before any ask.
+  if (name === "resolve" && !alAct.pr.trim()) {
+    alAct.ask = ""; alAct.asks = 0; alAct.msg[key] = { ok: false, text: "Give the merged fix PR as owner/repo#N." };
+    alst.render();
+    return;
+  }
   const want = ACTION_ASKS[actionDef(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
   if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
   alActRun(name, target);

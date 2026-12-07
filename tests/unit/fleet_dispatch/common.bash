@@ -203,6 +203,7 @@ started_item() {
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
+# `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
@@ -213,13 +214,15 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]}" in
   log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
-  projects)
+  projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
+    [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
       *" --stats "*) [ -f "$F/stats.json" ] && cat "$F/stats.json" || echo '[]' ;;
       # `--front-page <dir>`: the sheet cases of projects/versions.rs::sheet_path, else summary.md, as the shared stub answers
-      *" --front-page "*) d="${args[2]%/}"
-        if grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
+      *" --front-page "*) d="${args[2]%/}"   # $F/front-page.fail fails it, as a lock or timeout would
+        if [ -f "$F/front-page.fail" ]; then exit 1
+        elif grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
         elif [ -f "$d/tasks.md" ]; then echo "$d/tasks.md"
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
@@ -256,6 +259,10 @@ case "${args[0]}" in
         if [[ " ${args[*]} " == *" --id "* ]] || [ ! -f "$F/later.version" ]; then cat
         else jq -c --arg later "$(cat "$F/later.version")" '.rows |= map(select(.tags | index($later) | not))'; fi
     fi; } | if [ -f "$F/board.no_open_of" ]; then jq -c 'del(.open_of)'; else cat; fi | if [ -f "$F/board.sprints" ]; then jq -c --slurpfile s "$F/board.sprints" '. + {sprints: $s[0]}'; else jq -c '. + {sprints: (.sprints // [])}'; fi |
+    # `projects`: each project with an $F/inbox.<project> file, its profile ($F/profile.<project>, else none) and its Inbox count
+    jq -c --argjson pj "$(for i in "$F"/inbox.*; do [ -f "$i" ] || continue; q=${i#"$F/inbox."}
+        jq -n --arg p "$q" --arg pf "$(cat "$F/profile.$q" 2>/dev/null)" --argjson n "$(grep -c . "$i")" '{project: $p, profile: $pf, inbox: $n}'
+      done | jq -sc .)" '. + {projects: $pj}' |
     # --id <ID>...: `{today, rows}` of every row, open or closed, with one of those ids, as the real lookup.
     if [[ " ${args[*]} " == *" --id "* ]]; then
       ids=(); for ((i = 1; i < ${#args[@]}; i++)); do [ "${args[i]}" != --id ] || ids+=("${args[i+1]}"); done
@@ -266,6 +273,8 @@ case "${args[0]}" in
     # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
     # and, on its second line, the reason notes says on stderr
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
+    # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
+    [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
     [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
@@ -320,7 +329,8 @@ case "${args[0]}" in
         Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
         # as notes does (rehome_items), an active queue item on the row follows it to the new lane
         agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
-      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
+      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
+        [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
           Q="${args[-1]}" OP="${args[k]}" T="${args[k + 1]}" awk -F'\t' -v OFS='\t' '
             !done && index($2, "id:" ENVIRON["Q"] " ") { done = 1
@@ -360,6 +370,45 @@ trainee_repo() {
   printf '# tokens\n\nsecretword\n' > "$1/.githooks/sensitive-tokens.txt"
   export DISPATCH_TRAINEE_REPOS="$1"
 }
+
+# sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
+# prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
+# ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
+# closes it; answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
+# the human's answer alone. Every call but show, answer-names and decision is logged.
+sheet_asks() {
+  mkdir -p "$HOME/.agent/asks/game"
+  stub agent-ask "$(cat <<'STUB'
+d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
+case $1 in
+show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
+list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
+answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
+decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
+    grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
+      echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
+  done; exit 0 ;;
+cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
+line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
+  grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
+  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
+  shift; q='' ctx='' kind=question opts=''
+  while [ $# -gt 0 ]; do
+    case $1 in --) shift; q="$*"; break ;; --context) ctx=$2 ;; --kind) kind=$2 ;; --options) opts=$2 ;; --*) ;; *) q="$*"; break ;; esac
+    shift 2
+  done
+  pre=rep; [[ $q != "Decision sheet:"* ]] || pre=sheet
+  n=$(( $(cat "$NOTES_FIXTURE/posts.$pre" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/posts.$pre"
+  printf 'id: %s\nstatus: pending\nkind: %s\nquestion: %s\ncontext: %s\n' "$pre$n" "$kind" "$q" "$ctx" > "$d/$pre$n.md"
+  [ -z "$opts" ] || printf 'options: %s\n' "$(tr '|' '\n' <<<"$opts" | sed 's/=.*//' | paste -sd'|')" >> "$d/$pre$n.md"
+  echo "$pre$n" ;;
+esac
+STUB
+)"
+}
+# sheet_answer <id> <answer> -- the human answers that ask
+sheet_answer() { sed -i "s/^status: .*/status: answered/; \$a answer: $2\nanswered_by: human" "$HOME/.agent/asks/game/$1.md"; }
 
 # board_row <project> <lane> <id> <tags json> <details json> [rank] -- that fixture row as `notes board
 # --json` gives it (its raw line from rows.<project>.<lane>), with tags, details and its feed rank (null by default)
@@ -642,7 +691,7 @@ qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
 pr_item() {
-  # Named o/game.git: pr_repo_dir trusts a checkout only when a remote has the ref's repo name.
+  # Named o/game.git: so_pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix crash (#12)"

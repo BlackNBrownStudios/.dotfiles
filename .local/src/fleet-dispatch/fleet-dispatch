@@ -8,8 +8,7 @@
 #   fleet-dispatch covered           the projects an untagged worker takes: stage dev or later (a draft only dispatches its stage rollup row and the rows under it), a repo, not on DISPATCH_OFF_PROJECTS
 #   fleet-dispatch report            latest verdict per row: picked or skipped, and why
 #   fleet-dispatch verdicts          the same as JSON lines, each with plan: true for a skip by a DISPATCH_PLAN_RULES rule
-#   fleet-dispatch exits [--dry-run] give each skipped agent row its rule's exit: the Inbox, the human sheet, a gate, its item or one ask (skip_exits; each run pass does); --dry-run lists them
-#   fleet-dispatch route [--dry-run] route each unowned row by its row_state: a shaping row to its project's Inbox, a human one to one start/drop ask (cmd_route; a pass runs it when DISPATCH_ROUTE=1)
+#   fleet-dispatch route [--dry-run] move each unowned row by its row_state: a shaping item, the human sheet, a gate tag or a story link; it posts no ask (cmd_route; each run pass does)
 #   fleet-dispatch fill [--dry-run] [--json]  promote picked board rows into agent-queue; --dry-run lists them
 #   fleet-dispatch promote --project P [--profile X] [--agent] [--restart] [--tags T] (--raw LINE | --row ID)  queue one board row as it stands: the Board tab's Start (--raw), or by its id (--row); an off project's row is refused (only start --now takes one); --tags rides on the item; --restart takes a started row no live item holds (row_restart)
 #   fleet-dispatch pull-after [--queue-only] ID  promote, and start unless normal, low or --queue-only, the open rows gated #after/ID: agent-queue runs it when ID's item closes ok, and a pass runs it --queue-only for a row closed with no item (pull_closed_after)
@@ -21,7 +20,7 @@
 #   fleet-dispatch starved           rc 1 naming an urgent or high queue item no pass has started in DISPATCH_STARVED_MIN,
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
-#                                    or a queue under the low water (low_water) with rows to pick and no start in twice that,
+#                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
 #                                    (a trainee pool dry that long is printed, and trips nothing)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
@@ -60,7 +59,7 @@
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
-#   (run, kick, reap, start, fill, promote, pull-after, exits and route do nothing on a machine that does not hold the fleet lease: lease_guard)
+#   (run, kick, reap, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record (worker_records); page when a world's server died
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (wake-pace.sh), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
@@ -70,8 +69,7 @@
 # (dispatchable) less DISPATCH_OFF_PROJECTS (off_project), never a list per worker. A worker marked `untagged`
 # takes rows with no `#worker` tag instead, and with no `#tier` tag the judge's reading decides.
 # The human assigns `fleet` rows; agents may assign `requested` rows, which must carry `#requested`.
-# The queue comes first, and the board tops it up while fewer than low_water items are runnable (DISPATCH_LOW_WATER,
-# or the queue cap when that is lower).
+# The queue comes first, and the board tops it up while fewer than DISPATCH_LOW_WATER items are runnable.
 # A board item starts under the same gates as any queue item, the human here or away.
 # Facts are code; the judgment (is this row clear, agent-only, in one area and really that tier?)
 # is one model call per pass against policy.md, cached per row in verdicts.jsonl until the
@@ -182,14 +180,12 @@ esac
 # unreadable (`fleet-shepherd infra`: its nodes and components, not its watches; cluster_item, pick_item). On 2026-11-23 a failing cluster-janitor watch turned the k3s domain red
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
-: "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip sends an agent row back to its project's Inbox for the planner (skip_exits)
-: "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet or one ask (skip_exits)
-# The switch that routes rows back to intake: skip_exits' inbox exit and a pass's cmd_route. Empty is off:
-# a skip that would go to the Inbox waits on the board (inbox-wait) and route only reports. Mechanism, not
-# tuning: mighty-dawn P5 turns it on in the conf once the human has answered its batched ask, so the rows
-# that would leave at once go as one reviewed batch, never on a deploy.
-: "${DISPATCH_ROUTE:=}"
-: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): such a skip takes the ask exit, never the sheet (skip_exit_pick)
+: "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip reads shaping: route gives the row a shaping item (ROW_STATE_JQ skip_move)
+: "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet when the judge names the person's capability, else reads shaping (skip_move)
+: "${DISPATCH_CLOSE_DECISION:=superseded by #[0-9]+|on its base at [0-9a-f]{7,40\}}"   # ERE, case-blind (the \} keeps the brace in the default; bare, it closed the expansion and the sha alternative never matched): the land brief's close reasons that cite a decision; an adopt item's close comment that matches one closes the item cancelled as done and drops its row (adopt_close_decision)
+: "${DISPATCH_CLOSE_ANSWERS:=close|drop|cancel}"   # ERE, case-blind: the answers of a cited ask that decide a close (adopt_close_decision)
+: "${DISPATCH_CLOSE_COMMENT_S:=300}"   # mechanism: how long before closedAt a PR comment may be made to be the close's own (gh pr close -c posts it a second before) (adopt_close_decision)
+: "${DISPATCH_HUMAN_CLASSES:=knowledge external taste}"   # the decision classes of the ask policy (.config/agent-ask/policy.md "The human's") a human-rule skip may name in place of a capabilities.md key (capability_names): such a skip takes the sheet (row-state skip_move)
 # The judge's policy is its agent conf's PROMPT (agentctl-run puts it ahead of the rows); read
 # here so a policy edit re-judges rows (policy_sig), and for the rule ids a verdict may name.
 : "${DISPATCH_POLICY:=$(. "${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}/dispatch-judge.conf" 2>/dev/null; printf '%s' "${PROMPT:-}")}"
@@ -211,7 +207,7 @@ HERE=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 # shellcheck source=../lib/fleet-state-doc.sh
 . "$HERE/../lib/fleet-state-doc.sh"   # state_stale_secs: how old the fleet state document may be
 # shellcheck source=../lib/board-keys.sh
-. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane skip_exits leaves to it
+. "$HERE/../lib/board-keys.sh"   # BOARD_KEY_ERE: the rows fleet-triage triage files by key, whose lane route leaves to it
 # shellcheck source=../lib/triage-routes.sh
 . "$HERE/../lib/triage-routes.sh"   # triage_queued_rows: the keyed rows triage_promote queues, for triage_queued_json
 BOARD_KEY_JQ=$(jq -rn --arg e "$BOARD_KEY_ERE" '$e | tojson')   # that ERE as a jq string literal, for ROW_JQ's bench_keyed
@@ -267,8 +263,10 @@ LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
+UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_rows, over, routed, unowned, nomove}: the KPI's per-pass record (row_state_write), which starved reads (unowned_streak)
+: "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
-AQ_EX_HELD=5       # agent-queue add's exit when the cap held an add (its admit)
+AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
 AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the promoted row (its board_row_owner)
 LOG="$DIR/log.md"
@@ -291,7 +289,6 @@ HEADROOM="$DIR/headroom.json"   # the last real pass's `headroom --json`, which 
 CANDIDATES="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/candidates.jsonl"   # the last real pass's `suggest --json`, which the hub Candidates fold reads (hub_core::queue::candidates); derived, so out of the autocommitted agent store
 ROW_STATE="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/row-state.json"   # the last real pass's `row-state --dry-run --json` (row_state_write), which starved reads and route moves rows from
 ROW_STATE_PREV="${ROW_STATE%.json}.prev.json"   # the pass before's, so starved names a row unowned on two passes in a row
-ROUTE_ASKED="${ROW_STATE%/*}/route-asked.tsv"   # <project> TAB <id> of each row route put to the human, so route asks once
 HOSTS_SNAP="${FLEET_DISPATCH_STATE:-$HOME/.local/state/agentctl/dispatch}/hosts.json"   # the last real pass's `hosts --json` as one array (hosts_write), which the hub bar's Machines roll-up reads (hub_core::bar)
 ALERTS_WATCH=alertmanager-fleet   # the Sentinel watch whose evidence lists each firing alert and its label (host_alerts, the hosts snapshot)
 : "${HOST_FAIL_DAYS:=7}"   # the window of a worker's session failure rate in the hosts snapshot (host_fails) # mechanism: the window the bar line names (7d), not an operator choice
@@ -379,11 +376,14 @@ def rank: any(.[]; (.pool_idle // "") != "") as $pi
   | sort_by((.sprint // 1), (.uncommitted // 0), (.cleanup // 1), pool_term($pi), (.frank // 1e15), (.wrank // 0), (.krank // 1), ({"prod": 0, "beta": 1}[.stage] // 2), (.t3rank // []));
 '
 
-# repo_dir <project> -> the checkout its code lives in; nothing for a notes-only project.
-# The registry's own resolver (project-name.sh), reading DISPATCH_PROJECT_MAP.
+# The registry's own resolver (project-name.sh): project_repo_path <project> is the checkout its code lives
+# in, so_pr_dir <ref> <project> the one an item's PR merged into.
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 : "${DISPATCH_PROJECT_MAP:=$(project_map_file)}"
+# Every registry lookup in this run reads dispatch's map, so_pr_view's forge lookup (so_map_forgejo) too:
+# one assignment, not a PROJECT_MAP_FILE= prefix per call, which so_pr_view's callers lacked (au-33).
+PROJECT_MAP_FILE=$DISPATCH_PROJECT_MAP
 # shellcheck source=../lib/live-sessions.sh
 . "$HERE/../lib/live-sessions.sh"   # live_session_alive: claude_pid_live
 # shellcheck source=../lib/plan-phases.sh
@@ -461,11 +461,11 @@ def triage_red: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test("^check\\(
 def triage_queued: .project == $ENV.KPI_BOARD and (triage_red
   or (((.raw // .text // "") | sub("^- \\[.\\] "; "")) as $t | any(($ARGS.named.triage_queued // [])[]; . == $t)));
 # bench_keyed: a row fleet-triage triage filed by key (lib/board-keys.sh BOARD_KEY_ERE). The route triage gives it is
-# the one writer of its lane, so no exit here moves or drops it (skip_exits; ar-6265).
+# the one writer of its lane, so no move here takes or drops it (row-state; ar-6265).
 def bench_keyed: (.raw // .text // "") | sub("^- \\[.\\] "; "") | test('"$BOARD_KEY_JQ"');
 # red_skip($c): this verdict is an `unclear` skip of triage red row $c that an agent may take, so picks
 # (on any board but KPI_BOARD, whose reds are triage_queued)
-# reads past it (skip_exits gives a keyed triage row no exit at all). One that picks then passes over
+# reads past it (row-state gives a keyed triage row no move at all). One that picks then passes over
 # (a tier above the row, size L, a hold) stays on the board under its skip: fleet-triage triage owns it.
 def red_skip($c): .verdict == "skip" and .rule == "unclear" and .agent_only == true and ($c | triage_red);
 # red_unclear($c): red_skip of a candidate whose tier is no higher than that of the row, a dispatch were
@@ -478,7 +478,15 @@ def eff_size($d): if (.row_size // "") != "" then .row_size else ($d.size // "")
 # row_area($d; $games): the area a row holds: the first game of its project ($games, game_areas) its text
 # names before the trailing comment, else the area verdict $d named, lowercased; "" with neither.
 def row_area($d; $games): ((.text // "") | split("<!--") | .[0] // "" | ascii_downcase) as $t
-  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));'
+  | (first(($games[.project] // [])[] | select(. as $g | $t | test("\\b\($g)\\b"))) // (if ($d.area | type) == "string" then $d.area | ascii_downcase else "" end));
+# area_held($busy): the one-session-an-area rule: the row'"'"'s area (.area, row_area) is one an active queue item holds
+# ($busy, busy_areas). picks, suggest, trainee_rows and row-state all read it, so fill promotes what row-state calls
+# ready (plan why-is-rest-of-floating-cascade P7, ar-7854); each caller first leaves out the rows no area holds.
+def area_held($busy): (.area // "") != "" and ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a)) != null;
+# t3_path($d): a row the tier-3 gate takes (t3_ready), which no area holds: one of tier 3, a tier3 worker'"'"'s copy, or a
+# row not gated that its verdict $d read as tier 3. A gated row picks takes by its own tier, whatever $d says. picks
+# needs no t3_path: UNATTENDED_TIER_CEILING (2) already drops every such row; raising it to 3 means picks reads t3_path.
+def t3_path($d): .worker == "tier3" or .tier == 3 or (.gated != true and $d.tier == 3);'
 
 # triage_queued_json <rows> -> the jq named arg triage_queued of ROW_JQ, a JSON array: the texts of the keyed
 # rows on KPI_BOARD among <rows> (JSON lines) that are not triage_red and that triage_promote queues by their
@@ -635,23 +643,20 @@ LANE_FALLBACK_TTL=${LANE_FALLBACK_TTL:-900}
 # records it) holds at once. `error` records stay in, for the reader to skip or show. A `skip` whose `at`
 # is before $skip_cut (skip_cut: epoch seconds DISPATCH_SKIP_TTL_HOURS ago, "" when off) is no longer in
 # force, so the row is judged again: a skip waits on an event (a PR landing, a run, a date) that the row
-# text never records. A skip skip_exits stamped with an exit that leaves the row where it is, gated (an
-# #after/ or #pr/ gate, an ask, a link to its item) or a human-lane hold, holds past that cut, since it stops
-# a second exit copy. An agent-lane exit that took the row off the board (MOVED_EXITS: the human sheet, the
-# Inbox) or parked it (the retired hold, plan and improve exits) ends that record and every one before it,
-# failures too: a row on the board again (reopened, or moved back) is judged afresh, never held by its past.
-MOVED_EXITS='"sheet", "inbox", "hold", "plan", "improve"'
+# text never records. A human-lane skip holds past that cut: the row is already on the person's sheet, so
+# a fresh judgement could only cost a judge call every TTL (the retired `hold` exit did this through its stamp;
+# the `exit` an old record carries is not read). Only a skip expires by age: `failed` records count until a `cleared`
+# follows them (ask_failed_rows writes that with its ask), wherever the row moved in between.
 IN_FORCE_JQ="$JQ_EPOCH"'
   def in_force($tries; $skip_cut):
     to_entries as $e
-    | ([$e[] | select(.value.lane == "agent" and ((.value.exit // "") | IN('"$MOVED_EXITS"'))) | .key] | max // -1) as $mv
-    | ([$e[] | select(.value.verdict == "cleared") | .key] + [$mv] | max) as $c
-    | [$e[] | select(.value.verdict == "failed" and .key > $mv)] as $f
+    | ([$e[] | select(.value.verdict == "cleared") | .key] | max // -1) as $c
+    | [$e[] | select(.value.verdict == "failed")] as $f
     | [$f[] | select(.key > $c)] as $n
     | if ($n | length) > 0 and (($n | length) >= $tries or any($n[]; .value.hold == true)) then [$f[-1].value]
-      else ([$f[] | .key] + [$mv] | max) as $lf
+      else ([$f[] | .key] | max // -1) as $lf
         | [$e[] | select(.key > $lf and .value.verdict != "failed" and .value.verdict != "cleared")
-            | select(.value.verdict != "skip" or $skip_cut == "" or .value.exit != null or .value.at == null
+            | select(.value.verdict != "skip" or $skip_cut == "" or .value.lane == "human" or .value.at == null
                 or ((.value.at | epoch) // 0) >= ($skip_cut | tonumber)) | .value]
       end;'
 
@@ -776,17 +781,20 @@ declare -gA HOST_PROBE=() HOST_FREE=() HOST_MAX=() HOST_HARN=() HOST_HARN_WHY=()
 # since the queue stopped holding (ar-3121) nothing else settled it either (2026-11-18: consoles-p3
 # kept held, dept-tabs-p6-posthog skipped, both rows sat behind dead gates). An answer that says to skip
 # the work (SETTLE_SKIP_RE), or picks an option whose option_notes meaning opens with a skip (a pick is
-# stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row, the answer and that
-# meaning as its why. Any other answer only says not this
-# way or not yet, so the row goes back to its project's Inbox (ptask unfile), the answer as its why, for
-# the planner to reshape (plan mighty-dawn P3: no #hold/row- a person must release). A missing ask and a
+# stored as its slug: gbLMPs' "b" was "skip the live check for now"), drops the row when the human gave it,
+# the answer and that meaning as its why. Only the human drops a row (P15, ar-7844), so a skip from the
+# judge, a hold or an agent joins the decision sheet as any other answer does. Any other answer only says
+# not this way or not yet, so the row joins its board's decision sheet, recommended leave, the answer as its
+# why (plan naur P4: the human decides it with the rest, never an unfile). An answered decision sheet is settled line by
+# line (settle_sheet_line), and a #ask/<id>/left gate is the human's leave, never settled. A missing ask and a
 # human-sheet row stay for starved (stuck_rows) and a person. A cancelled ask (nobody
 # decided: agent-ask cancel has no actor) leaves its rows dead the same way (ar-3863, 2026-11-19):
 # one cancelled because it joined an older ask, or as a duplicate of an answered one, moves its rows'
 # gate to that ask. Any other cancel
 # sets no hold, which only a person clears (ar-4646: ucp-463 sat held on work #2129 had merged): a
 # done queue item on the row whose PR merged closes it on merge proof (land_row), and otherwise
-# the ask is posed again (repose_ask) and the row gated on the new one.
+# the ask is posed again (repose_ask) and the row gated on the new one; a cancelled decision sheet's
+# rows join the board's next sheet instead (sheet_rejoin).
 SETTLE_SKIP_RE='\b(skip|skipped|drop|cancel|cancelled|abandon|scrap|not needed|no longer needed)\b'
 
 # repose_ask <profile> <project> <row id> <gate> <ask id> <ask file> <closed reason> -- the cancelled

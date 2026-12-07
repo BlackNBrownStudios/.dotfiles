@@ -142,6 +142,99 @@ load 'common'
   assert_output f
 }
 
+# ar-7881 fixtures. squash_repo: an origin with main at f's 12 lines, and the clone $SANDBOX/wt on branch feat/x.
+# put <line>=<text>...: f is the lines 1 to $PUT_LINES (12), each named one replaced, staged in the clone.
+squash_repo() {
+  git init -q --bare "$SANDBOX/origin.git"
+  git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
+  g=(git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t)
+  put; "${g[@]}" commit -q -m init
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b feat/x
+}
+put() {
+  seq "${PUT_LINES:-12}" | awk -v s="$*" 'BEGIN { n = split(s, a, " "); for (i = 1; i <= n; i++) { split(a[i], kv, "="); r[kv[1]] = kv[2] } }
+    { print (NR in r) ? r[NR] : $0 }' > "$SANDBOX/wt/f"
+  "${g[@]}" add f
+}
+
+@test "ahead counts 0 for a squash whose base changed the next line before it and the same line after it (ar-7881)" {
+  # 2026-11-28 agent-7 and agent-16: #3887 changed .local/bin/fleet-bench after the branch's commit and before squash
+  # #3895, so no base commit ever gave the file HEAD's blob and the row read STALLED "1 file(s) not on the default branch".
+  local g squash
+  squash_repo
+  put 2=b; "${g[@]}" commit -q -m 'feat f'
+  # main changes line 3, inside the branch hunk's context, squash-merges the branch on top, then changes its line again
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  put 3=x; "${g[@]}" commit -q -m 'main line 3'
+  put 2=b 3=x; "${g[@]}" commit -q -m 'feat f (#9)'; squash="$("${g[@]}" rev-parse HEAD)"
+  put 2=c 3=x; "${g[@]}" commit -q -m 'main line 2'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" "$squash"
+  assert_output ''
+  run ahead_files "$SANDBOX/wt" origin/main
+  assert_output 0
+  # negative control: a base that reverted the squash, though its tip still differs from the merge base, holds none of it
+  "${g[@]}" checkout -q -b reverted "$squash"; "${g[@]}" revert --no-edit HEAD >/dev/null
+  "${g[@]}" checkout -q feat/x
+  run ahead_paths "$SANDBOX/wt" reverted
+  assert_output f
+  # negative control: branch work past what the squash carried still counts
+  put 2=b 9=y; "${g[@]}" commit -q -m 'feat f again'
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts a file whose base made the branch's text change on another line (ar-7881)" {
+  # A -U0 patch-id ignores where a hunk sits: main's ver1 -> ver2 on line 9 has the branch's patch-id for
+  # line 1, though main's line 1 still reads ver1.
+  local g
+  squash_repo
+  put 1=ver1 9=ver1; "${g[@]}" commit -q -m 'two version lines'
+  "${g[@]}" push -q origin HEAD:main 2>/dev/null
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  put 1=ver1 9=ver2; "${g[@]}" commit -q -m 'main line 9'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  put 1=ver2 9=ver1; "${g[@]}" commit -q -m 'feat line 1'
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output f
+}
+
+@test "ahead counts 0 for a squash of a pure insertion the base had shifted down (ar-7881)" {
+  # A -U0 insertion has no old line to find, so git apply puts it at its old line number; merge-file places it.
+  local g
+  squash_repo
+  { seq 8; echo NEW; seq 9 12; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'feat insert'
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  { printf 'a\nb\nc\n'; seq 12; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'main top'
+  { printf 'a\nb\nc\n'; seq 8; echo NEW; seq 9 12; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'feat insert (#9)'
+  { printf 'a\nb\nc\n'; seq 8; echo NEW; seq 9 12; echo end; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'main end'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output ''
+}
+
+@test "ahead counts 0 for a squash behind many base commits to its file, under pipefail (ar-7881)" {
+  # fleet-sessions runs with pipefail: a reader that stopped at the squash SIGPIPEd git patch-id once the older
+  # commits to the file filled its output buffer, and the landed squash read ahead.
+  local g squash i
+  squash_repo
+  put 2=b; "${g[@]}" commit -q -m 'feat f'
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  for i in $(seq 80); do put 12="$i"; "${g[@]}" commit -q -m "main $i"; done
+  put 2=b 12=80; "${g[@]}" commit -q -m 'feat f (#9)'; squash="$("${g[@]}" rev-parse HEAD)"
+  put 2=c 12=80; "${g[@]}" commit -q -m 'main line 2'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  set -o pipefail
+  run ahead_paths "$SANDBOX/wt" origin/main
+  set +o pipefail
+  assert_output ''
+}
+
 @test "ahead counts a mode change whose blob the base once had under another mode (ar-89)" {
   git init -q --bare "$SANDBOX/origin.git"
   git clone -q "$SANDBOX/origin.git" "$SANDBOX/wt" 2>/dev/null
@@ -750,13 +843,14 @@ SH
   mkdir -p "$SANDBOX/wt/.forgejo/workflows"; touch "$SANDBOX/wt/.forgejo/workflows/mirror-to-github.yaml"
   printf 'a\nb\nc\n' > "$SANDBOX/wt/site.yml"
   "${g[@]}" add .forgejo site.yml; "${g[@]}" commit -q -m init; "${g[@]}" push -q forgejo HEAD:master 2>/dev/null
-  # the branch changes site.yml; master changes another line of it, Forgejo squash-merges the branch as
-  # #1084 (a 3-way blob the branch never held, so ar-89's blob match misses it), then master rewrites the file
+  # the branch changes site.yml; master changes the same line and another, Forgejo squash-merges the branch as
+  # #1084 with the line resolved (a blob and a diff the branch never had, so neither ar-89's blob match nor
+  # ar-7881's patch-id finds it), then master rewrites the file
   "${g[@]}" checkout -q -b fix/pxe
   printf 'pxe\nb\nc\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe'
   local head; head="$("${g[@]}" rev-parse HEAD)"
   "${g[@]}" checkout -q -b m HEAD~1
-  printf 'a\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
+  printf 'a0\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'host (#1083)'
   printf 'pxe\nb\nhost\n' > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'pxe (#1084)'
   echo 2 > "$SANDBOX/wt/site.yml"; "${g[@]}" commit -q -am 'later (#1090)'
   # the mirror has run too, so origin/master is the same tip

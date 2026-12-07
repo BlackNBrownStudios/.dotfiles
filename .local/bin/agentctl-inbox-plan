@@ -69,12 +69,16 @@ PLAN_PROMPT="$HERE/../../.config/inbox-plan/prompt.md"
 
 DRY=0; ONLY=""; KICK=0; BACKFILL=0; MAX=""; PLANNED=0; SPLIT=0; FAILED=0; HELD=0; KEPT=0; GATED=0; DECLINED=0; RECORD=""; FEED=""; ROWS=""
 SAY_PREFIX='inbox-plan'
-GATE_RC=6   # `ptask file` and `add`: the board's intake gate or its daily cap (QUEUE.md "Admission") did not take the row
+GATE_RC=6       # `ptask file` and `add`: the board's intake gate or its daily cap (QUEUE.md "Admission") did not take the row
+INBOXED_RC=4    # `ptask file` and `ptask add`: the row is not ready for the agent board (e.g. #size/l); stays in the Inbox
 # shellcheck source=../lib/say.sh
 . "$HERE/../lib/say.sh"
 # The board's daily cap as inbox-triage reads it (cap_load, cap_full), so a line its board has no
 # room for today costs no model call. CAP_TAKEN: the rows this pass filed, by board.
 declare -A CAP_TAKEN=()
+# shellcheck source=../src/agent-queue/lib/admission-table.sh
+. "$HERE/../src/agent-queue/lib/admission-table.sh"   # admission_exempt: held.sh's urgent_rows
+REASONS_TSV="$HERE/../../.config/inbox-triage/rules/priority-reasons.tsv"   # the reason list urgent_rows reads, as triage's
 # shellcheck source=../src/inbox-triage/lib/held.sh
 . "$HERE/../src/inbox-triage/lib/held.sh"
 clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
@@ -176,8 +180,8 @@ add_splits() {
       n=$((n + 1)); SPLIT=$((SPLIT + 1))
     elif [ "$rc" = 3 ]; then
       say "$p $id: split row already open: $r"
-    elif [ "$rc" = 4 ]; then
-      # The board's door (notes EXIT_INBOXED) put the unbriefed row in the project's Inbox, where triage reads it.
+    elif [ "$rc" = "$INBOXED_RC" ]; then
+      # Exit 4 (INBOXED_RC): notes put the split row in the project's Inbox because it is not ready for the board.
       say "$p $id: split row not ready for the board, so it waits in the Inbox: $r"
     elif [ "$rc" = 6 ]; then
       # The board's daily cap (intake.daily_cap): the plan's goal stays on the row, and the split row is no fault.
@@ -387,6 +391,10 @@ file_planned() {
   errf="$(mktemp)"
   out="$(notes ptask "$from" --exact file "${args[@]}" -- "$raw" 2>"$errf")"; rc=$?
   err="$(<"$errf")"; rm -f -- "$errf"
+  # Exit 4 (INBOXED_RC): notes determined the row is not ready for the agent board (e.g. #size/l whose
+  # splits have not been written yet). The row stays in the Inbox; treat as KEPT so a later pass retries
+  # it. No refusal is recorded: recording it would prevent retries (ar-7443).
+  [ "$rc" != "$INBOXED_RC" ] || { say "$from: row not ready for the board, waiting in the Inbox${err:+ ($err)}: $text"; KEPT=$((KEPT + 1)); return 3; }
   [ "$rc" != "$GATE_RC" ] || { gate_kept "$from" "$text" "$err"; return; }
   [ "$rc" = 0 ] || { refused "$from" "$(tail -n 1 <<<"${err:-not filed}" | clean 160)" "$text"; return 1; }
   # A written row's marker, or the open row a twin joined: then the work is already on the board.
@@ -507,9 +515,11 @@ load_rows() {
   return "$rc"
 }
 
-# cap_blocked <line json>: its new agent row has no room under its board's daily cap today.
+# cap_blocked <line json>: its new agent row has no room under its board's daily cap today; a fault
+# happening now (urgent_rows) always has room.
 cap_blocked() {
-  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" && cap_full "$(jq -r .project <<<"$1")" 1
+  [ "$BACKFILL" != 1 ] && jq -e '.lane == "agent" and (.requested | not)' >/dev/null <<<"$1" \
+    && ! urgent_rows "$(jq -r .text <<<"$1")" && cap_full "$(jq -r .project <<<"$1")" 1
 }
 
 # kick_wants <rows> <blind> <slots>: whether a pass has work: a line its board's daily cap has room
@@ -621,7 +631,7 @@ main() {
       tries=$INBOX_PLAN_MAX
       continue
     fi
-    # 3: refused as needing info, or a held row that waits on a gate: no session took the slot.
+    # 3: refused as needing info, kept for a later pass (INBOXED_RC), or a held row that waits on a gate: no session took the slot.
     [ "$r" != 3 ] || [ "$hold" != true ] || holds=$((holds - 1))
     [ "$r" = 0 ] || [ "$r" = 3 ] || rc=1
   done <<<"$rows"

@@ -263,7 +263,8 @@ pick_holds() {
 # The place is the roomiest worker other than the workstation that takes the item (place_ahead), whatever
 # this machine's own room. The workstation runs the human's sessions and the work only it can do, so it goes last:
 # - Holding the lease, it starts an item here only when no worker can (every one full, held or unplaced) or the
-#   item stays here (a red, a stacked item, a codex resume, needs:cluster while it holds the tools lease; host_takers).
+#   item stays here (a red, a stacked item, a codex resume, needs:cluster while it holds the tools lease; host_agent:
+#   a red needs:cluster item goes to another tools lease holder).
 #   Without the item's checkout here it holds the item instead (pick_holds, here_clone_why).
 # - With another peer holding the lease, it is that peer's worker, named only by `place_host last`: after the other
 #   workers and the holder's own room, or ahead of the holder for an item the holder cannot run (here_runs: no
@@ -518,8 +519,8 @@ start_item() {
   # A client's work project is hidden here (project_visible); agent-queue add refuses one, and this
   # catches an item queued before that guard or written by hand (ar-6083).
   local project; project=$(jq -r '.project // ""' <<<"$it")
-  [ -z "$project" ] || project=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
-  if [ -n "$project" ] && ! PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_visible "$project"; then
+  [ -z "$project" ] || project=$(project_lookup "$project") || project=$(jq -r '.project' <<<"$it")
+  if [ -n "$project" ] && ! project_visible "$project"; then
     say "queue item $slug is in $project, a client's work project hidden on this machine: never started here"; return 5
   fi
   if [ "$DRY" = 1 ]; then say "would start queue item $slug: $(jq -r '"\(.project) \(.mode) \(.priority)"' <<<"$it")"; return 0; fi

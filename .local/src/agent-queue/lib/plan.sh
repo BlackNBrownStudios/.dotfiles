@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-queue lib/plan.sh: add --plan: turning a plan's phases into items with their ranks and takes, the epic and kept gates, phase holds, and phases_resolve (also used by show, set and move).
+# agent-queue lib/plan.sh: add --plan: turning a plan's phases into items with their ranks and takes, the epic and kept gates, phase holds, and phases_resolve (also used by show, set, move and phases-resolve --all, which fleet-dispatch reap runs).
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # plan_landed <plan> -> "<phase>\t<slug>" for each phase of <plan> a done item closed ok, whatever its slug:
@@ -105,7 +105,7 @@ takes_raised() { awk -F'\t' -v p="$2" '$1 != "" && $3 != p { r = 1 } END { exit 
 # plan-standard.sh runs on a plan at ExitPlanMode.
 plan_groups() {
   local planf="$1" groups
-  groups="$(plan_phase_list "$planf" | jq -c '
+  groups="$(plan_phase_list "$planf" | jq -c "$PHASE_KEY_JQ"'
     # after_marker: the phase numbers its `(after N[, M]; needs <result>)` marker names, [] with none. A marker
     # that gives no consumed result, names a shared file, or does not parse is an error: the wait must be a
     # result the phase uses, never a file two phases edit (a shared file is a merge to resolve).
@@ -160,8 +160,7 @@ plan_groups() {
                else ($deps | map(tostring) | join(",")) end) as $dep
             | .of[$p.n | tostring] = (.items | length) | .items += [[$p + {dep: $dep}]] end)
     | .items | map({dep: .[0].dep, phases: map(.n), at: (.[0].at // ""),
-        names: map(.name | gsub(" ?\\(with [0-9]+([;,][^)]*)?\\)"; "") | gsub(" ?\\(after [Pp]?[0-9][^)]*\\)"; "") | gsub(" ?\\(independent([;,][^)]*)?\\)"; "")
-          | gsub(" ?\\(at [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}([;,][^)]*)?\\)"; "") | sub("^([0-9]+[.)]|[Pp][0-9]+[.:)]?) +"; ""))}
+        names: map(.name | phase_unmarked | sub("^([0-9]+[.)]|[Pp][0-9]+[.:)]?) +"; ""))}
       | .titles = (.names | map(sub("[.:] .*$"; "") | sub("[.:]$"; "") | .[0:80]))
       | .full = (.names | map(sub("[.]$"; "")) | join("; ") | .[0:100]))' 2>&1)" ||
     die "--plan $planf: could not read its Phases checklist: ${groups#jq: error (at *): }"
@@ -402,25 +401,105 @@ phase_keys_of() {
     | $l | map(select((.n | tostring) == $n)) | if length == 1 then .[0].name | phase_key else error("ambiguous") end]' 2>/dev/null
 }
 
-# phases_resolve <file> -- an item add --plan filed keeps phases: on the plan's checklist numbers of its own
-# lines: phase_keys: finds each line again, and a number that moved (phases added above it) is rewritten.
-# A line gone from the plan, or written twice, leaves phases: as it is and says so. Called with the lock held.
-# Why: phases: 5 went on naming phase 5 after the plan gained lines above it and its phase became 9 (ar-3190).
+# phases_resolve <file> [keep-after] -- an item add --plan filed follows its plan's lines as they read now:
+# phase_keys: finds each line again by its words (phase_key: no wait markers, no PR ticks), else by its P<N>
+# label when exactly one line carries it. phases: takes the numbers those lines sit at, phase_keys: their words
+# now, and a queued item's after: the wait its first line's marker gives (phase_after), unless keep-after (a
+# start, which judged the hold already). A line gone from the plan, or written twice, leaves the item as it is
+# and says so. Called with the lock held. Why: phases: 5 went on naming phase 5 after the plan gained lines
+# above it (ar-3190), and a marker edited from (after P3; ...) to (independent; ...) read as the line gone, so
+# the item went on waiting on P3 and its session read the old marker (ar-7789).
 phases_resolve() {
-  local f="$1" plan keys cur now
+  local f="$1" plan keys cur now nkeys slug wrote=''
   keys="$(fm_get "$f" phase_keys)" plan="$(fm_get "$f" plan)"
   [ -n "$keys" ] && [ -f "$plan" ] || return 0
-  cur="$(fm_get "$f" phases)"
+  cur="$(fm_get "$f" phases)" slug="$(fm_get "$f" slug)"
   now="$(plan_phase_list "$plan" | jq -r --argjson k "$keys" "$PHASE_KEY_JQ"' . as $l
-    | [$k[] as $w | [$l[] | select((.name | phase_key) == $w) | .n | tostring] | if length == 1 then .[0] else "?" end]
-    | if any(.[]; . == "?") then "?" else join(" ") end' 2>/dev/null)" || return 0
+    | [$k[] | phase_key as $w | ($w | phase_label) as $lab
+       | [$l[] | select((.name | phase_key) == $w)]
+       | if length == 0 and $lab != null then [$l[] | select((.name | phase_label) == $lab)] else . end
+       | if length == 1 then .[0] else null end]
+    | if any(.[]; . == null) then "?" else "\(map(.n | tostring) | join(" "))\t\(map(.name | phase_key) | tojson)" end' 2>/dev/null)" || return 0
   if [ "$now" = "?" ]; then
-    echo "agent-queue: $(fm_get "$f" slug): a phase line it was filed for is gone from $plan, or written twice, so phases: $cur is kept (agent-queue set $(fm_get "$f" slug) phases=<N>)" >&2
-  elif [ -n "$now" ] && [ "$now" != "$cur" ]; then
-    fm_set "$f" phases "$now"
-    store_hook   # a show, a read verb, arms no hook of its own: this write still syncs at exit
-    echo "agent-queue: $(fm_get "$f" slug): phases: $cur -> $now, where its lines sit in $plan now" >&2
+    [ -z "${AQ_RESOLVE_QUIET-}" ] || return 0
+    echo "agent-queue: $slug: a phase line it was filed for is gone from $plan, or written twice, so phases: $cur is kept (agent-queue set $slug phases=<N>)" >&2
+    return 0
   fi
+  [ -n "$now" ] || return 0
+  nkeys="${now#*$'\t'}" now="${now%%$'\t'*}"
+  if [ "$now" != "$cur" ]; then
+    fm_set "$f" phases "$now"; wrote=1
+    echo "agent-queue: $slug: phases: $cur -> $now, where its lines sit in $plan now" >&2
+  fi
+  if [ "$nkeys" != "$keys" ]; then
+    fm_set "$f" phase_keys "$nkeys"; wrote=1
+    echo "agent-queue: $slug: phase_keys: $nkeys, as its lines read in $plan now" >&2
+  fi
+  if [ -z "${2:-}" ] && [ "$(state_of "$f")" = queued ] && phase_after "$f" "$plan" "${now%% *}"; then wrote=1; fi
+  [ -z "$wrote" ] || store_hook   # a show, a read verb, arms no hook of its own: this write still syncs at exit
+}
+
+# phase_after <file> <plan> <first phase> -- a queued plan item's after: entries that name its plan's other
+# phases (<prefix>-p<N>, the slugs add_plan gave them) become the wait its line's marker gives now, read by
+# plan_groups as add_plan reads it: (independent) none, (after N; ...) phase N's item, no marker the open phase
+# before it. Entries outside the plan (--after, a board row) stay. A phase number names its slug only on a
+# P<N>-labelled line, since an unlabelled line's number moves when lines go in above it; a named phase on an
+# unlabelled line, or with no item (kept on its row, landed by another item), leaves after: as it is, and so
+# does an after: set by hand (after_by_hand:, cmd_set), which the marker must not undo. Succeeds when it wrote after:.
+phase_after() {
+  local f="$1" plan="$2" first="$3" slug prefix groups want labelled cur keep='' sib='' s n new
+  slug="$(fm_get "$f" slug)"
+  [[ "$first" =~ ^[0-9]+$ && "$slug" =~ ^(.+)-p[0-9]+$ ]] || return 1
+  prefix="${BASH_REMATCH[1]}"   # the last match is the slug's
+  [ -z "$(fm_get "$f" after_by_hand)" ] || return 1
+  # A plan whose markers do not parse gives no wait to follow: after: stays, and a reader is told why.
+  if ! groups="$(plan_groups "$plan" 2>&1)"; then
+    [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: is kept, as the markers of $plan do not parse: ${groups##*agent-queue: }" >&2
+    return 1
+  fi
+  want="$(jq -r --argjson n "$first" '. as $g
+    | [range(length) | select(any($g[.].phases[]; . == $n))] | first
+    | if . == null then "?" else . as $i | $g[$i].dep
+        | if . == "base" then "" elif . == "chain" then (if $i == 0 then "" else "\($g[$i - 1].phases[0])" end)
+          else split(",") | join(" ") end end' <<<"$groups" 2>/dev/null)" || return 1
+  # "?": its first phase is in no open group (ticked or deferred), so there is no wait to follow.
+  [ "$want" != "?" ] || return 1
+  cur="$(fm_get "$f" after)"
+  for s in $cur; do
+    n="${s#"$prefix"-p}"
+    if [[ "$n" != "$s" && "$n" =~ ^[0-9]+$ ]]; then sib+="${sib:+ }$n"; else keep+="${keep:+ }$s"; fi
+  done
+  # Already the wait its line gives: nothing to map, and nothing said on every reap pass.
+  [ "$(tr ' ' '\n' <<<"$want" | sort -u)" != "$(tr ' ' '\n' <<<"$sib" | sort -u)" ] || return 1
+  labelled=" $(plan_phase_list "$plan" | jq -r "$PHASE_KEY_JQ"'[.[] | select((.name | phase_label) == (.n | tostring)) | .n] | join(" ")') "
+  sib=''
+  for n in $want; do
+    if [[ "$labelled" != *" $n "* ]] || [ -z "$(find_item "$prefix-p$n" any)" ]; then
+      [ -n "${AQ_RESOLVE_QUIET-}" ] ||
+        echo "agent-queue: $slug: its line in $plan waits on phase $n, which has no P$n label or no item $prefix-p$n, so after: ${cur:-none} is kept" >&2
+      return 1
+    fi
+    sib+="${sib:+ }$prefix-p$n"
+  done
+  new="$keep${keep:+${sib:+ }}$sib"
+  if [ -n "$new" ]; then fm_set "$f" after "$new"; else header_del "$f" after; fi
+  echo "agent-queue: $slug: after: ${cur:-none} -> ${new:-none}, as its line in $plan reads now" >&2
+}
+
+# phases-resolve --all -- phases_resolve on every queued and waiting plan item, each under the lock:
+# fleet-dispatch reap runs it once a pass, so an edited plan line reaches its item with no reader (ar-7789).
+# It says only what it changed: a line it cannot follow is said by show and the start, not on every pass.
+cmd_phases_resolve() {
+  [ "${1:-}" = --all ] && [ $# = 1 ] || die "usage: agent-queue phases-resolve --all"
+  [ -d "$AQ_DIR" ] || return 0
+  local slug f AQ_RESOLVE_QUIET=1
+  while IFS= read -r slug; do
+    [ -n "$slug" ] || continue
+    lock
+    f="$(find_item "$slug")" || f=''
+    case "$f" in */queued/* | */waiting/*) phases_resolve "$f" ;; esac
+    unlock
+  done < <(grep -l '^phase_keys: ' "$AQ_DIR"/queued/*.md "$AQ_DIR"/waiting/*.md 2>/dev/null | while IFS= read -r f; do fm_get "$f" slug; done)
 }
 
 # plan_item_rows <prefix> <plan> < groups -> one TSV row per queue item of add_plan's phase groups:
