@@ -16,8 +16,8 @@
 # With --peers it asks each worker for its notes store too: razer-laptop's notes sat in a merge conflict
 # from 2026-11-25 with no red, since only this machine's notes were read (ar-7897).
 # --if-peer judges only the stores a machine has: it skips the agent store, saying nothing, on a machine
-# that never joined it (no `peer` beside the log), and the notes store on one with no notes sync
-# directory. That is what --peers asks each worker, whose stores only it can resolve.
+# that never joined it (no `peer` beside the log), and the notes store on one with no notes sync.log
+# (or conflict file) yet. It applies to each store on its own. That is what --peers asks each worker, whose stores only it can resolve.
 # --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not red:
 # fleet-dispatch reads it before placing on a worker and before counting a worker miss (ar-7271).
 set -uo pipefail
@@ -42,7 +42,7 @@ case "$max_min" in ''|*[!0-9]*) echo "store-sync-age: --max-min wants whole minu
 agent_skip=0 notes_skip=0
 if [ "$if_peer" = 1 ]; then
   [ -f "$(dirname "$log")/peer" ] || agent_skip=1
-  [ "$notes" = 1 ] && [ -d "$(dirname "$notes_log")" ] || notes_skip=1
+  [ "$notes" = 1 ] && { [ -f "$notes_log" ] || [ -e "$(dirname "$notes_log")/conflict" ]; } || notes_skip=1
   [ "$agent_skip$notes_skip" != 11 ] || exit 0
 fi
 
@@ -114,7 +114,9 @@ agent_verdict() {
       255) quiet+=("$name") ;;
       *)
         # Two stores answer in two lines; name every line that is not a current one.
-        bad="$(grep -v ' current: ' <<<"$out" | paste -sd '|' | sed 's/|/; /g' || true)"
+        # Only verdict lines count: an ssh warning on stderr is not one.
+        mapfile -t vl < <(grep -E '(^|: )(store sync|notes store|agent store|unreadable:)' <<<"$out" | grep -v ' current: ' || true)
+        bad="$(IFS=';'; printf '%s' "${vl[*]}" | sed 's/;/; /g')"
         [ -n "$bad" ] || bad="${out##*$'\n'}"
         red+=("$name: ${bad:-store-sync-age failed there}") ;;
     esac

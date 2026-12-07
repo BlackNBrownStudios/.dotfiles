@@ -372,9 +372,9 @@ peer_notes_setup() {
   assert_line --index 0 --regexp '^store sync red on razer-laptop: store sync stuck: .*; notes store sync stuck: '
 }
 
-@test "--peers --notes: a worker with no notes sync directory has no notes store to judge" {
+@test "--peers --notes: a worker with no notes sync.log yet has no notes store to judge" {
   peer_notes_setup
-  rm -r "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync"
+  rm "$BATS_TEST_TMPDIR/home-razer/.local/state/notes-sync/sync.log"
   run "$BIN" --peers --notes "$LOG"
   assert_success
 }
@@ -386,6 +386,16 @@ peer_notes_setup() {
   run "$BIN" --peers --notes "$LOG"
   assert_failure 1
   assert_line --index 0 --regexp '^store sync red on razer-laptop: notes store sync stuck: '
+}
+
+@test "--peers --notes: an ssh warning on a red worker's stderr is not part of the red text" {
+  peer_notes_setup
+  rm "$BATS_TEST_TMPDIR/home-razer/.local/bin/store-sync-age"
+  printf '#!/bin/sh\necho "Warning: Permanently added razer to known hosts." >&2\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$BATS_TEST_TMPDIR/home-razer/.local/bin/store-sync-age"
+  chmod +x "$BATS_TEST_TMPDIR/home-razer/.local/bin/store-sync-age"
+  run "$BIN" --peers --notes "$LOG"
+  assert_failure 1
+  assert_line --index 0 "store sync red on razer-laptop: notes store sync stuck: a merge conflict"
 }
 
 @test "--peers without --notes does not read a worker's notes store" {
