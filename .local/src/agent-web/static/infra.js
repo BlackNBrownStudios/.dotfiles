@@ -232,7 +232,7 @@ function doneToday(ci) {
     tile("FAILED ON MAIN", t.failed_main, t.failed_main ? "var(--b-needs)" : "var(--b-done)")}${
     tile("FAILED ON BRANCHES", t.failed_branch, "var(--b-stalled)")}${
     tile("CANCELLED", t.cancelled, "var(--c-other)")}${
-    tile("LOCAL GATES", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && esc(ci.local.href))}</div>`;
+    tile("LOCAL GATES", t.local, "var(--c3)", `${pct(t.local_pass)} pass`, ci.local && ci.local.href)}</div>`;
   const note = `Tiles count from midnight; CI is read every 10 minutes. Runs per hour and the 24h status lanes are in Grafana ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-command-center", "Command Center")}.`;
   return `${tiles}<div class="muted fold">${note}</div>`;
 }

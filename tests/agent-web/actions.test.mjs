@@ -197,3 +197,24 @@ test("a triaged trip reads trigger -> triage -> fix, linking its item and PR", (
   assert.match(h, /<a class="tl" href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">PR<\/a>/);
   assert.match(h, /gate is red<\/td>/, "a trip the server did not join shows no triage line");
 });
+
+// actbar.js AB.bars holds one entry per bar ever drawn (a due line, an opened item), so a page left
+// open for days grows it. A page switch drops an idle bar no longer on the page, on the second
+// switch that finds it gone: a bar drawn into a paint not yet applied (a held paint) survives one.
+test("a page switch drops an idle action bar that is no longer drawn, and keeps a live or drawn one", () => {
+  const was = doc.querySelectorAll;
+  doc.querySelectorAll = (sel) => (sel === "[data-abar]" ? [{ dataset: { abar: "drawn" } }] : []);
+  try {
+    run(`AB.rows = [{ name: "x", label: "X", describe: "x", params: [{ name: "why", required: true }], confirm: "yes" }];
+      AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.busy = {}; AB.msg = {};
+      ["gone", "armed", "typed", "drawn", "late"].forEach((k) => actBar(k, ["x"]));
+      AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" }`);
+    run("setTab('log', 'actions')");
+    assert.ok(run("'gone' in AB.bars"), "one switch keeps it: its paint may not be applied yet");
+    run("actBar('late', ['x'])");
+    run("setTab('log', 'actions')");
+    assert.equal(run("Object.keys(AB.bars).sort().join()"), "armed,drawn,late,typed");
+    // A press or redraw on a dropped bar does nothing.
+    assert.doesNotThrow(() => run("abPress('gone', { abn: 'x' }); abRedraw('gone')"));
+  } finally { doc.querySelectorAll = was; run("AB.rows = null; AB.bars = {}; AB.armed = {}; AB.vals = {}"); }
+});

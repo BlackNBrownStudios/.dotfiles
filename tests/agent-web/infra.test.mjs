@@ -514,6 +514,15 @@ test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's
   assert.ok(h.indexOf(">SPEND<") > h.indexOf(">WATCHES<") && h.indexOf(">SPEND<") < h.indexOf(">SESSIONS<"));
 });
 
+// tile() escapes the href it is given, as it is drawn into an attribute; a caller passes it raw.
+test("a tile's href is escaped once, so a quote in it cannot open an attribute", () => {
+  const h = run(`kpis(${JSON.stringify([kpi("WATCHES", "1", "", "warn", '#alerts" onmouseover="x')])})`);
+  assert.doesNotMatch(h, /" onmouseover="/);
+  assert.match(h, /href="#alerts&quot; onmouseover=&quot;x"/);
+  const l = run(`tile("L", "1", "var(--c1)", "", "#a?x=1&y=2")`);
+  assert.match(l, /href="#a\?x=1&amp;y=2"/, "escaped once, never twice");
+});
+
 // ar-5013: the pill is the heart's word and colour; warn domains, which never colour it, follow
 // as a count naming them in its hover, so OK beside amber tiles says why.
 test("the OVERALL pill keeps the heart's verdict and counts the warn domains beside it", () => {

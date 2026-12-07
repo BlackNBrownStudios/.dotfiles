@@ -636,8 +636,11 @@ pub const RETIRED: &[(&str, &str)] = &[
 
 /// Sections that moved to another tab: (old tab, old section, new tab, new section), so
 /// `hub tab fleet tokens`, `hub --tab 'fleet tokens'` and agent-web's `#fleet/tokens` still land
-/// where the content went. Keep a row here for good once it has shipped.
+/// where the content went. An empty old section is the retired tab itself (`section`). Keep a
+/// row here for good once it has shipped.
 pub const MOVED: &[(&str, &str, &str, &str)] = &[
+    // The TUI's Today tab is Log's Day, not Log's first inner tab (Work).
+    ("today", "", "log", "day"),
     // Fleet's Claude accounts table, Where the tokens go and What Langfuse sees: what the fleet
     // costs, not who is working (2026-11-07). The accounts' columns joined Costs' Burn table.
     ("fleet", "accounts", "costs", "burn"),
@@ -1019,6 +1022,9 @@ pub fn bar_label(id: &str) -> String {
 pub fn moved(tab: &str, sec: &str) -> Option<(&'static Tab, &'static str)> {
     let id = resolve(tab)?.id;
     let s = sec.trim().to_ascii_lowercase();
+    if s.is_empty() {
+        return None;
+    }
     MOVED
         .iter()
         .find(|m| m.1 == s && resolve(m.0).is_some_and(|t| t.id == id))
@@ -1037,7 +1043,8 @@ pub fn resolve(name: &str) -> Option<&'static Tab> {
 }
 
 /// The section a retired name opens on its new tab, when that name is one of the tab's
-/// sections (`ci` -> Infra's Runners head), so an old link lands where its content went.
+/// sections (`ci` -> Infra's Runners head) or its `MOVED` row names one (`today` -> Log's
+/// Day), so an old link lands where its content went.
 pub fn section(name: &str) -> Option<&'static str> {
     let n = name.trim().to_ascii_lowercase();
     let tab = resolve(&n)?;
@@ -1045,6 +1052,7 @@ pub fn section(name: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|s| *s == n && tab.id != n)
+        .or_else(|| MOVED.iter().find(|m| m.0 == n && m.1.is_empty()).map(|m| m.3))
 }
 
 /// The inner tab a request word opens on `tab`: a section id (an old link) opens the inner tab

@@ -38,6 +38,7 @@ function abMissing(key) {
 }
 
 function actBar(key, names, fixed = {}, after = null, opts = {}) {
+  // A fresh entry, so a bar drawn again is never one abPrune has found gone.
   AB.bars[key] = { names, fixed, after, opts };
   abLoad();
   return `<span class="abar" data-abar="${esc(key)}">${abInner(key)}</span>`;
@@ -83,12 +84,28 @@ function abKeep(draw) {
   if (again) { again.focus(); again.setSelectionRange(at.s, at.s); }
 }
 
+// A page switch (app.js setTab) drops the bars no longer on the page, so a page open for days does
+// not keep one entry per due line or item it ever drew. A bar with state (armed, typed, running or
+// saying something) stays. One that is idle and not in the document goes on the second switch that
+// finds it so: the first only marks it, since a paint held while a select is in use (ui.js paint)
+// can hold a bar's HTML that is drawn but not yet in the document.
+function abPrune() {
+  const drawn = new Set([...document.querySelectorAll("[data-abar]")].map((el) => el.dataset.abar));
+  for (const [key, b] of Object.entries(AB.bars)) {
+    const live = AB.armed[key] || AB.vals[key] || AB.busy[key] || AB.msg[key] || drawn.has(key);
+    if (live) b.gone = false;
+    else if (b.gone) delete AB.bars[key];
+    else b.gone = true;
+  }
+}
+
 function abRedraw(key) {
+  if (!AB.bars[key]) return;
   document.querySelectorAll(`[data-abar="${CSS.escape(key)}"]`).forEach((el) => { el.innerHTML = abInner(key); });
 }
 // Every bar on the page, in one scan: the rows' read (or its failure) changes all of them.
 function abRedrawAll() {
-  document.querySelectorAll("[data-abar]").forEach((el) => { el.innerHTML = abInner(el.dataset.abar); });
+  document.querySelectorAll("[data-abar]").forEach((el) => { if (AB.bars[el.dataset.abar]) el.innerHTML = abInner(el.dataset.abar); });
 }
 
 async function abRun(key) {
@@ -124,6 +141,7 @@ async function abRun(key) {
 // abretry reads the rows again after a failed read).
 function abPress(key, d) {
   if (d.abretry !== undefined) { abLoad(); abRedrawAll(); return; }
+  if (!AB.bars[key]) return;
   // Cancel drops what was typed too, so it never lands in the next row armed here.
   if (d.abno !== undefined) { delete AB.armed[key]; delete AB.vals[key]; delete AB.msg[key]; }
   else if (d.abn) {

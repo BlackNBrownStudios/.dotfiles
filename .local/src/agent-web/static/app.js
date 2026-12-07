@@ -324,6 +324,7 @@ const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "wa
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
 const MOVED = {
+  "today/": ["log", "day"],
   "fleet/accounts": ["costs", "burn"],
   "fleet/tokens": ["costs", "tokens"],
   "fleet/langfuse": ["costs", "langfuse"],
@@ -623,6 +624,7 @@ function setTab(t, arg, query, page) {
   const b = $("tab-" + t), name = b && (b.dataset.title || b.firstChild?.textContent || "").trim();
   document.title = [name, SITE_NAME].filter(Boolean).join(" - ");
   $("detail").hidden = t !== "sessions";
+  abPrune();
   drawnReset();
   if (TABS[t]) TABS[t].show();
   drawnCheck();
