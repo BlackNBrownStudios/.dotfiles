@@ -668,12 +668,6 @@ def kind: sub("\\(.*"; "");
 # the ETA an estimate publishes and how it was made: calibrated when a factor was applied;
 # null for no estimate
 def shown_eta: if . == null then null else .cal_eta_epoch // .eta_epoch end;
-# newest_eta: estimates in -> {<session_id>: its newest estimate}
-def newest_eta: group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .}) | from_entries;
-# live_eta($eta; $last): a row of the sample at $last with the newest estimate of its session ($eta, newest_eta) and
-# late_min when the ETA it shows is already behind that sample
-def live_eta($eta; $last): . + {eta: (if .finished then null else $eta[.session_id] end)}
-  | . + {late_min: ((.eta | shown_eta) as $s | if $s != null and $s < $last then (($last - $s) / 60 | floor) else null end)};
 # the ETA column of a live row: the time, or how late it is once that time has passed
 def eta_cell: if .late_min != null then "late \(.late_min * 60 | dur)" else (.eta | shown_eta | hm) end;
 # the one arithmetic of a session ETA, on an estimate (a sample.sh new_estimates line): the seconds a

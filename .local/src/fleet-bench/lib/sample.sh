@@ -185,14 +185,17 @@ live_now() {
 }
 
 # _live_join <rows reader> <jq>: the frame of latest_live and live_now. The jq sees the reader's rows as $p,
-# the newest sample's epoch as $last and each session's newest estimate as $eta (newest_eta), and yields that sample's rows, which
-# each gain eta and late_min (live_eta).
+# the newest sample's epoch as $last and each session's newest estimate as $eta, and yields that sample's rows,
+# which each gain eta (none once finished) and late_min when the ETA it shows is already behind that sample.
 _live_join() {
   has_progress || return 0
   local est="$ESTIMATES"
   [ -s "$est" ] || est=/dev/null
   jq -cn --slurpfile p <("$1") --slurpfile e "$est" "$JQ_LIB"'
-    ($p | max_by(.epoch) | .epoch) as $last | ($e | newest_eta) as $eta | '"$2"' | live_eta($eta; $last)'
+    ($p | max_by(.epoch) | .epoch) as $last
+    | ($e | group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .}) | from_entries) as $eta
+    | '"$2"' | . + {eta: (if .finished then null else $eta[.session_id] end)}
+    | . + {late_min: ((.eta | shown_eta) as $s | if $s != null and $s < $last then (($last - $s) / 60 | floor) else null end)}'
 }
 
 cmd_eta() {
