@@ -111,13 +111,15 @@ junit() {
 
 # A cut line (--junit of a run stopped at its deadline) holds an estimate of the time a file ran
 # before the stop, so it only raises the file's seconds: the run that finishes the file measures it.
+# A 0 s cut line (a file still queued at the stop) adds nothing: listed at 0, the file would weigh
+# nothing and pull the tier median down (review, ar-7879).
 merge() {
   [ $# -ge 1 ] || die "--merge needs at least one table"
   echo "# seconds<TAB>file: the newest of each file's seconds in the tables merged (tests/shard.sh --merge)"
   awk -F'\t' '
     /^#/ { next }
     NF == 2 { w[$2] = $1 }
-    NF == 3 && $3 == "cut" && (!($2 in w) || $1 + 0 > w[$2] + 0) { w[$2] = $1 }
+    NF == 3 && $3 == "cut" && $1 + 0 > 0 && (!($2 in w) || $1 + 0 > w[$2] + 0) { w[$2] = $1 }
     END { for (f in w) printf "%s\t%s\n", w[f], f }' "$@" |
     sort -t$'\t' -k2,2
 }
@@ -134,8 +136,8 @@ merge() {
 # files in the order given (a shard lists them heaviest first), so at the stop the first <jobs>
 # unfinished ones are the ones that can have been running: they share the run's slot time, <wall>
 # times <jobs>, less the finished suites' time, by @test count, and --merge takes that only as a
-# floor. The rest were still queued and get 0 s, which raises nothing. Why: a shard cut at its job
-# timeout uploaded no JUnit, so a file the table underweighed was never timed and was cut again on
+# floor, capped at <wall>, which no file can have run past. The rest were still queued and get 0 s,
+# which --merge skips. Why: a shard cut at its job timeout uploaded no JUnit, so a file the table underweighed was never timed and was cut again on
 # every run (ar-7879).
 unfinished() {
   [ $# -ge 4 ] || die "--unfinished needs a wall, a job count, a JUnit dir and at least one file"
@@ -146,7 +148,7 @@ unfinished() {
     find "$dir" -name report.xml -type f -exec cat {} + 2>/dev/null |
       sed -nE 's/^<testsuite name="([^"]*)".* time="([0-9.]+)".*/done\t\2\t\1/p' || true
     for f in "$@"; do printf 'file\t%s\t%s\n' "$(grep -c '^@test' "$f" 2>/dev/null || true)" "$f"; done
-  } | awk -F'\t' -v slots="$((wall * jobs))" -v jobs="$jobs" '
+  } | awk -F'\t' -v slots="$((wall * jobs))" -v jobs="$jobs" -v wall="$wall" '
     function base(p) { sub(/.*\//, "", p); return p }
     $1 == "done" { ran += $2; fin[base($3)] = 1; next }
     !(base($3) in fin) && !($3 in seen) { seen[$3] = 1; u[++k] = $3; n[k] = $2 > 0 ? $2 : 1; if (k <= jobs + 0) tests += n[k] }
@@ -155,7 +157,8 @@ unfinished() {
       print "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
       print "<testsuites>"
       for (i = 1; i <= k; i++) {
-        s = sprintf("%.1f", i <= jobs + 0 ? left * n[i] / tests : 0)
+        e = i <= jobs + 0 ? left * n[i] / tests : 0; if (e > wall + 0) e = wall
+        s = sprintf("%.1f", e)
         printf "<testsuite name=\"%s\" tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\" time=\"%s\" cut=\"true\">\n", u[i], s
         printf "    <testcase classname=\"%s\" name=\"unfinished at the shard deadline\" time=\"%s\"><failure message=\"stopped at the shard deadline before this file finished; its time is an estimate (tests/shard.sh --unfinished)\"/></testcase>\n", u[i], s
         print "</testsuite>"
