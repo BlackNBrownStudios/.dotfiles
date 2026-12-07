@@ -85,13 +85,13 @@ defaults:
 # runners and never waits behind the pool's backlog (ci.md, Runners), and its shards all go hosted
 # (SHARD_FORK, the fork's switch). fleet-agent.yml's image job copies the &pool choice (ci_gate.bats pins it).
 # tests/unit/ci_gate.bats fails on a job with any other runs-on. The one exception is the fast
-# shards' overflow: the repo variable CI_POOL_SHARDS (N) keeps at most N shards of a run on the
-# pool, only those past what hosted fits (tests/shard.sh --matrix), the last ones of the tiers
-# with the most shards, and sends the rest to GitHub-hosted; the split
-# gives a pool shard a third of a hosted one's load (the matrix `runner` and `pool_shards` fields,
-# tests/shard.sh --matrix), and a fork's shards always
-# go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
-# loads the test image from the Actions cache, as a fork does.
+# shards: the weights job counts the GitHub-hosted slots free right now (the repo variable
+# CI_HOSTED_CAP less what tests/hosted-busy.sh finds in flight, since the cap is the account's,
+# not a run's), sends at most that many shards hosted and the rest to the pool, the last ones of
+# the tiers with the most shards (tests/shard.sh --matrix); the split gives a pool shard a third of
+# a hosted one's load (the matrix `runner` and `pool_shards` fields), and a fork's shards always
+# go hosted; with CI_HOSTED_CAP unset, every shard runs where &job-pod says. A hosted shard has no
+# job container and loads the test image from the Actions cache, as a fork does.
 jobs:
   # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
   # 2026-12-06 UTC to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
@@ -166,8 +166,9 @@ jobs:
       # three tries of PR #4389: 7 pool shards at 1.3-2x their predicted seconds and 17 hosted at 0.6x held less
       # than the pick's 17333 s inside the cap. 32 shards put the pick's load on 25 hosted and 7 pool.
       FAST_SHARDS: unit=32 integ=6 editors=2
-      # The matrix runner split (tests/shard.sh --matrix): empty = every shard on the pool.
-      SHARD_POOL_MAX: ${{ vars.CI_POOL_SHARDS }}
+      # The account's GitHub-hosted job cap, the matrix runner split's ceiling (tests/shard.sh
+      # --matrix, tests/hosted-busy.sh): empty = every shard on the pool.
+      HOSTED_CAP: ${{ vars.CI_HOSTED_CAP }}
       SHARD_FORK: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || contains(github.event.pull_request.labels.*.name, 'ci-front')) && '1' || '' }}
       SHARD_SECONDS: 180
     outputs:
@@ -231,14 +232,24 @@ jobs:
       # run's Summary page. The base is a pull request's first parent. No base (the schedule, a
       # manual run) runs the full tier. A file the picker misses stays untested on main until the
       # daily schedule runs every file: that run is the net.
+      # The hosted slots free: the cap less every other run's hosted jobs, queued ones too. A failed
+      # count fails this job, never a guess: a guess of 0 sends all to hosted's queue, of the cap
+      # all to the pool.
       - name: Pick the files and size the matrix
         id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           base=
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
             base=HEAD^1
           fi
           [ ! -s "$RUNNER_TEMP/weights.tsv" ] || export SHARD_WEIGHTS=$RUNNER_TEMP/weights.tsv
+          if [ -n "$HOSTED_CAP" ] && [ -z "$SHARD_FORK" ]; then
+            busy=$(tests/hosted-busy.sh "$GITHUB_RUN_ID")
+            export SHARD_HOSTED_FREE=$((HOSTED_CAP > busy ? HOSTED_CAP - busy : 0))
+            echo "Hosted: $busy of the cap $HOSTED_CAP in other runs, so $SHARD_HOSTED_FREE free" | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
           { tests/pick.sh unit $base && tests/pick.sh integ $base; } >"$RUNNER_TEMP/picked" 2>"$RUNNER_TEMP/why" &&
             matrix=$(tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS 2>>"$RUNNER_TEMP/why") ||
             { cat "$RUNNER_TEMP/why"; exit 1; }
