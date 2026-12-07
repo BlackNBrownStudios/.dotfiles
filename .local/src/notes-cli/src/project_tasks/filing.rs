@@ -634,10 +634,10 @@ pub(super) fn carry_tags(old: &str, new: &str) -> String {
 }
 
 /// The board gate kinds: the tags `agent-queue gate` reads on a row (its `gate_queue_tag` arms,
-/// plus `after/`, which `cmd_gate` reads itself), and `desk/`, the class `requeue --hold` puts
+/// plus `after/` and `outbox/`, which `cmd_gate` reads itself), and `desk/`, the class `requeue --hold` puts
 /// beside a hold. Each is dispatch state, not words. A kind added there is added here.
-pub(super) const GATE_KINDS: [&str; 8] = [
-    "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "desk/",
+pub(super) const GATE_KINDS: [&str; 9] = [
+    "at/", "after/", "ask/", "hold/", "rbw/", "pr/", "nightly/", "outbox/", "desk/",
 ];
 
 /// The [`GATE_KINDS`] prefix of a lowercased tag, if it is a gate.

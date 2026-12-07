@@ -1068,7 +1068,10 @@ impl App {
             let r = def
                 .as_ref()
                 .ok_or_else(|| format!("no action {name}"))
-                .and_then(|d| action_table::run(d, &action_table::Args::new(), true, &ctx));
+                .and_then(|d| {
+                    action_table::run(d, &action_table::Args::new(), true, &ctx)
+                        .map_err(String::from)
+                });
             let action = def.map_or_else(
                 || "action.refused".into(),
                 |d| action_table::audit_action(&d),
@@ -1096,7 +1099,7 @@ impl App {
             args.extend(account.clone().map(|a| ("account".to_string(), a)));
             let r = action_table::find(a.name())
                 .ok_or_else(|| format!("no action {}", a.name()))
-                .and_then(|def| action_table::run(&def, &args, true, &ctx));
+                .and_then(|def| action_table::run(&def, &args, true, &ctx).map_err(String::from));
             let action = format!("session.{}", hub_core::audit::past(a.name()));
             audited(
                 entry(&action, &target).to(serde_json::json!({ "account": account })),
