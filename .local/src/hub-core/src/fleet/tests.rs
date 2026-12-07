@@ -378,6 +378,43 @@ fn the_verdict_tiles_count_every_verdict_past_the_page() {
 }
 
 #[test]
+fn the_dispatch_verdicts_are_a_table_a_chip_a_facet_and_a_word_each_keep_their_rows() {
+    let v = |project: &str, verdict: &str, key: &str, ts: i64| Verdict {
+        project: project.into(),
+        verdict: verdict.into(),
+        key: key.into(),
+        ts,
+        ..Default::default()
+    };
+    let mut d = Dispatch {
+        recent: vec![
+            v("dotfiles", "dispatch", "fix the flaky test", 30),
+            v("dotfiles", "skip", "write the docs", 20),
+            v("game", "skip", "paint the sky", 10),
+        ],
+        ..Default::default()
+    };
+    let keys = |d: &Dispatch| d.recent.iter().map(|x| x.key.clone()).collect::<Vec<_>>();
+    let mut chip = d.clone();
+    chip.view(&View::new::<Verdict>("", "skip", "", ""), 1, 10);
+    assert_eq!(keys(&chip), ["write the docs", "paint the sky"]);
+    let mut facet = d.clone();
+    facet.view(&View::new::<Verdict>("project:game", "", "", ""), 1, 10);
+    assert_eq!(keys(&facet), ["paint the sky"]);
+    let mut word = d.clone();
+    word.view(&View::new::<Verdict>("flaky", "", "", ""), 1, 10);
+    assert_eq!(keys(&word), ["fix the flaky test"]);
+    let mut sorted = d.clone();
+    sorted.view(&View::new::<Verdict>("", "", "when", "asc"), 1, 2);
+    assert_eq!(keys(&sorted), ["paint the sky", "write the docs"]);
+    let t = sorted.table.as_ref().unwrap();
+    assert_eq!((t.total, t.shown), (3, 3));
+    assert_eq!(t.pager.map(|p| (p.page, p.pages)), Some((1, 2)));
+    d.view(&View::default(), 1, 10);
+    assert_eq!(keys(&d).len(), 3, "the first chip keeps every verdict");
+}
+
+#[test]
 fn each_lanes_score_cell_and_title_are_judge_evals_score_7d_as_written() {
     let json = r#"{"agents":[
           {"agent":"ask-judge","prompt_sha":"a","score":"ask-answers",

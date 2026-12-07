@@ -214,12 +214,22 @@ details.csec > summary h2.sec { display: inline-flex; gap: 6px; margin: 12px 0 8
 .rnode.sel .rdot { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rcount { font-size: var(--fs-md); font-weight: 650; } .rnode.hot .rcount { color: var(--b-stalled); } .rnode.stopped .rcount { color: var(--b-needs); }
 .rlabel { font-size: var(--fs-sm); } .rnode.sel .rlabel { font-weight: 650; } .rsub { font: var(--fs-xs) var(--mono); color: var(--muted); } .rsub.hot { color: var(--b-stalled); }
-.rdetail { padding: 6px 2px; font-size: var(--fs-sm); overflow-wrap: anywhere; }
-/* The picked entry's panel under the rail: its head, lines and controls, then the one table. */
-.spanel { border-top: 1px solid var(--line); margin-top: 6px; padding-top: 4px; } .spanel .rdetail { padding: 0 2px 6px; }
+/* The picked entry's panel under the rail: a card with the Stack flow head (.fhead), its controls' row, facts grid, moves and problems; the one table follows it. */
+.spanel { margin: 10px 0 12px; max-width: none; font-size: var(--fs-sm); }
+.ract { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; margin-top: 6px; }
+.spanel .rstop { margin: 0 0 8px; }
+.rfacts { margin: 0 0 10px; }
+.rmoves { display: grid; grid-template-columns: repeat(4, max-content); justify-content: start; gap: 2px 24px; font-size: var(--fs-xs); margin: 0 0 10px; }
+.rmh { color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); padding-bottom: 2px; } .rmn { text-align: right; font-family: var(--mono); }
+.spanel details.cfold > summary { font-weight: 600; } .spanel details.cfold > summary .n { color: var(--muted); font-weight: 400; }
+.rprobs { display: grid; gap: 1px; margin-top: 4px; }
 #flow tr.qr.warn .bt { color: var(--b-stalled); }
-.rstop { color: var(--b-needs); font-weight: 600; } .rphead { font-weight: 600; margin-top: 4px; }
-.rprob { display: block; font: var(--fs-xs) var(--mono); color: inherit; text-decoration: none; padding: 1px 0; } a.rprob:hover { text-decoration: underline; }
+.rstop { color: var(--b-needs); font-weight: 600; }
+/* A problem row: time, what and why, then what it was about, each one line; the whole sentence is the title. */
+.rprob { display: grid; grid-template-columns: 5ch minmax(0, 3fr) minmax(0, 2fr); gap: 12px; font-size: var(--fs-xs); color: inherit; text-decoration: none; padding: 2px 0; border-bottom: 1px solid color-mix(in srgb, var(--line) 50%, transparent); }
+.rprob > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .rprob .rpt { font-family: var(--mono); color: var(--muted); } .rprob .rps { color: var(--muted); }
+a.rprob:hover .rpw { text-decoration: underline; }
+@media (max-width: 760px) { .rprob { grid-template-columns: 5ch minmax(0, 1fr); } .rprob .rps { grid-column: 2; } .rfacts dl { grid-template-columns: minmax(0, 1fr); gap: 0; } .rfacts dd { margin-bottom: 6px; } }
 /* A link (stage) is a square on the rail where a state is a dot; held reads red, paused amber. */
 .rnode.arrow .rdot { border-radius: 2px; width: 10px; height: 10px; margin-left: -5px; top: 4px; }
 .rnode.arrow .rcount, .rnode.arrow .rlabel { font-size: var(--fs-sm); color: var(--muted); }
@@ -510,8 +520,8 @@ span.warn { color: var(--b-stalled); }
 .ftitle { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; }
 .ftitle h3.sec { margin: 0; }
 .fhead .fq { margin: 2px 0 6px; }
-.fhead dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
-.fhead dt { color: var(--muted); } .fhead dd { margin: 0; overflow-wrap: anywhere; }
+.fhead dl, .rfacts dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
+.fhead dt, .rfacts dt { color: var(--muted); } .fhead dd, .rfacts dd { margin: 0; overflow-wrap: anywhere; }
 .flowdoc > .err { margin: 0 0 6px; }
 .flowdoc .md { max-width: 80ch; }
 .flowdoc .md p, .flowdoc .md ul, .flowdoc .md ol { margin-bottom: 10px; }

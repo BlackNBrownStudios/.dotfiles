@@ -1,7 +1,7 @@
 ---
 name: stack-review
 description: >-
-  Whole-repo health review: broken, slow, duplicated or will not scale, with file:line evidence ranked by impact. Use for "review the stack", "how healthy is this codebase", "DRY this up", "tech debt scan". One diff: final-pass.
+  Whole-repo health review: broken, slow, duplicated or will not scale, file:line evidence by impact. Use for "review the stack", "how healthy is this codebase", "DRY this up", "tech debt scan". One diff: final-pass.
 metadata:
   category: workstreams
   tags: [audit, architecture, performance, refactor, tech-debt]

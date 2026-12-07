@@ -183,7 +183,7 @@ pub enum Extras {
     #[default]
     None,
     /// the dispatch judge (dispatch-judge.conf): the verdict counts and the newest `PAGE_ROWS`.
-    DispatchVerdicts { dispatch: Dispatch },
+    DispatchVerdicts { dispatch: Box<Dispatch> },
     /// The answer judge's tiles and every verdict: a surface cuts them to its view and its
     /// own cap (`Judge::view`; the TUI's `PAGE_ROWS`, agent-web's `RUNNER_ROWS`), so its state tiles count them all.
     AskJudge { judge: Box<Judge> },
@@ -251,6 +251,15 @@ pub fn runner(
     timers: &HashMap<String, i64>,
 ) -> Result<Runner, String> {
     runner_with(paths, name, at, timers, &|| super::judge_eval(paths))
+}
+
+/// The dispatch judge's extras: its counts and the newest `PAGE_ROWS` verdicts.
+fn dispatch_extras(paths: &Paths, at: i64, errors: &mut Vec<String>) -> Extras {
+    let mut dispatch = read_dispatch(paths, at, errors);
+    dispatch.recent.truncate(PAGE_ROWS);
+    Extras::DispatchVerdicts {
+        dispatch: Box::new(dispatch),
+    }
 }
 
 fn runner_with(
@@ -329,11 +338,7 @@ fn runner_with(
 
     let extras = match detail.as_str() {
         "" => Extras::None,
-        "dispatch-verdicts" => {
-            let mut dispatch = read_dispatch(paths, at, &mut errors);
-            dispatch.recent.truncate(PAGE_ROWS);
-            Extras::DispatchVerdicts { dispatch }
-        }
+        "dispatch-verdicts" => dispatch_extras(paths, at, &mut errors),
         "ask-judge" => Extras::AskJudge {
             judge: Box::new(judge),
         },

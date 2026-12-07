@@ -297,9 +297,54 @@ pub struct Verdict {
     pub ts: i64,
 }
 
+/// The dispatch judge's verdict list is a table on the shared table (docs/dashboards.md rule 7):
+/// the chips are the verdict words dispatch writes, and `when` sorts on the verdict's time.
+impl Row for Verdict {
+    const COLUMNS: &'static [&'static str] = &[
+        "when", "project", "lane", "row", "verdict", "tier", "defined", "reason",
+    ];
+    const STATES: &'static [&'static str] = &["all", "dispatch", "skip", "failed", "error"];
+    const FACETS: &'static [&'static str] = &["project", "lane", "verdict"];
+    const HIDE_EMPTY: bool = true;
+    const LEAD: &'static str = "row";
+    const GLANCE: &'static [&'static str] = &["when", "verdict", "reason"];
+    const LEGEND: &'static [(&'static str, &'static str)] = &[
+        ("dispatch", "the row was started"),
+        ("skip", "the row was left for a later pass"),
+        ("failed", "the judge's call failed"),
+    ];
+    const TONES: &'static [(&'static str, crate::vocab::Level)] = &[
+        ("dispatch", crate::vocab::Level::Ok),
+        ("skip", crate::vocab::Level::Neutral),
+    ];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "when" => Val::Num(self.ts as f64),
+            "project" => Val::word(&self.project),
+            "lane" => Val::word(&self.lane),
+            "row" => Val::word(&self.key),
+            "verdict" => Val::word(&self.verdict),
+            "tier" => self.tier.into(),
+            "defined" => self
+                .clear
+                .map_or(Val::None, |c| Val::word(if c { "yes" } else { "no" })),
+            "reason" => Val::word(&self.reason),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        self.verdict == state
+    }
+}
+
 #[derive(Serialize, Debug, Default, Clone, PartialEq)]
 pub struct Dispatch {
     pub recent: Vec<Verdict>,
+    /// The verdict list's table controls, counted over every verdict: set by [`Dispatch::view`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub table: Option<Summary>,
     pub counts_24h: BTreeMap<String, u32>,
     pub counts_7d: BTreeMap<String, u32>,
     /// The read tail starts inside the week, so `counts_7d` is a floor.
@@ -335,6 +380,17 @@ pub struct Judge {
     /// The verdicts' table controls, counted over every verdict: set by [`Judge::view`].
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<Summary>,
+}
+
+impl Dispatch {
+    /// Page `page` of `per` of the verdicts `view` keeps, with the summary over all of them.
+    pub fn view(&mut self, view: &View, page: usize, per: usize) {
+        let all = std::mem::take(&mut self.recent);
+        let (mut shown, mut table) = view.summary(&all);
+        crate::table::page(&mut shown, &mut table, page, per);
+        self.recent = shown.into_iter().cloned().collect();
+        self.table = Some(table);
+    }
 }
 
 impl Judge {

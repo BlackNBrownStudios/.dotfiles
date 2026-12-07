@@ -9,7 +9,6 @@
 use hub_core::alerts::{Alert, Alerts};
 use hub_core::home::{Chip, Level};
 use hub_core::layout::{self, Tab, FOLD_ROWS};
-use hub_core::reading::NO_DATA;
 use ratatui::style::Style;
 use ratatui::text::{Line, Span};
 
@@ -94,13 +93,8 @@ impl AlertsView {
         now: i64,
         w: usize,
     ) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
-        let nodata = NO_DATA.to_uppercase();
-        let (style, word) = match a.level {
-            Level::Red => (p.status(Some(2.0)).0, "FIRING"),
-            Level::Warn => (p.status(Some(1.0)).0, "WARN"),
-            Level::Ok => (p.status(Some(0.0)).0, "NONE FIRING"),
-            Level::Nodata => (p.status(None).0, nodata.as_str()),
-        };
+        let style = p.status(status(a.level)).0;
+        let word = hub_core::alerts::head_word(a.level);
         let c = &a.counts;
         let strip = |i: &layout::Inner| a.strip.get(i.id).copied().unwrap_or(0);
         let mut l = vec![innertabs::strip_of(tab().inner, self.on(), strip, p, w)];

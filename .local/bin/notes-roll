@@ -7,9 +7,10 @@
 # untagged version), the agent changelog appended to the frozen note, and the
 # notes-version-summary refresh (best-effort).
 #
-# Defaults to AUTO: notes derives the bump from what the version holds, minor when a feature
-# epic closed on proof in it, else patch (`stages.md`, "Versions"); a level given overrides it,
-# and a major is only ever asked for. `vX.Y.Z` opens that exact version
+# Defaults to AUTO: notes numbers the version it cuts from what it holds, the minor above the
+# last frozen one when a feature epic closed on proof in it, else its own number, and opens the
+# patch after it (`stages.md`, "Versions"); a level given bumps the next version instead, and a
+# major is only ever asked for. `vX.Y.Z` opens that exact version
 # next; `carry` aims the version's open tasks at the next instead of refusing on them (what a
 # release tag closing its version does). `renumber` (with `vX.Y.Z`) opens a version BELOW
 # the open one, for a sheet whose number ran ahead of the app's tags: the open number can
@@ -56,15 +57,17 @@ ver_above() { [ "$(git_tag_version "$1")" != "$(git_tag_version "$2")" ] && git_
 # the version and the sheet only tracks it. This VERIFIES, it never tags (creating one
 # would let an agent ship). Empty `project_release_version` = NOTES-ONLY project, where
 # the sheet counter is the only counter, so it skips rather than refuses.
-roll_tag_guard() { # $1=profile $2=project
-  local profile="$1" name="$2" target shipped tag
+roll_tag_guard() { # $1=profile $2=project $3=the roll's flags
+  local profile="$1" name="$2" target shipped tag sheet_v
   command -v project_release_version >/dev/null 2>&1 || return 0
 
   shipped="$(project_release_version "$name" 2>/dev/null)"
   [ -n "$shipped" ] || return 0
 
-  # With --tag the version being recorded is the tag's, whatever the sheet holds.
-  target="${TAG:-$(notes --profile "$profile" projects --version-of "$name" 2>/dev/null)}"
+  # Fail CLOSED: a notes that cannot say what it cuts (one older than --cut) would leave the
+  # sheet's number checked while the release freezes another.
+  target="$(roll_target "$profile" "$name" "${3:-}")" || return 1
+  read -r target sheet_v <<<"$target"
   [ -n "$target" ] || return 0
 
   # Source the library HERE, before the first compare. project_release_version also loads it,
@@ -118,8 +121,32 @@ roll_tag_guard() { # $1=profile $2=project
   # its own, and refusing would pin the sheet behind the app forever.
   ver_above "$shipped" "$target" && return 0
 
-  printf 'roll: refusing to freeze %s - no git tag ships it.\n' "$target" >&2
-  printf '  newest shipped tag: %s\n' "$shipped" >&2
+  roll_refuse_untagged "$target" "$sheet_v" "$shipped"
+}
+
+# roll_target <profile> <project> <flags> -> `<the version the roll freezes> <the sheet's>`.
+# With --tag it is the tag's, whatever the sheet holds. With no level either, notes cuts the open
+# version under the number its own epics give it, the minor above the last frozen one when a
+# feature closed in it, so that number is the one a tag must ship.
+roll_target() {
+  local sheet_v target
+  sheet_v="$(notes --profile "$1" projects --version-of "$2" 2>/dev/null)"
+  target="${TAG:-$sheet_v}"
+  if [ -z "$TAG" ] && ! [[ " $3 " =~ \ --(patch|minor|major|next)\  ]]; then
+    target="$(notes --profile "$1" projects --version-of "$2" --cut 2>/dev/null)" || {
+      printf 'roll: refusing - notes cannot say what number it cuts %s as.\n' "$2" >&2
+      return 1
+    }
+  fi
+  printf '%s %s\n' "${target:-$sheet_v}" "$sheet_v"
+}
+
+# roll_refuse_untagged <target> <sheet version> <newest shipped tag> -> 1, saying why on stderr.
+roll_refuse_untagged() {
+  printf 'roll: refusing to freeze %s - no git tag ships it.\n' "$1" >&2
+  [ -z "$2" ] || [ "$1" = "$2" ] || printf '  a feature closed in %s numbers it %s; to freeze it as %s, name the level (patch), which needs a tag of %s.\n' \
+    "$2" "$1" "$2" "$2" >&2
+  printf '  newest shipped tag: %s\n' "$3" >&2
   printf '  push the release tag first, then roll.\n' >&2
   return 1
 }
@@ -138,7 +165,7 @@ roll_merges() {
 # the LLM summaries. NO PROMPT - the bump level arrives as flags.
 roll_do() { # $1=profile $2=project $3=flags ('' | --patch | --minor | --major | --next vX.Y.Z, plus --carry)
   local profile="$1" name="$2" flag="${3:-}" out frozen
-  roll_tag_guard "$profile" "$name" || return 1
+  roll_tag_guard "$profile" "$name" "$flag" || return 1
   local fam=() merges=""
   if [ -n "$FAMILY" ]; then
     fam=(--checkout "$_PTS_REPO" --family /dev/stdin)

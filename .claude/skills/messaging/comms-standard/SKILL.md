@@ -1,7 +1,7 @@
 ---
 name: comms-standard
 description: >-
-  The standard for anything the fleet writes for the human to read: pages, the briefing, the Morning block, rundowns, status, PR bodies, client EODs, UI text, answers in chat. Use before writing or changing one, or for "why is this message bad". Prose tells: de-ai-writing.
+  The standard for anything the fleet writes for the human: pages, briefing, rundowns, status, PR bodies, client EODs, UI text, chat answers. Use before writing or changing one, or for "why is this message bad". Prose tells: de-ai-writing.
 metadata:
   category: messaging
   tags: [writing, notifications, briefing, status, standards]

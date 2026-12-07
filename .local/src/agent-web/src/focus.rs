@@ -41,6 +41,8 @@ fn target(t: &str) -> Result<String, &'static str> {
     })
 }
 
+/// Read each time, not kept: this is the editor's base (`notes put --base`), and a kept note older
+/// than the page's own save would merge back as a deletion. One `notes show`, tens of ms.
 pub async fn get(Query(q): Query<Q>) -> ApiResult<Json<View>> {
     let t = target(&q.t).map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
     tokio::task::spawn_blocking(move || focus::read(&System, &t))

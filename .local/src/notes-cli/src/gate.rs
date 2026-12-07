@@ -352,12 +352,43 @@ fn local_day(e: &Event) -> Option<chrono::NaiveDate> {
 /// Every host's ledger events whose local day is in `from..=to`. A file is named by its writer's
 /// local day, so a day either side is read too and each event is kept by its own stamp.
 fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) -> Vec<Event> {
+    ledger_lines_but(p, from, to, None)
+        .into_iter()
+        .map(|(_, e)| e)
+        .collect()
+}
+
+/// The other hosts' ledger events whose local day is in `from..=to`: the agent rows another machine
+/// added or filed, which this machine's chain event log never holds (it is per machine). `notes
+/// log` adds them, so the intake record (Flow's intake hours, Log's Intake) counts the fleet's
+/// rows as the cap does; this host's own are in its log already. Another host's `capped` refusals
+/// are not in the ledger, so they stay per machine.
+///
+/// Each comes with its ledger line, so the caller can drop one this record already holds: a
+/// worker's ledger line is the same line the lease holder's `notes ingest import` copies into this
+/// record word for word, and counting both would show the row twice.
+pub(crate) fn ledger_elsewhere(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Vec<(String, Event)> {
+    // A host with no name writes no ledger, so every dir is another host's.
+    let mine = ledger_dir(p);
+    ledger_lines_but(p, from, to, mine.as_deref())
+}
+
+fn ledger_lines_but(
+    p: &Profile,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+    skip: Option<&std::path::Path>,
+) -> Vec<(String, Event)> {
     let Ok(hosts) = std::fs::read_dir(&p.intake_ledger) else {
         return vec![];
     };
     let one = chrono::Duration::days(1);
     let mut out = vec![];
-    for host in hosts.flatten() {
+    for host in hosts.flatten().filter(|h| Some(h.path().as_path()) != skip) {
         for (path, day) in ledger_files(&host.path()) {
             if day < from - one || day > to + one {
                 continue;
@@ -365,8 +396,9 @@ fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) ->
             let text = std::fs::read_to_string(&path).unwrap_or_default();
             out.extend(
                 text.lines()
-                    .filter_map(|l| serde_json::from_str::<Event>(l).ok())
-                    .filter(|e| local_day(e).is_some_and(|d| d >= from && d <= to)),
+                    .filter_map(|l| Some((l, serde_json::from_str::<Event>(l).ok()?)))
+                    .filter(|(_, e)| local_day(e).is_some_and(|d| d >= from && d <= to))
+                    .map(|(l, e)| (l.to_string(), e)),
             );
         }
     }
@@ -989,6 +1021,52 @@ mod tests {
             cap_refusal(&p, "other", "- [ ] chore(ci): x", None, 0).unwrap(),
             None
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_log_adds_the_rows_other_hosts_admitted_and_not_this_hosts_twice() {
+        let dir = std::env::temp_dir().join(format!("gate-ledger-log-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        let now = chrono::Local::now();
+        let today = now.date_naive();
+        // This host files one row: its record and its own ledger both hold it.
+        ingest::record(&p, &added("gungan", "chore(ci): mine", &now.to_rfc3339()));
+        // Another host (razer-laptop runs inbox-triage, 2026-12-07) admitted one more.
+        let other = p.intake_ledger.join("log-other-host");
+        std::fs::create_dir_all(&other).unwrap();
+        let theirs = [added("gungan", "chore(ci): theirs", &now.to_rfc3339())];
+        std::fs::write(other.join(format!("{today}.jsonl")), ledger_lines(&theirs)).unwrap();
+        let elsewhere = ledger_elsewhere(&p, today, today);
+        assert_eq!(
+            elsewhere.len(),
+            1,
+            "only the other host's row: {elsewhere:?}"
+        );
+        assert!(elsewhere[0].1.text.contains("theirs"));
+        // NEGATIVE CONTROL: this machine's record alone misses their row (the bug).
+        let local = ingest::on_day(&p, &now.format("%Y-%m-%d").to_string());
+        assert!(!local.iter().any(|e| e.text.contains("theirs")));
+        let (logged, _) = ingest::log_events(&p, None, Some(1));
+        let texts: Vec<&str> = logged.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(
+            texts.iter().filter(|t| t.contains("mine")).count(),
+            1,
+            "{texts:?}"
+        );
+        assert!(texts.iter().any(|t| t.contains("theirs")), "{texts:?}");
+        // Once `import` has copied their line into this record, it is held once, not twice.
+        ingest::import(&p, &ledger_lines(&theirs)).unwrap();
+        let (logged, _) = ingest::log_events(&p, None, Some(1));
+        let held = |t: &str| logged.iter().filter(|e| e.text.contains(t)).count();
+        assert_eq!((held("mine"), held("theirs")), (1, 1), "{logged:?}");
+        let day = ingest::fleet_day(&p, &today.to_string());
+        assert_eq!(day.iter().filter(|e| e.text.contains("theirs")).count(), 1);
+        // `--days 0` still reads nothing, theirs included; the daily note reads the same day.
+        assert!(ingest::log_events(&p, None, Some(0)).0.is_empty());
+        let day = ingest::fleet_day(&p, &today.to_string());
+        assert!(day.iter().any(|e| e.text.contains("theirs")));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

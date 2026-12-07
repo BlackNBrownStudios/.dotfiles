@@ -22,7 +22,7 @@ const ctx = vm.createContext({
   setTimeout: () => 0, clearTimeout() {},
   fetch: async () => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => [] }),
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "outbox.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "app.js", "table.js", "outbox.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code, input) => { ctx.input = input; return JSON.parse(vm.runInContext(`JSON.stringify(${code})`, ctx)); };
 
 test("a line the sweep took leaves, a line typed since stays, a line an agent added arrives", () => {
