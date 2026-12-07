@@ -42,7 +42,7 @@ liveness_run() {
   run "$AGENTCTL_BIN" liveness
 }
 # age_faults - move every fault_streak count to an earlier pass of the watch.
-age_faults() { find "$AGENTCTL_STATE_DIR" -name fault_streak -exec touch -d "@$((NOW - 3600))" {} +; }
+age_faults() { find "$AGENTCTL_STATE_DIR" -name fault_streak -exec touch -d "@$((NOW - 1200))" {} +; }
 # outcome <name> <verdict> <seconds ago>
 outcome() {
   printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/last-outcome"
@@ -454,6 +454,20 @@ outcome() {
   runner beta 'SCHEDULE=hourly'
   show agentctl-alpha.timer ActiveState inactive
   mkdir "$AGENTCTL_STATE_DIR/alpha/fault_streak"
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
+}
+
+@test "a count older than LIVENESS_PASS_STALE_S is no longer in a row: the first pass after a long gap is a first" {
+  runner beta 'SCHEDULE=hourly'
+  show agentctl-alpha.timer ActiveState inactive
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  find "$AGENTCTL_STATE_DIR" -name fault_streak -exec touch -d "@$((NOW - 7200))" {} +
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  age_faults
   run "$AGENTCTL_BIN" liveness
   assert_failure
   assert_line --partial 'alpha: timer not armed'

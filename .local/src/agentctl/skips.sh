@@ -1,7 +1,7 @@
 # shellcheck shell=bash
 # agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
 # passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
-# runners_held, _stage_held, the LIVENESS_* tunables and the systemd readers these call.
+# runners_held, _stage_held, the LIVENESS_* tunables (the three fault-count ones are set below) and the systemd readers these call.
 
 # _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
 _lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
@@ -78,6 +78,8 @@ LIVENESS_FAULT_STREAK=2
 # A liveness run this soon after the one that last counted a fault is the same pass (a hand run), so it
 # adds nothing; the watch's passes are 15 minutes apart.
 LIVENESS_PASS_GAP_S=600
+# A count older than this is no longer "in a row" (the watch paused, the machine off): the fault starts again at one.
+LIVENESS_PASS_STALE_S=2700
 
 # _fault_load NAME - read NAME's fault_streak (a "<fault> <passes>" line) into FAULT_KEY, FAULT_N and
 # FAULT_T (its mtime, the last counted pass), then remove it. cmd_liveness calls this first for each
@@ -94,11 +96,11 @@ _fault_load() {
 
 # _fault NAME FAULT NOW FORMAT [ARG...] - count NAME's FAULT for this pass and, when it has stood for
 # LIVENESS_FAULT_STREAK passes in a row, print the FORMAT line and exit 0 (1: not yet).
-# A different fault restarts the count at one, and a run within LIVENESS_PASS_GAP_S of the last counted
-# pass is that pass again. A count that cannot be written stands: liveness fails closed.
+# A different fault, or a count older than LIVENESS_PASS_STALE_S, restarts the count at one; a run within
+# LIVENESS_PASS_GAP_S of the last counted pass is that pass again. A count that cannot be written stands: liveness fails closed.
 _fault() {
     local f="$STATE_DIR/$1/fault_streak" n=1 t=$3
-    if [ "$FAULT_KEY" = "$2" ] && [ "$FAULT_N" -gt 0 ]; then
+    if [ "$FAULT_KEY" = "$2" ] && [ "$FAULT_N" -gt 0 ] && [ $(($3 - FAULT_T)) -le "$LIVENESS_PASS_STALE_S" ]; then
         n=$FAULT_N; t=$FAULT_T
         [ $(($3 - FAULT_T)) -ge "$LIVENESS_PASS_GAP_S" ] && { n=$((n + 1)); t=$3; }
     fi
