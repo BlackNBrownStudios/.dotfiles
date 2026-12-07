@@ -841,7 +841,7 @@ reap_ask_held() {
 # or before its `after:` item finished, goes back to queued/ for its next start.
 # Each note is added in front of the one the session left (note_add), never over it.
 settle_item() {
-  local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after; st=$(item_state "$1")
+  local st it pr report info state='' oid head='' ci='' mergeable='' reruns='' redjobs='' end=() why='' ask after decision; st=$(item_state "$1")
   # set_end -- why this run ended, asked only by the branches that record it.
   set_end() { why=$(item_end "$it"); [ -z "$why" ] || end=(--end "$why"); }
   # requeue_blocked <slug> <session> <reason> -- back to queued/, where the next start waits on what blocked
@@ -947,6 +947,16 @@ settle_item() {
       echo "review queue item $1 (PR $pr open, $2 ended)" ;;
     CLOSED)
       set_end
+      # An adopt item's work is to land or close its PR, so a close that cites a decision is that work
+      # done: cancelled as done, settle_row's cancel_drop drops its row with the comment. Failed, the row
+      # went back and dispatch started it again (ar-7876: ar-6458 re-ran on #3595, closed on ask ywriLY).
+      if decision=$(adopt_close_decision "$it" "$pr"); then
+        agent-queue move "$1" "done" --status cancelled --as done --why "PR $pr closed unmerged by decision: $decision" \
+          ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
+        logline "reaped $2: session gone, queue item $1 cancelled as done: PR $pr closed unmerged by decision"
+        echo "cancelled queue item $1 as done (PR $pr closed unmerged by decision)"
+        return 0
+      fi
       agent-queue move "$1" "done" --status failed ${end[@]+"${end[@]}"} --if "$st" >/dev/null || return 0
       note_add "$1" "$it" "PR $pr closed unmerged; session $2 ended${why:+ (end_reason: $why)}"
       logline "reaped $2: session gone, queue item $1 failed: PR $pr closed unmerged"
@@ -981,6 +991,23 @@ settle_item() {
     logline "reaped $2: session gone, queue item $1 failed: no PR${why:+, end_reason $why}"
     echo "failed queue item $1 ($2 ended without closing it${why:+, end_reason $why})"
   fi
+}
+
+# adopt_close_decision <item json> <ref> -> the last comment made on an adopt item's closed PR by its close,
+# on one line and cut to 300 characters, when it cites a decision: an ask by id that `agent-ask show` reads answered, or what
+# DISPATCH_CLOSE_DECISION matches (superseded by #<n>, on its base). Fails for any other item, a comment
+# that cites none, no comment, or a PR its forge does not read, so the item fails as before.
+adopt_close_decision() {
+  local text id
+  jq -e '(.tags // "") | test("(^|[ ,])adopt([ ,]|$)")' <<<"$1" >/dev/null 2>&1 || return 1
+  text=$(so_pr_view "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" closedAt,comments \
+    '(.closedAt // "") as $c | [.comments[]? | select($c == "" or .createdAt <= $c)] | last // {} | .body // "" | gsub("\\s+"; " ")' 2>/dev/null) || return 1
+  [ -n "${text// /}" ] || return 1
+  grep -qiE "$DISPATCH_CLOSE_DECISION" <<<"$text" && { printf '%s\n' "${text:0:300}"; return 0; }
+  for id in $(grep -oE '(^|[^[:alnum:]])ask [A-Za-z0-9_-]+' <<<"$text" | sed 's/.*ask //'); do
+    agent-ask show "$id" </dev/null 2>/dev/null | grep -qx 'status: answered' && { printf '%s\n' "${text:0:300}"; return 0; }
+  done
+  return 1
 }
 
 # branch_pr <item json> -> `<owner>/<repo>#<N>` of the newest open or merged PR whose head is exactly the item's
