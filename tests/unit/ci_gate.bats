@@ -418,6 +418,9 @@ kinds() {
   # The fail-before job's kind is an expression: editors, or rust when weights flags a changed file that reads NOTES_BIN.
   run grep -F "TEST_IMAGE_KIND: \${{ needs.weights.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
   assert_success
+  # Each branch is a Dockerfile stage, so a typo cannot hide behind the "matrix" label.
+  run grep -cE '^FROM .* AS (rust|editors)$' "$BATS_TEST_DIRNAME/../Dockerfile"
+  assert_output 2
   # Negative control: a job with no kind is named "-".
   sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"

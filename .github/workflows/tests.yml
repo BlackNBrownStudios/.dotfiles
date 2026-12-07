@@ -284,8 +284,15 @@ jobs:
             if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then
               fix=$(tests/fail-before.sh --files HEAD^1)
               [ -n "$fix" ] || echo "fail-before: no new or changed test file under tests/unit or tests/integ, nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"
-              # A file that reads NOTES_BIN skips without a built notes (ar-7956), so the job builds one.
-              [ -z "$fix" ] || fixnotes=$(grep -ls NOTES_BIN $fix || true)
+              # A file whose cases skip without a built notes (ar-7956) gets one built by the job. The
+              # guard is the line ci_gate.bats' notes_bin_unlisted reads, anchored so a file that only
+              # quotes it does not count, in the file or in the helper it loads (load 'common').
+              for f in $fix; do
+                files=$f
+                for h in $(sed -nE "s/^load '([A-Za-z0-9_]+)'.*/\1/p" "$f" 2>/dev/null); do files="$files ${f%/*}/$h.bash"; done
+                # shellcheck disable=SC2086
+                if grep -qsE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' $files; then fixnotes=true; break; fi
+              done
             else
               echo "fail-before: not a fix pull request, nothing to check: $title" | tee -a "$GITHUB_STEP_SUMMARY"
             fi

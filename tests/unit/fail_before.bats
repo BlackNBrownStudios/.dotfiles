@@ -152,6 +152,7 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
 }
 
 @test "a case that skips without NOTES_BIN is checked against the notes it names" {
+  unset NOTES_BIN
   # The stub stands for the built notes: it holds the bug (prints old), as the base does.
   printf '#!/bin/sh\necho old\n' >"$FIX/bin/notes"
   chmod +x "$FIX/bin/notes"
@@ -167,16 +168,22 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
 
 @test "the weights job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {
   local w=$BATS_TEST_TMPDIR/w
-  mkdir -p "$w/tests/integ"
-  printf '[ -n "${NOTES_BIN:-}" ] || skip "x"\n' >"$w/tests/integ/n.bats"
-  printf 'true\n' >"$w/tests/integ/p.bats"
+  mkdir -p "$w/tests/integ/h"
+  # n.bats has the guard itself, h/via.bats loads a helper that has it (as inbox_triage's and agent_land's do),
+  # p.bats only quotes the guard, as ci_gate.bats and this file do.
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/n.bats"
+  printf 'load '"'"'common'"'"'\n' >"$w/tests/integ/h/via.bats"
+  printf 'setup() {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n}\n' >"$w/tests/integ/h/common.bash"
+  printf 'printf %%s '"'"'[ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN x"'"'"'\n' >"$w/tests/integ/p.bats"
   export JOBS_OUT='^fail-before'
   run jobs_step pull_request 'fix: a' tests/integ/n.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  run jobs_step pull_request 'fix: a' tests/integ/h/via.bats .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
   # The flag is for any changed file that reads it, among others too.
   run jobs_step pull_request 'fix: a' "$(printf 'tests/integ/p.bats\ntests/integ/n.bats')" .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
-  # Negative controls: a file that does not read it, a file the checkout lacks, a title that is not a fix.
+  # Negative controls: a file that only quotes the guard, a file the checkout lacks, a title that is not a fix.
   run jobs_step pull_request 'fix: a' tests/integ/p.bats .local/src/hub-core
   assert_output "$(printf '%s\n' fail-before=true fail-before-notes=)"
   run jobs_step pull_request 'fix: a' tests/integ/gone.bats .local/src/hub-core

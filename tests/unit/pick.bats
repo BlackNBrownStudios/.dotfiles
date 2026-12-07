@@ -243,7 +243,7 @@ workflow_hunk() { printf '@@ -%s,1 +%s,1 @@\n-old\n+new\n' "$1" "$1"; }
   local c all
   all=$(cd "$BATS_TEST_DIRNAME/../.." && tests/rust-crates.sh)
   for c in tests/rust.sh tests/rust-crates.sh tests/rust-inputs.txt tests/rust-toolchain tests/pick.sh tests/Makefile .github/workflows/tests.yml \
-    .github/actions/cargo-cache/action.yml .github/actions/cargo-cache/cargo-cache.sh; do
+    .github/actions/cargo-cache/action.yml .github/actions/cargo-cache/cargo-cache.sh .github/actions/notes-bin/action.yml; do
     PICK_CHANGED=$c run --separate-stderr "$SUBJECT" rust HEAD
     assert_success
     [ "$output" = "$all" ]
