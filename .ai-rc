@@ -39,7 +39,30 @@ fi
 # Opt in per-machine in an UNTRACKED file (e.g. ~/.bash_profile) with:
 #     export CLAUDE_YOLO=1
 # Corporate machines leave it unset (the default) — bypass never appears.
+# --- Machine role ------------------------------------------------------------
+# ~/.config/dotfiles/machine.env (untracked) marks a work machine: DOTFILES_ROLE=work, and
+# CLAUDE_ORG, the one claude.ai organization Claude may run under there. docs/operations/work-machine.md.
+# shellcheck source=/dev/null
+[ -r "$HOME/.config/dotfiles/machine.env" ] && . "$HOME/.config/dotfiles/machine.env"
+
+# _claude_org_ok [claude args] -> 0 unless this is a work machine whose Claude is logged in to an
+# organization other than $CLAUDE_ORG; then it names both and returns 1. It reads ~/.claude.json and
+# writes nothing. Not logged in at all passes (Claude asks for a login), and so do the subcommands
+# that fix or inspect a login (auth, mcp, update, doctor, --version), so the wrong account can be
+# swapped from here.
+_claude_org_ok() {
+    [ "${DOTFILES_ROLE:-}" = work ] && [ -n "${CLAUDE_ORG:-}" ] || return 0
+    case "${1:-}" in auth | login | logout | setup-token | mcp | update | doctor | -v | --version | -h | --help) return 0 ;; esac
+    local org
+    org="$(jq -r '.oauthAccount.organizationName // empty' "${CLAUDE_CONFIG_DIR:-$HOME}/.claude.json" 2>/dev/null)"
+    [ -z "$org" ] || [ "$org" = "$CLAUDE_ORG" ] && return 0
+    echo "claude: logged in to '$org', and this work machine runs only '$CLAUDE_ORG'." >&2
+    echo "claude: switch with: claude auth login (pick $CLAUDE_ORG), then start again." >&2
+    return 1
+}
+
 claude() {
+    _claude_org_ok "$@" || return 1
     if [ -n "$CLAUDE_YOLO" ]; then
         _claude_launch --allow-dangerously-skip-permissions "$@"
     else
@@ -64,8 +87,14 @@ _claude_launch() {
 # `claude mcp`, `claude update` and the like.
 # Every hand start opens in plan mode, where the human almost always begins; Shift+Tab still
 # reaches bypass, and `cl --permission-mode <mode>` overrides it (the last flag wins).
+# On a work machine cl is plain claude on the one logged-in account: no account registry, no Lazer.
 unalias cl 2>/dev/null
 cl() {
+    if [ "${DOTFILES_ROLE:-}" = work ]; then
+        _claude_org_ok "$@" || return 1
+        _claude_launch --permission-mode plan --allow-dangerously-skip-permissions "$@"
+        return
+    fi
     local acct=()
     case "${1:-}" in
         --acct) acct=(--acct "${2:?cl: --acct needs an account name}"); shift 2 ;;

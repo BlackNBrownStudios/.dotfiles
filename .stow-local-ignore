@@ -7,6 +7,8 @@
 ^/README\.md$
 ^/CHANGELOG\.md$
 ^/\.local/src/installation_scripts$
+# The work-machine kit: work-deploy reads it from the checkout (docs/work-machine.md).
+^/work-machine$
 
 # Nothing untracked belongs in $HOME. stow cannot read .gitignore, so every ignored
 # thing that physically lands in this working tree has to be named here or the
