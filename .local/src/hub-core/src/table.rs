@@ -418,16 +418,25 @@ fn phone_table<R: Row>() -> PhoneTable {
     }
 }
 
-/// Each Costs cut's phone layout: its first column leads.
-fn cost_cut_tables() -> impl Iterator<Item = PhoneTable> {
-    crate::costs::CUTS.iter().map(|cut| {
+/// The Costs tab's tables: its section tables, then each cut of the main one, whose first column leads.
+fn cost_tables() -> impl Iterator<Item = PhoneTable> {
+    let sections = [
+        phone_table::<crate::burn::Account>(),
+        phone_table::<crate::budget::Bill>(),
+        phone_table::<crate::spend_history::Period>(),
+        phone_table::<crate::spend_history::Tot>(),
+        phone_table::<crate::tokens::Share>(),
+        phone_table::<crate::tokens::LfTool>(),
+    ];
+    let cuts = crate::costs::CUTS.iter().map(|cut| {
         let columns = crate::costs::columns(cut);
         PhoneTable {
             columns,
             lead: columns[0],
             glance: crate::costs::CUT_GLANCE,
         }
-    })
+    });
+    sections.into_iter().chain(cuts)
 }
 
 /// Every table that names a phone layout, each Costs cut being one of its own.
@@ -483,7 +492,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
     ];
-    rows.into_iter().chain(cost_cut_tables()).collect()
+    rows.into_iter().chain(cost_tables()).collect()
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
