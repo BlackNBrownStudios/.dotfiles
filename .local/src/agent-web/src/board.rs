@@ -252,6 +252,16 @@ pub async fn write(
     State(s): State<Shared>,
     Json(b): Json<WriteBody>,
 ) -> ApiResult<Json<serde_json::Value>> {
+    // The row the write names, as the page sent it: `notes ptask` prints words, not the row, so
+    // this is what the answer can say about the record without a re-read.
+    let target = json!({
+        "verb": b.verb,
+        "profile": b.profile,
+        "project": b.project,
+        "lane": b.lane,
+        "raw": b.raw,
+        "id": b.id,
+    });
     let w = to_write(b).map_err(|m| bad(StatusCode::BAD_REQUEST, m))?;
     // A malformed write is the page's fault (400); one the CLI refused is the sheet's answer
     // (409); a CLI that could not run or ran out of time is the server's (`crate::failed`).
@@ -268,7 +278,7 @@ pub async fn write(
     })?;
     // A start, done or drop moves the queue too, so the re-read shows its word at once.
     s.queue.clear();
-    Ok(Json(serde_json::json!({ "out": out.trim() })))
+    Ok(Json(json!({ "out": out.trim(), "target": target })))
 }
 
 #[cfg(test)]
