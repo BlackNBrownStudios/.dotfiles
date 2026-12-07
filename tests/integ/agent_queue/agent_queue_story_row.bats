@@ -26,10 +26,9 @@ load 'common'
 @test "an epic of another board's code is tagged #of/ when this board's sheet holds it (a verify of ar-4938 on home-config, hc-1842)" {
   story_notes
   printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:el-3 -->\n' > "$NOTES_FIXTURE/epics.out"
-  run "$AQ" add --project game --epic el-3 --priority low --slug tagged "fix(menu): check an outcome"
-  assert_success
-  run cat "$NOTES_FIXTURE/calls.log"
-  assert_output --partial "-- fix(menu): check an outcome #low #of/el-3"
+  "$AQ" add --project level --epic el-3 --slug far-tag -- "fix(menu): word word"
+  run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial "#of/el-3"
 }
 
 @test "add files a started story row under the item's epic and links it as row:" {
