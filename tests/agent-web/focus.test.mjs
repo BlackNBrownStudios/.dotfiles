@@ -557,3 +557,25 @@ test("a refusal that says the row is gone closes its menu, since there is nothin
   assert.match(h, /no open focus item matches/, "and says why");
   run("fcs.err = null; fcs.menu = null; fcs.did = null");
 });
+
+test("a moved row whose re-read fails says the note was not read again, never that it shows the note as it is now", async () => {
+  const fetch0 = ctx.fetch;
+  draw(live);
+  ctx.input = { dataset: { ln: "11" }, checked: true };
+  ctx.fetch = reply(502, "notes down");
+  try { assert.equal(await run("tickRow(input)"), false); } finally { ctx.fetch = fetch0; }
+  const h = box("d-note").innerHTML;
+  assert.match(h, /That row is not where the page drew it, and the note was not read again: Could not read focus \(HTTP 502\)/);
+  assert.doesNotMatch(h, /here is the note as it is now/);
+});
+
+test("a failed read of the action table says so where the capture bar goes", async () => {
+  const fetch0 = ctx.fetch;
+  draw(live);
+  run("AB.rows = null; AB.err = null");
+  ctx.fetch = reply(502, "restarting");
+  try { await run("loadActs()"); } finally { ctx.fetch = fetch0; }
+  run("renderFocus()");
+  assert.match(box("d-note").innerHTML, /Actions not read: Could not read action \(HTTP 502\)/);
+  run("AB.rows = null; AB.err = null");
+});

@@ -89,6 +89,15 @@ test("a hidden tab that fell behind catches up when it comes back; negative cont
   assert.equal(pill.hidden, true, "nothing missed, nothing said");
 });
 
+test("a frame that is not JSON throws nothing: the line says an update was not read and the page catches up", async () => {
+  const es = streams.at(-1);
+  assert.doesNotThrow(() => es.onmessage({ data: "{not json" }));
+  assert.match(pill.innerHTML, /^update not read \(.+\), catching up$/);
+  assert.equal(pill.hidden, false);
+  await land();
+  assert.equal(pill.hidden, true, "caught up, nothing left to say");
+});
+
 test("paths the server cannot watch still say so, below a drop", async () => {
   const es = streams.at(-1);
   es.onmessage({ data: JSON.stringify({ kind: "live", off: ["/a"] }) });

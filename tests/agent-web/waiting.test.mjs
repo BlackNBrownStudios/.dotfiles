@@ -345,3 +345,16 @@ test("a reply to a dialog whose Escape went out but whose text failed says so, a
     ctx.fetch = fetch0;
   }
 });
+
+test("a failed read of the parked asks says so in the Parked fold, never an empty list; a good read takes it off", async () => {
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/asks/parked")
+    ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" } : fetch0(url, o));
+  try {
+    vm.runInContext("st.parked = []", ctx);
+    await vm.runInContext("refreshAsks()", ctx);
+    assert.match(vm.runInContext("parkedSection()", ctx), /Parked asks not read: Could not read asks \(HTTP 500\): boom\./);
+  } finally { ctx.fetch = fetch0; }
+  await vm.runInContext("refreshAsks()", ctx);
+  assert.equal(vm.runInContext("parkedSection()", ctx), "", "read, and none parked");
+});

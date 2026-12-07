@@ -1181,3 +1181,16 @@ test("a linked Flow view reads once with its view, and another tab reads once fo
   assert.match(linked[0], /s=running/);
   assert.equal((await loadAt("#board")).length, 1);
 });
+
+test("a failed read of the projects says so in the add dialog, and Add says it too in place of Pick a project", async () => {
+  load(data, {}, "");
+  run("qst.projects = []; qst.projectsErr = null");
+  const real = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/queue/projects")
+    ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "no map" } : real(url, o));
+  try { await run("TABS.flow.show()"); } finally { ctx.fetch = real; }
+  assert.match(run("qFields()"), /Projects not read: Could not read queue \(HTTP 500\): no map\./);
+  // A show that reads them takes it off.
+  await run("TABS.flow.show()");
+  assert.doesNotMatch(run("qFields()"), /not read/);
+});
