@@ -681,7 +681,7 @@ row_state_write() {
 }
 
 # ROW_GATE_JQ: skip_gate, the gate id (DISPATCH_GATES) a row-state row waits on, null for a row that waits on none
-# (ready, started, a story row). A judge skip is the judge's whatever state its rule moved the row to.
+# (ready, started, a story row). A row the judge skipped is judge, whatever state its rule moved it to.
 ROW_GATE_JQ='def skip_gate: if (.judge_rule // null) != null then "judge"
   else {"waits": "waits", "human": "human", "shaping": "shaping", "parent": "parent", "project off": "project-off",
         "none": "unlisted", "skipped": "judge"}[.state] end;'
