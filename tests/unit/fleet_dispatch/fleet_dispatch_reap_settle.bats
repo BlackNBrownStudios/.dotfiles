@@ -591,6 +591,27 @@ load 'common'
   [ -z "$(qitem running hub-work)" ] || fail "kept a gone hub conversation after restore finished"
 }
 
+@test "reap: a lost record holds an item by its Claude, so a later item in a recycled lane is reaped (ar-7853)" {
+  project game beta "$SANDBOX/repos/game"
+  export DISPATCH_REAP_CONFIRM=0
+  # The record's conversation in lane game-agent-1 was conv-old.
+  mkdir -p "$FLEET_DISPATCH_DIR/panes"
+  jq -n '{server: "lab", instance: "1 1", panes: [{session: "game-agent-1", window: "w", cwd: "/x", claude: "conv-old"}]}' \
+    > "$FLEET_DISPATCH_DIR/panes/lab.lost.json"
+  # A later item wt started in the same lane name, with a Claude of its own.
+  started_item later lab:game-agent-1 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-new/' "$AGENT_QUEUE_DIR"/running/*-later.md
+  # Negative control: the item whose Claude the record holds stays owed its reopen.
+  started_item owed lab:game-agent-1 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old/' "$AGENT_QUEUE_DIR"/running/*-owed.md
+  stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"someone-else\"}"'
+  stub agent-ask 'exit 0'
+  run cmd_reap; run cmd_reap
+  assert_success
+  [ -z "$(qitem running later)" ] || fail "a lost record held a later item by its recycled lane name"
+  [ -n "$(qitem running owed)" ] || fail "reaped an item whose Claude the lost record still owes a reopen"
+}
+
 @test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row is left to route" {
   pr_lane_ready
   row agent-runtime agent 'drop the dead timer' '- [ ] chore(timer): drop the dead timer #tier/3 #low'

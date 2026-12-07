@@ -324,9 +324,12 @@ host_lost() {
 }
 
 # restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds a conversation in that tmux session, or one of those Claude sessions: restore has not reopened
-# it yet. A record that will not read holds every session of its server, since cannot-tell is live.
-# REAP_LOST caches one read per pass.
+# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# session: restore has not reopened it yet. A record that will not read holds every session of its
+# server, since cannot-tell is live. REAP_LOST caches one read per pass.
+# Why by the Claude first: wt recycles lane names, so a record nobody restored held every later item
+# that ran and ended in one of its lanes; razer's lab record pinned 31 such items in running for a day
+# (2026-12-06, ar-7853).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -340,8 +343,11 @@ restoring() {
     done
   fi
   [ -n "$REAP_LOST" ] || return 1
-  { [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"; } ||
-    { [ -n "$3" ] && grep -qxF -f <(printf 'sid:%s\n' $3) <<<"$REAP_LOST"; }
+  if [ -n "$3" ]; then
+    grep -qxF -f <(printf 'sid:%s\n' $3) <<<"$REAP_LOST" || { [ -n "$1" ] && grep -qxF "$1/*" <<<"$REAP_LOST"; }
+  else
+    [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"
+  fi
 }
 
 # cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
