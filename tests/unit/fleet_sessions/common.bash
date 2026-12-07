@@ -17,7 +17,7 @@ setup() {
   # `sync-prs [--wait] <repo>` (the poll catching up) copies $LEDGER_DIR/after_sync_<owner_repo>.tsv over that repo's rows, and fails while $LEDGER_DIR/SYNC_FAIL exists;
   # fails like a stale store while $LEDGER_DIR/PRS_FAIL exists, or PRS_FAIL_<x> for a repo whose
   # owner_repo name ends in <x>, answers `prs all` (the pass's prefetch) with $LEDGER_DIR/prs_by_repo.json, else {}, and lists no
-  # repo (exit 3) while $LEDGER_DIR/PRS_UNLISTED does. `jobs <repo> --since T` (the job archive) answers $LEDGER_DIR/jobs.json, else [].
+  # repo (exit 3) while $LEDGER_DIR/PRS_UNLISTED does.
   export LEDGER_DIR="$SANDBOX/ledger"
   mkdir -p "$LEDGER_DIR"
   # No estimates unless a test writes one: the host's fleet-bench reads the host's sessions, and a
@@ -44,7 +44,6 @@ case "$1" in
     jq -Rn '[inputs | split("\t") | {branch: .[0], number: (.[1] | tonumber), state: .[2], ci: .[3],
       head_sha: .[4], red: (.[5] // "-"), merged_at: (.[6] // "" | if . == "" then null else . end), title: .[7],
       labels: (.[8] // "" | split(",") | map(select(. != "")))}]' "$f" ;;
-  jobs) cat "$LEDGER_DIR/jobs.json" 2>/dev/null || echo '[]' ;;
   sync-prs)
     [ "$2" != --wait ] || set -- "$1" "${@:3}"
     [ ! -e "$LEDGER_DIR/SYNC_FAIL" ] || { echo "$2: forge unreachable" >&2; exit 1; }
@@ -79,25 +78,10 @@ b() { session_bucket "$@"; }
 
 # r <run title> <conclusion> <sha> <minute> [file]: one main_runs row; its file defaults to the title's first word
 r() { printf '{"workflowName":"%s","workflowPath":"%s","status":"completed","conclusion":"%s","headSha":"%s","createdAt":"2026-10-25T10:%02d:00Z"}' "$1" "${5:-${1%% *}.yml}" "$2" "$3" "$4"; }
-# ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch
+# ledger <branch> <main_runs rows>: those rows as `schedules-sync runs` answers them on that branch (setupOnly as setup_only)
 ledger() {
   jq -c --arg b "$1" 'to_entries | map(.value as $r | {id: (.key + 1), event: ($r.event // "push"), workflow: $r.workflowName, path: $r.workflowPath, branch: $b,
-    status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt})' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
-}
-
-# rec_job <name> <conclusion> <start minute> <end minute> [failed step]: one job of a job archive record; its
-# failed step (failure only) follows "Set up job", and a step after it that failed too comes from JOB_AFTER
-# ("Upload JUnit", as an `if: always()` step after a checkout that failed).
-rec_job() {
-  local s='{"name":"Set up job","conclusion":"success"}'
-  if [ -n "${5:-}" ]; then s+=",{\"name\":\"$5\",\"conclusion\":\"failure\"}"; else s+=',{"name":"Run tests","conclusion":"success"}'; fi
-  [ -z "${JOB_AFTER:-}" ] || s+=",{\"name\":\"$JOB_AFTER\",\"conclusion\":\"failure\"}"
-  printf '{"name":"%s","conclusion":"%s","started_at":"2026-10-25T10:%02d:00Z","completed_at":"2026-10-25T10:%02d:00Z","steps":[%s]}' "$1" "$2" "$3" "$4" "$s"
-}
-# job_record <run id> <rec_job rows...>: $LEDGER_DIR/jobs.json holds that run's attempt 1, complete, as `schedules-sync jobs` answers it
-job_record() {
-  local IFS=,
-  printf '[{"forge":"github","repo":"o/r","run_id":%s,"attempt":1,"complete":true,"jobs":[%s]}]' "$1" "${*:2}" > "$LEDGER_DIR/jobs.json"
+    status: $r.status, conclusion: $r.conclusion, sha: $r.headSha, created_at: $r.createdAt, setup_only: ($r.setupOnly // false)})' <<<"$2" > "$LEDGER_DIR/${1//\//_}.json"
 }
 
 # panel <cwd> [plan file] [edited_files JSON array]: agent-panel answering one session

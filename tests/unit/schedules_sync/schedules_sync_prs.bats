@@ -843,9 +843,57 @@ assert c.cost({**run, "status": "in_progress"}, two) == {"cost_min": None, "cost
 assert c.cost(run, rec()) == {"cost_min": None, "cost_usd": None}  # a complete record with no jobs is no answer
 # price_runs returns a row only when its cost changes: one with no cost keys yet, then none once it has them
 got = c.price_runs([run], {key(two): two}, key)
-assert got == [{**run, "cost_min": 7, "cost_usd": 0.032}], got
+assert got == [{**run, "cost_min": 7, "cost_usd": 0.032, "setup_only": False}], got
 assert c.price_runs(got, {key(two): two}, key) == []
-assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None}]
+assert c.price_runs(got, {}, key) == [{**run, "cost_min": None, "cost_usd": None, "setup_only": None}]
+print("ok")
+PY
+  assert_success
+  assert_output ok
+}
+
+@test "setup_only: a failed run whose jobs failed only in setup, or in a rollup after them, is stamped; a test red, a timeout or a stepless job is not (ar-8046)" {
+  run python3 -I - "$REPO_ROOT/.local/lib/ci-run-classes.py" "$REPO_ROOT/.config/ci/run-classes.toml" <<'PY'
+import importlib.util, os, sys, tempfile
+spec = importlib.util.spec_from_file_location("c", sys.argv[1]); m = importlib.util.module_from_spec(spec); spec.loader.exec_module(m)
+c = m.RunClasses(sys.argv[2])
+def job(name, concl, start, end, failed=None, after=None, steps=True):
+    s = [{"name": "Set up job", "conclusion": "success"}, {"name": failed or "Run tests", "conclusion": "failure" if failed else "success"}]
+    s += [{"name": after, "conclusion": "failure"}] if after else []
+    return {"name": name, "conclusion": concl, "started_at": f"2026-11-30T10:{start:02d}:00Z",
+            "completed_at": f"2026-11-30T10:{end:02d}:00Z", "steps": s if steps else []}
+rec = lambda *jobs, complete=True: {"complete": complete, "jobs": list(jobs)}
+run = {"status": "completed", "conclusion": "failure"}
+only = lambda r, rn=run: c.setup_only(rn, r)["setup_only"]
+ok, gate = job("fast tier (unit 1/24)", "success", 2, 9), job("gate", "failure", 10, 11, "Every gating job passed")
+# 46504212196 @0ed8f278: one shard's checkout fetch failed (GnuTLS), the others passed, the gate rolled it up
+fetch = job("fast tier (unit 17/24)", "failure", 2, 3, "Run actions/checkout@v4")
+assert only(rec(fetch, ok, gate)) is True
+# 46507473803 @522c2cfa: a container hook failed Initialize containers, then the always() Upload JUnit
+assert only(rec(job("fast tier (unit 3/24)", "failure", 2, 3, "Initialize containers", after="Upload JUnit"), ok, gate)) is True
+# NEGATIVE CONTROLS: each of these is a real red
+assert only(rec(fetch, ok, job("fast tier (unit 4/24)", "failure", 2, 8, "Fast tier shard"), gate)) is False  # a test shard red beside it
+assert only(rec(fetch, ok, job("lint", "failure", 4, 5, "Run tests"))) is False  # started before a passing job ended: no rollup
+assert only(rec(fetch, job("lint", "failure", 2, 8, steps=False), gate)) is False  # no steps recorded: it ran, for all we know
+assert only(rec(fetch, job("slow", "timed_out", 2, 9), gate)) is False  # a timeout is a red of its own
+assert only(rec(job("fast", "failure", 2, 3, "Checkout"), ok, gate)) is False  # a checkout step with its own name is not listed
+assert only(rec(fetch, ok, gate), {**run, "conclusion": "success"}) is False
+# no answer, as for cost: the record is not whole, missing or empty, or the run still runs
+assert only(rec(fetch, ok, gate, complete=False)) is None and only(None) is None and only(rec()) is None
+assert only(rec(fetch, ok, gate), {**run, "status": "in_progress"}) is None
+# a rules file with no [setup] stamps nothing; a [setup] with another key stops the pass
+with tempfile.TemporaryDirectory() as d:
+    p = os.path.join(d, "r.toml")
+    with open(p, "w") as f:
+        f.write('classes = ["gate"]\n')
+    assert m.RunClasses(p).setup_only(run, rec(fetch, ok, gate))["setup_only"] is False
+    with open(p, "w") as f:
+        f.write('classes = ["gate"]\n[setup]\nstep = ["x"]\n')
+    try:
+        m.RunClasses(p)
+        raise AssertionError("a bad [setup] passed")
+    except m.ClassRules as e:
+        assert "[setup]" in str(e), e
 print("ok")
 PY
   assert_success

@@ -244,8 +244,7 @@ hold_runs() {
   read -r name base < <(hold_ledger "$1")
   [ "$name" != prs-only ] || return 5
   runs=$(main_runs "$name" "$base" 2>/dev/null) || return   # its caller names the read it could not make
-  runs=$(jq -c 'map(select(.event == "push"))' <<<"$runs") || return
-  main_setup_only "$name" <<<"$runs"   # a run red only in setup holds nothing (ar-8046)
+  jq -c 'map(select(.event == "push"))' <<<"$runs"
 }
 
 # hold_memo <key> <command...> -> the command's output, kept for a read that cannot change (a run's
