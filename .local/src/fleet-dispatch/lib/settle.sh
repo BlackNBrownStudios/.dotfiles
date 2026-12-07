@@ -243,7 +243,7 @@ file_row() {
   [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
   for l in "${@:4}"; do [ -z "$l" ] || det+=(--detail "$l"); done
   IFS=$'\x1f' read -r prof sheet < <(jq -r '[.profile // "", .project // ""] | join("\u001f")' <<<"$2")
-  if intake_held; then stall_row "$2" "$3"; return 0; fi
+  if intake_held; then stall_row "$2" "$3" "$1"; return 0; fi
   row=$(item_board_row "$2")
   if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
   else b=$(project_board "$sheet"); sheet=${b:-$sheet}
@@ -254,16 +254,16 @@ file_row() {
   out=${out%%$'\n'*}   # the new row is the first line notes prints; a detail line under it may carry another id
   re='<!-- id:([A-Za-z0-9_-]+)'
   [[ $out =~ $re ]] && id=${BASH_REMATCH[1]}
+  if [ "$rc" = 6 ] && [ "$1" = escalate ]; then
+    say "the $sheet board did not take the escalation (notes exit 6${err:+: ${err:0:300}}), so it goes to the human sheet: $3"
+    echo "$(file_row human "${@:2}") (the $sheet board refused it: notes exit 6)"
+    return
+  fi
   case "$rc" in
     0|3|4) rm -f "$(stall_file "$2" "$3")" ;;&
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
-    6) if [ "$1" = escalate ]; then
-         say "the $sheet board did not take the escalation (notes exit 6${err:+: ${err:0:300}}), so it goes to the human sheet: $3"
-         echo "$(file_row human "${@:2}") (the $sheet board refused it: notes exit 6)"
-         return
-       fi ;;&
     *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
   esac
 }
@@ -277,16 +277,17 @@ intake_held() { local h; h=$(stage_held intake) && [[ $h != *"cannot be read" ]]
 # one record per item and kind, so reap_stuck's row and own_parked_pr's on one item do not overwrite each other.
 stall_file() { printf '%s/stalled/%s.%s\n' "$DIR" "$(jq -r .slug <<<"$1")" "$(cksum <<<"${2%%:*}" | cut -d' ' -f1)"; }
 
-# stall_row <item json> <row> -- intake is held (intake_held, the human's hold that only they release), so the
+# stall_row <item json> <row> <side> -- intake is held (intake_held, the human's hold that only they release), so the
 # row file_row would file waits here, not on a board that refuses it every pass (notes exit 6; 2026-12-06: rows
 # for ucp#3693 and fin-8 were refused 23 times each, said only on stderr). The record keeps the first epoch and
-# the row; `fleet-dispatch stopped` lists it (stall_stopped) and the item's note says it. The caller takes the
-# "held:" answer as filed, so it comes once per row; stall_flush files it after the hold lifts.
+# the row and file_row's side (a record with none, written before ar-8163, is an agent row), so an escalation
+# keeps its human-sheet fallback; `fleet-dispatch stopped` lists it (stall_stopped) and the item's note says it.
+# The caller takes the "held:" answer as filed, so it comes once per row; stall_flush files it after the hold lifts.
 stall_row() {
   local f first=''
   f=$(stall_file "$1" "$2")
   read -r first 2>/dev/null < "$f"
-  mkdir -p "${f%/*}" && printf '%s\n%s\n' "${first:-$(date +%s)}" "$2" > "$f"
+  mkdir -p "${f%/*}" && printf '%s\n%s\n%s\n' "${first:-$(date +%s)}" "$2" "$3" > "$f"
   agent-queue set "$(jq -r .slug <<<"$1")" "note=intake is held, so its row waits in fleet-dispatch stopped: ${2%% #*}" >/dev/null
   echo "held: intake is closed, so the row waits in fleet-dispatch stopped"
 }
@@ -295,7 +296,7 @@ stall_row() {
 # one goes to its board (file_row clears its record when a board takes it; a refusal is said there and tried
 # again next reap). An item agent-queue cannot read keeps its record, since a failed read is not a closed item.
 stall_flush() {
-  local f slug it held=0 where
+  local f slug it held=0 where row side
   [ -d "$DIR/stalled" ] || return 0
   intake_held && held=1
   for f in "$DIR"/stalled/*; do
@@ -304,7 +305,9 @@ stall_flush() {
     it=$(agent-queue show "$slug" --json 2>/dev/null) || continue
     if [ "$(jq -r .state <<<"$it")" = done ]; then rm -f "$f"; continue; fi
     [ "$held" = 0 ] || continue
-    where=$(file_row agent "$it" "$(sed -n 2p "$f")")
+    row='' side=''
+    { read -r _ && IFS= read -r row && read -r side; } 2>/dev/null < "$f"
+    where=$(file_row "${side:-agent}" "$it" "$row")
     logline "queue item $slug: intake reopened, so its held row went to its board: $where"
   done
 }
