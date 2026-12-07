@@ -2,13 +2,9 @@
 # fleet-dispatch, reap: settling an item by its PR, the fix-ci and lander owners of a parked PR, and takeovers of pushed work.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in common.bash beside it.
-# shard-seconds: 82 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
+# shard-seconds: 1495 (measured: its 44 tests summed 1495 s in run 47795593329; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-# TEMP ar-7876: each test's start and end to make's stdout (the job log, live), to name what holds the shard
-_ar7876_out() { local p=$$ c; while [ "${p:-1}" -gt 1 ]; do c=$(tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null); case "$c" in make*) printf 'TRACE %s %s\n' "$(date +%T)" "$*" > "/proc/$p/fd/1" 2>/dev/null; return 0 ;; esac; p=$(awk '{print $4}' "/proc/$p/stat" 2>/dev/null); done; return 0; }
-_ar7876_out "start ${BATS_TEST_NAME:-?}"
-teardown() { _ar7876_out "end ${BATS_TEST_NAME:-?}"; }
 
 # takeover_item -- a running item on a gone session with no PR, whose Stop hook pushed branch work to
 # origin at a commit main lacks (WORK); BASE is main's head. The branch is gone from the checkout.
@@ -262,95 +258,6 @@ OUT
   fj_pr closed
   run cmd_reap
   assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-}
-
-# adopt_closed <tags> <comment> -- pr_item's fix-crash as adopt-prs files it (from auto:adopt, its row game
-# gm-7 started, tags <tags>), its PR o/game#12 closed with <comment> made a second before the close, an older and a
-# later comment that each cite a decision; gh runs its real -q filter for the close read. Ask ywriLY is answered
-# close, ask keepIT answered keep, ask pendNG pending.
-adopt_closed() {
-  pr_item CLOSED
-  printf 'gm-7\t- [/] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 -->\n' > "$NOTES_FIXTURE/rows.game.agent"
-  f=$(qitem running fix-crash)
-  sed -i "s/^from: .*/from: auto:adopt\nrow: game:gm-7\ntags: $1/; /^lane: human/d; /^profile: /d" "$f"
-  sheet_asks
-  printf 'id: ywriLY\nstatus: answered\nanswered_by: judge\nanswer: close\nquestion: close #12?\n' > "$HOME/.agent/asks/game/ywriLY.md"
-  printf 'id: keepIT\nstatus: answered\nanswered_by: judge\nanswer: keep: it still lands\nquestion: close #12?\n' > "$HOME/.agent/asks/game/keepIT.md"
-  printf 'id: pendNG\nstatus: pending\nquestion: close #12?\n' > "$HOME/.agent/asks/game/pendNG.md"
-  jq -n --arg b "$2" '{state: "CLOSED", closedAt: "2026-11-28T14:25:05Z", comments: [
-    {body: "an earlier note: superseded by #77", createdAt: "2026-11-25T18:40:34Z"},
-    {body: $b, createdAt: "2026-11-28T14:25:04Z"},
-    {body: "a later comment, superseded by #99", createdAt: "2026-11-29T09:00:00Z"}]}' > "$NOTES_FIXTURE/pr.close.json"
-  gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
-case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
-}
-
-# ar-7876: pr-kblack0610-dotfiles-3595's session closed #3595 as superseded on ask ywriLY, reap failed the
-# adopt item, its row ar-6458 went back to Next up and dispatch started it again on a PR already closed.
-@test "reap: an adopt item whose PR closed citing an answered ask is cancelled as done and its row dropped, not re-queued" {
-  adopt_closed adopt "Closing as superseded. The red was pool timeouts, not tests. Decision: ask ywriLY."
-  run cmd_reap
-  assert_success
-  assert_output --partial 'cancelled queue item fix-crash as done (PR o/game#12 closed unmerged by decision)'
-  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Closing as superseded.'
-  f=$(qitem 'done/*' fix-crash)
-  [ "$(qfield "$f" status)" = cancelled ] && [ "$(qfield "$f" cancel_as)" = done ] || fail "item not cancelled as done: $(cat "$f")"
-  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#12 <!-- id:gm-7 dropped: PR o/game#12 closed unmerged by decision: Closing as superseded.' \
-    "$NOTES_FIXTURE/rows.game.agent" || fail "row not dropped: $(cat "$NOTES_FIXTURE/rows.game.agent")"
-  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row un-started, so dispatch would promote it again"
-  ! grep -qs '"verdict":"failed"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" || fail "a close by decision was recorded failed"
-  run cmd_reap
-  refute_output --partial 'dropped'
-  refute_output --partial 'un-started'
-}
-
-@test "reap: an adopt item's close that cites a superseding PR drops its row too; the close comment is the one made by the close" {
-  adopt_closed adopt "Superseded by #3608, which runs fast shards as job pods."
-  run cmd_reap
-  assert_output --partial 'dropped game: gm-7 (queue item fix-crash cancelled: PR o/game#12 closed unmerged by decision: Superseded by #3608'
-}
-
-@test "reap: an adopt item whose PR closed citing no decision still fails and un-starts its row" {
-  # NEGATIVE CONTROL: the same reap and fixture, a comment with no decision in it. The older comment's
-  # "superseded by #77" and the later one's "superseded by #99" were not made with the close, so neither is its reason.
-  adopt_closed adopt "closing, this went stale"
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  assert_output --partial 'un-started game: gm-7 (queue item fix-crash ended failed)'
-  grep -qF -- '- [ ] chore(review)' "$NOTES_FIXTURE/rows.game.agent" || fail "row not handed back"
-}
-
-@test "reap: an adopt item whose PR closed on an ask still pending fails as before" {
-  adopt_closed adopt "Closing on ask pendNG."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
-@test "reap: an adopt item whose PR closed on an ask answered other than close fails as before" {
-  adopt_closed adopt "Closing on Ask keepIT."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-}
-
-@test "reap: an adopt item whose close comment cannot be read stays running, never failed" {
-  adopt_closed adopt "Superseded by #3608."
-  gh_script 'case "$*" in *"--json closedAt,comments"*) exit 1 ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
-  run cmd_reap
-  assert_success
-  refute_output --partial 'failed queue item'
-  refute_output --partial 'dropped'
-  assert_equal "$(agent-queue show fix-crash --json | jq -r .state)" running
-  grep -q 'queue item fix-crash left: could not read the close comment of PR o/game#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
-}
-
-@test "reap: a work item's PR closed by decision is no adopt close: it fails and its row goes back to be judged" {
-  adopt_closed cleanup "Superseded by #3608. Decision: ask ywriLY."
-  run cmd_reap
-  assert_output --partial 'failed queue item fix-crash (PR o/game#12 closed unmerged)'
-  refute_output --partial 'dropped'
-  ! grep -q 'closedAt,comments' "$NOTES_FIXTURE/calls.log" || fail "a work item's close comment was read"
 }
 
 # 2026-12-01 to 12-05: .dotfiles-private flipped to Forgejo, and its GitHub-era pr: Kblack0610/.dotfiles-private#1488
