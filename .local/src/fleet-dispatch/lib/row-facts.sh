@@ -680,7 +680,7 @@ unlisted_projects() {
       stage=$(stage_of "$sheet") repo=$(repo_dir "$name")
       if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
       elif [ -z "$repo" ]; then w="its project map names no repo"
-      elif [ ! -d "$repo" ]; then w="no checkout of $repo on $(hostname -s 2>/dev/null || echo this machine)"
+      elif [ ! -d "$repo" ]; then w="no checkout of $repo on ${HOSTNAME%%.*}"
       elif [ -n "$draft" ]; then w="it is a draft (stage $stage): only its stage rollup rows and the rows under them dispatch"
       else w=''; fi
       why[$name]=$w

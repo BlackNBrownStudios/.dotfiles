@@ -876,10 +876,10 @@ check_tags() {
         # A name the ask does not offer can never match an answer, so the item would wait for good.
         # An answer matches on its first word (ask_pending), and a slug may itself contain a +.
         # A board gate (AQ_BOARD_GATE, gate) names one on purpose: a decision sheet's #ask/<sheet>/line or
-        # /project is the human's while the sheet is pending and reads dead once answered (ask_pending), when
-        # fleet-dispatch settle_sheet_line settles it. Read here as dead, every row on a pending sheet was
-        # unowned (plan mighty-dawn P14).
-        [ -z "${AQ_BOARD_GATE:-}" ] || continue
+        # /project (fleet-dispatch sheet_open) is the human's while the sheet is pending and reads dead once
+        # answered (ask_pending), when settle_sheet_line settles it. Read here as dead, every row on a pending
+        # sheet was unowned (plan mighty-dawn P14). Any other word on a board gate is still a typo.
+        case "${AQ_BOARD_GATE:-}:${tag##*=}" in 1:line|1:project) continue ;; esac
         opts="$(ask_options "${tag#ask:}")"
         [ -n "$opts" ] || continue
         if [[ "$tag" != *=* ]]; then

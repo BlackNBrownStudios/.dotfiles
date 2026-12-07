@@ -274,6 +274,8 @@ load 'common'
   assert_equal "$(jq -r .state <<<"$output")" pending
   run "$AQ" gate --json ask/o1/project
   assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" gate --json ask/o1/lien
+  assert_equal "$(jq -r .state <<<"$output")" dead
   run "$AQ" add --project game --slug typo --tags "ask:o1=line" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'

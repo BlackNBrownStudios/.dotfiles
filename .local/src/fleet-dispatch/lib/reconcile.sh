@@ -188,17 +188,21 @@ ask_failed_rows() {
 # sheet_pick <row id> <answer> <sheet context> [project] -> what the answer on a decision sheet does to that row's
 # line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
 # ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
-# then the project's word ("gungan inbox"), never drop; else the one bulk option the rest of the answer names, every
-# "<id> <word>" pair cut: recs is the line's own recommendation (a project line has none), start-all, sheet-all and
-# leave-all their word. inbox is a project line's word alone: settle_sheet_line reads it on no other line.
+# then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line has none), start-all,
+# sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
 SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
+PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
 sheet_pick() {
   local id=${1,,} a=${2,,} ctx=$3 p=${4:-} re rest o b=''
   p=${p,,}
   re="(^|[^a-z0-9_-])$id$SHEET_WORD"
-  [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
-  re="(^|[^a-z0-9_-])$p$SHEET_WORD"
-  [ -n "$p" ] && [[ $a =~ $re ]] && [ "${BASH_REMATCH[3]}" != drop ] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
+  if [[ $a =~ $re ]]; then
+    { [ "${BASH_REMATCH[3]}" != inbox ] || [ -n "$p" ]; } && printf '%s' "${BASH_REMATCH[3]}"
+    return 0
+  fi
+  re="(^|[^a-z0-9_-])$p$PROJECT_WORD"
+  [ -n "$p" ] && [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
   rest=$(sed -E "s/(^|[^a-z0-9_-])[a-z]+-[0-9]+$SHEET_WORD/\1 \4/g" <<<"$a")
   for o in recs start-all sheet-all leave-all; do
     [[ $rest =~ (^|[^a-z0-9_-])$o([^a-z0-9_-]|$) ]] || continue
@@ -226,7 +230,6 @@ settle_sheet_line() {
   [[ $g != */project ]] || pl=$p
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$ask")
   pick=$(sheet_pick "$id" "$ans" "$ctx" "$pl")
-  [ "$pick" != inbox ] || [ -n "$pl" ] || pick=''
   why="the human answered \"$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)\" on decision sheet $aid"
   case "$pick" in
     start|leave)
@@ -255,11 +258,9 @@ settle_sheet_line() {
 sheet_rejoin() {
   local re rec=leave ctx
   if [[ $4 == */project ]]; then
-    if np "$1" ptask "$2" --agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1; then
-      logline "decision sheet $5: $2 row $3 -> its project's line on the next sheet ($7)"
-    else
-      say "settle_answered_gates: could not take #$4 off $2 row $3, so it stays off the next sheet ($7)"
-    fi
+    np "$1" ptask "$2" --agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1 ||
+      { say "settle_answered_gates: could not take #$4 off $2 row $3, so it stays off the next sheet ($7)"; return 0; }
+    logline "decision sheet $5: $2 row $3 -> its project's line on the next sheet ($7)"
     return 0
   fi
   ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")

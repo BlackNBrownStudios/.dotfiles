@@ -524,6 +524,9 @@ def chain:
    counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
    rows: sort_by(.live, .state, .project, .key)}'
 
+# tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
+tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
+
 # row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
 # whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
@@ -547,13 +550,13 @@ cmd_row_state() {
   trap "rm -rf '$facts'" RETURN
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
+  # Each project with an agent row, and why dispatch is off it (offp) or does not list it (unl), as {project: why}.
+  jq -r '[.rows[] | select(.lane == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
   while read -r p; do
     r=$(off_project "$p"); [ -z "$r" ] || printf '%s\t%s\n' "$p" "$r"
-  done < <(jq -r '[.rows[] | select(.lane == "agent") | .project] | unique[]' <<<"$board") |
-    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries' > "$facts/offp.json"
+  done < "$facts/projects.txt" | tsv_object > "$facts/offp.json"
   # shellcheck disable=SC2046 # one project a word: a project name has no space
-  unlisted_projects $(jq -r --slurpfile o "$facts/offp.json" '[.rows[] | select(.lane == "agent" and $o[0][.project] == null) | .project] | unique[]' <<<"$board") |
-    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries' > "$facts/unl.json"
+  unlisted_projects $(cat "$facts/projects.txt") | tsv_object > "$facts/unl.json"
   row_state_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
