@@ -400,16 +400,20 @@ fn phone_table<R: Row>() -> PhoneTable {
     }
 }
 
-/// Every table that names a phone layout, each Costs cut being one of its own.
-pub fn phone_tables() -> Vec<PhoneTable> {
-    let cuts = crate::costs::CUTS.iter().map(|cut| {
+/// Each Costs cut as a phone table of its own: its first column leads.
+fn cut_tables() -> impl Iterator<Item = PhoneTable> {
+    crate::costs::CUTS.iter().map(|cut| {
         let columns = crate::costs::columns(cut);
         PhoneTable {
             columns,
             lead: columns[0],
             glance: crate::costs::CUT_GLANCE,
         }
-    });
+    })
+}
+
+/// Every table that names a phone layout, each Costs cut being one of its own.
+pub fn phone_tables() -> Vec<PhoneTable> {
     let rows = [
         phone_table::<crate::home::Need>(),
         phone_table::<crate::home::Running>(),
@@ -460,7 +464,7 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
     ];
-    rows.into_iter().chain(cuts).collect()
+    rows.into_iter().chain(cut_tables()).collect()
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
