@@ -365,13 +365,16 @@ if [ "$ROTATE" = "1" ]; then
         echo
         cat "$SIDE_TMP"
         [ -f "$SIDECAR" ] && sed '1{/^# /d}' "$SIDECAR"
-      } > "$SIDECAR.new"
-      mv "$SIDECAR.new" "$SIDECAR"
-      mv "$ROT_TMP" "$ANCHOR"
+      } > "$SIDE_TMP.new"
+      # md_replace writes durably (md-splice.sh says why). Sidecar first: a crash between
+      # the two leaves entries in both files, never in neither.
+      if ! md_replace "$SIDE_TMP.new" "$SIDECAR" || ! md_replace "$ROT_TMP" "$ANCHOR"; then
+        rm -f "$ROT_TMP" "$SIDE_TMP" "$SIDE_TMP.new"
+        echo "ERROR: could not rotate $ANCHOR" >&2
+        exit 1
+      fi
       echo "rotated $((TOTAL - KEEP)) decisions to: $SIDECAR"
-    else
-      rm -f "$ROT_TMP"
     fi
-    rm -f "$SIDE_TMP"
+    rm -f "$ROT_TMP" "$SIDE_TMP" "$SIDE_TMP.new"
   fi
 fi
