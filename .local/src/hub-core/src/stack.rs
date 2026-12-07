@@ -727,9 +727,13 @@ fn read_flows(paths: &Paths, errors: &mut Vec<String>) -> Vec<Flow> {
         .collect()
 }
 
-/// A flow's doc section, read now, for the page a row opens.
+/// A flow's doc section, read now, for the page a row opens. The section's own heading line is
+/// dropped: the page's head already names the flow, so keeping it would say the name twice. A
+/// section with nothing under its heading is None, so a caller says the doc is gone, not shows a blank.
 pub fn flow_section(flow: &Flow) -> Option<String> {
-    section(&std::fs::read_to_string(&flow.doc).ok()?, &flow.anchor)
+    let text = section(&std::fs::read_to_string(&flow.doc).ok()?, &flow.anchor)?;
+    let (_heading, body) = text.split_once('\n')?;
+    Some(body.trim().to_string()).filter(|b| !b.is_empty())
 }
 
 /// The whole tab: each part read from its store, the slow `fleet-bench rules` through `runner`.

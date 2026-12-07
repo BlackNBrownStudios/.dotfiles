@@ -269,6 +269,7 @@ impl App {
                 }
             };
         self.inbox_opened();
+        self.gates_opened();
         took
     }
 
