@@ -35,10 +35,10 @@ setup() {
   assert_output $'other 30\nscratch 1'
 }
 
-@test "a record whose seen map is past 128 KB still lets fresh lines through, and keeps the seen one out" {
+@test "a record whose seen and near maps are past 128 KB still lets fresh lines through, and keeps the seen one out" {
   record_seen() {
     jq -cn '{seen: (([range(4000) | {key: "scratch\tan old line \(.) \("x" * 40)", value: true}] | from_entries)
-      + {"scratch\tthe seen line": true}), near: {}}'
+      + {"scratch\tthe seen line": true}), near: ([range(4000) | {key: "an old line \(.) \("x" * 40)", value: ["scratch"]}] | from_entries)}'
   }
   notes() { [ "$1 $2" = "outbox list" ] && echo '[{"raw": "- out", "text": "an outbox line"}]'; return 0; }
   read_board() { BOARD='{"projects":[{"project":"scratch","inbox":2}],"rows":[]}'; }
@@ -51,4 +51,23 @@ setup() {
   refute_output --partial 'Argument list too long'
   run cat "$LOG/routed"
   assert_output $'outbox 1\nscratch 1'
+}
+
+@test "a sweep of one project routes that project's lines and leaves the outbox alone" {
+  ONLY=scratch
+  notes() { [ "$1 $2" = "outbox list" ] && echo '[{"raw": "- out", "text": "an outbox line"}]'; return 0; }
+  read_board() { BOARD='{"projects":[{"project":"scratch","inbox":1}],"rows":[]}'; }
+  project_inbox() { jq -cn '[{from: "scratch", raw: "- fresh", text: "the fresh line", details: [], typed: false}]'; }
+  run pass
+  assert_success
+  run cat "$LOG/routed"
+  assert_output 'scratch 1'
+}
+
+@test "a record that reads empty fails the pass instead of passing every line as new" {
+  record_seen() { :; }
+  project_inbox() { jq -cn '[{from: "scratch", raw: "- fresh", text: "the fresh line", details: [], typed: false}]'; }
+  run pass
+  assert_failure
+  [ ! -e "$LOG/routed" ]
 }

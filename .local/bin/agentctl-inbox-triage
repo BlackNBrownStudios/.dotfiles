@@ -227,7 +227,7 @@ pass() {
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
   cap_load
   local rec; rec="$(record_seen "${BASH_SOURCE[0]}" "$TRIAGE_LIB"/{ask,route,backlog,sizelink,intake}.sh)"
-  seen="$(jq -c .seen <<<"$rec")" near="$(jq -c .near <<<"$rec")"
+  seen="$(jq -ce .seen <<<"$rec")" && near="$(jq -ce .near <<<"$rec")" || { say "the record's seen map did not read"; proof_why "the record's seen map did not read"; return 1; }
   local fresh='select($seen[.from + "\t" + .text] | not)'
   # An outbox line the human was asked about waits for the answer while `asked` is its newest
   # outbox record (an answer that could not be applied records `left` after it, which the seen map
@@ -236,7 +236,7 @@ pass() {
   local asked='{}'
   [ -s "$RECORD" ] && asked="$(jq -cn '[inputs | select(.from == "outbox")] | group_by(.text)
     | map(select(last.action == "asked") | {key: .[0].text, value: true}) | from_entries' "$RECORD" 2>/dev/null || echo '{}')"
-  asked="$(jq -c --slurpfile d <(printf '%s' "$DEFERRED") '. + ($d[0] | map({key: ., value: true}) | from_entries)' <<<"$asked")"
+  asked="$(jq -c --slurpfile d <(printf '%s' "$DEFERRED") '. + ($d[0] | map({key: ., value: true}) | from_entries)' <<<"$asked")" || { say "the asked map did not read"; proof_why "the asked map did not read"; return 1; }
   # A `#ask` or `#investigate` line is a question, not work: it is answered and leaves the outbox, and goes no further.
   while IFS=$'\x1f' read -r -d '' look raw question text details; do
     ask_line "$look" "$raw" "$question" "$text" "$details"; mrc=$?
@@ -267,7 +267,7 @@ pass() {
   done < <(jq -j --slurpfile seen <(printf '%s' "$seen") --arg re "$ID_LINE_RE" --slurpfile missed <(printf '%s' "$missed") "\$seen[0] as \$seen | \$missed[0] as \$missed | .[] | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re)))
     | {from: \"outbox\", raw, text} | $fresh | (.text | capture(\$re).id), \"\u001f\", .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
   all='[]'
-  [ -z "$ONLY" ] && all="$(jq -c --arg re "$ID_LINE_RE" --slurpfile missed <(printf '%s' "$missed") --slurpfile asked <(printf '%s' "$asked") --slurpfile near <(printf '%s' "$near") '$missed[0] as $missed | $asked[0] as $asked | $near[0] as $near | [.[]
+  [ -n "$ONLY" ] || all="$(jq -c --arg re "$ID_LINE_RE" --slurpfile missed <(printf '%s' "$missed") --slurpfile asked <(printf '%s' "$asked") --slurpfile near <(printf '%s' "$near") '$missed[0] as $missed | $asked[0] as $asked | $near[0] as $near | [.[]
     | select(((.project | not) or (.raw as $r | $missed | index($r) != null)) and (.text | test($re) | not) and ($asked[.text] | not))
     | {from: "outbox", raw, text, details, typed: false, hint: (.project // ""), near: ($near[.text] // [] | unique)}]' <<<"$ob")" || { say "cannot read the outbox lines for the sweep"; proof_why "cannot read the outbox lines for the sweep"; return 1; }
   while IFS= read -r p; do
