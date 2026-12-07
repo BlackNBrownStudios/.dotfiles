@@ -71,7 +71,7 @@ SENTINEL_STATE="${SENTINEL_STATE:-$HOME/.local/state/watch-companion}"
 # The runner pool's failing-test ledger (pool-test-failures sync, run by the fleet lane fleet-state), which
 # its own `drop` removes off the holder with the textfiles: a copy from a past tenure is days old, and the
 # next holder rebuilds it from the red runs it lists. The local gate's test-failures.tsv beside it stays.
-POOL_FAILURES_BIN="${FLEET_LEASE_POOL_FAILURES:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/pool-test-failures}"
+POOL_FAILURES_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/pool-test-failures"
 # The machines `fleet` lives on, first choice first, one a line (content: the private overlay's
 # agentctl/lease-homes). A holder hands `fleet` to the first of them that is ready (fleet-node home) when
 # that is not itself; with no file, or none ready, it keeps it. `tools` has no order: it stays where the
@@ -388,10 +388,10 @@ unpublish() {
   local d f files=$TEXTFILES
   [ "$NAME" = fleet ] || files=$TOOLS_TEXTFILES
   # For fleet, its own Sentinel state too (no `.holder`; the holder's pushed copy stays) and the pool ledger.
-  if [ "$NAME" = fleet ] && [ -d "$SENTINEL_STATE" ] && [ ! -e "$SENTINEL_STATE/.holder" ]; then
-    rm -rf "$SENTINEL_STATE" && echo "fleet-lease: removed Sentinel's state: $ME does not hold the $NAME lease"
-  fi
   if [ "$NAME" = fleet ]; then
+    if [ -d "$SENTINEL_STATE" ] && [ ! -e "$SENTINEL_STATE/.holder" ]; then
+      rm -rf "$SENTINEL_STATE" && echo "fleet-lease: removed Sentinel's state: $ME does not hold the $NAME lease"
+    fi
     "$POOL_FAILURES_BIN" drop | while read -r f; do echo "fleet-lease: removed $f: $ME does not hold the $NAME lease"; done
   fi
   d=$(prom_textfile_target) || return 0

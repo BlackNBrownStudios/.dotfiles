@@ -472,17 +472,17 @@ lease_guard() {
 # They count what the holder's passes wrote; this machine's copy is its last tenure's, so off the holder
 # they read days-old numbers as current (the workstation, 2026-12-07, ar-7982).
 reads_here() {
-  local rc=0
   [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
-  fleet-lease held >/dev/null 2>&1 || rc=$?
-  [ "$rc" != 1 ] && [ "$rc" != 2 ]
+  fleet-lease held >/dev/null 2>&1
+  case $? in 1 | 2) return 1 ;; esac
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
-# 2 and a line when no holder is known.
+# 2 and a line when no holder is known, a holder named for this machine included (its own lapsed record, as
+# fleet_tools_host reads one).
 holder_hop() {
   local holder
-  if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ]; then
+  if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then
     say "$1: no fleet lease holder known (fleet-lease status), so its numbers cannot be read" >&2
     return 2
   fi

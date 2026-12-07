@@ -558,7 +558,7 @@ cmd_report() {
         *) die "report: unknown lifecycle '$lifecycle' (start|stop)" ;;
     esac
 
-    [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] || die "report: nothing to report (pass key=value or --lifecycle)"; return 0; }
+    [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] && return 0; die "report: nothing to report (pass key=value or --lifecycle)"; }
     status_write "$name" "${kvs[@]}"
 }
 
@@ -688,12 +688,11 @@ cmd_list_json() {
 cmd_list() {
     [ "${1:-}" = --md ] && { cmd_list_md; return; }
     [ "${1:-}" = --json ] && { cmd_list_json; return; }
-    local rows_only=${1:-}; [ "$rows_only" = --rows ] || rows_only=''
+    [ "${1:-}" = --rows ] && { cmd_list_rows; return; }
     local -a names=()
     mapfile -t names < <(list_agent_names)
-    [ -n "$rows_only" ] || list_hold_lead "${names[@]}"
+    list_hold_lead "${names[@]}"
     if [ "${#names[@]}" -eq 0 ]; then
-        [ -z "$rows_only" ] || return 0
         printf '(no agents configured at %s)\n' "$CONFIG_DIR"
         return 0
     fi
@@ -709,11 +708,11 @@ cmd_list() {
 
     declare -A call_last=() held_by=()
     _list_call_last
-    [ -n "$rows_only" ] || _list_holder_rows
+    _list_holder_rows
 
     local fmt="  %-${w}s  %-8s %-14s %-13s %s\n" cols="${COLUMNS:-160}"
     # shellcheck disable=SC2059
-    [ -n "$rows_only" ] || printf "$fmt" NAME STATE LAST NEXT PURPOSE
+    printf "$fmt" NAME STATE LAST NEXT PURPOSE
     local lane state last next desc now
     now=$(date +%s)
     for lane in $AGENTCTL_LANES; do
@@ -723,7 +722,6 @@ cmd_list() {
             conf=${confs[$name]}
             [ "$(kv_get LANE <<<"$conf")" = "$lane" ] || continue
             IFS=$'\t' read -r state last next <<<"${held_by[$name]:-$(_list_row "$name" "$conf" "$now")}"
-            [ -z "$rows_only" ] || { printf '%s\t%s\t%s\t%s\n' "$name" "$state" "$last" "$next"; continue; }
             [ "$header" -eq 1 ] || { printf '%s\n' "$lane"; header=1; }
             desc=$(kv_get DESCRIPTION <<<"$conf")
             # One row per runner, even under `watch`: the purpose is cut to the terminal.
@@ -732,7 +730,6 @@ cmd_list() {
             printf "$fmt" "$name" "$state" "$last" "$next" "$desc"
         done
     done
-    [ -z "$rows_only" ] || return 0
     local lost=()
     for name in "${names[@]}"; do
         [ "$(kv_get SKILL_FOUND <<<"${confs[$name]:-}")" = no ] \

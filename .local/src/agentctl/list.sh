@@ -1,7 +1,7 @@
-# shellcheck shell=bash disable=SC2154 # confs, call_last and held_by are cmd_list's maps, declared in agentctl
+# shellcheck shell=bash disable=SC2154,SC2034 # confs, call_last and held_by are cmd_list's maps, declared and read in agentctl
 # agentctl list's rows: the runners hold lead, each runner's STATE, LAST and NEXT, and for a lane whose lease
-# another machine holds, the holder's. Sourced by .local/bin/agentctl, which defines confs, call_last and
-# held_by (cmd_list's maps), the conf and systemd readers these call, and fmt_dur.
+# another machine holds, the holder's (and `list --rows`, what a holder answers). Sourced by .local/bin/agentctl,
+# which defines confs, call_last and held_by (cmd_list's maps), the conf and systemd readers these call, and fmt_dur.
 
 # list_hold_lead <name>... -> while a runners hold stands, its line and the CRITICAL runners among
 # <name>s that still start through it; nothing while none does.
@@ -63,40 +63,58 @@ _list_last() {
 # holder did not answer; well inside a person's wait, and the holder's own list takes about a second.
 AGENTCTL_HOLDER_READ_S=20
 
-# _list_holder_rows: (not under --rows, which is this machine's own: what a peer reads of the lanes it holds)
-# for each lease a singleton conf here names that another machine holds, its holder's
-# STATE, LAST and NEXT for those lanes (`agentctl list --rows` on the holder, through fleet-host-run) into
-# held_by[<name>] ("<state>\t<last>\t<next>"), and one lead line per such lease saying whose rows they
-# are. The lane's runs, outcomes and timer are the holder's; this machine's copy is its last tenure's,
+# _list_holder_rows: for each lease a singleton conf here names that another machine holds, its holder's
+# STATE, LAST and NEXT for those lanes (`agentctl list --rows` on the holder, through fleet-host-run, one read
+# per holder) into held_by[<name>] ("<state>\t<last>\t<next>"), and one lead line per such lease saying whose
+# rows they are. The lane's runs, outcomes and timer are the holder's; this machine's copy is its last tenure's,
 # days old after a handover (the workstation, 2026-12-07, ar-7982). A holder that does not answer, or no
 # holder known, reads `unread`, never this machine's copy. No fleet-lease (a Mac) reads every row here.
 _list_holder_rows() {
-    local n l rc holder rows state last next
-    declare -A leases=()
+    local n l rc holder got line
+    declare -A members=() rows=() answered=()
     for n in "${!confs[@]}"; do
-        if [ "$(kv_get SCOPE <<<"${confs[$n]}")" = singleton ]; then leases[$(kv_get LEASE <<<"${confs[$n]}")]=1; fi
+        [ "$(kv_get SCOPE <<<"${confs[$n]}")" != singleton ] || members[$(kv_get LEASE <<<"${confs[$n]}")]+=" $n "
     done
-    for l in "${!leases[@]}"; do
+    for l in "${!members[@]}"; do
         rc=0; fleet-lease held --lease "$l" >/dev/null 2>&1 || rc=$?
         [ "$rc" = 1 ] || [ "$rc" = 2 ] || continue
-        rows=''; holder=''
-        if [ "$rc" = 1 ] && holder=$(fleet-lease holder --lease "$l" 2>/dev/null) && [ -n "$holder" ] &&
-            rows=$(timeout -k 2 "$AGENTCTL_HOLDER_READ_S" fleet-host-run "$holder" agentctl list --rows 2>/dev/null); then
-            printf '%s lease: its singleton lanes run on %s; their rows are read there\n' "$l" "$holder"
-        elif [ -n "$holder" ]; then
-            printf '%s lease: %s holds it and did not answer, so its singleton lanes read unread\n' "$l" "$holder"
-        else
+        holder='' got=''
+        [ "$rc" = 2 ] || holder=$(fleet-lease holder --lease "$l" 2>/dev/null) || holder=''
+        if [ -z "$holder" ]; then
             printf '%s lease: no holder known (fleet-lease status --lease %s), so its singleton lanes read unread\n' "$l" "$l"
+        else
+            if [ -z "${answered[$holder]:-}" ]; then
+                answered[$holder]=no
+                rows[$holder]=$(timeout -k 2 "$AGENTCTL_HOLDER_READ_S" fleet-host-run "$holder" agentctl list --rows 2>/dev/null) &&
+                    answered[$holder]=yes
+            fi
+            if [ "${answered[$holder]}" = yes ]; then
+                got=${rows[$holder]}
+                printf '%s lease: its singleton lanes run on %s; their rows are read there\n' "$l" "$holder"
+            else
+                printf '%s lease: %s holds it and did not answer, so its singleton lanes read unread\n' "$l" "$holder"
+            fi
         fi
-        for n in "${!confs[@]}"; do
-            [ "$(kv_get SCOPE <<<"${confs[$n]}")" = singleton ] && [ "$(kv_get LEASE <<<"${confs[$n]}")" = "$l" ] || continue
-            held_by[$n]=$(printf 'unread\t-\t-')
-        done
-        while IFS=$'\t' read -r n state last next; do
-            if [ -n "$n" ] && [ -n "${held_by[$n]:-}" ]; then held_by[$n]=$(printf '%s\t%s\t%s' "$state" "$last" "$next"); fi
-        done <<<"$rows"
+        for n in ${members[$l]}; do printf -v "held_by[$n]" 'unread\t-\t-'; done
+        while IFS= read -r line; do
+            n=${line%%$'\t'*}
+            if [ -n "$n" ] && [[ "${members[$l]}" == *" $n "* ]]; then printf -v "held_by[$n]" '%s' "${line#*$'\t'}"; fi
+        done <<<"$got"
     done
     return 0
+}
+
+# cmd_list_rows: `agentctl list --rows`, one "<name>\t<state>\t<last>\t<next>" line per runner whose conf
+# loads, this machine's own: what a peer's _list_holder_rows reads of the lanes this machine's lease runs.
+cmd_list_rows() {
+    local name conf now
+    declare -A confs=() call_last=()
+    now=$(date +%s)
+    while IFS= read -r name; do
+        if conf=$(load_agent "$name" 2>/dev/null); then confs[$name]=$conf; fi
+    done < <(list_agent_names)
+    _list_call_last
+    for name in "${!confs[@]}"; do printf '%s\t%s\n' "$name" "$(_list_row "$name" "${confs[$name]}" "$now")"; done
 }
 
 # _list_row <name> <conf> <now> -> "<state>\t<last>\t<next>": this machine's own STATE, LAST and NEXT for one runner.

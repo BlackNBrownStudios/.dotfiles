@@ -439,7 +439,7 @@ sandbox_init() {
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
   # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known), and
-# FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease;
+  # FLEET_LEASE_STUB_HOLDER the one `holder` prints for any other lease;
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
