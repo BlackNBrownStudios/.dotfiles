@@ -289,7 +289,7 @@ exits_pass() {
 route_rows() {
   local dry='' board rows mv prof p id gate cap item gated why raw rec g to end dead_json copy_json moved=0
   local -a untag
-  local -A sheet_of=() COPY=()
+  local -A sheet_of=() copy_of=()
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
   # raw last: read hands it the rest of the line; no field is empty, since read folds an empty one into its neighbour

@@ -374,7 +374,7 @@ dup_chain() {
     | if $d == null or ($d | IN($seen[])) then empty else hop($d; $seen + [$d]) end); hop($id; [$id])' <<<"$1"
 }
 
-# moved_copies_load <dead row id>... -- what moved_copy reads, set in the caller's locals: dead_json (dead_rows), COPY (each
+# moved_copies_load <dead row id>... -- what moved_copy reads, set in the caller's locals: dead_json (dead_rows), copy_of (each
 # dead row's copies its drop names: "on the <sheet> sheet as <id>", or the list after "moved:") and copy_json (those
 # copies read by id). rc 1 when a read fails: an empty read would look like a closed copy, so the caller moves nothing.
 moved_copies_load() {
@@ -382,7 +382,7 @@ moved_copies_load() {
   local -a ids=()
   dead_json=$(dead_rows "$@") || return 1
   while IFS=$'\t' read -r old to; do
-    COPY[$old]=$to
+    copy_of[$old]=$to
     for c in $to; do ids+=(--id "$c"); done
   done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
     | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
@@ -392,7 +392,7 @@ moved_copies_load() {
   [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
 }
 
-# moved_copy <dead row id> <gated row id> -> sets end and to (its caller's locals, read with the COPY, copy_json and
+# moved_copy <dead row id> <gated row id> -> sets end and to (its caller's locals, read with the copy_of, copy_json and
 # dead_json moved_copies_load set and the caller's open board): end is the first row of the dead row's dup chain (dup_chain), from that
 # row itself, whose drop names a copy or that an open human row names "(agent row <end>)", and to the open
 # rows its work went to; to is empty when no row of the chain names one or every copy its drop names closed.
@@ -401,8 +401,8 @@ moved_copy() {
   to='' end=$1
   for n in $(dup_chain "$dead_json" "$1"); do
     end=$n
-    if [ -n "${COPY[$n]:-}" ]; then
-      to=$(jq -r --arg c "${COPY[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
+    if [ -n "${copy_of[$n]:-}" ]; then
+      to=$(jq -r --arg c "${copy_of[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
         | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
         | unique | join(" ")' <<<"$copy_json")
       return 0
@@ -441,7 +441,7 @@ moved_copy() {
 follow_moved_gates() {
   local board prof p lane id t g old to c end dead_json copy_json
   local -a lf adds want=()
-  local -A COPY=()
+  local -A copy_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
