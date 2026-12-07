@@ -176,7 +176,7 @@ apply_remotes() {
   done
 }
 
-# ~/.agent's .gitattributes marks regenerated files (daylog/*.json, prs/sync.json, anchors/*.md)
+# ~/.agent's .gitattributes marks regenerated files (daylog/*.json, anchors/*.md; prs/sync.json is `lease` below)
 # `merge=derived`: two peers rewrote them ~43 times a day and every merge conflicted (ar-3364). A
 # merge driver lives in each clone's config, so every sync defines it; a clone without it merges them
 # as text. A new driver config also drops the recorded conflict pair, so the stuck pair is retried.
@@ -199,10 +199,13 @@ apply_merge_drivers() {
   # copy serves (ar-7590, ar-7663). A Sentinel quarantine too (ar-7628): a session anywhere takes one, the holder's pass
   # ends it by emptying it, never deleting, as an edit against a delete still conflicts. This file outranks the tracked
   # one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
+  # The PR store's prs/sync.json too (ar-5591): the holder's schedules-sync pass rewrites every repo's entry, while
+  # agent-land's `sync-prs` on any machine rewrites one; under `derived` a worker kept its own copy whole, so the
+  # holder's pass was lost and release-links read 17 repos as unsynced for 45m (2026-12-06). Its rows are union.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease'
-    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'shepherd/*.jsonl merge=union'
+    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'shepherd/*.jsonl merge=union'
     'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
