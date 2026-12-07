@@ -26,7 +26,9 @@ pub struct Site {
 impl Site {
     /// Its `layout::SITES` title: the sidebar heading and the site switcher's name for it.
     pub fn title(&self) -> &'static str {
-        crate::layout::site(&self.id).map_or("", |l| l.title)
+        crate::layout::site(&self.id)
+            .expect("List::parse admits only layout::SITES ids")
+            .title
     }
 
     /// The name a page on it goes by: the brand on the front site (`layout::SITES` first), its
@@ -404,7 +406,14 @@ mod tests {
     fn a_list_with_no_sections_or_hosts_still_reads() {
         let l = List::parse(r#"{"sites": [{"id": "ops", "host": "ops.example"}]}"#).unwrap();
         let d = l.directory();
-        assert!(d.sections.is_empty() && d.skipped.is_empty(), "{d:?}");
+        let unlisted = ["Overview", "Work", "Agents"].map(String::from).to_vec();
+        assert_eq!(
+            d,
+            Directory {
+                unlisted,
+                ..Directory::default()
+            }
+        );
     }
 
     #[test]

@@ -240,12 +240,15 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
     };
     let front = list.front();
     let brand = if front.id == id {
-        format!("<a class=\"kb-brand\" href=\"/\">{}</a>", esc(front.name()))
+        format!(
+            "<a class=\"kb-brand\" href=\"/\">{}</a>",
+            esc(hub_core::layout::BRAND)
+        )
     } else {
         format!(
             "<a class=\"kb-brand\" href=\"{}\">{}</a>",
             esc(&list.origin(front)),
-            esc(front.name())
+            esc(hub_core::layout::BRAND)
         )
     };
     let origins: serde_json::Map<String, serde_json::Value> = list
@@ -355,16 +358,6 @@ pub async fn headers(mut res: Response) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_site_title_with_a_placeholder_in_it_stays_text() {
-        let text = crate::sites::TEST_LIST
-            .replace(r#""title": "kblab""#, r#""title": "{{nav}}{{brand}}""#);
-        let list = crate::sites::SiteList::parse(&text, "https").unwrap();
-        let page = index_for(&list, "ops", None);
-        assert!(!page.contains("{{"), "a placeholder was left in the page");
-        assert_eq!(page.matches("id=\"tab-infra\"").count(), 1);
-    }
 
     /// The phone render harness (tests/agent-web/phone/render.mjs) serves exactly these pages and CSP.
     #[test]
