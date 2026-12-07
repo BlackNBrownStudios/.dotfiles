@@ -93,6 +93,9 @@ live_socket() {
   assert_line $'tmux\troot\tM-h\t\tselect-pane -L'
   assert_line $'tmux\tcopy-mode-vi\tcopy-mode-vi: v\tBegin a selection\t'
   refute_output --partial 'C-Space'
+  # The notes came from the one -F listing, so no table was asked for its -N.
+  run grep -c -- 'list-keys -N' "$FX/tmux.log"
+  assert_output 0
 }
 
 @test "a tmux with no list-keys -F gives the same rows, its notes read from -N per table" {
