@@ -564,7 +564,9 @@ pub const FOLD_ROWS: usize = 50;
 /// - Judges' two verdict tables share Log's tab: at 20 each the fixture drew 2,707 px
 ///   (2026-11-18), so 18.
 /// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
-/// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
+/// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200; an
+///   opened run's jobs page as Jobs, so a matrix run is one page and its Steps fold, drawn from
+///   the same rows, lists every job.
 /// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;
 ///   an opened suite's tests page as its suites.
 pub const PAGE_ROWS: &[(&str, usize)] = &[

@@ -205,6 +205,8 @@ test("an opened run's Jobs are a table of their own under the j keys, which a se
   assert.equal(run("st.views.infra"), "jq=class%3Ahosted");
   assert.equal(run("bld.q"), undefined, "the Runs table did not re-read");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
+  assert.equal(run("st.views.infra"), "", "closing the run drops its Jobs view");
+  run("st.views.infra = 'jq=class%3Ahosted'");
   fire(runs, "click", { type: "click", target: brow(BKEY) });
   await settled();
   assert.equal(run("st.views.infra"), "", "opening a run starts its Jobs on the plain view");
@@ -739,10 +741,10 @@ test("opening a pipeline reads its detail then, and only then, and shows why, pu
   await settled();
   assert.deepEqual(asked, ["/api/pipelines/detail?repo=o%2Fplay&file=.github%2Fworkflows%2Ftest.yml&lrq=branch%3Amain"], "a search re-reads the detail with the lr keys");
   assert.match(pipes_.innerHTML, /<b>Purpose<\/b> Every test, nightly/, "and the detail stays drawn");
-  run("st.views.infra = ''");
-  // A click on the open row closes it.
+  // A click on the open row closes it and drops its Last runs view.
   fire(pipes_, "click", { type: "click", target: prowEl(KEY) });
   assert.doesNotMatch(pipes_.innerHTML, /wdet/);
+  assert.equal(run("st.views.infra"), "", "closing the pipeline drops its lr keys");
   pdetail = {};
 });
 

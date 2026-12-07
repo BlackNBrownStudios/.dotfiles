@@ -159,6 +159,26 @@ pub struct JobRow {
     pub steps_text: String,
 }
 
+/// A conclusion the Jobs and Last runs tables' `failed` chip holds: a failure, a time-out, a
+/// cancel or a run that never started.
+pub fn failed(conclusion: &str) -> bool {
+    matches!(
+        conclusion,
+        "failure" | "timed_out" | "cancelled" | "startup_failure"
+    )
+}
+
+impl JobRow {
+    /// Its conclusion, or `running` while it has none, as the page words it.
+    fn result(&self) -> &str {
+        if self.conclusion.is_empty() {
+            "running"
+        } else {
+            &self.conclusion
+        }
+    }
+}
+
 /// A job is the opened run's Jobs table (`hub_core::table`): agent-web serves it under the `j` view
 /// keys of `/api/builds/detail`. It keeps the workflow's own order until a header is clicked.
 impl Row for JobRow {
@@ -175,7 +195,7 @@ impl Row for JobRow {
         let secs = |s: Option<i64>| Val::from(s.map(|s| s as f64));
         match col {
             "job" => Val::word(&self.name),
-            "result" => Val::word(&self.conclusion),
+            "result" => Val::word(self.result()),
             "class" => Val::word(&self.class),
             "wait" => secs(self.wait),
             "took" => secs(self.took),
@@ -187,10 +207,7 @@ impl Row for JobRow {
 
     fn in_state(&self, state: &str) -> bool {
         match state {
-            "failed" => matches!(
-                self.conclusion.as_str(),
-                "failure" | "timed_out" | "cancelled" | "startup_failure"
-            ),
+            "failed" => failed(&self.conclusion),
             "running" => self.conclusion.is_empty(),
             "passed" => self.conclusion == "success",
             _ => true,
@@ -572,6 +589,11 @@ mod tests {
         );
         assert_eq!(names(View::new::<JobRow>("", "failed", "", "")), ["unit"]);
         assert_eq!(names(View::new::<JobRow>("", "running", "", "")), ["e2e"]);
+        assert_eq!(
+            names(View::new::<JobRow>("result:running", "", "", "")),
+            ["e2e"],
+            "no conclusion is worded and found as running"
+        );
         assert_eq!(
             names(View::new::<JobRow>("playmode", "", "", "")),
             ["unit"],

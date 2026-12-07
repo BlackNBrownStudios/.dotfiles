@@ -142,7 +142,7 @@ pub const JOBS_PRE: &str = "j";
 /// controls that drew them.
 fn detail_view(d: &RunDetail, view: &View, page: usize) -> Result<String, String> {
     let (mut rows, mut t) = view.summary(&d.jobs);
-    table::page(&mut rows, &mut t, page, layout::page_rows("run/jobs"));
+    table::page(&mut rows, &mut t, page, layout::page_rows("jobs"));
     let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
     v["jobs"] = serde_json::json!(rows);
     v["jobs_table"] = serde_json::json!(t);

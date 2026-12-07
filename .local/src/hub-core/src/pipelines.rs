@@ -254,7 +254,7 @@ impl Row for DetailRun {
 
     fn in_state(&self, state: &str) -> bool {
         match state {
-            "failed" => matches!(self.result(), "failure" | "timed_out" | "startup_failure"),
+            "failed" => crate::run_detail::failed(self.result()),
             "passed" => self.result() == "success",
             _ => true,
         }

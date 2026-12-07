@@ -97,16 +97,16 @@ pub async fn detail(
 pub const RUNS_PRE: &str = "lr";
 
 /// The opened pipeline with its last runs cut to `view`: `runs` is the page of rows, `runs_table`
-/// the controls that drew them, its `links` each row's run page.
+/// the controls that drew them with each row's run page in `links`. At most `DETAIL_RUNS` come, so
+/// the page size (the default) never cuts them.
 fn detail_view(d: &Detail, view: &View, page: usize) -> Result<String, String> {
     let (mut rows, mut t) = view.summary(&d.runs);
     hub_core::table::page(
         &mut rows,
         &mut t,
         page,
-        hub_core::layout::page_rows("pipeline/runs"),
+        hub_core::layout::page_rows("pipelines"),
     );
-    t.links = hub_core::table::links(&rows);
     let mut v = serde_json::to_value(d).map_err(|e| e.to_string())?;
     v["runs"] = serde_json::json!(rows);
     v["runs_table"] = serde_json::json!(t);

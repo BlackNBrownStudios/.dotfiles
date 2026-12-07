@@ -29,6 +29,8 @@ const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
 // An opened run's Jobs (hub_core::run_detail::JobRow), served by /api/builds/detail as `jobs` and
 // `jobs_table` under the `j` keys. The Runs table's open row and the run's own page each keep one.
 const RJOBS_PRE = "j";
+// Drop an opened table's view keys from the infra query, so the next one it opens starts clean.
+const ciClear = (pre) => setQuery(tblSet(st.views.infra, { q: "", s: "", sort: "", dir: "", pg: "" }, pre));
 const RJOBS_HINT = "search a job or a step, or result:failure class:pool";
 const RJOB_COLS = { job: ["job"], result: ["result"], class: ["class"], wait: ["wait", "n"], took: ["took", "n"], cost: ["cost", "n"], runner: ["runner"] };
 
@@ -89,7 +91,7 @@ function runsTable(o) {
 
   async function openRun(key, r) {
     t.sel = key;
-    setQuery(tblSet(st.views[o.tab], { q: "", s: "", sort: "", dir: "", pg: "" }, RJOBS_PRE));
+    ciClear(RJOBS_PRE);
     const read = readRun(t, r);
     t.render();
     await read;
@@ -108,7 +110,7 @@ function runsTable(o) {
     const tr = x.closest("tr.br");
     if (!tr) return;
     const key = tr.dataset.bkey;
-    if (t.sel === key) { t.sel = null; t.log = null; t.detail = null; t.jobLog = null; t.render(); return; }
+    if (t.sel === key) { t.sel = null; t.log = null; t.detail = null; t.jobLog = null; ciClear(RJOBS_PRE); t.render(); return; }
     const r = (t.data.rows || []).find((y) => bldKey(y) === key);
     if (r) openRun(key, r);
   });
@@ -282,7 +284,7 @@ const refreshRunPage = coalesce(async () => {
 function showRunPage() {
   const id = ciRunId(), moved = id !== runst.id;
   // Leaving a run's page drops its Jobs view; a link or reload onto one keeps the URL's.
-  if (moved && runst.id) setQuery(tblSet(st.views.infra, { q: "", s: "", sort: "", dir: "", pg: "" }, RJOBS_PRE));
+  if (moved && runst.id) ciClear(RJOBS_PRE);
   if (moved) Object.assign(runst, runFresh(id));
   if (id) runFeed.show(moved);
 }
@@ -464,7 +466,7 @@ function pipDetail(r, o) {
 
 async function openPipeline(key, r) {
   pip.sel = key;
-  setQuery(tblSet(st.views.infra, { q: "", s: "", sort: "", dir: "", pg: "" }, PRUN_PRE));
+  ciClear(PRUN_PRE);
   const o = pip.detail = { key, r, d: null };
   pip.render();
   await readPipeline(o);
@@ -484,7 +486,7 @@ $("ci-pipelines").addEventListener("click", (e) => {
   const tr = x.closest("tr.pipr");
   if (!tr) return;
   const key = tr.dataset.pkey;
-  if (pip.sel === key) { pip.sel = null; pip.detail = null; pip.render(); return; }
+  if (pip.sel === key) { pip.sel = null; pip.detail = null; ciClear(PRUN_PRE); pip.render(); return; }
   const r = (pip.data.rows || []).find((y) => pipKey(y) === key);
   if (r) openPipeline(key, r);
 });
