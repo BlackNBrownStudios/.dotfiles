@@ -684,7 +684,9 @@ load 'common'
   export ASK_ROOT="$HOME/.agent/asks"
   mkdir -p "$ASK_ROOT/demo"
   echo wip > "$SANDBOX/wt/notes.txt"
-  # negative control: no ask, dirty work left idle an hour is STALLED
+  git -C "$SANDBOX/wt" add notes.txt
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q -m 'more work'
+  # negative control: no ask, a commit after the merged PR left idle an hour is STALLED
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   assert_success
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
@@ -705,7 +707,7 @@ load 'common'
   printf 'id: Pk2\nstatus: pending\nsession: s1\nclaude_session: sid-9\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/Pk2.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .reason <<<"$output")" = '2 pending ask(s)' ]
-  # answered, both: the dirty work is STALLED again
+  # answered, both: the unlanded commit is STALLED again
   sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/demo/Pk1.md" "$ASK_ROOT/demo/Pk2.md"
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = STALLED ]
