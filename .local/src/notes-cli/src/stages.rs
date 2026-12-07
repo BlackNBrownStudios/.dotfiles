@@ -263,6 +263,11 @@ mod tests {
     }
 
     #[test]
+    fn a_dispatch_gate_holding_work_back_is_a_registered_skipped_step() {
+        assert_eq!(Registry::fixture().check("dispatch", "skipped"), Ok(()));
+    }
+
+    #[test]
     fn each_stage_names_its_hold_and_an_unknown_stage_has_none() {
         let r = Registry::fixture();
         for s in ["intake", "promote", "dispatch", "land"] {
