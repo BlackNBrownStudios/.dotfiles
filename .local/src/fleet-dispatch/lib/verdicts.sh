@@ -16,6 +16,7 @@ judge() {
   # Within a round a cleanup row goes first, and rank already puts it first in its project; ahead of
   # the rounds it took every slot from a project with no cleanup (review of #1222).
   rules=$(policy_rules) caps=$(capability_names)
+  # bounded: a numeric setting
   cands=$(jq -sc --argjson max "$DISPATCH_JUDGE_MAX" "$RANK_JQ"'
       rank | to_entries | group_by(.value.project)
       | map(to_entries | map({round: .key, i: .value.key, row: .value.value})) | flatten
@@ -101,15 +102,16 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
   if [ "$rc" != 0 ]; then JUDGE_WHY="call failed (exit $rc)${err:+: $err}"; return "$rc"; fi
   # The reply is the schema's one object (SCHEMA in the agent's conf); prose yields no verdicts.
   JUDGE_VERDICTS=$(jq -c '.verdicts[]?' <<<"$out" 2>/dev/null |
+    # bounded: one line per policy rule; one cap per rule
     jq -c --arg at "$(date -Iseconds)" --arg sig "$(policy_sig)" --arg call "$2" --argjson rules "$3" --argjson caps "$4" \
-      --argjson c "$(jq -sc 'map({k: ([.project, .lane, .key] | tostring), line, dsig})' <<<"$1")" '
+      --slurpfile c <(printf '%s\n' "$(jq -sc 'map({k: ([.project, .lane, .key] | tostring), line, dsig})' <<<"$1")") '
       select(type == "object"
         and (.project | type) == "string" and (.lane | type) == "string"
         and (.key | type) == "string" and (.verdict == "dispatch" or .verdict == "skip"))
-      | ([.project, .lane, .key] | tostring) as $k | select(any($c[]; .k == $k))
+      | ([.project, .lane, .key] | tostring) as $k | select(any($c[0][]; .k == $k))
       | {project, lane, key, tier, size, area, clear, agent_only, capability: ((.capability // "") as $cap | if any($caps[]; . == $cap) then $cap else "" end), verdict, rule, reason, at: $at,
-         policy: $sig, line: ([$c[] | select(.k == $k) | .line] | first),
-         dsig: ([$c[] | select(.k == $k) | .dsig] | first), judge_call: $call}
+         policy: $sig, line: ([$c[0][] | select(.k == $k) | .line] | first),
+         dsig: ([$c[0][] | select(.k == $k) | .dsig] | first), judge_call: $call}
       | . as $v | if any($rules[]; . == $v.rule) then $v
         else {project, lane, key, verdict: "error", reason: "rule \(.rule // "" | tojson) is not in the policy",
               at, policy, line, judge_call} end')
@@ -120,6 +122,7 @@ There are $n rows above. Return exactly $n verdicts in the structured output, on
 # one of the policy's ids and each `capability` one of the names. The rule enum: "(stage)" (now stage-limit),
 # copied with the policy's parentheses, was an error verdict on 2026-11-14 that kept runner-score red for a day.
 judge_schema() {
+  # bounded: a number, flag or timestamp; one line per policy rule; one cap per rule
   jq --argjson n "$1" --argjson rules "$2" --argjson caps "$3" '.properties.verdicts += {minItems: $n, maxItems: $n}
     | if ($rules | length) > 0 then .properties.verdicts.items.properties.rule += {enum: $rules} else . end
     | if .properties.verdicts.items.properties.capability then .properties.verdicts.items.properties.capability += {enum: $caps} else . end' "$DISPATCH_SCHEMA"
@@ -135,8 +138,8 @@ capability_names() {
 
 # judge_missing <rows> <verdicts> -> each of <rows> no verdict line names.
 judge_missing() {
-  jq -c --argjson got "$(jq -sc 'map([.project, .lane, .key] | tostring)' <<<"$2")" \
-    'select(([.project, .lane, .key] | tostring) as $k | any($got[]; . == $k) | not)' <<<"$1"
+  jq -c --slurpfile got <(printf '%s\n' "$(jq -sc 'map([.project, .lane, .key] | tostring)' <<<"$2")") \
+    'select(([.project, .lane, .key] | tostring) as $k | any($got[0][]; . == $k) | not)' <<<"$1"
 }
 
 # size_back <candidates> <verdicts> -- tag each unsized row (with an id) the judge sized with that
@@ -446,6 +449,7 @@ cmd_suggest() {
   load_gates; load_pool_idle
   cands=$(SUGGEST=1 VERDICTS=/dev/null cmd_candidates)
   [ -n "$cands" ] || { [ "${1:-}" = --json ] || echo "suggest: no open agent row"; return 0; }
+  # bounded: the ids of queued triage rows, capped by the triage lane's in-flight limit; project area names, one per project; one line per dispatch policy rule
   jq -sc --argjson triage_queued "$(triage_queued_json "$cands")" --arg sig "$(policy_sig)" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --slurpfile v <(latest_verdicts) \
     --argjson busy "$(busy_areas)" "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
@@ -488,6 +492,7 @@ candidates_write() {
 # (judged_keys skips errors); with no other, the error shows.
 latest_verdicts() {
   [ -f "$VERDICTS" ] || return 0
+  # bounded: a numeric setting
   jq -cRn --argjson tries "$DISPATCH_FIX_TRIES" --arg cut "$(skip_cut)" "$IN_FORCE_JQ"'[inputs | fromjson? | objects] | group_by([.project, .lane, .key])[]
     | in_force($tries; $cut) | ((map(select(.verdict != "error")) | last) // last) | values' "$VERDICTS" 2>/dev/null
 }

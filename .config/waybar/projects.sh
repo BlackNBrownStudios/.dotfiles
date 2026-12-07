@@ -44,6 +44,7 @@ JQ_PANGO='
   def paint($c): "<span color=\"\($c)\">\(.)</span>";
   def pad($n): . + (" " * ([$n - length, 0] | max));
   def lpad($n): (" " * ([$n - length, 0] | max)) + .;'
+# bounded: a numeric setting
 body="$(jq -r --arg g "$C_GRN" --arg y "$C_YEL" --arg r "$C_RED" --arg d "$C_DIM" --argjson top "$AREAS" "$JQ_PANGO"'
   def rank: {"prod": 0, "beta": 1, "alpha": 2, "dev": 3, "draft": 4}[.stage] // 5;
   # hub_core::projects::state, painted by its state_level; flow and parked have none.

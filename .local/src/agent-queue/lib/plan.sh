@@ -414,6 +414,7 @@ phases_resolve() {
   keys="$(fm_get "$f" phase_keys)" plan="$(fm_get "$f" plan)"
   [ -n "$keys" ] && [ -f "$plan" ] || return 0
   cur="$(fm_get "$f" phases)" slug="$(fm_get "$f" slug)"
+  # bounded: a number, flag or timestamp
   now="$(plan_phase_list "$plan" | jq -r --argjson k "$keys" "$PHASE_KEY_JQ"' . as $l
     | [$k[] | phase_key as $w | ($w | phase_label) as $lab
        | [$l[] | select((.name | phase_key) == $w)]
@@ -457,6 +458,7 @@ phase_after() {
     [ -n "${AQ_RESOLVE_QUIET-}" ] || echo "agent-queue: $slug: after: is kept, as the markers of $plan do not parse: ${groups##*agent-queue: }" >&2
     return 1
   fi
+  # bounded: a number, flag or timestamp
   want="$(jq -r --argjson n "$first" '. as $g
     | [range(length) | select(any($g[.].phases[]; . == $n))] | first
     | if . == null then "?" else . as $i | $g[$i].dep

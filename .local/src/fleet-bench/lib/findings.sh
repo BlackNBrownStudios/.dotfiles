@@ -80,7 +80,8 @@ cmd_health() {
 finding_limits() {
   local file='{}'
   [ -r "$KPI_THRESHOLDS" ] && file=$(kpi_lines | grep -E '^finding_[a-z_]+=' | kv_json)
-  jq -cn --argjson d "$FINDING_DEFAULTS" --argjson f "$file" '$d + ($f | with_entries(select(.value != null)))'
+  # bounded: one number per finding key
+  jq -cn --argjson d "$FINDING_DEFAULTS" --slurpfile f <(printf '%s\n' "$file") '$d + ($f[0] | with_entries(select(.value != null)))'
 }
 
 # finding_facts <now> -> everything the rules read, as one object; a source that could not be read is
@@ -90,8 +91,10 @@ finding_facts() {
   s0=$(prom_snapshot "$t" match) && s1=$(prom_snapshot $((t - FINDING_SAMPLE_S))) && s2=$(prom_snapshot $((t - 2 * FINDING_SAMPLE_S))) \
     || s0='null' s1='null' s2='null'
   merges=$(merge_rows "$t")
+  # bounded: arithmetic, one number; a number, flag or timestamp
   live=$(jq -c --argjson since $((t - 86400)) --argjson t "$t" \
     'select(.epoch > $since and .epoch <= $t and (.bucket == "WORKING" or .bucket == "STALLED")) | {epoch, project}' <(progress_cat)) || return 1
+  # bounded: a number, flag or timestamp; a numeric setting
   jq -cn --argjson t "$t" --argjson s0 "$s0" --argjson s1 "$s1" --argjson s2 "$s2" --rawfile m <(printf '%s\n' "$merges") \
       --argjson every "$FINDING_SAMPLE_S" --slurpfile p <(printf '%s\n' "$live") '
     def avg_live($span): map(select(.epoch > $t - $span)) | length * $every / $span;
@@ -114,6 +117,7 @@ def own_slots($a; $pool; $fu): ($a["cc:pool_slots"][$pool]) as $s | if $s != nul
 
 # finding_rows <facts> -> one object per rule firing now. Pure: the same facts give the same rows.
 finding_rows() {
+  # bounded: the finding limits, one number per key; the required finding names, a handful
   jq -c --argjson l "$(finding_limits)" --argjson required "$FINDING_REQUIRED" "$JQ_LIB$FINDING_JQ"'
     def pct: . * 100 | round;
     def row($rule; $scope; $class; $numbers; $window; $source; $conclusion; $cost):
@@ -189,6 +193,7 @@ finding_rows() {
 finding_stamp() {
   local t="$1" prior=/dev/null
   [ -s "$FINDINGS" ] && prior=$FINDINGS
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
   jq -c --argjson t "$t" --argjson l "$(finding_limits)" --slurpfile p "$prior" "$JQ_LIB"'
     ($p | map(select(.epoch < $t and .epoch >= $t - $l.finding_clear_min * 60)) | group_by([.rule, .scope])
      | map(max_by(.epoch) | {key: "\(.rule)/\(.scope)", value: .}) | from_entries) as $last
@@ -223,8 +228,10 @@ findings_open() {
   [ -s "$FINDINGS" ] && store=$FINDINGS
   last=$(cat "$FINDINGS_PASS" 2>/dev/null)
   if [ $((t - ${last:-0})) -gt "$(jq '.finding_clear_min * 60 | floor' <<<"$limits")" ]; then
+    # bounded: a number or flag with a null or zero default
     finding_blind sampler "findings.last" "no evaluation since $(jq -rn --argjson e "${last:-0}" "$JQ_LIB"'$e | if . == 0 then "ever" else hm end'), so this list is not current" | finding_stamp "$t"
   fi
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
   jq -cn --argjson t "$t" --argjson l "$limits" --slurpfile f "$store" '
     $f | map(select(.epoch <= $t)) | group_by([.rule, .scope]) | map(max_by(.epoch))
     | map(select($t - .epoch <= $l.finding_clear_min * 60))
@@ -252,6 +259,7 @@ cmd_respond() {
     return 2
   fi
   mkdir -p "$DIR"
+  # bounded: a number, flag or timestamp
   jq -cn --argjson t "$(now)" --arg f "$fact" --arg a "$actor" --arg x "$action" --arg r "$ref" \
     '{epoch: $t, fact: $f, actor: $a, action: $x, ref: $r}' >> "$RESPONSES"
 }
@@ -264,6 +272,7 @@ loop_episodes() {
   local f=/dev/null r=/dev/null
   [ -s "$FINDINGS" ] && f=$FINDINGS
   [ -s "$RESPONSES" ] && r=$RESPONSES
+  # bounded: a number, flag or timestamp; the finding limits, one number per key
   jq -cn --argjson t "$1" --argjson since "$2" --argjson l "$(finding_limits)" --slurpfile f "$f" --slurpfile r "$r" '
     ($r | map(select(.epoch <= $t)) | group_by(.fact) | map({key: .[0].fact, value: .}) | from_entries) as $resp
     | $f | map(select(.decision_class != "report" and .episode >= $since and .epoch <= $t)) | group_by(.fact)[]
@@ -286,6 +295,7 @@ cmd_loop() {
   if [ "${1:-}" = --json ]; then [ -z "$rows" ] || printf '%s\n' "$rows"; return 0; fi
   # The daily briefing's Needs you line: one sentence per dark episode still firing, nothing when none.
   if [ "${1:-}" = --firing ]; then
+    # bounded: a number, flag or timestamp
     [ -z "$rows" ] || jq -rs --argjson t "$t" 'sort_by(.episode)[] | select(.dark and .open)
       | "Finding \(.fact) has been yours for \((($t - .human_at) / 60) | floor)m and still fires, with nothing done but a page. Run fleet-bench loop."' <<<"$rows"
     return 0

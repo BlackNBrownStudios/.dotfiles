@@ -4,6 +4,7 @@
 
 # runs_now <item json> -- the item is urgent or a fresh ask (ASK_JQ).
 runs_now() {
+  # bounded: an epoch second or a count; a numeric setting
   jq -e --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ runs_now(\$now; \$h)" <<<"$1" >/dev/null 2>&1
 }
 
@@ -16,6 +17,7 @@ runs_now() {
 # Input jq cannot read is named and passed on in queue order, so the pass says why it is unsorted.
 pass_order() {
   [ -n "$1" ] || return 0
+  # bounded: a number, flag or timestamp; an epoch second or a count; a numeric setting
   jq -sc --argjson n "$(red_floor_slots)" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     def has($t): (" " + (.tags // "") + " ") | contains(" \($t) ");
     ([.[] | select(has("red"))] | sort_by(has("watch") | not) | .[:$n]) as $reds
@@ -33,6 +35,7 @@ runs_now_label() { if [ "$(jq -r .priority <<<"$1")" = urgent ]; then echo urgen
 
 lane_cached() {
   awk -F'\t' -v d="$(date +%F)" -v s="$1" '$1 == d && $2 == s { print $3; exit }' "$LANE_CACHE" 2>/dev/null |
+    # bounded: a numeric setting
     jq -c --argjson ttl "$LANE_FALLBACK_TTL" 'select(.by != "fallback" or now - (.cached_at // 0) < $ttl)' 2>/dev/null
 }
 
@@ -363,12 +366,13 @@ pick_item() {
 # never one, nor another fleet worker's (park is local; one here under its own name is local), nor another harness's (park exits a Claude), nor
 # one preempted in the last DISPATCH_PREEMPT_REST minutes (preempted_lately, in preempt_for).
 preempt_victims() {
-  agent-queue list --json --state active 2>/dev/null | jq -sr --argjson u "$1" --arg me "${FLEET_HOST:-}" \
+  # bounded: an epoch second or a count; a numeric setting
+  agent-queue list --json --state active 2>/dev/null | jq -sr --slurpfile u <(printf '%s\n' "$1") --arg me "${FLEET_HOST:-}" \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     map(select(.state != "queued" and .by == "dispatch" and ((.host // "") | . == "" or . == $me)
         and (.agent // "claude") == "claude" and (runs_now($now; $h) | not)
         and ((.session // "") | index(":")) != null))
-    | sort_by([(if (.weight // "light") == "heavy" then 2 else 1 end) >= $u,
+    | sort_by([(if (.weight // "light") == "heavy" then 2 else 1 end) >= $u[0],
                ({"high": 1, "normal": 2, "low": 3}[.priority // "high"] // 1), (.started // "")]) | reverse
     | .[] | (.session | index(":")) as $i | "\(.slug) \(.session[:$i]) \(.session[$i + 1:]) \(.sessions // "")"' 2>/dev/null
   return 0

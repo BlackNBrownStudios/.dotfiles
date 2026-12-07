@@ -9,6 +9,7 @@
 sample_rows() {
   local t="$1" kept
   kept="$(grep -v '^#' "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/kept.jq")" || return 1
+  # bounded: a number, flag or timestamp
   $BENCH_SESSIONS_CMD "$STATE_FILE" "$t" | jq -c --argjson t "$t" "$JQ_LIB$kept"'
     select(type == "object" and (.session_id // "") != "" and (.bucket | IN("NIGHTLY", "CHECKOUT", "SHARED") | not))
     | {epoch: $t, at: ($t | iso), session_id, target, project, bucket,
@@ -24,6 +25,7 @@ new_estimates() {
   local t="$1" est="$ESTIMATES" sc="$SCORES"
   [ -s "$est" ] || est=/dev/null
   [ -s "$sc" ] || sc=/dev/null
+  # bounded: a number, flag or timestamp; a numeric setting
   jq -cn --argjson t "$t" --argjson def "$BENCH_DEFAULT_PHASE_MIN" --argjson minb "$BENCH_BASIS_MIN_N" \
      "${CAL_ARGS[@]}" --slurpfile p <(progress_cat) --slurpfile e "$est" --slurpfile s "$sc" "$JQ_LIB"'
     ($p | group_by(.session_id) | map({key: .[0].session_id,
@@ -273,6 +275,7 @@ cmd_accuracy() {
 # nudges and escalations (a flag turning on), peak context, first and last sample.
 window_stats() {
   local t="$1"
+  # bounded: a number, flag or timestamp; arithmetic, one number
   jq -cn --argjson since "${2:-$(( t - BENCH_WINDOW_H * 3600 ))}" --argjson cap $(( BENCH_GAP_CAP_MIN * 60 )) \
      --slurpfile p <(progress_cat) '
     $p | map(select(.epoch >= $since)) | group_by(.session_id) | .[] | sort_by(.epoch) | . as $r
@@ -295,7 +298,8 @@ window_stats() {
 bench_prom() {
   local t="$1" pl="$2" kpis
   kpis=$(kpi_now "$t") || kpis='{}'
-  jq -rn --arg win "$BENCH_WINDOW_H" --argjson pl "$pl" --slurpfile w <(window_stats "$t") --argjson k "$kpis" \
+  # bounded: a number, flag or timestamp
+  jq -rn --arg win "$BENCH_WINDOW_H" --slurpfile pl <(printf '%s\n' "$pl") --slurpfile w <(window_stats "$t") --argjson k "$kpis" \
      --slurpfile or <(oldest_requested "$t") --slurpfile pd <(prio_defaults) --arg vitals "$BENCH_VITALS" "$JQ_LIB$PROM_JQ$VITALS_JQ"'
     def h: . / 60 * 100 | round / 100;
     gauge("agent_bench_waiting_hours"; "Hours sessions sat in NEEDS over the last \($win)h.";
@@ -314,17 +318,17 @@ bench_prom() {
       gauge("agent_bench_vital"; "The front-page KPIs from BENCH_VITALS, by the question each answers; the value is its row. Read each one from agent_bench_kpi.";
         vitals($vitals) | to_entries[] | [{question: .value.question, kpi: .value.kpi}, .key]),
       gauge("agent_chain_wip"; "Items at each step (a stage-registry state) of the work chain now, from the state files, and at each stage that counts one: dispatch what could start.";
-        ($pl.steps[] | [{step}, .wip]), ($pl.stages[]? | [{stage}, .wip])),
+        ($pl[0].steps[] | [{step}, .wip]), ($pl[0].stages[]? | [{stage}, .wip])),
       gauge("agent_chain_age_ratio"; "Each step'"'"'s age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.";
-        $pl.steps[] | [{step}, .ratio]),
+        $pl[0].steps[] | [{step}, .ratio]),
       gauge("agent_chain_score"; "Each step'"'"'s or stage'"'"'s measure over its bound (fleet-bench pipeline): a step'"'"'s age p90 or the minutes dispatch has been held; 1 or more is over.";
-        ($pl.steps[] | [{step}, .score]), ($pl.stages[]? | [{stage}, .score])),
+        ($pl[0].steps[] | [{step}, .score]), ($pl[0].stages[]? | [{stage}, .score])),
       gauge("agent_chain_moves"; "Items each step took in and let out over the last hour, from the record.";
-        $pl.steps[] | {step} as $l | (["in", .in_1h], ["out", .out_1h]) | [$l + {dir: .[0]}, .[1]]),
+        $pl[0].steps[] | {step} as $l | (["in", .in_1h], ["out", .out_1h]) | [$l + {dir: .[0]}, .[1]]),
       gauge("agent_chain_drift"; "Queue items the record and the queue folders place at different steps.";
-        [{}, $pl.drift]),
+        [{}, $pl[0].drift]),
       gauge("agent_chain_inbox_drift"; "Lines the record holds in the inbox step against the lines the outbox and every ## Inbox hold, apart.";
-        [{}, $pl.inbox_drift])'
+        [{}, $pl[0].inbox_drift])'
 }
 
 # projects_prom -> the fleet_projects.prom lines: each project's state and its open release window,
@@ -334,15 +338,15 @@ bench_prom() {
 projects_prom() {
   local cards
   cards=$(timeout "$BENCH_HUB_TIMEOUT_S" $BENCH_HUB_PROJECTS_CMD 2>/dev/null | jq -ce '.cards | arrays') || return 1
-  jq -rn --argjson c "$cards" "$PROM_JQ"'
+  jq -rn --slurpfile c <(printf '%s\n' "$cards") "$PROM_JQ"'
     gauge("agent_project_state"; "Each project'"'"'s state from hub_core::projects::state (stages.md, Project state); the value is always 1.";
-      $c[] | select((.state // "") != "") | [{project: .name, state: .state}, 1]),
+      $c[0][] | select((.state // "") != "") | [{project: .name, state: .state}, 1]),
     gauge("agent_project_window_rows"; "Rows of each project'"'"'s open release window by kind: committed at open, delivered, carried (committed and still open), dropped, interrupted.";
-      $c[] | select(.window != null) | .window as $w | {project: .name, version: $w.version} as $l
+      $c[0][] | select(.window != null) | .window as $w | {project: .name, version: $w.version} as $l
       | (["committed", $w.committed], ["delivered", $w.delivered], ["carried", $w.open], ["dropped", $w.dropped], ["interrupted", $w.interrupted])
       | [$l + {kind: .[0]}, .[1]]),
     gauge("agent_project_window_days_left"; "Days until the open window'"'"'s due day; negative once it has passed, no series when it has no due day.";
-      $c[] | select(.window != null) | [{project: .name, version: .window.version}, .window.days_left])'
+      $c[0][] | select(.window != null) | [{project: .name, version: .window.version}, .window.days_left])'
 }
 
 # after_merge_prom <now> -> the fleet_after_merge.prom lines: the hosts each after-merge apply item
@@ -356,12 +360,13 @@ after_merge_prom() {
   # the queue is thousands of items: filter them on stdin, never as an argument
   items=$(bench_read $BENCH_ALL_ITEMS_CMD --since "$(date -ud "@$since" +%F)" 2>/dev/null \
     | jq -cs 'map(select((.task // "") | test("(?m)^Roles: ")))') || return 1
-  jq -rn --argjson am "$items" --argjson since "$since" "$PROM_JQ"'
+  # bounded: a number, flag or timestamp
+  jq -rn --slurpfile am <(printf '%s\n' "$items") --argjson since "$since" "$PROM_JQ"'
     def hosts: ((.task // "") | [splits("\n") | select(startswith("Command: "))][0] // "" | capture("--limit (?<h>[^ ]+)").h // "all") | split(",")[];
     gauge("agent_after_merge_open_since_seconds"; "Epoch an open after-merge apply item was queued, per host its --limit names (all: every host); the drift it will apply is not ConvergenceDrift.";
-        $am[] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
+        $am[0][] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
       gauge("agent_after_merge_applied_seconds"; "Epoch an after-merge apply item closed ok, per host its --limit names (all: every host); a dry run older than it read the host before the apply.";
-        $am[] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
+        $am[0][] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
         | {project, item: .slug} as $l | hosts | [$l + {inventory_host: .}, $v])'
 }
 

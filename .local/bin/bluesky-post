@@ -102,7 +102,7 @@ token="$(jq -r '.accessJwt // empty' "$work/body")" did="$(jq -r '.did // empty'
 [ -n "$token" ] && [ -n "$did" ] || die "createSession returned no session"
 handle="$(jq -r --arg h "$handle" '.handle // $h' "$work/body")"
 
-jq -cn --arg r "$did" --argjson rec "$record" '{repo: $r, collection: "app.bsky.feed.post", record: $rec}' >"$work/post"
+jq -cn --arg r "$did" --slurpfile rec <(printf '%s\n' "$record") '{repo: $r, collection: "app.bsky.feed.post", record: $rec[0]}' >"$work/post"
 xrpc com.atproto.repo.createRecord "$work/post" "$token"
 uri="$(jq -r '.uri // empty' "$work/body")"
 [[ "$uri" == at://*/app.bsky.feed.post/* ]] || die "createRecord returned no post uri; check the profile"

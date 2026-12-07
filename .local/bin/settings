@@ -124,6 +124,7 @@ cmd_list() {
     done < <(settings_keys "$group")
     [[ -n "$lines" ]] || die "no setting${group:+ in group $group} in $SETTINGS_REGISTRY"
     if ((json)); then
+        # bounded: a numeric setting
         jq -Rn --argjson now "$NOW" --argjson stale "$SETTINGS_STALE_DAYS" --slurpfile reg "$SETTINGS_REGISTRY" --arg file "$SETTINGS_OVERRIDES" \
             --arg group "$group" --rawfile rows <(live_rows) '
             def num: if . == "" then null else tonumber? // null end;
@@ -351,6 +352,7 @@ cmd_stale() {
 # json_value KEY VALUE OLD -> VALUE as compact JSON of KEY's type: a list as an array when OLD (the
 # JSON it replaces) is one, else as a string
 json_value() {
+    # bounded: a number or flag with a null or zero default
     jq -cn --arg v "$2" --arg t "${_ST_TYPE[$1]}" --argjson old "${3:-null}" '
         if $t | IN("int", "float", "bool") then $v | fromjson
         elif ($old | type) == "array" then $v | split(",") else $v end'
@@ -411,7 +413,7 @@ promote_edit() {
             # ARG is a dot path, an array's element named by its `name` (SETTINGS_JQ_PATH); the line is the
             # first to hold the field at or after the step before it: its element's "name", its object's key
             pa=$(jq -c --arg p "$arg" "$SETTINGS_JQ_PATH"' path_of(.; $p)' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
-            old=$(jq -c --argjson p "$pa" 'if $p == null then null else getpath($p) end' "$f")
+            old=$(jq -c --slurpfile p <(printf '%s\n' "$pa") 'if $p[0] == null then null else getpath($p[0]) end' "$f")
             [[ "$old" != null ]] || { echo "it has no value at .$arg"; return 1; }
             jv=$(json_value "$key" "$val" "$old")
             anchor="\"${arg##*.}\":"
@@ -419,10 +421,12 @@ promote_edit() {
                 anchor=${arg%.*}; anchor=${anchor##*.}
                 if [[ "$(jq -r '.[-2] | type' <<< "$pa")" == number ]]; then anchor="\"name\": *\"$anchor\""; else anchor="\"$anchor\":"; fi
             fi
+            # bounded: one setting value
             json_line_edit "$f" "$anchor" "${arg##*.}" "\"${arg##*.}\": $jv" 'setpath($p; $v)' --argjson p "$pa" --argjson v "$jv" ;;
         default)
             old=$(jq -c --arg k "$key" '.settings[] | select(.key == $k) | .default' "$f" 2> /dev/null) || { echo "it is not JSON"; return 1; }
             jv=$(json_value "$key" "$val" "${old:-null}")
+            # bounded: one setting value
             json_line_edit "$f" "\"key\": \"${key//./\\.}\"" default "\"default\": $jv" \
                 '.settings |= map(if .key == $k then .default = $v else . end)' --arg k "$key" --argjson v "$jv" ;;
         conf)

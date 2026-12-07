@@ -160,15 +160,16 @@ emit() {
     esac
     uid="agent_${HOST_ID}_${kind}_${id}"
     base="agents/$HOST_ID/$kind/$id"
+    # bounded: a numeric setting
     jq -cn --arg name "$label" --arg uid "$uid" --arg eid "sensor.$eid" --arg t "$base" \
         --arg icon "$icon" --arg host "$HOST_ID" --arg hostname "$HOST_NAME" --argjson exp "$EXPIRE_AFTER" \
-        --argjson extra "$extra" '{
+        --slurpfile extra <(printf '%s\n' "$extra") '{
             name: $name, unique_id: $uid, default_entity_id: $eid,
             state_topic: $t, value_template: "{{ value_json.state }}",
             json_attributes_topic: $t, expire_after: $exp, icon: $icon,
             device: {identifiers: ["agent_fleet_\($host)"], name: "Agent fleet (\($hostname))",
                      manufacturer: "agentctl", model: "agent-mqtt-publish"}
-        } + $extra' | sed "s|^|homeassistant/sensor/$uid/config\t|"
+        } + $extra[0]' | sed "s|^|homeassistant/sensor/$uid/config\t|"
     printf '%s\t%s\n' "$base" "$state"
 }
 
@@ -192,6 +193,7 @@ load_watch_labels() {
 # stays for readers of the MQTT topic.
 watch_labels_json() {
     $LABELS_OK || { echo '{}'; return; }
+    # bounded: a number, flag or timestamp
     jq -cn --arg system "${W_SYSTEMS[$1]:-}" --argjson bookkeeping "${W_BOOKKEEPING[$1]:-false}" \
         '{system: $system, bookkeeping: $bookkeeping}
          + ($system | split(",") | map(select(length > 0) | {key: ("system_" + gsub("[^a-z0-9_]"; "_")), value: true}) | from_entries)'
@@ -423,11 +425,12 @@ read_cards() {
 sessions_summary() {
     local figs
     figs="$(jq -c '.figures // {}' <<< "${2:-null}" 2>/dev/null)" || figs='{}'
-    jq -c --argjson f "$1" --argjson n "$figs" '
+    # bounded: a number, flag or timestamp
+    jq -c --slurpfile f <(printf '%s\n' "$1") --argjson n "$figs" '
         {state: ($n.sessions_headline // null), working: ($n.sessions_working // null),
          attention: ($n.sessions_need_you // null),
-         buckets: ({unknown: 0} + $f.zero + ($f.counts // {})),
-         fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}'
+         buckets: ({unknown: 0} + $f[0].zero + ($f[0].counts // {})),
+         fleet_state_at: $f[0].at, main_red: $f[0].main_red, sessions: .}'
 }
 
 # runner_lines <conf> -> the runner's discovery and state lines (emit), from its conf and status file.
@@ -437,6 +440,7 @@ runner_lines() {
     st="$STATE_DIR/$name/status"
     state="$(kv "$st" state)"; updated="$(kv "$st" updated)"
     hand_fired "$f" && hand=true
+    # bounded: a number, flag or timestamp
     emit runner "$name" mdi:robot "$(jq -cn \
         --arg state "${state:-unknown}" \
         --arg project "$(kv "$st" project)" \
@@ -445,7 +449,7 @@ runner_lines() {
         --arg updated "$(iso "$updated")" --argjson updated_epoch "$(num "$updated")" \
         --argjson duration "$(last_run_secs "agentctl@$name.service")" \
         --arg outcome "$(cat "$STATE_DIR/$name/last-outcome" 2>/dev/null)" \
-        --argjson hand "$hand" \
+        --slurpfile hand <(printf '%s\n' "$hand") \
         --arg active "$(unit_prop "agentctl@$name.service" ActiveState)" \
         --arg next "$(iso_ts "$(unit_prop "agentctl-$name.timer" NextElapseUSecRealtime)")" \
         "$AGENT_VERDICT_JQ"'($outcome | verdict_class) as $class | {state: $state, project: $project, item: $item, detail: $detail,
@@ -454,7 +458,7 @@ runner_lines() {
           next_run: (if $next == "" then null else $next end),
           # Booleans, because mqtt2prom drops text: these are what Prometheus sees.
           # A hand-fired runner (no clock) keeps one old verdict: only its state can fail it.
-          failed: ($state == "error" or (($hand | not) and $class == "bad")),
+          failed: ($state == "error" or (($hand[0] | not) and $class == "bad")),
           # Waiting on a human is not a failure, but it is the one state worth a glance.
           blocked: ($state == "blocked" or $class == "wait"),
           running: ($active == "active" or $active == "activating"),
@@ -493,11 +497,12 @@ snapshot() {
         case "$f" in *.paused) paused=true; ws=PAUSED ;; esac
         # A paused watch is not polled on purpose, so it is never stale.
         [ "$paused" = false ] && watch_is_stale "$f" "$lr" && stale=true
+        # bounded: a number, flag or timestamp; the labels of one watch
         emit watch "$name" mdi:eye "$(jq -cn \
             --arg state "${ws:-NEW}" --argjson paused "$paused" --argjson stale "$stale" \
             --arg severity "$(watch_trip_level "$f" "$WSTATE")" \
             --arg since "$(iso "$since")" --argjson since_epoch "$(num "$since")" \
-            --arg lastrun "$(iso "$lr")" --argjson quarantined "$quarantined" --argjson labels "$(watch_labels_json "$name")" \
+            --arg lastrun "$(iso "$lr")" --slurpfile quarantined <(printf '%s\n' "$quarantined") --argjson labels "$(watch_labels_json "$name")" \
             '{state: $state, paused: $paused,
               since: (if $since == "" then null else $since end),
               last_run: (if $lastrun == "" then null else $lastrun end),
@@ -506,7 +511,7 @@ snapshot() {
               # catch-all reads mqtt_severity_rank to warn on a tripped low watch instead of going red.
               severity: $severity, severity_rank: {low: 1, normal: 2, high: 3, urgent: 4}[$severity],
               # A red its owner took on with an expiry: the rollup counts it a warning, not down.
-              quarantined: ($quarantined and ($state == "TRIP" or $state == "ERROR"))} + $labels')"
+              quarantined: ($quarantined[0] and ($state == "TRIP" or $state == "ERROR"))} + $labels')"
     done
 
     # Open asks: questions an agent is blocked on until the human answers.
@@ -573,12 +578,12 @@ snapshot() {
                            shepherd: [.sessions[] | select((.labels // []) | index("shepherd")) | .target],
                            main_red: [.main[]?.repo], counts: (.counts // {}), zero: (.counts // {} | map_values(0))}' \
             "$fleet" 2>/dev/null)" || buckets='{"at":null,"by":{},"shepherd":[],"main_red":[]}'
-        sessions="$(agent-panel list 2>/dev/null | jq -cR -s --argjson f "$buckets" '
+        sessions="$(agent-panel list 2>/dev/null | jq -cR -s --slurpfile f <(printf '%s\n' "$buckets") '
             [split("\n")[] | select(length > 0) | split("\t")
-             | select(.[0] as $t | ($f.shepherd // []) | index($t) | not)
+             | select(.[0] as $t | ($f[0].shepherd // []) | index($t) | not)
              | {target: .[0], glyph: .[1], project: .[2], title: .[3],
                 status: (if .[1] == "~" then "working" elif .[1] == "!" then "attention" else "idle" end),
-                bucket: ($f.by[.[0]] // null)}]')"
+                bucket: ($f[0].by[.[0]] // null)}]')"
         emit summary sessions mdi:console "$(sessions_summary "$buckets" "$cards" <<< "$sessions")" \
             '{"state_class":"measurement"}'
         # State is the group's most urgent status, so a widget or automation can key on it.

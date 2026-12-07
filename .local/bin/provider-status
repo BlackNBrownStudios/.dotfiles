@@ -47,8 +47,8 @@ verdict() {
     incident) rc=1 ;;
     unreachable) [ "$rc" = 0 ] && rc=2 ;;
   esac
-  jq -nc --arg name "$1" --arg kind "$2" --arg page "$3" --arg state "$4" --argjson incidents "$5" \
-    '{$name, $kind, $page, $state, $incidents}' >> "$tmp/rows"
+  jq -nc --arg name "$1" --arg kind "$2" --arg page "$3" --arg state "$4" --slurpfile incidents <(printf '%s\n' "$5") \
+    '{$name, $kind, $page, $state, $incidents[0]}' >> "$tmp/rows"
 }
 
 # incidents <kind> <url>: the feed's open incidents as a Statuspage-shaped JSON array on stdout

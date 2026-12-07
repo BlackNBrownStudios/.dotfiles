@@ -100,6 +100,7 @@ cmd_provider_holds() {
 provider_hold_scan() {
   local win now it slug src agent end ended hold file sessions reason key
   local -A seen=() keep=()
+  # bounded: a numeric setting
   win=$(jq -r --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '[.harnesses[] | select(.source != null) | .provider_hold_min // $d] | max // empty' "$HARNESSES" 2>/dev/null) || return 0
   [[ "$win" =~ ^[0-9]+$ ]] || return 0
   now=$(date +%s)
@@ -120,6 +121,7 @@ provider_hold_scan() {
     if [ "$reason" != - ]; then end=$reason; else end=$(item_end "$it"); fi
     [ -n "$end" ] || continue   # unread: asked again next pass
     hold=0
+    # bounded: a numeric setting
     [ "$end" != provider ] || hold=$(( ended + $(jq -r --arg h "$agent" --argjson d "$DISPATCH_PROVIDER_HOLD_MIN" '.harnesses[$h].provider_hold_min // $d' "$HARNESSES") * 60 ))
     keep[$key]="$src	$hold"
     [ "$hold" = 0 ] || logline "provider hold: $slug ended on a provider refusal, so $src takes no start until $(date -d "@$hold" "+%F %H:%M")"
@@ -300,7 +302,7 @@ cmd_backfill_end() {
 rollup_causes() {
   local fold
   fold="$(grep -v '^#' "$HERE/../lib/lane-runs.jq")" || return 1
-  jq -Rnr --arg since "$1" --argjson stamps "$2" "$fold"'
+  jq -Rnr --arg since "$1" --slurpfile stamps <(printf '%s\n' "$2") "$fold"'
     def words: ascii_downcase | gsub("[^a-z0-9]+"; " ") | ltrimstr(" ") | rtrimstr(" ") | split(" ") | .[0:4] | join(" ");
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
     [[inputs | fromjson? // empty | objects] | lane_runs[]
@@ -315,7 +317,7 @@ rollup_causes() {
                  else "are rejected for " + ($w | words) end | fit)}]
     | group_by(.cause)[]
     | . as $all | $all[0].cause as $c
-    | [$all[] | select(.ts > ($stamps[$c] // ""))] as $new
+    | [$all[] | select(.ts > ($stamps[0][$c] // ""))] as $new
     | select($new | length > 0)
     | ($all | map(.pair) | unique) as $pairs
     | ["trainee", $c, "fix(trainee): " + (if ($pairs | length) == 1 then $pairs[0] else "trainee" end) + " runs " + $c,
@@ -330,7 +332,7 @@ rollup_causes() {
 rollup_ends() {
   local items
   items=$(agent-queue list --json --state done --since "${1%%T*}" 2>/dev/null) || return 1
-  jq -sr --arg since "$1" --argjson stamps "$2" '
+  jq -sr --arg since "$1" --slurpfile stamps <(printf '%s\n' "$2") '
     def fit: if length <= 40 then . else .[0:40] | sub(" [^ ]*$"; "") end;
     [.[] | select((.outcome == "failed" or .outcome == "no-pr") and ((.finished // "")[0:19] >= $since))
       | {pair: ((.agent // "claude") + ":" + (.model // "-")), harness: (.agent // "claude"), ts: .finished[0:19],
@@ -339,7 +341,7 @@ rollup_ends() {
                  elif .outcome == "failed" then "fail with no reason recorded" else "close with no PR" end | fit)}]
     | group_by(.cause)[]
     | . as $all | $all[0].cause as $c
-    | [$all[] | select(.ts > ($stamps[$c] // ""))] as $new
+    | [$all[] | select(.ts > ($stamps[0][$c] // ""))] as $new
     | select($new | length > 0)
     | ($all | map(.pair) | unique) as $pairs
     | ["runs", $c, "fix(runs): " + (if ($pairs | length) == 1 then $pairs[0] else "fleet" end) + " runs " + $c,
@@ -354,7 +356,7 @@ rollup_ends() {
 # records one and files no row itself; this is the row.
 rollup_events() {
   [ -r "$LANE_EVENTS" ] || return 0
-  jq -Rnr --arg since "$1" --argjson stamps "$2" '
+  jq -Rnr --arg since "$1" --slurpfile stamps <(printf '%s\n' "$2") '
     [inputs | fromjson? // empty | select(type == "object" and (.event // "") != "")]
     | group_by([.lane, (.class // ""), (.candidate // "")])[] | last
     | select((.event == "demoted" or .event == "retired") and ((.ts // "")[0:19] >= $since) and (.lane != "trainee" or .event == "retired"))
@@ -365,7 +367,7 @@ rollup_events() {
        else "left lane " + .lane + " for " + .class end) as $what
     | ("model-lane promote " + (if .event == "retired" then "trainee --class - --candidate " + .candidate
         else .lane + (if (.class // "") != "" then " --class \u0027" + .class + "\u0027" else "" end) + (if (.candidate // "") != "" then " --candidate " + .candidate else "" end) end)) as $undo
-    | select((.ts[0:19]) > ($stamps[$who + " " + $what] // ""))
+    | select((.ts[0:19]) > ($stamps[0][$who + " " + $what] // ""))
     | ["lane", $who + " " + $what, ("fix(model-lane): " + $who + " " + $what)[0:72], 1, $who + " 1", ((.candidate // .lane) | split(":")[0]),
        (.why + ". Undo: " + $undo)] | @tsv' "$LANE_EVENTS"
 }
@@ -582,6 +584,7 @@ item_end() {
     claude) item_claude_end "$1" ;;
     codex)
       read -r _ f < <(item_rollout "$1") && [ -n "$f" ] || return 0
+      # bounded: a number or flag with a null or zero default
       jq -rs --argjson timeout_s "${t:-0}" -f "$CODEX_ROLLOUT_JQ" "$f" 2>/dev/null ;;
   esac
 }
@@ -615,6 +618,7 @@ item_oc_end() {
       rows=$(sqlite3 -readonly -json "$db" "SELECT type, time_created, time_updated, json_extract(data, '\$.finish') AS finish,
         json_extract(data, '\$.error.type') AS etype FROM session_message WHERE session_id = '$id' ORDER BY seq" 2>/dev/null) || continue
       [ -n "$rows" ] || continue
+      # bounded: a number, flag or timestamp
       why=$(jq -r --argjson timeout_s "$2" -f "$OC_SESSION_JQ" <<<"$rows" 2>/dev/null)
       [ -z "$why" ] || { echo "$why"; return 0; }
     done < <(printf '%s\n' "$OC_DB"; harness_run_dbs "$HARNESSES")
@@ -627,6 +631,7 @@ item_agy_end() {
   local id why
   for id in $(jq -r '(.sessions // "") | split(" ") | reverse | .[]' <<<"$1"); do
     [[ "$id" =~ ^agy_[0-9]+$ ]] && [ -r "$AGY_RUNS/$id.jsonl" ] || continue
+    # bounded: a number, flag or timestamp
     why=$(jq -rnR --argjson timeout_s "$2" -f "$AGY_RESULT_JQ" "$AGY_RUNS/$id.jsonl" 2>/dev/null)
     [ -z "$why" ] || { echo "$why"; return 0; }
   done
@@ -659,6 +664,7 @@ canary_top_up() {
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
   # A canary the project share holds is not counted: it cannot start, so it keeps no lane busy.
   share_state
+  # bounded: one row per project, the share table
   have=$(agent-queue list --json --state queued 2>/dev/null | jq -s --argjson s "$SHARE_STATE" "$SHARE_JQ"'[.[] | select(canary_item) | select(share_held($s) | not)] | length') || have=
   [[ "$have" =~ ^[0-9]+$ ]] || { say "canary top-up: the queue is unreadable, so none is queued"; return 0; }
   live=$(live_canaries | grep -c . || true)

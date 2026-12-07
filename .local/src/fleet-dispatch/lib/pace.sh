@@ -9,6 +9,7 @@
 # Why: read as a string, it matched nobody, and 11 heavy landing waiters plus a NEEDS one held 24 of 25 units
 # while 49 items waited (queue-age red, ar-4554).
 freed_item() {
+  # bounded: an epoch second or a count
   [ -n "${FREED_ITEMS+set}" ] || FREED_ITEMS=$(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" "$WAITS_JQ"'
     select($now - (.generated_epoch // 0) <= $fresh) | .sessions[] | select(frees) | .item
     | if type == "object" then select((.is // "own") | IN("own", "here")) | (.slug, (.also // [])[]) else . end
@@ -102,6 +103,7 @@ pace_target() {
   else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
   spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
+  # bounded: an epoch second or a count
   live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
     "$FLEET_STATE_FILE" 2>/dev/null)
@@ -135,6 +137,7 @@ share_state() {
   [ -n "${DISPATCH_PROJECT_SHARE// }" ] || return 0
   s=$({ agent-queue list --json --state done --since "$(( (DISPATCH_PROJECT_SHARE_H + 23) / 24 ))d" &&
     agent-queue list --json --state active; } 2>/dev/null |
+    # bounded: arithmetic, one number
     jq -sc --argjson cut "$(( $(date +%s) - DISPATCH_PROJECT_SHARE_H * 3600 ))" --arg t "$DISPATCH_PROJECT_SHARE" "$SHARE_JQ"'
       [$t | splits("\\s+") | select(. != "") | split(":") | {key: .[0], value: (.[1] | tonumber)} | select(.value > 0)] as $caps
       | [.[] | select(.mode != "job" and ((.started // "") | sub("\\.[0-9]+"; "") | try fromdateiso8601 catch 0) >= $cut)] as $st
@@ -143,6 +146,7 @@ share_state() {
     [ -n "$s" ] || return 0
   # The harnesses that spend from their own source, not a Claude account: a canary pinned to one passes (SHARE_JQ);
   # the slotted projects are load_sprints' (share_slotted), never a board read of their own.
+  # bounded: harness names, one per harness; the sprint slot names, a handful
   s=$(jq -c --argjson src "$(jq -c '[.harnesses // {} | to_entries[] | select(.value.source) | .key]' "$HARNESSES" 2>/dev/null || echo '[]')" \
     --argjson sl "$(slotted_json)" '.sourced = $src | .slotted = $sl' <<<"$s") || return 0
   share_set "$s"
@@ -160,7 +164,7 @@ share_set() {
 # share_count <item json> -- count a start this pass made into SHARE_STATE, once it has been read.
 share_count() {
   [ -n "${SHARE_STATE:-}" ] || return 0
-  share_set "$(jq -c --argjson it "$1" '($it.project // "") as $p | .total += 1 | if .projects[$p] then .projects[$p].n += 1 else . end' <<<"$SHARE_STATE")"
+  share_set "$(jq -c --slurpfile it <(printf '%s\n' "$1") '($it[0].project // "") as $p | .total += 1 | if .projects[$p] then .projects[$p].n += 1 else . end' <<<"$SHARE_STATE")"
 }
 
 # share_floor -> the floor a pass starts on whose items the project share never holds, its door: `sprint`
@@ -181,6 +185,7 @@ share_floor() {
 share_why() {
   [ -z "$(share_floor)" ] || return 0
   share_state
+  # bounded: one row per project, the share table; a numeric setting
   jq -r --argjson s "$SHARE_STATE" --argjson h "$DISPATCH_PROJECT_SHARE_H" "$SHARE_JQ"'
     select(share_held($s)) | (.project // "") as $p | $s.projects[$p] as $x
     | "project share: \($p) started \($x.n) of the \($s.total) items in \($h)h, at or over its \($x.cap)% (DISPATCH_PROJECT_SHARE)"' <<<"$1" 2>/dev/null
@@ -194,6 +199,7 @@ share_door_of() {
   local f; f=$(share_floor)
   if [ -n "$f" ]; then echo "$f"; return 0; fi
   share_state
+  # bounded: one row per project, the share table
   jq -r --argjson s "$SHARE_STATE" "$SHARE_JQ"'share_door_at($s)' <<<"$1" 2>/dev/null
   return 0
 }
@@ -341,10 +347,11 @@ short_floor_open() { [ "${SHORT_PASS:-0}" = 1 ]; }
 # queued as urgent, their fresh asks (ASK_JQ), and the ready phases of the plans they approved
 # (human_plan_phases), in queue order. Past a full pace target they wait in queue order like any item.
 human_urgent() {
-  jq -sc --argjson plan "$(human_plan_phases "$1" | jq -sc 'map(.slug)')" \
+  # bounded: an epoch second or a count; a numeric setting
+  jq -sc --slurpfile plan <(printf '%s\n' "$(human_plan_phases "$1" | jq -sc 'map(.slug)')") \
     --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
     .[] | select(human_urgent_item or fresh_ask($now; $h)
-                 or (.slug as $s | $plan | index($s)))' <<<"$1"
+                 or (.slug as $s | $plan[0] | index($s)))' <<<"$1"
 }
 
 # human_plan_phases <item json lines> -> the first phase of each approved plan among them, in queue
@@ -359,9 +366,9 @@ human_plan_phases() {
   while IFS= read -r p; do
     if plan_superseded "$p"; then sup=$(jq -c --arg p "$p" '. + [$p]' <<<"$sup"); fi
   done < <(jq -r '.plan // empty' <<<"$1" 2>/dev/null | sort -u)
-  jq -sc --arg done "${PLANS_STARTED:-}" --argjson sup "$sup" "$HUMAN_ASK_JQ"'($done | split("\n")) as $d
+  jq -sc --arg done "${PLANS_STARTED:-}" --slurpfile sup <(printf '%s\n' "$sup") "$HUMAN_ASK_JQ"'($done | split("\n")) as $d
     | to_entries | map(select((.value | human_plan_item)
-        and (.value.plan as $p | ($d | index($p) | not) and ($sup | index($p) | not))))
+        and (.value.plan as $p | ($d | index($p) | not) and ($sup[0] | index($p) | not))))
     | group_by(.value.plan) | map(first) | sort_by(.key)[] | .value' <<<"$1" 2>/dev/null
   return 0
 }
@@ -492,6 +499,7 @@ ask_rows_load() {
   while IFS=$'\t' read -r p i; do
     [ -n "$p" ] && [ -n "$i" ] || continue
     ASK_ROW["$p"$'\t'"$i"]=1
+  # bounded: an epoch second or a count; a numeric setting; one entry per asking role
   done < <(jq -r --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson askers "$ASKER_MAP" '
     .rows[]? | select(.state == "open" and .id != null and any(.tags[]?; . == "requested") and (($askers[.id] // "") != "agent"))
     | select(((.since // "") | try ("\(.)T00:00:00Z" | fromdateiso8601) catch null) as $t
@@ -570,11 +578,13 @@ acct_room() {
     ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
   if floor_open || red_floor_open || human_floor_open || short_floor_open || chain_floor_open; then lift=true; fi
+  # bounded: a number, flag or timestamp
   pick=$(jq -r --argjson lift "$lift" '[(.pick as $p | .accounts[] | select(.name == $p) | "0 \(.dir)"),
       (select($lift) | .accounts | sort_by(.rank)[] | select(.room.reasons == ["pace"]) | "1 \(.dir)")]
     | first // empty' <<<"$ACCT_ROWS")
   if [ -n "$pick" ]; then ACCT_PAST_PACE=${pick%% *} ACCT_DIR=${pick#* }; return 0; fi
   # With a floor open and an account past its pace, say why the floor did not lift it.
+  # bounded: a number, flag or timestamp
   IFS=$'\x1f' read -r unread ACCT_WHY < <(jq -r --argjson lift "$lift" '
     [any(.accounts[]; .state == "unread"),
        (.why // "claude-acct gave no reason")
@@ -690,12 +700,12 @@ other_source_start() {
   items=$(fresh=0; while IFS= read -r s; do
     [ -n "$s" ] || continue
     if item_pinned "$s"; then
-      jq -e --argjson o "${open:-[]}" '.agent as $a | any($o[]; . == $a)' <<<"$s" >/dev/null 2>&1 && printf '%s\n' "$s"
+      jq -e --slurpfile o <(printf '%s\n' "${open:-[]}") '.agent as $a | any($o[0][]; . == $a)' <<<"$s" >/dev/null 2>&1 && printf '%s\n' "$s"
       continue
     fi
     v=$(lane_cached "$(jq -r .slug <<<"$s")")
     if [ -n "$v" ]; then
-      jq -e --argjson o "${open:-[]}" 'any(.candidates[]?; .harness as $h | $h != "claude" and any($o[]; . == $h))' <<<"$v" >/dev/null 2>&1 && printf '%s\n' "$s"
+      jq -e --slurpfile o <(printf '%s\n' "${open:-[]}") 'any(.candidates[]?; .harness as $h | $h != "claude" and any($o[0][]; . == $h))' <<<"$v" >/dev/null 2>&1 && printf '%s\n' "$s"
     elif [ "$fresh" -lt "$slots" ]; then fresh=$((fresh + 1)); printf '%s\n' "$s"; fi
   done < <(jq -c 'select(((" " + (.tags // "") + " ") | contains(" red ")) | not)' <<<"$1"))
   [ -n "$items" ] || return "$FLOOR_SHUT"

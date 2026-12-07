@@ -27,17 +27,19 @@ merged_new() {
   for repo in $(jq -r 'keys[]' <<<"$2"); do
     "$SCHEDULES_SYNC" sync-prs --wait "$repo" >&2 || true
     prs=$(pr_store "$repo" --state merged --since "$(date -u -d "@$1" +%FT%TZ)") || return 1
-    listed=$(jq -c --argjson l "$listed" --arg r "$repo" --argjson since "$1" \
-      '$l + map(select(.merged_at and (.merged_at | fromdateiso8601) >= $since)
+    # bounded: a number, flag or timestamp
+    listed=$(jq -c --slurpfile l <(printf '%s\n' "$listed") --arg r "$repo" --argjson since "$1" \
+      '$l[0] + map(select(.merged_at and (.merged_at | fromdateiso8601) >= $since)
                 | {repo: $r, number, session_id: "", merged: (.merged_at | fromdateiso8601 | floor)})' <<<"$prs") || return 1
   done
-  outcomes_newest | jq -rs --argjson since "$1" --argjson cfg "$2" --argjson listed "$listed" --slurpfile c "$(ci_file)" "$JQ_LIB"'
+  # bounded: a number, flag or timestamp; one config object, a few KB
+  outcomes_newest | jq -rs --argjson since "$1" --argjson cfg "$2" --slurpfile listed <(printf '%s\n' "$listed") --slurpfile c "$(ci_file)" "$JQ_LIB"'
     ($c | INDEX(key)) as $old
     | ($c | map(select($cfg[.repo] == null or .sections != null)) | INDEX(key)) as $have
     | [.[] | .session_id as $sid | (.prs // [])[]
        | select(.state == "MERGED" and .merged_at != null)
        | (.merged_at | fromdateiso8601 | floor) as $m | select($m >= $since)
-       | {repo, number, session_id: $sid, merged: $m}] + $listed
+       | {repo, number, session_id: $sid, merged: $m}] + $listed[0]
     | unique_by(key)
     | map(if claimed then . else .session_id = ($old[key].session_id // "") end)
     | map(. as $pr | $have[key] as $row | select($row == null or (($row | claimed | not) and ($pr | claimed))))
@@ -76,18 +78,19 @@ pr_ci() {
   if jq -e --arg r "$1" 'has($r)' <<<"$4" >/dev/null; then
     paths=$(commit_paths "$1" "$(jq -r .mergeCommit.oid <<<"$pr")") || return 1
   fi
-  jq -cn --argjson pr "$pr" --argjson runs "$runs" --arg repo "$1" --argjson n "$2" --arg sid "$3" \
+  # bounded: a number, flag or timestamp; one config object, a few KB
+  jq -cn --slurpfile pr <(printf '%s\n' "$pr") --slurpfile runs <(printf '%s\n' "$runs") --arg repo "$1" --argjson n "$2" --arg sid "$3" \
      --argjson cfg "$4" --arg paths "$paths" "$JQ_LIB"'
     def red: .conclusion | IN("failure", "timed_out", "startup_failure");
     def section($roots): split("/") as $c
       | first($roots[] | split("/") as $r
           | select(($c | length) > ($r | length) and ([range($r | length) as $i | $r[$i] == "*" or $r[$i] == $c[$i]] | all))
           | $c[:$r | length] | join("/")) // "other";
-    ([$pr.createdAt, ($pr.commits // [])[].committedDate] | map(fromdateiso8601) | min) as $start
-    | ($pr.mergedAt | fromdateiso8601) as $merged
-    | ($runs | map(select((.createdAt | fromdateiso8601) as $c | $c >= $start and $c <= $merged))) as $r
+    ([$pr[0].createdAt, ($pr[0].commits // [])[].committedDate] | map(fromdateiso8601) | min) as $start
+    | ($pr[0].mergedAt | fromdateiso8601) as $merged
+    | ($runs[0] | map(select((.createdAt | fromdateiso8601) as $c | $c >= $start and $c <= $merged))) as $r
     | {repo: $repo, number: $n, session_id: $sid, merged_epoch: $merged, merged_at: ($merged | iso),
-       additions: ($pr.additions), deletions: ($pr.deletions), ci_runs: ($r | length),
+       additions: ($pr[0].additions), deletions: ($pr[0].deletions), ci_runs: ($r | length),
        ci_red: ($r | map(select(red)) | length)}
       + ($cfg[$repo] as $s | if $s == null then {} else
           ($r | map(select(.workflowPath == $s.gate))) as $g
@@ -209,7 +212,7 @@ sections_json() {
 
 # sections_table <json> <top, 0 for all>
 sections_table() {
-  jq -r --argjson top "$2" "$JQ_LIB"'def d: if . == null then "-" else tostring end;
+  jq -r --slurpfile top <(printf '%s\n' "$2") "$JQ_LIB"'def d: if . == null then "-" else tostring end;
     def mins: if . == null then "-" else round | tostring end;
     def usd: if . == null then "-" else "$\(round2)" end;
     def mtok: if . == null then "-" else "\(. / 1000000 | round1)M" end;
@@ -217,10 +220,10 @@ sections_table() {
     "| Section | PRs | First try | Gate reds per PR | Gate min per PR | Gate h | Greens lost | Cost per PR | Tokens per PR | Work min per PR |",
     "|---|---|---|---|---|---|---|---|---|---|",
     (.all | row("All PRs")),
-    ((if $top > 0 then .sections[:$top] else .sections end)[] | row(.section)),
+    ((if $top[0] > 0 then .sections[:$top[0]] else .sections end)[] | row(.section)),
     "",
     "- A PR counts in every section it touches, so sections sum past All PRs. Greens lost is a green head a later commit replaced, for any reason. Gate columns cover the \(.all.gated) PRs that ran a gate, and cost, tokens and work the \(.all.with_session) of \(.all.prs) a session claims.",
-    (if $top > 0 and (.sections | length) > $top then "- \(.sections | length - $top) more: `fleet-bench sections`." else empty end)' <<<"$1"
+    (if $top[0] > 0 and (.sections | length) > $top[0] then "- \(.sections | length - $top[0]) more: `fleet-bench sections`." else empty end)' <<<"$1"
 }
 
 sections_section() {
@@ -340,6 +343,7 @@ prs_json() {
   branches=$($BENCH_BRANCHES_CMD | jq -sc .) || return 1
   items=$(bench_read $BENCH_ITEMS_CMD 2>/dev/null | jq -sc 'map(select(.pr or .open_pr) | {slug, state, refs: "\(.pr // "") \(.open_pr // "")"})') || return 1
   [ -r "$KPI_THRESHOLDS" ] && lim=$(kpi_lines | kv_json)
+  # bounded: a number, flag or timestamp; one threshold per KPI
   jq -cn --argjson t "$t" --slurpfile p <(printf '%s' "$prs") --slurpfile i <(printf '%s' "$items") --slurpfile br <(printf '%s' "$branches") --argjson lim "$lim" --argjson offr "$offr" '
     def epoch: sub("\\.[0-9]+"; "") | fromdateiso8601;
     $p[0] as $prs | $i[0] as $items

@@ -28,6 +28,7 @@ cmd_precedents() {
   asks="$(judge_ask_docs "$ASKS_ROOT" | jq -c 'select(.status == "answered"
     and (.options // "") != "" and (.recommend // "") != "" and (.kind // "") != "approval")')"
   [ -n "$asks" ] || return 0
+  # bounded: the options of one ask, a handful; a number, flag or timestamp
   jq -sr --argjson picks "$(answer_picks "$asks")" --arg before "$before" --argjson cap "$cap" "$JQ_EPOCH"'
     def note($o): . as $a | ($a.options | split("|") | index($o)) as $i
       | (($a.option_notes // "") | split("|")[$i // 99] // "") as $n | if $n == "" then $o else "\($o) (\($n))" end;
@@ -407,6 +408,7 @@ cmd_standing() {
     and ((.answered_by // "") | IN("", "human")) and ((.kind // "") | IN("question", "gate", "approval"))
     and (.audit_of // "") == "" and (.resume // "") == "" and (.answer // "") != "")')"
   [ -n "$asks" ] || return 0
+  # bounded: the options of one ask, a handful; a number, flag or timestamp
   rows="$(jq -sr --argjson picks "$(answer_picks "$asks")" --argjson bar "$(judge_conf STANDING_BAR 3)" \
       --argjson days "$(judge_conf STANDING_DAYS 60)" --arg orders "$(standing_orders)" \
       "$JQ_EPOCH$JQ_SHAPE"'

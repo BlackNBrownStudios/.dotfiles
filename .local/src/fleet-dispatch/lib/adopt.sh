@@ -106,10 +106,10 @@ pr_twin_owner() {
   local refs
   refs=$(jq -c '[.pr // "" | ascii_downcase | split(" ")[] | select(test("^[^/ ]+/[^/ ]+#[0-9]+$"))]' <<<"$2")
   [ "$refs" != '[]' ] || return 0
-  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --argjson refs "$refs" --arg q "$(jq -r '.queued // ""' <<<"$2")" '
+  agent-queue list --json 2>/dev/null | jq -rs --arg s "$1" --slurpfile refs <(printf '%s\n' "$refs") --arg q "$(jq -r '.queued // ""' <<<"$2")" '
     def words: [(.pr // ""), (.open_pr // "") | ascii_downcase | split(" ")[] | select(. != "")];
     [.[] | select(.slug != $s and ((" " + (.tags // "") + " ") | contains(" validate ") | not))
-      | select(any(words[]; . as $w | $refs | any(. == $w)))] as $on
+      | select(any(words[]; . as $w | $refs[0] | any(. == $w)))] as $on
     | (($on | map(select(.state | test("^(queued|running|waiting)$"))) | first)
        // ($on | map(select(.state == "review" and [(.queued // ""), .slug] < [$q, $s])) | sort_by([(.queued // ""), .slug]) | first))
     | .slug // empty'
@@ -333,11 +333,13 @@ pr_event() {
   pr=$(sed -n '/^pr=/{s///p;q;}' "$1")
   [[ "$pr" =~ ^(.+)#([0-9]+)$ ]] || { echo wait; return 0; }
   repo=${BASH_REMATCH[1]} n=${BASH_REMATCH[2]}
+  # bounded: a number, flag or timestamp
   st=$(schedules-sync prs "$repo" 2>/dev/null | jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .state // empty' 2>/dev/null)
   case $st in
     MERGED) echo merged ;;
     CLOSED) echo closed ;;
     OPEN) st=$(schedules-sync prs "$repo" --state open --checks 2>/dev/null |
+                 # bounded: a number, flag or timestamp
                  jq -r --argjson n "$n" 'map(select(.number == $n)) | first | .ci // empty' 2>/dev/null)
           if [ "$st" = FAIL ]; then echo red; else echo wait; fi ;;
     *) echo wait ;;

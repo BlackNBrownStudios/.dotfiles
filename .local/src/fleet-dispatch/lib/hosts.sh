@@ -338,8 +338,9 @@ host_takers() {
     host_runs "$name" "$agent" || continue
     ! host_lacks_clone "$name" "$dir" || continue
     echo "$name"
-  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --argjson c "$classes" --argjson n "$need" --arg o "$only" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n) | select($o == "" or .name == $o)
-    | select($c == null or any(.first[]?; . as $x | $c | index($x)))) | .[].name')
+  # bounded: a number, flag or timestamp
+  done < <(fleet_peer_rows | jq -sr --arg d "$dir" --slurpfile c <(printf '%s\n' "$classes") --argjson n "$need" --arg o "$only" 'map(select(.repos | index($d)) | select((.max_live | tonumber? // 0) >= $n) | select($o == "" or .name == $o)
+    | select($c[0] == null or any(.first[]?; . as $x | $c[0] | index($x)))) | .[].name')
 }
 
 # room_share <free units> <max units> <load> <cores> <mem avail %> -> the free share of a
@@ -433,6 +434,7 @@ host_rows() {
   while IFS= read -r h; do
     [ -n "$h" ] || continue
     name=$(jq -r .name <<<"$h")
+    # bounded: a number, flag or timestamp
     jq -c --arg p "${HOST_PROBE[$name]:-}" --arg f "${HOST_FREE[$name]:-}" --arg w "$(host_why "$name")" --arg s "$([ -z "${1:-}" ] || stuck_on "$name" <<<"$1")" \
       --arg hr "${HOST_HARN[$name]:-}" --arg hw "${HOST_HARN_WHY[$name]:-}" --arg k "${HOST_KIT[$name]:-}" --arg ms "${HOST_MISSING[$name]:-}" \
       --arg al "$(host_alerts "$name")" --argjson fl "$fails" \
@@ -568,6 +570,7 @@ unplaced() {
     need=$(weight_units "$(jq -r '.weight // "light"' <<<"$it")")
     if ! jq -e --arg d "$dir" 'any(.[]; .repos | index($d))' <<<"$roster" >/dev/null; then
       why="no worker clones $dir"
+    # bounded: a number, flag or timestamp
     elif ! jq -e --arg d "$dir" --argjson n "$need" 'any(.[]; (.repos | index($d)) and (.max_live | tonumber? // 0) >= $n)' <<<"$roster" >/dev/null; then
       why="no worker that clones it has a fleet_max_live of $need, the run units a heavy item holds"
     elif lacks=$(unplaced_lacking "$roster" "$dir") && [ -n "$lacks" ]; then

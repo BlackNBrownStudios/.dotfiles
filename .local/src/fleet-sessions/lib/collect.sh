@@ -258,8 +258,8 @@ collect_plan() {
   plj="$(plan_phase_list "$planf")"
   if [[ "$phases" == */* ]] && [ "$pdone" -lt "$ptotal" ]; then
     pcopy="$(plan_copy_of "$planf")"
-    [ -z "$pcopy" ] || merged="$(jq -c --argjson b "$(plan_phase_list "$pcopy")" 'select(length == ($b | length))
-      | [to_entries[] | .value + (if .value.state == "open" then {state: $b[.key].state} else {} end)]' <<<"$plj")"
+    [ -z "$pcopy" ] || merged="$(jq -c --slurpfile b <(printf '%s\n' "$(plan_phase_list "$pcopy")") 'select(length == ($b[0] | length))
+      | [to_entries[] | .value + (if .value.state == "open" then {state: $b[0][.key].state} else {} end)]' <<<"$plj")"
     if [ -n "$merged" ]; then
       plist="$pcopy" plj="$merged"
       IFS=$'\t' read -r pdone ptotal pnext < <(jq -r '[(map(select(.state != "open")) | length), length,
@@ -307,7 +307,7 @@ collect_plan_items() {
     IFS=$'\t' read -r ptgt pn < <(plan_pointer "$plist")
     [ -z "${ptgt:-}" ] || { canon="$ptgt"; pbase="$pn"; }
     qd="$(jq -rs --arg p "$planf" --arg q "${canon:-$plist}" --arg own "${dsp#*: }" --arg mine "$mine" --arg sid "${sid:0:8}" --arg tgt "$target" \
-            --argjson open "$(jq -c --argjson b "$pbase" '[.[] | select(.state == "open") | {n: ((if (.n | type) == "number" then .n + $b - 1 else .n end) | tostring), name: .name}]' <<<"$plj")" \
+            --slurpfile open <(printf '%s\n' "$(jq -c --slurpfile b <(printf '%s\n' "$pbase") '[.[] | select(.state == "open") | {n: ((if (.n | type) == "number" then .n + $b[0] - 1 else .n end) | tostring), name: .name}]' <<<"$plj")") \
             "$PLAN_ITEMS_JQ"' def names_me: (.task // "") as $t
               | any($sid, $tgt; . as $w | $w != "" and (($t | split($w)) as $p
                   | any(range(1; $p | length); ($p[. - 1] | test("[0-9A-Za-z]$") | not) and ($p[.] | test("^[0-9A-Za-z]") | not))));
@@ -321,9 +321,9 @@ collect_plan_items() {
                   elif ($t | test("^[0-9]+$")) then ($t | tonumber | tostring) == $o.n
                   else ($o.name | ascii_downcase | sub("^(phase +)?[0-9]+[.:)]? *"; "")
                         | startswith($t) and (.[($t | length):] | test("^([^a-z0-9]|$)"))) end;
-            [$it[] | select(. as $i | any($open[]; . as $o | $i | holds($o)))] as $holders
-            | [$open[] | select(. as $o | any($it[]; holds($o)) | not)] as $free
-            | [$holders[] | select(holds($open[0]))] as $first
+            [$it[] | select(. as $i | any($open[0][]; . as $o | $i | holds($o)))] as $holders
+            | [$open[0][] | select(. as $o | any($it[]; holds($o)) | not)] as $free
+            | [$holders[] | select(holds($open[0][0]))] as $first
             | ([$first[] | select(.ses != null) | .ses][0] // "-") as $run
             | (if ($first | length) > 0 and all($first[]; .st == "queued") then "1" else "-" end) as $wq
             | if ($holders | length) == 0 then empty

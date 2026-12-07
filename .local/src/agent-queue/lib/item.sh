@@ -84,6 +84,7 @@ lock_miss() {
         printf 'proc\t%s\t%s\t%s\n' "$f" "$p" "$(tr '\0' ' ' < "/proc/$p/cmdline" | cut -c1-300)"
       done
     done
+  # bounded: a numeric setting
   } 2>/dev/null | jq -Rnc --arg ts "$(date -u -Is)" --arg mode "$([ "${2-}" = -s ] && echo shared || echo exclusive)" \
     --arg stage "$1" --argjson wait "$LOCK_WAIT" --arg cmd "$(tr '\0' ' ' < /proc/$$/cmdline | cut -c1-300)" \
     --arg caller "$(tr '\0' ' ' < /proc/$PPID/cmdline | cut -c1-300)" \
@@ -430,6 +431,7 @@ item_json() {
 class_cfg() {
   local doc
   [ -r "$AQ_CLASSES" ] && doc=$(settings_json_overlay classes "$AQ_CLASSES") || return 1
+  # bounded: a number, flag or timestamp
   jq -ce --argjson mix "$([ "${1:-}" = --mix ] && echo true || echo false)" 'def days: type == "number" and . >= 1 and . == floor;
     select(($mix or .on == true) and (.classes | type) == "array" and (.classes | length) > 0 and (.window_days // 7 | days)
       and (.lag_places == null or (.lag_places | type == "number" and . >= 0))
@@ -470,6 +472,7 @@ mix_json() {
       or (.state == "done" and (.file | split("/") | .[-2]) >= "%s"))] | started_counts($cfg) | $cfg + {done: .window, live: .live})' "$cfg" "$w"
     return 0
   fi
+  # bounded: one config object, a few KB
   class_started "$cfg" 2>/dev/null | jq -c --argjson cfg "$cfg" '$cfg + {done: .window, live: .live}' 2>/dev/null || echo null
 }
 
