@@ -55,26 +55,24 @@ def sites(lines):
         yield i + 1, line.strip()
 
 
-def added_lines(base):
-    """path -> the set of line numbers the working tree adds against base."""
+def lines_added_since(base):
+    """path -> the line numbers the working tree adds against base (renames followed, so a moved file adds none)."""
     out = subprocess.run(
-        ["git", "-c", "core.quotePath=false", "diff", "-U0", "--no-color", "--no-ext-diff", base],
+        ["git", "-c", "core.quotePath=false", "diff", "-U0", "-M", "--no-color", "--no-ext-diff", base],
         capture_output=True, text=True,
     )
     if out.returncode != 0:
         sys.exit("lint-argjson: git diff against %s failed: %s" % (base, out.stderr.strip()))
-    added, path = {}, None
+    per_file, current = {}, None
     for row in out.stdout.splitlines():
         if row.startswith("+++ "):
-            path = row[6:] if row.startswith("+++ b/") else None
-            if path is not None:
-                added.setdefault(path, set())
-            continue
-        m = HUNK.match(row)
-        if m and path is not None:
-            start, count = int(m.group(1)), int(m.group(2) if m.group(2) is not None else 1)
-            added[path].update(range(start, start + count))
-    return added
+            current = per_file.setdefault(row[6:], set()) if row.startswith("+++ b/") else None
+        elif current is not None:
+            hunk = HUNK.match(row)
+            if hunk:
+                first = int(hunk.group(1))
+                current.update(range(first, first + int(hunk.group(2) if hunk.group(2) is not None else 1)))
+    return per_file
 
 
 def main():
@@ -85,7 +83,7 @@ def main():
     args = ap.parse_args()
     if bool(args.base) == args.all:
         ap.error("give exactly one of --base REV or --all")
-    changed = None if args.all else added_lines(args.base)
+    changed = None if args.all else lines_added_since(args.base)
     found, total = [], 0
     for path in args.files:
         if changed is not None and not changed.get(path):
