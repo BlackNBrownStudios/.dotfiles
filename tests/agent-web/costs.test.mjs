@@ -904,7 +904,7 @@ test("the Budget inner tab is this month's cash: head, what needs a look, the bi
   assert.doesNotMatch(b, /of \$\d[\d,]*\/mo/, "no list price shown as a share of a fee");
   assert.match(show(board({ budget: { ...budget, stale: true } })), /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="cline warn">stale, as of /);
   // negative control: no file says so, never a $0 table
-  const none = show(board({ budget: { why: "no budget file: the fleet-bench budget step has not run" } }));
+  const none = show(board({ budget: { why: "no budget file: the fleet-budget runner has not run" } }));
   assert.match(none, /<h2 class="sec warn" id="sec-budget">Budget<\/h2><div class="panel"><span class="warn">no budget file/);
   run("st.arg = ''");
 });

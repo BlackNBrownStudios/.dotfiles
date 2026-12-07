@@ -250,21 +250,6 @@ PROM
   assert_output 2
 }
 
-@test "sample writes the budget file with the command pointed at it, so unread_since carries over; a failed run keeps the last" {
-  brow a lab/game-agent-1:1 WORKING > "$SNAP"
-  printf '#!/usr/bin/env bash\necho "{\\"total\\":{\\"spent\\":5},\\"read\\":\\"$BUDGET_JSON\\"}"\n' > "$SANDBOX/bin/budget-stub"
-  chmod +x "$SANDBOX/bin/budget-stub"
-  BENCH_BUDGET_CMD=budget-stub run sample_at 0   # by name: the sandbox path has a space
-  assert_success
-  run jq -r '"\(.total.spent) \(.read)"' "$BENCH_BUDGET_FILE"
-  assert_output "5 $BENCH_BUDGET_FILE"
-  touch -d '1 hour ago' "$BENCH_BUDGET_FILE"
-  run sample_at 600   # BENCH_BUDGET_CMD=false from setup
-  assert_output --partial 'budget: the run failed; the last file stays'
-  run jq -c .total.spent "$BENCH_BUDGET_FILE"
-  assert_output 5
-}
-
 @test "chain: estimated_token_share reads the estimate, and an estimate that stopped reads as unknown" {
   kpi_setup
   t=$(date +%s)
