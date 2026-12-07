@@ -76,6 +76,22 @@ test("a fresh answer comes from memory; stale time 0 or a stale mark reads again
   await p.answer("/api/x", { n: 3 });
 });
 
+test("queryFresh never answers with a read that started before it: a read in flight is followed by one more", async () => {
+  const p = page();
+  const old = p.q("/api/x");
+  const fresh = p.run(`queryFresh("/api/x")`);
+  assert.deepEqual(p.sent, ["/api/x"], "the read out is shared, not doubled");
+  await p.answer("/api/x", { n: "before the write" });
+  assert.deepEqual(await old, { n: "before the write" });
+  assert.deepEqual(p.waiting(), ["/api/x"], "the key went stale while it was out, so one more read follows");
+  await p.answer("/api/x", { n: "now" });
+  assert.deepEqual(await fresh, { n: "now" });
+  const calm = p.run(`queryFresh("/api/x")`);
+  await p.answer("/api/x", { n: "again" });
+  assert.deepEqual(await calm, { n: "again" }, "with nothing out it is one read");
+  assert.equal(p.sent.length, 3);
+});
+
 test("a page opened again peeks what this browser kept, for this build only, and keeps no error answer", async () => {
   const store = new Map([["aw:kept::/api/x", JSON.stringify({ at: Date.now() - 120e3, path: "/api/x?q=a", v: { n: "kept" } })], ["aw:kept:old:/api/x", "{}"], ["other", "1"]]);
   const p = page(store);

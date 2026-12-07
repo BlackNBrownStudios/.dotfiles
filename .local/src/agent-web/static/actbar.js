@@ -42,8 +42,9 @@ const abLoad = () => AB.read || (AB.rows ? Promise.resolve(AB.rows) : abRead());
 abRead();
 
 const abRow = (n) => (AB.rows || []).find((r) => r.name === n);
-// The failed read of the rows, for a page that draws them outside a bar; nothing once they are read.
-const abErr = () => (!AB.rows && AB.err ? errPanel(`Actions not read: ${AB.err}`, { cls: "msg" }) : "");
+// The failed read of the rows, for a page that draws them outside a bar: over rows kept from an
+// earlier visit it says they were not read again; nothing once a read lands.
+const abErr = () => (!AB.err ? "" : errPanel(AB.rows ? `Actions kept, not read again: ${AB.err}` : `Actions not read: ${AB.err}`, { cls: "msg" }));
 const abLabel = (b, r) => { const l = b.opts.label; return (l && typeof l === "object" ? l[r.name] : l) || r.label; };
 // The armed row's required params the record does not give and the reader has not typed.
 function abMissing(key) {

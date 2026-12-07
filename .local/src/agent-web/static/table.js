@@ -282,9 +282,7 @@ function tblTab(o) {
   // more (the write's answer); once, so two readers of the key never loop.
   t.refresh = o.refresh || (async () => {
     const path = t.path();
-    queryStale(path);
-    await query(path, { stale: 0 }).catch(() => null);
-    if (QUERY.get(queryKey(path))?.stale) await query(path, { stale: 0 }).catch(() => null);
+    await queryFresh(path).catch(() => null);
     const p = queryPeek(path);
     if (p && (p.path === path || p.errPath === path)) t.take(p);
     t.render();

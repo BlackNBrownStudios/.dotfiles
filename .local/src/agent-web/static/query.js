@@ -130,6 +130,16 @@ function queryPatch(path, fn) {
   };
 }
 
+// queryFresh(path, opts): a Promise of an answer whose read started after this call, for a caller
+// that must see what is there now (a write that found its row moved, a Refresh). A read already in
+// flight is shared and may predate the call; the key marked stale here stays stale when it lands,
+// so one more read follows it.
+async function queryFresh(path, opts = {}) {
+  queryStale(path);
+  const d = await query(path, { ...opts, stale: 0 });
+  return QUERY.get(queryKey(path))?.stale ? query(path, { ...opts, stale: 0 }) : d;
+}
+
 // queryStale(keys): marks entries stale: a key, a list of keys (a path's query is ignored), or a
 // predicate fn(key, entry). Those of a shown tab read again now, the others on their next show.
 // Returns the keys marked.

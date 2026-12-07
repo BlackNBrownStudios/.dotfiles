@@ -654,7 +654,7 @@ const infraQ = queryTab("infra", {
   got(p) {
     if (p.key === "/api/infra") infraTake(p, infraPath(), ist);
     else if (p.key === "/api/infra/machine" || p.key === "/api/infra/pool") { const want = pagePath(); if (want && queryKey(want) === p.key) infraTake(p, want, pgst); }
-    else if (p.key === "/api/builds" && ciRunId()) runGot(p);
+    else if (p.key === "/api/builds" && ciRunId()) runGot(p).catch((e) => (globalThis.reportError || console.error)(e));
     else for (const t of [bld, pip, tst, cas, jst]) if (queryKey(t.api) === p.key && (p.path === t.path() || p.errPath === t.path())) t.take(p);
   },
   draw() { renderInfra(); for (const t of infraOwn()) if (t !== cas) t.render(); },

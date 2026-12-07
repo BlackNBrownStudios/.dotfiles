@@ -41,7 +41,7 @@ const focusTarget = () => st.arg || "daily";
 const focusHref = (t) => hrefTo("note", t);
 const focusPath = (t) => "/api/focus?t=" + encodeURIComponent(t);
 // The note as it is now, whatever was read before (a write that found its row moved).
-const readNote = (t) => query(focusPath(t), { stale: 0 });
+const readNote = (t) => queryFresh(focusPath(t));
 const isDone = (name) => /^done$/i.test(name || "");
 
 // Nothing watches ~/.notes (dashboards.md rule 9 is open on it), so the note reads on every show

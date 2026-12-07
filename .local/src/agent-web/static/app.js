@@ -663,7 +663,8 @@ function dispatch(ev) {
   let read = null;
   if (ev.kind === "sessions" || ev.kind === "resync") {
     read = refreshAgents();
-    if (st.view === "screen") loadScreen();
+    // A resync reads the screen once, below with the transcript.
+    if (ev.kind === "sessions" && st.view === "screen") loadScreen();
   }
   if (ev.kind === "asks" || ev.kind === "resync") {
     refreshAsks();
