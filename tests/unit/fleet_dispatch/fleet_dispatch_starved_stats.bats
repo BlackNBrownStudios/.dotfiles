@@ -379,9 +379,19 @@ load 'main'
   run dispatch_stats
   assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[null,null,null,null,null]'
   mkdir -p "${STARVED_REC%/*}"
-  echo '{"ts":1,"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":0,"starve_low":1}' > "$STARVED_REC"
+  local rec='"starve_hold":0,"starve_item":0,"starve_rows":13,"starve_unjudged":0,"starve_low":1}'
+  echo "{\"ts\":$(date +%s),$rec" > "$STARVED_REC"
   run dispatch_stats
   assert_equal "$(jq -c '[.starve_hold, .starve_item, .starve_rows, .starve_unjudged, .starve_low]' <<<"$output")" '[0,0,13,0,1]'
+  jq -e 'has("ts") | not' <<<"$output"
+  # A record older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped) is left out, and so is a
+  # broken one, while the rest of stats stands.
+  echo "{\"ts\":$(( $(date +%s) - DISPATCH_STARVED_MIN * 121 )),$rec" > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_rows, .low_water != null]' <<<"$output")" '[null,true]'
+  echo '{"ts":' > "$STARVED_REC"
+  run dispatch_stats
+  assert_equal "$(jq -c '[.starve_rows, .low_water != null]' <<<"$output")" '[null,true]'
   # NEGATIVE CONTROL: a run that passes records every branch 0.
   run starved_run
   assert_success

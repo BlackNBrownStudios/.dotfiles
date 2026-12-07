@@ -21,7 +21,8 @@
 #                                    an urgent one from the human even under a dispatch hold or load,
 #                                    or board rows no pass has judged in that time (the human here or away; not at a full fleet),
 #                                    or a queue under the low water (DISPATCH_LOW_WATER) with rows to pick and no start in twice that,
-#                                    (a trainee pool dry that long is printed, and trips nothing)
+#                                    (a trainee pool dry that long is printed, and trips nothing); a trip leads with a
+#                                    `reason:` line naming its branches, and each run records them for stats (STARVED_REC)
 #   fleet-dispatch sprint-stalled    rc 1 naming each agent row of an open sprint with no queue item, session or open gate
 #                                    for DISPATCH_STARVED_MIN (watch sprint-stalled); rc 2 when a read fails
 #   fleet-dispatch requested-stalled rc 1 naming each human-asked #requested agent row 72h or more old with no queue item

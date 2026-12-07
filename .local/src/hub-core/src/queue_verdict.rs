@@ -103,7 +103,9 @@ fn starve_says<'a>(paused: &Option<String>, gate: &'a str, trips: &[&str]) -> (S
 /// A promote starve's words, from its branch and the rows it counts.
 fn promote_says(trip: &str, rows: i64) -> String {
     match trip {
-        "rows" => format!("{rows} board row(s) sat unowned two passes: route did not move them"),
+        "rows" => format!(
+            "{rows} board row(s) stuck: unowned two passes with no route move, or on a gate that never clears"
+        ),
         "unjudged" => "Board rows sat unjudged, and no pass judged any for an hour".into(),
         _ => "Up next ran low with rows to pick and no start".into(),
     }
@@ -859,7 +861,7 @@ pub(crate) mod tests {
         assert_eq!(l.len(), 1, "{l:?}");
         assert_eq!(
             l[0].said(),
-            "13 board row(s) sat unowned two passes: route did not move them. Run fleet-dispatch row-state --dry-run."
+            "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run."
         );
         assert_eq!(
             (l[0].node, l[0].to.as_str(), l[0].run),
@@ -870,7 +872,7 @@ pub(crate) mod tests {
         assert_eq!(
             texts(&paused, &Ready::default()),
             [
-                "13 board row(s) sat unowned two passes: route did not move them | Run fleet-dispatch row-state --dry-run",
+                "13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears | Run fleet-dispatch row-state --dry-run",
                 "Paused: the fleet is at its session target of 24",
             ]
         );

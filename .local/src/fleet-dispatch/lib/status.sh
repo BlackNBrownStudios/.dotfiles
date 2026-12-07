@@ -208,10 +208,12 @@ cmd_starved() {
 # branches (starve_record), which stats publishes for the hub's starve line.
 starved_run() {
   local rc=0 out starve_marks
-  out=$(mktemp) && starve_marks=$(mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
+  out=$(mktemp) || { echo "unreadable: no temp file for the probe's output"; return 2; }
+  starve_marks=$(mktemp) || { rm -f "$out"; echo "unreadable: no temp file for the probe's marks"; return 2; }
   cmd_starved >"$out" || rc=$?
+  # A pass clears every branch; a probe that failed (rc 2 and up) leaves the last record as it was.
   [ "$rc" = 1 ] || : >"$starve_marks"
-  starve_record "$starve_marks"
+  [ "$rc" -gt 1 ] || starve_record "$starve_marks"
   [ "$rc" != 1 ] || starve_reason "$starve_marks"
   cat "$out"; rm -f "$out" "$starve_marks"
   return "$rc"
@@ -224,12 +226,14 @@ starve_mark() {
 }
 
 # starve_record <marks file> -- STARVED_REC rewritten from those marks: starve_<branch> 0 or 1, starve_rows how many
-# rows, each counted once, and ts.
+# rows, each counted once, and ts; through a temp file of its own, so two runs at once never mix their lines.
 starve_record() {
-  mkdir -p "${STARVED_REC%/*}" && jq -cRn '[inputs] as $m | {ts: (now | floor)}
+  local tmp
+  mkdir -p "${STARVED_REC%/*}" && tmp=$(mktemp "$STARVED_REC.XXXXXX") || return 0
+  jq -cRn '[inputs] as $m | {ts: (now | floor)}
     + ([("hold", "item", "unjudged", "low") as $b | {("starve_" + $b): (if any($m[]; . == $b) then 1 else 0 end)}] | add)
-    + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$STARVED_REC.tmp" &&
-    mv "$STARVED_REC.tmp" "$STARVED_REC" || :
+    + {starve_rows: ($m | map(select(startswith("row:"))) | unique | length)}' <"$1" >"$tmp" &&
+    mv "$tmp" "$STARVED_REC" || rm -f "$tmp"
 }
 
 # starve_reason <marks file> -> the `reason:` line of a trip, its branches in the probe's words, or nothing when none
@@ -239,7 +243,7 @@ starve_reason() {
   rows=$(grep '^row:' "$1" | sort -u | grep -c .)
   ! grep -qx hold "$1" || why+=("dispatch stopped over $DISPATCH_STARVED_MIN min")
   ! grep -qx item "$1" || why+=("urgent or high items sat ready over $DISPATCH_STARVED_MIN min with no start")
-  [ "$rows" = 0 ] || why+=("$rows board row(s) unowned that route did not move")
+  [ "$rows" = 0 ] || why+=("$rows board row(s) stuck: unowned with no route move, or on a gate that never clears")
   ! grep -qx unjudged "$1" || why+=("board rows unjudged, none judged in $DISPATCH_STARVED_MIN min")
   ! grep -qx low "$1" || why+=("up next under the low water with rows to pick and no start")
   [ "${#why[@]}" = 0 ] || printf 'reason: %s\n' "$(printf '%s; ' "${why[@]}" | sed 's/; $//')"
@@ -992,7 +996,8 @@ kick_lag() {
 # The starved verdict is not here: the queue-starved watch publishes it (watch/queue_starved), and
 # recomputing it here made stats take 18s of the publisher's lock (ar-2310). What it tripped on is the record the
 # last `starved` run wrote (STARVED_REC, starve_record): starve_hold, starve_item, starve_unjudged and starve_low as 0/1
-# and starve_rows a count, left out with no record, so the hub's starve line names its branch (queue_verdict.rs).
+# and starve_rows a count, so the hub's starve line names its branch (queue_verdict.rs); left out when the record is
+# missing, unreadable or older than twice DISPATCH_STARVED_MIN (another host's, or a watch that stopped running).
 # stats --room prints only room_max_live, the pace target the last pass published ({} when stale), read from
 # the headroom file alone: fleet-bench epics wants the slot count, not the queue, board and log reads behind
 # the rest, which took 2.4s of its read (ar-1737). Any other argument is a usage error.
@@ -1032,7 +1037,7 @@ dispatch_stats() {
     jq -Rsc --argjson now "$now" --slurpfile q <(printf '%s\n' "$q") \
       --argjson pass "${pass:-null}" --argjson start "${started:-null}" --argjson flap "$DISPATCH_FLAP_MOVES" --argjson hr "${hr:-null}" --argjson aq "$aq" --argjson flow "$flow" --argjson board "${board:-null}" \
       --argjson low "$DISPATCH_LOW_WATER" \
-      --slurpfile starve <(cat "$STARVED_REC" 2>/dev/null) \
+      --slurpfile starve <(jq -c --arg min "$DISPATCH_STARVED_MIN" 'select(.ts >= now - ($min | tonumber) * 120) | del(.ts)' "$STARVED_REC" 2>/dev/null) \
       --argjson held "${held_since:-null}" --argjson focus_n "$(wc -w <<<"$FOCUS_PROJECTS")" --argjson h "$DISPATCH_ASK_FRESH_H" "$ASK_JQ"'
       [split("\n")[] | select(length > 0) | split(" ")] as $ev
       | ($q | map(select(runs_now($now; $h)))) as $u
@@ -1049,7 +1054,7 @@ dispatch_stats() {
          could_start: ($hr.could_start // null),
          low_water: $low, under_low_water: (if ($q | length) < $low then 1 else 0 end),
          held_s: (if $held == null then 0 else $now - $held end), focus_projects: $focus_n}
-      + ($board // {}) + ($starve[0] // {} | del(.ts))
+      + ($board // {}) + ($starve[0] // {})
       # The whole queue, as agent-queue counts it, and its flow by the hour from the chain record.
       + (if $aq == null then {} else
           {queued: ($aq.active.queued // 0), running: ($aq.active.running // 0), waiting: ($aq.active.waiting // 0), review: ($aq.active.review // 0)} end) + $flow

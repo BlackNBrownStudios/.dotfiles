@@ -1012,7 +1012,7 @@ fn a_rows_starve_heads_the_rail_on_promote_and_an_item_starve_on_dispatch() {
     assert_eq!(
         (h.text.as_str(), h.tone, h.key.as_str()),
         (
-            "Bottleneck: promote, 13 board row(s) sat unowned two passes: route did not move them. Run fleet-dispatch row-state --dry-run.",
+            "Bottleneck: promote, 13 board row(s) stuck: unowned two passes with no route move, or on a gate that never clears. Run fleet-dispatch row-state --dry-run.",
             Level::Bad,
             "promote"
         )

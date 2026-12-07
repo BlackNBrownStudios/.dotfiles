@@ -756,7 +756,7 @@ gz-1 skipped none -"
   n=$(unowned_both | grep -c .)
   assert_equal "$(grep -c '^row:' "$starve_marks")" "$n"
   run starve_reason "$starve_marks"
-  assert_output "reason: $n board row(s) unowned that route did not move"
+  assert_output "reason: $n board row(s) stuck: unowned with no route move, or on a gate that never clears"
   # A pair whose latest record is older than DISPATCH_STARVED_MIN is no streak: dispatch stopped, which others page.
   cp "$FLEET_DISPATCH_DIR/unowned.jsonl" "$SANDBOX/u"
   jq -c '.ts = "2026-01-01T00:00:00Z"' "$SANDBOX/u" > "$FLEET_DISPATCH_DIR/unowned.jsonl"
