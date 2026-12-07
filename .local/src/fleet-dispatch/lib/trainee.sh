@@ -651,6 +651,18 @@ trainee_next_picks() {
   done
 }
 
+# trainee_route_holds <harness>... -> a JSON object, source -> why, for each source one of whose trainee routes
+# is refused (ladder_route_why, the floor's own answer), so trainee-pool shows that source shut until the
+# route's window resets and the readout and the pass say one thing (ar-7867).
+trainee_route_holds() {
+  local held='{}' src h why
+  for h; do
+    src=$(harness_source "$h"); [ -n "$src" ] || continue
+    why=$(ladder_route_why "$h") || held=$(jq -c --arg s "$src" --arg w "${why#"$src: "}" '. + {($s): $w}' <<<"$held")
+  done
+  printf '%s\n' "$held"
+}
+
 # cmd_trainee_pool [--json] -- what the trainee floor draws from (trainee_rows, the floor's own read),
 # how many a trainee takes, and how many each refusal turns away of the rest, by the checks the
 # floor runs (trainee_row_why). One refusal a row, the first. Then per trainee source its slots (the
@@ -693,14 +705,7 @@ cmd_trainee_pool() {
   trainee_floor_why
   local floor=open floor_why=$FLOOR_WHY
   [ -z "$floor_why" ] || floor=shut
-  # A source one of whose trainee routes is refused reads shut, on the floor's own answer (ladder_route_why),
-  # so the readout and the pass say one thing until the route's window resets.
-  local held='{}' src h
-  for h in "${hs[@]}"; do
-    src=$(harness_source "$h"); [ -n "$src" ] || continue
-    why=$(ladder_route_why "$h") || held=$(jq -c --arg s "$src" --arg w "${why#"$src: "}" '. + {($s): $w}' <<<"$held")
-  done
-  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$held" '
+  srcs=$(printf '%s\n' "${nexts[@]}" | jq -sc --slurpfile H "$HARNESSES" --argjson rooms "$rooms" --argjson held "$(trainee_route_holds "${hs[@]}")" '
     group_by($H[0].harnesses[.harness].source // "")
     | map((.[0].harness | $H[0].harnesses[.].source // "") as $s | ($rooms.sources // [] | map(select(.name == $s)) | first) as $r
       | {name: (if $s == "" then null else $s end), slots: ($r.max_live // null), basis: ($r.max_live_basis // null),
