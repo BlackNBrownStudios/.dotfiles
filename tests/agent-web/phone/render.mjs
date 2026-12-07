@@ -38,7 +38,7 @@ import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, STACK_RULE_ROWS, pageRows } from "./fixtures.mjs";
+import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, STACK_FLOW, STACK_RULE_ROWS, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
 const ORIGIN = "https://agent-web.invalid";
@@ -86,7 +86,6 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
-  { tab: "settings", inner: "intake", name: "settings-intake", row: `#settings [data-in="intake"] ${DATA_ROW}` },
   { tab: "settings", inner: "projects", name: "settings-projects", row: `#settings [data-in="projects"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
   { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
@@ -670,6 +669,57 @@ async function pagerCheck(browser, page0, strip = false) {
   return errors;
 }
 
+// A Stack flow opened (stack.js flowHead): the head is on screen with its name, question, state and
+// facts, the doc's own heading for the flow is not drawn again, and the page does not run sideways.
+async function flowCheck(browser, page0, viewport, phone, shot) {
+  const errors = [];
+  const { context, page, seen } = await openPage(browser, page0, viewport, phone);
+  const tag = `${viewport.width}px`;
+  try {
+    await page.goto(`${ORIGIN}/#stack/flows`, { waitUntil: "load" });
+    await page.waitForSelector("#stack tr.jf", { state: "attached", timeout: WAIT_MS });
+    await page.locator("#stack tr.jf").first().click();
+    await page.waitForSelector("#stack .sdet .md", { state: "attached", timeout: WAIT_MS });
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const v = await page.evaluate(({ name, width }) => {
+      const head = document.querySelector("#stack .sdet .fhead");
+      const b = head && head.getBoundingClientRect();
+      const md = document.querySelector("#stack .sdet .md");
+      // 80ch as the doc's own font resolves it, so a cap widened past it is seen.
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:80ch";
+      md.appendChild(probe);
+      const reading = Math.round(probe.getBoundingClientRect().width);
+      probe.remove();
+      return {
+        reading,
+        head: !!head, inView: !!b && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= width,
+        title: head?.querySelector("h3.sec")?.textContent.trim(), pill: !!head?.querySelector(".cchip.state"),
+        question: !!head?.querySelector(".fq")?.textContent.trim(), facts: head ? head.querySelectorAll("dt").length : 0,
+        mdHeads: [...md.querySelectorAll("h1, h2")].map((h) => h.textContent.trim()).filter((t) => t.includes(name)),
+        mdWidth: Math.round(md.getBoundingClientRect().width), pageOverflowX: document.documentElement.scrollWidth - width,
+      };
+    }, { name: STACK_FLOW.flow, width: viewport.width });
+    if (!v.head) errors.push(`${tag}: an opened flow draws no head`);
+    else {
+      if (!v.inView) errors.push(`${tag}: the flow head is not inside the screen`);
+      if (v.title !== STACK_FLOW.flow) errors.push(`${tag}: the head's title is "${v.title}", not "${STACK_FLOW.flow}"`);
+      if (!v.pill) errors.push(`${tag}: the head has no state pill`);
+      if (!v.question) errors.push(`${tag}: the head has no question line`);
+      if (v.facts < 2) errors.push(`${tag}: the head holds ${v.facts} fact(s), not Defined in and Checked by or more`);
+    }
+    if (v.mdHeads.length) errors.push(`${tag}: the doc draws the flow's name again: ${v.mdHeads.join(", ")}`);
+    if (v.pageOverflowX > 0) errors.push(`${tag}: an opened flow widens the page by ${v.pageOverflowX}px`);
+    if (v.mdWidth > v.reading) errors.push(`${tag}: the doc is ${v.mdWidth}px wide, past 80ch (${v.reading}px)`);
+  } catch (e) {
+    errors.push(e.message.split("\n")[0]);
+  }
+  await page.screenshot({ path: join(out, shot) }).catch((e) => errors.push(`screenshot: ${e.message}`));
+  errors.push(...seen.errors, ...seen.drift);
+  await context.close();
+  return errors;
+}
+
 function print(results) {
   const cols = ["tab", "pageOverflowX", "firstRowTop", "tableOverflowX", "leadVisible", "leadMethod"];
   const cells = [cols, ...results.map((r) => cols.map((c) => String(r[c])))];
@@ -707,13 +757,15 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, phoneFlowErrors, deskFlowErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
     noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => pagerCheck(browser, page, control)),
+    wide || noKit ? [] : slot(() => flowCheck(browser, page, VIEWPORT, true, "stack-flow-open.png")),
+    wide || noKit ? [] : slot(() => flowCheck(browser, page, WIDE, false, "stack-flow-open-wide.png")),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => dialogCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
@@ -726,6 +778,7 @@ async function main() {
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
+  for (const e of [...phoneFlowErrors, ...deskFlowErrors]) console.log(`FLOW ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
   if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
@@ -754,6 +807,9 @@ async function main() {
   else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
+  const flowErrors = [...phoneFlowErrors, ...deskFlowErrors];
+  if (!control && flowErrors.length) fail.push(`opened flow check, ${flowErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`flow ok: an opened Stack flow draws its head (name, question, state, facts) inside the screen at ${VIEWPORT.width}px and ${WIDE.width}px, the doc's heading is not repeated, nothing runs sideways`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
   if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);

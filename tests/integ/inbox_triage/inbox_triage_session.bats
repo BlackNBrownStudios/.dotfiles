@@ -320,8 +320,10 @@ propose() {
 @test "session lines: each pass a plan phase split into files its own row on a gated board; an exact twin still joins, and polish from the phase or a fault from no plan row is still kept" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   mkdir -p "$HOME/.local/state/notes"
-  printf '%s\n' '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"feat(notes): P3 focus passes","id":"sc-9","by":"agent-queue","stage":"backlog","origin":"plan"}' \
-    '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
+  # an hour ago, inside KEEP_DAYS: a dated fixture ages out of the record on the first append
+  ts=$(date -d '-1 hour' --iso-8601=seconds)
+  printf '%s\n' '{"ts":"'"$ts"'","action":"added","from":"scratch","to":"","lane":"agent","text":"feat(notes): P3 focus passes","id":"sc-9","by":"agent-queue","stage":"backlog","origin":"plan"}' \
+    '{"ts":"'"$ts"'","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
     >"$HOME/.local/state/notes/ingest.jsonl"
   sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n' ''
   answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
@@ -470,29 +472,37 @@ propose() {
   grep -qE '\[sc-4\] \(keeps #high: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
   refute grep -qE 'keeps #high: ([a-z-]+, )*(fault|upkeep|feature)[,)]' "$NOTES_FIXTURE/prompt.1.txt"
   grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
-  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said
+  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said and written with its own level's closest reason
   grep -qE '^1\. \[sc-6\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
   refute grep -q 'save is slow' "$NOTES_FIXTURE/prompt.2.txt"
   assert_output --partial 'sc-6 would go #high -> #low (#why/upkeep)'
 
   run tasks
   assert_output --regexp 'the save is slow .*#why/runtime-fault.*id:sc-4|the save is slow .*#high.*#why/runtime-fault.*id:sc-4'
-  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7).
-  assert_output --regexp '\[/\] the plan phase in flight #high <!-- id:sc-6 -->'
+  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7), and sc-6 gains its own level's closest reason.
+  assert_output --regexp '\[/\] the plan phase in flight .*#high.*#why/blocks-work.*id:sc-6|\[/\] the plan phase in flight .*#why/blocks-work.*#high.*id:sc-6'
+  refute_output --regexp 'the plan phase in flight [^<]*#low'
   assert_output --regexp 'the jump is floaty .*#normal.*#why/fault.*id:sc-7|the jump is floaty .*#why/fault.*#normal.*id:sc-7'
   assert_output --regexp '\[/\] the logo is off <!-- id:sc-8 -->'
 }
 
-@test "--priority --reasons asks a row answered at another level once more, then says it and writes nothing" {
+@test "--priority --reasons asks a row answered at another level once more, then writes its own level's closest reason and leaves it unasked" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
   assert_success
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
-  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority'
+  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority, written #high #why/runtime-fault'
   run tasks
-  assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
+  assert_output --regexp 'the menu flickers .*#high.*#why/runtime-fault.*id:sc-5|the menu flickers .*#why/runtime-fault.*#high.*id:sc-5'
+  refute_output --regexp 'the menu flickers [^<]*#normal'
+  # Subsequent nightly passes leave the row unasked.
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "re-asked on subsequent pass: $(wc -l < "$NOTES_FIXTURE/model.log") calls"
 }
 
 @test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
@@ -547,8 +557,8 @@ propose() {
   assert_output --partial 'lowering a person'"'"'s row needs the person'
   run tasks
   assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
-  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too.
-  assert_output --regexp 'the save is slow #normal <!-- id:sc-4 -->'
+  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too; it keeps #normal with that level's closest reason (ar-7896).
+  assert_output --regexp 'the save is slow #why/fault #normal <!-- id:sc-4 -->'
 }
 
 @test "--reasons without --priority is refused and asks no model" {

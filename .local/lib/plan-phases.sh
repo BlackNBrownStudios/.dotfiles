@@ -148,7 +148,7 @@ CHAIN_JQ='def chain_high: (.after // "") != "" and ((.priority // "") | test("^(
 # [<board json>]: a `notes board --json` feed the caller already read, instead of reading it again.
 plan_gated_rows() {
   { if [ $# -gt 0 ]; then printf '%s\n' "$1"; else notes board --json 2>/dev/null; fi; } | jq -c '.rows[]? | select(.state == "open")
-    | select(any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly)/")))
+    | select(any(.tags[]?; test("^(after|at|ask|pr|hold|rbw|nightly|outbox)/")))
     | {slug: .id, task: ((.details // []) | if type == "array" then join("\n") else tostring end)}' 2>/dev/null || true
 }
 

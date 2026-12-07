@@ -1,4 +1,4 @@
-//! The Flow tab's action menu and inbox fold: their reads and the writes the menu takes.
+//! The Flow tab's action menu, inbox fold and intake panel: their reads and the writes the menu takes.
 
 use super::*;
 
@@ -7,6 +7,35 @@ impl App {
     pub fn read_folds(&mut self) {
         self.read_candidates();
         self.read_inbox();
+        self.read_gates();
+    }
+
+    /// The rail picked intake: an open panel with no read reads now.
+    pub(super) fn gates_opened(&mut self) {
+        if self.qv.wants_gates() {
+            self.read_gates();
+        }
+    }
+
+    /// An intake panel read came back; read again if asked meanwhile.
+    pub(super) fn got_gates(&mut self, g: crate::flowgates::Gates) {
+        self.qv.gates = Some(g);
+        if self.qv.gates_read.done() {
+            self.read_gates();
+        }
+    }
+
+    /// The open intake panel's read (`flowgates::read`), in a worker: when it opens, on entering
+    /// the Flow tab and on `r` there. A shut panel reads nothing.
+    fn read_gates(&mut self) {
+        if self.qv.gates_open && self.qv.gates_read.want() {
+            let tx = self.tx.clone();
+            let runner = self.runner.clone();
+            std::thread::spawn(move || {
+                let g = crate::flowgates::read(runner.as_ref(), jobs::now());
+                let _ = tx.send(Msg::Gates(Box::new(g)));
+            });
+        }
     }
 
     /// The rail's inbox or `I` opened the fold: an open fold with no read reads now.
@@ -67,7 +96,7 @@ impl App {
                         gather,
                         ..action_table::Ctx::new(r)
                     };
-                    action_table::run(&def, &args, true, &ctx)
+                    action_table::run(&def, &args, true, &ctx).map_err(String::from)
                 });
             }
             Run::Board(w) => {

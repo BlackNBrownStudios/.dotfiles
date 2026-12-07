@@ -15,6 +15,7 @@ mod day;
 mod fit;
 mod fleet;
 mod fleettab;
+mod flowgates;
 mod flowline;
 mod fmt;
 mod focustab;

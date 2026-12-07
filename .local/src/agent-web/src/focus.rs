@@ -66,21 +66,20 @@ fn put_args(e: &Edit) -> Result<(Vec<String>, String), &'static str> {
         return Err("base is the hash the page last read");
     }
     let text = cli::plain_text(&e.text, MAX_NOTE).ok_or("a note is plain text, under 1 MB")?;
-    let args = ["put", "--base", &e.base, "--", &t]
+    let argv = ["notes", "put", "--base", &e.base, "--", &t]
         .map(String::from)
         .to_vec();
-    Ok((args, text))
+    Ok((argv, text))
 }
 
 pub async fn save(Json(e): Json<Edit>) -> Response {
-    let (args, text) = match put_args(&e) {
+    let (argv, text) = match put_args(&e) {
         Ok(a) => a,
         Err(m) => return bad(StatusCode::BAD_REQUEST, m).into_response(),
     };
     match tokio::task::spawn_blocking(move || {
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
         // The note as written or as it is now, with its briefing and places like a read.
-        cli::put("notes put", &args, &text, |j| focus::view_of(&System, j))
+        cli::put(&argv, &text, |j| focus::view_of(&System, j))
     })
     .await
     {
@@ -109,10 +108,10 @@ mod tests {
             text: text.into(),
         };
         let (args, text) = put_args(&e("", "00ff", "# Thu\r\n- [x] a\n")).unwrap();
-        assert_eq!(args, ["put", "--base", "00ff", "--", "daily"]);
+        assert_eq!(args, ["notes", "put", "--base", "00ff", "--", "daily"]);
         assert_eq!(text, "# Thu\n- [x] a\n");
         // A target that starts with a dash is still the target, after `--`.
-        assert_eq!(put_args(&e("-rf", "1", "")).unwrap().0[4], "-rf");
+        assert_eq!(put_args(&e("-rf", "1", "")).unwrap().0[5], "-rf");
         assert!(put_args(&e("a\nb", "1", "x")).is_err());
         assert!(put_args(&e("daily", "", "x")).is_err());
         assert!(put_args(&e("daily", "--x", "x")).is_err());

@@ -488,7 +488,7 @@ settle_row() {
   end=$(jq -r '.end_reason // ""' <<<"$it")
   # A returned run whose row carries the gate the return put on it handed the row back on purpose; one
   # with no gate (the return's gate or un-start failed) would refill at once, so it still counts.
-  [ "$end" != returned ] || ! grep -qE '(^|[[:space:]])#(at|after|ask|hold|pr|rbw|nightly)/' <<<"${line%%<!--*}" || gated=1
+  [ "$end" != returned ] || ! grep -qE '(^|[[:space:]])#(at|after|ask|hold|pr|rbw|nightly|outbox)/' <<<"${line%%<!--*}" || gated=1
   unrated_end "$end" || [ -n "$gated" ] ||
     jq -cn --arg p "$project" --arg l "$lane" --arg k "$key" --arg at "$(date -Iseconds)" --arg st "$(jq -r .status <<<"$it")" \
       --arg s "$1" --arg e "$end" \

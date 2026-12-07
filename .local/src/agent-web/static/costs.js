@@ -343,7 +343,7 @@ function costsBurn(d) {
 // what it lets through. Reading only: the setting, its schedule and its history are Settings' Fleet
 // tab (#settings), where a window is set or ended. claude-acct recomputes allowed and spare on its
 // timer, so they lag a change (the as-of line).
-const paceErr = (e) => `<div class="panel down">${esc(e)}</div>`;
+const paceErr = (e) => errPanel(e, { card: true });
 const paceRate = (n) => (n == null ? "-" : n.toFixed(2));
 function costsAllowance(d) {
   const p = d.pace;
@@ -467,8 +467,7 @@ function costsHead(d) {
   const totals = costsTiles(d) + `<div class="muted fold">as of: ${asOf}${g}</div>`;
   const switches = `<div id="sec-table">${costsSwitch("window", d.windows, d.window, "w")}${costsSwitch("by", d.cuts, d.by, "by")}</div>`;
   let html = innerStrip("costs", d.amber) + COSTS_HEAD + innerWrap("costs", "totals", totals) + innerWrap("costs", "sessions", spendTable(d)) + innerWrap("costs", "spend", historySection(d)) + innerWrap("costs", "table", switches);
-  if (cost.err) html += `<div class="panel down">${esc(cost.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  html += errPanels(d.errors);
   return html;
 }
 
