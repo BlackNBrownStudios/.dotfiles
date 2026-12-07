@@ -501,7 +501,7 @@ _ledger_stop() {
 }
 
 cmd_report() {
-    local name="${AGENTCTL_NAME:-}" lifecycle="" lease_skipped="" skip
+    local name="${AGENTCTL_NAME:-}" lifecycle=""
     # Set by the lifecycles only, never read from the environment (see status_write).
     STATUS_PUBLISH_ASYNC=0 STATUS_PUBLISH_ARGS=()
     local -a kvs=()
@@ -537,11 +537,9 @@ cmd_report() {
             # systemd sets these for ExecStopPost only. Anything but `success` is a fault
             # worth a glyph, which is the distinction `inactive` alone can never make.
             # exec-condition is a skip: a runners hold, or a singleton on a machine that does
-            # not hold the fleet lease (fleet-lease), which is no fault while another holds it.
-            # That one writes no status (_skip_kvs prints nothing), so nothing is published either.
+            # not hold the fleet lease (fleet-lease), which is no fault and writes no status (_skip_kvs).
             if [ "${SERVICE_RESULT:-}" = exec-condition ]; then
-                skip=$(_skip_kvs "$name")
-                if [ -n "$skip" ]; then mapfile -t -O "${#kvs[@]}" kvs <<<"$skip"; STATUS_PUBLISH_ARGS=(--runner "$name"); else lease_skipped=1; fi
+                mapfile -t -O "${#kvs[@]}" kvs < <(_skip_kvs "$name"); STATUS_PUBLISH_ARGS=(--runner "$name")
             elif [ -n "${SERVICE_RESULT:-}" ] && [ "${SERVICE_RESULT}" != success ]; then
                 kvs+=(state=error "detail=result=${SERVICE_RESULT} exit=${EXIT_STATUS:-?}")
             else
@@ -560,8 +558,7 @@ cmd_report() {
         *) die "report: unknown lifecycle '$lifecycle' (start|stop)" ;;
     esac
 
-    [ -z "$lease_skipped" ] || return 0
-    [ "${#kvs[@]}" -gt 0 ] || die "report: nothing to report (pass key=value or --lifecycle)"
+    [ "${#kvs[@]}" -gt 0 ] || { [ "$lifecycle" = stop ] || die "report: nothing to report (pass key=value or --lifecycle)"; return 0; }
     status_write "$name" "${kvs[@]}"
 }
 
@@ -691,8 +688,7 @@ cmd_list_json() {
 cmd_list() {
     [ "${1:-}" = --md ] && { cmd_list_md; return; }
     [ "${1:-}" = --json ] && { cmd_list_json; return; }
-    local rows_only=''
-    [ "${1:-}" = --rows ] && rows_only=1
+    local rows_only=${1:-}; [ "$rows_only" = --rows ] || rows_only=''
     local -a names=()
     mapfile -t names < <(list_agent_names)
     [ -n "$rows_only" ] || list_hold_lead "${names[@]}"
@@ -713,7 +709,6 @@ cmd_list() {
 
     declare -A call_last=() held_by=()
     _list_call_last
-    # --rows: this machine's own, which is what a peer reads of the lanes it holds.
     [ -n "$rows_only" ] || _list_holder_rows
 
     local fmt="  %-${w}s  %-8s %-14s %-13s %s\n" cols="${COLUMNS:-160}"

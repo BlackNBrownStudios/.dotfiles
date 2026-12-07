@@ -63,7 +63,8 @@ _list_last() {
 # holder did not answer; well inside a person's wait, and the holder's own list takes about a second.
 AGENTCTL_HOLDER_READ_S=20
 
-# _list_holder_rows: for each lease a singleton conf here names that another machine holds, its holder's
+# _list_holder_rows: (not under --rows, which is this machine's own: what a peer reads of the lanes it holds)
+# for each lease a singleton conf here names that another machine holds, its holder's
 # STATE, LAST and NEXT for those lanes (`agentctl list --rows` on the holder, through fleet-host-run) into
 # held_by[<name>] ("<state>\t<last>\t<next>"), and one lead line per such lease saying whose rows they
 # are. The lane's runs, outcomes and timer are the holder's; this machine's copy is its last tenure's,
