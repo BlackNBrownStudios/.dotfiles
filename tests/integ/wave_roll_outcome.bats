@@ -224,7 +224,7 @@ due() { # $1=due $2=backlog $3=bump: the project's `release` facts in `projects 
   printf '[{"profile":"personal","name":"demoapp","release":{"cadence_days":7,"last_cut":null,"due_on":null,"due":true,"backlog":true,"bump":"minor"}}]\n' > "$NOTES_FIXTURE/stats.json"
   run "$WAVE_ROLL" --dry-run demoapp
   assert_output --partial "backlog personal/demoapp: v1.0.0 never cut with closed rows: would backfill it by week (--repo $REPO)"
-  refute_called 'projects --backfill'
+  assert_not_called 'projects --backfill'
   printf 'demoapp: 9 rows -> 3 versions\ndemoapp backfilled 3 versions, v1.0.0 -> v1.0.3 (9 rows)\n' > "$NOTES_FIXTURE/backfill.out"
   run "$WAVE_ROLL" demoapp
   assert_success
@@ -253,6 +253,10 @@ due() { # $1=due $2=backlog $3=bump: the project's `release` facts in `projects 
   grep -q 'FAILED to backfill demoapp v1.0.0 (due since 2026-11-08): .*rows do not add up' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
   run cat "$OUTCOME"
   assert_output STALLED
+  # The same refusal next pass fails again but pages once.
+  run "$WAVE_ROLL" demoapp
+  assert_failure
+  [ "$(grep -c 'backfill failed: demoapp' "$NOTES_FIXTURE/calls.log")" = 1 ]
 }
 
 @test "a game with no tag of its own is cut by the sheet cadence, like an app" {

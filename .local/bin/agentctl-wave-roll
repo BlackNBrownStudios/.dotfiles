@@ -155,10 +155,12 @@ record() {
 # work (header, `sheet`) gets one version per ISO week before this one. Its own repo seeds the
 # baseline's commits; a repo it is only tracked in (marketing in dotfiles) is not its history.
 # A backfill with nothing before this week writes nothing and logs nothing: those rows wait a week.
+# A refusal (the sheet ahead, a target note already there) holds until a hand fixes it, so it is
+# logged and failed every pass but paged once per error text, kept in $INBOX/backfill-failed.*.
 backfilled=0
 backfill() {
-  local profile="$1" name="$2" rel="$3" why repo out
-  why="$(jq -r 'if .last_cut == null then "never cut" else "due since \(.due_on)" end' <<<"$rel")"
+  local profile="$1" name="$2" rel="$3" why repo out seen="$INBOX/backfill-failed.$1.$2"
+  why="$(jq -r 'if .last_cut == null then "never cut" else "due since \(.due_on // "-")" end' <<<"$rel")"
   repo="$(project_repo_path "$name")"
   [ "$(project_repo_name "$name")" = "$name" ] && [ -n "$repo" ] && [ -e "$repo/.git" ] || repo=""
   if [ "$DRY" = 1 ]; then
@@ -167,6 +169,7 @@ backfill() {
     return 0
   fi
   if out="$(notes --profile "$profile" projects --backfill "$name" --weekly ${repo:+--repo "$repo"} 2>&1 </dev/null)"; then
+    rm -f "$seen"
     out="$(grep -E "^$name backfilled [0-9]+ versions" <<<"$out" | tail -1)"
     [ -n "$out" ] || return 0
     backfilled=$((backfilled + 1))
@@ -174,7 +177,9 @@ backfill() {
   else
     failed=$((failed + 1))
     log "FAILED to backfill $name $ver ($why): $(tail -3 <<<"$out" | tr '\n' ' ')"
-    agent-notify -p high -t "backfill failed: $name" "$(tail -5 <<<"$out")"
+    out="$(tail -5 <<<"$out")"
+    [ "$(cat "$seen" 2>/dev/null)" = "$out" ] || agent-notify -p high -t "backfill failed: $name" "$out"
+    printf '%s\n' "$out" > "$seen"
     return 1
   fi
 }
