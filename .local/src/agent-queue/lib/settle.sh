@@ -13,35 +13,35 @@ close_on() {
 }
 
 cmd_cancel() {
-  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" by
+  local slug="${1:?usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>]}" f why="" ask="" quote="" as="" by
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
-      --why) why="${2:?--why needs a reason}"; shift 2 ;;
-      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
+      --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
       --quote) quote="$(oneline "${2:?--quote needs words the human typed}")"; shift 2 ;;
-      *) die "usage: agent-queue cancel <slug> [--why <text>] [--ask <id> | --quote <words>]" ;;
+      *) die "usage: agent-queue cancel <slug> [--why <text>] [--as done|duplicate] [--ask <id> | --quote <words>]" ;;
     esac
   done
   [ -z "$ask" ] || [ -z "$quote" ] || die "cancel takes --ask or --quote, not both"
-  cancel_check "$why"
+  cancel_check "$why" "$as"
   by="$(cancel_who)"
   # Before the lock: said scans the session transcript, which must not hold every other writer.
   [ -z "$quote" ] || quote_check "$slug" "$quote"
   lock
-  f="$(find_item "$slug")"; [ -n "$f" ] || { cancel_record_only "$slug" "$why" "$by"; return; }
+  f="$(find_item "$slug")"; [ -n "$f" ] || { [ -z "$as" ] || echo "agent-queue: $slug has no item file, so --as $as is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"$why\"" >&2
+    cancel_record_only "$slug" "$why" "$by"; return; }
   cancel_guard "$f" "$ask" "$quote"
   why="$(cancel_why "$why" "$ask" "$quote")"
-  cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" ""
+  cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" "" "$as"
   unlock
   front_sync "$slug"
 }
 
-# cancel_close <file> <why> <by> <cause> <end> -- close an active item as cancelled: its window or session
-# when it owns one, then status, cancelled_by:, cancel_why:, cancel_cause: and, for a return, end_reason:.
+# cancel_close <file> <why> <by> <cause> <end> [<as>] -- close an active item as cancelled: its window or session
+# when it owns one, then status, cancelled_by:, cancel_why:, cancel_as:, cancel_cause: and, for a return, end_reason:.
 # The caller holds the lock and has checked <why>.
 cancel_close() {
-  local f="$1" why="$2" by="$3" cause="$4" end="$5" slug session server window host dest was origin
+  local f="$1" why="$2" by="$3" cause="$4" end="$5" as="${6:-}" slug session server window host dest was origin
   slug="$(fm_get "$f" slug)"
   # `session:` is <server>:<tmux session>; a value with no server names nothing to kill.
   session="$(fm_get "$f" session)"; server="${session%%:*}"; window="$(fm_get "$f" window)"
@@ -52,7 +52,7 @@ cancel_close() {
   fm_set "$f" status cancelled
   fm_set "$f" finished "$(now_utc)"
   header_del "$f" end_reason
-  cancel_stamp "$f" "$why"
+  cancel_stamp "$f" "$why" "$as"
   [ -z "$cause" ] || fm_set "$f" cancel_cause "$cause"
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
   stamp_outcome "$f"
@@ -650,9 +650,10 @@ record_active() {
 # else nothing (a terminal). A caller with an identity owes a reason; the human at a terminal does not.
 cancel_who() { printf '%s' "${CLAUDE_CODE_SESSION_ID:-${AGENT_QUEUE_ITEM:-}}"; }
 
-# cancel_check <why> -> die when a session or script cancels with no reason.
+# cancel_check <why> [<as>] -> die when a session or script cancels with no reason, or a cancel --as has none to drop its row with.
 cancel_check() {
   case "$1" in *$'\n'*) die "--why is one line" ;; esac
+  [ -z "${2:-}" ] || [ -n "$1" ] || die "--as $2 drops the item's board row with its --why: give --why \"<what did it, or what it duplicates>\""
   [ -n "$1" ] || [ -z "$(cancel_who)" ] || die "a cancel from a session or script needs --why \"<reason>\": who cancelled it and why stay on the item"
 }
 
@@ -753,9 +754,23 @@ cancel_why() {
   printf '%s' "${parts[*]}"
 }
 
-# cancel_stamp <file> <why> -> cancelled_by: and cancel_why: on the item, the one record of a cancel.
+# cancel_stamp <file> <why> [<as>] -> cancelled_by:, cancel_why: and cancel_as: on the item, the one record of a cancel.
 cancel_stamp() {
   local who; who="$(cancel_who)"
   [ -z "$who" ] || fm_set "$1" cancelled_by "$who"
   [ -z "$2" ] || fm_set "$1" cancel_why "$2"
+  [ -z "${3:-}" ] || fm_set "$1" cancel_as "$3"
+}
+
+# cancel_opt <flag> <value> -- one of cancel's options into the caller's why, ask or as (cmd_cancel, cmd_move).
+# --as says the work needs no run: done (other work did it) or duplicate (another item or row is the same
+# work). fleet-dispatch reap drops the row of such a cancel with its cancel_why instead of handing it back
+# (cancel_drop), so a session's duplicate never sits open on the board (ar-7884).
+cancel_opt() {
+  case "$1" in
+    --why) why="${2:?--why needs a reason}" ;;
+    --ask) ask="${2:?--ask needs an ask id}" ;;
+    --as) as="${2:?--as needs done or duplicate}"
+      case "$as" in done | duplicate) ;; *) die "--as is done or duplicate, not $as" ;; esac ;;
+  esac
 }
