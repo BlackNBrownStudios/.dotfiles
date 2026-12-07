@@ -89,6 +89,8 @@ pub enum Opened {
 pub enum Tab {
     Overview,
     Home,
+    Agents,
+    Ops,
     Daily,
     Reports,
     Flow,
@@ -105,24 +107,27 @@ pub enum Tab {
 }
 
 impl Tab {
-    /// Home and the Overview draw the headline cards, so both keep the cards' reads fresh.
+    /// The site roots (the Overview, Home, Agents, Ops) draw the headline cards, so each keeps
+    /// the cards' reads fresh.
     pub fn cards(self) -> bool {
-        matches!(self, Tab::Home | Tab::Overview)
+        matches!(self, Tab::Home | Tab::Overview | Tab::Agents | Tab::Ops)
     }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 15] = [
+    pub const ALL: [Tab; 17] = [
         Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
         Tab::Projects,
+        Tab::Agents,
         Tab::Flow,
         Tab::Sessions,
         Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Ops,
         Tab::Alerts,
         Tab::Infra,
         Tab::Releases,
@@ -130,7 +135,9 @@ impl Tab {
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
-    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
+    /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it. So are the
+    /// Agents and Ops roots: the Overview draws their cards and the vitals on one screen, and a
+    /// place on the bar would cost Stack and Settings their digits; `hub --tab agents` opens one.
     pub const SHOWN: [Tab; 14] = [
         Tab::Overview,
         Tab::Home,
@@ -151,6 +158,8 @@ impl Tab {
         match self {
             Tab::Overview => "Overview",
             Tab::Home => "Home",
+            Tab::Agents => "Agents",
+            Tab::Ops => "Ops",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
             Tab::Flow => "Flow",
@@ -198,8 +207,11 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Overview | Tab::Agents | Tab::Flow | Tab::Costs => {
+                Some(hub_core::costs::DASHBOARD)
+            }
             Tab::Daily
+            | Tab::Ops
             | Tab::Reports
             | Tab::Projects
             | Tab::Sessions

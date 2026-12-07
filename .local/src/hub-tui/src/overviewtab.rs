@@ -22,9 +22,35 @@ pub fn page(infra: Option<&Infra>, cards: Vec<Card>, p: Palette, w: usize) -> Ve
     page_of(infra, cards, &dir, p, w)
 }
 
-/// Each section of `cards` (`hub_core::cards::overview`) with its heading, the vitals or why there
-/// are none (Prometheus unread or silent) under AGENTS; a section with no card says so. Then the
-/// Directory, or why there is none.
+/// A site root's page (the Agents and Ops tabs): the site's headline cards (`hub_core::cards::site`),
+/// red first, and on Agents the vitals or why there are none above them, where the vitals line
+/// starts. A site with no card says so.
+pub fn site_page(
+    site: &str,
+    infra: Option<&Infra>,
+    cards: Vec<Card>,
+    p: Palette,
+    w: usize,
+) -> (Vec<Line<'static>>, Vec<(&'static str, usize)>) {
+    let mut out = vec![];
+    let mut at = vec![];
+    if site == "agents" {
+        at.push(("vitals", out.len()));
+        out.extend(vitals_or_why(infra, p, w));
+        out.push(Line::raw(""));
+    }
+    let cards = hub_core::cards::site(&cards, site);
+    if cards.is_empty() {
+        out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));
+    } else {
+        out.extend(crate::hometab::cards(&cards, p, w));
+    }
+    (out, at)
+}
+
+/// Each section of `cards` (`hub_core::cards::overview`) with its heading, the vitals' one-line
+/// head under AGENTS (the whole vitals are the Agents tab's); a section with no card says so.
+/// Then the Directory, or why there is none.
 fn page_of(
     infra: Option<&Infra>,
     cards: Vec<Card>,
@@ -37,7 +63,7 @@ fn page_of(
         out.push(Line::raw(""));
         out.push(Line::styled(s.title.to_uppercase(), p.head()));
         if s.site == "agents" {
-            out.extend(vitals_or_why(infra, p, w));
+            out.extend(vitals_or_why(infra, p, w).into_iter().take(1));
         }
         if s.cards.is_empty() {
             out.push(Line::styled(hub_core::reading::NO_DATA, p.dim()));

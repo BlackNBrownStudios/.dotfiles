@@ -359,7 +359,8 @@ impl App {
                 "j/k PgUp/PgDn ^d/^u pick  Enter detail  [ ] entry  {{ }} problem  H stage hold  / f s S x table  a actions  c cancel  +/- priority  C candidates  p promote  I inbox  m approve  ? legend  o Grafana  r refresh  {tabs} tabs  q quit"
             ),
             Tab::Projects => self.projects_hint(),
-            Tab::Overview => format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit"),
+            Tab::Overview | Tab::Agents => format!("j/k scroll  r refresh  o Grafana  {tabs} tabs  q quit"),
+            Tab::Ops => format!("j/k scroll  r refresh  {tabs} tabs  q quit"),
             Tab::Home => self.home_hint(tabs),
         }
     }
@@ -466,6 +467,12 @@ impl App {
                 crate::overviewtab::page(i.as_ref(), self.widget_cards(), self.p, w),
                 vec![],
             ),
+            (Tab::Agents, _, i) => {
+                crate::overviewtab::site_page("agents", i.as_ref(), self.widget_cards(), self.p, w)
+            }
+            (Tab::Ops, _, i) => {
+                crate::overviewtab::site_page("ops", i.as_ref(), self.widget_cards(), self.p, w)
+            }
             (Tab::Home, _, i) => self.home_page(i.as_ref(), now, w),
             (Tab::Projects, ..) if !self.pv.open => self.projects_page(w),
             // One project's card stays on top of its rows; Board has the tab's strip. Only
@@ -535,8 +542,8 @@ impl App {
             night: self.night.as_ref(),
             fixes: &self.fixes,
         };
-        // Only the work site's cards; the rest are the Overview's (`cards::home`).
-        let grid = hub_core::cards::home(self.home_cards(&home, i));
+        // Only the work site's cards; the rest are the Overview's (`cards::site`).
+        let grid = hub_core::cards::site(&self.home_cards(&home, i), "work");
         let chain = self
             .queue
             .as_ref()
