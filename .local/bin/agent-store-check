@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """agent-store-check - every ~/.agent store has one registry line, and code reaches it by name.
 
-  agent-store-check [check] [--registry] [--names] [--paths] [--dirs] [--root DIR] [--store DIR]
+  agent-store-check [check] [--registry] [--names] [--writes] [--paths] [--dirs] [--root DIR] [--store DIR]
   agent-store-check count [--json]   stores, how many name one writer, many or none, and the pin
   agent-store-check files            the files still spelling a store path by hand (P3's worklist)
   agent-store-check list             each store: its writers, synced or local, what it holds
@@ -17,6 +17,11 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               `store::dir`, `store::env_dir`, `store::under`, `store_write_dir!`) is in the
               registry; those resolvers panic on a name it lacks, so this is their check, and a
               call to `store::path`, `env_dir` or `under` with a name that is not a literal fails
+  --writes    each write-mode call with a literal name (`store_dir <name> --write`,
+              `store_dir("<name>", write=True)`, `store_write_dir!("<name>")`) is in a file the
+              store's writer(s) name, matched as the helpers match it at runtime (the path ends in
+              the writer); the helpers refuse any other caller (exit 3, StoreError, Err), so this
+              fails it before it runs; a name that is not a literal is not read
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
               fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
@@ -44,7 +49,7 @@ HELPERS = {".local/lib/agent-store.sh", ".local/lib/agent_store.py", ".local/src
 # Data the harness matches literally, so it cannot call a helper: a Claude Code permission rule is a
 # path glob. Its store names still count for --names; only the --paths count skips it.
 LITERAL = {".claude/settings.json"}
-PARTS = ["registry", "names", "paths", "dirs"]
+PARTS = ["registry", "names", "writes", "paths", "dirs"]
 
 NAME = r"([A-Za-z0-9_][A-Za-z0-9_.-]*)"
 # The store's home itself: ~/.agent, $HOME/.agent, "$HOME"/.agent, ${HOME:-...}/.agent, an interpolated
@@ -64,6 +69,12 @@ LITERAL_NAME_RE = re.compile(r'"' + NAME + r'"')
 # string literal (a const, a variable) is a call --names cannot read, and it fails --names instead.
 # dir and store_write_dir! return a Result, so any name is safe there.
 PANICS = {"path", "env_dir", "under"}
+# The write-mode calls of the shell and Python helpers, with a literal store name; agent-core's
+# store_write_dir! is read by RESOLVER_RE.
+WRITE_RES = [
+    re.compile(r"""\bstore_dir\s+(["']?)""" + NAME + r"""\1\s+--write\b"""),
+    re.compile(r"""\bstore_dir\(\s*(["'])""" + NAME + r"""\1\s*,\s*(?:write\s*=\s*)?True\s*\)"""),
+]
 
 
 def last_arg(text, i):
@@ -88,16 +99,19 @@ def last_arg(text, i):
 
 
 def resolver_names(text):
-    """([store names passed as literals], [offsets of panicking calls whose name is not one])."""
-    names, unread = [], []
+    """([store names passed as literals], [offsets of panicking calls whose name is not one],
+    [literal names passed to store_write_dir!])."""
+    names, unread, writes = [], [], []
     for m in RESOLVER_RE.finditer(text):
         arg = last_arg(text, m.end())
         lit = LITERAL_NAME_RE.fullmatch(arg or "")
         if lit:
             names.append(lit.group(1))
+            if m.group(1) is None:
+                writes.append(lit.group(1))
         elif m.group(1) in PANICS:
             unread.append(m.start())
-    return names, unread
+    return names, unread, writes
 
 
 def die(msg, code=2):
@@ -153,8 +167,8 @@ def file_code_lines(root, rel):
 
 def scan_tree(root):
     """(files spelling the home, {store name: first file spelling it}, [file:line of a resolver call
-    whose name is not a literal])."""
-    spelled, names, unread = [], {}, []
+    whose name is not a literal], {(file, store name) of a write-mode call})."""
+    spelled, names, unread, writes = [], {}, [], set()
     for rel in code_files(root):
         hit = False
         lines = file_code_lines(root, rel)
@@ -164,15 +178,18 @@ def scan_tree(root):
             for rx in NAME_RES:
                 for m in rx.finditer(ln):
                     names.setdefault(m.group(1).rstrip("."), rel)
+        text = "\n".join(lines)
+        for rx in WRITE_RES:
+            writes |= {(rel, m.group(2)) for m in rx.finditer(text)}
         if rel.endswith(".rs"):
-            text = "\n".join(lines)
-            found, offsets = resolver_names(text)
+            found, offsets, wrote = resolver_names(text)
             for n in found:
                 names.setdefault(n, rel)
             unread += [f"{rel}:{text.count(chr(10), 0, at) + 1}" for at in offsets]
+            writes |= {(rel, n) for n in wrote}
         if hit and rel not in LITERAL:
             spelled.append(rel)
-    return spelled, names, unread
+    return spelled, names, unread, writes
 
 
 def check_registry(root, reg):
@@ -210,6 +227,26 @@ def check_names(reg, names, unread):
             if not n.startswith(".") and n not in stores] + \
         [f"{at}: a store resolver called with a name that is not a string literal, which --names cannot read"
          for at in sorted(unread)]
+
+
+def writes_here(w, rel):
+    """Whether writer `w` names the repo file `rel`, as the helpers match their caller: the caller's
+    path ends in the writer, `private:` stripped; a `skill:` writer is no file."""
+    return not w.startswith("skill:") and ("/" + rel).endswith("/" + w.removeprefix("private:"))
+
+
+def check_writes(reg, writes):
+    stores, bad = reg.get("stores", {}), []
+    for rel, n in sorted(writes):
+        if n not in stores:
+            bad.append(f"{rel}: resolves '{n}' for writing, but {REGISTRY_REL} has no such store")
+            continue
+        ws = writers_of(stores[n])
+        if not any(writes_here(w, rel) for w in ws):
+            bad.append(f"{rel}: resolves '{n}' for writing, but its writer is {','.join(ws) or 'none'} "
+                       f"({REGISTRY_REL}); the helper refuses it at runtime: write through that file, "
+                       f"or name this one there")
+    return bad
 
 
 def check_paths(reg, spelled):
@@ -269,11 +306,13 @@ def main(argv):
     if verb == "check":
         parts = parts or PARTS
         bad = []
-        spelled, names, unread = scan_tree(root) if {"names", "paths"} & set(parts) else ([], {}, [])
+        spelled, names, unread, writes = scan_tree(root) if {"names", "writes", "paths"} & set(parts) else ([], {}, [], set())
         if "registry" in parts:
             bad += check_registry(root, reg)
         if "names" in parts:
             bad += check_names(reg, names, unread)
+        if "writes" in parts:
+            bad += check_writes(reg, writes)
         if "paths" in parts:
             bad += check_paths(reg, spelled)
         if "dirs" in parts:
@@ -285,7 +324,7 @@ def main(argv):
                   if spelled else f"ok: {len(stores)} stores")
         return 1 if bad else 0
     if verb == "count":
-        spelled, _, _ = scan_tree(root)
+        spelled = scan_tree(root)[0]
         ws = [len(writers_of(e)) for e in stores.values()]
         c = {"stores": len(stores), "one_writer": ws.count(1), "many_writers": sum(1 for n in ws if n > 1),
              "no_writer": ws.count(0), "paths": len(spelled), "paths_pinned": reg.get("paths_pinned")}

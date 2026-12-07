@@ -73,6 +73,41 @@ writer() {
   assert_output --partial "1 files spell a store path (pinned 1)"
 }
 
+@test "--writes passes the declared writer's store_dir holds --write and fails a non-writer's, in shell, Python and Rust" {
+  # Negative control: the writer's own write call, a read call and a name that is not a literal pass.
+  writer .local/bin/agent-hold
+  printf 'd="$(store_dir holds)"\nstore_dir "$name" --write\n' >"$R/.local/bin/reader"
+  printf 'from agent_store import store_dir\nd = store_dir("holds")\ne = store_dir(name, write=True)\n' >"$R/.local/src/tool/read.py"
+  stage
+  run "$CHECK" check --writes --root "$R"
+  assert_success
+  writer .local/bin/other
+  printf 'from agent_store import store_dir\nd = store_dir("holds", write=True)\n' >"$R/.local/src/tool/w.py"
+  mkdir -p "$R/.local/src/tool/src"
+  printf 'let d = agent_core::store_write_dir!(\n    "holds"\n)?;\n' >"$R/.local/src/tool/src/w.rs"
+  printf 'store_dir nosuch --write\n' >"$R/.local/bin/unknown"
+  stage
+  run "$CHECK" check --writes --root "$R"
+  assert_failure 1
+  assert_output --partial "FAIL .local/bin/other: resolves 'holds' for writing, but its writer is .local/bin/agent-hold"
+  assert_output --partial "FAIL .local/src/tool/w.py: resolves 'holds' for writing"
+  assert_output --partial "FAIL .local/src/tool/src/w.rs: resolves 'holds' for writing"
+  assert_output --partial "FAIL .local/bin/unknown: resolves 'nosuch' for writing, but .config/agent-stores/stores.json has no such store"
+  refute_output --partial "agent-hold: resolves"
+  refute_output --partial "reader: resolves"
+  refute_output --partial "read.py: resolves"
+}
+
+@test "--writes is part of the default check, and a writer of many stores passes for each" {
+  writer .local/bin/doc-only
+  printf 'store_dir plans --write\n' >>"$R/.local/bin/doc-only"
+  stage
+  run "$CHECK" check --root "$R" --store "$BATS_TEST_TMPDIR/none"
+  assert_failure 1
+  assert_output --partial "FAIL .local/bin/doc-only: resolves 'holds' for writing"
+  refute_output --partial "'plans' for writing"
+}
+
 @test "a new file spelling .agent/holds fails the pin, and one fewer asks to lower it" {
   printf 'cat "$HOME/.agent/holds/x"\n' >"$R/.local/bin/new-reader"
   stage
