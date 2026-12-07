@@ -551,7 +551,7 @@ const P_APP = {
 };
 const P_DOC = (file, note) => ({
   hint: "search, or a word of a path or title",
-  labels: { file: [file], title: [note ? "title" : "title"], ...(note ? { why: ["names it in"] } : { modified: ["modified"] }) },
+  labels: { file: [file], title: ["title"], ...(note ? { why: ["names it in"] } : { modified: ["modified"] }) },
   cells: {
     file: (d) => `<td class="wrap">${esc(d.path)}</td>`,
     title: (d) => `<td class="wrap">${esc(shownFull(d.title))}</td>`,
