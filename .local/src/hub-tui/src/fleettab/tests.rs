@@ -125,6 +125,7 @@ pub fn fixture() -> Fleet {
             counts_7d: [("dispatch".to_string(), 9), ("skip".to_string(), 4)].into(),
             partial: true,
             log_24h: [("started".to_string(), 2), ("reaped".to_string(), 1)].into(),
+            table: None,
         },
         judge: Judge {
             agree: 3,

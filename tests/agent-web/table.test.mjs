@@ -567,8 +567,7 @@ const OFF_TABLE_ALLOW = {
   "costs.js": { n: 6, why: P(7) },
   "departments.js": { n: 3, why: P(4) },
   "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
-  "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
-  "home.js": { n: 1, why: P(3) },
+  "fleet.js": { n: 10, why: P(8) },
   "infra.js": { n: 4, why: P(6) },
   "log.js": { n: 1, why: P(2) },
   "outbox.js": { n: 2, why: P(2) },
@@ -579,8 +578,7 @@ const OFF_TABLE_ALLOW = {
   "settings-live.js": { n: 2, why: P(8) },
   "settings.js": { n: 3, why: P(8) },
   "sprints.js": { n: 5, why: P(7) },
-  "waiting.js": { n: 1, why: P(3) },
-  "watch.js": { n: 3, why: `${P(3)} friction, ${P(8)} PRs and blockers` },
+  "watch.js": { n: 2, why: `${P(8)} PRs and blockers` },
 };
 const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
 // The first argument of a call, up to its top-level comma or close.
