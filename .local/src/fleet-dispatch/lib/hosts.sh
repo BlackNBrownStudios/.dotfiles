@@ -498,6 +498,7 @@ holder_row() {
     mw=$(machine_why)
     [ -z "$mw" ] || why="starts here held: $mw$(remote_open && echo '; workers take them')"
   fi
+  # bounded: hr is one headroom record, fl one fails count per fleet machine
   jq -cn --arg name "$FLEET_HOST" --argjson hr "$hr" --arg b "$boot" --arg w "$why" --arg al "$(host_alerts "$FLEET_HOST")" --argjson fl "$1" '
     def num: if type == "number" then . else null end;
     {name: $name, holder: true, max_live: ($hr.units_max? // $hr.max_live? | num), free: ($hr.slots_free? | num | if . == null then null elif . < 0 then 0 else . end),
