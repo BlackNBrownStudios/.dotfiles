@@ -76,7 +76,6 @@ SESSIONS="${SO_SESSIONS:-$(store_dir sessions)}" || exit 2
 OUT="${SO_OUT:-$(store_dir outcomes --write)}" || exit 2
 NOW="${SO_NOW:-$(date +%s)}"
 FINAL_DAYS="${SO_FINAL_DAYS:-7}"
-RBW="${SO_RBW:-rbw}"
 CURL="${SO_CURL:-curl}"
 BENCH="${SO_BENCH:-fleet-bench}"
 QUEUE="${SO_QUEUE:-agent-queue}"
@@ -808,7 +807,7 @@ lf_push() {
     printf 'langfuse: no URL (SO_LF_URL)'
     return 0
   fi
-  key="$(tr -d '[:space:]' <"${LF_KEY_FILE:-/dev/null}" 2>/dev/null)" || key=""
+  key="$({ tr -d '[:space:]' <"${LF_KEY_FILE:-/dev/null}"; } 2>/dev/null)" || key=""
   if [ -z "$key" ]; then
     printf 'langfuse: no key (%s)' "${LF_KEY_FILE:-no SO_LF_KEY_FILE}"
     return 0
