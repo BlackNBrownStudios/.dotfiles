@@ -178,6 +178,7 @@ jobs:
       crates: ${{ steps.jobs.outputs.crates }}
       notes: ${{ steps.jobs.outputs.notes }}
       fail-before: ${{ steps.jobs.outputs.fail-before }}
+      fail-before-notes: ${{ steps.jobs.outputs.fail-before-notes }}
       ui: ${{ steps.jobs.outputs.ui }}
       idle: ${{ steps.jobs.outputs.idle }}
     steps:
@@ -263,7 +264,7 @@ jobs:
           PR_API: ${{ github.event.pull_request.url }}
           EVENT_TITLE: ${{ github.event.pull_request.title }}
         run: |
-          base= fix= idle=()
+          base= fix= fixnotes= idle=()
           [ "$GITHUB_EVENT_NAME" != pull_request ] || base=HEAD^1
           crates=$(tests/pick.sh rust $base 2>"$RUNNER_TEMP/why") || { cat "$RUNNER_TEMP/why"; exit 1; }
           tee -a "$GITHUB_STEP_SUMMARY" <"$RUNNER_TEMP/why"
@@ -283,6 +284,8 @@ jobs:
             if [[ "$title" =~ ^fix(\([^\)]*\))?!?: ]]; then
               fix=$(tests/fail-before.sh --files HEAD^1)
               [ -n "$fix" ] || echo "fail-before: no new or changed test file under tests/unit or tests/integ, nothing to check" | tee -a "$GITHUB_STEP_SUMMARY"
+              # A file that reads NOTES_BIN skips without a built notes (ar-7956), so the job builds one.
+              [ -z "$fix" ] || fixnotes=$(grep -ls NOTES_BIN $fix || true)
             else
               echo "fail-before: not a fix pull request, nothing to check: $title" | tee -a "$GITHUB_STEP_SUMMARY"
             fi
@@ -293,6 +296,7 @@ jobs:
             echo "notes=$([ -z "$notes" ] || echo true)"
             echo "ui=$([ -z "$ui" ] || echo true)"
             echo "fail-before=$([ -z "$fix" ] || echo true)"
+            echo "fail-before-notes=$([ -z "$fixnotes" ] || echo true)"
             echo "idle=$(jq -cn '$ARGS.positional' --args "${idle[@]}")"; } >>"$GITHUB_OUTPUT"
 
   # One pod per run holds the registry's copy of the image current, so the jobs behind it only pull.
@@ -947,6 +951,14 @@ jobs:
   # that (its fail-before output) and names the job idle otherwise, so it skips and the gate reads
   # the skip as passed. After a retitle, rerun the whole run (`gh run rerun <id>`): a --failed rerun
   # reuses the weights job's answer.
+  # A changed file that reads NOTES_BIN skips without a built notes, which reads as skipped on the
+  # base and turns a real fix red (ar-7956). The weights job flags such a pull request
+  # (fail-before-notes); the job then loads the rust stage, restores or builds notes as the notes job
+  # does (the notes-bin action) and passes NOTES_BIN as its path in the container, /work being the
+  # checkout. That notes is built from the pull request's merge commit, not the base: a bug fixed in
+  # notes-cli's own source reads as passed on the base, so such a fix needs a case that drives it
+  # without NOTES_BIN. A rust-stage load is the price, paid only by a flagged pull request. The
+  # stage is the one expression below, which ci_gate.bats checks.
   fail-before:
     name: fix tests fail on the base
     needs: [image, weights]
@@ -954,7 +966,8 @@ jobs:
     runs-on: *pool
     timeout-minutes: 10
     env:
-      TEST_IMAGE_KIND: editors   # bats and git, as the fast tier, plus bun and nvim: it reruns any changed fast file, editors.txt's too, on the base
+      # editors: bats and git, as the fast tier, plus bun and nvim, since it reruns any changed fast file, editors.txt's too, on the base; rust when a changed file reads NOTES_BIN
+      TEST_IMAGE_KIND: ${{ needs.weights.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -965,11 +978,20 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       - uses: ./.github/actions/bats-vendor
+      - name: Build notes for the changed files that read NOTES_BIN
+        if: needs.weights.outputs.fail-before-notes == 'true'
+        uses: ./.github/actions/notes-bin
+        with:
+          registry: ${{ vars.CI_REGISTRY }}
+          registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The verdict lines go on the Summary page; each base run's TAP stays in the log.
       - name: Each new or changed test on the merge base
+        env:
+          FIX_NOTES: ${{ needs.weights.outputs.fail-before-notes }}
         run: |
-          rc=0
-          tests/docker.sh --run tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
+          rc=0 with=()
+          [ "$FIX_NOTES" != true ] || with=(env NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes)
+          tests/docker.sh --run "${with[@]}" tests/fail-before.sh HEAD^1 >"$RUNNER_TEMP/verdict" || rc=$?
           cat "$RUNNER_TEMP/verdict"
           grep '^fail-before: ' "$RUNNER_TEMP/verdict" >>"$GITHUB_STEP_SUMMARY" || true
           exit $rc

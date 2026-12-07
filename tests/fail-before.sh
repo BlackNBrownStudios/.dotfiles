@@ -14,6 +14,11 @@
 # limit: a bug whose own symptom is one of those shell errors reads as structural; drive it through a
 # check of the output the fix changes. It reads commits only (HEAD against the base), never the working
 # tree, and runs on the host as well as in the test image.
+# A file whose cases need the real notes binary skips without NOTES_BIN ("NOTES_BIN names no built
+# notes"), which counts as skipped. bats inherits the variable, so with NOTES_BIN set to a built notes
+# those cases run on the base against it. tests.yml's fail-before job builds one and sets it for a
+# fix whose changed file reads NOTES_BIN (ar-7956). That notes is built from HEAD, not the base: a bug
+# fixed in notes-cli's own source reads as passed on the base.
 # Exit 0 when one counts or no case changed, 1 when none counts, 2 on a usage or git error.
 # tests.yml's fail-before job runs it on a pull request whose title type is fix.
 # Why: a fix's regression test that never failed proves nothing about the fix (debug skill step 7,

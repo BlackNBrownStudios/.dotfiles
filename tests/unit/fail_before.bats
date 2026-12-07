@@ -148,7 +148,41 @@ print([s for s in steps if s.get("id") == "jobs"][0]["run"])' "$SRC/../.github/w
   : >"$BATS_TEST_TMPDIR/out"
   (cd "$w" && PATH="$BATS_TEST_TMPDIR/bin:$PATH" GITHUB_EVENT_NAME=$1 STUB_TITLE=$2 STUB_FILES=$3 STUB_CRATES=$4 STUB_NOTES=${5-unit/n.bats} \
     GITHUB_OUTPUT="$BATS_TEST_TMPDIR/out" GITHUB_STEP_SUMMARY=/dev/null RUNNER_TEMP=$BATS_TEST_TMPDIR bash -e jobs.sh >/dev/null)
-  grep -E '^(rust|notes|fail-before|idle)=' "$BATS_TEST_TMPDIR/out"
+  grep -E "${JOBS_OUT:-^(rust|notes|fail-before|idle)=}" "$BATS_TEST_TMPDIR/out"
+}
+
+@test "a case that skips without NOTES_BIN is checked against the notes it names" {
+  # The stub stands for the built notes: it holds the bug (prints old), as the base does.
+  printf '#!/bin/sh\necho old\n' >"$FIX/bin/notes"
+  chmod +x "$FIX/bin/notes"
+  printf '@test "notes says new" {\n  [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"\n  run "$NOTES_BIN"\n  [ "$output" = new ]\n}\n' >"$FIX/tests/unit/notes_case.bats"
+  commit fix
+  run fail_before
+  assert_failure 1
+  assert_output --partial '"notes says new": skipped on base'
+  NOTES_BIN="$FIX/bin/notes" run fail_before
+  assert_success
+  assert_output --partial '"notes says new": fails on base for the bug'
+}
+
+@test "the weights job flags a fix whose changed test file reads NOTES_BIN, so fail-before builds notes" {
+  local w=$BATS_TEST_TMPDIR/w
+  mkdir -p "$w/tests/integ"
+  printf '[ -n "${NOTES_BIN:-}" ] || skip "x"\n' >"$w/tests/integ/n.bats"
+  printf 'true\n' >"$w/tests/integ/p.bats"
+  export JOBS_OUT='^fail-before'
+  run jobs_step pull_request 'fix: a' tests/integ/n.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  # The flag is for any changed file that reads it, among others too.
+  run jobs_step pull_request 'fix: a' "$(printf 'tests/integ/p.bats\ntests/integ/n.bats')" .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=true)"
+  # Negative controls: a file that does not read it, a file the checkout lacks, a title that is not a fix.
+  run jobs_step pull_request 'fix: a' tests/integ/p.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=)"
+  run jobs_step pull_request 'fix: a' tests/integ/gone.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before=true fail-before-notes=)"
+  run jobs_step pull_request 'feat: a' tests/integ/n.bats .local/src/hub-core
+  assert_output "$(printf '%s\n' fail-before= fail-before-notes=)"
 }
 
 @test "the weights job runs fail-before for a fix pull request that changes a test, and rust for picked crates" {

@@ -414,7 +414,10 @@ kinds() {
   # The cheapest stage with the tools each job runs (tests/Dockerfile): the pool's link is shared,
   # so a job that loads more than it uses can run out its timeout in the restore (ar-5632).
   # The fast job's kind is its matrix's: lean, or editors for the files that run bun or nvim (the next test).
-  assert_output "$(printf '%s\n' 'fail-before editors' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'rust full' 'ui full')"
+  assert_output "$(printf '%s\n' 'fail-before matrix' 'fast matrix' 'image lean,editors,rust,full,full,full,full,full' 'lint lean' 'notes rust' 'rust full' 'ui full')"
+  # The fail-before job's kind is an expression: editors, or rust when weights flags a changed file that reads NOTES_BIN.
+  run grep -F "TEST_IMAGE_KIND: \${{ needs.weights.outputs.fail-before-notes == 'true' && 'rust' || 'editors' }}" "$WF"
+  assert_success
   # Negative control: a job with no kind is named "-".
   sed '/TEST_IMAGE_KIND: lean   # shellcheck/d' "$WF" >"$BATS_TEST_TMPDIR/nokind.yml"
   run kinds "$BATS_TEST_TMPDIR/nokind.yml"
@@ -422,7 +425,7 @@ kinds() {
 }
 
 @test "every test-image and cargo-cache step passes the registry address and secret, and the action hardcodes no address" {
-  uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache)\$" "$WF")
+  uses=$(grep -cE "uses: \./\.github/actions/(test-image|cargo-cache|notes-bin)\$" "$WF")
   [ "$(grep -c "uses: \./\.github/actions/cargo-cache\$" "$WF")" -eq 3 ] || fail "want the rust restore and save and the notes restore"
   [ "$uses" -ge 12 ] || fail "want every job loading the image or the cargo cache counted, got $uses"
   run grep -c '^          registry: \${{ vars\.CI_REGISTRY }}$' "$WF"
@@ -670,6 +673,43 @@ PY
   sed '/^  notes:$/,/^  [a-z]/ s/^    timeout-minutes: 10$/    timeout-minutes: 15/' "$WF" >"$BATS_TEST_TMPDIR/guard.yml"
   run notes_faults "$BATS_TEST_TMPDIR/guard.yml"
   assert_output 'timeout-minutes is 15, not 10'
+}
+
+# bin_keys <wf> <action>: the notes binary key and the cargo cache key of the notes job, then of the
+# notes-bin action the fail-before job uses (ar-7956), one a line
+bin_keys() {
+  python3 -I - "$1" "$2" <<'PY'
+import sys, yaml
+steps = yaml.safe_load(open(sys.argv[1]))["jobs"]["notes"]["steps"]
+act = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
+for ss in (steps, act):
+    print(next(s["with"]["key"] for s in ss if s.get("id") == "bin"))
+    print(next(s["with"]["key"] for s in ss if s.get("uses") == "./.github/actions/cargo-cache"))
+PY
+}
+
+@test "the fail-before job's notes binary has the notes job's keys, and its flag and stage come from weights" {
+  ACT="$BATS_TEST_DIRNAME/../../.github/actions/notes-bin/action.yml"
+  run bin_keys "$WF" "$ACT"
+  assert_success
+  [ "${#lines[@]}" -eq 4 ] || fail "want four keys: $output"
+  [ "${lines[0]}" = "${lines[2]}" ] || fail "the notes binary keys differ: ${lines[0]} / ${lines[2]}"
+  [ "${lines[1]}" = "${lines[3]}" ] || fail "the cargo cache keys differ: ${lines[1]} / ${lines[3]}"
+  # Negative control: a key that drifted in the action is caught.
+  sed 's/notes-bin-\${{ runner.os }}/notes-bin-x-${{ runner.os }}/' "$ACT" >"$BATS_TEST_TMPDIR/act.yml"
+  run bin_keys "$WF" "$BATS_TEST_TMPDIR/act.yml"
+  [ "${lines[0]}" != "${lines[2]}" ]
+  # The build runs only on a miss and in the rust stage; the job builds only for a flagged pull request,
+  # and passes the binary to the run as a path inside the container.
+  run python3 -I -c 'import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fail-before"]
+build = [s for s in job["steps"] if s.get("uses") == "./.github/actions/notes-bin"]
+print(len(build), build[0]["if"] if build else "-")
+run = [s for s in job["steps"] if "fail-before.sh" in s.get("run", "")][0]["run"]
+print("NOTES_BIN=/work/.local/src/notes-cli/target/debug/notes" in run, job["timeout-minutes"])
+act = yaml.safe_load(open(sys.argv[2]))["runs"]["steps"]
+print([s["if"] for s in act if "cargo build" in s.get("run", "")][0])' "$WF" "$ACT"
+  assert_output "$(printf '%s\n' "1 needs.weights.outputs.fail-before-notes == 'true'" 'True 10' "steps.bin.outputs.cache-hit != 'true'")"
 }
 
 # weights_step <wf> <id>: the run script of the weights job's step <id>
