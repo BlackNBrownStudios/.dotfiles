@@ -111,3 +111,29 @@ install_exe() {
   assert_line "--exec=launch WoW"
   assert_line "VKD3D=7800 XT DXVK=7800 XT PREFIX=$T/prefix"
 }
+
+@test "doctor reports every check and a GPU FAIL when vulkaninfo itself errors" {
+  stub vulkaninfo 'echo "ERROR: no ICD" >&2; exit 1'
+  run "$BN" doctor
+  assert_failure
+  assert_line --partial "FAIL  no Vulkan device matches"
+  assert_line --partial "Battle.net is not installed"
+  assert_line "1 check(s) failed"
+}
+
+@test "doctor passes when two drivers list the same card" {
+  vulkan_devices "AMD Radeon RX 7800 XT (RADV NAVI32)" "AMD Radeon RX 7800 XT (RADV NAVI32)" "NVIDIA GeForce RTX 4060 Ti"
+  run "$BN" doctor
+  assert_success
+}
+
+@test "install succeeds when the installer exits non-zero after Battle.net.exe lands" {
+  stub curl 'while [ $# -gt 0 ]; do [ "$1" = -o ] && { printf "MZ" >"$2"; }; shift; done'
+  stub file 'echo "PE32 executable (GUI) Intel 80386, for MS Windows"'
+  stub umu-run 'mkdir -p "$WINEPREFIX/drive_c/Program Files (x86)/Battle.net"; : >"$WINEPREFIX/drive_c/Program Files (x86)/Battle.net/Battle.net.exe"; exit 1'
+  run "$BN" install
+  assert_success
+  assert_output --partial "Battle.net installed"
+  run find "$T/cache" -name 'Battle.net-Setup.exe'
+  assert_output ""
+}

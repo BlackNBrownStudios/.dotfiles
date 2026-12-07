@@ -9,7 +9,7 @@
 #
 # Settings: defaults below, overridden by ~/.config/battlenet/battlenet.conf (shell
 # assignments). The game is pinned to GPU_FILTER by name for DXVK and VKD3D, so it never
-# renders on the NVIDIA card that serves the local model. Runbook: .config/battlenet/README.md
+# renders on the NVIDIA card that serves the local model. Runbook: docs/operations/battlenet.md
 # Sign-in and 2FA happen in the launcher window, by the human; this script never touches them.
 set -euo pipefail
 
@@ -66,7 +66,9 @@ doctor() {
 
   if command -v vulkaninfo >/dev/null; then
     local names match
-    names=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p')
+    # One name per card: two drivers (RADV and AMDVLK) can list the same card twice. A vulkaninfo
+    # that errors (no usable driver) leaves the list empty, which is the no-match FAIL below.
+    names=$(vulkaninfo --summary 2>/dev/null | sed -n 's/^[[:space:]]*deviceName[[:space:]]*=[[:space:]]*//p' | sort -u) || names=
     match=$(grep -cF -- "$GPU_FILTER" <<<"$names" || true)
     if [ "$match" = 1 ]; then doctor_line PASS "GPU: $(grep -F -- "$GPU_FILTER" <<<"$names")"
     elif [ "$match" = 0 ]; then doctor_line FAIL "no Vulkan device matches GPU_FILTER=\"$GPU_FILTER\" (have: $(paste -sd, <<<"$names"))" "set GPU_FILTER in $CONF to part of the right card's name"
@@ -122,9 +124,10 @@ install() {
   file -b "$dl/Battle.net-Setup.exe" | grep -q '^PE32' || die "the download is not a Windows program: $(file -b "$dl/Battle.net-Setup.exe")"
   run_env
   echo "Installing Battle.net into $PREFIX (log: $LOG). The launcher opens when it is done; sign in there."
-  "$UMU_RUN" "$dl/Battle.net-Setup.exe" --lang=enUS "--installpath=${EXE_WIN%\\*}" >>"$LOG" 2>&1 \
-    || die "the installer exited non-zero; see: battlenet logs"
-  [ -f "$EXE" ] || die "the installer finished but $EXE is missing; see: battlenet logs"
+  # The installer opens the launcher when done, and umu-run returns when that window closes,
+  # often non-zero; whether Battle.net.exe landed is the one test of the install.
+  "$UMU_RUN" "$dl/Battle.net-Setup.exe" --lang=enUS "--installpath=${EXE_WIN%\\*}" >>"$LOG" 2>&1 || true
+  [ -f "$EXE" ] || die "Battle.net.exe is not in $PREFIX after the installer; see: battlenet logs"
   echo "Battle.net installed. Start it with: battlenet run"
 }
 
@@ -158,5 +161,5 @@ case "${1-}" in
   install) install ;;
   run) shift; run "$@" ;;
   logs) logs ;;
-  *) sed -n '2,7p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  *) sed -n '2,/^$/p' "$0" | sed -n 's/^# \{0,1\}//p'; exit 2 ;;
 esac

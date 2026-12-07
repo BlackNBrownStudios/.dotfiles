@@ -616,7 +616,7 @@ setup_windows_vm() {
 
 # Battle.net and World of Warcraft through umu and the CachyOS Proton build. The prefix and
 # the launcher install are `battlenet install`, run by hand: it opens a window and sign-in
-# is the human's. Runbook: .config/battlenet/README.md
+# is the human's. Runbook: docs/operations/battlenet.md
 setup_battlenet() {
     log_section "Setting up Battle.net (umu-launcher + proton-cachyos-slr)"
 
@@ -636,14 +636,20 @@ setup_battlenet() {
     fi
 
     # gamemoded renices and sets the CPU governor only for members of its group.
-    if getent group gamemode | cut -d: -f4 | tr , '\n' | grep -qx "$USER"; then
-        log_info "$USER already in the gamemode group"
+    local user=${USER:-$(id -un)}
+    if ! getent group gamemode >/dev/null; then
+        log_warn "No gamemode group yet (the package makes it); re-run this step after: sudo systemd-sysusers"
+    elif getent group gamemode | cut -d: -f4 | tr , '\n' | grep -qx "$user"; then
+        log_info "$user already in the gamemode group"
+    elif $SUDO usermod -aG gamemode "$user"; then
+        log_warn "Added $user to gamemode; log out and back in for it to apply"
     else
-        $SUDO usermod -aG gamemode "$USER"
-        log_warn "Added $USER to gamemode; log out and back in for it to apply"
+        log_warn "Could not add $user to gamemode: sudo usermod -aG gamemode $user"
     fi
 
-    if "$HOME/.local/bin/battlenet" doctor; then
+    # The repo copy, so a run before stow (a fresh clone) still checks the host.
+    local battlenet="$SCRIPT_DIR/../../../bin/battlenet"
+    if "$battlenet" doctor; then
         log_info "Battle.net host ready: run 'battlenet install', then 'battlenet run --wow'"
     else
         log_warn "battlenet doctor has failures; fix them, then run 'battlenet install'"
