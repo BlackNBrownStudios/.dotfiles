@@ -64,7 +64,10 @@ roll_tag_guard() { # $1=profile $2=project $3=the roll's flags
   shipped="$(project_release_version "$name" 2>/dev/null)"
   [ -n "$shipped" ] || return 0
 
-  read -r target sheet_v < <(roll_target "$profile" "$name" "${3:-}")
+  # Fail CLOSED: a notes that cannot say what it cuts (one older than --cut) would leave the
+  # sheet's number checked while the release freezes another.
+  target="$(roll_target "$profile" "$name" "${3:-}")" || return 1
+  read -r target sheet_v <<<"$target"
   [ -n "$target" ] || return 0
 
   # Source the library HERE, before the first compare. project_release_version also loads it,
@@ -130,7 +133,10 @@ roll_target() {
   sheet_v="$(notes --profile "$1" projects --version-of "$2" 2>/dev/null)"
   target="${TAG:-$sheet_v}"
   if [ -z "$TAG" ] && ! [[ " $3 " =~ \ --(patch|minor|major|next)\  ]]; then
-    target="$(notes --profile "$1" projects --version-of "$2" --cut 2>/dev/null)"
+    target="$(notes --profile "$1" projects --version-of "$2" --cut 2>/dev/null)" || {
+      printf 'roll: refusing - notes cannot say what number it cuts %s as.\n' "$2" >&2
+      return 1
+    }
   fi
   printf '%s %s\n' "${target:-$sheet_v}" "$sheet_v"
 }
@@ -138,8 +144,8 @@ roll_target() {
 # roll_refuse_untagged <target> <sheet version> <newest shipped tag> -> 1, saying why on stderr.
 roll_refuse_untagged() {
   printf 'roll: refusing to freeze %s - no git tag ships it.\n' "$1" >&2
-  [ "$1" = "$2" ] || printf '  a feature closed in %s numbers it %s; name the level (patch) to freeze it as %s.\n' \
-    "$2" "$1" "$2" >&2
+  [ -z "$2" ] || [ "$1" = "$2" ] || printf '  a feature closed in %s numbers it %s; to freeze it as %s, name the level (patch), which needs a tag of %s.\n' \
+    "$2" "$1" "$2" "$2" >&2
   printf '  newest shipped tag: %s\n' "$3" >&2
   printf '  push the release tag first, then roll.\n' >&2
   return 1

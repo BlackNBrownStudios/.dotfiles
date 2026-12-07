@@ -226,7 +226,7 @@ LIB
   run "$NOTES_ROLL" personal demoapp
   assert_failure
   assert_output --partial 'refusing to freeze v1.14.0'
-  assert_output --partial 'name the level (patch) to freeze it as v1.13.2'
+  assert_output --partial 'to freeze it as v1.13.2, name the level (patch)'
   run notes_calls
   refute_output --partial 'projects --release demoapp'
   # control: a level names the number, so the sheet's tagged v1.13.2 is what freezes
@@ -234,6 +234,18 @@ LIB
   assert_success
   run notes_calls
   assert_output --partial 'projects --release demoapp --patch'
+}
+
+@test "a no-level roll REFUSES when notes cannot say what number it cuts" {
+  # NEGATIVE CONTROL: a notes older than --cut must not leave the sheet's number checked.
+  with_frozen
+  with_shipping_project demoapp v1.13.2 demoapp-v1.13.2
+  : > "$NOTES_FIXTURE/cut-of.fail"
+  run "$NOTES_ROLL" personal demoapp
+  assert_failure
+  assert_output --partial 'cannot say what number it cuts'
+  run notes_calls
+  refute_output --partial 'projects --release demoapp'
 }
 
 @test "a no-level roll passes when a tag ships the number notes cuts" {

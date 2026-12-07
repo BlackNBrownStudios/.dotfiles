@@ -8,9 +8,10 @@ use super::*;
 pub fn show_version(p: &Profile, name: &str, cut: bool) -> Result<()> {
     let dir = project_dir(p, name)?;
     if let Some(v) = open_version(&dir) {
-        let v = match cut {
-            true => cut_version(&dir, &crate::epics::Index::of(&dir, Some(v)), v).0,
-            false => v,
+        let v = if cut {
+            cut_version(&dir, &crate::epics::Index::of(&dir, Some(v)), v).0
+        } else {
+            v
         };
         println!("{}", fmt_version(v));
     }
