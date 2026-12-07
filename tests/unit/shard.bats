@@ -533,3 +533,49 @@ XML
   assert_failure 2
   [[ $stderr == *"two files named h.bats"* ]] || fail "stderr: $stderr"
 }
+
+@test "--unfinished reports each file no suite names as cut, sharing the run's slot time left by @test count" {
+  local j="$BATS_TEST_TMPDIR/j"
+  mkdir -p "$j/files"
+  printf '<testsuite name="/work/tests/unit/a.bats" tests="1" failures="0" errors="0" skipped="0" time="30.0" timestamp="t" hostname="r">\n' > "$j/files/report.xml"
+  fixture unit/a.bats ta
+  fixture unit/b.bats tb1 tb2 tb3
+  fixture unit/c.bats tc
+  cd "$SHARD_DIR"
+  # 50 s on 2 jobs is 100 s of slots; a.bats finished in 30, so b and c share 70 by 3 tests to 1.
+  run --separate-stderr "$SUBJECT" --unfinished 50 2 "$j" unit/a.bats unit/b.bats unit/c.bats
+  assert_success
+  assert_line --index 0 --partial '<?xml'
+  run grep '^<testsuite ' <<<"$output"
+  assert_line --index 0 '<testsuite name="unit/b.bats" tests="1" failures="1" errors="0" skipped="0" time="52.5" cut="true">'
+  assert_line --index 1 '<testsuite name="unit/c.bats" tests="1" failures="1" errors="0" skipped="0" time="17.5" cut="true">'
+  [ "${#lines[@]}" -eq 2 ]
+  # --junit reads it back as cut, beside the finished suite
+  mkdir "$j/cut"
+  "$SUBJECT" --unfinished 50 2 "$j" unit/a.bats unit/b.bats unit/c.bats > "$j/cut/report.xml"
+  run --separate-stderr "$SUBJECT" --junit unit "$j"
+  assert_success
+  assert_line --index 1 $'30.0\tunit/a.bats'
+  assert_line --index 2 $'52.5\tunit/b.bats\tcut'
+  assert_line --index 3 $'17.5\tunit/c.bats\tcut'
+  [ "${#lines[@]}" -eq 4 ]
+  run --separate-stderr "$SUBJECT" --unfinished 50 0 "$j" unit/a.bats
+  assert_failure 2
+  run --separate-stderr "$SUBJECT" --unfinished 50 2 "$j"
+  assert_failure 2
+}
+
+@test "--merge takes a cut line's seconds only to raise a file's, and a timed line still replaces them" {
+  printf '# old\n100.0\tunit/a.bats\n10.0\tunit/b.bats\n' > "$BATS_TEST_TMPDIR/old.tsv"
+  printf '# run\n40.0\tunit/a.bats\tcut\n60.0\tunit/b.bats\tcut\n5.0\tunit/n.bats\tcut\n' > "$BATS_TEST_TMPDIR/run.tsv"
+  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/old.tsv" "$BATS_TEST_TMPDIR/run.tsv"
+  assert_success
+  assert_line --index 1 $'100.0\tunit/a.bats'
+  assert_line --index 2 $'60.0\tunit/b.bats'
+  assert_line --index 3 $'5.0\tunit/n.bats'
+  [ "${#lines[@]}" -eq 4 ]
+  # Negative control: a timed line, the run that finished the file, replaces even a higher floor.
+  printf '# next\n70.0\tunit/a.bats\n' > "$BATS_TEST_TMPDIR/next.tsv"
+  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/old.tsv" "$BATS_TEST_TMPDIR/run.tsv" "$BATS_TEST_TMPDIR/next.tsv"
+  assert_line --index 1 $'70.0\tunit/a.bats'
+}

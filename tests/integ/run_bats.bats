@@ -194,3 +194,34 @@ EOT
   run cut -f3,9 "$BATS_TEST_TMPDIR/state/local-tests/runs.tsv"
   assert_output "$(printf 'pass\tsuite')"
 }
+
+# tests/Makefile test-files with SHARD_DEADLINE (tests.yml on main): one INT at the deadline stops
+# the run as a Ctrl-C would, bats still writes the JUnit of the file that finished, and
+# shard.sh --unfinished reports the other as cut, so the gate's table times it (ar-7879). bats
+# --jobs writes a file's suite only once it finishes, the case the cut report covers; with no GNU
+# parallel the run is serial and keeps a partial suite instead. The timeout bounds a stop that
+# never comes.
+@test "test-files stops at SHARD_DEADLINE, keeps the finished file's JUnit and reports the other as cut" {
+  command -v parallel >/dev/null || { [ -z "${CI:-}" ] || fail "no GNU parallel on CI"; skip "no GNU parallel"; }
+  fixture quick "true"
+  fixture slow "sleep 600"
+  art="$BATS_TEST_TMPDIR/art"
+  rc=0
+  timeout 60 env -i PATH="$PATH" HOME="$HOME" TMPDIR="$TMPDIR" XDG_RUNTIME_DIR="$BATS_TEST_TMPDIR" XDG_STATE_HOME="$BATS_TEST_TMPDIR/state" \
+    make -s --no-print-directory -C "$BATS_TEST_DIRNAME/.." test-files JUNIT=1 ARTIFACTS="$art" UNIT_JOBS=2 \
+    SHARD_DEADLINE=$(($(date +%s) + 5)) FILES="$BATS_TEST_TMPDIR/quick.bats $BATS_TEST_TMPDIR/slow.bats" \
+    >"$BATS_TEST_TMPDIR/out" 2>&1 || rc=$?
+  [ "$rc" -ne 0 ] && [ "$rc" -ne 124 ] || fail "make exited $rc: $(cat "$BATS_TEST_TMPDIR/out")"
+  run cat "$BATS_TEST_TMPDIR/out"
+  assert_output --partial "stopped at the shard deadline"
+  run grep '^<testsuite ' "$art/junit/files/report.xml"
+  assert_output --partial 'quick.bats"'
+  refute_output --partial 'slow.bats"'
+  run grep '^<testsuite ' "$art/junit/cut/report.xml"
+  assert_output --regexp 'slow\.bats" .* cut="true"'
+  refute_output --partial 'quick.bats"'
+  run "$BATS_TEST_DIRNAME/../shard.sh" --junit integ "$art/junit"
+  assert_line --regexp $'^[0-9.]+\tinteg/quick\\.bats$'
+  assert_line --regexp $'^[0-9.]+\tinteg/slow\\.bats\tcut$'
+  no_leftovers
+}

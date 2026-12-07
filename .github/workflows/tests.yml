@@ -462,11 +462,25 @@ jobs:
         with:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
+      # On main (the runs whose JUnit the gate lays over the weights table) the shard stops bats
+      # SHARD_STOP_MARGIN seconds before the job's 10-minute guard, counted from the job's start
+      # (the runner writes the event file then; a time outside the guard falls back to now), so a
+      # shard the split overloaded still uploads the JUnit of every file that finished, and each
+      # other file as cut with an estimate of the time it ran, which the gate takes as a floor
+      # (tests/Makefile test-files, tests/shard.sh --unfinished). Why: a shard cut at the guard
+      # uploaded nothing, so a file the table underweighed was never timed and every later run cut
+      # its shard again (ar-7879: run 47779928209 restored no table after the runner image moved to
+      # zstd, and its three cut shards left fleet_dispatch_reap_pr.bats, 1,093 s, at its 68 s
+      # declaration for every PR run after). A PR shard is still cut at the guard, which reads as
+      # infra and gets its one rerun (.local/lib/pr-ci.sh).
       - name: Fast tier shard
         env:
           JUNIT: 1
           TAG: ${{ matrix.tier }} ${{ matrix.shard }}
           PICKED_FILES: ${{ steps.pick.outputs.run }}
+          SHARD_STOP: ${{ github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+          SHARD_GUARD: 600        # the job's timeout-minutes, in seconds
+          SHARD_STOP_MARGIN: 45   # bats' stop, the cut report and the JUnit upload
         # A shard the split gave files reads them, or fails: an empty read is not "nothing picked".
         run: |
           files=$(<"$RUNNER_TEMP/files")
@@ -474,12 +488,21 @@ jobs:
             [ "$PICKED_FILES" != true ] || { echo "::error::the split gave $TAG files, but this step read none from $RUNNER_TEMP/files (shell: ${BASH_VERSION:+bash }${BASH_VERSION:-not bash})"; exit 1; }
             echo "nothing picked for $TAG"; exit 0
           fi
+          if [ "$SHARD_STOP" = true ]; then
+            now=$(date +%s)
+            began=$(stat -c %Y "$GITHUB_EVENT_PATH" 2>/dev/null) || began=$now
+            ((began <= now && began > now - SHARD_GUARD)) || began=$now
+            export SHARD_DEADLINE=$((began + SHARD_GUARD - SHARD_STOP_MARGIN))
+            echo "bats stops at $(date -u -d "@$SHARD_DEADLINE" +%TZ), $((SHARD_DEADLINE - now))s from now; the job began $((now - began))s ago"
+          fi
           start=$SECONDS rc=0
           tests/docker.sh test-files FILES="$(tr '\n' ' ' <<<"$files")" || rc=$?
           actual=$(tests/shard.sh --junit ${{ matrix.tier }} tests/artifacts/junit |
-            awk '!/^#/ { s += $1 } END { printf "%.0f", s }') || actual='?'
+            awk '!/^#/ && NF == 2 { s += $1 } END { printf "%.0f", s }') || actual='?'
           median=$(grep -c 'weighs the median' "$RUNNER_TEMP/split" || true) note=
           [ "$median" = 0 ] || note=" ($median files not in the table, weighed at the median)"
+          cut=$(tests/shard.sh --junit ${{ matrix.tier }} tests/artifacts/junit | awk -F'\t' '$3 == "cut"' | wc -l) || cut=0
+          [ "$cut" = 0 ] || note+="; stopped at the deadline with $cut files unfinished"
           echo "- $(sed -n 's/^shard.sh: //p' "$RUNNER_TEMP/split" | tail -1); image ${{ matrix.kind }}; actual ${actual}s of test time in $((SECONDS - start))s wall$note" >>"$GITHUB_STEP_SUMMARY"
           exit $rc
       - name: Upload JUnit
@@ -573,8 +596,9 @@ jobs:
   # The old report job ran 14-20 s and the check 4-5 s (runs 45704325971, 46083821831): 5 min is a
   # hang guard.
   # On main (not a pull request, not another branch's dispatch) whose fast shards ran, green, red or
-  # cancelled (a shard past its timeout reads cancelled and uploads no JUnit, but the other shards'
-  # times still count, so a cold cache is seeded from the first main run),
+  # cancelled (a main shard stops at its deadline before the timeout and uploads its finished files'
+  # times and its cut ones' floors; the other shards' times count too, so a cold cache is seeded
+  # from the first main run),
   # the table steps save the shard weights the weights job reads: this run's JUnit times laid over
   # the newest saved table, or alone from a green full run (the schedule, a manual run). They run
   # before the naming step, which rewrites the suite names shard.sh --junit reads, and a failure in
@@ -635,7 +659,8 @@ jobs:
           [ "$FULL" = true ] || [ ! -s .shard-weights.tsv ] || old=(.shard-weights.tsv)
           tests/shard.sh --merge "${old[@]}" "$RUNNER_TEMP/run.tsv" >"$RUNNER_TEMP/table.tsv"
           mv "$RUNNER_TEMP/table.tsv" .shard-weights.tsv
-          echo "Shard weights saved: $(grep -vc '^#' .shard-weights.tsv) files, $(grep -vc '^#' "$RUNNER_TEMP/run.tsv") timed in this run${old:+, laid over $SAVED}" | tee -a "$GITHUB_STEP_SUMMARY"
+          cut=$(awk -F'\t' '$3 == "cut"' "$RUNNER_TEMP/run.tsv" | wc -l)
+          echo "Shard weights saved: $(grep -vc '^#' .shard-weights.tsv) files, $(grep -vc '^#' "$RUNNER_TEMP/run.tsv") timed in this run${old:+, laid over $SAVED}$( ((cut == 0)) || echo ", $cut of them cut at a shard deadline and taken as a floor")" | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/cache/save@v4
         id: save
         if: ${{ steps.table.outcome == 'success' }}
