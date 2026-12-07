@@ -25,6 +25,29 @@ load 'common'
   [ "$(wc -l < "$n")" -eq 2 ]
 }
 
+@test "outcomes: the newest line per session is folded as the lines stream, in session order, cut to keep" {
+  source "$SUBJECT"
+  export BENCH_OUTCOMES_DIR="$SANDBOX/outcomes"
+  mkdir -p "$BENCH_OUTCOMES_DIR/a" "$BENCH_OUTCOMES_DIR/b"
+  printf '%s\n' '{"session_id":"s2","n":1,"cost_usd":1}' '{"n":0}' '{"session_id":"s1","n":1,"cost_usd":2}' > "$BENCH_OUTCOMES_DIR/a/2026-10.jsonl"
+  printf '%s\n' '{"session_id":"s2","n":2,"cost_usd":3,"prs":[1]}' > "$BENCH_OUTCOMES_DIR/b/2026-10.jsonl"
+  run outcomes_newest
+  assert_output "$(printf '%s\n' '{"session_id":"s1","n":1,"cost_usd":2}' '{"session_id":"s2","n":2,"cost_usd":3,"prs":[1]}')"
+  run outcomes_newest "" '{session_id, n}'
+  assert_output "$(printf '%s\n' '{"session_id":"s1","n":1}' '{"session_id":"s2","n":2}')"
+  printf '%s\n' '{"session_id":"s2"}' > "$SANDBOX/rows"
+  run outcomes_newest "$SANDBOX/rows" '.n'
+  assert_output "2"
+  run outcomes_by_session '.prs // []'
+  assert_output '{"s1":[],"s2":[1]}'
+  rm -r "$BENCH_OUTCOMES_DIR"/*
+  run outcomes_newest
+  assert_success
+  assert_output ""
+  run outcomes_by_session '.'
+  assert_output '{}'
+}
+
 @test "read cache: with_reads nested joins the open cache and gives the caller its traps back" {
   source "$SUBJECT"
   inner() { echo "$BENCH_READ_CACHE"; }

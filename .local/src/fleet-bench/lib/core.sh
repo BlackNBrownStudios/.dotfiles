@@ -57,17 +57,35 @@ par_go() { local n=$1; shift; "$@" >"$PAR/$n" & PAR_PIDS+=("$!"); }
 
 par_wait() { wait "${PAR_PIDS[@]}"; }
 
-# outcomes_newest [<rows file>] -> the newest session-outcomes line per session_id (its own reader rule); with a
-# file, only the sessions its rows' session_id names, picked as the lines stream past. canary_lanes joins a few
-# hundred canary runs, and slurping all 40k lines first peaked at 943 MB on every model-lane classify, so on
-# every dispatch start (ar-5068).
+# outcomes_newest [<rows file>] [<keep>] -> the newest session-outcomes line per session_id (its own reader rule),
+# in session_id order; with a file, only the sessions its rows' session_id names, picked as the lines stream past;
+# with <keep> (a jq filter), each kept line is cut to what it gives, so only that part is held. canary_lanes joins
+# a few hundred canary runs, and slurping all 40k lines first peaked at 943 MB on every model-lane classify, so on
+# every dispatch start (ar-5068). The newest line is folded as the lines stream past, never slurped: slurping
+# all 66k lines (97 MB) held 1 GB, and agent-web's Costs read ran it every two minutes (agent-web-bug-bash-1207).
 outcomes_newest() {
-  if compgen -G "$BENCH_OUTCOMES_DIR/*/*.jsonl" >/dev/null; then
-    if [ -n "${1:-}" ]; then
-      cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl | jq -cn --slurpfile k "$1" \
-        '([$k[].session_id | strings | {key: ., value: true}] | from_entries) as $ids | inputs | select((.session_id | type) == "string" and $ids[.session_id])'
-    else cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl; fi
-  fi | jq -c -s 'map(select(.session_id)) | group_by(.session_id) | map(last) | .[]'
+  outcomes_lines "${1:-}" | jq -cn "$(outcomes_fold "${2:-.}")"' | to_entries | sort_by(.key) | .[].value'
+}
+
+# outcomes_by_session <keep> -> {session_id: the newest outcome line cut to <keep>}, folded as outcomes_newest is.
+outcomes_by_session() {
+  outcomes_lines "" | jq -cn "$(outcomes_fold "$1")"' | to_entries | sort_by(.key) | from_entries'
+}
+
+# outcomes_lines [<rows file>] -> every session-outcomes line, or only those of the sessions the file's rows name
+outcomes_lines() {
+  compgen -G "$BENCH_OUTCOMES_DIR/*/*.jsonl" >/dev/null || return 0
+  if [ -n "$1" ]; then
+    cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl | jq -cn --slurpfile k "$1" \
+      '([$k[].session_id | strings | {key: ., value: true}] | from_entries) as $ids | inputs | select((.session_id | type) == "string" and $ids[.session_id])'
+  else cat "$BENCH_OUTCOMES_DIR"/*/*.jsonl; fi
+}
+
+# outcomes_fold <keep> -> the jq that keeps the last line per session_id, cut to <keep>, in one object. The cut is
+# made in the stream, not in the reduce body: there the accumulator is held while it runs, so each set copied the
+# whole object (13 s against 1.3 s on 66k lines).
+outcomes_fold() {
+  printf 'reduce (inputs | select(.session_id) | [(.session_id | tostring), (%s)]) as [$k, $v] ({}; .[$k] = $v)' "$1"
 }
 
 # outcomes_latest -> {session_id: the newest outcome row, slimmed}. prs keeps each PR's escape facts as
@@ -75,8 +93,8 @@ outcomes_newest() {
 # its lines and names it), state (MERGED is a PR those facts were read for) and final (the row's, read
 # once the session was SO_FINAL_DAYS old, so past the window a revert is looked for in).
 outcomes_latest() {
-  outcomes_newest | jq -cs 'map({key: .session_id, value: {prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, system, tool_errors: .hard_errors.tool_errors,
-    prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}}) | from_entries'
+  outcomes_by_session '{prs_merged, reverted_7d, harness, cost_usd, cost_by_model, models, edits, activity, class, system, tool_errors: .hard_errors.tool_errors,
+    prs: ((.final == true) as $f | .prs // [] | map({repo, number, state, final: $f, reverted: (.reverted == true), fixed: (.rework.verified == true)}))}'
 }
 
 # ci_claimed -> the pr-ci rows a session claims; a repo with sections also holds every other merged

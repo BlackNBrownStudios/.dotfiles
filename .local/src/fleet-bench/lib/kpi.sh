@@ -495,7 +495,7 @@ skills_json() {
     | awk -F/ '{print $(NF-1)}' | jq -Rsc 'split("\n") | map(select(. != ""))')
   jq -cn --argjson days "$BENCH_QUEUE_DAYS" --argjson names "$names" --argjson read "$read" \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
-     --slurpfile o <(outcomes_newest | jq -cs 'map({key: .session_id, value: {uses, prs}}) | from_entries') \
+     --slurpfile o <(outcomes_by_session '{uses, prs}') \
      --slurpfile reds <(printf '%s\n' "$reds" | jq -cs 'map(select(.slug and (.cleanup | not)) | {key: .slug, value: .outcome}) | from_entries') \
      --slurpfile ci <([ ! -s "$CI" ] || jq -c 'select(.repo and .number)' "$CI" 2>/dev/null) "$JQ_LIB"'
     def bare: sub("^[^:]+:"; "");
@@ -581,7 +581,7 @@ landed_json() {
   jq -cn --arg p "$p" --argjson days "$LANDED_DAYS" --argjson read "$read" --argjson since "$since" --argjson t "$t" \
      --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile ev <(landed_events) \
-     --slurpfile o <(outcomes_newest | jq -cs 'map({key: .session_id, value: (.prs // [])}) | from_entries') \
+     --slurpfile o <(outcomes_by_session '.prs // []') \
      --slurpfile eff <(effect_lines | jq -c 'select(.subject and .kpi)') \
      --slurpfile reds <(printf '%s\n' "$reds" | jq -c 'select(.slug and (.cleanup | not)) | {slug, outcome}') "$JQ_LIB"'
     def sids: (.sessions // "") | split(" ") | map(select(. != ""));
@@ -701,7 +701,7 @@ source_attr() {
   hs=$(jq -ce '.harnesses // {} | map_values(.source)' "$BENCH_HARNESSES" 2>/dev/null) || hs='{}'
   jq -cn --argjson rows "${rows:-null}" --argjson pts "${pts:-null}" --argjson first "${first:-null}" --argjson usd "${usd:-null}" --argjson hs "$hs" --argjson holds "${holds:-null}" \
      --argjson since "$since" --argjson t "$t" --argjson days "$days" --argjson step "$BENCH_POINTS_STEP_MIN" \
-     --slurpfile o <(outcomes_newest) \
+     --slurpfile o <(outcomes_newest "" '{session_id, updated_epoch, harness, account, tokens_total, cost_usd}') \
      --slurpfile items <(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) "$JQ_LIB"'
     def dirkey: if (.dir // "") == "" then "claude" else .dir | sub("/+$"; "") | split("/") | last | ltrimstr(".") end;
     ($rows // []) as $R
