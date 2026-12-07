@@ -430,7 +430,7 @@ def waits_gate($own; $texts):
   first($texts[] | gsub("(^|\\s)#(of|after)/\\S*"; "") as $t
     | ([$t | match("\\b[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+\\b"; "g").string] | first) as $pr
     | if $pr != null then "pr/\($pr | split("#")[0])/\($pr | split("#")[1])"
-      else ([$t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own)] | first) // empty end) // null;
+      else first($t | match("\\b[a-z]{2,4}-[0-9]+\\b"; "g").string | select(. != $own) | "after/\(.)") end) // null;
 # skip_move($s): the state the judge skip $s gives this row, by its rule (policy.md "Always skip"): waits on the gate it
 # names when the judge read the rest as one it would start (S or M, clear, agent-only, one area) and an #after/ names a
 # row on the board, else shaping; a plan rule is shaping; a human rule is the sheet only when the judge also named the

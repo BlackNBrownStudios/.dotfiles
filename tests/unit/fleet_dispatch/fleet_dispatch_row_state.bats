@@ -328,7 +328,7 @@ route_board() {
   row game agent gz-1 "- [ ] fix(game): judged by an old rule $T <!-- id:gz-1 -->"
   skipv gk-1 needs-person; skipv gz-1 fits
   run cmd_row_state --dry-run --json
-  assert_equal "$(jq -r '.rows[] | select(.key | IN("gk-1", "gz-1")) | "\(.key) \(.state) \(.owner) \(.move // "-")"' <<<"$output")" \
+  assert_equal "$(jq -r '.rows[] | select(.key | IN("gk-1", "gz-1")) | "\(.key) \(.state) \(.owner) \(.move // "-")"' <<<"$output" | sort)" \
     "gk-1 skipped fleet-triage triage, its route -
 gz-1 skipped none -"
   run cmd_route --dry-run
