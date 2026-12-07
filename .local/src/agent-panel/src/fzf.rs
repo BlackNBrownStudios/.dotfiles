@@ -145,7 +145,6 @@ fn args(
         "--bind".into(),
         next_bind,
         "--bind".into(),
-        "--bind".into(),
         new_agent_bind,
         "--bind".into(),
         manual_bind,
@@ -263,6 +262,21 @@ mod tests {
         assert!(a.contains(&SCROLL.to_string()), "{a:?}");
         // Negative control: with no layout the panel has no preview scroll keys.
         assert!(!args("/bin/ap", "/tmp/m.map", None, None, &[]).contains(&SCROLL.to_string()));
+    }
+
+    #[test]
+    fn every_bind_flag_is_followed_by_its_spec() {
+        // A removed bind that left its `--bind` behind made fzf read the next flag as the spec.
+        let a = args("/bin/ap", "/tmp/m.map", None, None, &[]);
+        for (i, x) in a.iter().enumerate() {
+            if x == "--bind" {
+                let next = a.get(i + 1).map(String::as_str).unwrap_or("");
+                assert!(
+                    !next.is_empty() && !next.starts_with("--"),
+                    "--bind at {i} has no spec: {a:?}"
+                );
+            }
+        }
     }
 
     #[test]
