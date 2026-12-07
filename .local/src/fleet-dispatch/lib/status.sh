@@ -123,9 +123,8 @@ cmd_starved() {
   human=$(jq -r "$fmt" <<<"$mine")
   if stage_held dispatch >/dev/null; then
     [ -n "$human" ] || { echo "dispatch is held (agent-hold), so nothing is starved"; return 0; }
-    starve_mark hold item
     # gate stops at the hold and names it in the words the Stopped line uses.
-    echo "dispatch is $(gate); the human's urgent items wait on it (agent-hold release dispatch clears it):"
+    starve_mark hold item; echo "dispatch is $(gate); the human's urgent items wait on it (agent-hold release dispatch clears it):"
     sed 's/^/  /' <<<"$human"
     return 1
   fi
@@ -186,8 +185,7 @@ cmd_starved() {
       human=$(jq -r 'select((.plan // "") == "") | '"$fmt" <<<"$mine")
     fi
     [ -n "$human" ] || { echo "held by load ($why), so nothing is starved ($note)"; starved_side "$dead" "$kpi"; return; }
-    starve_mark item
-    echo "held by load ($why), and the human's urgent items wait on it ($note):"
+    starve_mark item; echo "held by load ($why), and the human's urgent items wait on it ($note):"
     sed 's/^/  /' <<<"$human"
   fi
   # shellcheck source=/dev/null
@@ -196,8 +194,7 @@ cmd_starved() {
   starved_side "$dead" "$kpi" || :
   [ -z "$stopped" ] || { starve_mark hold; echo "$stopped"; }
   if [ -n "$items" ]; then
-    starve_mark item
-    echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
+    starve_mark item; echo "runnable over ${DISPATCH_STARVED_MIN} min and not started:"
     sed 's/^/  /' <<<"$items"
   fi
   [ -z "$board" ] || { starve_mark unjudged; echo "$board"; }
@@ -1007,8 +1004,7 @@ dispatch_stats() {
     --kick) shift; kick_lag "$@"; return ;;
     *) echo "usage: fleet-dispatch stats [--room | --kick [days]]" >&2; return 2 ;;
   esac
-  now=$(date +%s); since=$(date -d "@$(( now - 3600 ))" '+%Y-%m-%d %H:%M')
-  hr=$(headroom_last)
+  now=$(date +%s); since=$(date -d "@$(( now - 3600 ))" '+%Y-%m-%d %H:%M'); hr=$(headroom_last)
   q=$(runnable) || { echo '{"error":"agent-queue unreadable"}'; return 1; }
   aq=$(agent-queue stats --json --since "$(date -d yesterday +%F)" 2>/dev/null) && jq -e .active <<<"$aq" >/dev/null 2>&1 || aq=null
   flow=$(notes log --steps --json 2>/dev/null | jq -c -L "$HERE/../src/fleet-dispatch" 'include "flow"; flow_hours' 2>/dev/null) && [ -n "$flow" ] || flow='{}'
