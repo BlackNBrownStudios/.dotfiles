@@ -4,7 +4,7 @@
 
 
 # collect_sources: read the queue and the panel into collect's locals (qjson qhand qheld qitems items panel off qblind restored, and q_index's), by dynamic scope.
-# The queue is read once, into $CACHE/qall, and indexed (q_index) for the rows' slices (q_row).
+# The queue is read once, into $CACHE/qall, and indexed (q_index) for the rows' slices (q_row); the PR store's checks too (prs_prefetch).
 collect_sources() {
   PROC_SNAP="$CACHE/procs"   # live_wait reads /proc into it on its first call
   store_tops
@@ -16,6 +16,7 @@ collect_sources() {
   agent-queue list --json --state all --since "$(date -d "$FLEET_ITEM_DAYS days ago" +%F)" > "$CACHE/qall" 2>/dev/null \
   || { unreadable agent-queue; qblind=1; }
   q_index "$CACHE/qall"
+  prs_prefetch
   qjson="$(jq -c 'select(.state != "done")' "$CACHE/qall" 2>/dev/null)"
   # The few items of a doc+ask kind that filed their report and ask (handoff_of): read once, not per row.
   qhand=""
