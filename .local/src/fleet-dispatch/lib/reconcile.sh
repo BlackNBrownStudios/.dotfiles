@@ -152,6 +152,7 @@ reap_reconcile() {
 # dropped row, a human-lane row (the human's own Start ignores verdicts) and a row with no id are left alone.
 ask_failed_rows() {
   local held board prof p key text fails n hold why rec aid rc
+  local -A sheet_of=()
   held=$(judged_keys | awk -F'\t' '$2 == "agent" && $4 == "*" && $5 == "*"')
   [ -n "$held" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
@@ -172,7 +173,7 @@ ask_failed_rows() {
     [ "$hold" != true ] || rec=leave
     sheet_join "$prof" "$p" "$key" "$rec" "its last $n runs failed: $why; $text" "$board" ||
       { logline "ask_failed_rows: $p agent row $key did not join its board's decision sheet"; continue; }
-    aid=$SHEET_JOINED
+    aid=${sheet_of[$prof/$p]}
     jq -cn --arg p "$p" --arg k "$key" --arg a "$aid" --arg at "$(date -Iseconds)" \
       '{project: $p, lane: "agent", key: $k, verdict: "cleared", reason: "asked the human: decision sheet \($a)", ask: $a, at: $at}' >> "$VERDICTS" ||
       { logline "ask_failed_rows: could not record $p agent row $key's move to sheet $aid, so its hold stays"; continue; }
@@ -207,13 +208,15 @@ sheet_pick() {
 }
 
 # settle_sheet_line <profile> <project> <row id> <gate> <sheet id> <ask file> <row tags> <board json> -- do what the
-# answered sheet says to one of its rows (sheet_pick): start retags it #ask/<sheet>, a gate the answer clears, so the
-# row is gated work picks start with no verdict; sheet moves it to the human lane (sheet_row, the capability its line
-# names); leave retags it #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops
-# it on the human's words; an answer that does not decide it puts it on the board's next sheet, its recommendation
-# kept.
+# answered sheet says to one of its rows (sheet_pick), never SETTLE_SKIP_RE over the whole answer, so a "gm-4 drop"
+# there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
+# with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names); leave retags it
+# #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
+# an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare #ask/<sheet>
+# (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.
 settle_sheet_line() {
   local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 t=$7 ans ctx pick cap="" why re g2
+  [[ $g == */line ]] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "your answer on sheet $aid named several options" "$8"; return 0; }
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$ask")
   pick=$(sheet_pick "$id" "$ans" "$ctx")
   why="the human answered \"$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)\" on decision sheet $aid"
@@ -250,6 +253,7 @@ sheet_rejoin() {
 settle_answered_gates() {
   local board prof p id t g aid ask st ans who why rsn to how rc i skip pick sheet
   local -a os ns
+  local -A sheet_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
@@ -282,26 +286,13 @@ settle_answered_gates() {
         [ "$rc" != 3 ] || { say "settle_answered_gates: could not read the done queue items"; return 0; }
         [ "$rc" = 1 ] || continue 2
         # A cancelled decision sheet is not posed again whole: each of its rows joins the board's next one.
-        if [ -n "$sheet" ]; then
-          sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
-        else
-          repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"
-        fi
+        if [ -n "$sheet" ]; then sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "sheet $aid was cancelled (${rsn:-no reason given})" "$board"
+        else repose_ask "$prof" "$p" "$id" "$g" "$aid" "$ask" "$rsn"; fi
         continue 2
       else
         [ "$st" = answered ] || continue
       fi
-      # An answered decision sheet is settled line by line, never by SETTLE_SKIP_RE over the whole answer: a "gm-4
-      # drop" there drops gm-4 alone. A bare #ask/<sheet> (a start) reads dead only on an answer that names several
-      # options; the row goes on the next sheet, since start was its pick.
-      if [ -n "$sheet" ]; then
-        if [[ $g == */line ]]; then
-          settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"
-        else
-          sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "your answer on sheet $aid named several options" "$board"
-        fi
-        continue 2
-      fi
+      [ -z "$sheet" ] || { settle_sheet_line "$prof" "$p" "$id" "$g" "$aid" "$ask" "$t" "$board"; continue 2; }
       ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
       skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
       # The option it picks (agent-ask answer-names: "b", "b (human: ...)", "B"), and that option's meaning
@@ -333,8 +324,7 @@ settle_answered_gates() {
       # Any other answer is no start and no drop: the row joins its board's decision sheet, recommended leave, its
       # dead gate off in the same write, so the human decides it with the rest (plan naur P4: no unfile on an answer).
       if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
-        aid=$SHEET_JOINED
-        logline "put $p row $id on decision sheet $aid: $why"
+        logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
       else
         say "settle_answered_gates: $p row $id did not join its board's decision sheet ($why)"
       fi
