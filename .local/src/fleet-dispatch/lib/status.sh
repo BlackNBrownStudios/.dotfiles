@@ -603,11 +603,12 @@ row_state_facts() {
   SUGGEST=1 VERDICTS=/dev/null cmd_candidates > "$1/cands.jsonl" || { echo "unreadable: fleet-dispatch candidates failed"; return 2; }
   # held_area: the area an active item holds on a row a day worker takes, by picks' own test (ROW_JQ area_held, on the
   # area row_area gives it from its latest verdict), so row_state calls ready only what fill would promote (P7, ar-7854).
+  # Only a row picks could take (gated, or judged): an unjudged row still reads as the judge's, whatever its area.
   jq -sc --argjson games "$(game_areas < "$1/cands.jsonl")" --argjson busy "$(busy_areas)" --slurpfile v <(latest_verdicts) "$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map($by[[.project, .lane, .key] | tostring] as $d | (. + {area: row_area($d; $games)}) as $a
       | {key: "\(.project)\t\(.key)", value: ({off, nobody, plan, gated, line, dsig}
-          + (if (.nobody // "") == "" and ($a | t3_path($d) | not) and ($a | area_held($busy)) then {held_area: $a.area} else {} end))})
+          + (if (.nobody // "") == "" and (.gated == true or $d != null) and ($a | t3_path($d) | not) and ($a | area_held($busy)) then {held_area: $a.area} else {} end))})
     | from_entries' "$1/cands.jsonl" > "$1/cands.json" ||
     { echo "unreadable: fleet-dispatch candidates did not parse"; return 2; }
   echo '{}' > "$1/judged.json"
