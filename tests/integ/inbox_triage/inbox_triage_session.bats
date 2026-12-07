@@ -557,8 +557,8 @@ propose() {
   assert_output --partial 'lowering a person'"'"'s row needs the person'
   run tasks
   assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
-  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too.
-  assert_output --regexp 'the save is slow #normal <!-- id:sc-4 -->'
+  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too; it keeps #normal with that level's closest reason (ar-7896).
+  assert_output --regexp 'the save is slow #why/fault #normal <!-- id:sc-4 -->'
 }
 
 @test "--reasons without --priority is refused and asks no model" {
