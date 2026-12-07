@@ -399,8 +399,9 @@ mod tests {
         );
         assert_eq!(out["past"].as_array().unwrap().len(), 1);
         assert_eq!(out["past"][0]["version"], "v0.5.3");
-        assert!(
-            out["past"][0]["link"].is_object(),
+        assert_eq!(
+            out["past"][0]["link"],
+            json!(sprint_page::link("bnb", "demo", "v0.5.3")),
             "each window links its page"
         );
         assert_eq!(out["past_table"]["total"], 2);
