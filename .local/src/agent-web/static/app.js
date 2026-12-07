@@ -620,24 +620,22 @@ function catchUp(read) {
 
 // Returns the sessions read the event started, if any, which a catch-up waits on.
 function dispatch(ev) {
-  // A server cache landed a refresh behind the answer it gave (cache.rs): the open view reads
-  // again and gets the fresh answer from memory. The sidebar is its own cache.
+  // A server cache landed a refresh behind the answer it gave (cache.rs): the reads made from it
+  // are stale (query.js QUERY_READY), and a shown one reads again and gets the fresh answer from
+  // memory. A tab not yet on query.js reads everything again. The sidebar is its own cache.
   if (ev.kind === "ready") {
     if (ev.of === "agents") return refreshAgents();
-    if (TABS[st.tab]) TABS[st.tab].onEvent({ kind: "resync" });
+    queryReady(ev.of);
+    if (TABS[st.tab] && !TABS[st.tab].query) TABS[st.tab].onEvent({ kind: "resync" });
     return null;
   }
   let read = null;
   if (ev.kind === "sessions" || ev.kind === "resync") {
     read = refreshAgents();
     if (st.view === "screen") loadScreen();
-    // NEEDS YOU reads who is waiting live, so a dialog opened or answered changes it now.
-    if (st.tab === "home") refreshHome();
   }
   if (ev.kind === "asks" || ev.kind === "resync") {
     refreshAsks();
-    // The ask cards are Home's Needs you rows, so an ask filed or answered elsewhere redraws them.
-    if (ev.kind === "asks" && st.tab === "home") refreshHome();
   } else if (ev.kind === "queue" || ev.kind === "watch") refreshWaiting();
   if (ev.kind === "transcript") noteWrite(ev.session);
   // Back from a hidden tab with a session in view: the human is looking at it again.

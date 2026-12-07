@@ -35,7 +35,7 @@ const WOFF2: &str = "font/woff2";
 
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, components.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
-/// ui.js is the shared helpers, md.js the markdown renderer,
+/// ui.js is the shared helpers, query.js the one read layer, md.js the markdown renderer,
 /// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card Home
 /// draws, home.js the Home tab; each other script is one board tab.
 const FILES: &[(&str, &str, &[u8])] = &[
@@ -59,6 +59,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
+    ("query.js", JS, include_bytes!("../static/query.js")),
     ("actbar.js", JS, include_bytes!("../static/actbar.js")),
     ("md.js", JS, include_bytes!("../static/md.js")),
     ("charts.js", JS, include_bytes!("../static/charts.js")),
@@ -835,7 +836,7 @@ mod tests {
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
     /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
     /// link shapes, the health words and the tile labels are written once, in hub_core, and these
-    /// are what it writes.
+    /// are what it writes. Infra's view-key prefixes are written once in infra.rs.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
         let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
             hub_core::layout::TABS
@@ -859,6 +860,10 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        let prefixes = |t: &[(&str, &str)]| {
+            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
+            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
+        };
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
         [
@@ -870,6 +875,22 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
+            (
+                "infra.js",
+                "MACHINE_TABLES",
+                prefixes(&crate::infra::MACHINE_TABLES),
+            ),
+            (
+                "infra.js",
+                "POOL_TABLES",
+                prefixes(&crate::infra::POOL_TABLES),
+            ),
+            (
+                "infra.js",
+                "PROV_PRE",
+                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
         ]
         .into_iter()
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
