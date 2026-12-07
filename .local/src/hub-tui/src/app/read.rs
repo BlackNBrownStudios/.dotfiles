@@ -1353,13 +1353,16 @@ impl App {
         if self.projects_read.want() {
             let tx = self.tx.clone();
             let runner = self.runner.clone();
+            let daylog = self.files.daylog.clone();
             std::thread::spawn(move || {
-                let _ = tx.send(Msg::Projects(Box::new(projtab::load(runner.as_ref()))));
+                let l = projtab::load(runner.as_ref(), &daylog);
+                let _ = tx.send(Msg::Projects(Box::new(l)));
             });
         }
     }
 
-    /// The cards, joined from the last reads (hub_core::projects::build).
+    /// The cards, joined from the last reads and the board flow
+    /// (hub_core::projects::build_with_flow).
     pub fn cards(&self) -> hub_core::projects::Projects {
         let Some(l) = &self.projects else {
             return Default::default();
@@ -1379,7 +1382,14 @@ impl App {
         };
         let null = serde_json::Value::Null;
         let state = self.boards.as_ref().map_or(&null, |b| &b.watch.state);
-        hub_core::projects::build(stats, feed, state, self.queue.as_ref(), chrono::Utc::now())
+        hub_core::projects::build_with_flow(
+            stats,
+            feed,
+            state,
+            self.queue.as_ref(),
+            &l.flows,
+            chrono::Utc::now(),
+        )
     }
 
     /// Open the project a `hub tab projects <name>` named, once the cards are read.

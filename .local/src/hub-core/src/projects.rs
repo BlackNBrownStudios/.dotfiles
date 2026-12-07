@@ -479,8 +479,8 @@ pub struct Card {
     pub on_time: Option<OnTime>,
     /// One entry per version the open feature epics are aimed at, earliest first.
     pub versions: Vec<VersionEpics>,
-    /// The agent board's points over the last 7 days (`board_flow`); None until [`gather`] reads
-    /// the day-log records, or when none carries points.
+    /// The agent board's points over the last 7 days (`board_flow`); None until
+    /// [`build_with_flow`] joins the day-log records, or when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
 }
 
@@ -1299,21 +1299,14 @@ pub fn gather() -> Projects {
     });
     let queue = Queue::from_reads(items, Ok(Default::default()));
     match stats {
-        Ok(stats) => {
-            let mut p = build(
-                &stats,
-                feed.as_ref(),
-                &state,
-                Some(&queue),
-                chrono::Utc::now(),
-            );
-            let flows = crate::board_flow::read(
-                &crate::boards::daylog_dir(),
-                chrono::Local::now().date_naive(),
-            );
-            attach_board_flow(&mut p, &flows);
-            p
-        }
+        Ok(stats) => build_with_flow(
+            &stats,
+            feed.as_ref(),
+            &state,
+            Some(&queue),
+            &board_flow(&crate::boards::daylog_dir()),
+            chrono::Utc::now(),
+        ),
         Err(e) => Projects {
             errors: vec![e],
             ..Default::default()
@@ -1321,8 +1314,29 @@ pub fn gather() -> Projects {
     }
 }
 
+/// The 7-day board flow ending today from the day-log records in `daylog`
+/// (`boards::daylog_dir`): one read per projects load, never per draw.
+pub fn board_flow(daylog: &std::path::Path) -> crate::board_flow::Flows {
+    crate::board_flow::read(daylog, chrono::Local::now().date_naive())
+}
+
+/// The cards ([`build`]) with the board's 7-day flow joined, which the Projects card's Growing
+/// part and the net7d cell read: `gather` and the hub's `App::cards` both build through this.
+pub fn build_with_flow(
+    stats: &[Stats],
+    feed: Option<&Feed>,
+    state: &Value,
+    queue: Option<&Queue>,
+    flows: &crate::board_flow::Flows,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Projects {
+    let mut p = build(stats, feed, state, queue, now);
+    attach_board_flow(&mut p, flows);
+    p
+}
+
 /// Join the 7-day board flow onto the cards and the fleet.
-pub fn attach_board_flow(p: &mut Projects, flows: &crate::board_flow::Flows) {
+fn attach_board_flow(p: &mut Projects, flows: &crate::board_flow::Flows) {
     p.board_7d = flows.fleet;
     for c in &mut p.cards {
         c.board_7d = flows.of(&c.name);
