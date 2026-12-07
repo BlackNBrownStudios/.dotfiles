@@ -275,6 +275,17 @@ impl Row {
         words.join("  ")
     }
 
+    /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
+    /// started, never an epic nor held, or an agent row on the agent board (the AGENTS chip's rule).
+    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    pub fn on_board(&self) -> bool {
+        match self.lane.as_str() {
+            "human" => self.state != "done" && !self.is_epic() && !self.held(),
+            "agent" => self.state != "done" && !self.is_epic() && !self.held() && !self.parked,
+            _ => false,
+        }
+    }
+
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
@@ -489,7 +500,7 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human and agent sheets, never a Focus, closed, held or parked row (an open
+/// or doing, on the human and agent sheets, never a Focus, closed or held row, an epic, nor a parked agent row (an open
 /// row whose `#at/` date is ahead counts from that date): `open == agent + human`. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.

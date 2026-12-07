@@ -1139,7 +1139,11 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.unheld_rows();
+    let open: Vec<&Row> = f
+        .unheld_rows()
+        .into_iter()
+        .filter(|r| r.on_board())
+        .collect();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1171,7 +1175,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human and agent (notes board), never an epic, a parked row or a row held to a later date, so it is the bar's A + H; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
