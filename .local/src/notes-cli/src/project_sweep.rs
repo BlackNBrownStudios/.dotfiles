@@ -259,7 +259,7 @@ pub(crate) fn sweep_sheet(content: &str, ctx: &Ctx) -> Option<(String, Vec<Strin
     let mut report: Vec<String> = Vec::new();
     let mut body: Vec<String> = Vec::new();
     for l in &lines[span.clone()] {
-        // The generated `- [ ] ` placeholder is scaffold, not content: the rebuild re-emits it.
+        // The `- [ ] ` slot is scaffold, not content: `sections` re-emits it on the human sheet.
         // A blank goes to `task_body`, which keeps one inside a row's brief and drops the rest.
         if l.trim().is_empty() {
             body.push(String::new());
@@ -375,7 +375,10 @@ pub(crate) fn section_of(line: &str, tiered: bool) -> Section {
 }
 
 /// Lay one `## Tasks` body out in its sections. A heading is emitted only over rows, except
-/// `### Done`, which is always there; the empty `- [ ] ` slot closes the open sections.
+/// `### Done`, which is always there. On the human sheet the empty `- [ ] ` slot closes the open
+/// sections, a line to type the next row on; the agent board gets none, since only tools write
+/// it. Why: the slot read as an ownerless open row to every verifier that grepped the board, and
+/// a hand delete came back on the next sweep (hc-1705, hc-1794, hc-1841).
 fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     let tb = sweep::task_body(body, ctx.rewrite);
     let (mut open, mut done) = (tb.open, tb.done);
@@ -406,7 +409,9 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
         out.push(heading.to_string());
         out.extend(rows.iter().flatten().cloned());
     }
-    out.push(tb.placeholder.unwrap_or_else(|| "- [ ] ".to_string()));
+    if !ctx.tiered {
+        out.push("- [ ] ".to_string());
+    }
     out.push(String::new());
     out.push("---".to_string());
     out.push("### Done".to_string());
@@ -895,13 +900,14 @@ Version: v0.12.1
 ### Next up\n- [/] busy #low\n\n\
 ### Board\n- [ ] a #high #c1001\n- [ ] b #size/l #c1002 <!-- id:d-2 -->\n- [ ] c #low #c1003\n\
 - [ ] later #high #v0.13.0 #c1009\n\
-- [ ] \n\n---\n### Done\n- [x] gone <!-- done:2026-11-08 -->\n"
+\n---\n### Done\n- [x] gone <!-- done:2026-11-08 -->\n"
         );
         assert_eq!(ids(&out), ids(s), "no row leaves the sheet");
         assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
-        // NEGATIVE CONTROL: the human sheet has no Board.
+        // NEGATIVE CONTROL: the human sheet has no Board, and keeps its empty slot to type on.
         let human = sweep(s);
         assert!(!human.contains("### Board"), "{human}");
+        assert!(human.contains("\n- [ ] \n\n---\n"), "{human}");
         assert!(
             pos(&human, "### Backlog") < pos(&human, "- [ ] a "),
             "{human}"
@@ -921,7 +927,7 @@ Version: v0.12.1
             out,
             "# d\n\n## Tasks\n### Next up\n- [/] busy #low\n\n\
 ### Board\n- [ ] a #high #c1001\n- [ ] b #c1002\n- [ ] c #low #c1003\n\
-- [ ] \n\n---\n### Done\n"
+\n---\n### Done\n"
         );
         assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
         // A `### Board` heading is scaffold on the human sheet too, never read as prose.
