@@ -1,7 +1,7 @@
 ---
 name: notes-system
 description: >-
-  My notes and the ~/.notes toolchain, its profile-aware `notes` Rust CLI: daily note, journal, backlogs, zettels, sync, doctor, phone setup. Use for "my notes", "the daily note", "set up notes on my phone", any notes read, write or layout question. Never hand-write into ~/.notes/journal/.
+  My notes and the ~/.notes toolchain (`notes` Rust CLI): daily note, journal, backlogs, zettels, sync, doctor, phone setup. Use for "my notes", "the daily note", "set up notes on my phone", any notes question. Never hand-write ~/.notes/journal/.
 metadata:
   category: memory
   tags: [notes, journal, cli]

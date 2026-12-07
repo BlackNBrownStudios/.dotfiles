@@ -1022,6 +1022,17 @@ pub fn project_badge_here(project: &str) -> Option<crate::releases::Badge> {
     project_badge(&runner::watches(&dir, &state).ok()?, project)
 }
 
+/// The word the tab's head pill says for its level: FIRING when red, NONE FIRING when ok, else
+/// the level's own word (`Level::word`). agent-web mirrors it in lower case (alerts.js
+/// `ALERT_WORD`, keyed by tone), so the TUI's head and the web's say the same.
+pub fn head_word(level: Level) -> String {
+    match level {
+        Level::Red => "FIRING".into(),
+        Level::Ok => "NONE FIRING".into(),
+        l => l.word(),
+    }
+}
+
 /// Sentinel's watch and state directories as this process's environment says.
 pub fn watch_dirs() -> (std::path::PathBuf, std::path::PathBuf) {
     let home = std::env::var("HOME").unwrap_or_default();
