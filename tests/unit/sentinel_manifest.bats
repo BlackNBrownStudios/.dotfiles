@@ -712,7 +712,7 @@ kube_watch() {
 
 @test "--strict refuses a loopback address under lease: tools, and allows it without the lease or in plain validate" {
   local host
-  for host in 127.0.0.1:8790 localhost:8790 '[::1]:8790'; do
+  for host in 127.0.0.1:8790 127.1:8790 0.0.0.0:8790 localhost.:8790 localhost:8790 '[::1]:8790'; do
     legible; without probe; without target; without expect_status
     printf 'probe: command\nexpect_cmd: curl -sf http://%s/healthz\nlease: tools\n' "$host" >> "$M"
     run "$SM" validate --strict "$M"
@@ -726,11 +726,32 @@ kube_watch() {
   done
 }
 
+@test "--strict names every loopback host a tools-lease probe reaches, in one line" {
+  legible; without probe; without target; without expect_status
+  printf 'probe: command\nexpect_cmd: curl -sf http://localhost:1/ && curl -sf http://127.0.0.1:2/\nlease: tools\n' >> "$M"
+  run "$SM" validate --strict "$M"
+  assert_failure
+  assert_output --partial "expect_cmd reaches 127.0.0.1, localhost under"
+}
+
 @test "--strict lets a tools-lease probe name a host that only contains a loopback word" {
   legible; without probe; without target; without expect_status
-  printf 'probe: command\nexpect_cmd: curl -sf http://notlocalhost.lan:8790/ http://10.127.0.0.10/\nlease: tools\n' >> "$M"
+  printf 'probe: command\nexpect_cmd: curl -sf http://notlocalhost.lan:8790/ http://svc-localhost/ http://10.127.0.0.10/ http://localhost.lan/\nlease: tools\n' >> "$M"
   run "$SM" validate --strict "$M"
   assert_success
+}
+
+@test "--strict leaves a tools-lease probe alone when it hops to another host first" {
+  local cmd
+  for cmd in 'kubectl --context home-k3s -n x exec deploy/api -- curl -sf http://localhost:8080/healthz' \
+              'ssh razer-laptop curl -sf http://127.0.0.1:8790/healthz' \
+              'docker exec web curl -sf http://localhost/' \
+              'kubectl -n x port-forward svc/api 18080:80 & curl -sf http://127.0.0.1:18080/'; do
+    legible; without probe; without target; without expect_status
+    printf 'probe: command\nexpect_cmd: %s\nlease: tools\n' "$cmd" >> "$M"
+    run "$SM" validate --strict "$M"
+    assert_success
+  done
 }
 
 # -- labels: what the Command Center groups a watch by (ar-6154) ----------------
