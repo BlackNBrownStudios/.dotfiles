@@ -128,6 +128,11 @@ fn link_at<'a>(r: &'a Rail, key: &str) -> &'a Link {
     r.link(key).unwrap()
 }
 
+/// Each fact as one `label: value` line, what an assert compares.
+fn lines(facts: &[Fact]) -> Vec<String> {
+    facts.iter().map(ToString::to_string).collect()
+}
+
 fn subs(n: &Node) -> Vec<&str> {
     n.subs.iter().map(|s| s.text.as_str()).collect()
 }
@@ -252,7 +257,13 @@ fn each_state_opens_its_table_and_each_link_joins_two_states() {
     assert!(!r.stale);
     // Done is the items shipped since midnight (3 runs of one item and a check make 1), not the
     // 280 runs the rolling `recent.done_24h` counts.
-    assert_eq!(node_at(&r, "done").facts, ["1 check closed with no merge"]);
+    assert_eq!(
+        node_at(&r, "done").facts,
+        [Fact {
+            label: "Closed with no merge".into(),
+            value: "1 check".into()
+        }]
+    );
 }
 
 /// The rail on the fixture: a fresh snapshot (312 agent rows in its backlog) and one item shipped today.
@@ -278,7 +289,7 @@ fn no_fact_repeats_the_count_or_the_in_and_out() {
     let mut p = stuck();
     counted(&mut p);
     let r = build(Some(&shipped(queue(), 0)), Some(p), &stages());
-    let facts: Vec<&String> = r
+    let facts: Vec<&Fact> = r
         .nodes
         .iter()
         .flat_map(|n| &n.facts)
@@ -286,16 +297,73 @@ fn no_fact_repeats_the_count_or_the_in_and_out() {
         .collect();
     assert!(!facts.is_empty());
     for f in &facts {
-        assert!(!old_style(f), "{f}");
+        assert!(!old_style(&f.to_string()), "{f}");
     }
     assert_eq!(
-        node_at(&r, "queued").facts,
-        ["p90 2.8d, oldest 3.8d, limit 12h00m"]
+        lines(&node_at(&r, "queued").facts),
+        ["Age: p90 2.8d, oldest 3.8d, limit 12h00m"]
     );
     // NEGATIVE CONTROL: the old rail's line trips the check.
     assert!(old_style(
         "2 items, p90 2.8d, oldest 3.8d, bound 12h00m (5.7x), 24h +110/-220"
     ));
+}
+
+/// Every panel line is a label and a value, so a surface draws a grid and never parses a sentence.
+#[test]
+fn every_fact_on_the_rail_has_a_label_and_a_value() {
+    let mut p = stuck();
+    counted(&mut p);
+    let mut q = shipped(queue(), 0);
+    let st = q.stats.as_mut().unwrap();
+    (st.wait_minutes_median, st.to_pr_minutes_median) = (Some(17), Some(79));
+    let r = build(Some(&q), Some(p), &stages());
+    let facts: Vec<&Fact> = (r.nodes.iter().flat_map(|n| &n.facts))
+        .chain(r.links.iter().flat_map(|l| &l.facts))
+        .collect();
+    assert!(facts.len() >= 6, "{facts:?}");
+    for f in &facts {
+        let (l, v) = (f.label.trim(), f.value.trim());
+        assert!(!l.is_empty() && !v.is_empty(), "{f:?}");
+        assert!(!l.ends_with(':') && !v.starts_with(':'), "{f:?}");
+    }
+    // NEGATIVE CONTROL: a fact with no value fails the check.
+    let empty = fact("Age", "");
+    assert!(empty.value.trim().is_empty());
+}
+
+/// The registry's `question` reaches the state and the arrow that carry one, and no other.
+#[test]
+fn a_state_and_an_arrow_say_their_question_from_the_registry() {
+    let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
+    assert_eq!(
+        node_at(&r, "inbox").question.as_deref(),
+        Some("Where does a new line wait until triage files, drops or merges it?")
+    );
+    assert_eq!(
+        link_at(&r, "dispatch").question.as_deref(),
+        Some("What starts an up-next item in a session, and what holds it back?")
+    );
+    // NEGATIVE CONTROL: a state and an arrow whose registry entry has none say none.
+    let mut reg = agent_core::stages::fixture();
+    reg.states
+        .iter_mut()
+        .find(|s| s.id == "queued")
+        .unwrap()
+        .question = None;
+    reg.arrows
+        .iter_mut()
+        .find(|a| a.id == "promote")
+        .unwrap()
+        .question = None;
+    let r = build(
+        Some(&queue()),
+        Some(pipe(0.5)),
+        &Stages::of(Ok(reg), &Holds::default()),
+    );
+    assert_eq!(node_at(&r, "queued").question, None);
+    assert_eq!(link_at(&r, "promote").question, None);
+    assert!(node_at(&r, "inbox").question.is_some());
 }
 
 #[test]
@@ -304,16 +372,16 @@ fn the_wait_median_sits_on_up_next_and_the_to_pr_median_on_running() {
     let st = q.stats.as_mut().unwrap();
     (st.wait_minutes_median, st.to_pr_minutes_median) = (Some(17), Some(79));
     let r = build(Some(&q), Some(pipe(0.5)), &stages());
-    let has = |key: &str, f: &str| node_at(&r, key).facts.iter().any(|x| x == f);
-    assert!(has("queued", "Wait median 17m"));
-    assert!(has("running", "To PR median 1h19m"));
+    let has = |key: &str, f: &str| lines(&node_at(&r, key).facts).iter().any(|x| x == f);
+    assert!(has("queued", "Wait median: 17m"));
+    assert!(has("running", "To PR median: 1h19m"));
     // NEGATIVE CONTROL: each median is on its own state only, and no window total rides along.
-    assert!(!has("running", "Wait median 17m") && !has("queued", "To PR median 1h19m"));
+    assert!(!has("running", "Wait median: 17m") && !has("queued", "To PR median: 1h19m"));
     assert!(r
         .nodes
         .iter()
         .flat_map(|n| &n.facts)
-        .all(|f| !f.contains("done since")));
+        .all(|f| !f.to_string().contains("done since")));
 }
 
 #[test]
@@ -375,9 +443,7 @@ fn the_inbox_says_its_arrivals_by_source_and_its_growth_while_past_bound() {
     let r = build(Some(&queue()), Some(p), &stages());
     let inbox = node_at(&r, "inbox");
     assert_eq!(subs(inbox), ["past bound, +752 in 24h"]);
-    assert!(inbox
-        .facts
-        .contains(&"Arrived, 24h: follow up 3, captures 797".to_string()));
+    assert!(lines(&inbox.facts).contains(&"Arrived, 24h: follow up 3, captures 797".to_string()));
     // NEGATIVE CONTROL: within its bound the inbox says no growth.
     let calm = build(Some(&queue()), Some(pipe(0.5)), &stages());
     assert!(node_at(&calm, "inbox").subs.is_empty());
@@ -418,11 +484,11 @@ fn a_gate_with_no_hold_pauses_dispatch_amber_and_says_it_once() {
         )
     );
     assert_eq!(
-        d.facts,
+        lines(&d.facts),
         [
-            "main lane held 1h04m, starved after 1h00m",
+            "Main lane: held 1h04m, starved after 1h00m",
             "Passes, last hour: 14 held by slots, 4 started on a floor",
-            "Clears when a session ends",
+            "Clears: when a session ends",
         ]
     );
     assert_eq!(d.count, Some(1068));
@@ -463,9 +529,9 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
         )
     );
     assert_eq!(
-        l.facts,
+        lines(&l.facts),
         [
-            "stopped 2h36m, limit 6h00m",
+            "Stopped: 2h36m, limit 6h00m",
             "Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked",
         ]
     );
@@ -481,7 +547,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
     let l = link_at(&r, "intake");
     assert_eq!((l.state, l.stop.as_deref()), (LinkState::On, None));
     assert_eq!(
-        l.facts,
+        lines(&l.facts),
         ["Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked"]
     );
 }
@@ -684,6 +750,11 @@ fn a_red_line_heads_the_rail_over_a_state_past_its_bound() {
             "dispatch"
         )
     );
+    // The head names the verdict line it repeats, so a surface draws it once.
+    let said = &link_at(&r, "dispatch").said;
+    assert_eq!(said[h.said.unwrap()].line, "No pass in 40m.");
+    // NEGATIVE CONTROL: a head from a bound, not a verdict line, names none.
+    assert_eq!(calm.head.as_ref().unwrap().said, None);
 }
 
 #[test]
@@ -808,7 +879,10 @@ fn the_promote_link_counts_its_moves_and_land_its_failures() {
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
-        ["Failed, 24h: 56 (checks: gate 31, queue doc 25)"]
+        [Fact {
+            label: "Failed, 24h".into(),
+            value: "56 (checks: gate 31, queue doc 25)".into()
+        }]
     );
     // NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
     // nothing about a cap: promote has no measure line now.
@@ -837,7 +911,7 @@ fn up_next_says_its_holds_in_words_and_leaves_the_ready_ones_to_its_subline() {
         })
         .collect();
     let r = build(Some(&queue()), Some(p), &stages());
-    let facts = &node_at(&r, "queued").facts;
+    let facts = lines(&node_at(&r, "queued").facts);
     assert!(
         facts.contains(&"Held: 20 after another item, 12 on an ask".to_string()),
         "{facts:?}"
@@ -854,7 +928,22 @@ fn a_problem_says_when_what_and_why_and_only_an_item_opens() {
         "01:16  ucp-412  failed  no cause recorded"
     );
     assert_eq!(i.problems[0].item.as_deref(), Some("ucp-412"));
+    let t = &i.problems[0];
+    assert_eq!(
+        (
+            t.time.as_str(),
+            t.subject.as_str(),
+            t.kind.as_str(),
+            t.n,
+            t.why.as_str()
+        ),
+        ("01:16", "ucp-412", "failed", 1, "no cause recorded")
+    );
     assert_eq!(i.problems[1].text, "01:16  ucp-412  refused 4x  no project");
+    assert_eq!(
+        (i.problems[1].n, i.problems[1].why.as_str()),
+        (4, "no project")
+    );
     assert_eq!(i.problems[1].item, None);
     assert_eq!(r.open, "dispatch", "the paused gate starts open");
     // Nothing wrong opens the state with the most problems.
@@ -948,7 +1037,7 @@ fn on_a_pr_says_why_its_items_wait() {
     let review = node_at(&r, "review");
     assert_eq!(review.count.as_deref(), Some("3"));
     assert_eq!(
-        review.facts.last().map(String::as_str),
+        review.facts.last().map(ToString::to_string).as_deref(),
         Some("Why on a PR: 2 on its merge, 1 on a final landing")
     );
 }
@@ -1102,6 +1191,9 @@ fn a_land_failure_opens_its_item_unless_it_only_knows_the_pr() {
     };
     assert_eq!(Trouble::from(&p("ship")).item.as_deref(), Some("ship"));
     assert_eq!(Trouble::from(&p("o/r#42")).item, None);
+    let mut no_ts = p("ship");
+    no_ts.ts.clear();
+    assert_eq!(Trouble::from(&no_ts).time, "-");
 }
 
 #[test]
@@ -1208,9 +1300,7 @@ fn gate_cap_facts(
     i.step = "intake".into();
     i.cap_today = cap;
     p.stages.push(i);
-    link_at(&build(Some(&queue()), Some(p), &stages()), key)
-        .facts
-        .clone()
+    lines(&link_at(&build(Some(&queue()), Some(p), &stages()), key).facts)
 }
 
 /// P4: the dispatch link says what each gate holds now and how long its ended waits took.

@@ -58,11 +58,28 @@ pub struct AreaLine {
     pub pts: String,
 }
 
+/// The head of a column of area groups: By area's, its rows' and By area across sprints'.
+pub const GROUP_HEAD: &str = "AREA";
+
+/// A window's rows table, `(key, head)` in [`SprintRow`]'s column order: what the TUI's table
+/// says and `/api/sprints/page` sends as `heads`. INTERRUPT is the column's query word too.
+pub const ROW_HEADS: [(&str, &str); 9] = [
+    ("id", "ID"),
+    ("type", "TYPE"),
+    ("scope", "SCOPE"),
+    ("group", GROUP_HEAD),
+    ("title", "TITLE"),
+    ("pts", "PTS"),
+    ("outcome", "OUTCOME"),
+    ("state", "STATE"),
+    ("interrupt", "INTERRUPT"),
+];
+
 /// The By area table's columns, `(key, head)`; what is not yet delivered is `OPEN` while the
 /// window runs and `CARRIED` once it is cut.
 pub fn area_heads(state: &str) -> Vec<(&'static str, &'static str)> {
     vec![
-        ("group", "AREA"),
+        ("group", GROUP_HEAD),
         ("rows", "ROWS"),
         ("delivered", "DELIVERED"),
         (
@@ -501,6 +518,12 @@ impl Row for SprintRow {
 mod tests {
     use super::*;
     use crate::table::View;
+
+    #[test]
+    fn the_row_heads_are_the_rows_columns_in_order() {
+        let keys: Vec<&str> = ROW_HEADS.iter().map(|(k, _)| *k).collect();
+        assert_eq!(keys, SprintRow::COLUMNS);
+    }
 
     const PAGE: &str = r#"{"version":"v0.5.5","state":"closed","opened":"2026-11-19",
         "due":"2026-11-21","locked":"2026-11-19 09:00","cut":"2026-11-22","timing":"late by 1 day",

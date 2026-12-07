@@ -345,7 +345,7 @@ fn rows_of(key: &str, rail: &Node, f: &Feeds) -> Rows {
         "done" => done_rows(f),
         _ => Rows::default(),
     };
-    r.facts = rail.facts.clone();
+    r.facts = rail.facts.iter().map(ToString::to_string).collect();
     r
 }
 
