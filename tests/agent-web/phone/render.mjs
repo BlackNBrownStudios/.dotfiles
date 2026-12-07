@@ -679,14 +679,21 @@ async function flowCheck(browser, page0, viewport, phone, shot) {
   try {
     await page.goto(`${ORIGIN}/#stack/flows`, { waitUntil: "load" });
     await page.waitForSelector("#stack tr.jf", { state: "attached", timeout: WAIT_MS });
-    await page.locator(`#stack tr.jf[data-flow="${STACK_FLOW.flow}"]`).click();
+    await page.locator("#stack tr.jf").first().click();
     await page.waitForSelector("#stack .sdet .md", { state: "attached", timeout: WAIT_MS });
     await page.evaluate(async () => { await document.fonts.ready; });
     const v = await page.evaluate(({ name, width }) => {
       const head = document.querySelector("#stack .sdet .fhead");
       const b = head && head.getBoundingClientRect();
       const md = document.querySelector("#stack .sdet .md");
+      // 80ch as the doc's own font resolves it, so a cap widened past it is seen.
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:80ch";
+      md.appendChild(probe);
+      const reading = Math.round(probe.getBoundingClientRect().width);
+      probe.remove();
       return {
+        reading,
         head: !!head, inView: !!b && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= width,
         title: head?.querySelector("h3.sec")?.textContent.trim(), pill: !!head?.querySelector(".cchip.state"),
         question: !!head?.querySelector(".fq")?.textContent.trim(), facts: head ? head.querySelectorAll("dt").length : 0,
@@ -704,7 +711,7 @@ async function flowCheck(browser, page0, viewport, phone, shot) {
     }
     if (v.mdHeads.length) errors.push(`${tag}: the doc draws the flow's name again: ${v.mdHeads.join(", ")}`);
     if (v.pageOverflowX > 0) errors.push(`${tag}: an opened flow widens the page by ${v.pageOverflowX}px`);
-    if (v.mdWidth > Math.min(viewport.width, 800)) errors.push(`${tag}: the doc is ${v.mdWidth}px wide, past a reading width`);
+    if (v.mdWidth > v.reading) errors.push(`${tag}: the doc is ${v.mdWidth}px wide, past 80ch (${v.reading}px)`);
   } catch (e) {
     errors.push(e.message.split("\n")[0]);
   }

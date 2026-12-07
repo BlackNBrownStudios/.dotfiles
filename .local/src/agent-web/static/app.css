@@ -504,10 +504,10 @@ span.warn { color: var(--b-stalled); }
 .fhead .fq { margin: 2px 0 6px; }
 .fhead dl { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 2px 12px; margin: 0; font-size: var(--fs-xs); font-family: var(--mono); }
 .fhead dt { color: var(--muted); } .fhead dd { margin: 0; overflow-wrap: anywhere; }
-.sdet > .err { margin: 0 0 6px; }
-.sdet .md { max-width: 80ch; }
-.sdet .md p, .sdet .md ul, .sdet .md ol { margin-bottom: 10px; }
-.sdet .md h3 { font-size: var(--fs-md); font-weight: 600; margin: 14px 0 6px; color: var(--ink); }
+.flowdoc > .err { margin: 0 0 6px; }
+.flowdoc .md { max-width: 80ch; }
+.flowdoc .md p, .flowdoc .md ul, .flowdoc .md ol { margin-bottom: 10px; }
+.flowdoc .md h3 { font-size: var(--fs-md); font-weight: 600; margin: 14px 0 6px; color: var(--ink); }
 .flowpic { display: block; max-width: 100%; height: auto; margin-top: 8px; border-radius: var(--radius); }
 /* Reports (reports.js), on the open-in-place rows above: the title cell takes what the other three
    leave, so a long title cuts instead of widening the page; an unread title is bold, and a phone

@@ -209,6 +209,22 @@ fn flows_are_the_architecture_table_each_checked_against_its_paths() {
 }
 
 #[test]
+fn a_section_with_nothing_under_its_heading_is_gone_not_blank() {
+    let p = fixture("stubflow");
+    put(
+        &p.home.join("docs/states.md"),
+        "# states\n\n## Close verdict\n\n![close](close.svg)\n\n## The chain: `a` -> b\n\nA then B.\n",
+    );
+    let s = read(&p, &Fixed(Ok(RULES.into())), 100);
+    assert_eq!(
+        flow_section(&s.flows[0]),
+        None,
+        "only a heading and a picture"
+    );
+    assert_eq!(flow_section(&s.flows[1]).as_deref(), Some("A then B."));
+}
+
+#[test]
 fn no_flows_table_is_an_error_not_an_empty_list_that_reads_as_fine() {
     let p = fixture("noflows");
     put(&p.architecture, "# map\n\n## Instruments\n");

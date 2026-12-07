@@ -52,6 +52,7 @@ test("the doc's heading for the flow is not drawn a second time", () => {
   const h = detail(flow(), DOC);
   const body = h.slice(h.indexOf('<div class="md">'));
   assert.ok(!/<h[1-6][^>]*>[^<]*Inbox/.test(body), "no heading in the body repeats the name");
+  assert.match(h, /<div class="sdet flowdoc">/, "the width and h3 rules are the flow doc's, not every row detail's");
   assert.equal((h.match(/<h[1-6][ >]/g) || []).length, 2, "the title and the doc's one subheading");
 });
 
@@ -94,5 +95,9 @@ test("before the doc is read the head is there with a reading line, and a failed
 
 test("the picture is drawn only when the server says there is one", () => {
   assert.match(detail(flow(), DOC), /<img class="flowpic" alt="Inbox" src="\/api\/stack\/flow\.svg\?name=Inbox">/);
-  assert.ok(!/flowpic/.test(detail(flow(), { ...DOC, picture: false })));
+  const none = detail(flow(), { ...DOC, picture: false });
+  assert.ok(!/flowpic/.test(none));
+  assert.ok(!/Picture/.test(none), "a picture the server will not serve is not listed as a fact either");
+  assert.match(detail(flow(), DOC), /<dt>Picture<\/dt>/);
+  assert.match(run(`delete flowDocs["Inbox"], flowDetail(${JSON.stringify(flow())})`), /<dt>Picture<\/dt>/, "while the doc is being read the row's picture is listed");
 });
