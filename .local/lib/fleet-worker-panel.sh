@@ -57,7 +57,8 @@ ahead_paths() {
 # not kept, one per line. A path is landed when a base commit the branch lacks (HEAD..base, a merge by
 # its first-parent diff) gave it HEAD's mode and blob or pin, so a squash the base then moved past counts 0, or
 # when HEAD moved a submodule pin forward from every merge base's to a commit the base's pin descends
-# from (checked only where the submodule is checked out). Either way the base tip must differ from
+# from (checked only where the submodule is checked out), or when a base commit carries the branch's change to
+# that file by patch-id (patch_landed). Either way the base tip must differ from
 # every merge base there: a base that reverted the path holds none of the branch's work. Only the paths
 # that differ from the base tip and every merge base get here, so the walk is bounded by them. A path
 # git quotes (core.quotePath) matches no pathspec and still counts, as diff --name-only named it.
@@ -94,7 +95,7 @@ not_landed() {
       for (i = 1; i <= n; i++) {
         p = order[i]; h = head[p]; s = sha(h); split(h, f, " ")
         if (!(p in reverted) && ((p "\t" ent(h)) in seen)) continue
-        if (!(p in reverted) && f[1] == "160000") print "G\t" s "\t" p; else print "F\t-\t" p
+        if (p in reverted) print "R\t-\t" p; else if (f[1] == "160000") print "G\t" s "\t" p; else print "F\t-\t" p
       }
     }' \
   | while IFS=$'\t' read -r kind sha p; do
@@ -108,8 +109,28 @@ not_landed() {
         done <<<"$mbs"
         [ "$fwd" = 0 ] || continue
       fi
+      [ "$kind" != F ] || ! patch_landed "$top" "$base" "$mbs" "$p" || continue
       printf '%s\n' "$p"
     done
+}
+
+# patch_landed <top> <base> <merge bases> <path>: exit 0 when a first-parent commit in HEAD..<base> carries the
+# branch's own change to <path> (its diff from a merge base, by git patch-id --stable) and no newer one there carries
+# it reversed. A squash whose base had changed the file elsewhere since the branch point gave it no blob HEAD has
+# (2026-11-28 agent-7 and agent-16: #3887 moved .local/bin/fleet-bench before squash #3895, ar-7881).
+patch_landed() {
+  local top="$1" base="$2" p="$4" mb fwd rev
+  local -a g=(git -C "$top" --literal-pathspecs)
+  while read -r mb; do
+    fwd="$("${g[@]}" diff --binary --no-renames "$mb" HEAD -- "$p" 2>/dev/null | git -C "$top" patch-id --stable | cut -d' ' -f1)"
+    [ -n "$fwd" ] || continue
+    rev="$("${g[@]}" diff --binary --no-renames HEAD "$mb" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable | cut -d' ' -f1)"
+    # git log lists newest first: a reversal seen before the change means the base took it back out.
+    "${g[@]}" log -p --binary --no-renames --diff-merges=first-parent --format='commit %H' "HEAD..$base" -- "$p" 2>/dev/null \
+      | git -C "$top" patch-id --stable \
+      | awk -v f="$fwd" -v r="$rev" '$1 == r { exit 1 } $1 == f { found = 1; exit } END { exit !found }' && return 0
+  done <<<"$3"
+  return 1
 }
 
 # submodule_pin <dir> [<base reader>] -> the commit the superproject's default branch pins for <dir> (when
