@@ -13,6 +13,7 @@ fn hold(resource: &str, kind: &str, by: &str, level: &'static str) -> HoldRow {
         reason: Shown::note(&format!("{resource} held for the release")),
         can_release: kind != "claim",
         level,
+        ..HoldRow::default()
     }
 }
 
@@ -181,4 +182,23 @@ fn a_switch_row_serializes_as_the_project_row_it_wraps() {
         serde_json::to_value(IntakeSwitches(p.clone())).unwrap(),
         serde_json::to_value(&p).unwrap()
     );
+}
+
+#[test]
+fn since_and_until_sort_by_the_time_they_name_not_the_weekday() {
+    let at = |resource: &str, since: &str, since_at: Option<i64>| HoldRow {
+        since: since.into(),
+        since_at,
+        ..hold(resource, "load", "human", "ok")
+    };
+    let rows = [
+        at("mon", "Mon 07 Dec 08:00", Some(1_765_094_400)),
+        at("fri", "Fri 04 Dec 09:00", Some(1_764_838_800)),
+        at("none", "-", None),
+    ];
+    let res = |h: &HoldRow| h.resource.clone();
+    let v = View::new::<HoldRow>("", "", "since", "asc");
+    assert_eq!(names(&v, &rows, res), ["fri", "mon", "none"]);
+    let v = View::new::<HoldRow>("", "", "since", "desc");
+    assert_eq!(names(&v, &rows, res), ["mon", "fri", "none"]);
 }

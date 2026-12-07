@@ -68,11 +68,11 @@ const cut = (rows, cols, chips) => ({ rows, table: summary(rows.length, cols, ch
 const served = (p) => {
   if (!p?.projects?.rows) return p;
   const { rows, ...g } = p.projects;
-  return { ...p, projects: { ...g, intake: cut(rows, ["project", "profile", "stage", "intake", "inbox"]), dispatch: cut(rows, ["project", "profile", "stage", "dispatch", "share", "focus"]) } };
+  return { ...p, projects: { ...g, intake: cut(rows, ["project", "intake", "inbox"]), dispatch: cut(rows, ["project", "stage", "dispatch", "share", "focus"]) } };
 };
 const servedLive = (l) => (!l || l.holds.table ? l : {
   ...l,
-  holds: { ...l.holds, ...cut(l.holds.rows, ["resource", "kind", "by", "since", "until", "why"], { standing: l.holds.rows.filter((r) => r.level === "warn").length }), held: l.holds.rows.map(({ resource, by, until }) => ({ resource, by, until })) },
+  holds: { ...l.holds, ...cut(l.holds.rows, ["resource", "kind", "by", "since", "until", "why"], { standing: l.holds.rows.filter((r) => r.level === "warn").length }), held: l.holds.rows.map(({ resource, by, until, level }) => ({ resource, by, until, level })) },
   watches: { ...l.watches, ...cut(l.watches.rows, ["watch", "state", "severity", "system", "checks", "quarantine"]) },
 });
 const sched = (o) => ({ value: "300", from: "-", until: "-", by: "hand", state: "In force", start: null, can_end: true, ...o });
@@ -438,6 +438,17 @@ test("the machine mode picks post at once, auto is lit while the clock rules, an
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
   assert.deepEqual(posted()[0], ["/api/settings/mode", JSON.stringify({ mode: "auto" })]);
+});
+
+test("a standing hold a Holds search hides still warns the Switches head: it reads every hold, not the cut", () => {
+  const stuck = holdRow({ resource: "gpu", by: "agent-3", until: "-", level: "warn" });
+  const all = servedLive(live({ holds: { ...live().holds, rows: [stuck] } }));
+  assert.match(showLive(all), /id="sec-settings-switches"[^>]*class="[^"]*warn|class="[^"]*warn[^"]*"[^>]*id="sec-settings-switches"/);
+  // NEGATIVE CONTROL: the search cut the rows and the standing chip to none; `held` keeps the hold.
+  const hidden = { ...all, holds: { ...all.holds, ...cut([], ["resource", "kind", "by", "since", "until", "why"]) } };
+  assert.match(showLive(hidden), /id="sec-settings-switches"[^>]*class="[^"]*warn|class="[^"]*warn[^"]*"[^>]*id="sec-settings-switches"/);
+  const calm = { ...hidden, holds: { ...hidden.holds, held: [] } };
+  assert.doesNotMatch(showLive(calm), /id="sec-settings-switches"[^>]*class="[^"]*warn|class="[^"]*warn[^"]*"[^>]*id="sec-settings-switches"/);
 });
 
 test("a mode, hold or Resume click toasts what it was and what it is, and Undo posts the opposite", async () => {

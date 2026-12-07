@@ -194,15 +194,15 @@ pub async fn live_read() -> Result<Arc<Live>, String> {
 }
 
 /// The switches, the holds and the watches each cut to the view the query asks for. `held` names
-/// every hold in force whatever the view shows, so a hold's toast says what it replaced even when
-/// a search hides it.
+/// every hold in force whatever the view shows, so a hold's toast says what it replaced and a
+/// standing hold warns the Switches head even when a search hides it.
 fn live_shown(l: &Live, q: &HashMap<String, String>) -> Result<Value, String> {
     let mut v = serde_json::to_value(l).map_err(|e| e.to_string())?;
     let held: Vec<Value> = l
         .holds
         .rows
         .iter()
-        .map(|r| json!({ "resource": r.resource, "by": r.by, "until": r.until }))
+        .map(|r| json!({ "resource": r.resource, "by": r.by, "until": r.until, "level": r.level }))
         .collect();
     let holds = cut(&l.holds.rows, q, HOLDS_PRE, "settings/holds");
     let watches = cut::<WatchRow>(&l.watches.rows, q, WATCHES_PRE, "settings/watches");

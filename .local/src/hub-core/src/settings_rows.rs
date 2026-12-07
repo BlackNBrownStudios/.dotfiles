@@ -42,6 +42,15 @@ impl Row for HoldRow {
         }
     }
 
+    /// `since` and `until` show as `Mon 30 Nov 08:00`, so they sort by the time it names.
+    fn rank(&self, col: &str) -> Val {
+        match col {
+            "since" => self.since_at.map(|t| t as f64).into(),
+            "until" => self.until_at.map(|t| t as f64).into(),
+            col => self.val(col),
+        }
+    }
+
     fn in_state(&self, state: &str) -> bool {
         match state {
             "standing" => self.level == "warn",
@@ -110,11 +119,11 @@ impl Row for WatchRow {
     }
 }
 
-/// A project's columns both switch tables share: `project` is `profile/name`.
+/// A project's columns both switch tables share: `project` is `profile/name`, so the profile is
+/// in its cell and its search.
 fn project_val(r: &ProjectRow, col: &str) -> Option<Val> {
     Some(match col {
         "project" => Val::Text(r.label()),
-        "profile" => cell(&r.profile),
         "stage" => cell(&r.stage),
         _ => return None,
     })
@@ -127,9 +136,9 @@ fn project_val(r: &ProjectRow, col: &str) -> Option<Val> {
 pub struct IntakeSwitches(pub ProjectRow);
 
 impl Row for IntakeSwitches {
-    const COLUMNS: &'static [&'static str] = &["project", "profile", "stage", "intake", "inbox"];
+    const COLUMNS: &'static [&'static str] = &["project", "intake", "inbox"];
     const STATES: &'static [&'static str] = &["all", "paused", "inbox off"];
-    const FACETS: &'static [&'static str] = &["profile", "intake", "inbox"];
+    const FACETS: &'static [&'static str] = &["intake", "inbox"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["intake", "inbox"];
     const TONES: &'static [(&'static str, Level)] =
@@ -160,10 +169,9 @@ impl Row for IntakeSwitches {
 pub struct DispatchSwitches(pub ProjectRow);
 
 impl Row for DispatchSwitches {
-    const COLUMNS: &'static [&'static str] =
-        &["project", "profile", "stage", "dispatch", "share", "focus"];
+    const COLUMNS: &'static [&'static str] = &["project", "stage", "dispatch", "share", "focus"];
     const STATES: &'static [&'static str] = &["all", "off", "capped", "focus"];
-    const FACETS: &'static [&'static str] = &["profile", "stage", "dispatch", "focus"];
+    const FACETS: &'static [&'static str] = &["stage", "dispatch", "focus"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["stage"];
     const TONES: &'static [(&'static str, Level)] = &[("off", Level::Warn)];

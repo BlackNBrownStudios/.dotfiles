@@ -169,11 +169,8 @@ async function settingsRenew() {
   settingsRender();
 }
 
-// A chip's count in a table's summary; a chip hidden for having none is 0.
-const liveChipN = (t, name) => t?.states?.find((c) => c.name === name)?.n || 0;
-
 function settingsSwitches(d) {
-  const warn = d.mode.off_clock || liveChipN(d.holds.table, "standing") > 0;
+  const warn = d.mode.off_clock || d.holds.held.some((r) => r.level === "warn");
   const bad = [d.mode.error, d.holds.error].some(Boolean);
   const head = secHead("settings-switches", "Switches", null, bad ? "bad" : warn ? "warn" : "");
   return head + settingsMode(d.mode) + settingsLease() +

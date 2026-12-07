@@ -545,8 +545,8 @@ const settings = {
   // (hub_core::settings_rows IntakeSwitches and DispatchSwitches), each with its own view.
   projects: {
     error: null,
-    intake: { rows: PROJECT_SWITCHES, table: table(2, ["project", "profile", "stage", "intake", "inbox"], ["all", "paused", "inbox off"], { profile: ["personal"], intake: ["open", "paused"], inbox: ["on", "off"] }) },
-    dispatch: { rows: PROJECT_SWITCHES, table: table(2, ["project", "profile", "stage", "dispatch", "share", "focus"], ["all", "capped", "focus"], { profile: ["personal"], stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }) },
+    intake: { rows: PROJECT_SWITCHES, table: table(2, ["project", "intake", "inbox"], ["all", "paused", "inbox off"], { intake: ["open", "paused"], inbox: ["on", "off"] }) },
+    dispatch: { rows: PROJECT_SWITCHES, table: table(2, ["project", "stage", "dispatch", "share", "focus"], ["all", "capped", "focus"], { stage: ["build"], dispatch: ["on"], focus: ["normal", "focus"] }) },
     focus_hours: [2, 8, 24],
   },
 };
@@ -575,7 +575,7 @@ const settingsLive = {
     ],
     // settings.rs cuts the rows to the view (hub_core::settings_rows) and names every hold in `held`.
     table: table(2, ["resource", "kind", "by", "since", "until", "why"], ["all", "resource", "claim"], { kind: ["resource", "claim"], by: ["human", "agent-23"] }),
-    held: [{ resource: "dispatch", by: "human", until: "Mon 30 Nov 12:00" }, { resource: "mac-desktop", by: "agent-23", until: "-" }],
+    held: [{ resource: "dispatch", by: "human", until: "Mon 30 Nov 12:00", level: "ok" }, { resource: "mac-desktop", by: "agent-23", until: "-", level: "ok" }],
   },
   mode: { error: null, mode: "quiet", level: "low", by: "hand", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: true, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }, { name: "night", level: "max" }] },
   watches: {
