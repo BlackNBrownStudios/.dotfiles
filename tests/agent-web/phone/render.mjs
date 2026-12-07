@@ -694,6 +694,8 @@ async function pagerCheck(browser, page0, strip = false) {
     await page.locator(`${block} .tpager`).scrollIntoViewIfNeeded();
     await page.screenshot({ path: join(out, "pager-stack-rules.png") });
     await page.fill("#stk-r-q", "x");
+    // A search applies once the box is quiet (table.js TBL_SEARCH_MS): wait for the URL to take it.
+    await page.waitForFunction(() => location.hash.includes("rq=x"), null, { timeout: WAIT_MS }).catch(() => {});
     v = await look();
     if (v.hash.includes("rpg=")) errors.push(`a search keeps the page: ${v.hash}`);
   } catch (e) {

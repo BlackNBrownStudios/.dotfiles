@@ -35,7 +35,7 @@ const WOFF2: &str = "font/woff2";
 
 /// `(name, content type, body)`. tokens.css, shell.css, ui.css, components.css, kb-shell.js, kb-ui.js and the fonts are web-kit's
 /// (`../../web-kit`, shared with every kblab site), served flat beside agent-web's own.
-/// ui.js is the shared helpers, md.js the markdown renderer,
+/// ui.js is the shared helpers, query.js the one read layer, md.js the markdown renderer,
 /// app.js the open session and the event stream, sessions.js the Sessions table, waiting.js the answer cards, cards.js the status card Home
 /// draws, home.js the Home tab; each other script is one board tab.
 const FILES: &[(&str, &str, &[u8])] = &[
@@ -59,6 +59,7 @@ const FILES: &[(&str, &str, &[u8])] = &[
     ),
     ("app.css", CSS, include_bytes!("../static/app.css")),
     ("ui.js", JS, include_bytes!("../static/ui.js")),
+    ("query.js", JS, include_bytes!("../static/query.js")),
     ("actbar.js", JS, include_bytes!("../static/actbar.js")),
     ("md.js", JS, include_bytes!("../static/md.js")),
     ("charts.js", JS, include_bytes!("../static/charts.js")),
