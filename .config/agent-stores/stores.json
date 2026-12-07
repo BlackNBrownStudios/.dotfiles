@@ -34,7 +34,7 @@
     "outbound": {"writer": ".local/bin/mkt", "holds": "marketing post ledgers, one JSONL a month"},
     "outcomes": {"writer": ".local/bin/agentctl-session-outcomes", "holds": "measured session outcomes per project and month"},
     "parked": {"writers": [".local/src/claude-acct/lib/park.sh", ".local/src/claude-acct/park-ci.sh"], "holds": "parked-session ledgers"},
-    "plans": {"writers": [".claude/hooks/stop-post.d/85-sync-plans.sh", ".claude/hooks/plan-approved.sh", ".local/src/claude-acct/lib/launch.sh", ".config/shared-hooks/archive-stale-plans.sh", ".local/lib/plan-phases.sh", ".local/bin/credit-backfill"], "holds": "live plans and each project's plans"},
+    "plans": {"writers": [".claude/hooks/stop-post.d/85-sync-plans.sh", ".claude/hooks/plan-approved.sh", ".local/src/claude-acct/lib/launch.sh", ".config/shared-hooks/archive-stale-plans.sh", ".local/lib/plan-phases.sh", ".local/bin/credit-backfill", ".local/src/fleet-dispatch/lib/reconcile.sh"], "holds": "live plans and each project's plans"},
     "presence": {"writer": ".local/bin/fleet-presence", "holds": "each host's last-input record"},
     "proposals": {"writer": ".local/bin/agent-propose", "holds": "pending agent proposals"},
     "prs": {"writer": ".local/src/schedules-sync/schedules_sync/prs.py", "holds": "the PR store, per repo"},
