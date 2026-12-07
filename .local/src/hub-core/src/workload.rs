@@ -16,6 +16,7 @@ use std::sync::{Mutex, OnceLock};
 
 use serde::Serialize;
 
+use crate::display::Shown;
 use crate::infra::{self, Infra};
 use crate::links::{Kind, Link};
 use crate::machine_page::{short, whole};
@@ -161,7 +162,8 @@ pub struct Column {
     pub machines: u32,
     /// What the column adds: the agents' run units, the apps' busiest namespaces, the classes
     /// other holds past the cap.
-    pub note: String,
+    #[serde(serialize_with = "crate::display::as_text")]
+    pub note: Shown,
 }
 
 /// One machine's room: its cores, its split by class, its free memory and disk and any runaway
@@ -445,7 +447,7 @@ impl Space {
             .columns
             .iter()
             .filter(|c| !c.note.is_empty())
-            .map(|c| format!("{}: {}", c.class, c.note))
+            .map(|c| format!("{}: {}", c.class, c.note.text()))
             .collect::<Vec<_>>()
             .join("; ");
     }
@@ -798,7 +800,7 @@ fn column(sp: &Space, name: &'static str, key: &'static str, by_ns: &[(String, f
         cores: add(&|u| u.cores),
         mem: add(&|u| u.mem),
         machines,
-        note,
+        note: Shown::note(&note),
     }
 }
 
@@ -915,8 +917,8 @@ mod tests {
             "free closes a row's classes"
         );
         let agents = &s.columns[2];
-        assert_eq!(agents.note, "run units 3 of 5");
-        assert_eq!(s.columns[1].note, "media 0.6, monitoring 0.2");
+        assert_eq!(agents.note.text(), "run units 3 of 5");
+        assert_eq!(s.columns[1].note.text(), "media 0.6, monitoring 0.2");
         assert_eq!(
             s.notes,
             "apps: media 0.6, monitoring 0.2; agents: run units 3 of 5"
@@ -948,7 +950,7 @@ mod tests {
         );
         assert_eq!(s.folded, ["apps", "agents"]);
         let other = s.columns.last().unwrap();
-        assert_eq!(other.note, "also holds apps, agents");
+        assert_eq!(other.note.text(), "also holds apps, agents");
         assert!((other.cores.unwrap() - (0.3 + 0.2 + 0.8 + 0.5)).abs() < 1e-9);
         // victus' other cell holds its own other plus the folded apps
         assert_eq!(s.host("victus").unwrap().cells["other"], "1.0");
