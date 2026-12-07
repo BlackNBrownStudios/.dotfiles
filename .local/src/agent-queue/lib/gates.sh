@@ -414,8 +414,7 @@ cmd_gate() {
       esac
     elif gate_queue_tag "$t"; then
       q="$GQ"
-      # A tag check_tags refuses (a bad time, an ask that can never release) is dead; the rest hold_for answers.
-      # A board gate is read as AQ_BOARD_GATE: one naming no option of its ask is no typo there (check_tags).
+      # A tag check_tags refuses (a bad time, an ask that can never release) is dead, as a board gate (AQ_BOARD_GATE); the rest hold_for answers.
       if why="$( (AQ_BOARD_GATE=1 check_tags "$q") 2>&1 >/dev/null)"; then
         hold_for "" "$q"
         why="${HOLD/:/ }"
