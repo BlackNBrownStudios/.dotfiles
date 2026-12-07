@@ -274,6 +274,65 @@ def pr_writes(shared):
     return {"prune_prs": lambda *a, **k: None, "sync_prs": lambda *a, **k: None, "pr_stale": lambda *a: False}
 
 
+def _budget_skip(left, sk, prev, out, t, opts, has_prs, PRS_ONLY, past_stale, budget_s):
+    """Account for repos the pass budget left unread: count them as bad when past STALE, and add their
+    last state entry for the state file so a reader does not see a gap. `sk` is {forge:repo -> synced_at}."""
+    bad = 0
+    print(f"schedules-sync: pass budget of {budget_s}s spent, {len(left)} repo(s) left to the next pass: "
+          + ", ".join(r[1] for r in left), file=sys.stderr)
+    for f, r, b, h in left:
+        bad += (f != PRS_ONLY and past_stale(sk.get(f"{f}:{r}".lower()), t)) or (has_prs(f, r) and opts["pr_stale"](f, r, h, t))
+        if f == "github":  # its last state, so the state file still lists it
+            out.append(prev.get(r) or {"repo": r, "base": b, "synced_at": None, "workflows": [],
+                                       "error": "not read yet: the pass budget ran out first"})
+    return bad
+
+
+def _sync_one_repo(forge, repo, base, host, entry, p, rows, last, jlast, jn, jtorn,
+                   classes, exporter, t, opened, fj_share, budget, opts, out, state, fed_runs):
+    """Run one repo in the sync loop: mutates `entry`, appends to `out`, updates `jn`/`jtorn`.
+    Returns (jn, jtorn, bad_increment). The caller writes sync[key]=entry after."""
+    try:
+        if forge == "forgejo" and not host:
+            raise GhConfig(f"forgejo:{repo}: no Forgejo host (forges.forgejo in {PROJECT_MAP})")
+        if forge == "forgejo":
+            entry["jobs_error"] = None
+            got, tasks = forgejo_rows(host, repo, entry, opened.get((forge, repo)), t, last)
+            rows.extend(got)
+            seen = {**last, **{run_key(r): r for r in rows}}
+            recs, entry["jobs_error"] = forgejo_jobs(host, repo, [r for r in seen.values() if r["forge"] == forge and r["repo"] == repo],
+                                                     tasks, jlast, [0, fj_share], t)
+            jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+        elif forge == "github":
+            got = gap_runs(repo, entry, exporter, t, opts["fill_since"]) + fed_runs.get(repo.lower(), [])
+            got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
+            rows.extend(gh_row(repo, r) for r in got)
+            seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
+            direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key, jlast)
+            jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
+            state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
+            if exporter.get("error"):
+                # The pages it served before failing are kept above: the cursor is past them.
+                raise GhShared(f"exporter feed: {exporter['error']}", kind="feed")
+            out.append(state)
+        else:
+            raise GhConfig(f"unknown forge {forge} (github, forgejo)")
+        entry.update(synced_at=iso(t), error=None)
+        entry.pop("error_shared", None)
+        entry.pop("error_reset", None)
+        return jn, jtorn, 0
+    except GhError as e:
+        # Fails the pass once past STALE (30 min), not every blip; a config error fails at once (ar-3605).
+        e_bad = isinstance(e, GhConfig) or not isinstance(e, GhDeferred) and past_stale(entry.get("synced_at"), t)
+        print(f"schedules-sync: {repo}: {e.detail}", file=sys.stderr)
+        repo_failed(e, entry)
+        if forge == "github":
+            kept = dict(state or p or {"repo": repo, "base": base, "synced_at": None, "workflows": []})
+            kept["error"] = str(e)
+            out.append(kept)
+        return jn, jtorn, e_bad
+
+
 def sync_opts(argv):
     """The pass's options from `[sync [--fill-since <ISO> | --local]]` -> {"fill_since": datetime or None}
     plus what pr_writes returns, else None after printing the usage error."""
@@ -344,9 +403,7 @@ def main(argv):
     if opts is None:
         return 2
     start = time.monotonic()  # the pass budget counts from here: every read below is inside it
-
-    def spent():
-        return time.monotonic() - start >= PASS_BUDGET_S
+    spent = lambda: time.monotonic() - start >= PASS_BUDGET_S
     try:
         classes = run_classes()  # read now: a bad rule file stops the pass before it writes a row
     except ValueError as e:  # the helper's ClassRules
@@ -377,26 +434,12 @@ def main(argv):
     fj_share = max(1, FJ_JOB_CALLS // max(1, sum(1 for r in repos if r[0] == "forgejo")))
     opened = oldest_open(last)
 
-    def synced_at(forge, repo):
-        k = f"{forge}:{repo}".lower()
-        return next((v.get("synced_at") for key, v in sync.items() if key.lower() == k), None)
-
-    def pr_bad(forge, repo, host, **kw):
-        # A read that failed fails the pass only once the store is past STALE: one missed pass is no fault.
-        return bool(opts["sync_prs"](forge, repo, host, t, **kw)) and opts["pr_stale"](forge, repo, host, t)
-
-    # Oldest sync first (stable, so the list order on a tie): a repo the budget left this pass starts the next.
-    order = sorted(repos, key=lambda r: synced_at(r[0], r[1]) or "")
+    pr_bad = lambda f, r, h, **kw: bool(opts["sync_prs"](f, r, h, t, **kw)) and opts["pr_stale"](f, r, h, t)
+    sk = {k.lower(): v.get("synced_at") or "" for k, v in sync.items()}
+    order = sorted(repos, key=lambda r: sk.get(f"{r[0]}:{r[1]}".lower(), ""))  # oldest first
     for i, (forge, repo, base, host) in enumerate(order):
         if spent():
-            left = order[i:]
-            print(f"schedules-sync: pass budget of {PASS_BUDGET_S}s spent, {len(left)} repo(s) left to the next pass: "
-                  + ", ".join(r[1] for r in left), file=sys.stderr)
-            for f, r, b, h in left:
-                bad += (f != PRS_ONLY and past_stale(synced_at(f, r), t)) or (has_prs(f, r) and opts["pr_stale"](f, r, h, t))
-                if f == "github":  # its last state, so the state file still lists it
-                    out.append(prev.get(r) or {"repo": r, "base": b, "synced_at": None, "workflows": [],
-                                               "error": "not read yet: the pass budget ran out first"})
+            bad += _budget_skip(order[i:], sk, prev, out, t, opts, has_prs, PRS_ONLY, past_stale, PASS_BUDGET_S)
             break
         if forge == PRS_ONLY:  # the PR store alone: no runs, schedules or quarantine
             bad += pr_bad("github", repo, None)
@@ -409,44 +452,10 @@ def main(argv):
         entry = dict(max(twins, key=lambda e: e.get("synced_at") or "", default={}))
         p = prev.get(repo) if forge == "github" else None
         state = None
-        try:
-            if forge == "forgejo" and not host:
-                raise GhConfig(f"forgejo:{repo}: no Forgejo host (forges.forgejo in {PROJECT_MAP})")
-            if forge == "forgejo":
-                entry["jobs_error"] = None
-                got, tasks = forgejo_rows(host, repo, entry, opened.get((forge, repo)), t, last)
-                rows.extend(got)
-                seen = {**last, **{run_key(r): r for r in rows}}
-                recs, entry["jobs_error"] = forgejo_jobs(host, repo, [r for r in seen.values() if r["forge"] == forge and r["repo"] == repo],
-                                                         tasks, jlast, [0, fj_share], t)
-                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, classes.stamp_jobs(recs, seen.values(), job_key, jlast)), t, JOBS_LEDGER, job_key, JOBS_KEEP)
-            elif forge == "github":
-                got = gap_runs(repo, entry, exporter, t, opts["fill_since"]) + fed_runs.get(repo.lower(), [])
-                got = got + stale_open(repo, last, {(r["id"], r.get("run_attempt", 1)) for r in got}, exporter, t)
-                rows.extend(gh_row(repo, r) for r in got)
-                seen = {**last, **{run_key(r): r for r in rows}}  # the ledger with this pass's runs
-                direct = classes.stamp_jobs(direct_jobs(repo, seen, jlast, exporter, budget, t), seen.values(), job_key, jlast)
-                jn = write_ledger(jlast, jn, jtorn, new_jobs(jlast, direct), t, JOBS_LEDGER, job_key, JOBS_KEEP)
-                state = sync_repo(repo, base, p, t, [r for r in got if r.get("event") == "schedule"], jlast)
-                if exporter.get("error"):
-                    # The pages it served before failing are kept above: the cursor is past them.
-                    raise GhShared(f"exporter feed: {exporter['error']}", kind="feed")
-                out.append(state)
-            else:
-                raise GhConfig(f"unknown forge {forge} (github, forgejo)")
-            entry.update(synced_at=iso(t), error=None)
-            entry.pop("error_shared", None)
-            entry.pop("error_reset", None)
-        except GhError as e:
-            # A missed pass is no fault: an upstream read fails the pass once the repo's last good sync is
-            # past STALE, the line every reader draws, so one blip no longer fails the unit (ar-3605).
-            bad += isinstance(e, GhConfig) or not isinstance(e, GhDeferred) and past_stale(entry.get("synced_at"), t)
-            print(f"schedules-sync: {repo}: {e.detail}", file=sys.stderr)
-            repo_failed(e, entry)
-            if forge == "github":
-                kept = dict(state or p or {"repo": repo, "base": base, "synced_at": None, "workflows": []})
-                kept["error"] = str(e)
-                out.append(kept)
+        jn, jtorn, e_bad = _sync_one_repo(
+            forge, repo, base, host, entry, p, rows, last, jlast, jn, jtorn,
+            classes, exporter, t, opened, fj_share, budget, opts, out, state, fed_runs)
+        bad += e_bad
         sync[key] = entry
         # The heads of the runs seen running before that finished this pass, for the PR store's red-head wake (sync_prs).
         # A run the ledger did not hold yet (a cold or rebuilt ledger) finished before this pass saw it: no wake.
@@ -459,8 +468,6 @@ def main(argv):
         write_json(SYNC, {"generated_at": iso(t), "repos": sync, "exporter": exporter})
         if has_prs(forge, repo) and pr_bad(forge, repo, host, finished=finished):
             bad += 1
-    at = {r: i for i, (_, r, _, _) in enumerate(repos)}
-    out.sort(key=lambda s: at.get(s.get("repo"), len(at)))  # the list's order, whatever order the pass ran
     write_json(STATE, {"generated_at": iso(t), "repos": out})
     quarantine_pass(repos, last, t, spent)
     print(STATE)

@@ -52,6 +52,10 @@ const WIDE = { width: 1280, height: 800 };
 const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-nav .kb-group", item: ".kb-nav > [id^=tab-]", cur: "kb-shell .kb-cur", script: "kb-shell.js" };
 const CONTROL_CSS = "body { min-width: 900px !important; }";
 const DESK = { width: 1400, height: 900 };
+// Home holds the work site's three cards (hub_core::cards::home), which run in one row at DESK's
+// four columns; between 600 and 1199px they run two across (app.css .kgrid), the width a card
+// sits under another and the grid packs.
+const PACK = { width: 1000, height: 900 };
 const BUDGET_SCREENS = 3; // dashboards.md rule 4: no tab past three screens at 1400x900.
 const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !important; }";
 
@@ -617,7 +621,7 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
   ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
   ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
-const packCheck = (browser, page0, css = null) => homeCards(browser, page0, DESK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
+const packCheck = (browser, page0, css = null) => homeCards(browser, page0, PACK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
 // The shared pager (table.js tblPager over hub_core::table::page), on Stack Rules: the server's
 // first page only, every page reachable, next reads page 2 with the page in the URL, and a search
