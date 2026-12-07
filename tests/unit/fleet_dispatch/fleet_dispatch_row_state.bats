@@ -305,13 +305,13 @@ route_board() {
   gate_rbw
   gate_ask a1 pending
   # gk-1 is hc-1444's shape, gk-2 pmp-350's (a T3 word and an rbw gate no ask names), gk-3 hc-1046's (a T3 word, waits
-  # on a pending ask), gk-4 hc-508's (after the rbw row), gk-5 a T3 word with no gate, gk-6 an rbw gate beside an ask
+  # on a pending ask; tier 3, so no worker takes it), gk-4 hc-508's (after the rbw row), gk-5 a T3 word with no gate, gk-6 an rbw gate beside an ask
   # about something else, which does not ask the secret.
   row game agent gk-1 "- [ ] feat(game): deploy the bot $T #rbw/discord/bot_token <!-- id:gk-1 -->"
-  row game agent gk-2 "- [ ] ci(game): re-encrypt the token $T #rbw//sandbox_key <!-- id:gk-2 -->"
-  row game agent gk-3 "- [ ] feat(game): a read-only auth login $T #ask/a1 <!-- id:gk-3 -->"
+  row game agent gk-2 "- [ ] ci(game): re-encrypt the token #tier/3 #rbw//sandbox_key <!-- id:gk-2 -->"
+  row game agent gk-3 "- [ ] feat(game): a read-only auth login #tier/3 #ask/a1 <!-- id:gk-3 -->"
   row game agent gk-4 "- [ ] feat(game): after the bot $T #after/gk-1 <!-- id:gk-4 -->"
-  row game agent gk-5 "- [ ] fix(game): rotate the prod dns record $T <!-- id:gk-5 -->"
+  row game agent gk-5 "- [ ] fix(game): rotate the prod dns record #tier/3 <!-- id:gk-5 -->"
   row game agent gk-6 "- [ ] fix(game): wire the key in $T #ask/a1 #rbw/infra/key3 <!-- id:gk-6 -->"
   run moves_of gm-1 gk-1 gk-2 gk-3 gk-4 gk-5 gk-6
   assert_output $'gk-1 human false sheet\ngk-2 human false sheet\ngk-3 human true -\ngk-4 waits false -\ngk-5 human false sheet\ngk-6 human false sheet\ngm-1 ready true -'
@@ -421,11 +421,13 @@ gz-1 skipped none -"
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run stuck_rows
-  assert_equal "${#lines[@]}" 6
+  assert_equal "${#lines[@]}" 7
   assert_line 'go-13 (game, shaping): judge: prod-write: writes prod data, and it names no person'
   assert_line 'go-7 (game, waits): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
-  # NEGATIVE CONTROL: an unowned row no route moves (no ask names its key) is the row-state report's, not a trip.
-  refute_line --partial 'go-6 '
+  # go-6's unasked #rbw/ gate is a sheet move (mighty-dawn P12), so a second record still unowned trips.
+  assert_line 'go-6 (game, human): no ask puts its secret to the human: infra/key2 not in rbw yet'
+  # NEGATIVE CONTROL: an unowned row no route moves (a failed-run hold no ask puts to the human) is the row-state
+  # report's, not a trip.
   refute_line --partial 'go-8 '
   # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
   DISPATCH_EXIT_MAX=1 run stuck_rows
