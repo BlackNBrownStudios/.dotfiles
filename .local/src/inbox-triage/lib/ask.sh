@@ -429,10 +429,10 @@ asks_out() {
     move_out "$ap" "$raw" "$text" "names an ask on $ap" tagged; mrc=$?
     [ "$mrc" = 0 ] || { [ "$mrc" = "$EX_NO_PROJECT" ] || rc=1; continue; }
     named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")"
-  done < <(jq -j --argjson seen "$1" --argjson missed "$2" --argjson asked "$3" --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" ".[]
+  done < <(jq -j --slurpfile seen <(printf '%s' "$1") --slurpfile missed <(printf '%s' "$2") --slurpfile asked <(printf '%s' "$3") --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" "\$seen[0] as \$seen | \$missed[0] as \$missed | \$asked[0] as \$asked | .[]
     | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
     | {from: \"outbox\", raw, text} | $4 | .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
-  ob="$(jq -c --argjson n "$named" '[.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
+  ob="$(jq -c --slurpfile n <(printf '%s' "$named") '$n[0] as $n | [.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
   return "$rc"
 }
 

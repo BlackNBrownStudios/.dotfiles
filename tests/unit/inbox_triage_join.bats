@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage pass: the inboxes a sweep gathers reach the router whole, however large,
-# because they are joined on stdin, never passed as one argument past the kernel's 128 KB cap.
+# agentctl-inbox-triage pass: the inboxes a sweep gathers and the record it reads reach jq whole, however large,
+# because they go on stdin or as a file, never as one argument past the kernel's 128 KB cap.
 # Sourced with notes, the board and the router stubbed, so it runs without a built notes; the sweep
 # against a real notes is tests/integ/inbox_triage/inbox_triage_sweep.bats.
 
@@ -33,4 +33,22 @@ setup() {
   refute_output --partial 'Argument list too long'
   run cat "$LOG/routed"
   assert_output $'other 30\nscratch 1'
+}
+
+@test "a record whose seen map is past 128 KB still lets fresh lines through, and keeps the seen one out" {
+  record_seen() {
+    jq -cn '{seen: (([range(4000) | {key: "scratch\tan old line \(.) \("x" * 40)", value: true}] | from_entries)
+      + {"scratch\tthe seen line": true}), near: {}}'
+  }
+  notes() { [ "$1 $2" = "outbox list" ] && echo '[{"raw": "- out", "text": "an outbox line"}]'; return 0; }
+  read_board() { BOARD='{"projects":[{"project":"scratch","inbox":2}],"rows":[]}'; }
+  project_inbox() {
+    jq -cn '[{from: "scratch", raw: "- seen", text: "the seen line", details: [], typed: false},
+      {from: "scratch", raw: "- fresh", text: "the fresh line", details: [], typed: false}]'
+  }
+  [ "$(record_seen | wc -c)" -gt 131072 ]
+  run pass
+  refute_output --partial 'Argument list too long'
+  run cat "$LOG/routed"
+  assert_output $'outbox 1\nscratch 1'
 }
