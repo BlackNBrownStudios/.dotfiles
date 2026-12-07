@@ -245,7 +245,8 @@ due() { # $1=due $2=backlog $3=bump: the project's `release` facts in `projects 
   assert_success
   run cat "$OUTCOME"
   assert_output NOOP
-  refute grep -q backfilled "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  refute grep -q 'demoapp backfilled' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
+  grep -q 'pass done: 0 rolled, 0 backfilled' "$AGENTCTL_STATE_DIR/wave-roll/activity.log"
   # NEGATIVE CONTROL: the same backfill refused is a failed pass.
   touch "$NOTES_FIXTURE/backfill.fail"
   run "$WAVE_ROLL" demoapp
