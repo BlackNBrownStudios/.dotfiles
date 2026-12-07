@@ -632,11 +632,12 @@ game low: fleet, #low, beta, 4d old"
   # a release board row dispatches by default (ar-7792: /release never cuts, so CD ships it with no ask)
   load_kinds
   assert_equal "$(kind_off release game beta)" ''
-  # the switch still holds one when the human turns it off (negative control)
+  # the switch still holds one when the human turns it off (negative control), in a subshell so the
+  # registry the rest of this test reads is untouched
   jq '.release.enabled = false' "$DISPATCH_KINDS" > "$SANDBOX/kinds-off.json"
-  DISPATCH_KINDS="$SANDBOX/kinds-off.json" KINDS_LOADED=0 load_kinds
-  assert_equal "$(kind_off release game beta)" 'kind release is off'
-  DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json" KINDS_LOADED=0 load_kinds
+  (DISPATCH_KINDS="$SANDBOX/kinds-off.json"; KINDS_LOADED=0; load_kinds; assert_equal "$(kind_off release game beta)" 'kind release is off')
+  # a trainee never takes one: a release ends on live proof its sandbox cannot reach
+  ! trainee_kind_ok release || fail "a trainee may take a release row"
   # a feat item still starts /one-shot and lands a PR (negative control)
   run item_brief '{"slug": "f", "mode": "oneshot", "project": "game", "title": "feat(game): a mode", "task": "feat(game): a mode"}'
   assert_line --index 0 '/one-shot feat(game): a mode'

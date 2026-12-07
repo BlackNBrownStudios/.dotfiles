@@ -119,6 +119,19 @@ load 'common'
   [ -z "$(qitem queued ga-3)" ] || fail "a plain row was promoted over the low water"
 }
 
+@test "committed rows: a timed release row the human asked for is promoted with the default registry (ar-7792)" {
+  # The release kind is on by default: /release never cuts (release-guard.py; the cut lanes cut), so
+  # CD ships an approved release row with no ask. The next test turns the switch off.
+  export DISPATCH_PER_PASS=2 DISPATCH_LOW_WATER=1
+  project game beta "$SANDBOX/repos/game"
+  row game agent ga-1 "- [ ] release(steam): set the beta build live on default $T #urgent #requested #at/2026-01-01/0400 <!-- id:ga-1 -->"
+  agent-queue add --project game --slug r1 "r1"
+  agent-queue add --project game --slug r2 "r2"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  agent-queue show ga-1 >/dev/null 2>&1 || fail "a timed release row was not promoted with the default registry"
+}
+
 @test "committed rows: a timed row (#requested #at/) of a kind that is off stays on the board; its kind's switch holds it, not the gate" {
   # The release kind is on by default (ar-7792: /release never cuts, the cut lanes do), so the switch is
   # turned off in a sandbox copy. A plain check row with the same gate is the negative control.
