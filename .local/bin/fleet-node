@@ -19,6 +19,10 @@
 #       home it cannot log in to), exit 1; nothing and exit 0 when it lacks none. It fetches both
 #       dotfiles checkouts and asks the store remotes, the cluster and each other lease home over ssh,
 #       so it takes seconds.
+#       With FLEET_READY_OWNERS=1 it also reads what the holder runs from its owners: each tool the installer
+#       links (LOCAL_RUST_TOOLS), the Sentinel dead-man URL file, each tool a watch without `lease: tools`
+#       runs (sentinel-manifest runs-here) and MemAvailable over FLEET_READY_MEM_FLOOR_MB (5120). Off by default
+#       until every lease home passes it.
 #   fleet-node ready tools
 #       `ready`, and each need of the tools lease as well (`tools` below).
 #   fleet-node tools
@@ -267,6 +271,75 @@ web_needs() {
   return 0
 }
 
+# What the holder runs, read from its owners rather than listed here (ar-7433): razer-laptop passed a
+# hand-written list and held `fleet` without agent-action and timebox linked, the Sentinel dead-man URL, and
+# the memory for agent-web beside 15 session units. Off until FLEET_READY_OWNERS=1, so these needs cannot
+# move the lease while a home is still being brought up to them; P4 of the plan turns it on.
+# mechanism: a rollout switch (0 or 1) that P4 deletes, not a tunable
+: "${FLEET_READY_OWNERS:=0}"
+# Room agent-web and the singleton lanes need beside the sessions, in MiB of MemAvailable. A starting
+# value: agent-web's cap (its own phase) plus about 2 GiB for Sentinel, dispatch and the lane runners.
+# mechanism: a size derived from what the holder runs, to be re-derived with agent-web's cap, not an operator choice
+: "${FLEET_READY_MEM_FLOOR_MB:=5120}"
+# The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
+: "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
+
+# tool_needs -> one line per tool build_local_rust_tools links that is not in ~/.local/bin here. The names
+# are read from the installer's own LOCAL_RUST_TOOLS lines. agent-web is web_needs' (it names more).
+tool_needs() {
+  local f="$dotfiles/.local/src/installation_scripts/base_functions.sh" name
+  [ -r "$f" ] || { echo "cannot read the installer's tool list at $f"; return 0; }
+  for name in $(sed -n '/^LOCAL_RUST_TOOLS=(/,/^)/s/^ *"\([^:"]*\):.*/\1/p' "$f"); do
+    [ "$name" != agent-web ] || continue
+    [ -x "$HOME/.local/bin/$name" ] ||
+      echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"
+  done
+  return 0
+}
+
+# deadman_needs -> one line when Sentinel's dead-man URL file is missing or blank here: with it, a dead
+# Sentinel on the holder pages; without it nothing watches Sentinel (watch-companion-loop status says OFF).
+deadman_needs() {
+  grep -q '[^[:space:]]' "$SENTINEL_DEADMAN_URL_FILE" 2>/dev/null ||
+    echo "no Sentinel dead-man URL in $SENTINEL_DEADMAN_URL_FILE: nothing would page if Sentinel died here (home-config fleet-worker play, from SOPS)"
+  return 0
+}
+
+# watch_needs -> one line per tool a live Sentinel watch runs here (one without `lease: tools`) that this
+# machine lacks. sentinel-manifest owns the manifests; it prints "<tool> TAB <watch>,<watch>".
+watch_needs() {
+  local out tool watches rc=0
+  out=$("$here/sentinel-manifest" runs-here 2>&1) || rc=$?
+  if [ "$rc" -ne 0 ]; then
+    # No watches dir is a node the store has not reached: store_unreachable names that.
+    [[ "$out" == *"No such file"* ]] || echo "cannot read the Sentinel watches here: ${out%%$'\n'*}"
+    return 0
+  fi
+  while IFS=$'\t' read -r tool watches; do
+    [ -z "$tool" ] || echo "$tool is not in ~/.local/bin, and the Sentinel watches ${watches//,/, } run it here: stow the dotfiles, or mark each watch lease: tools"
+  done <<<"$out"
+  return 0
+}
+
+# memory_needs -> one line when MemAvailable is under the floor.
+memory_needs() {
+  local kb
+  kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null) || kb=''
+  [[ "$kb" =~ ^[0-9]+$ ]] || return 0
+  [ "$kb" -ge $((FLEET_READY_MEM_FLOOR_MB * 1024)) ] ||
+    echo "only $((kb / 1024)) MiB of memory is available, under the $FLEET_READY_MEM_FLOOR_MB MiB agent-web and the singleton lanes need beside the sessions (FLEET_READY_MEM_FLOOR_MB)"
+  return 0
+}
+
+# owner_needs -> the needs read from their owners; nothing until FLEET_READY_OWNERS=1.
+owner_needs() {
+  [ "$FLEET_READY_OWNERS" = 1 ] || return 0
+  tool_needs
+  deadman_needs
+  watch_needs
+  memory_needs
+}
+
 # home_logins -> one line per other lease home (fleet-lease homes) this machine cannot log in to: the holder
 # reads every machine's sessions over ssh, so one the other homes refuse counts none of theirs (hp-victus,
 # 2026-12-02: 3 of 34). Only the homes count: a worker that refuses is named on the Sessions card, and must
@@ -370,6 +443,7 @@ lease_needs() {
   store_unreachable
   kube_needs
   web_needs
+  owner_needs
   home_logins
 }
 

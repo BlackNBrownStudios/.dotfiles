@@ -61,6 +61,12 @@ Verbs
                  output when it has none; exit 1 with the reason when DIR cannot be read, so a caller
                  cannot read "could not look" as "none". stages.md's beta row "A Sentinel health watch"
                  is `[ -n "$(sentinel-manifest standing "$NAME")" ]`.
+  runs-here [DIR]
+                 "<tool>, TAB, <watch>,<watch>..." for each tool of the dotfiles or the private overlay (a file in
+                 either .local/bin) that a live command watch without `lease: tools` names and that is not
+                 executable in ~/.local/bin here: the watches this machine cannot run if it holds `fleet`.
+                 `fleet-node ready` reads it. Empty output when every one is there; exit 1 with the reason
+                 when DIR cannot be read.
   tags [DIR]     "<watch>, TAB, <part>" for each name in each manifest's `flows:` list (DIR
                  is the `watches` store by default). `fleet-bench health` joins these with the
                  watch state; an unreadable manifest tags nothing, so its parts show
@@ -521,6 +527,49 @@ def cmd_parts():
     return 0
 
 
+def managed_tools():
+    """Names of the tools the dotfiles and the private overlay put in ~/.local/bin."""
+    priv = os.environ.get("DOTFILES_PRIVATE") or os.path.expanduser("~/.dotfiles-private")
+    names = set()
+    for d in (BIN_DIR, os.path.join(priv, ".local", "bin")):
+        try:
+            names |= {n for n in os.listdir(d) if os.path.isfile(os.path.join(d, n))}
+        except OSError:
+            pass
+    return names
+
+
+def cmd_runs_here(directory):
+    """Each managed tool a non-tools command watch names that this machine's ~/.local/bin lacks.
+
+    The words it takes are the ones TOOLS_HELPER_MARK's check takes (a tool named anywhere in the command,
+    an argument too), so an over-match asks for a tool the machine should have had anyway.
+    """
+    directory = directory or store_dir("watches")
+    try:
+        names = os.listdir(directory)
+    except OSError as exc:
+        print(f"sentinel-manifest: unreadable: {exc}", file=sys.stderr)
+        return 1
+    tools = managed_tools()
+    bin_dir = os.path.join(os.path.expanduser("~"), ".local", "bin")
+    lacking = {}
+    for f in sorted(n for n in names if n.endswith(".yaml") and n + ".paused" not in names):
+        try:
+            doc = load(os.path.join(directory, f))
+        except (ValueError, OSError):
+            continue  # an unreadable manifest is not a watch that runs
+        if scalar(doc.get("probe")) != "command" or scalar(doc.get("lease")) == "tools":
+            continue
+        words = {m.group(1) for m in CMD_WORD.finditer(scalar(doc.get("expect_cmd")))} & tools
+        for w in words:
+            if not os.access(os.path.join(bin_dir, w), os.X_OK):
+                lacking.setdefault(w, []).append(f[:-5])
+    for w in sorted(lacking):
+        print(f"{w}\t{','.join(lacking[w])}")
+    return 0
+
+
 def cmd_tags(directory):
     directory = directory or store_dir("watches")
     try:
@@ -943,7 +992,7 @@ def cmd_validate(path, strict=False):
     return 0
 
 
-USAGE = "usage: sentinel-manifest {env|validate [--strict]} FILE | parts | tags [DIR] | labels [DIR] | standing PROJECT [DIR]"
+USAGE = "usage: sentinel-manifest {env|validate [--strict]} FILE | parts | tags [DIR] | labels [DIR] | runs-here [DIR] | standing PROJECT [DIR]"
 
 
 def main(argv):
@@ -954,6 +1003,8 @@ def main(argv):
         return cmd_parts()
     if args[:1] == ["tags"] and len(args) <= 2 and not strict:
         return cmd_tags(args[1] if len(args) == 2 else "")
+    if args[:1] == ["runs-here"] and len(args) <= 2 and not strict:
+        return cmd_runs_here(args[1] if len(args) == 2 else "")
     if args[:1] == ["labels"] and len(args) <= 2 and not strict:
         return cmd_labels(args[1] if len(args) == 2 else "")
     if args[:1] == ["standing"] and len(args) in (2, 3) and not strict:

@@ -394,6 +394,17 @@ install_rust() {
     fi
 }
 
+# The tools build_local_rust_tools links, name:relative-source-dir, one a line. `fleet-node ready` reads
+# the names from these lines (its tool_needs), so a tool added here is a need of every lease home.
+LOCAL_RUST_TOOLS=(
+    "agent-panel:.local/src/agent-panel"
+    "agent-web:.local/src/agent-web"
+    "hub:.local/src/hub-tui"
+    "hub-cases:.local/src/hub-core"
+    "agent-action:.local/src/hub-core"
+    "timebox:.local/src/timebox"
+)
+
 # Build local Rust tools that live in the dotfiles and symlink them onto PATH.
 # Single static binaries, identical on macOS and Linux. Failures are non-fatal so
 # the rest of the install proceeds. Mirrors notes-bootstrap's build_notes_cli.
@@ -408,10 +419,8 @@ build_local_rust_tools() {
 
     mkdir -p "$HOME/.local/bin"
 
-    # name:relative-source-dir pairs
-    local tools=("agent-panel:.local/src/agent-panel" "agent-web:.local/src/agent-web" "hub:.local/src/hub-tui" "hub-cases:.local/src/hub-core" "agent-action:.local/src/hub-core" "timebox:.local/src/timebox")
     local entry name src
-    for entry in "${tools[@]}"; do
+    for entry in "${LOCAL_RUST_TOOLS[@]}"; do
         name="${entry%%:*}"
         [[ $# -eq 0 ]] || [[ " $* " == *" $name "* ]] || continue
         src="$HOME/.dotfiles/${entry#*:}"
