@@ -98,6 +98,14 @@ fn directory(dir: &Result<Directory, String>, p: Palette, w: usize) -> Vec<Line<
             w,
         ));
     }
+    if !d.unlisted.is_empty() {
+        let line = format!(
+            "No host in the site list, {}: {}",
+            hub_core::reading::NOT_READ,
+            d.unlisted.join(", ")
+        );
+        out.push(clip_line(Line::styled(line, p.warn()), w));
+    }
     out
 }
 
@@ -225,10 +233,13 @@ mod tests {
         let t = dir_text(&Err("no site list on this machine".into()));
         assert_eq!(t, "DIRECTORY\nno site list on this machine");
         let skipped = Directory {
-            sections: vec![],
             skipped: vec!["Status".into()],
+            unlisted: vec!["Ops".into()],
+            ..Directory::default()
         };
-        assert!(dir_text(&Ok(skipped)).contains("no data\nLeft out, no URL to open: Status"));
+        assert!(dir_text(&Ok(skipped)).contains(
+            "no data\nLeft out, no URL to open: Status\nNo host in the site list, not read: Ops"
+        ));
     }
 
     fn drawn(v: &Vitals, w: usize) -> String {

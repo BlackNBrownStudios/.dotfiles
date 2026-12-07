@@ -37,6 +37,9 @@ pub struct Site {
     pub title: &'static str,
 }
 
+/// The app's name: the brand that links to the front site (`SITES` first) and that site's page name.
+pub const BRAND: &str = "kblab";
+
 /// The sites, in the order their tabs run in `TABS`: the overview of everything, the human's work,
 /// the agents, and ops. Every tab is on exactly one (`every_tab_is_on_one_site` checks).
 pub const SITES: [Site; 4] = [

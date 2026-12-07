@@ -64,7 +64,6 @@ test("every tab draws a pageHead", () => {
 // Each allowed one by its file and the line that draws it, so a second primary button in the
 // same file is still refused.
 const PRIMARY_IN_PLACE = {
-  "app.js": [/ data-go /, "a session action's Yes, the confirm step of the action picked on that session"],
   "settings.js": [/data-set=/, "a setting's Set, edited on its own row (ui.md rule 7 covers create forms)"],
 };
 

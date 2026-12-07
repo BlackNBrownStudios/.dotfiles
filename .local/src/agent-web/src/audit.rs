@@ -153,13 +153,6 @@ const SIGNIN_KEY: &str = "/login/key";
 
 pub const ROUTES: &[Route] = &[
     own("POST", "/api/send", sent),
-    route(
-        "POST",
-        "/api/session/{target}/{action}",
-        |f| format!("session.{}", audit::past(s(f, "action"))),
-        &["target"],
-        &["account"],
-    ),
     own("POST", "/api/action/{name}", action_row),
     route(
         "POST",
@@ -626,8 +619,8 @@ mod tests {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/session/hub:agent-4/approve-plan",
-            br#"{"account":""}"#,
+            "/api/action/approve-plan",
+            br#"{"target":"hub:agent-4"}"#,
         );
         assert_eq!(
             (e.action.as_str(), e.target.as_str(), &e.to),
@@ -690,12 +683,12 @@ mod tests {
     }
 
     #[test]
-    fn an_encoded_target_reads_as_the_handler_reads_it() {
+    fn an_encoded_name_reads_as_the_handler_reads_it() {
         let e = entry(
             "ken",
             &Method::POST,
-            "/api/session/hub%3Aagent-4/park",
-            b"{}",
+            "/api/action/p%61rk",
+            br#"{"target":"hub:agent-4","confirm":true}"#,
         );
         assert_eq!(
             (e.action.as_str(), e.target.as_str()),
