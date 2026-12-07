@@ -429,7 +429,13 @@ ROW_STATE_JQ='
 | .open_of as $oo
 | def st($s; $o; $live; $why): {state: $s, owner: $o, live: $live, why: $why};
 def human($live; $why): st("human"; "the human, by one ask"; $live; $why);
-def sheet($why; $rule; $cap): st("human"; "the decision sheet, by route"; false; $why) + {move: "sheet", rule: $rule, cap: $cap};
+# sheet: the recommendation on its line is the human sheet only with a capabilities.md key (or the rbw secret its line
+# names); a kind off or a human-merge row with none recommends leave, since only an act the human must do belongs on
+# their sheet: ar-5891 (kind design off) and hc-1028 (auth, human-merge) reached it with no key (ar-7830).
+def sheet($why; $rule; $cap):
+  st("human"; "the decision sheet, by route"; false; $why)
+  + {move: "sheet", rule: $rule, cap: $cap,
+     rec: (if $cap != "" then "sheet, capability: \($cap)" elif ($rule | IN("kind", "human-merge")) then "leave" else "sheet" end)};
 def shape($why): st("shaping"; "a shaping item, by route"; false; $why) + {move: "shape"};
 # waits_gate($own; $texts): the gate a waits skip names: pr/<owner>/<repo>/<N> for the first <owner>/<repo>#<N>, else
 # after/<id> for the first row id not $own, searching each text in turn with its #of/ and #after/ links cut; null with none.
