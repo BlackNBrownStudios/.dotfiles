@@ -215,6 +215,61 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   [[ $stderr == *"a full pick is 5 shards and N is 9, so hosted fits 0; this pick has 4, 4 of them on the pool"* ]] || fail "stderr: $stderr"
 }
 
+@test "--matrix with SHARD_POOL_SECONDS adds pool shards past a tier's max until each carries the budget, up to three times the max" {
+  export SHARD_SECONDS=100 SHARD_POOL_MAX=2 SHARD_HOSTED_SPEED=2
+  for f in a b c; do fixture "unit/$f.bats" "t$f"; done
+  fixture integ/x.bats tx
+  printf '250\tunit/a.bats\n120\tunit/b.bats\n30\tunit/c.bats\n10\tinteg/x.bats\n' > "$SHARD_WEIGHTS"
+  local list="$BATS_TEST_TMPDIR/list" json i all
+  printf 'unit/a.bats\nunit/b.bats\nunit/c.bats\ninteg/x.bats\n' > "$list"
+  # Unit is 3 shards for 400 s (its max), integ 1; hosted fits 3 of a full pick's 5, so unit's
+  # last shard is the pool's: 2 hosted at speed 2 and 1 pool carry 80 s a unit.
+  run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted pool hosted"
+  # At 100 s that fits, so nothing changes.
+  SHARD_POOL_SECONDS=100 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  assert_equal "$(runners "$output")" "hosted hosted pool hosted"
+  # At 50 s unit needs 400/50 - 2*2 = 4 pool shards: 6 in all, past its max of 3.
+  SHARD_POOL_SECONDS=50 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_success
+  json=$output
+  assert_equal "$(runners "$json")" "hosted hosted pool pool pool pool hosted"
+  assert_equal "$(pools "$json")" "4 4 4 4 4 4 0"
+  assert_equal "$(whole "$json" | tr '\n' ' ')" "integ 1 unit 6 "
+  [[ $stderr == *"unit: 4 pool shards to keep each at most 50s of 400s predicted, 2 hosted at 2x"* ]] || fail "stderr: $stderr"
+  # Every file is in exactly one of those 6 shards.
+  all=$(for i in 1 2 3 4 5 6; do SHARD_POOL_SHARDS=4 "$SUBJECT" unit "$i/6" "$list" 2>/dev/null; done | sort)
+  assert_equal "$all" "$(printf 'unit/%s.bats\n' a b c)"
+  # At 10 s it would take 36; three times the max (9 shards, 7 pool) is the ceiling.
+  SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(whole "$output" | tr '\n' ' ')" "integ 1 unit 9 "
+  assert_equal "$(jq -r 'map(select(.tier == "unit")) | .[0].pool_shards' <<<"$output")" 7
+  # A fork runs all hosted, and a tier with no pool shard keeps its count.
+  SHARD_FORK=1 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  SHARD_POOL_MAX=0 SHARD_POOL_SECONDS=10 run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+  assert_equal "$(runners "$output")" "hosted hosted hosted hosted"
+  for bad in 0 ten -5; do
+    SHARD_POOL_SECONDS=$bad run --separate-stderr "$SUBJECT" --matrix "$list" unit=3 integ=2
+    assert_failure 2
+  done
+}
+
+@test "a pool shard over SHARD_POOL_SECONDS names its heaviest file; a hosted one or one under it says nothing more" {
+  for f in a b c d e; do fixture "unit/$f.bats" "t$f"; done
+  printf '300\tunit/a.bats\n100\tunit/b.bats\n100\tunit/c.bats\n100\tunit/d.bats\n100\tunit/e.bats\n' > "$SHARD_WEIGHTS"
+  export SHARD_POOL_SHARDS=1 SHARD_HOSTED_SPEED=2
+  SHARD_POOL_SECONDS=150 run --separate-stderr "$SUBJECT" unit 2/2
+  assert_success
+  assert_equal "$stderr" "shard.sh: unit 2/2: 2 files, predicted 200s of 700s, a pool shard
+shard.sh: unit 2/2: over the pool budget of 150s; its heaviest file, unit/b.bats, weighs 100s"
+  SHARD_POOL_SECONDS=200 run --separate-stderr "$SUBJECT" unit 2/2
+  assert_equal "$stderr" "shard.sh: unit 2/2: 2 files, predicted 200s of 700s, a pool shard"
+  SHARD_POOL_SECONDS=150 run --separate-stderr "$SUBJECT" unit 1/2
+  assert_equal "$stderr" "shard.sh: unit 1/2: 3 files, predicted 500s of 700s, a hosted shard"
+}
+
 @test "the split loads a pool shard at 1/SHARD_HOSTED_SPEED of a hosted one, every file still in exactly one shard" {
   for f in a b c d e; do fixture "unit/$f.bats" "t$f"; done
   printf '300\tunit/a.bats\n100\tunit/b.bats\n100\tunit/c.bats\n100\tunit/d.bats\n100\tunit/e.bats\n' > "$SHARD_WEIGHTS"
@@ -272,7 +327,8 @@ pools() { jq -r 'map(.pool_shards) | join(" ")' <<<"$1"; }
   grep -q 'include: ${{ fromJSON(needs.weights.outputs.matrix) }}' "$wf" || fail "fast does not read the weights job's matrix"
   grep -q 'tests/shard.sh --matrix "$RUNNER_TEMP/picked" $FAST_SHARDS' "$wf" || fail "weights does not size the matrix"
   grep -qxF '          SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}' "$wf" || fail "the split does not read the matrix's pool count"
-  grep -qE '^          SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the split has no hosted speed"
+  grep -qE '^  SHARD_HOSTED_SPEED: [0-9.]+$' "$wf" || fail "the split and the matrix have no hosted speed"
+  grep -qE '^  SHARD_POOL_SECONDS: [1-9][0-9]*$' "$wf" || fail "the matrix has no pool budget"
   ! grep -qE '^ *- *\{ *tier: *[a-z]+, *shard:' "$wf" || fail "a hand-listed shard is back in the matrix"
 }
 

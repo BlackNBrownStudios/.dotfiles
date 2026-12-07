@@ -40,7 +40,10 @@
 #                                   last hosted shard, so a small pick runs all hosted; unset or
 #                                   empty, every shard is pool; with $SHARD_FORK non-empty, every
 #                                   shard is hosted (a fork's code never runs on the home pool);
-#                                   pool_shards is the tier's pool count, for the split above
+#                                   pool_shards is the tier's pool count, for the split above;
+#                                   with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets
+#                                   more of them until each carries at most B of its load at
+#                                   speed 1, up to three times its <max>
 #
 # A shard lists its files heaviest first, the order bats --jobs starts them in once its slots
 # are full: sorted by name, a unit shard's heaviest file, fleet_bench.bats (one file then), started two minutes in
@@ -230,7 +233,7 @@ matrix() {
   [ $# -ge 2 ] || die "usage: shard.sh --matrix <list> <tier>=<max>..."
   [[ ${SHARD_SECONDS-} =~ ^[1-9][0-9]*$ ]] || die "--matrix needs SHARD_SECONDS, a whole number of seconds"
   local picked arg tier max files total n i t sep="" seats best runner kind fits=0 run=0 full=0
-  local -a tiers=() ns=() ks=() kinds=()
+  local -a tiers=() ns=() ks=() kinds=() totals=() maxes=()
   [[ ${SHARD_POOL_MAX-} =~ ^([0-9]+)?$ ]] || die "SHARD_POOL_MAX '$SHARD_POOL_MAX' is not a whole number of shards"
   [ -z "$WEIGHTS" ] || [ -r "$WEIGHTS" ] || die "cannot read the weights table $WEIGHTS"
   picked=$(cat -- "$1") || die "cannot read list $1"
@@ -259,7 +262,7 @@ matrix() {
       ((n <= max)) || n=$max
     fi
     echo "shard.sh: $tier: $n of at most $max shards for ${total}s predicted, one per ${SHARD_SECONDS}s" >&2
-    tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") run=$((run + n))
+    tiers+=("$tier") ns+=("$n") ks+=(0) kinds+=("$kind") totals+=("$total") maxes+=("$max") run=$((run + n))
   done
   # The pool seats: only the shards past what hosted fits, the hosted shards a full pick leaves
   # it (every tier at its max, less N), so no run holds more hosted seats than a full one and a
@@ -287,6 +290,30 @@ matrix() {
     ((ns[best] - ks[best] > 0)) || break
     ks[best]=$((ks[best] + 1)) seats=$((seats - 1))
   done
+  # The pool budget: with $SHARD_POOL_SECONDS (B) set, a tier with pool shards gets more of them
+  # until its load per speed unit (predicted seconds over hosted shards times
+  # $SHARD_HOSTED_SPEED plus pool shards) is at most B, past its <max> up to three times it. Why: a
+  # pool shard runs bats on one core (tests/cpus.sh), and its <max> was sized for a mostly hosted
+  # run; with CI_POOL_SHARDS=24 (2026-12-07 18:50Z) a full unit pick put 24 pool shards at about
+  # 520 s predicted against the 600 s guard, and 16-21% of pool unit shards were cut there each
+  # hour after, against 8% before (ar-7879). A tier the table cannot size (total 0) keeps its count.
+  if [ -n "${SHARD_POOL_SECONDS-}" ] && [ -z "${SHARD_FORK-}" ]; then
+    [[ $SHARD_POOL_SECONDS =~ ^[1-9][0-9]*$ ]] || die "SHARD_POOL_SECONDS '$SHARD_POOL_SECONDS' is not a whole number of seconds"
+    local speed=${SHARD_HOSTED_SPEED:-1} need cap
+    if ! [[ $speed =~ ^[0-9]+(\.[0-9]+)?$ ]] || ! awk -v v="$speed" 'BEGIN { exit !(v > 0) }'; then
+      die "SHARD_HOSTED_SPEED '$speed' is not a number above 0"
+    fi
+    for t in "${!tiers[@]}"; do
+      ((ks[t] > 0 && totals[t] > 0)) || continue
+      need=$(awk -v T="${totals[t]}" -v B="$SHARD_POOL_SECONDS" -v h="$((ns[t] - ks[t]))" -v s="$speed" \
+        'BEGIN { p = T / B - h * s; n = int(p); if (n < p) n++; print n }')
+      ((need > ks[t])) || continue
+      cap=$((3 * maxes[t] - (ns[t] - ks[t])))
+      ((need <= cap)) || need=$cap
+      run=$((run + need - ks[t])) ns[t]=$((ns[t] + need - ks[t])) ks[t]=$need
+      echo "shard.sh: ${tiers[t]}: $need pool shards to keep each at most ${SHARD_POOL_SECONDS}s of ${totals[t]}s predicted, $((ns[t] - ks[t])) hosted at ${speed}x" >&2
+    done
+  fi
   [ -z "${SHARD_POOL_MAX-}" ] || [ -n "${SHARD_FORK-}" ] || {
     seats=0
     for t in "${!tiers[@]}"; do seats=$((seats + ks[t])); done
@@ -342,10 +369,16 @@ if [ -n "${SHARD_POOL_SHARDS-}" ]; then
   where=", a hosted shard"
   ((i <= n - 10#$SHARD_POOL_SHARDS)) || where=", a pool shard"
 fi
-out=$(awk -F'\t' -v i="$i" -v tag="$tier $spec" -v unit="$unit" -v where="$where" '
-    $1 == i { print $3; k++; load += $2 }
+# A pool shard over $SHARD_POOL_SECONDS says so and names its heaviest file: --matrix sizes the
+# pool to the budget, so only a file too heavy for any pool shard (or the 3x cap) gets here, and
+# the fix is to split that file.
+budget=
+[ "$where" != ", a pool shard" ] || budget=${SHARD_POOL_SECONDS-}
+out=$(awk -F'\t' -v i="$i" -v tag="$tier $spec" -v unit="$unit" -v where="$where" -v budget="$budget" '
+    $1 == i { print $3; k++; load += $2; if (k == 1) { top = $3; topw = $2 } }
     { all += $2 }
-    END { printf "shard.sh: %s: %d files, predicted %.0f%s of %.0f%s%s\n", tag, k, load, unit, all, unit, where > "/dev/stderr" }
+    END { printf "shard.sh: %s: %d files, predicted %.0f%s of %.0f%s%s\n", tag, k, load, unit, all, unit, where > "/dev/stderr"
+      if (budget != "" && load > budget + 0) printf "shard.sh: %s: over the pool budget of %ss; its heaviest file, %s, weighs %.0f%s\n", tag, budget, top, topw, unit > "/dev/stderr" }
   ' <<<"$split")
 
 [ -n "$out" ] || [ -n "$list" ] || die "shard $spec of $tier has no files"

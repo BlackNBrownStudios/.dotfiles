@@ -77,6 +77,16 @@ defaults:
   run:
     shell: bash -e {0}
 
+# The fast split's two speeds, read by the weights job's --matrix and each shard's split, so both
+# size from one value (tests/shard.sh). A hosted shard runs bats on four cores and a pool shard on
+# one: SHARD_HOSTED_SPEED gives a pool shard a third of a hosted one's load. SHARD_POOL_SECONDS is
+# a pool shard's predicted bats seconds at most: pool shards ran 1.4-2.0 times their predicted
+# seconds under load (run 46798454531) after up to 100 s of setup, so 250 s ends near 600 s at
+# worst. --matrix adds pool shards to a tier past its FAST_SHARDS count to keep it (ar-7879).
+env:
+  SHARD_HOSTED_SPEED: 3
+  SHARD_POOL_SECONDS: 250
+
 # Where every job runs: `&pool` on the first job, `*pool` on the rest. The repo variable
 # LINUX_RUNNER_LIGHT is the switch (set: the home pool; deleted: GitHub-hosted, free on this public
 # repo; the shell-test-harness skill, section 5). A fork's pull request always runs hosted, so a stranger's code
@@ -445,7 +455,6 @@ jobs:
           PICKED: ${{ needs.weights.outputs.picked }}
           WEIGHTS_TABLE: ${{ needs.weights.outputs.table }}
           SHARD_POOL_SHARDS: ${{ matrix.pool_shards }}
-          SHARD_HOSTED_SPEED: 3
         run: |
           if [ -n "$WEIGHTS_TABLE" ]; then
             printf '%s\n' "$WEIGHTS_TABLE" >"$RUNNER_TEMP/weights.tsv"
