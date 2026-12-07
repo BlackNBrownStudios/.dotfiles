@@ -605,8 +605,10 @@ mod tests {
         let (queue, alerts, costs) = (Default::default(), Default::default(), Default::default());
         let (releases, schedules, projects) =
             (Default::default(), Default::default(), Default::default());
+        let waits = Default::default();
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
+            waits: Some(Ok(&waits)),
             silent: &[],
             board: Some(Ok(&board)),
             queue: Some(Ok(&queue)),
