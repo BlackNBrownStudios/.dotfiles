@@ -315,7 +315,12 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     assert_eq!(section("history"), Some("history"));
     assert_eq!(section("actions"), Some("actions"));
     assert_eq!(section("forecast"), Some("forecast"));
-    assert_eq!(section("today"), None, "the day view is Log's top");
+    assert_eq!(
+        section("today"),
+        Some("day"),
+        "the TUI's Today is Log's Day, not its first inner tab"
+    );
+    assert_eq!(moved("log", ""), None, "a bare tab moved nowhere");
     assert_eq!(section("outbox"), Some("outbox"));
     assert_eq!(
         section("board"),

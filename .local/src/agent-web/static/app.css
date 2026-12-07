@@ -358,6 +358,9 @@ h3.sub { font-size: var(--fs-md); margin: 12px 0 6px; }
 /* A table's head (table.js tblBar): its state tiles in their hue (hub-core Chip.tone, rule 5), a
    tile at zero dimmed, then the query bar fused to the top of the table under it. */
 .kb-tile.zero:not(.on) { opacity: .55; }
+/* A KPI tile's label is rule 6's small uppercase, made here: agent-web's scripts type it in lower
+   case. Here and not in web-kit, since trader's tiles are sentence case on purpose. */
+.kb-tile .tl { text-transform: uppercase; }
 .tqbar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-card); padding: 8px 14px; }
 .tqbar:has(+ [id$="-body"] > .panel:first-child) { border-bottom: 0; border-radius: var(--radius-card) var(--radius-card) 0 0; }
 .tqbar + [id$="-body"] > .panel:first-child { border-top-left-radius: 0; border-top-right-radius: 0; }

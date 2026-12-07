@@ -496,6 +496,29 @@ done_on() {
   assert_equal "$(jq -c '.[1].fails' "$snap")" null
 }
 
+# ar-7914: while machine_why holds local starts and a worker is open, machine_here_why drops it while
+# remote_open, so headroom held is empty; the holder's row must still name that hold instead of showing none.
+@test "the lease holder's row names its machine hold when headroom held none and machine_why holds local starts" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  headroom_last() { echo '{"max_live": 50, "slots_free": 34}'; }
+  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  remote_open() { return 0; }
+  local row; row=$(holder_row '{}')
+  assert_equal "$(jq -r .why <<<"$row")" "starts here held: load 28.28 on 28 cores is over the 0.99 pace; workers take them"
+  assert_equal "$(jq -r .holder <<<"$row")" true
+  # With no worker open the row names the hold and never says workers take the starts.
+  remote_open() { return 1; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'starts here held: load 28.28 on 28 cores is over the 0.99 pace'
+  # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
+  machine_why() { :; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" ''
+  headroom_last() { echo '{"max_live": 50, "slots_free": 0, "held": "slots full"}'; }
+  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
+}
+
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
 # whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
 @test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {

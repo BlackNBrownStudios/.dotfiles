@@ -323,46 +323,61 @@ def prune_sync(sync, repos):
 
 
 def pr_checks(forge, repo, rows):
-    """Each PR's CI on its head commit, from the run ledger: `ci` NONE, PENDING, FAIL or PASS (the
-    newest run of each workflow file, a workflow_dispatch run aside: a PR's checks never hold one,
-    fleet-sessions' gate_ci folds those in), and `red`, the failed runs' failed job ids from the job
-    archive, comma-separated, `-` for a run the archive has no jobs of yet. Only the run lines naming a
-    head sha and the job lines naming a failed run are parsed (read_ledger's pick): parsing every line of
-    the repo in both files was 6.5 of the 7.2 s a `prs --checks` of 4,677 PRs took (ar-7540)."""
-    shas = {r.get("head_sha") for r in rows} - {None}
-    last, _, _ = read_ledger(f'"repo":"{repo.lower()}"', pick=lambda line: any(h in shas for h in SHA_RE.findall(line)))
-    newest = newest_attempts((r for r in (last or {}).values()
-                              if r["forge"] == forge and r["repo"].lower() == repo.lower() and r.get("sha") in shas
-                              and r.get("event") != "workflow_dispatch"), key=lambda r: (r["sha"], r["id"]))
-    by_wf = {}  # sha -> workflow file -> its newest run
-    for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
-        by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
-    failed_of = {}  # row index -> its head's failed runs
-    for i, p in enumerate(rows):
-        runs = list(by_wf.get(p.get("head_sha"), {}).values())
-        failed = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") in RED]
-        p["ci"] = ("NONE" if not runs else "PENDING" if any(r.get("status") != "completed" for r in runs)
-                   else "FAIL" if failed else "PASS")
-        if p["ci"] == "FAIL":
-            failed_of[i] = failed
+    """One repo's `pr_checks_all`."""
+    pr_checks_all([(forge, repo, rows)])
+
+
+def pr_checks_all(groups):
+    """Each PR's CI on its head commit, from the run ledger, for every (forge, repo, rows) of `groups`:
+    `ci` NONE, PENDING, FAIL or PASS (the newest run of each workflow file, a workflow_dispatch run aside:
+    a PR's checks never hold one, fleet-sessions' gate_ci folds those in), and `red`, the failed runs'
+    failed job ids from the job archive, comma-separated, `-` for a run the archive has no jobs of yet.
+    The run ledger is read once for every group's head shas and the job archive once for every failed run
+    id, parsing only the lines that name one (read_ledger's pick): a read of each file per repo was 11.8 of
+    the 12.2 s a `prs all --checks` took (ar-7540, ar-7952)."""
+    if not groups:
+        return
+    shas = {r.get("head_sha") for _, _, rows in groups for r in rows} - {None}
+    only = f'"repo":"{groups[0][1].lower()}"' if len(groups) == 1 else None  # one repo: skip the others' lines unparsed
+    last, _, _ = read_ledger(only, pick=lambda line: any(h in shas for h in SHA_RE.findall(line)))
+    by_repo = {}  # (forge, repo) -> the runs of its PR heads, newest attempt of each
+    for r in (last or {}).values():
+        if r.get("sha") in shas and r.get("event") != "workflow_dispatch":
+            by_repo.setdefault((r["forge"], r["repo"].lower()), []).append(r)
+    failed_of = {}  # (group, row index) -> its head's failed runs
+    for g, (forge, repo, rows) in enumerate(groups):
+        newest = newest_attempts(by_repo.get((forge, repo.lower()), []), key=lambda r: (r["sha"], r["id"]))
+        by_wf = {}  # sha -> workflow file -> its newest run
+        for r in sorted(newest.values(), key=lambda r: (r.get("created_at") or "", r["id"])):
+            by_wf.setdefault(r["sha"], {})[r.get("path") or r.get("workflow")] = r
+        for i, p in enumerate(rows):
+            runs = list(by_wf.get(p.get("head_sha"), {}).values())
+            failed = [r for r in runs if r.get("status") == "completed" and r.get("conclusion") in RED]
+            p["ci"] = ("NONE" if not runs else "PENDING" if any(r.get("status") != "completed" for r in runs)
+                       else "FAIL" if failed else "PASS")
+            if p["ci"] == "FAIL":
+                failed_of[g, i] = failed
     ids = {str(r["id"]) for runs in failed_of.values() for r in runs}
-    jobs = (read_ledger(f'"repo":"{repo.lower()}"', JOBS_LEDGER, job_key,
+    jobs = (read_ledger(only, JOBS_LEDGER, job_key,
                         pick=lambda line: any(i in ids for i in RUN_ID_RE.findall(line)))[0] or {}) if ids else {}
-    for i, p in enumerate(rows):
-        red = []
-        for r in failed_of.get(i, []):
-            rec = jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1))
-            red += [str(j["id"]) for j in (rec or {}).get("jobs") or [] if j.get("conclusion") in RED] if rec else ["-"]
-        p["red"] = ",".join(red) or "-"
+    for g, (forge, repo, rows) in enumerate(groups):
+        for i, p in enumerate(rows):
+            red = []
+            for r in failed_of.get((g, i), []):
+                rec = jobs.get((forge, repo.lower(), r["id"], r.get("attempt") or 1))
+                red += [str(j["id"]) for j in (rec or {}).get("jobs") or [] if j.get("conclusion") in RED] if rec else ["-"]
+            p["red"] = ",".join(red) or "-"
 
 
 def prs(argv, t):
-    """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks]` -> (exit code, JSON, reason). With
-    all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
-    hides every other."""
-    checks = "--checks" in argv
-    argv = [a for a in argv if a != "--checks"]
-    usage = "prs <owner/repo|host/owner/repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks]"
+    """`prs <repo|all> [--state S] [--since T] [--branch B] [--checks] [--by-repo]` -> (exit code, JSON, reason).
+    With all, a stale repo is named in the reason (exit 1) and the rest still print, so one broken repo never
+    hides every other. With --by-repo the JSON is an object, each repo's store name -> its rows, so a caller
+    that wants several repos reads the run ledger once (pr_checks_all) and splits the answer."""
+    checks, by_repo = "--checks" in argv, "--by-repo" in argv
+    argv = [a for a in argv if a not in ("--checks", "--by-repo")]
+    usage = ("prs <owner/repo|host/owner/repo|all> [--state open|merged|closed|all] [--since T] [--branch B] "
+             "[--checks] [--by-repo]")
     if not argv or argv[0].startswith("-") or len(argv) % 2 != 1:
         return 2, "", usage
     opts = dict(zip(argv[1::2], argv[2::2]))
@@ -387,7 +402,7 @@ def prs(argv, t):
         names = [k for k in synced if k.lower() == want]
     if not names:
         return 3, "", f"{argv[0]} is not in the PR store (schedules-sync repos)"
-    out, stale = [], []
+    out, stale, groups = [], [], []
     for name in names:
         entry, at = synced[name], when(synced[name].get("synced_at"))
         last = None
@@ -404,11 +419,13 @@ def prs(argv, t):
         rows.sort(key=lambda r: -r["number"])
         if checks and rows:
             forge = rows[0]["forge"]
-            pr_checks(forge, name.split("/", 1)[1] if forge == "forgejo" else name, rows)
-        out += rows
+            groups.append((forge, name.split("/", 1)[1] if forge == "forgejo" else name, rows))
+        out.append((name, rows))
+    pr_checks_all(groups)
     if stale and want != "all":
         return 1, "", stale[0]
-    return (1 if stale else 0), json.dumps(out, separators=(",", ":")), "\n".join(stale)
+    body = {name: rows for name, rows in out} if by_repo else [r for _, rows in out for r in rows]
+    return (1 if stale else 0), json.dumps(body, separators=(",", ":")), "\n".join(stale)
 
 
 def sync_prs_cmd(argv, t):
