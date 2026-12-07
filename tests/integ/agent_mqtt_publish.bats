@@ -95,6 +95,14 @@ STUB
 
 payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:-$PUBLOG}" | tail -1; }
 
+# age_reads <id> <when>: summary/<id>'s last read, its reader's last start and its last send, each dated <when>.
+age_reads() {
+  local f
+  for f in "read/agents%testhost%summary%$1" "read/agents%testhost%summary%$1.lock" "sent/agents%testhost%summary%$1"; do
+    if [ -e "$HOME/.local/state/agent-mqtt/$f" ]; then touch -d "$2" "$HOME/.local/state/agent-mqtt/$f"; fi
+  done
+}
+
 @test "unconfigured: no broker host means no output and no broker call" {
   unset AGENT_MQTT_HOST
   run "$PUB"
@@ -762,9 +770,59 @@ sessions_figures() {
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
   assert_equal "$(grep -c '^agents/testhost/summary/overview' "$PUBLOG")" 2
-  touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%overview"
+  age_reads overview "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(jq -r .rows[0] <<< "$(payload agents/testhost/summary/overview)")" h2
+}
+
+# ar-7869: the TTL rode the sent file, which a diff run rewrites only on a change, so an unchanged
+# document was read again by every hook once its first send aged past READER_TTL.
+@test "a reader whose document did not change is not read again inside the TTL (ar-7869)" {
+  overview_stub 'echo x >> "$NOTES_FIXTURE/renders"; echo "{\"state\": \"ok\", \"rows\": [1]}"'
+  "$PUB" --quiet
+  age_reads overview "2 minutes ago"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 2
+  # The second read sent nothing (same payload), so the sent file is still two minutes old.
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 2
+}
+
+# ar-7869: agentctl cuts its publish at 5s with timeout, which kills the process group; a reader
+# killed mid-read was started again by the next hook. The reader now runs in its own session.
+@test "a publish cut off mid-read leaves its reader to land; the next run starts none and takes that read (ar-7869)" {
+  mkfifo "$NOTES_FIXTURE/gate"
+  overview_stub 'echo x >> "$NOTES_FIXTURE/renders"; timeout 20 bash -c '"'"'read -r _ < "$1"'"'"' _ "$NOTES_FIXTURE/gate" || exit 1; echo "{\"state\": \"ok\", \"rows\": [\"late\"]}"'
+  run timeout 3 "$PUB" --quiet
+  assert_failure 124
+  # In flight: a diff run starts no second reader and publishes the rest now.
+  run timeout 10 "$PUB" --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
+  [ -n "$(payload agents/testhost/runner/alpha)" ]
+  [ -z "$(payload agents/testhost/summary/overview)" ]
+  timeout 10 bash -c 'echo go > "$1"' _ "$NOTES_FIXTURE/gate"
+  # A --full run awaits the reader in flight (or finds its read landed) and sends that read.
+  run timeout 15 "$PUB" --full --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
+  assert_equal "$(jq -r .rows[0] <<< "$(payload agents/testhost/summary/overview)")" late
+}
+
+# A diff try that died with its unit's cgroup holds later diff runs off for READER_TTL, never the --full
+# run: a held-off --full kept the projects chip on one document for 30m (2026-12-06).
+@test "a start that landed nothing holds diff runs off inside the TTL, not the --full run (ar-7869)" {
+  overview_stub 'echo x >> "$NOTES_FIXTURE/renders"; echo "{\"state\": \"ok\", \"rows\": [1]}"'
+  mkdir -p "$HOME/.local/state/agent-mqtt/read"
+  touch "$HOME/.local/state/agent-mqtt/read/agents%testhost%summary%overview.lock"
+  "$PUB" --quiet
+  [ ! -e "$NOTES_FIXTURE/renders" ]
+  "$PUB" --full --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
+  # NEGATIVE CONTROL: a start older than the TTL holds nothing off.
+  age_reads overview "2 minutes ago"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 2
 }
 
 # ar-2310: every hook re-ran fleet-dispatch stats (21s at load 6) under the lock, so the --full
@@ -777,7 +835,7 @@ sessions_figures() {
   assert_equal "$(wc -l < "$NOTES_FIXTURE/stats")" 1
   assert_equal "$(grep -c '^agents/testhost/summary/dispatch' "$PUBLOG")" 2
   assert_equal "$(jq -r .runnable <<< "$(payload agents/testhost/summary/dispatch)")" 1
-  touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%dispatch"
+  age_reads dispatch "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(jq -r .runnable <<< "$(payload agents/testhost/summary/dispatch)")" 2
 }
@@ -851,12 +909,12 @@ seed_bar() {
   sent="$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%overview"
   [ -f "$sent" ]
   overview_stub 'sleep 30 & wait'
-  touch -d "2 minutes ago" "$sent"
+  age_reads overview "2 minutes ago"
   : > "$PUBLOG"
   AGENT_MQTT_READER_TIMEOUT=1 run timeout 15 "$PUB" --full --quiet
   assert_success
   assert_equal "$(jq -r .state <<< "$(payload agents/testhost/summary/overview)")" ok
-  touch -d "20 minutes ago" "$sent"
+  age_reads overview "20 minutes ago"
   : > "$PUBLOG"
   AGENT_MQTT_READER_TIMEOUT=1 run timeout 15 "$PUB" --full --quiet
   assert_success
@@ -871,7 +929,7 @@ seed_bar() {
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 1
   assert_equal "$(grep -c '^agents/testhost/summary/bar' "$PUBLOG")" 2
-  touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%bar"
+  age_reads bar "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
 }
