@@ -60,9 +60,8 @@ function alertsFold(k, title, n, level, inner) {
   return fold("sec-d", secHead("", title, n, level), inner, { k, id: `sec-${k}`, open: on });
 }
 
-// The tab's tone as its head words it, and a health chip's as Home's strip words it.
-const ALERT_SAYS = { bad: "FIRING", warn: "WARN", ok: "NONE FIRING", neutral: NO_DATA.toUpperCase() };
-const HEALTH_WORD = { bad: "RED", warn: "WARN", ok: "OK", neutral: NO_DATA.toUpperCase() };
+// The tab's tone as its head words it; a health chip says hub_core's word for its tone (TONE_WORD).
+const ALERT_SAYS = { bad: "firing", warn: TONE_WORD.warn, ok: "none firing", neutral: TONE_WORD.neutral };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
@@ -83,7 +82,7 @@ function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
   if (!chips.length) return `<div class="panel muted">No health: Prometheus did not answer.${read}</div>`;
   const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
-  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${HEALTH_WORD[c.tone]}`)).join(" ");
+  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
   return `<div class="panel"><div class="cline">${line}</div>${read}</div>`;
 }
 
