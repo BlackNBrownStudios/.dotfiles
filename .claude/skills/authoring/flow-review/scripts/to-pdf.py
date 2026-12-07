@@ -120,12 +120,12 @@ def head(title, body):
         elif b[0] == "p":
             out.append(f'<p class="lede">{inline(b[1])}</p>')
         else:
-            out.append(block(*b))
+            out.append(to_html(*b))
     out.append("</header>")
     return "\n".join(out)
 
 
-def block(kind, val):
+def to_html(kind, val):
     if kind == "img":
         alt, src = (html.escape(v) for v in val)
         return f'<img src="{src}" alt="{alt}"><div class="cap">{alt}</div>'
@@ -155,7 +155,7 @@ def render(md):
                 i = j
                 continue
             j = i + 1
-        out.append(block(*bs[i]))
+        out.append(to_html(*bs[i]))
         i = j
     return "\n".join(out)
 
