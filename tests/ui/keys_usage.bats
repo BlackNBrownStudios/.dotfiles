@@ -41,7 +41,9 @@ teardown() {
 }
 
 wrap() { tmux -L "$SRV" run-shell "'$KEYS' wrap-tmux"; }
-notes() { tmux -L "$SRV" list-keys -aN | sort; }
+# The noted binds only: under -aN a bind with no note shows its command, which the wrap changes on
+# purpose, and tmux 3.4 and 3.5a ship Prefix < and > with no note.
+notes() { tmux -L "$SRV" list-keys -N | sort; }
 # The binds that should be counted: every table but copy mode, no mouse key.
 counted() {
   tmux -L "$SRV" list-keys |
@@ -119,7 +121,9 @@ press() { local n; n="$(lines)"; tmux -L "$OUT" send-keys -t o "$@"; wait_until 
   assert_line --regexp '^ +0 +never +tmux  Prefix ; +semi$'
   assert_line --regexp '^ +0 +never +tmux  tags: i '
   refute_output --partial 'Mouse'
-  refute_output --partial 'copy-mode'
+  # A copy-mode table row, by its key column: tmux 3.4 and 3.5a's unnoted Prefix > shows its menu
+  # command, which runs copy-mode -q.
+  refute_line --regexp '^ +[0-9]+ +[^ ]+ +tmux  copy-mode'
   [ "$(printf '%s\n' "$output" | tail -n 1 | grep -c 'Prefix Y')" -eq 1 ]
 }
 
