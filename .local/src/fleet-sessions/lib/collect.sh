@@ -392,26 +392,29 @@ collect_bucket() {
       DONE | LANDED | CHAT) bucket="$elsewhere" ;;
     esac
   fi
-  collect_watch_wait
+  if [[ "$blk$bucket" == *"is still open with every phase done or queued"* ]]; then
+    blk="$(watch_wait_text "$bitem" "$blk")"; bucket="$(watch_wait_text "$bitem" "$bucket")"
+  fi
 }
 
-# collect_watch_wait: an own item held open with every phase done or queued that is a red item for a Sentinel watch
-# (json_watch) whose watch reads TRIP (watch_tripped) waits on its probe, not on a close: agent-land and agent-queue
-# move done both refuse to close it ok while the watch trips (watch-item.sh). Its reason, in the bucket and the
-# blockers, names the watch instead, so the close verdict (CLOSE_JQ only-item) and the shepherd's nudge say to park
-# it in review, where reap closes it once the watch reads OK (ar-7901: ar-4554 was told twice to move done). Only an
-# item that records its PR: reap settles a review item by its PR (reap_close_ok), and leaves one without in review.
-collect_watch_wait() {
-  local s w held own="${bitem#own:}"
-  [[ "$bitem" == own:* ]] || return 0
+# watch_wait_text <item_of answer> <reason text> -> the text with each own item held open with every phase done or
+# queued that is a red item for a Sentinel watch (json_watch) whose watch reads TRIP (watch_tripped) named as waiting
+# on that watch: agent-land and agent-queue move done both refuse to close it ok while the watch trips
+# (watch-item.sh), so the close verdict (CLOSE_JQ only-item) and the shepherd's nudge say to park it in review, where
+# reap closes it once the watch reads OK (ar-7901: ar-4554 was told twice to move done). collect_bucket runs it on the
+# bucket and the blockers. Only an item that records its PR: reap settles a review item by its PR (reap_close_ok),
+# and leaves one without in review.
+watch_wait_text() {
+  local s w held own="${1#own:}" text="$2"
+  [[ "$1" == own:* ]] || own=
   for s in ${own//,/ }; do
     held="its item $s is still open with every phase done or queued"
-    [[ "$blk$bucket" == *"$held"* ]] || continue
+    [[ "$text" == *"$held"* ]] || continue
     w="$(json_watch "$(q_items "$s" | jq -nc 'first(inputs | select(.state == "running" and (.pr // "") != ""))' 2>/dev/null)")"
     [ -n "$w" ] && watch_tripped "$w" || continue
-    blk="${blk//"$held"/"its item $s waits on watch $w to read OK, every phase done or queued"}"
-    bucket="${bucket//"$held"/"its item $s waits on watch $w to read OK, every phase done or queued"}"
+    text="${text//"$held"/"its item $s waits on watch $w to read OK, every phase done or queued"}"
   done
+  printf '%s' "$text"
 }
 
 # collect_fact: the fact a nudge is keyed on, and whether this one was nudged or escalated.

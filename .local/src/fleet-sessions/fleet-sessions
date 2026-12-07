@@ -92,7 +92,7 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
-. "$SESSIONS_BIN/../lib/watch-item.sh"   # json_watch, watch_tripped: watch_wait_reason's red item whose watch trips
+. "$SESSIONS_BIN/../lib/watch-item.sh"   # json_watch, watch_tripped: watch_wait_text's red item whose watch trips
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-live.sh"   # fleet_live_count: write_state wakes a kick when it drops
 # shellcheck source=/dev/null
@@ -324,7 +324,7 @@ declare -A PARK_PANES=()
 # manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H, a prompt in its pane, a turn under way, unlanded
 # work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN.
 # The three work-left steps also set `left`, the blocker that holds the session, which fleet-shepherd
-# nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item collect_watch_wait
+# nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item watch_wait_text
 # reads as waiting on its watch, since agent-land and move done refuse it while the watch trips. Open plan phases hold nothing: once the window is gone,
 # fleet-dispatch reap files them (reconcile_plans), the one filer of a plan. A manual row always
 # keeps, `--self` too: the human set it and only the human ends it (asked 2026-11-20, ar-4124). A stay
