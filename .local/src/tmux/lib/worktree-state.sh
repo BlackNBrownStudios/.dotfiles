@@ -213,7 +213,7 @@ wt_occupied_reason() {
     printf 'its tmux session is live\n'
     return 1
   fi
-  if wt_slot_claimed "$(panel_session_name "$1")"; then
+  if wt_slot_claimed "${1##*/}"; then # keyed by the slot name, as `wt new` claims it
     printf 'a wt new is preparing it\n'
     return 1
   fi

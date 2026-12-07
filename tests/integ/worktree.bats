@@ -342,36 +342,44 @@ declare_game_in_hub() {
     fail "the lock outlived the run"
 }
 
-@test "new lets the repo lock go once it claims its slot, so a second new of the repo cuts the next slot while the first still fetches (ar-4935)" {
+@test "new lets the repo lock go once it claims its slot, so a second new of the repo cuts the next slot while the first still prepares (ar-4935)" {
   # A dispatch round launches its starts at once; with the lock held to exit, starts in one repo ran one after
-  # another. The first new's fetch holds on a fifo (its upload-pack), so the second runs while it is mid-fetch.
+  # another. A git wrapper on the first new's PATH parks it in its fetch, then in its worktree add.
   make_repo
-  mkfifo "$SANDBOX/fetching" "$SANDBOX/go"
-  cat > "$SANDBOX/slow-upload-pack" <<EOS
+  local real st="$HOME/.local/state/wt"
+  real=$(command -v git)
+  mkdir -p "$SANDBOX/gitbin"
+  mkfifo "$SANDBOX/at-fetch" "$SANDBOX/go-fetch" "$SANDBOX/at-add" "$SANDBOX/go-add"
+  cat > "$SANDBOX/gitbin/git" <<EOS
 #!/usr/bin/env bash
-if mkdir "$SANDBOX/held" 2>/dev/null; then echo in > "$SANDBOX/fetching"; cat "$SANDBOX/go" >/dev/null; fi
-exec git-upload-pack "\$@"
+case " \$* " in *" fetch "*) step=fetch ;; *" worktree add "*) step=add ;; *) step='' ;; esac
+if [ -n "\$step" ] && mkdir "$SANDBOX/held-\$step" 2>/dev/null; then
+  echo in > "$SANDBOX/at-\$step"; cat "$SANDBOX/go-\$step" >/dev/null
+fi
+exec $(printf '%q' "$real") "\$@"
 EOS
-  chmod +x "$SANDBOX/slow-upload-pack"
-  git -C "$MAIN" config remote.origin.uploadpack "$(printf '%q' "$SANDBOX/slow-upload-pack")" # git runs it in a shell, and the sandbox path holds a space
-  "$WT" new -c "$MAIN" > "$SANDBOX/first.out" 2>&1 &
+  chmod +x "$SANDBOX/gitbin/git"
+  PATH="$SANDBOX/gitbin:$PATH" "$WT" new -c "$MAIN" > "$SANDBOX/first.out" 2>&1 &
   local first=$!
-  release() { timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go" || true; }
-  timeout 30 cat "$SANDBOX/fetching" >/dev/null || { kill "$first"; fail "the first new never fetched: $(cat "$SANDBOX/first.out")"; }
-  [ -L "$HOME/.local/state/wt/slot-repo-agent-1.claim" ] || { release; fail "the first new holds no claim on its slot"; }
+  go() { timeout 10 bash -c ': > "$1"' _ "$SANDBOX/go-$1" || true; }
+  timeout 30 cat "$SANDBOX/at-fetch" >/dev/null || { kill "$first"; fail "the first new never fetched: $(cat "$SANDBOX/first.out")"; }
+  [ -L "$st/slot-repo-agent-1.claim" ] || { go fetch; go add; fail "the first new holds no claim on its slot"; }
+  # Fetches of one repo take turns: four racing ones could each lose the ref race twice.
+  ! flock -n "$st/fetch-repo.lock" true || { go fetch; go add; fail "the fetch holds no turn on fetch-repo.lock"; }
+  go fetch
+  timeout 30 cat "$SANDBOX/at-add" >/dev/null || { kill "$first"; fail "the first new never added its tree: $(cat "$SANDBOX/first.out")"; }
   # No wait on the lock: the first let it go, and its claim keeps slot 1 out of this pick.
   WT_LOCK_WAIT=0 run "$WT" new -c "$MAIN"
-  release
+  go add
   wait "$first" || fail "the first new failed: $(cat "$SANDBOX/first.out")"
   assert_success
   assert_equal "${lines[-1]}" repo-agent-2
   assert_equal "$(tail -n 1 "$SANDBOX/first.out")" repo-agent-1
   [ -d "$WT_ROOT/repo-agent-1" ] && [ -d "$WT_ROOT/repo-agent-2" ] || fail "a slot was not cut"
-  [ -z "$(find "$HOME/.local/state/wt" -name 'slot-*.claim')" ] || fail "a claim outlived its new"
+  [ -z "$(find "$st" -name 'slot-*.claim')" ] || fail "a claim outlived its new"
   # A claim whose process is gone holds nothing: slot 1, clean and recyclable, is picked again.
-  git -C "$MAIN" config --unset remote.origin.uploadpack
   sh -c 'exit 0' & local dead=$!; wait "$dead"
-  ln -s "$dead" "$HOME/.local/state/wt/slot-repo-agent-1.claim"
+  ln -s "$dead" "$st/slot-repo-agent-1.claim"
   run "$WT" new -c "$MAIN"
   assert_success
   assert_equal "${lines[-1]}" repo-agent-1
