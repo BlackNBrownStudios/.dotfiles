@@ -658,7 +658,11 @@ ask_pending() {
   ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
   # A decision sheet's line or project gate (check_tags, AQ_BOARD_GATE) is no option, so no answer picks it, an answer
   # opening "project ..." or "line ..." included: answered, it reads dead and fleet-dispatch settle_sheet_line settles it.
-  case "${want,,}" in line | project) echo "answered ${ans:-nothing}, not $want"; return ;; esac
+  # Only on an ask whose options leave the word out, as a sheet's do: one that offers it, or offers none, matches as any want.
+  case "${want,,}" in line | project)
+    o="$(ask_options "$id" | tr '[:upper:]' '[:lower:]')"
+    [ -z "$o" ] || grep -qxF -- "${want,,}" <<<"$o" || { echo "answered ${ans:-nothing}, not $want"; return; } ;;
+  esac
   case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac
   if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
     # A failed read is no answer naming another option (ask_dead): it holds, and says so.

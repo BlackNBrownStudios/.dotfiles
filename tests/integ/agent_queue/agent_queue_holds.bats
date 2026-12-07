@@ -306,6 +306,15 @@ load 'common'
   ask o1 answered 'line 3 start' human
   run "$AQ" gate --json ask/o1/line
   assert_equal "$(jq -r .state <<<"$output")" dead
+  # Only a sheet's words: an ask that offers project, or offers no options, releases on an answer naming it.
+  printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: project|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/project
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  run "$AQ" gate --json ask/o2/skip
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  printf 'id: o3\nstatus: answered\nanswer: line 2 first\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/o3.md"
+  run "$AQ" gate --json ask/o3/line
+  assert_equal "$(jq -r .state <<<"$output")" clear
   # Negative control: an empty answer still holds.
   ask o1 answered '' human
   run "$AQ" next --json
