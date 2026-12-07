@@ -109,7 +109,7 @@ stopped_line() {
 # low water starves: runnable under the low water (low_water), rows a pass would pick, and no run start in
 # twice DISPATCH_STARVED_MIN (low_starved), which is a fill that has stopped filling.
 cmd_starved() {
-  local items board low last cut started why stopped dead dry queue qrc human mine shared
+  local items board low last cut started why stopped dead dry queue qrc human mine
   load_gates   # once, for the picks and unjudged rows it counts
   cut=$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))
   queue=$(runnable); qrc=$?
@@ -152,16 +152,7 @@ cmd_starved() {
   local TARGET TARGET_WHEN TOTAL_LIVE NEEDS_LIVE NEEDS_NOTE
   pace_target
   [ "$qrc" = 0 ] || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  # An item the project share cap holds (share_held) waits on a cap the human set, a deliberate hold like
-  # agent-hold, so it is named and does not trip; the cap never holds the human's own urgent items or asks
-  # (share_exempt). 2026-11-26: queue-starved tripped every pass on ar-5935, held by agent-runtime's share (ar-7870).
-  share_state
-  items=$(jq -cs --argjson cut "$cut" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson s "$SHARE_STATE" "$ASK_JQ$SHARE_JQ"'
-    [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
-    | sort_by(.t) | .[] | . + {held: share_held($s), line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$queue") || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
-  shared=$(jq -r 'select(.held) | "\(.slug) (\(.project))"' <<<"$items" | paste -sd, | sed 's/,/, /g')
-  [ -z "$shared" ] || echo "held by the project share cap, a deliberate hold, not starved: $shared"
-  [ -z "$items" ] || items=$(jq -r 'select(.held | not) | .line + ")"' <<<"$items")
+  starved_items "$cut" "$queue" || { starved_side "$dead" || :; echo "agent-queue unreadable"; return 1; }
   # A fleet at its pace target never reaches the fill, so its unjudged rows wait (below): no scan.
   board=''; [ -n "$TOTAL_LIVE" ] && [ "$TOTAL_LIVE" -ge "$TARGET" ] || board=$(board_starved "$cut")
   low=$(low_starved "$(( cut - DISPATCH_STARVED_MIN * 60 ))")
@@ -209,6 +200,22 @@ cmd_starved() {
   [ -z "$low" ] || echo "$low"
   echo "last run start: ${started:-none in the log}; last pass: ${last:-none recorded}"
   return 1
+}
+
+# starved_items <cut epoch> <runnable queue> -- sets the caller's `items` to the lines of the urgent, high and
+# run-now items queued before <cut> (cmd_starved), oldest first; fails when the queue does not parse.
+starved_items() {
+  # An item the project share cap holds (share_held) waits on a cap the human set, a deliberate hold like
+  # agent-hold, so it is named and does not trip; the cap never holds the human's own urgent items or asks
+  # (share_exempt). 2026-11-26: queue-starved tripped every pass on ar-5935, held by agent-runtime's share (ar-7870).
+  local shared
+  share_state
+  items=$(jq -cs --argjson cut "$1" --argjson now "$(date +%s)" --argjson h "$DISPATCH_ASK_FRESH_H" --argjson s "$SHARE_STATE" "$ASK_JQ$SHARE_JQ"'
+    [.[] | select((.priority == "urgent" or .priority == "high" or runs_now($now; $h)) and .t != null and .t < $cut)]
+    | sort_by(.t) | .[] | . + {held: share_held($s), line: "\(.slug) (\(.priority)\(if ((" " + (.tags // "") + " ") | contains(" red ")) then ", red" else "" end)\(if .priority != "urgent" and fresh_ask($now; $h) then ", ask" else "" end), queued \(.queued)"}' <<<"$2") || return 1
+  shared=$(jq -r 'select(.held) | "\(.slug) (\(.project))"' <<<"$items" | paste -sd, | sed 's/,/, /g')
+  [ -z "$shared" ] || echo "held by the project share cap, a deliberate hold, not starved: $shared"
+  [ -z "$items" ] || items=$(jq -r 'select(.held | not) | .line + ")"' <<<"$items")
 }
 
 # starved_side <stuck_rows lines> -> those rows under their header, and rc 1 when there are any:
