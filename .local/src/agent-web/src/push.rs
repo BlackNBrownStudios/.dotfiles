@@ -69,9 +69,14 @@ struct Endpoints {
     endpoints: Vec<Entry>,
 }
 
-/// The endpoints, written only by agent-web.
+/// The endpoints file's name in the `agent-web` store.
+const ENDPOINTS: &str = "push-endpoints.json";
+
+/// The endpoints, written only by agent-web, in the synced agent store: agent-web runs on the
+/// fleet-lease holder, so a phone registered with one holder is pushed to by the next (a per-machine
+/// file left the phone unregistered after each lease move, 2026-12-07).
 fn endpoints_file() -> PathBuf {
-    agent_core::paths::home_state("agent-web/push-endpoints.json")
+    agent_core::store::path("agent-web").join(ENDPOINTS)
 }
 
 /// The last send's result, for the push watch and for troubleshooting.
@@ -143,7 +148,9 @@ impl Endpoints {
 /// Applies `change` to the endpoints file under the lock, written whole through a temp file.
 fn edit(change: impl FnOnce(&mut Endpoints)) -> std::io::Result<()> {
     let _held = ENDPOINTS_LOCK.lock().unwrap_or_else(|p| p.into_inner());
-    let f = endpoints_file();
+    let f = agent_core::store_write_dir!("agent-web")
+        .map_err(std::io::Error::other)?
+        .join(ENDPOINTS);
     let mut eps = Endpoints::load(&f);
     change(&mut eps);
     widget::record(&f, &serde_json::to_value(&eps).unwrap_or_default())
@@ -575,7 +582,7 @@ mod tests {
 
     #[test]
     fn the_files_are_the_paths_the_readme_names() {
-        assert!(endpoints_file().ends_with(".local/state/agent-web/push-endpoints.json"));
+        assert!(endpoints_file().ends_with(".agent/agent-web/push-endpoints.json"));
         assert!(result_file().ends_with(".local/state/agent-web/push.json"));
     }
 }
