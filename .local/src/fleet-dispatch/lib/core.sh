@@ -467,19 +467,19 @@ lease_guard() {
   return "$rc"
 }
 
-# reads_here -- rc 0 when this machine answers stats and starved: it holds the fleet lease, fleet-lease cannot
-# say (an rc other than 1 or 2), or this call is the hop from another machine (FLEET_DISPATCH_HOP).
-# They count what the holder's passes wrote; this machine's copy is its last tenure's, so off the holder
-# they read days-old numbers as current (the workstation, 2026-12-07, ar-7982).
+# reads_here -- rc 0 when this machine answers stats and starved: unless another machine holds the fleet lease
+# (held rc 1), or this call is the hop from another machine (FLEET_DISPATCH_HOP). They count what the holder's
+# passes wrote; this machine's copy is its last tenure's, so off the holder they read days-old numbers as
+# current (the workstation, 2026-12-07, ar-7982). No holder known (rc 2) answers here, as fleet-bench's
+# pipeline_record does: no machine has fresher numbers to read.
 reads_here() {
   [ -z "${FLEET_DISPATCH_HOP:-}" ] || return 0
   fleet-lease held >/dev/null 2>&1
-  case $? in 1 | 2) return 1 ;; esac
+  [ $? != 1 ]
 }
 
 # holder_hop <verb> [args] -- run the verb on the fleet lease holder, one hop (fleet_host_run), with its rc;
-# 2 and a line when no holder is known, a holder named for this machine included (its own lapsed record, as
-# fleet_tools_host reads one).
+# 2 and a line when `holder` names none, or this machine (its own lapsed record, as fleet_tools_host reads one).
 holder_hop() {
   local holder
   if ! holder=$(fleet-lease holder 2>/dev/null) || [ -z "$holder" ] || [ "$holder" = "$FLEET_HOST" ]; then

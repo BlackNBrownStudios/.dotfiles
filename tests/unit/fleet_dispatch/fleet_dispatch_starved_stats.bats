@@ -677,7 +677,7 @@ load 'main'
   assert_output '{"error":"agent-queue unreadable"}'
 }
 
-@test "stats and starved off the fleet lease holder answer from the holder in one hop; no holder known says so; the hop and the holder answer here" {
+@test "stats and starved off the fleet lease holder answer from the holder in one hop; a holder named for this machine says no holder is known; the hop, the holder and no holder known answer here" {
   sandbox_fleet razer-laptop 3
   local verb
   for verb in 'stats --room' starved; do
@@ -689,9 +689,12 @@ load 'main'
   run cat "$NOTES_FIXTURE/calls.log"
   assert_line --index 0 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'stats' '--room'"
   assert_line --index 1 --partial "'env' 'FLEET_DISPATCH_HOP=1' 'fleet-dispatch' 'starved'"
-  FLEET_LEASE_STUB_RC=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
+  FLEET_HOST=box FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=box run "$REPO_ROOT/.local/bin/fleet-dispatch" starved
   assert_failure 2
   assert_output --partial 'starved: no fleet lease holder known'
+  # No holder known answers here, like the hop itself and the holder.
+  FLEET_LEASE_STUB_RC=2 run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
+  assert_success
   # The negative controls: the hop itself, and the holder, read their own numbers and call no one.
   FLEET_DISPATCH_HOP=1 FLEET_LEASE_STUB_RC=1 FLEET_LEASE_STUB_HOLDER=razer-laptop run "$REPO_ROOT/.local/bin/fleet-dispatch" stats --room
   assert_success

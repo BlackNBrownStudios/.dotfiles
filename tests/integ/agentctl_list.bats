@@ -62,9 +62,19 @@ setup() {
   # Negative control: the holder does not answer, and the stale local verdict is not shown.
   HOSTRUN_FAIL=1 run "$AGENTCTL_BIN" list
   assert_success
-  assert_line 'fleet lease: razer holds it and did not answer, so its singleton lanes read unread'
+  assert_line 'fleet lease: razer holds it and gave no rows (no answer, or an agentctl with no list --rows), so its singleton lanes read unread'
   assert_line --regexp '^  alpha +unread +- +- +purpose of alpha$'
   refute_output --partial WORKED
+  # A holder whose agentctl has no --rows prints its table, with no tab: no rows read, none claimed.
+  printf '#!/bin/sh\necho "  alpha  running"\n' > "$SANDBOX/bin/fleet-host-run"
+  run "$AGENTCTL_BIN" list
+  assert_line --partial 'razer holds it and gave no rows'
+  assert_line --regexp '^  alpha +unread +- +- +purpose of alpha$'
+  # No holder known, or a holder named for this machine: this machine's rows, under a line saying so.
+  printf '#!/bin/sh\ncase "$1" in held) exit 1 ;; holder) echo box ;; esac\n' > "$SANDBOX/bin/fleet-lease"
+  FLEET_HOST=box run "$AGENTCTL_BIN" list
+  assert_line "fleet lease: no holder known (fleet-lease status --lease fleet), so its singleton lanes show this machine's own rows"
+  assert_line --regexp '^  alpha +idle +WORKED '
 }
 
 @test "list --rows is this machine's own rows, tab separated, with no lead or header" {
