@@ -213,6 +213,10 @@ wt_occupied_reason() {
     printf 'its tmux session is live\n'
     return 1
   fi
+  if wt_slot_claimed "$(panel_session_name "$1")"; then
+    printf 'a wt new is preparing it\n'
+    return 1
+  fi
   if wt_pane_inside "$1"; then
     printf 'a tmux pane is open inside it\n'
     return 1

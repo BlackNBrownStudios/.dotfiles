@@ -163,6 +163,7 @@ cmd_revive() {
   wt_lock "$lock" || panel_die "already preparing a worktree for $repo"
   # shellcheck disable=SC2064 # expand $lock now: it is local, and gone by the time EXIT fires
   trap "rm -f $(printf '%q' "$lock")" EXIT
+  ! wt_slot_claimed "$name" || panel_die "$name is taken: a wt new is preparing it"
   remote=$(wt_trunk_remote "$main")
   cause=$(wt_fetch "$main" 0 "$remote") || panel_warn "fetch failed${cause:+ ($cause)}; reviving off the local refs"
   # A registration that outlived its directory (`rm -rf` past wt_hold) would make git refuse the

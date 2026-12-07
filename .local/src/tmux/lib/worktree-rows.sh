@@ -140,7 +140,9 @@ wt_next_slot() {
   local repo="$1" main="$2" n=1 path owner fresh=''
   while [ "$n" -le 99 ]; do
     path="$WT_ROOT/$repo-agent-$n"
-    if [ -e "$path" ]; then
+    if wt_slot_claimed "$repo-agent-$n"; then
+      :   # another `wt new` chose it and is preparing it
+    elif [ -e "$path" ]; then
       # wt_reap_reason includes the live-session and open-pane checks, on every server, but
       # only AFTER its git work check: ~1s a slot on unity-core-playground (status across a
       # 150k-file submodule), with nothing on screen yet. A live session pins the slot either
@@ -272,6 +274,18 @@ wt_lock() {
     [ "$SECONDS" -lt "$end" ] || return 1
     sleep "$WT_LOCK_POLL"
   done
+}
+
+# wt_slot_claim_path <name> -> the claim a `wt new` holds on slot <name> while it prepares it: a symlink to its pid,
+# as wt_lock's. wt_slot_claimed <name> -- another live process holds that claim. `wt new` claims the slot it chose
+# and lets the repo lock go, so the next `wt new` of the repo picks while this one fetches and checks out; the
+# claim keeps that slot out of the next pick (wt_next_slot), and out of reap, gc and revive (wt_occupied_reason),
+# until its session holds it. A claim whose process is gone holds nothing.
+wt_slot_claim_path() { printf '%s/slot-%s.claim' "$WT_LOCK_DIR" "$1"; }
+wt_slot_claimed() {
+  local pid
+  pid=$(readlink "$(wt_slot_claim_path "$1")" 2>/dev/null) || return 1
+  [ "$pid" != "$$" ] && kill -0 "$pid" 2>/dev/null
 }
 
 # wt_to_agent_world [<session>] -- send this run's sessions to the agent world (`@agents`, lab),
