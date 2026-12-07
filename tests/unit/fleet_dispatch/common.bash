@@ -228,7 +228,11 @@ case "${args[0]}" in
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
     esac ;;
-  row)   # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
+  row)   # `row id`: the id of a line ending in an `<!-- id:<id> -->` marker, as the shared stub reads it; this stub's
+    # adds print none, so a filed row has no id and is not linked. Read as `row parse`, every add linked one made-up
+    # row, and two items on it are refused (story_owner, ar-8037).
+    [ "${args[1]:-}" != id ] || { sed -nE 's/.*<!--(.* )?id:([a-z0-9]+-[0-9]+)( [^>]*)?-->[[:space:]]*$/\2/p'; exit 0; }
+    # `row parse`: a stand-in for the grammar's home (notes-cli), enough for these fixtures: type(area): with a type in kinds.json
     while IFS= read -r l; do
       t=$(sed -nE 's/^(- \[.\] )?([a-z]+)\([a-z0-9-]+\):.*/\2/p' <<<"$l")
       if [ -n "$t" ] && jq -e --arg t "$t" 'has($t)' "$DISPATCH_KINDS" >/dev/null 2>&1; then printf '%s\t-\t%s\t1\n' "$t" "$(sed -E 's/^(- \[.\] )?[a-z]+\([a-z0-9-]+\): *//' <<<"$l")"

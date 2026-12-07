@@ -1000,7 +1000,7 @@ nrun() {
   unset AGENT_CALLER_FAKE
   run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --slug l1 "Land PR 12 on its branch"
   assert_failure 5
-  assert_output --partial "held l1 -> level:lv-9 (#after/lv-9)"
+  assert_output --partial "held l1 -> level:lv-10 (#after/lv-9)"
   # NEGATIVE CONTROLS: a follow-up that is not a landing, an item with no PR, a task that only contains
   # a longer word, and one that names its own gate.
   run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --slug l2 "fix(x): a gap mine left"
@@ -1015,7 +1015,7 @@ nrun() {
   "$AQ" add --project level --running --slug other "other" >/dev/null
   run env AGENT_QUEUE_ITEM=mine "$AQ" add --project level --priority low --after other --slug l5 "land PR 12"
   assert_failure 5
-  assert_output --partial "held l5 -> level:lv-9 (#after/lv-9)"
+  assert_output --partial "held l5 -> level:lv-15 (#after/lv-14)"
 }
 
 @test "a hand add --after an item running with an open PR waits in the queue until that item closed ok; a plan phase's or validate item's add stacks; a landing follow-up waits on it too (ar-4537)" {

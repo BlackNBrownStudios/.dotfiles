@@ -14,12 +14,13 @@ def epic_landed($kids; $project): leaves_landed and (($kids[.id] // []) | all(. 
 # rollups list it: the playground's rollup lists each game epic it holds leaves of, so one epic read per
 # rollup queued two verify items on one story row (ar-8037, bar-93). Landed: epic_landed in some rollup,
 # and in its home rollup ($home: row code -> project) when that one lists it with leaves of its own. The
-# record is the epic with .project and .profile of the home rollup when it passes, else the first that
-# does, and .done summed over every rollup, so a leaf landing in any of them raises it.
+# record is the epic with .project and .profile of its home rollup whenever that one lists it (the epic row,
+# and so its close, lives on the home sheet, childless there or not), else of the first rollup that passes,
+# and .done summed over every rollup, so a leaf landing in any of them raises it.
 def landed_epics($kids; $home):
   [.[] | . as $p | (.epics // [])[] | select(.id | strings) | {e: ., p: $p, ok: epic_landed($kids; $p.name)}]
   | group_by(.e.id)[]
   | ($home[.[0].e.id | sub("-[0-9]+$"; "")]) as $h
   | select(any(.ok) and all(.[]; .p.name != $h or .ok or .e.childless == true))
-  | ([.[] | select(.ok and .p.name == $h)] + [.[] | select(.ok)])[0] as $pick
+  | ([.[] | select(.p.name == $h)] + [.[] | select(.ok)])[0] as $pick
   | $pick.e + {done: (map(.e.done // 0) | add), project: $pick.p.name, profile: ($pick.p.profile // "")};

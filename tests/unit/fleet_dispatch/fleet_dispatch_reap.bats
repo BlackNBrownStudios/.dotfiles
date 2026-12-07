@@ -562,7 +562,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-5'
   # the home rollup still holding a leaf open holds it, however landed the playground's reads; a childless
-  # home listing (no leaves of its own there) does not
+  # home listing (no leaves of its own there) does not, and the verify is still the home's: its epic row is there
   agent-queue cancel verify-gm-5-5 >/dev/null
   epics_fixture '[{"name": "playground", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 0, "done": 4}]},
     {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 2, "done": 3}]}]'
@@ -572,7 +572,7 @@ printf "{\"slug\":\"last\",\"task\":\"carry on with %s/named.md\"}\n" "'"$SANDBO
     {"name": "game", "profile": "bnb", "epics": [{"id": "gm-5", "title": "ranked matches", "system": "ui", "open": 1, "done": 0, "childless": true}]}]'
   reconcile_epics
   assert_equal "$(agent-queue list --json --state queued | jq -r .slug)" 'verify-gm-5-6'
-  assert_equal "$(agent-queue show verify-gm-5-6 --json | jq -r .project)" playground
+  assert_equal "$(agent-queue show verify-gm-5-6 --json | jq -r .project)" game
 }
 
 # died <slug> [<note>]: the item closed failed with settle_item's died note (or <note>).

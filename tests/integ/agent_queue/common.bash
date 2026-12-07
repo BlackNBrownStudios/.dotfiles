@@ -129,7 +129,10 @@ case " $* " in
   exit 0 ;;
 *' add '*)
   rc=$(cat "$NOTES_FIXTURE/story.rc" 2>/dev/null || echo 0)
-  id=9; if [ -s "$NOTES_FIXTURE/story.seq" ]; then id=$(cat "$NOTES_FIXTURE/story.seq"); echo $((id + 1)) > "$NOTES_FIXTURE/story.seq"; fi
+  # A new row takes an id no row had, as notes does (lv-9, then lv-10): two adds never share one by accident,
+  # and one live item a row is agent-queue's rule (story_owner, ar-8037).
+  id=9; if [ -s "$NOTES_FIXTURE/story.seq" ]; then id=$(cat "$NOTES_FIXTURE/story.seq"); echo $((id + 1)) > "$NOTES_FIXTURE/story.seq"
+  elif [ "$rc" = 0 ]; then id=$(cat "$NOTES_FIXTURE/story.next" 2>/dev/null || echo 9); echo $((id + 1)) > "$NOTES_FIXTURE/story.next"; fi
   if [ "$rc" = 0 ]; then printf -- '- [ ] %s #c1105 <!-- id:lv-%s -->\n' "${@: -1}" "$id"; else cat "$NOTES_FIXTURE/story.out" >&2; fi
   exit "$rc" ;;
 *' start '*) [ ! -e "$NOTES_FIXTURE/closed.${@: -1}" ] && [ ! -e "$NOTES_FIXTURE/closed.$4.${@: -1}" ] ||
