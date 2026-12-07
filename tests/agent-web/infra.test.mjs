@@ -219,13 +219,14 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
 });
 
 // hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
+const PROV_KEYS = ["provider", "state", "incident"];
 const providers = (o = {}) => ({
   level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
   rows: [
     { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: "Actions down", impact: "critical", url: "https://stspg.io/x" }] },
     { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
   ],
-  table: { columns: [{ key: "provider" }, { key: "state" }, { key: "incident" }], links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
+  table: { ...tbl([{}, {}], PROV_KEYS).table, links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
   ...o,
 });
 
@@ -247,12 +248,13 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
-  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { columns: providers().table.columns, links: [{}] } });
+  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { ...tbl([{}], PROV_KEYS).table, links: [{}] } });
   ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
-  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div class="panel/);
+  // Its table is a shared one, with its own bar under its v keys.
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"[\s\S]*?<div class="panel/);
   ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
   run(`renderInfra()`);
   main = els["infra-main"].innerHTML;
@@ -310,12 +312,12 @@ test("a record's page inside an inner tab keeps its id: the route opens the inne
 
 // A machine page as GET /api/infra/machine sends it (hub_core::machine_page plus agent-web's
 // tables), the few fields each test reads.
-const machinePage = (o = {}) => ({
+const machinePage = ({ tables = {}, ...o } = {}) => ({
   host: "aws-burst-1", at: 1700000000, head: "aws-burst-1, cloud, no data", errors: [],
   parts: [{ label: "Now", text: "no reading: Prometheus has no node exporter series for it", link: null, warn: true },
     { label: "Grafana", text: "its fleet board", link: "https://g.example/d/kb-fleet?var-host=aws-burst-1", warn: false }],
-  machine: {}, cores: null, running: [], history: null,
-  live: null, tables: { slots: tbl([], ["slot"]), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables() }, ...o,
+  machine: {}, cores: null, history: null, live: null, ...o,
+  tables: { slots: tbl([], ["slot"]), running: tbl([], SLOT_KEYS), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables(), ...tables },
 });
 // The tables a machine page's live part rides in (hub_core::host_now), empty unless given.
 const liveTables = (o = {}) => ({ devices: tbl([], ["device"]), pods: tbl([], ["pod"]), containers: tbl([], ["name"]), processes: tbl([], ["name"]), sessions: tbl([], ["project"]), ...o });
@@ -338,6 +340,34 @@ test("a machine page with no reading says why, in amber", () => {
   assert.match(h, /href="https:\/\/g\.example\/d\/kb-fleet\?var-host=aws-burst-1" target="_blank"/);
   assert.match(h, /No runner and no core reading\./);
   assert.match(h, /Nothing firing names it\./);
+  assert.match(h, /Running <span class="n">0<\/span><\/h3><div class="empty">Nothing runs there now\.<\/div>/, "a list with no row is its empty text, with no bar over nothing");
+  assert.doesNotMatch(h, /data-tbl=/);
+});
+
+test("each machine page list is a shared table under its own view keys, read with the page", async () => {
+  const running = tbl([{ host: "ws", slot: "ws-unity-1", state: "busy", pool: "unity", ran: 600, usual: 900, job: "Tests", ref: "main", late: false }], SLOT_KEYS);
+  running.table.links = [{ pool: "#infra/pools/unity" }];
+  const pods = tbl([{ namespace: "arc", pod: "p-1", cpu: 1, mem: 2 ** 30 }], ["pod", "namespace", "cpu", "mem"]);
+  pods.table.total = 3;
+  const h = drawPage("machines/ws", machinePage({ live: { services: [], inventory: true, unread: {} }, tables: { running, ...liveTables({ pods }) } }));
+  for (const [name, pre] of [["running", "hr"], ["pods", "hp"]]) {
+    assert.equal(run(`MACHINE_TABLES.${name}`), pre);
+    assert.match(h, new RegExp(`<div data-tbl="${pre}"><div id="infra-${pre}-tiles">[\\s\\S]*?<input id="infra-${pre}-q"`), `${name} has its own bar`);
+  }
+  assert.match(h, /Running <span class="n">1<\/span>/);
+  assert.match(h, /<a class="tl" href="#infra\/pools\/unity">unity<\/a>/, "the slot's pool links to its page");
+  assert.doesNotMatch(h, /<td[^>]*>ws<\/td>/, "the host is the page's own, not a column");
+  assert.match(h, /Pods <span class="n">1 of 3<\/span>/, "a view hiding rows says N of M");
+  const fetch0 = ctx.fetch, asked = [];
+  try {
+    run(`st.views.infra = "mq=up&hrq=pool%3Aunity&hppg=2&omq=x"; Object.assign(pgst, { page: "machines/ws", data: null, err: null }); st.page = "machines/ws"`);
+    ctx.fetch = async (path) => { asked.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => machinePage() }; };
+    await run("refreshPage()");
+    assert.deepEqual(asked, ["/api/infra/machine?host=ws&hrq=pool%3Aunity&hppg=2"], "the page's own list keys ride along, not the tab's or the pool page's");
+  } finally {
+    ctx.fetch = fetch0;
+    run(`st.views.infra = ""; Object.assign(pgst, { page: "", data: null, err: null }); st.page = ""`);
+  }
 });
 
 test("a machine page draws its slots, its 7 days and its recent jobs with their links", () => {
@@ -442,6 +472,7 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
+  assert.match(h, /<div data-tbl="om">[\s\S]*<div data-tbl="ow">/, "its machines and waiting are shared tables under their own o keys");
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
 });
 

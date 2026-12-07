@@ -713,8 +713,12 @@ test("the Pipelines table filters under its own l keys, apart from the Pools tab
   showPipes();
   run("st.views.infra = 'pq=pool&lq=repo%3Aplay&ls=red'");
   assert.equal(run("tblParams(st.views.infra, PIP_PRE).toString()"), "lq=repo%3Aplay&ls=red");
-  const pre = Object.values(run("INFRA_TABLES")).concat([run("RUNS_PRE"), run("PIP_PRE"), run("TESTS_PRE"), run("QTN_PRE")]);
+  const pre = [...Object.values(run("INFRA_TABLES")), ...Object.values(run("MACHINE_TABLES")), ...Object.values(run("POOL_TABLES")),
+    run("PROV_PRE"), run("RUNS_PRE"), run("PIP_PRE"), run("TESTS_PRE"), run("QTN_PRE"), ""];
   assert.equal(new Set(pre).size, pre.length, `every Infra table has its own view-key prefix: ${pre}`);
+  // Jobs keeps the plain keys (""), so no prefix's keys may be another's: "h" + "sq" would read "hs" + "q".
+  const keys = pre.flatMap((p) => ["q", "s", "sort", "dir", "pg"].map((k) => p + k));
+  assert.equal(new Set(keys).size, keys.length, `no two Infra tables share a view key: ${keys}`);
   run("st.views.infra = ''");
 });
 

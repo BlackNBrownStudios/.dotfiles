@@ -306,6 +306,7 @@ impl crate::infra::Pages {
             }
         })
         .await
+        .map(|s| (*s).clone())
     }
 }
 

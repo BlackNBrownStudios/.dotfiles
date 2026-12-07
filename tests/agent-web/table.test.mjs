@@ -569,7 +569,7 @@ const OFF_TABLE_ALLOW = {
   "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
   "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
   "home.js": { n: 1, why: P(3) },
-  "infra.js": { n: 4, why: P(6) },
+  "infra.js": { n: 2, why: `${P(6)} done: Space and CI POOL TAKEN BY are fixed breakdowns hub-core words, not lists of records` },
   "log.js": { n: 1, why: P(2) },
   "outbox.js": { n: 2, why: P(2) },
   "overview.js": { n: 1, why: P(8) },
