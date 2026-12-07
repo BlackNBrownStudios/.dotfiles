@@ -8,8 +8,8 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, decided, has_decision, held_item, item_row, machine_can_answer,
-    needs_the_human, pr_item_failed, short, str_of, target_in, tmux_name, waits_alone, worked_rows,
-    Kind, Need, NeedKind, Score, NIGHT_WINDOW_SECS,
+    needs_the_human, pr_item_failed, short, str_of, target_in, tmux_name, waits_alone,
+    waits_on_parked, worked_rows, Kind, Need, NeedKind, Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
 use crate::fleet::ts;
@@ -180,7 +180,7 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     for s in &ctx.sessions {
         let target = str_of(s, "target");
         let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || claimed.shown.contains(name) {
+        if str_of(s, "bucket") != "NEEDS" || waits_on_parked(s) || claimed.shown.contains(name) {
             continue;
         }
         claimed.shown.insert(name.to_string());

@@ -268,6 +268,17 @@ load 'common'
   run "$AQ" add --project game --slug bare --tags "ask:o1" "x"
   assert_failure
   assert_output --partial 'that ask offers a,b,c'
+  # A board gate naming no option (a decision sheet's line or project line) is the human's while the ask is
+  # pending (plan mighty-dawn P14); an item tag naming one is still refused (negative control).
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" gate --json ask/o1/project
+  assert_equal "$(jq -r .state <<<"$output")" pending
+  run "$AQ" gate --json ask/o1/lien
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  run "$AQ" add --project game --slug typo --tags "ask:o1=line" "x"
+  assert_failure
+  assert_output --partial 'that ask offers a,b,c'
   legacy go "tags: ask:o1=a+b" --project game "go"
   # Negative control: an option the tag does not list holds, and says so for row-state (and starved) to read.
   ask o1 answered 'c' human
@@ -287,6 +298,24 @@ load 'common'
   run "$AQ" gate --json ask/o1/line
   assert_equal "$(jq -r .state <<<"$output")" dead
   run "$AQ" gate --json ask/o1/a
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # A sheet answer opening with the gate's own word picks no line: line and project read dead on it (mighty-dawn P14).
+  ask o1 answered 'project lab inbox' human
+  run "$AQ" gate --json ask/o1/project
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  ask o1 answered 'line 3 start' human
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  # Only a sheet's words: an ask that offers project, or offers no options, releases on an answer naming it.
+  printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/project
+  assert_equal "$(jq -r .state <<<"$output")" clear
+  # Negative control: the other option it offers still reads dead for project.
+  printf 'id: o2\nstatus: answered\nanswer: skip\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/project
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  printf 'id: o3\nstatus: answered\nanswer: line 2 first\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/o3.md"
+  run "$AQ" gate --json ask/o3/line
   assert_equal "$(jq -r .state <<<"$output")" clear
   # Negative control: an empty answer still holds.
   ask o1 answered '' human
