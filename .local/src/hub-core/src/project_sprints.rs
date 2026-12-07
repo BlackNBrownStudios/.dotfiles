@@ -63,6 +63,28 @@ pub fn past(runner: &dyn Runner, project: &str) -> Result<Vec<Past>, String> {
     Ok(v)
 }
 
+/// The Past table's columns, `(key, head)`, one per [`Past`] field it shows, in its order: what
+/// the TUI's table says and `/api/sprints` sends as `past_heads`.
+pub const PAST_HEADS: [(&str, &str); 9] = [
+    ("version", "VERSION"),
+    ("opened", "OPENED"),
+    ("cut", "CUT"),
+    ("committed", "COMMITTED"),
+    ("delivered", "DELIVERED"),
+    ("carried", "CARRIED"),
+    ("dropped", "DROPPED"),
+    ("interrupted", "INTERRUPTED"),
+    ("timing", "TIMING"),
+];
+
+/// The Last score table's columns, `(key, head)` by [`LastScore`] field: `/api/sprints` sends
+/// them as `last_heads` (the TUI's list has no header line).
+pub const LAST_HEADS: [(&str, &str); 3] = [
+    ("project", "PROJECT"),
+    ("version", "VERSION"),
+    ("line", "SCORE"),
+];
+
 /// One project's last cut score, a row of Projects' Sprints inner tab.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct LastScore {
