@@ -32,7 +32,10 @@ pub const SESSION_COOKIE: &str = "__Host-agent_web";
 pub const STATE_COOKIE: &str = "__Host-agent_web_state";
 /// The page a Forgejo sign-in returns to, kept beside the state cookie for the same TTL.
 pub const NEXT_COOKIE: &str = "__Host-agent_web_next";
-const NEXT_MAX: usize = 512;
+/// The nonce a host sets as it sends a signed-out browser to the front site; its handoff code is
+/// bound to it, so only the browser that asked can redeem the code.
+pub const HANDOFF_COOKIE: &str = "__Host-agent_web_handoff";
+pub const NEXT_MAX: usize = 512;
 const SESSION_TTL_SECS: u64 = 90 * 24 * 3600;
 const STATE_TTL_SECS: u64 = 600;
 const DEFAULT_ALLOWED: &str = "kblack0610";
@@ -138,6 +141,10 @@ pub fn session_cookie(id: &str) -> String {
 
 pub fn state_cookie(state: &str) -> String {
     set_cookie(STATE_COOKIE, state, STATE_TTL_SECS)
+}
+
+pub fn handoff_cookie(nonce: &str) -> String {
+    set_cookie(HANDOFF_COOKIE, nonce, STATE_TTL_SECS)
 }
 
 pub fn next_cookie(next: &str) -> String {
@@ -386,17 +393,25 @@ impl Sessions {
         self.create_from(user, None)
     }
 
-    /// A session for `user` handed out from the front site's session `from`.
+    /// A session for `user` handed out from the front site's session `from`. It ends when that one
+    /// does, and a `from` that has already ended starts none.
     pub fn create_from(&self, user: &str, from: Option<&str>) -> Result<String> {
         let id = random_hex(32)?;
         let mut map = self.map.lock().unwrap();
         let t = now();
         map.retain(|_, e| e.expires > t);
+        let mut expires = t + SESSION_TTL_SECS;
+        if let Some(f) = from {
+            let Some(root) = map.get(f) else {
+                anyhow::bail!("the front session it came from has ended");
+            };
+            expires = expires.min(root.expires);
+        }
         map.insert(
             id.clone(),
             Entry {
                 user: user.to_string(),
-                expires: t + SESSION_TTL_SECS,
+                expires,
                 from: from.map(str::to_string),
             },
         );
@@ -435,14 +450,16 @@ const HANDOFF_TTL_SECS: u64 = 60; // mechanism: covers one redirect; a longer li
 
 struct Handoff {
     site: String,
+    nonce: String,
     user: String,
     from: String,
     expires: u64,
 }
 
 /// One-time codes that carry a sign-in from the front site to another host. The front, signed in,
-/// mints one bound to the target site and redirects there; the target redeems it once, within
-/// `HANDOFF_TTL_SECS`, and sets its own host-only cookie. One process serves every host, so the
+/// mints one bound to the target site and to the nonce that host set in the browser
+/// ([`HANDOFF_COOKIE`]), and redirects there; the target redeems it once, within
+/// `HANDOFF_TTL_SECS`, from that browser only, and sets its own host-only cookie. One process serves every host, so the
 /// codes live in memory: a restart between the two redirects costs one more click.
 #[derive(Default)]
 pub struct Handoffs {
@@ -450,8 +467,9 @@ pub struct Handoffs {
 }
 
 impl Handoffs {
-    /// A code for `user`, from the front session `from`, that only site `site` can redeem.
-    pub fn mint(&self, site: &str, user: &str, from: &str) -> Result<String> {
+    /// A code for `user`, from the front session `from`, that only site `site` can redeem, and
+    /// only with `nonce`.
+    pub fn mint(&self, site: &str, nonce: &str, user: &str, from: &str) -> Result<String> {
         let code = random_hex(32)?;
         let mut map = self.map.lock().unwrap();
         let t = now();
@@ -460,6 +478,7 @@ impl Handoffs {
             code.clone(),
             Handoff {
                 site: site.to_string(),
+                nonce: nonce.to_string(),
                 user: user.to_string(),
                 from: from.to_string(),
                 expires: t + HANDOFF_TTL_SECS,
@@ -468,11 +487,12 @@ impl Handoffs {
         Ok(code)
     }
 
-    /// The user and front session of `code`, if site `site` may redeem it now. A code is gone after
-    /// its first try, right or wrong.
-    pub fn redeem(&self, code: &str, site: &str) -> Option<(String, String)> {
+    /// The user and front session of `code`, if site `site` may redeem it now with `nonce`. A code
+    /// is gone after its first try, right or wrong.
+    pub fn redeem(&self, code: &str, site: &str, nonce: &str) -> Option<(String, String)> {
         let h = self.map.lock().unwrap().remove(code)?;
-        (h.site == site && h.expires > now()).then_some((h.user, h.from))
+        (h.site == site && matches(nonce, &h.nonce) && h.expires > now())
+            .then_some((h.user, h.from))
     }
 }
 
@@ -481,22 +501,37 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_handoff_code_is_single_use_for_its_own_site_and_expires() {
+    fn a_handoff_code_is_single_use_for_its_own_site_and_browser_and_expires() {
         let h = Handoffs::default();
-        let c = h.mint("ops", "alice", "front-1").unwrap();
+        let c = h.mint("ops", "n1", "alice", "front-1").unwrap();
         assert_eq!(
-            h.redeem(&c, "ops"),
+            h.redeem(&c, "ops", "n1"),
             Some(("alice".into(), "front-1".into()))
         );
-        assert_eq!(h.redeem(&c, "ops"), None, "a reused code");
-        // A code minted for one site is refused on another, and is spent by the try.
-        let c = h.mint("work", "alice", "front-1").unwrap();
-        assert_eq!(h.redeem(&c, "ops"), None);
-        assert_eq!(h.redeem(&c, "work"), None);
-        let c = h.mint("ops", "alice", "front-1").unwrap();
+        assert_eq!(h.redeem(&c, "ops", "n1"), None, "a reused code");
+        // A code is refused on another site or from another browser, and is spent by the try.
+        for (site, nonce) in [("ops", "n1"), ("work", "n2"), ("work", "")] {
+            let c = h.mint("work", "n1", "alice", "front-1").unwrap();
+            assert_eq!(h.redeem(&c, site, nonce), None, "{site} {nonce}");
+            assert_eq!(h.redeem(&c, "work", "n1"), None, "spent by {site} {nonce}");
+        }
+        let c = h.mint("ops", "n1", "alice", "front-1").unwrap();
         h.map.lock().unwrap().get_mut(&c).unwrap().expires = 1;
-        assert_eq!(h.redeem(&c, "ops"), None, "an expired code");
-        assert_eq!(h.redeem("nope", "ops"), None);
+        assert_eq!(h.redeem(&c, "ops", "n1"), None, "an expired code");
+        assert_eq!(h.redeem("nope", "ops", "n1"), None);
+    }
+
+    #[test]
+    fn a_handed_session_ends_with_the_front_one_and_none_starts_from_an_ended_one() {
+        let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
+        let s = Sessions::at(dir.join("sessions.json"));
+        let front = s.create("alice").unwrap();
+        s.map.lock().unwrap().get_mut(&front).unwrap().expires = now() + 5;
+        let ops = s.create_from("alice", Some(&front)).unwrap();
+        assert_eq!(s.map.lock().unwrap()[&ops].expires, now() + 5);
+        s.revoke(&front);
+        assert!(s.create_from("alice", Some(&front)).is_err());
+        let _ = fs::remove_dir_all(dir);
     }
 
     #[test]

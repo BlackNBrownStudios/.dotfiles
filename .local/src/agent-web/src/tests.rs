@@ -1377,20 +1377,18 @@ mod hosts {
             ("kblab.example", "kblab"),
         ] {
             // A refused callback or handoff is the sign-in page under the host's name (a signed-out
-            // visit to any host but the front goes to the front: `one_sign_in_on_the_front_covers_every_host`).
-            let refused = if host == "kblab.example" {
+            // visit to any host but the front goes to the front: `tests/handoff.rs`).
+            let path = if host == "kblab.example" {
                 "/oauth/callback"
             } else {
                 "/oauth/handoff?code=x"
             };
-            for path in [refused] {
-                let body = send(&app, "GET", Some(host), path, &[]).await.2;
-                assert!(
-                    body.contains(&format!("<title>Sign in - {site}</title>"))
-                        && body.contains(&format!("<h1>{site}</h1>")),
-                    "{host} {path}: {body}"
-                );
-            }
+            let body = send(&app, "GET", Some(host), path, &[]).await.2;
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>"))
+                    && body.contains(&format!("<h1>{site}</h1>")),
+                "{host} {path}: {body}"
+            );
             // A refused key form too.
             let origin = format!("https://{host}");
             let form = [
