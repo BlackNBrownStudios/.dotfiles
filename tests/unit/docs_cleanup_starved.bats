@@ -26,7 +26,7 @@ case "$1" in
        printf '%s\t%s\n' "$7" "${13}" >> "$ADD_LOG.tsv" # its slug and task
        rc="${ADD_RC:-0}"; case "$7" in *-skills) rc="${ADD_RC_SKILLS:-$rc}" ;; esac # ADD_RC_SKILLS: the skills area's own code
        if [ "$rc" = 6 ]; then # notes' refusal: the backlog mark unless GATE_REFUSAL says the gate
-         echo "agent-queue: no story row filed on agent-runtime: ${GATE_REFUSAL:-agent-runtime's board is full: 10 rows wait to start, at or over its mark of 10 (the setting intake.backlog_mark)}" >&2
+         echo "agent-queue: no story row filed on agent-runtime: ${GATE_REFUSAL:-the agent-runtime board is full: 10 rows wait to start, at or over its mark of 10 (the setting intake.backlog_mark)}" >&2
        fi
        if [ "$rc" = 5 ]; then
          n=$(cat "$ROW_SEQ" 2>/dev/null || echo 9); echo $((n + 1)) > "$ROW_SEQ"
