@@ -669,12 +669,15 @@ so_ref_forgejo() {
 
 # so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
 # project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
-# host; rc 1 otherwise (gh). Exact, as so_ref_forgejo matches remotes: case is the forge's mark.
+# host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
+# so_ref_forgejo matches remotes: case is the forge's mark.
 so_map_forgejo() {
-  local map
+  local map out
   declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
-  jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
-    | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null || return 1
+  out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
+  [[ " $(so_forgejo_hosts) " == *" ${out%%/*} "* ]] || return 1
+  printf '%s\n' "$out"
 }
 
 # so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any

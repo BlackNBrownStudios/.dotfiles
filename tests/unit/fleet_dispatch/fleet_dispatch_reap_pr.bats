@@ -318,6 +318,13 @@ OUT
   run cmd_reap
   grep -q '^gh pr view 12 -R Kblack0610/audio' "$NOTES_FIXTURE/calls.log" || fail "gh not asked for a GitHub-cased ref"
   grep -q 'queue item fix-gh left: could not read PR Kblack0610/audio#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
+  # NEGATIVE CONTROL: a map host not on SO_FORGEJO_HOSTS is never called; the ref stays gh's, as an unlisted remote's does.
+  rm -f "$NOTES_FIXTURE/fj.urls"
+  started_item fix-host lab:audio-agent-3 run '' human running audio
+  agent-queue set fix-host pr=kblack0610/audio#12 >/dev/null
+  SO_FORGEJO_HOSTS=git.other.test run cmd_reap
+  [ ! -e "$NOTES_FIXTURE/fj.urls" ] || fail "an unlisted map host was called"
+  grep -q 'queue item fix-host left: could not read PR kblack0610/audio#12' "$FLEET_DISPATCH_DIR"/log.md || fail "no reason logged"
 }
 
 @test "reap: a Forgejo PR on a host not listed is never asked (no token leaves) and the item is left; a bare pr: needs its Item stamp" {
