@@ -306,26 +306,13 @@ pub fn repo_docs(reg: &project_map::Registry, project: &str, vault: &Path) -> Op
     }
 }
 
-/// The first of [`DEFAULT_REFS`] `checkout` has fetched: the ref its exports read, and the one the
-/// knowledge lint asks whether a linked doc exists. `None` when none was fetched.
-pub(crate) fn default_ref(checkout: &Path) -> Option<&'static str> {
-    DEFAULT_REFS.iter().copied().find(|r| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(checkout)
-            .args(["rev-parse", "--verify", "-q", &format!("{r}^{{commit}}")])
-            .output()
-            .is_ok_and(|o| o.status.success())
-    })
-}
-
-/// Whether `target`, a `.repos/<checkout>/<path>` link, names a doc (`<path>.md` or `<path>`) on
-/// the default branch ([`default_ref`]) of the clone exported as `<checkout>`. A hub synced from a
-/// machine that fetched later can link a doc this machine's export predates, so the projects whose
-/// checkout carries that name re-export first ([`repo_docs`], offline: as fresh as the last
-/// fetch), which also puts the doc on disk for `gf`. False for any other target, a `..` segment,
-/// or a checkout no project maps to a clone here.
-pub(crate) fn export_on_origin(reg: &project_map::Registry, vault: &Path, target: &str) -> bool {
+/// Whether `target`, a `.repos/<checkout>/<path>` link, opens a doc (`<path>.md` or `<path>`)
+/// once the projects whose checkout carries that name re-export ([`repo_docs`], offline: as fresh
+/// as the clone's last fetch). A hub synced from a machine that fetched later can link a doc this
+/// machine's export predates; the refresh puts it on disk, so `gf` opens it too. False for any
+/// other target, a `..` segment, a checkout no project maps to a clone here, or a doc the default
+/// branch lacks or no export covers.
+pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: &str) -> bool {
     let Some((name, path)) = target
         .strip_prefix(EXPORT_DIR)
         .and_then(|r| r.strip_prefix('/'))
@@ -336,27 +323,17 @@ pub(crate) fn export_on_origin(reg: &project_map::Registry, vault: &Path, target
     if name.is_empty() || path.split('/').any(|s| s.is_empty() || s == "..") {
         return false;
     }
-    let mut checkout = None;
+    let mut found = false;
     for (project, _) in reg.trackers() {
-        if let Some((dir, _)) = project_checkout(reg, project).filter(|(_, n)| n == name) {
+        if project_checkout(reg, project).is_some_and(|(_, n)| n == name) {
             repo_docs(reg, project, vault);
-            checkout.get_or_insert(dir);
+            found = true;
         }
     }
-    let Some(checkout) = checkout else {
-        return false;
-    };
-    let Some(r) = default_ref(&checkout) else {
-        return false;
-    };
-    [format!("{path}.md"), path.to_string()].iter().any(|f| {
-        std::process::Command::new("git")
-            .arg("-C")
-            .arg(&checkout)
-            .args(["cat-file", "-t", &format!("{r}:{f}")])
-            .output()
-            .is_ok_and(|o| o.status.success() && o.stdout.starts_with(b"blob"))
-    })
+    found
+        && [vault.join(format!("{target}.md")), vault.join(target)]
+            .iter()
+            .any(|f| f.is_file())
 }
 
 /// Export one repo path (a file or a directory) of the default branch ([`DEFAULT_REFS`]) to
@@ -385,7 +362,10 @@ fn export_path(checkout: &Path, root: &Path, path: &str) -> bool {
             .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
     };
     // No default branch fetched is a fault to leave visible, not a reason to delete an export.
-    let Some(default_ref) = default_ref(checkout) else {
+    let Some(default_ref) = DEFAULT_REFS
+        .iter()
+        .find(|r| rev(&format!("{r}^{{commit}}")).is_some())
+    else {
         return false;
     };
     let dest = root.join(path);
