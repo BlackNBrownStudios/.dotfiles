@@ -224,9 +224,28 @@ sheet_join() {
 # line on its board's open decision sheet (sheet_put, gate #ask/<sheet>/project): start the project or send its rows
 # to its Inbox, recommending neither, so recs never settles it (sheet_pick).
 project_join() {
-  local prof=$1 p=$2 why=$3 board=$4
+  local prof=$1 p=$2 why=$3 board=$4 ids
   shift 4
-  sheet_put "$prof" "$p" project "$p (project, start or inbox, no recommendation): rows $*: $(sheet_text "$why")" "$board" "" "$@"
+  # The gates carry every row; the line names at most DISPATCH_PROJECT_LINE_IDS of them, so a big project stays one short line.
+  ids="${*:1:DISPATCH_PROJECT_LINE_IDS}"; [ $# -le "$DISPATCH_PROJECT_LINE_IDS" ] || ids+=" and $(( $# - DISPATCH_PROJECT_LINE_IDS )) more"
+  sheet_put "$prof" "$p" project "$p (project, start or inbox, no recommendation): rows $ids: $(sheet_text "$why")" "$board" "" "$@"
+}
+DISPATCH_PROJECT_LINE_IDS=${DISPATCH_PROJECT_LINE_IDS:-12}   # mechanism: how long one sheet line reads, no dispatch policy
+
+# project_lines <board json> -- route_rows' `project` rows (its proj_ids and proj_why), one project_join a project;
+# a project whose line did not go in takes its rows off route_rows' moved count.
+project_lines() {
+  local k
+  local -a ids
+  for k in "${!proj_ids[@]}"; do
+    read -r -a ids <<<"${proj_ids[$k]}"
+    if project_join "${k%%/*}" "${k#*/}" "${proj_why[$k]}" "$1" "${ids[@]}"; then
+      logline "route: project ${k#*/} agent rows ${ids[*]} on one decision-sheet line (${proj_why[$k]})"
+    else
+      say "route: ${k#*/} agent rows ${ids[*]} did not join one line on its board's decision sheet"
+      moved=$(( moved - ${#ids[@]} ))
+    fi
+  done
 }
 
 # sheet_text <text> -> a line's text: plain ASCII, no tag, at most 240 characters.
@@ -239,12 +258,12 @@ sheet_text() { tr -cd ' -~' <<<"$1" | sed -E 's/(^| )#[^ ]+//g; s/  +/ /g' | cut
 # the next sheet. The caller declares `local -A sheet_of=()`, which keeps the sheet each <profile>/<project> joined
 # this run, since <board json> was read before it: sheet_put writes the sheet id there and prints nothing. Called in
 # $(...), it would lose that, and each line would open a sheet of its own. rc 1 when no sheet takes the line or a row
-# cannot be gated; a new sheet left with no row is cancelled.
+# cannot be gated (sheet_gate_all: then no row keeps this line's gate); a new sheet left with no row is cancelled.
 sheet_put() {
   local prof=$1 p=$2 kind=$3 line=$4 board=$5 gate=$6 aid a id rc
   shift 6
   for a in ${sheet_of[$prof/$p]:-} $(sheet_open "$prof" "$p" "$board"); do
-    for id in "$@"; do sheet_gate "$prof" "$p" "$id" "ask/$a/$kind" "$gate" || return 1; done
+    sheet_gate_all "$prof" "$p" "ask/$a/$kind" "$gate" "$@" || return 1
     gate=ask/$a/$kind rc=0
     agent-ask line "$a" "$line" </dev/null >/dev/null 2>&1 || rc=$?
     [ "$rc" != 0 ] || { sheet_of[$prof/$p]=$a; return 0; }
@@ -255,15 +274,26 @@ sheet_put() {
       --options "$SHEET_OPTS" --recommend recs --why "each line's recommendation follows the rule that put its row here" \
       --context "$SHEET_CTX - $line" -- "$SHEET_Q start, move to your sheet, or leave each $p agent row below?" </dev/null 2>/dev/null | tail -n 1)
   [[ $aid =~ ^[A-Za-z0-9_-]+$ ]] || return 1
-  rc=0
-  for id in "$@"; do sheet_gate "$prof" "$p" "$id" "ask/$aid/$kind" "$gate" || break; rc=$(( rc + 1 )); done
-  if [ "$rc" = 0 ]; then
-    agent-ask cancel "$aid" "fleet-dispatch could not gate row $1 on it" </dev/null >/dev/null 2>&1
+  if ! sheet_gate_all "$prof" "$p" "ask/$aid/$kind" "$gate" "$@"; then
+    agent-ask cancel "$aid" "fleet-dispatch could not gate row $* on it" </dev/null >/dev/null 2>&1
     return 1
   fi
   sheet_of[$prof/$p]=$aid
-  # A row past the one the board would not gate stays ungated, so the next route names it on a line again.
-  [ "$rc" = $# ]
+}
+
+# sheet_gate_all <profile> <project> <gate> <old gate> <row id>... -- sheet_gate each row; at the first the board will
+# not gate, the rows before it lose <gate> again and rc is 1, so a line holds all of its rows or none, and the next
+# route joins them again.
+sheet_gate_all() {
+  local prof=$1 p=$2 g=$3 old=$4 n=0 id
+  shift 4
+  for id in "$@"; do
+    if ! sheet_gate "$prof" "$p" "$id" "$g" "$old"; then
+      for id in "${@:1:n}"; do np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1; done
+      return 1
+    fi
+    n=$(( n + 1 ))
+  done
 }
 
 # sheet_gate <profile> <project> <row id> <gate> [old gate] -- tag the agent row <gate>, [old gate] off in the same write.
@@ -311,8 +341,8 @@ exits_pass() {
 # DISPATCH_EXIT_MAX moves a run (0 is no cap). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate cap item gated why raw rec g c to end dead_json copy_json moved=0 k
-  local -a untag dead_ids ids
+  local dry='' board rows mv prof p id gate cap item gated why raw rec g c to end dead_json copy_json moved=0
+  local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
@@ -358,24 +388,13 @@ route_rows() {
       link)
         agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;
-      project)
-        # One line for all of a project's rows: joined once the loop has them all.
-        proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why
-        moved=$(( moved + 1 ))
-        continue ;;
+      # One line for all of a project's rows, joined once the loop has them all (project_lines).
+      project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;
     esac
     logline "route: $mv $p agent row $id ($why)"
     moved=$(( moved + 1 ))
   done <<<"$rows"
-  for k in "${!proj_ids[@]}"; do
-    # shellcheck disable=SC2086 # one row id a word
-    if project_join "${k%%/*}" "${k#*/}" "${proj_why[$k]}" "$board" ${proj_ids[$k]}; then
-      logline "route: project ${k#*/} agent rows${proj_ids[$k]} on one decision-sheet line (${proj_why[$k]})"
-    else
-      say "route: ${k#*/} agent rows${proj_ids[$k]} did not join one line on its board's decision sheet"
-      read -r -a ids <<<"${proj_ids[$k]}"; moved=$(( moved - ${#ids[@]} ))
-    fi
-  done
+  project_lines "$board"
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
   return 0
 }

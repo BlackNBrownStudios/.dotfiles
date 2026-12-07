@@ -671,10 +671,13 @@ all_open() { VERDICTS=/dev/null cmd_candidates; }
 # listed in full prints nothing, so a row it still leaves out (a hold, a plan) is no project's question. row_state
 # reads it: each such row goes on its project's one decision-sheet line (route_rows, plan mighty-dawn P14).
 unlisted_projects() {
-  local prof name sheet _v stage draft repo w
+  local prof name sheet _v stage draft repo w list
   local -A why=()
+  # A project read failed is no unlisted project: rc 1, so row-state reads unreadable, never a sheet line for each.
+  [ -n "$LAB_STAGES" ] || { say "unlisted_projects: no lab stages (notes projects --stages)" >&2; return 1; }
   for name in "$@"; do why[$name]="it is no lab project of profile $DISPATCH_PROFILES (notes projects)"; done
   for prof in $DISPATCH_PROFILES; do
+    list=$(notes --profile "$prof" projects 2>/dev/null) || { say "unlisted_projects: notes --profile $prof projects failed" >&2; return 1; }
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
       stage=$(stage_of "$sheet") repo=$(repo_dir "$name")
@@ -684,7 +687,7 @@ unlisted_projects() {
       elif [ -n "$draft" ]; then w="it is a draft (stage $stage): only its stage rollup rows and the rows under them dispatch"
       else w=''; fi
       why[$name]=$w
-    done < <(notes --profile "$prof" projects 2>/dev/null)
+    done <<<"$list"
   done
   for name in "$@"; do [ -z "${why[$name]}" ] || printf '%s\t%s\n' "$name" "${why[$name]}"; done
 }

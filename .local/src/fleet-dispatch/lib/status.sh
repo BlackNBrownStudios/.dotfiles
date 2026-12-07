@@ -562,7 +562,9 @@ cmd_row_state() {
     r=$(off_project "$p"); [ -z "$r" ] || printf '%s\t%s\n' "$p" "$r"
   done < "$facts/projects.txt" | tsv_object > "$facts/offp.json"
   # shellcheck disable=SC2046 # one project a word: a project name has no space
-  unlisted_projects $(cat "$facts/projects.txt") | tsv_object > "$facts/unl.json"
+  unlisted_projects $(cat "$facts/projects.txt") > "$facts/unl.tsv" ||
+    { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
+  tsv_object < "$facts/unl.tsv" > "$facts/unl.json"
   row_state_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \

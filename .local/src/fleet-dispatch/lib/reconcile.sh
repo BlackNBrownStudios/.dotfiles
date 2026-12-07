@@ -245,8 +245,9 @@ settle_sheet_line() {
       np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not drop $p row $id ($why)"; return 0; } ;;
     inbox)
+      # unfile refuses a started row or one with open children: its gate comes off, so route reads it again.
       np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1 ||
-        { say "settle_answered_gates: could not move $p row $id to its Inbox ($why)"; return 0; } ;;
+        { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, but notes would not move it to its Inbox" "$8"; return 0; } ;;
     *) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, which did not name it" "$8"; return 0 ;;
   esac
   logline "decision sheet $aid: $p row $id -> $pick ($why)"

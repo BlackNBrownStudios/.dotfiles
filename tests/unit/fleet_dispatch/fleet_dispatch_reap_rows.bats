@@ -486,6 +486,25 @@ rerun_item() {
   assert_output 1
 }
 
+@test "reap: a project line's inbox that notes refuses (a started row) takes the gate off, so route reads the row again, never a dead gate each pass (plan mighty-dawn P14)" {
+  settle_fixture
+  printf '%s\n' 'id: sheet7' 'status: answered' 'kind: approval' 'answered_by: human' \
+    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
+    'context: Decision sheet terms: pick one. Lines: - game (project, start or inbox, no recommendation): rows gp-1: no lab stage' \
+    'options: recs|start-all|sheet-all|leave-all' 'answer: game inbox' > "$HOME/.agent/asks/game/sheet7.md"
+  row game agent gp-1 "- [ ] fix(game): project row $T #ask/sheet7/project <!-- id:gp-1 -->"
+  touch "$NOTES_FIXTURE/unfile.fail"
+  run settle_answered_gates
+  assert_success
+  grep -q '^- \[ \] fix(game): project row #worker/fleet #tier/1 <!-- id:gp-1 -->' <(cut -f2 "$NOTES_FIXTURE/rows.game.agent") ||
+    fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  # NEGATIVE CONTROL: notes taking the unfile moves the row to the Inbox
+  rm "$NOTES_FIXTURE/unfile.fail"
+  row game agent gp-2 "- [ ] fix(game): project row 2 $T #ask/sheet7/project <!-- id:gp-2 -->"
+  run settle_answered_gates
+  grep -q '(was gp-2)' "$NOTES_FIXTURE/inbox.game"
+}
+
 @test "sheet_pick: a row's own word, then the one bulk option; recs reads the line, and two bulk options decide nothing" {
   local ctx='Lines: - gm-1 (start): a - gm-2 (sheet, capability: physical): b - gm-12 (leave): c'
   run sheet_pick gm-1 'recs' "$ctx";                   assert_output start

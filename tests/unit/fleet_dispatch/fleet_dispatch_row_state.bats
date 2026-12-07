@@ -375,6 +375,33 @@ lab_states() {
   assert_failure
 }
 
+@test "route: a project line holds all of its rows or none: a row the board will not gate takes the gate off the rows before it, and the new sheet is cancelled (plan mighty-dawn P14)" {
+  lab_board
+  touch "$NOTES_FIXTURE/tag.fail.lb-2"
+  run cmd_route
+  assert_success
+  assert_output --partial 'did not join one line'
+  refute_output --partial 'routed'
+  run grep -c '#ask/sheet1/project' "$NOTES_FIXTURE/rows.lab.agent"
+  assert_output 0
+  grep -q '^agent-ask cancel sheet1 ' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  # NEGATIVE CONTROL: with the board taking every gate, the same rows join one line
+  rm "$NOTES_FIXTURE/tag.fail.lb-2"
+  run cmd_route
+  assert_output --partial 'routed 2 unowned row(s)'
+}
+
+@test "row-state: a project read that fails is unreadable, never a project line for each project (plan mighty-dawn P14)" {
+  lab_board
+  touch "$NOTES_FIXTURE/projects.fail"
+  run cmd_row_state --dry-run --json
+  assert_equal "$status" 2
+  assert_output --partial 'unreadable: notes projects failed'
+  run cmd_route
+  run grep -E '^agent-ask (post|line) ' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
 @test "row-state: a row the human left on a decision sheet is the human's and live; a line the answer did not settle is not (plan naur P4)" {
   route_board
   sheet_asks
