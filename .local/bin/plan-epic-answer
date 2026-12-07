@@ -32,4 +32,7 @@ if ! grep -qsF "\"plan\":\"$plan\"" "$ledger"; then
     '{epoch: $epoch, plan: $plan, project: $project, session: "", cwd: ""}' >> "$ledger"
 fi
 # Held (exit 5) is the proposal waiting in triage: the plan is queued by the next add --plan once it has a verdict.
-agent-queue add --plan "$plan" --project "$project"
+rc=0
+agent-queue add --plan "$plan" --project "$project" || rc=$?
+[ "$rc" -eq 5 ] && exit 0
+exit "$rc"
