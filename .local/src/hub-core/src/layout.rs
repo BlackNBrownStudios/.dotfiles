@@ -765,12 +765,12 @@ pub const PROJECT_PAGE: [Inner; 9] = [
         title: "Overview",
         sections: &["p-needs", "p-flight", "p-systems"],
     },
-    // The project's sprints: the open window with its committed rows, the ones queued behind it,
-    // and the scored past (`hub_core::project_sprints`); the open and queued rows were Board's table.
+    // The project's sprints: its open and queued windows in one table, the scored past
+    // (`hub_core::project_sprints`) and By area across sprints; the windows were Board's table.
     Inner {
         id: "sprint",
         title: "Sprint",
-        sections: &["p-sprint", "p-sprint-queued", "p-sprint-past"],
+        sections: &["p-sprint", "p-sprint-past", "p-sprint-across"],
     },
     Inner {
         id: "rows",

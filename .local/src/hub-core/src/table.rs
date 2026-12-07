@@ -45,6 +45,24 @@ impl Val {
         }
     }
 
+    /// A figure worded for show (`$1,234`, `~$80`, `+43%`) as the number it sorts by; `-` or
+    /// any cell with no figure is no value.
+    pub fn figure(s: &str) -> Val {
+        let t = s.trim().trim_start_matches(['~', '$']);
+        let (neg, t) = match t.strip_prefix('-') {
+            Some(r) => (true, r),
+            None => (false, t.strip_prefix('+').unwrap_or(t)),
+        };
+        let n: String = t
+            .trim_start_matches('$')
+            .chars()
+            .take_while(|c| c.is_ascii_digit() || *c == '.' || *c == ',')
+            .filter(|c| *c != ',')
+            .collect();
+        n.parse::<f64>()
+            .map_or(Val::None, |v| Val::Num(if neg { -v } else { v }))
+    }
+
     /// The cell as a surface draws it: text as written, a whole number without its `.0`.
     pub fn shown(&self) -> Option<String> {
         match self {
@@ -417,6 +435,10 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::queue::Candidate>(),
         phone_table::<crate::tasks::Row>(),
         phone_table::<crate::tasks::SprintRow>(),
+        phone_table::<crate::project_sprints::Past>(),
+        phone_table::<crate::project_sprints::LastScore>(),
+        phone_table::<crate::sprint_page::AreaLine>(),
+        phone_table::<crate::sprint_page::AcrossLine>(),
         phone_table::<crate::projects::Card>(),
         phone_table::<crate::deliverables::Deliverable>(),
         phone_table::<crate::stages::Project>(),
@@ -612,6 +634,14 @@ impl<'a> Keys<'a> {
     /// The view of an `R` table these keys ask for ([`View::new`]).
     pub fn view<R: Row>(&self) -> View {
         View::new::<R>(self.q, self.s, self.sort, self.dir)
+    }
+
+    /// The page of `rows` these keys ask for, `per` a page, with its summary: the cut a board
+    /// holding a second table makes of a list it already has.
+    pub fn cut<R: Row + Clone>(&self, rows: &[R], per: usize) -> (Vec<R>, Summary) {
+        let (mut kept, mut table) = self.view::<R>().summary(rows);
+        page(&mut kept, &mut table, self.page(), per);
+        (kept.into_iter().cloned().collect(), table)
     }
 }
 
@@ -927,6 +957,16 @@ mod tests {
             "no prefix reads the plain keys"
         );
         assert_eq!(Keys::of(&q, "x").page(), 1);
+    }
+
+    #[test]
+    fn a_figure_sorts_by_its_number_and_a_dash_is_none() {
+        assert_eq!(Val::figure("$1,234"), Val::Num(1234.0));
+        assert_eq!(Val::figure("~$80.50"), Val::Num(80.5));
+        assert_eq!(Val::figure("+43%"), Val::Num(43.0));
+        assert_eq!(Val::figure("-12%"), Val::Num(-12.0));
+        assert_eq!(Val::figure("-"), Val::None);
+        assert_eq!(Val::figure("none"), Val::None);
     }
 
     #[test]

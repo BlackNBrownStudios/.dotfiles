@@ -423,21 +423,22 @@ function pActivity(c, pg) {
     : `<div class="kb-card muted">No agent note.</div>`);
 }
 
-// The Sprint inner tab: the project's open window, the ones queued behind it (the rest of a shrunk
-// or locked sprint), its scored past, then By area across sprints, each in its own section (sprints.js draws the tables);
-// a version opens its page in their place (`pst.sprint`).
-function pSprint(c, pg) {
+// The Sprint inner tab: the project's windows (one table, its open and queued chips splitting
+// them), its scored past, then By area across sprints, each section a placeholder sprints.js draws
+// its shared table into (sprRender); a version opens its page in their place (`pst.sprint`).
+function pSprint() {
   if (pst.sprint) return `<div id="p-spg"></div>`;
   const d = sprData();
   if (!d) return readPanel(sprst.err, "Reading the sprints...");
-  const open = d.rows.filter((r) => !r.queued), queued = d.rows.filter((r) => r.queued);
-  const none = (what) => `<div class="kb-card muted">${what}</div>`;
-  const past = pg ? pg.sprint_past : null;
-  return stalePanel(sprst.err) + secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
-    secHead("p-sprint-queued", "Queued", queued.length) + (queued.length ? sprTable(d, queued) : none("No window is queued.")) +
-    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(d, past) : `<div class="muted">Reading the page...</div>`) +
-    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(d, sprAcrossData());
+  const across = sprAcrossTable();
+  return stalePanel(sprst.err) + errPanels(d.errors) + secHead("p-sprint", "Sprint", d.table.total) + `<div id="p-sw"></div>` +
+    secHead("p-sprint-past", "Past", d.past_table ? d.past_table.total : null) + `<div id="p-sh"></div>` +
+    secHead("p-sprint-across", "By area across sprints", across ? across.total : null) + `<div id="p-sa"></div>`;
 }
+
+// Projects' Sprints inner tab: every project's windows, then each project's last score.
+const pSprints = (d) => stalePanel(sprst.err) + secHead("sprints", "Sprints", d.table.total) + `<div id="p-sw-all"></div>` +
+  secHead("p-sprint-last", "Last score", d.last_table.total) + `<div id="p-sl"></div>`;
 
 // Departments: one chip per department the project's type gets (the count on a chip is its
 // open needs), then each chip's pane, the open chip's showing (pShow flips them in place).
@@ -497,7 +498,7 @@ function pPanes(c) {
   // A failed read is the header's to say, once.
   const wait = got && got.err ? "" : `<div class="muted">Reading the page...</div>`;
   const pin = (id, html) => `<div data-pin="${id}"${pst.inner === id ? "" : " hidden"}>${html}</div>`;
-  return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint(c, pg)),
+  return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint()),
   pin("releases", pg ? pReleases(pg, c.name) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
 }
 
@@ -646,7 +647,10 @@ function renderProjects() {
   if (!pst.open) {
     const top = pOn = pTab();
     if (top === "all") renderBoard();
-    if (top === "sprints") paint($("p-sprints"), sprData() ? stalePanel(sprst.err) + sprAll(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
+    if (top === "sprints") {
+      paint($("p-sprints"), sprData() ? pSprints(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
+      sprRender();
+    }
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
     else if (top === "coverage") covst.render();
     else if (top === "ladder") { ladst.render(); reqst.render(); }
@@ -665,6 +669,7 @@ function renderProjects() {
   renderBoard();
   dst.render();
   if (spgShown()) spg.render();
+  sprRender();
 }
 
 // A project control's draft: kept as typed, so a redraw of the header (a poll, a run) draws it

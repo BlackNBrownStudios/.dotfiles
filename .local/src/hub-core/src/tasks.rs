@@ -624,8 +624,10 @@ impl crate::table::Row for SprintRow {
     const COLUMNS: &'static [&'static str] = &[
         "project", "version", "started", "cut", "left", "done", "finish", "build",
     ];
-    const STATES: &'static [&'static str] = &["all", "late"];
-    const FACETS: &'static [&'static str] = &[];
+    /// Open and queued split the windows a project's Sprint tab used to draw as two tables.
+    const STATES: &'static [&'static str] = &["all", "open", "queued", "late"];
+    const FACETS: &'static [&'static str] = &["project", "build"];
+    const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["left", "done", "finish"];
 
@@ -644,7 +646,12 @@ impl crate::table::Row for SprintRow {
         }
     }
     fn in_state(&self, s: &str) -> bool {
-        s == "late" && self.times.late
+        match s {
+            "open" => !self.queued,
+            "queued" => self.queued,
+            "late" => self.times.late,
+            _ => false,
+        }
     }
     /// The window opens on its own page, from either surface.
     fn link(&self, col: &str) -> Option<crate::links::Link> {

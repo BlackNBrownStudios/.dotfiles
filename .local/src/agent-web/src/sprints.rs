@@ -1,31 +1,29 @@
 //! Projects' Sprints inner tab and an opened project's Sprint inner tab (`/api/sprints`): the
-//! open and queued release windows with their times worked out now (`hub_core::tasks::SprintRow`,
-//! once Board's table) and, unscoped, each project's last score from the kept projects read. A
-//! project's scored past rides its page (`hub_core::page::Page::sprint_past`), and its By area
-//! across sprints table is `/api/sprints/across` (`hub_core::sprint_page::read_across`), kept
-//! apart so the open window never waits on one notes read per window. `/api/sprints/page`
-//! is one window's own page (`hub_core::sprint_page`), its rows under the table's `sp`-prefixed
-//! view. The words are hub-core's, so the TUI's tab says the same.
+//! open and queued release windows with their times worked out now (`hub_core::tasks::SprintRow`)
+//! as one shared table under the `sw` key prefix, whose open and queued chips split them. Unscoped
+//! it adds each project's last score from the kept projects read (`sl`); scoped, the project's
+//! scored past (`sh`). A project's By area across sprints table is `/api/sprints/across` (`sa`,
+//! `hub_core::sprint_page::read_across`), kept apart so the open window never waits on one notes
+//! read per window. `/api/sprints/page` is one window's own page (`hub_core::sprint_page`): its
+//! rows under `sp` and its By area rollup under `sb`. The words are hub-core's, so the TUI's tab
+//! says the same.
+
+use std::collections::HashMap;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
 use axum::Json;
+use hub_core::layout::page_rows;
 use hub_core::session_actions::System;
-use hub_core::table::View;
+use hub_core::table::Keys;
 use hub_core::tasks::{self, Feed};
 use hub_core::{project_sprints, projects, sprint_page};
-use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cache::ReadCache;
 use crate::{bad, ApiResult, Shared};
 
-/// Whose windows: `scope=<profile>/<project>`, blank for every project's.
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct SprintsQuery {
-    scope: String,
-}
+type Q = HashMap<String, String>;
 
 /// `(key, head)` pairs as the `{key: head}` object a table's header is drawn from.
 fn heads<'a>(pairs: impl IntoIterator<Item = &'a (&'a str, &'a str)>) -> Value {
@@ -37,13 +35,22 @@ fn heads<'a>(pairs: impl IntoIterator<Item = &'a (&'a str, &'a str)>) -> Value {
     )
 }
 
-/// The windows in scope at `now`, soonest cut first, with the column heads of every table the
-/// Sprints and Sprint tabs draw (the windows', Past's, Last score's, and By area across sprints'
-/// area column); `queued` is each row's own flag, so a surface splits open from queued without
-/// reading `left`.
-fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime) -> Value {
+/// Whose windows: `scope=<profile>/<project>`, blank for every project's; anything else is refused.
+fn scope_of(q: &Q) -> Result<&str, (StatusCode, String)> {
+    let scope = q.get("scope").map_or("", String::as_str);
+    if !scope.is_empty() && !scope.contains('/') {
+        let why = format!("scope is <profile>/<project>, not {scope}");
+        return Err(bad(StatusCode::BAD_REQUEST, why));
+    }
+    Ok(scope)
+}
+
+/// The windows in scope at `now`, soonest cut first, as the `sw` view of them, with the column
+/// heads of every table the Sprints and Sprint tabs draw (the windows', Past's, Last score's, and
+/// By area across sprints' area column).
+fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime, q: &Q) -> Value {
     let rows = f.sprint_rows(scope, now);
-    let (kept, table) = View::new::<tasks::SprintRow>("", "", "", "").summary(&rows);
+    let (kept, table) = Keys::of(q, "sw").cut(&rows, page_rows("sprints/windows"));
     json!({
         "rows": kept,
         "table": table,
@@ -54,29 +61,49 @@ fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime) -> V
     })
 }
 
-pub async fn get(State(s): State<Shared>, Query(q): Query<SprintsQuery>) -> ApiResult<Json<Value>> {
-    if !q.scope.is_empty() && !q.scope.contains('/') {
-        let why = format!("scope is <profile>/<project>, not {}", q.scope);
-        return Err(bad(StatusCode::BAD_REQUEST, why));
+/// A project's scored windows, each linked to its page, as the `sh` view of them.
+fn past_json(mut past: Vec<project_sprints::Past>, profile: &str, project: &str, q: &Q) -> Value {
+    for w in &mut past {
+        w.link = Some(sprint_page::link(profile, project, &w.version));
     }
+    let (kept, table) = Keys::of(q, "sh").cut(&past, page_rows("sprints/past"));
+    json!({"past": kept, "past_table": table})
+}
+
+pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
+    let scope = scope_of(&q)?.to_string();
     let queue = s.queue.queue().await;
-    let scope = q.scope.clone();
+    let unscoped = scope.is_empty();
     let read = move || {
         let f = hub_core::sheet_view::feed_with(&System, &queue)?;
         let one = scope.split_once('/');
         let now = chrono::Local::now().naive_local();
-        Ok::<_, String>(shown(&f, one, now))
+        let mut out = shown(&f, one, now, &q);
+        if let Some((profile, project)) = one {
+            let mut errors = Vec::new();
+            let past = project_sprints::past(&System, project)
+                .map_err(|e| errors.push(e))
+                .unwrap_or_default();
+            let p = past_json(past, profile, project, &q);
+            out["past"] = p["past"].clone();
+            out["past_table"] = p["past_table"].clone();
+            out["errors"] = json!(errors);
+        }
+        Ok::<_, String>((out, q))
     };
-    let mut out = tokio::task::spawn_blocking(read)
+    let (mut out, q) = tokio::task::spawn_blocking(read)
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    if q.scope.is_empty() {
+    if unscoped {
         let cards = crate::projects::GATHERED
             .get((), crate::cache::off(projects::gather))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-        out["last"] = json!(project_sprints::last_scores(&cards.cards));
+        let last = project_sprints::last_scores(&cards.cards);
+        let (kept, table) = Keys::of(&q, "sl").cut(&last, page_rows("sprints/last"));
+        out["last"] = json!(kept);
+        out["last_table"] = json!(table);
     }
     Ok(Json(out))
 }
@@ -85,15 +112,25 @@ pub async fn get(State(s): State<Shared>, Query(q): Query<SprintsQuery>) -> ApiR
 /// every window, so a resync or queue change answers it from memory and refreshes it behind.
 static ACROSS: ReadCache<sprint_page::Across, 60, String> = ReadCache::new("sprints-across");
 
+/// The `sa` view of an across table's lines; `scope` is echoed, so a late answer for another
+/// project is never drawn.
+fn across_json(a: &sprint_page::Across, scope: &str, q: &Q) -> Value {
+    let (kept, table) = Keys::of(q, "sa").cut(&a.lines, page_rows("sprints/across"));
+    json!({
+        "scope": scope,
+        "heads": a.heads,
+        "lines": kept,
+        "table": table,
+        "errors": a.errors,
+    })
+}
+
 /// `scope=<profile>/<project>`'s By area across sprints table: its scored history plus the open
 /// window the feed names (a queued one has no row done yet). A feed that fails is said in its errors.
-pub async fn across(
-    State(s): State<Shared>,
-    Query(q): Query<SprintsQuery>,
-) -> ApiResult<Json<Value>> {
-    let Some((profile, project)) = q.scope.split_once('/') else {
-        let why = format!("scope is <profile>/<project>, not {}", q.scope);
-        return Err(bad(StatusCode::BAD_REQUEST, why));
+pub async fn across(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
+    let scope = scope_of(&q)?.to_string();
+    let Some((profile, project)) = scope.split_once('/') else {
+        return Err(bad(StatusCode::BAD_REQUEST, "scope is <profile>/<project>"));
     };
     let (profile, project) = (profile.to_string(), project.to_string());
     let queue = s.queue.queue().await;
@@ -109,51 +146,43 @@ pub async fn across(
         a
     };
     let a = ACROSS
-        .get(q.scope.clone(), crate::cache::off(read))
+        .get(scope.clone(), crate::cache::off(read))
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
-    Ok(Json(json!(*a)))
+    Ok(Json(across_json(&a, &scope, &q)))
 }
 
-/// One window's page: whose it is, and the rows' view under the `sp` key prefix so it never
-/// reads the Board tab's (`q`, `s`, `sort`, `dir`).
-#[derive(Deserialize, Default)]
-#[serde(default)]
-pub struct PageQuery {
-    profile: String,
-    project: String,
-    version: String,
-    spq: String,
-    sps: String,
-    spsort: String,
-    spdir: String,
-}
-
-/// The page the rows are narrowed on: the header, the By area rollup of every row, then the rows
-/// the view keeps, with both tables' column heads. `asked` echoes the version, so a late answer
-/// for another page is never drawn.
-fn page_json(mut page: sprint_page::Page, q: &PageQuery) -> Value {
+/// The page the rows are narrowed on: the header, the By area rollup of every row as the `sb`
+/// table, then the rows the `sp` view keeps, with both tables' column heads. Neither prefix is
+/// the Board tab's (`q`, `s`, `sort`, `dir`). `asked` echoes the version, so a late answer for
+/// another page is never drawn.
+fn page_json(mut page: sprint_page::Page, version: &str, q: &Q) -> Value {
     let rows = std::mem::take(&mut page.rows);
-    let view = View::new::<sprint_page::SprintRow>(&q.spq, &q.sps, &q.spsort, &q.spdir);
-    let (kept, table) = view.summary(&rows);
+    let (kept, table) = Keys::of(q, "sp").cut(&rows, page_rows("sprints/rows"));
+    let areas = std::mem::take(&mut page.by_area);
+    let (areas, area_table) = Keys::of(q, "sb").cut(&areas, page_rows("sprints/area"));
     json!({
-        "asked": q.version,
+        "asked": version,
         "page": page,
         "rows": kept,
         "table": table,
+        "areas": areas,
+        "area_table": area_table,
         "heads": heads(&sprint_page::ROW_HEADS),
         "area_heads": heads(&sprint_page::area_heads(&page.state)),
     })
 }
 
-pub async fn page(State(s): State<Shared>, Query(q): Query<PageQuery>) -> ApiResult<Json<Value>> {
-    if !hub_core::projects::safe_name(&q.profile)
-        || !hub_core::projects::safe_name(&q.project)
-        || !sprint_page::safe_version(&q.version)
+pub async fn page(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
+    let arg = |k: &str| q.get(k).cloned().unwrap_or_default();
+    let (profile, project, version) = (arg("profile"), arg("project"), arg("version"));
+    if !hub_core::projects::safe_name(&profile)
+        || !hub_core::projects::safe_name(&project)
+        || !sprint_page::safe_version(&version)
     {
         return Err(bad(
             StatusCode::BAD_REQUEST,
-            format!("refusing {}/{}/{}", q.profile, q.project, q.version),
+            format!("refusing {profile}/{project}/{version}"),
         ));
     }
     let queue = s.queue.queue().await;
@@ -163,7 +192,7 @@ pub async fn page(State(s): State<Shared>, Query(q): Query<PageQuery>) -> ApiRes
         let windows: Vec<String> = match hub_core::sheet_view::feed_with(&System, &queue) {
             Ok(f) => f
                 .sprint_rows(
-                    Some((&q.profile, &q.project)),
+                    Some((&profile, &project)),
                     chrono::Local::now().naive_local(),
                 )
                 .into_iter()
@@ -177,13 +206,13 @@ pub async fn page(State(s): State<Shared>, Query(q): Query<PageQuery>) -> ApiRes
         let mut page = sprint_page::read(
             &System,
             hub_core::areas::Areas::load(),
-            &q.profile,
-            &q.project,
-            &q.version,
+            &profile,
+            &project,
+            &version,
             &windows,
         )?;
         page.errors.extend(note);
-        Ok::<_, String>(page_json(page, &q))
+        Ok::<_, String>(page_json(page, &version, &q))
     };
     tokio::task::spawn_blocking(read)
         .await
@@ -212,6 +241,13 @@ mod tests {
         }
     }
 
+    fn ask(pairs: &[(&str, &str)]) -> Q {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
     fn at(day: u32) -> chrono::NaiveDateTime {
         chrono::NaiveDate::from_ymd_opt(2026, 1, day)
             .unwrap()
@@ -221,14 +257,14 @@ mod tests {
 
     #[test]
     fn a_window_is_a_row_with_its_times_read_now_and_the_scope_narrows_it() {
-        let none = shown(&Feed::default(), None, at(2));
+        let none = shown(&Feed::default(), None, at(2), &Q::new());
         assert_eq!(none["rows"], json!([]), "no window, no row");
         assert_eq!(none["heads"]["finish"], "FINISH (7d rate)");
         // Every sprint table's header words ride the read, so sprints.js types none (ui.md rule 15).
         assert_eq!(none["past_heads"]["interrupted"], "INTERRUPTED");
         assert_eq!(none["last_heads"]["line"], "SCORE");
         assert_eq!(none["group_head"], "AREA");
-        let all = shown(&windowed(), None, at(2));
+        let all = shown(&windowed(), None, at(2), &Q::new());
         let row = &all["rows"][0];
         assert_eq!(
             (&row["project"], &row["done"], &row["left"], &row["build"]),
@@ -241,12 +277,12 @@ mod tests {
         );
         assert_eq!(row["queued"], false);
         assert_eq!(
-            shown(&windowed(), Some(("bnb", "other")), at(2))["rows"],
+            shown(&windowed(), Some(("bnb", "other")), at(2), &Q::new())["rows"],
             json!([]),
             "another project's window is not this scope's"
         );
         assert_eq!(
-            shown(&windowed(), Some(("bnb", "demo")), at(2))["rows"][0]["version"],
+            shown(&windowed(), Some(("bnb", "demo")), at(2), &Q::new())["rows"][0]["version"],
             "v0.3.0"
         );
     }
@@ -274,12 +310,8 @@ mod tests {
                     {"id":"a-2","type":"feat","area":"gameplay","title":"y","pts":3,"state":"open","outcome":"open","interrupt":false}]}"#;
         let areas = hub_core::areas::Areas::parse("ci  Tests\ngameplay  Engine\n");
         let page = sprint_page::build(json, &areas, "bnb", "unity", vec![]).unwrap();
-        let q = PageQuery {
-            version: "v0.5.5".into(),
-            spq: "group:Engine".into(),
-            ..Default::default()
-        };
-        let out = page_json(page, &q);
+        let q = ask(&[("spq", "group:Engine"), ("sbq", "tests")]);
+        let out = page_json(page, "v0.5.5", &q);
         assert_eq!(out["asked"], "v0.5.5");
         assert_eq!(
             out["rows"].as_array().unwrap().len(),
@@ -287,10 +319,12 @@ mod tests {
             "the view narrows the rows"
         );
         assert_eq!(
-            out["page"]["by_area"].as_array().unwrap().len(),
-            2,
-            "never the rollup"
+            out["areas"].as_array().unwrap().len(),
+            1,
+            "the sb view narrows the rollup, never the sp one"
         );
+        assert_eq!(out["areas"][0]["group"], "Tests");
+        assert_eq!(out["area_table"]["total"], 2);
         assert_eq!(out["table"]["total"], 2);
         assert_eq!(out["area_heads"]["pending"], "OPEN");
         assert_eq!(
@@ -299,5 +333,70 @@ mod tests {
         );
         assert_eq!(out["heads"]["interrupt"], "INTERRUPT");
         assert!(out["page"].get("rows").is_none() || out["page"]["rows"] == json!([]));
+    }
+
+    #[test]
+    fn a_prefixed_query_narrows_only_its_own_table() {
+        let mut f = windowed();
+        let mut other = f.sprints[0].clone();
+        other.project = "garden".into();
+        other.version = "v1.2.0".into();
+        other.queued = true;
+        f.sprints.push(other);
+        let out = shown(&f, None, at(2), &ask(&[("swq", "project:garden")]));
+        assert_eq!(out["rows"].as_array().unwrap().len(), 1);
+        assert_eq!(out["rows"][0]["version"], "v1.2.0");
+        assert_eq!(out["table"]["total"], 2, "the summary counts every window");
+        let queued = shown(&f, None, at(2), &ask(&[("sws", "open")]));
+        assert_eq!(
+            queued["rows"][0]["project"], "demo",
+            "the open chip drops the queued one"
+        );
+        let other_prefix = shown(&f, None, at(2), &ask(&[("shq", "project:garden")]));
+        assert_eq!(
+            other_prefix["rows"].as_array().unwrap().len(),
+            2,
+            "sh keys are Past's"
+        );
+
+        let past = vec![
+            project_sprints::Past {
+                version: "v0.5.4".into(),
+                ..Default::default()
+            },
+            project_sprints::Past {
+                version: "v0.5.3".into(),
+                ..Default::default()
+            },
+        ];
+        let out = past_json(past, "bnb", "demo", &ask(&[("shq", "version:v0.5.3")]));
+        assert_eq!(out["past"].as_array().unwrap().len(), 1);
+        assert_eq!(out["past"][0]["version"], "v0.5.3");
+        assert!(
+            out["past"][0]["link"].is_object(),
+            "each window links its page"
+        );
+        assert_eq!(out["past_table"]["total"], 2);
+
+        let a = sprint_page::Across {
+            lines: vec![
+                sprint_page::AcrossLine {
+                    group: "Engine".into(),
+                    cells: vec![None],
+                },
+                sprint_page::AcrossLine {
+                    group: "Tests".into(),
+                    cells: vec![None],
+                },
+            ],
+            ..Default::default()
+        };
+        let out = across_json(&a, "bnb/demo", &ask(&[("saq", "group:Tests")]));
+        assert_eq!(out["lines"].as_array().unwrap().len(), 1);
+        assert_eq!(out["lines"][0]["group"], "Tests");
+        assert_eq!(
+            (&out["scope"], &out["table"]["total"]),
+            (&json!("bnb/demo"), &json!(2))
+        );
     }
 }
