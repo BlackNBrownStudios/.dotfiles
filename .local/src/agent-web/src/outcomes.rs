@@ -1,13 +1,18 @@
 //! Log's Ranked inner tab: the week's sessions worst first, and a session's card when its row is
 //! opened. Both go through `hub_core::outcomes`, which the hub TUI reads too, so the list and the
-//! card read the same on both surfaces.
+//! card read the same on both surfaces. The list is a table on the shared table
+//! (`hub_core::table`, view keys under the `k` prefix: `kq`, `ks`, `ksort`, `kdir`, `kpg`), cut
+//! from the kept ranking, so a keystroke in the search re-runs nothing.
 
 use axum::extract::Query;
 use axum::http::StatusCode;
 use axum::Json;
 use hub_core::outcomes::{self, Ranked};
 use hub_core::session_actions::System;
+use hub_core::table::{self, Keys};
 use serde::Deserialize;
+use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
@@ -24,10 +29,22 @@ pub async fn kept() -> Result<Arc<Vec<Ranked>>, String> {
         .await
 }
 
-pub async fn ranked() -> ApiResult<Json<Vec<Ranked>>> {
+/// The page of sessions the view keeps and the controls that drew them: `{rows, table}`.
+fn shown(all: &[Ranked], k: Keys) -> Value {
+    let (mut rows, mut t) = k.view::<Ranked>().summary(all);
+    table::page(
+        &mut rows,
+        &mut t,
+        k.page(),
+        hub_core::layout::page_rows("log/ranked"),
+    );
+    json!({ "rows": rows, "table": t })
+}
+
+pub async fn ranked(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     kept()
         .await
-        .map(|r| Json(Vec::clone(&r)))
+        .map(|r| Json(shown(&r, Keys::of(&q, "k"))))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
@@ -42,4 +59,43 @@ pub async fn card(Query(q): Query<CardQuery>) -> ApiResult<String> {
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn row(id: &str, project: &str, friction: i64) -> Ranked {
+        Ranked {
+            session_id: id.into(),
+            project: project.into(),
+            friction,
+            ..Ranked::default()
+        }
+    }
+
+    #[test]
+    fn the_ranked_view_narrows_the_rows_and_sends_the_table_that_drew_them() {
+        let all = [
+            row("aa", "dotfiles", 9),
+            row("bb", "hub", 5),
+            row("cc", "dotfiles", 2),
+        ];
+        let v = shown(
+            &all,
+            Keys {
+                q: "project:dotfiles",
+                ..Keys::default()
+            },
+        );
+        let rows = v["rows"].as_array().unwrap();
+        assert_eq!(rows.len(), 2);
+        assert_eq!(
+            rows[0]["session_id"], "aa",
+            "the reader's worst-first order holds"
+        );
+        assert_eq!(v["table"]["total"], 3);
+        assert_eq!(v["table"]["shown"], 2);
+        assert_eq!(v["table"]["q"], "project:dotfiles");
+    }
 }

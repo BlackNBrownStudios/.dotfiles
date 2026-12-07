@@ -9,6 +9,7 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Serialize};
 
 use crate::session_actions::{argv, Runner};
+use crate::table::{Row, Val};
 use crate::text::{cap, headline, TITLE_MAX};
 
 /// The window and the list's length: a week, the twenty to look at first.
@@ -54,6 +55,48 @@ impl Ranked {
             cap(&headline(self.title.full()).0, TITLE_MAX),
             self.why,
         )
+    }
+}
+
+/// Log's Ranked sessions is a table on the shared table (docs/dashboards.md rule 7): the list is
+/// the week's worst first, so the table opens in the reader's order and a header re-sorts it. A
+/// bare word searches the title, the session id, the project and why.
+impl Row for Ranked {
+    const COLUMNS: &'static [&'static str] = &[
+        "friction", "session", "project", "wall", "cost", "prs", "why",
+    ];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &["project"];
+    const LEAD: &'static str = "session";
+    const GLANCE: &'static [&'static str] = &["friction", "cost", "why"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "friction" => Val::Num(self.friction as f64),
+            "session" => Val::word(self.title.full()),
+            "project" => Val::word(&self.project),
+            "wall" => self.duration_s.into(),
+            "cost" => self.cost_usd.into(),
+            // Merged PRs, the number the cell leads with; None is unknown, not 0.
+            "prs" => self.prs_merged.map(|n| n as f64).into(),
+            "why" => Val::word(&self.why),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, _: &str) -> bool {
+        true
+    }
+
+    fn text(&self) -> String {
+        [
+            self.title.full(),
+            self.session_id.as_str(),
+            self.project.as_str(),
+            self.why.as_str(),
+        ]
+        .join("\n")
+        .to_lowercase()
     }
 }
 
@@ -189,6 +232,54 @@ mod tests {
         assert_eq!(by["a"][0].session_id, "s2");
         assert_eq!(by["a"][1].session_id, "s1");
         assert_eq!(by["a"][1].title, None);
+    }
+
+    fn ranked_rows() -> Vec<Ranked> {
+        ranked(&Fake {
+            out: concat!(
+                r#"{"session_id":"6f296b73-b7a5","project":"dotfiles","title":"fix the gate","friction":11,"why":"9 nudges","cost_usd":41.2,"duration_s":22200,"prs_merged":24,"prs_open":0,"prs_closed_unmerged":1}"#,
+                "\n",
+                r#"{"session_id":"aa11bb22-cc","project":"hub","title":"tidy the hub","friction":3,"why":"1 denied","prs_merged":0,"prs_open":0,"prs_closed_unmerged":0}"#,
+                "\n",
+                r#"{"session_id":"cc33dd44-ee","project":"dotfiles","title":"split the table","friction":7,"why":"2 reverts","cost_usd":5.0,"duration_s":600}"#,
+                "\n",
+            ),
+            ..Fake::default()
+        })
+        .unwrap()
+    }
+
+    fn kept(q: &str, sort: &str) -> Vec<String> {
+        use crate::table::View;
+        let rows = ranked_rows();
+        let (shown, _) = View::new::<Ranked>(q, "", sort, "").summary(&rows);
+        shown
+            .iter()
+            .map(|r| format!("{}:{}", r.project, &r.session_id[..2]))
+            .collect()
+    }
+
+    #[test]
+    fn a_bare_word_finds_a_session_by_its_title_id_or_why() {
+        assert_eq!(kept("gate", ""), ["dotfiles:6f"]);
+        assert_eq!(kept("cc33", ""), ["dotfiles:cc"]);
+        assert_eq!(kept("denied", ""), ["hub:aa"]);
+    }
+
+    #[test]
+    fn a_project_term_keeps_only_its_sessions_and_the_reader_s_order_holds() {
+        assert_eq!(kept("project:dotfiles", ""), ["dotfiles:6f", "dotfiles:cc"]);
+        assert_eq!(kept("", "").len(), 3);
+    }
+
+    #[test]
+    fn friction_sorts_as_a_number_and_an_unknown_cost_sorts_last() {
+        // Descending is the default direction of a header click.
+        assert_eq!(
+            kept("", "friction"),
+            ["dotfiles:6f", "dotfiles:cc", "hub:aa"]
+        );
+        assert_eq!(kept("", "cost")[2], "hub:aa");
     }
 
     #[test]
