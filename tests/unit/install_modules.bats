@@ -98,6 +98,22 @@ setup() {
   grep -qx 'brew "kustomize"' "$REPO_ROOT/.config/brewfile/Brewfile"
 }
 
+# A pre-commit secret scan refuses a commit without gitleaks 8.19+ (kbp-72). Arch and Mac carry a new
+# enough package; Debian's predates it, so Debian and WSL run the upstream-release step instead.
+@test "every installer provides gitleaks: Arch and Mac by package and the Brewfile, Debian and WSL by release" {
+  load_config
+  local os list f
+  for os in ARCH MAC; do
+    list="PACKAGES_BASIC_$os"
+    [[ " ${!list} " == *" gitleaks "* ]] || { echo "$list: ${!list}"; return 1; }
+  done
+  grep -qx 'brew "gitleaks"' "$REPO_ROOT/.config/brewfile/Brewfile"
+  for f in install_debian install_wsl; do
+    grep -Eq '^\s*step base +install_gitleaks_release$' "$REPO_ROOT/.local/src/installation_scripts/linux/$f.sh" ||
+      { echo "$f.sh has no install_gitleaks_release step"; return 1; }
+  done
+}
+
 # setup_dotfiles_private under a throwaway HOME, with stow and deploy_skills stubbed. `load
 # sandbox` alone leaves HOME live, and this function pulls, configures and links under it.
 overlay_install() {

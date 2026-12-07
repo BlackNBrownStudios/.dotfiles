@@ -256,7 +256,7 @@ AQ_PRESENCE="${AGENT_QUEUE_PRESENCE:-fleet-presence}"
 # boots and claims it. The claim is the event; this bounds a session that never claims, so it
 # cannot hold the line for good.
 AQ_DESK_START_MIN=10
-# An `rbw:<folder>/<name>` item waits until this rbw lists that Bitwarden entry.
+# An `rbw:<folder>/<name>` item waits until rbw lists that Bitwarden entry, read on the tools lease holder (rbw_listing).
 AQ_RBW="${AGENT_QUEUE_RBW:-rbw}"
 AQ_RBW_TIMEOUT_S=5
 AQ_ASK="${AGENT_ASK:-$AQ_BIN/agent-ask}"
