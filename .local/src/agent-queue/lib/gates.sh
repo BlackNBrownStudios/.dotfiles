@@ -345,6 +345,18 @@ rows_state_read() {
   while IFS=$'\t' read -r i st; do [ -z "$i" ] || RS[$i]=$st; done <<<"$lines"
 }
 
+# gate_nophase <board json> -- marks NOPHASE (cmd_gate's) for each after/ tag an open row carries whose brief is
+# no plan phase's, or whose type is check (it measures what is live, stack_dependent, ar-8044): that tag never
+# clears as stacked.
+gate_nophase() {
+  local t brief rtype
+  while IFS=$'\x1f' read -r t rtype brief; do
+    [ -n "$t" ] && { [ "$rtype" = check ] || ! plan_phase_task "$brief"; } && NOPHASE[$t]=1
+  done < <(jq -r "$ROW_TAGS_JQ"'.rows[]? | select(.state == "open" or .state == "doing")
+    | ([.text // "", (.details // [])[]] | join(" ") | gsub("[\n\u001f]"; " ")) as $b
+    | (.type // "") as $ty | row_tags[] | select(startswith("after/")) | "\(.)\u001f\($ty)\u001f\($b)"' <<<"$1")
+}
+
 # gate [--json] (--all | <tag>...) -- each board gate tag clear, pending (why, in hold_for's words) or
 # dead (it can never clear: take it off the row, or settle what it names), and any other tag none. after/ and
 # outbox/<slug> (pending while a follow-up from that item waits in the outbox or an inbox, outbox_gate) are read by cmd_gate itself.
@@ -374,14 +386,7 @@ cmd_gate() {
   if [ -n "$all" ]; then
     board="$(notes board --json 2>/dev/null)" && [ -n "$board" ] || die "gate --all: notes board --json failed"
     mapfile -t -O "${#tags[@]}" tags < <(jq -r "$ROW_TAGS_JQ"'[.rows[]? | select(.state == "open" or .state == "doing") | row_tags[]] | unique | .[]' <<<"$board")
-    # Each after/ tag an open row carries whose brief is no plan phase's, or whose type is check (it
-    # measures what is live, stack_dependent): that tag never clears as stacked.
-    local brief rtype
-    while IFS=$'\x1f' read -r t rtype brief; do
-      [ -n "$t" ] && { [ "$rtype" = check ] || ! plan_phase_task "$brief"; } && NOPHASE[$t]=1
-    done < <(jq -r "$ROW_TAGS_JQ"'.rows[]? | select(.state == "open" or .state == "doing")
-      | ([.text // "", (.details // [])[]] | join(" ") | gsub("[\n\u001f]"; " ")) as $b
-      | (.type // "") as $ty | row_tags[] | select(startswith("after/")) | "\(.)\u001f\($ty)\u001f\($b)"' <<<"$board")
+    gate_nophase "$board"
   fi
   local -A LIST_MEMO=()
   local LIST_MEMO_ON=1

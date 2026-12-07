@@ -680,11 +680,10 @@ add_resolve() {
   [ -n "$slug" ] || die "could not derive a slug; pass --slug"
 }
 
-# add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
-add_admit() {
-  # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
-  # its title (the line itself when it is untyped) is what land_step reads, and its type whether it stacks (add_stacks).
-  local line ctitle
+# add_row_type: the add's `type(area): title` on the first line or --title, parsed by the grammar's one home
+# before the lock (ar-5606), into cmd_add's ctype, carea, line and ctitle. Its title (the line itself when it is
+# untyped) is what land_step reads, and its type whether it stacks (add_stacks: a check phase does not, ar-8044).
+add_row_type() {
   line="$(head -1 <<<"${title:-$text}")"
   ctype='' carea='' ok='' ctitle="$line"
   if parsed="$(notes row parse <<<"$line" 2>/dev/null)" && [ -n "$parsed" ]; then
@@ -693,7 +692,10 @@ add_admit() {
     echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
   fi
   [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
-  AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")"
+}
+
+# add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
+add_admit() {
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
   # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
   # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
@@ -906,7 +908,7 @@ cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok line ctitle
   local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
@@ -918,8 +920,9 @@ cmd_add() {
   if [ -n "$planf" ]; then add_plan_cmd; return; fi
   add_check_args
   add_resolve
+  add_row_type
   # The gates and the add under way (add_admit, add_gates and gates_stack read them).
-  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS='' AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
+  GATES='' AFTER_ITEMS='' AFTER_ROWS='' ADD_HOLD='' AQ_ADD_STACKS="$(add_stacks "$text" "$tags" "$ctype")" AQ_ADD_REPEAT="$repeat" AQ_ADD_PROJECT="$project"
   add_admit
   add_hold
   add_takes
