@@ -469,21 +469,6 @@ mod tests {
             ("build performance dropped 30% on the nightly", "stem"),
             ("3 timeouts a day in the sweep", "stem"),
             ("add tests for the parser", "plural"),
-            // ar-7912: a security fault or broken behaviour needs no number (pmp-345).
-            (
-                "Square bearer token logged to pmp-api.log on the prod path",
-                "security",
-            ),
-            ("the api key is printed in the deploy output", "security"),
-            ("an auth bypass on the admin route", "security"),
-            ("the export crashes on an empty board", "broken"),
-            ("saving a note fails and loses data", "broken"),
-            ("the hub is down after a reload", "broken"),
-            ("login failure on mobile Safari", "broken"),
-            (
-                "fix(hub): the session cookie is hardcoded in the page",
-                "security",
-            ),
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -505,16 +490,6 @@ mod tests {
             "add testimonial carousel, up to standardize labels",
             "memory icon for the 3 settings tabs",
             "alert dialog redesign (2026-11-24)",
-            "tidy the help text wording",
-            // a secret named with no way out, and a fault word with no fault
-            "a token count chip on the usage tab",
-            "a show password toggle on the login form",
-            "the menu logs twice",
-            "a reaped item restarts",
-            "add a message broker adapter",
-            "a token printer preview",
-            "feat(sessions): a watch for stuck panes",
-            "error message wording",
         ] {
             assert_eq!(
                 save(&p, &log, "demo", None, text, None).unwrap(),
@@ -522,7 +497,61 @@ mod tests {
                 "{text}"
             );
         }
-        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 15);
+        assert_eq!(fs::read_to_string(&f).unwrap().matches("\n- ").count(), 6);
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    /// ar-7912: a security fault or broken behaviour is board work with no number (pmp-345 sat in
+    /// improvements.md on no board), and a nicety that names a secret or a fault word is kept.
+    #[test]
+    fn a_security_fault_or_broken_behaviour_is_refused_with_no_number() {
+        let (root, p, log) = project("fault-now");
+        let f = root.join("lab/projects/current/demo").join(IMPROVEMENTS);
+        for (text, kind) in [
+            (
+                "Square bearer token logged to pmp-api.log on the prod path",
+                "security",
+            ),
+            ("the api key is printed in the deploy output", "security"),
+            ("an auth bypass on the admin route", "security"),
+            (
+                "fix(hub): the session cookie is hardcoded in the page",
+                "security",
+            ),
+            ("the export crashes on an empty board", "broken"),
+            ("saving a note fails and loses data", "broken"),
+            ("the hub is down after a reload", "broken"),
+            ("login failure on mobile Safari", "broken"),
+        ] {
+            assert_eq!(
+                save(&p, &log, "demo", None, text, None).unwrap(),
+                HEALTH_EXIT,
+                "{kind}: {text}"
+            );
+        }
+        assert!(!f.exists(), "a refusal writes nothing");
+        // NEGATIVE CONTROLS: polish, a secret named with no way out, a fault word in no fault (the
+        // intake gate's own negatives among them), whole words only, and a row typed as a feature.
+        let kept = [
+            "tidy the help text wording",
+            "a token count chip on the usage tab",
+            "a show password toggle on the login form",
+            "the menu logs twice",
+            "a reaped item restarts",
+            "add a message broker adapter",
+            "a token printer preview",
+            "error message wording",
+            "feat(sessions): a watch for stuck panes",
+        ];
+        for text in kept {
+            assert_eq!(
+                save(&p, &log, "demo", None, text, None).unwrap(),
+                0,
+                "{text}"
+            );
+        }
+        let n = fs::read_to_string(&f).unwrap().matches("\n- ").count();
+        assert_eq!(n, kept.len());
         let _ = fs::remove_dir_all(&root);
     }
 
