@@ -707,8 +707,7 @@ json_rows() {
       item: (if (.[46] // "-") == "-" then null else
         (.[46] | split(",")) as $s
         | {slug: $s[0], is: .[47], row: (if .[48] == "-" then null else .[48] end)}
-        + (if ($s | length) > 1 then {also: $s[1:]} else {} end)
-        + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) end),
+        + (if ($s | length) > 1 then {also: $s[1:]} else {} end) + (if (.[72] // "-") == "-" then {} else {canary: .[72]} end) end),
       by: (if (.[25] // "-") | split(",") | index("shepherd") then null
            elif .[49] != "-" then .[49] else "hand" end),
       project: (if (.[50] // "") == "" then null else .[50] end),
