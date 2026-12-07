@@ -1,6 +1,7 @@
 //! Log's Intake table: `GET /api/log/intake`, the chain event log grouped into lines
 //! (`hub_core::intake_trace`), each with the steps it took. The last read is kept in the
 //! event cache, and the URL's view narrows it here, so a keystroke re-reads nothing.
+//! `GET /api/log/intake/hours` counts the same lines by hour for Flow's intake panel.
 
 use crate::cache::EventCache;
 use axum::extract::{Query, State};
@@ -95,6 +96,18 @@ fn shown(g: &Gathered, q: &Q) -> Value {
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
     let g = s.intake.gathered(q.days()).await;
     Json(shown(&g, &q))
+}
+
+/// Flow's intake panel: the last `intake_trace::HOURS` hours of the same read, counted.
+pub async fn hours(State(s): State<Shared>) -> Json<Value> {
+    let g = s.intake.gathered(DAYS_DEFAULT).await;
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    Json(json!({
+        "hours": intake_trace::hours(&g.lines, now, intake_trace::HOURS),
+        "errors": g.errors,
+    }))
 }
 
 #[cfg(test)]

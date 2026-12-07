@@ -49,6 +49,9 @@ struct Board {
 struct Project {
     profile: String,
     project: String,
+    /// A `draft` is no move target: dispatch never starts its rows past `chore(stage)` (stages.md).
+    #[serde(default)]
+    stage: Option<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -247,6 +250,9 @@ fn board(runner: &dyn Runner, off: &BTreeSet<String>, r: &mut Review) -> Result<
         })
         .filter(|i| i.lines > 0 || i.off)
         .collect();
+    // A draft is no move target; filtered before the dedup, so a twin past draft under another
+    // profile keeps the name.
+    b.projects.retain(|p| p.stage.as_deref() != Some("draft"));
     b.projects.dedup_by(|a, b| a.project == b.project);
     r.projects = b.projects.into_iter().map(|p| p.project).collect();
     Ok(())
@@ -335,7 +341,8 @@ mod tests {
         {"profile":"work","project":"game","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":1},
         {"profile":"home","project":"quiet","inbox":0},
-        {"profile":"home","project":"game","inbox":1}],"rows":[],"done":[],
+        {"profile":"home","project":"game","inbox":1},
+        {"profile":"home","project":"sketch","stage":"draft","inbox":0}],"rows":[],"done":[],
         "inbox":{"total":4,"outbox":3,"sheets":2,"projects":[],"lines":[
         {"source":"outbox","profile":"home","text":"fix waybar chip","raw":"- [ ] fix waybar chip"},
         {"source":"outbox","profile":"home","text":"same twice #from/ar-12","raw":"- [ ] same twice #from/ar-12"},
@@ -381,7 +388,11 @@ mod tests {
         let r = read(&fake(&all_readers(Ok(KEPT))));
         assert_eq!(r.errors, Vec::<String>::new());
         assert_eq!(r.runner_on, Some(false));
-        assert_eq!(r.projects, ["agent-runtime", "game", "quiet"]);
+        assert_eq!(
+            r.projects,
+            ["agent-runtime", "game", "quiet"],
+            "a draft (sketch) is no move target"
+        );
         let rows: Vec<(&str, &str, &str, Option<&str>, bool)> = r
             .lines
             .iter()

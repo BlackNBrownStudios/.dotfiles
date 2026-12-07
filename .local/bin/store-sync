@@ -1157,7 +1157,7 @@ rollback_head() {
 # is rewritten by every wake, so two peers' commits of it conflict and stop the sync (the panes file,
 # ar-3327). They go in this clone's info/exclude, as the merge attributes go in info/attributes.
 # settings/overrides.* and bench/chain.orphans.?????? are a writer's lock or the temp file it renames (lib/settings.sh, chain.sh).
-LOCAL_ONLY=(dispatch/.wake dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
+LOCAL_ONLY=(dispatch/.wake dispatch/.wake-read dispatch/.kick dispatch/.beside-open dispatch/.pass-wait dispatch/.beside dispatch/.reap dispatch/after-pending
   'settings/overrides.*' 'bench/chain.orphans.??????')
 apply_local_excludes() {
   local ex a

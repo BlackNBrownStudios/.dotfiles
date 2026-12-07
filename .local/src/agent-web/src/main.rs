@@ -277,6 +277,7 @@ fn log_routes() -> Router<Shared> {
     Router::new()
         .route("/api/log/work", get(worklog::get))
         .route("/api/log/intake", get(intake::get))
+        .route("/api/log/intake/hours", get(intake::hours))
 }
 
 /// Every route, behind the layers each one needs.

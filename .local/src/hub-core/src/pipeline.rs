@@ -55,7 +55,7 @@ pub struct GateWait {
     pub wait_p90_min: Option<f64>,
 }
 
-/// One board's intake today: the new agent rows its cap admitted and the ones it refused.
+/// One board's intake today: the new agent rows the gate admitted and the ones it refused.
 #[derive(Serialize, Deserialize, Debug, PartialEq, Clone, Default)]
 pub struct CapRow {
     pub project: String,
