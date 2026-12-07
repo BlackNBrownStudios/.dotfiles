@@ -10,14 +10,23 @@
 # (gateway_launch), so what would refuse the start is skipped, never a failed start on every pass. route refuses
 # a candidate by it, and canary_return sends back a canary its pinned source holds by the same answer.
 source_held_why() {
-  local h="$1" m="$2" src="$3" why r
+  local h="$1" m="$2" src="$3" why
   if why=$(provider_hold_why "$src"); then echo "$why"; return 0; fi
   if ! jq -e --arg s "$src" 'any(.sources[]?; .name == $s and .room.ok == true)' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
     jq -r --arg s "$src" '[.sources[]? | select(.name == $s) | "\($s): \(.room.why)"][0] // "no source \($s) in claude-acct room --json"' <<<"$ACCT_ROWS"
     return 0
   fi
-  if [ "$(harness_launcher "$h")" != claude-cloud ] && r=$(harness_route "$h" "$m") && [ -n "$r" ] &&
-    ! why=$(claude-acct room --source "$src" --model "$r" 2>&1); then echo "$why"; return 0; fi
+  route_held_why "$h" "$m" "$src"
+}
+
+# route_held_why <harness> <model> <source> -> why the model's own route takes no start now (claude-acct room
+# --source --model: its deployment budget, its pace, or the upstream's refusal until its window resets), rc 0,
+# or nothing and rc 1. A claude-cloud launcher has no route to ask. source_held_why and the trainee ladder
+# (ladder_route_why) read it.
+route_held_why() {
+  local why r
+  if [ "$(harness_launcher "$1")" != claude-cloud ] && r=$(harness_route "$1" "$2") && [ -n "$r" ] &&
+    ! why=$(claude-acct room --source "$3" --model "$r" 2>&1); then echo "$why"; return 0; fi
   return 1
 }
 
