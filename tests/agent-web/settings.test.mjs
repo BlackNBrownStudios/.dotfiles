@@ -521,11 +521,10 @@ const intakePage = (o = {}) => page([item()], {
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
-  intake: { error: null, date: "2026-11-30", admitted: 14, refused: 42, rows: [{ project: "demo", admitted: 14, refused: 42 }] },
   ...o,
 });
 
-test("the Intake tab draws the daily cap with today's counts, the admission window, each project's intake and inbox with its own counts, and names the intake hold as the fleet switch", () => {
+test("the Intake tab draws the daily cap, the admission window, each project's intake and inbox, names the intake hold as the fleet switch and leaves today's counts to Flow", () => {
   const h = show(intakePage(), "intake");
   assert.match(h, /id="sec-set-intake">Intake <span class="n">2<\/span>/);
   assert.match(h, /Every board at once: the intake hold, the intake switch in <a href="#flow">Flow<\/a> or <code>agent-hold set intake<\/code>/);
@@ -533,15 +532,11 @@ test("the Intake tab draws the daily cap with today's counts, the admission wind
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake is on Fleet");
   assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.AQ_HELD_DAYS"/, "the queue group sits under Intake, not under a Fleet heading of its own");
   assert.match(h, /data-k="set:queue\.AQ_HELD_DAYS"/);
-  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
-  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
-});
-
-test("a counts read that failed is not zero", () => {
-  const h = show(intakePage({ intake: { error: "notes: boom", date: "", admitted: 0, refused: 0, rows: [] } }), "intake");
-  assert.match(h, /not read: today's counts: notes: boom/);
-  assert.doesNotMatch(h, /0 admitted, 0 refused/);
+  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span>/);
+  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.match(h, /refused today are on <a href="#flow">Flow<\/a>'s intake connector/);
+  assert.doesNotMatch(h, /admitted<\/th>|refused<\/th>|today \d+ admitted/, "the counts live on Flow, not here");
 });
 
 test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {

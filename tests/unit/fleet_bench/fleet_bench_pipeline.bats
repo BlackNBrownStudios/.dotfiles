@@ -96,6 +96,44 @@ bats_require_minimum_version 1.5.0
   [ "$(jq '.drift' <<<"$output")" = 2 ]
 }
 
+@test "pipeline: off the lease holder the drift reads the holder's record, never this machine's own (ar-7910)" {
+  pipeline_fixture
+  export FLEET_HOST=peer FLEET_INVENTORY="$SANDBOX/inventory.yml" FLEET_LEASE=lease-stub
+  printf 'all:\n  children:\n    fleet_workers:\n      hosts:\n        holder:\n          ansible_host: 192.0.2.1\n        peer:\n          ansible_host: 192.0.2.2\n' > "$FLEET_INVENTORY"
+  printf '#!/usr/bin/env bash\n[ "$1" = holder ] && cat "%s/holder-name"\n' "$SANDBOX" > "$SANDBOX/bin/lease-stub"
+  # This machine's own record still holds r1 in review, its move back to running made elsewhere, and x9, an
+  # item closed on another machine: two gaps the holder's record does not have.
+  jq -c '.steps |= map(if .step == "running" then .items = ["x9"] elif .step == "review" then .items = ["v1", "r1"] else . end)' "$RJSON" > "$SANDBOX/own.json"
+  printf '#!/usr/bin/env bash\ncat "${RECORD:-%s}"\n' "$SANDBOX/own.json" > "$SANDBOX/bin/steps-stub"
+  # ssh runs the command here, on the holder's record, which took every worker's events in.
+  cat > "$SANDBOX/bin/ssh" <<SH
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/ssh.log"
+while [ \$# -gt 0 ]; do case "\$1" in -o|-p) shift 2 ;; -*) shift ;; *) break ;; esac; done
+shift
+RECORD="$RJSON" exec bash -c "\$*"
+SH
+  chmod +x "$SANDBOX/bin/lease-stub" "$SANDBOX/bin/steps-stub" "$SANDBOX/bin/ssh"
+  # NEGATIVE CONTROL: this machine holds the lease, so it reads its own record, both gaps in it.
+  echo peer > "$SANDBOX/holder-name"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = 2 ]
+  [ ! -e "$SANDBOX/ssh.log" ]
+  # Another machine holds it: the holder's record, read over ssh, places every item where the queue does.
+  echo holder > "$SANDBOX/holder-name"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = 0 ]
+  run grep -c 192.0.2.1 "$SANDBOX/ssh.log"
+  assert_output 1
+  # A holder that does not answer leaves the drift unread, never this machine's 2.
+  printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
+  run "$SUBJECT" pipeline --json
+  assert_success
+  [ "$(jq '.drift' <<<"$output")" = null ]
+}
+
 @test "pipeline: an inbox line the record holds open but no inbox holds is inbox drift, and chain --check trips on it" {
   # NEGATIVE CONTROL: the record holds four lines open in the inbox step, the outbox and ## Inbox three
   pipeline_fixture
@@ -234,6 +272,59 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" pipeline
   assert_line 'doors 24h: the chain event log is unreadable'
   refute_line --regexp '^out 24h'
+}
+
+@test "pipeline: dispatch gates count the work held at each gate now and its waits over 24h, read from the chain event log (P4)" {
+  pipeline_fixture
+  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts, stage: \"dispatch\"} + $2"; }
+  {
+    ev 7200 '{action: "skipped", id: "g-1", from: "game", why: "gate=judge judge_call=0123456789ab"}'
+    ev 3600 '{action: "skipped", id: "g-1", from: "game", why: "gate=judge judge_call=ba9876543210"}'
+    ev 5400 '{action: "skipped", id: "g-2", from: "game", why: "gate=load"}'
+    ev 3600 '{action: "started", id: "g-2", from: "game"}'
+    ev 9000 '{action: "item-added", id: "g-3", item: "it-1", from: "game"}'
+    ev 3000 '{action: "skipped", item: "it-1", from: "game", why: "gate=load"}'
+    ev 1800 '{action: "skipped", id: "g-3", from: "game", why: "gate=room"}'
+    ev 100000 '{action: "skipped", id: "g-4", from: "game", why: "gate=load"}'
+    ev 90000 '{action: "started", id: "g-4", from: "game"}'
+    ev 4000 '{action: "skipped", id: "g-5", from: "game", why: "gate=hold"}'
+    ev 2000 '{action: "dropped", id: "g-5", from: "game"}'
+    ev 1000 '{action: "started", id: "g-6", from: "game"}'
+    ev 3000 '{action: "skipped", id: "g-8", from: "game", why: "gate=hold"}'
+    ev 2500 '{action: "item-set", id: "g-8", from: "game"}'
+    ev 1000 '{action: "item-moved", id: "g-8", from: "game"}'
+    ev 500 '{action: "skipped", stage: "intake", id: "g-9", from: "game", why: "gate=cap"}'
+    echo 'not json'
+  } > "$BENCH_INGEST"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" %s %s %s\n' \
+    "'{\"date\":\"$(date -d "@$T0" +%F)\",\"project\":\"game\",\"cap\":10,\"admitted\":4,\"refused\":1}'" \
+    "'{\"date\":\"$(date -d "@$T0" +%F)\",\"project\":\"app\",\"cap\":10,\"admitted\":2,\"refused\":3}'" \
+    "'{\"date\":\"$(date -d "@$((T0 - 86400))" +%F)\",\"project\":\"game\",\"cap\":10,\"admitted\":9,\"refused\":9}'" > "$SANDBOX/bin/cap-stub"
+  chmod +x "$SANDBOX/bin/cap-stub"
+  export BENCH_INTAKE_CMD=cap-stub
+  run "$SUBJECT" pipeline --json
+  assert_success
+  # g-1's second judge skip continues its wait; it-1 joins g-3 through item-added; g-4 ended before the window; g-6 was never held;
+  # g-8's item-set is no move, so its wait ends at item-moved; g-9's skip is another stage's, no gate
+  assert_equal "$(jq -c '.stages[] | select(.stage == "dispatch") | .gates' <<<"$output")" \
+    '[{"gate":"judge","held":1,"oldest_min":120,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"room","held":1,"oldest_min":30,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"hold","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":33,"wait_p90_min":33},{"gate":"load","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":20,"wait_p90_min":20}]'
+  assert_equal "$(jq -c '.stages[] | select(.stage == "intake") | .cap_today' <<<"$output")" \
+    "{\"date\":\"$(date -d "@$T0" +%F)\",\"admitted\":6,\"refused\":4,\"rows\":[{\"project\":\"app\",\"admitted\":2,\"refused\":3},{\"project\":\"game\",\"admitted\":4,\"refused\":1}]}"
+  run "$SUBJECT" pipeline
+  assert_line 'dispatch gates: judge 1 held oldest 2h; room 1 held oldest 30m; hold 0 held, 2 waits ended 24h p50 33m p90 33m; load 0 held, 2 waits ended 24h p50 20m p90 20m'
+  # NEGATIVE CONTROL: with no skipped event the list is empty and the line is gone, not an error
+  jq -c 'select(.action != "skipped")' "$BENCH_INGEST" 2>/dev/null > "$SANDBOX/kept" || :
+  mv "$SANDBOX/kept" "$BENCH_INGEST"
+  export BENCH_INTAKE_CMD=false
+  run "$SUBJECT" pipeline --json
+  assert_success
+  assert_equal "$(jq -c '[.stages[] | select(.stage == "dispatch" or .stage == "intake") | .gates // .cap_today]' <<<"$output")" '[null,[]]'
+  run "$SUBJECT" pipeline
+  refute_line --partial 'dispatch gates'
+  # an unreadable log is null and says so
+  rm "$BENCH_INGEST"
+  run "$SUBJECT" pipeline
+  assert_line 'dispatch gates: the chain event log is unreadable'
 }
 
 @test "pipeline: loops, exits and each arrow's forward moves are counted per registry id over the last 24h of the record (P3)" {
