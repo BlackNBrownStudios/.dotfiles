@@ -363,13 +363,11 @@ pub const TABS: [Tab; 15] = [
     },
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
-    // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
-    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Intake's gates are Flow's intake
-    // link, and dispatch's settings and each project's dispatch, share and focus are Flow's dispatch
-    // link (2026-12-07). home-config's app flags
-    // are Releases' Flags (2026-12-02, P1 of i-want-to-fully-distributed-anchor.md). Switches and Watches are the live state
-    // that has a writer of its own (holds, the pause, the machine mode, a Sentinel watch's pause:
-    // `hub_core::settings_live`), which the page reads and calls.
+    // the `settings` CLI is the one writer). Fleet draws the registry groups whose
+    // `settings_page::inner_of` is `fleet`, pace first; intake's and dispatch's are Flow's link
+    // panels (`gates`, `controls`), and home-config's app flags are Releases' Flags. Switches and
+    // Watches are the live state that has a writer of its own (holds, the pause, the machine mode, a
+    // Sentinel watch's pause: `hub_core::settings_live`), which the page reads and calls.
     Tab {
         id: "settings",
         site: "agents",
@@ -656,8 +654,7 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-intake", "flow", "gates"),
     ("settings", "set-intake", "flow", "gates"),
     ("settings", "intake", "flow", "gates"),
-    // Settings' Projects inner tab and Fleet's dispatch groups went to Flow's dispatch link, as
-    // intake's did (2026-12-07, the human: "are headers and dispatch controls not finished yet?").
+    // Settings' Projects inner tab and Fleet's dispatch groups are Flow's dispatch link panel.
     ("settings", "settings-projects", "flow", "controls"),
     ("settings", "set-projects", "flow", "controls"),
     ("settings", "projects", "flow", "controls"),

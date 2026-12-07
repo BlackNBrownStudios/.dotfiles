@@ -732,8 +732,6 @@ fn intakes_gates_are_flows_and_settings_has_no_intake() {
 
 #[test]
 fn dispatchs_controls_are_flows_and_settings_has_no_projects() {
-    // The human, 2026-12-07: "are headers and dispatch controls not finished yet?" Dispatch's
-    // controls went where intake's did (#4853).
     let set = resolve("settings").unwrap();
     let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
     assert_eq!(ids, ["fleet", "switches", "watches"]);

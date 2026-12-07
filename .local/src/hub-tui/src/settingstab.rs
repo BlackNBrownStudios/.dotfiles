@@ -133,22 +133,12 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The inner panels on Flow (`flowgates::PANELS`' links); a group with any other inner is Fleet's.
-const ON_FLOW: [&str; 2] = ["intake", "dispatch"];
-
-/// The registry groups the `inner` panel draws, by `Group::inner`, as agent-web splits them: Flow's
-/// intake or dispatch panel, or Fleet (every other): each one's heading, table and the notes of the
-/// settings that carry one (a stale override, an unreadable value).
+/// The registry groups the `inner` panel draws (`fleet`, or Flow's `intake` or `dispatch`), by
+/// `Group::inner` (`settings_page::inner_of`), as agent-web splits them: each one's heading, table
+/// and the notes of the settings that carry one (a stale override, an unreadable value).
 pub(crate) fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    let fleet = |g: &&Group| !ON_FLOW.contains(&g.inner);
-    for g in page.groups.iter().filter(|g| {
-        if inner == "fleet" {
-            fleet(g)
-        } else {
-            g.inner == inner
-        }
-    }) {
+    for g in page.groups.iter().filter(|g| g.inner == inner) {
         out.extend(group(g, p, w));
     }
     out
@@ -404,6 +394,7 @@ mod tests {
             groups: vec![Group {
                 id: "pace".into(),
                 title: Shown::name("Pace"),
+                inner: "fleet",
                 items: vec![
                     item(
                         "pace.BURN_OVER_PCT",
@@ -414,7 +405,6 @@ mod tests {
                     ),
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
                 ],
-                ..Group::default()
             }, Group {
                 id: "dispatch".into(),
                 title: Shown::name("Dispatch"),

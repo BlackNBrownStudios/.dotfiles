@@ -62,7 +62,7 @@ const item = (o) => ({
 const page = (items, o = {}) => ({
   error: null,
   tally: { total: items.length, overridden: 1, windows: 0, next_end: null, next_end_text: "", stale: 0, unreadable: 0, stale_days: 14, window_max_days: 7 },
-  groups: [{ id: "pace", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
+  groups: [{ id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items }], projects: { error: null, rows: [] }, ...o,
 });
 const KEY = "pace.PACE_SLACK_PCT";
 // `arg` is the inner tab shown: only it is drawn.
@@ -583,7 +583,7 @@ test("a refused write shows the server's words under its section, and a section 
 
 const intakePage = (o = {}) => page([item()], {
   groups: [
-    { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
+    { id: "pace", inner: "fleet", title: { role: "title", text: "Pace" }, items: [item()] },
     { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],

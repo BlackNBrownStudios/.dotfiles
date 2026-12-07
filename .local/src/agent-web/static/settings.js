@@ -164,11 +164,10 @@ async function settingsPromote(key) {
   settingsRefresh();
 }
 
-// The groups a Flow link draws (hub_core::settings_page::Group::inner) are Flow's: intake's
-// (flow-intake.js) and dispatch's (flow-dispatch.js).
-const SETTINGS_ON_FLOW = ["intake", "dispatch"];
+// Fleet draws the groups whose inner (hub_core::settings_page::inner_of) is fleet; intake's and
+// dispatch's are Flow's link panels (flow-intake.js, flow-dispatch.js).
 function settingsBody(d) {
-  return settingsTally(d) + d.groups.filter((g) => !SETTINGS_ON_FLOW.includes(g.inner)).map((g) =>
+  return settingsTally(d) + d.groups.filter((g) => g.inner === "fleet").map((g) =>
     secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("");
 }
 
