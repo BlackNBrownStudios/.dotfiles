@@ -202,6 +202,21 @@ put() {
   assert_output f
 }
 
+@test "ahead counts 0 for a squash of a pure insertion the base had shifted down (ar-7881)" {
+  # A -U0 insertion has no old line to find, so git apply puts it at its old line number; merge-file places it.
+  local g
+  squash_repo
+  { seq 8; echo NEW; seq 9 12; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'feat insert'
+  "${g[@]}" checkout -q -b base origin/main 2>/dev/null
+  { printf 'a\nb\nc\n'; seq 12; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'main top'
+  { printf 'a\nb\nc\n'; seq 8; echo NEW; seq 9 12; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'feat insert (#9)'
+  { printf 'a\nb\nc\n'; seq 8; echo NEW; seq 9 12; echo end; } > "$SANDBOX/wt/f"; "${g[@]}" commit -q -am 'main end'
+  "${g[@]}" push -q origin base:main 2>/dev/null
+  "${g[@]}" checkout -q feat/x; "${g[@]}" fetch -q origin
+  run ahead_paths "$SANDBOX/wt" origin/main
+  assert_output ''
+}
+
 @test "ahead counts 0 for a squash behind many base commits to its file, under pipefail (ar-7881)" {
   # fleet-sessions runs with pipefail: a reader that stopped at the squash SIGPIPEd git patch-id once the older
   # commits to the file filled its output buffer, and the landed squash read ahead.

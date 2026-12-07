@@ -128,12 +128,14 @@ WP_DIFF0=(-U0 --binary --no-renames --no-ext-diff --no-textconv --no-color)
 patch_landed() {
   local top="$1" base="$2" p="$4" mb fwd rev ids id c
   local -a g=(git -C "$top" --literal-pathspecs) o=("${WP_DIFF0[@]}")
+  # One list for every merge base, and none to read when no base commit touches the path.
+  ids="$("${g[@]}" log -p "${o[@]}" --first-parent --topo-order --diff-merges=first-parent --format='commit %H' \
+    "HEAD..$base" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null)"
+  [ -n "$ids" ] || return 1
   while read -r mb; do
     fwd="$("${g[@]}" diff "${o[@]}" "$mb" HEAD -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1)"
     [ -n "$fwd" ] || continue
     rev="$("${g[@]}" diff "${o[@]}" HEAD "$mb" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null | cut -d' ' -f1)"
-    ids="$("${g[@]}" log -p "${o[@]}" --first-parent --topo-order --diff-merges=first-parent --format='commit %H' \
-      "HEAD..$base" -- "$p" 2>/dev/null | git -C "$top" patch-id --stable 2>/dev/null)"
     # Newest first: a reversal met before a match means the base took the change back out.
     while read -r id c; do
       [ "$id" != "$rev" ] || break
@@ -143,20 +145,33 @@ patch_landed() {
   return 1
 }
 
-# patch_at <top> <commit> <merge base> <path>: exit 0 when the branch's change to <path> (merge base to HEAD, no
-# context), applied to <commit>'s first parent, gives exactly <commit>'s <path>. A base commit that made the same
-# text change on another line of the file fails it, as that line on the base still holds the old text.
+# patch_at <top> <commit> <merge base> <path>: exit 0 when the branch's change to <path> (merge base to HEAD), put on
+# <commit>'s first parent, gives exactly <commit>'s <path>, and <commit> has HEAD's mode there when the branch changed
+# it. A base commit that made the same text change on another line fails, as that line on the base still holds the
+# old text. Two ways to put it, either one enough: a 3-way merge-file, which places a pure insertion the base has
+# shifted, and the -U0 patch through git apply, which takes an edit next to one the base made (merge-file conflicts).
+# Both run outside any repo and any user or system config (apply.whitespace, autocrlf), in a scratch dir.
 patch_at() {
-  local top="$1" c="$2" mb="$3" p="$4" d want got='' rc=1
+  local top="$1" c="$2" mb="$3" p="$4" d want got rc=1 m_mb m_head
+  local -a g=(git -C "$top" --literal-pathspecs) iso=(env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE
+    GIT_CONFIG_NOSYSTEM=1 GIT_CONFIG_GLOBAL=/dev/null)
+  m_mb="$("${g[@]}" ls-tree "$mb" -- "$p" 2>/dev/null | cut -d' ' -f1)"
+  m_head="$("${g[@]}" ls-tree HEAD -- "$p" 2>/dev/null | cut -d' ' -f1)"
+  [ "$m_mb" = "$m_head" ] || [ "$("${g[@]}" ls-tree "$c" -- "$p" 2>/dev/null | cut -d' ' -f1)" = "$m_head" ] || return 1
+  want="$(git -C "$top" rev-parse -q --verify "$c:$p" 2>/dev/null)"
   d="$(mktemp -d)" || return 1
   mkdir -p "$d/t/$(dirname -- "$p")"
-  if git -C "$top" cat-file -e "$c^:$p" 2>/dev/null; then git -C "$top" cat-file blob "$c^:$p" >"$d/t/$p"; fi
-  want="$(git -C "$top" rev-parse -q --verify "$c:$p" 2>/dev/null)"
-  # git apply runs outside any repo: no caller GIT_DIR, and no discovery above the scratch dir.
-  if git -C "$top" --literal-pathspecs diff "${WP_DIFF0[@]}" "$mb" HEAD -- "$p" >"$d/patch" \
-    && (cd "$d/t" && env -u GIT_DIR -u GIT_WORK_TREE -u GIT_INDEX_FILE GIT_CEILING_DIRECTORIES="$d" \
-      git apply --unidiff-zero ../patch) 2>/dev/null; then
-    # The repo's own hash, so a sha256 repo compares like for like.
+  # A side that lacks the path is an empty file to merge-file; to git apply the parent's file is simply absent.
+  git -C "$top" cat-file blob "$c^:$p" >"$d/parent" 2>/dev/null && cp -- "$d/parent" "$d/t/$p"
+  git -C "$top" cat-file blob "$mb:$p" >"$d/mb" 2>/dev/null
+  git -C "$top" cat-file blob "HEAD:$p" >"$d/head" 2>/dev/null
+  # The repo's own hash, so a sha256 repo compares like for like.
+  if [ -n "$want" ] && "${iso[@]}" git merge-file -p "$d/parent" "$d/mb" "$d/head" >"$d/merged" 2>/dev/null \
+    && [ "$(git -C "$top" hash-object --no-filters -- "$d/merged" 2>/dev/null)" = "$want" ]; then
+    rc=0
+  elif "${g[@]}" diff "${WP_DIFF0[@]}" "$mb" HEAD -- "$p" >"$d/patch" \
+    && (cd "$d/t" && "${iso[@]}" GIT_CEILING_DIRECTORIES="$d" git apply --unidiff-zero --whitespace=nowarn ../patch) 2>/dev/null; then
+    got=''
     [ ! -f "$d/t/$p" ] || got="$(git -C "$top" hash-object --no-filters -- "$d/t/$p" 2>/dev/null)"
     [ "$got" != "$want" ] || rc=0
   fi
