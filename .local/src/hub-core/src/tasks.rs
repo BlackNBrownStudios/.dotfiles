@@ -26,6 +26,9 @@ pub struct Project {
     pub project: String,
     pub dir: String,
     pub version: Option<String>,
+    /// Its maturity stage (notes-cli `projects::stage_of`); `None` with no stage tag, or from a
+    /// notes that predates it. A picker that files work leaves a `draft` out (stages.md).
+    pub stage: Option<String>,
     pub open: usize,
     /// The agent sheet's rows on its board, the AGENTS chip's (notes-cli
     /// `board::FeedRow::on_agent_board`): the tiers line's Today.

@@ -13,9 +13,11 @@ SCOUT_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # trainee_manifests and trainee_file_ok: the files a trainee's sandbox may change, the floor's own rule.
 # shellcheck source=../src/fleet-dispatch/lib/trainee.sh
 . "$SCOUT_BIN/../src/fleet-dispatch/lib/trainee.sh"
+# shellcheck source=../lib/dotfiles-repos.sh
+. "$SCOUT_BIN/../lib/dotfiles-repos.sh"
 
 CONF="${LINT_SCOUT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/lint-scout/scout.conf}"
-REPO="${LINT_SCOUT_REPO:-$HOME/.dotfiles}"
+REPO="${LINT_SCOUT_REPO:-$PUB}"
 STATE="${LINT_SCOUT_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/agentctl/lint-scout}"
 SHELLCHECK="${LINT_SCOUT_SHELLCHECK:-shellcheck}"
 DISPATCH="${LINT_SCOUT_DISPATCH:-fleet-dispatch}"

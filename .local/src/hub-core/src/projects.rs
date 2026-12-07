@@ -389,20 +389,39 @@ pub fn machine_profile(runner: &dyn Runner) -> String {
 
 /// The projects a task may be queued for, through the registry: a `paths` value agent-queue
 /// takes as `--project` (`queue::is_slug`), less the work projects a machine on profile
-/// `machine` does not list.
-pub fn queueable(reg: &project_map::Registry, machine: &str) -> Vec<String> {
+/// `machine` does not list, and less `drafts` ([`draft_names`]).
+pub fn queueable(reg: &project_map::Registry, machine: &str, drafts: &[String]) -> Vec<String> {
     let mut names = reg.path_projects();
-    names.retain(|p| crate::queue::is_slug(p) && reg.project_visible(p, machine));
+    names.retain(|p| {
+        crate::queue::is_slug(p) && reg.project_visible(p, machine) && !drafts.contains(p)
+    });
+    names
+}
+
+/// The project names whose every card is a `draft`, whose rows dispatch never starts past
+/// `chore(stage)` (stages.md): no picker that files or queues work offers one. A name with one
+/// card past draft under another profile is kept.
+pub fn draft_names(cards: &[Card]) -> Vec<String> {
+    let mut names: Vec<String> = (cards.iter())
+        .filter(|c| c.stage == "draft")
+        .filter(|c| (cards.iter()).all(|o| o.name != c.name || o.stage == "draft"))
+        .map(|c| c.name.clone())
+        .collect();
+    names.dedup();
     names
 }
 
 /// `queueable` for this machine, from the registry at `paths::map_path()`; empty when it cannot be read,
 /// with the reason on stderr (the server's journal).
-pub fn queueable_here(runner: &dyn Runner) -> Vec<String> {
+pub fn queueable_here(runner: &dyn Runner, drafts: &[String]) -> Vec<String> {
     // The machine's profile does not change while a server runs, so notes is asked once.
     static MACHINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     match project_map::Registry::from_path(&agent_core::paths::map_path()) {
-        Some(reg) => queueable(&reg, MACHINE.get_or_init(|| machine_profile(runner))),
+        Some(reg) => queueable(
+            &reg,
+            MACHINE.get_or_init(|| machine_profile(runner)),
+            drafts,
+        ),
         None => {
             eprintln!(
                 "queueable projects: cannot read {}",
@@ -561,7 +580,10 @@ impl crate::table::Row for Card {
         "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait",
         "queued", "shipped", "oldest",
     ];
-    const STATES: &'static [&'static str] = &["all", "in flight", "waiting"];
+    /// `projects` first, the view the table opens on: every project but a draft, whose rows
+    /// dispatch never starts beyond its `chore(stage)` (stages.md). `drafts` is one chip away, the
+    /// Prefix+p popup's `d`, and `all` last keeps every project.
+    const STATES: &'static [&'static str] = &["projects", "in flight", "waiting", "drafts", "all"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
@@ -607,10 +629,16 @@ impl crate::table::Row for Card {
         }
     }
 
+    fn in_default(&self) -> bool {
+        self.stage != "draft"
+    }
+
     fn in_state(&self, s: &str) -> bool {
         match s {
-            "in flight" => self.in_flight(),
-            "waiting" => self.waiting > 0,
+            "in flight" => self.in_default() && self.in_flight(),
+            "waiting" => self.in_default() && self.waiting > 0,
+            "drafts" => !self.in_default(),
+            "all" => true,
             _ => false,
         }
     }
