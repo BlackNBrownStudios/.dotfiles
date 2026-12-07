@@ -3,9 +3,9 @@
 // shared renderers (web-kit kb-ui.js, which ui.js takes) replace: a record list (<ul>, <li>: `tblRec`), an error block
 // (class="err": `errPanel`) and a fold (<details>: `fold`, `cfold`, `pfold`). The migration is
 // done, so the allowance is zero (the sweep reads the literal markup, so a node built with
-// createElement is for review to catch): a new tab that builds one fails here. Two files are exempt by
-// kind, ui.js because readPanel draws its own down panel, and md.js because it turns the human's own
-// markdown into HTML, where a list is the content and not a record. Run by `node --test` from
+// createElement is for review to catch): a new tab that builds one fails here. One file is exempt by
+// kind, md.js, because it turns the human's own markdown into HTML, where a list is the content and
+// not a record. Run by `node --test` from
 // tests/unit/agent_web_queue.bats. The Rust side is hub-core's display.rs (`no_prose_field_is_a_string`),
 // the live side `comms-lint report` on the `ui` channel.
 import { test } from "node:test";
@@ -16,10 +16,14 @@ import vm from "node:vm";
 
 const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
 
-const EXEMPT = new Set(["ui.js", "md.js"]);
+const EXEMPT = new Set(["md.js"]);
 const SHAPES = {
   list: [/<(?:ul|li)[\s>]/g, "tblRec"],
   err: [/class=["'][^"']*\berr\b/g, "errPanel"],
+  // The old error block: a panel with the down border, one per tab (ui.md rule 16, finding 21).
+  down: [/\bpanel down\b/g, "errPanel (readPanel before a first read, stalePanel over a kept one)"],
+  // A list of errors mapped by hand, which drifted to a card-less look in triage.js: errPanels.
+  errlist: [/\.map\(\(?\w+\)?\s*=>\s*errPanel\(/g, "errPanels"],
   fold: [/<details[\s>]/g, "fold"],
 };
 
@@ -50,11 +54,11 @@ test("agent-web's scripts hold no hand-built list, error block or fold", () => {
   assert.deepEqual(verdict(files()), []);
 });
 
-test("negative control: a list, an error block and a fold added to a script are refused", () => {
+test("negative control: a list, an error block, a down panel, a hand-mapped error list and a fold added to a script are refused", () => {
   const real = files();
-  const edited = { ...real, "queue.js": real["queue.js"] + '\nconst x = `<ul><li>${a}</li></ul><div class="err">${e}</div><details><summary>s</summary></details>`;\n' };
+  const edited = { ...real, "queue.js": real["queue.js"] + '\nconst x = `<ul><li>${a}</li></ul><div class="err">${e}</div><details><summary>s</summary></details><div class="panel down">${e}</div>${errs.map((e) => errPanel(e)).join("")}`;\n' };
   const bad = verdict(edited);
-  assert.equal(bad.length, 3, bad.join("\n"));
+  assert.equal(bad.length, 5, bad.join("\n"));
   assert.ok(bad.every((b) => b.startsWith("queue.js")));
 });
 
@@ -80,10 +84,16 @@ test("errPanel escapes its text and carries its card, tag, id and class", () => 
   assert.equal(run('errPanel("x", { tag: "span", cls: "msg" })'), '<span class="msg err">x</span>');
 });
 
-test("readPanel is the down panel for an error and the wait word otherwise", () => {
+test("readPanel is the error card for a failed first read and the wait word otherwise", () => {
   const run = ui();
-  assert.equal(run('readPanel("boom <1>", "Loading...")'), '<div class="panel down">boom &lt;1&gt;</div>');
+  assert.equal(run('readPanel("boom <1>", "Loading...")'), '<div class="kb-card err">boom &lt;1&gt;</div>');
   assert.equal(run('readPanel(null, "Loading...")'), '<div class="empty">Loading...</div>');
+});
+
+test("stalePanel says a re-read failed over what is kept, and is nothing when the read was good", () => {
+  const run = ui();
+  assert.equal(run('stalePanel("HTTP <502>")'), '<div class="kb-card err">Last read kept, not read again: HTTP &lt;502&gt;</div>');
+  assert.equal(run("stalePanel(null)"), "");
 });
 
 test("fold draws its class, key, id, state and summary attributes in one order", () => {
@@ -98,4 +108,17 @@ test("tblRec draws each record as a row of cells, a row's own class kept, cells 
   const run = ui();
   assert.equal(run('tblRec([["<b>a</b>", "x"], { cells: ["c"], cls: "warn" }], "o-steps")'),
     '<table class="rec o-steps"><tr><td><b>a</b></td><td>x</td></tr><tr class="warn"><td>c</td></tr></table>');
+});
+
+// One reader of the action table (dashboards rule 8): actbar.js's abLoad reads GET /api/action and
+// every page asks it (abLoad, abRow), so no second copy of the rows can disagree with the bar's.
+const actionReaders = (all) => Object.entries(all).filter(([, src]) => /\bapi\(\s*["'`]\/api\/action["'`]\s*\)/.test(src)).map(([n]) => n);
+
+test("GET /api/action has one reader, actbar.js abLoad", () => {
+  assert.deepEqual(actionReaders(files()), ["actbar.js"]);
+});
+
+test("negative control: a second reader of the action table is found", () => {
+  const real = files();
+  assert.deepEqual(actionReaders({ ...real, "ui.js": real["ui.js"] + '\nconst t = () => api("/api/action");\n' }), ["actbar.js", "ui.js"]);
 });

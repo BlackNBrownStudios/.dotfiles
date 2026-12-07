@@ -192,7 +192,7 @@ test("a firing row shows its owner as a link to its queue item, and opens what t
 
 test("a source that failed is an error line, and nothing firing says so", () => {
   const h = show(data({ tone: "neutral", firing: [], rows: [], table: { ...table, total: 0, shown: 0 }, errors: ["watches: no such dir"] }));
-  assert.match(h, /<div class="panel down"><div>watches: no such dir<\/div><\/div>/);
+  assert.match(h, /<div class="kb-card err">watches: no such dir<\/div>/);
   assert.match(h, /Nothing is firing\./);
   assert.match(h, /cchip ">NO DATA<\/span>/);
 });
@@ -216,7 +216,7 @@ test("fixes: open rows lead with their ticket, then outcome, red, run, PR, CI an
 
 test("fixes: a failed read says so, never an empty list, and the open ones draw the page they are sent with its pager", async () => {
   const failed = run(`alertsFixes(${JSON.stringify(data({ fixes: { open: [], settled: [], summary: "" }, errors: ["fleet-bench reds: exit 1"] }))})`);
-  assert.match(failed, /<h2 class="sec bad">Fixes<\/h2><\/summary><div class="panel down">not read: the fixes\.<\/div>/);
+  assert.match(failed, /<h2 class="sec bad">Fixes<\/h2><\/summary><div class="kb-card err">not read: the fixes\.<\/div>/);
   assert.ok(!failed.includes("No red was queued"));
   // Page 2 of 2 of 53 open: the head counts every open fix, the rows are the page.
   const sent = Array.from({ length: 3 }, (_, i) => fix(`ar-${50 + i}`, "queued"));
@@ -328,7 +328,7 @@ const press = (attrs) => {
 
 test("Sentinel's and the pager's controls are the table's rows, each posted with its confirm after the asks it words", async () => {
   ctx.actionRowsSet = ACTION_ROWS;
-  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
   const pending = [{ at: "2026-11-30T20:01:02-08:00", priority: "high", title: { role: "title", text: "Sentinel: spend" } }];
   const mine = [alert("playground-nightly", { pr_url: "https://github.com/Kblack0610/.dotfiles/pull/1170" })];
   const page = data({ pending, firing: mine, rows: mine });
@@ -372,12 +372,12 @@ test("Sentinel's and the pager's controls are the table's rows, each posted with
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(posted.shift(), ["/api/action/resolve", { target: "playground-nightly", pr: "Kblack0610/.dotfiles#1170", confirm: true }]);
   assert.equal(run("alAct.open"), "", "a sent Resolve closes its form");
-  run("alst.sel = null; actionRows = null");
+  run("alst.sel = null; AB.rows = null");
 });
 
 test("a refused action shows the server's words under its control, and Keep it drops an ask", async () => {
   ctx.actionRowsSet = ACTION_ROWS;
-  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
   ctx.fetch = async (url, o) => (o?.method === "POST"
     ? { ok: false, status: 400, statusText: "Bad Request", headers: { get: () => "text/plain" }, text: async () => "watch-companion-loop: no watch named gone" }
     : { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() });
@@ -390,13 +390,13 @@ test("a refused action shows the server's words under its control, and Keep it d
   press({ "data-al-keep": "" });
   assert.equal(run("alAct.ask"), "");
   // With the table unread, no control is drawn.
-  run("actionRows = null");
+  run("AB.rows = null");
   assert.doesNotMatch(show(data()), /data-act=/);
 });
 
 test("Resolve with no PR typed neither asks nor posts: it says what to give and keeps the form open", async () => {
   ctx.actionRowsSet = ACTION_ROWS;
-  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  run("AB.rows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
   const posted = [];
   ctx.fetch = async (url, o) => {
     if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
@@ -419,5 +419,19 @@ test("Resolve with no PR typed neither asks nor posts: it says what to give and 
   press({ "data-act": "resolve", "data-at": "disk" });
   await new Promise((r) => setTimeout(r, 0));
   assert.deepEqual(posted, [["/api/action/resolve", { target: "disk", pr: "o/r#7", confirm: true }]]);
-  run("actionRows = null; alAct.open = ''; alAct.pr = ''");
+  run("AB.rows = null; alAct.open = ''; alAct.pr = ''");
+});
+
+test("a failed read of the action table says so once in the head, where every button needs it; a good read takes it off", () => {
+  const mine = [alert("playground-nightly")];
+  run("AB.rows = null; AB.err = 'Could not read action (HTTP 502): gone'");
+  const h = show(data({ firing: mine, rows: mine }));
+  assert.equal((h.match(/Actions not read: Could not read action \(HTTP 502\): gone/g) || []).length, 1, "said once, never per row");
+  assert.match(h.slice(0, h.indexOf('<div id="al-stale">')), /Actions not read/, "in the head, seen on every inner tab, not only over Watches");
+  assert.doesNotMatch(h, /data-act="recheck"/, "no button without its row");
+  // NEGATIVE CONTROL: with the rows read, nothing is said.
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("AB.rows = actionRowsSet; AB.err = null");
+  assert.doesNotMatch(show(data({ firing: mine, rows: mine })), /Actions not read/);
+  run("AB.rows = null");
 });
