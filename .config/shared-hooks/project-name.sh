@@ -117,18 +117,22 @@ project_spellings() {
   jq -r "$_PN_JQ_DEFS"' _pn_pairs | @tsv' "$map_file" 2>/dev/null || true
 }
 
-# project_code_index_json -> every row-id code as one {"<code>": "<project>"} object, the first tracker
-# naming a code winning, for a jq program that reads many ids in one pass (reconcile_epics' `--slurpfile home`).
+# _PN_CODE_INDEX: the map -> every row-id code as one {"<code>": "<project>"} object, the first tracker naming a code winning.
+_PN_CODE_INDEX='reduce (.trackers // {} | to_entries[] | select(.value | objects | .code | strings) | [.value.code, .key]) as $p
+  ({}; if has($p[0]) then . else .[$p[0]] = $p[1] end)'
+
+# project_code_index_json -> _PN_CODE_INDEX, for a jq program that reads many ids in one pass (reconcile_epics' `--slurpfile home`).
 project_code_index_json() {
   local map_file; map_file="$(project_map_file)"
   [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || { echo '{}'; return 0; }
-  jq -c 'reduce (.trackers // {} | to_entries[] | select(.value | objects | .code | strings) | [.value.code, .key]) as $p
-    ({}; if has($p[0]) then . else .[$p[0]] = $p[1] end)' "$map_file" 2>/dev/null || echo '{}'
+  jq -c "$_PN_CODE_INDEX" "$map_file" 2>/dev/null || echo '{}'
 }
 
 # project_of_code <code> -> the project whose row ids carry <code> (`ar` -> agent-runtime), or "".
 project_of_code() {
-  jq -r --arg c "$1" '.[$c] // empty' <<<"$(project_code_index_json)" 2>/dev/null || true
+  local map_file; map_file="$(project_map_file)"
+  [ -f "$map_file" ] && command -v jq >/dev/null 2>&1 || return 0
+  jq -r --arg c "$1" "$_PN_CODE_INDEX"' | .[$c] // empty' "$map_file" 2>/dev/null || true
 }
 
 # plan_epic_project <plan file> -> the project whose row code the plan's `epic: <code>-<N>` line
