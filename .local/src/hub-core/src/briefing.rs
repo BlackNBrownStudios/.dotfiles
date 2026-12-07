@@ -472,10 +472,8 @@ fn sessions(i: &Inputs) -> Area {
             link: "#sessions",
         };
     }
-    let c = &i.state["counts"];
-    let n = |k: &str| c[k].as_u64().unwrap_or(0);
-    // Need you is the sessions Home's Needs you lists (`Waiting::sessions`), the Sessions card's
-    // number, not the raw NEEDS bucket (ar-8059).
+    let n = |k: &str| i.state["counts"][k].as_u64().unwrap_or(0);
+    // Need you is Home's (`Waiting::sessions`), the Sessions card's, never the NEEDS bucket (ar-8059).
     let mut line = format!(
         "{} working, {} need you, {} stalled",
         n("WORKING"),

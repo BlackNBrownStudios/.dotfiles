@@ -263,6 +263,39 @@ fn warn_first(mut c: Card, head: &str, rows: Vec<First>) -> Card {
     c
 }
 
+/// A Sessions row to look at first: a session Home says needs you (Red, "need you") or a stalled
+/// one (Warn, its bucket), linked to its session page.
+fn session_first(r: &crate::session_table::SessionRow, waiting: bool) -> First {
+    let level = if waiting { Level::Red } else { Level::Warn };
+    let idle = r
+        .idle_min
+        .map(|m| format!(", idle {m}m"))
+        .unwrap_or_default();
+    let id = if r.target.is_empty() {
+        &r.session_id
+    } else {
+        &r.target
+    };
+    row(
+        if r.task.is_empty() {
+            r.key.clone()
+        } else {
+            r.task.clone()
+        },
+        format!(
+            "{} - {}{idle}",
+            r.project,
+            if waiting {
+                "need you".into()
+            } else {
+                r.bucket.to_lowercase()
+            }
+        ),
+        level,
+        Some(Link::to(crate::links::Kind::Session, id.clone())),
+    )
+}
+
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first. Need you is Home's: the
 /// live rows whose target a Needs you row stands for (`Home::waiting_sessions`, `waits`), so it
 /// reads what the Needs you card's Sessions part reads, never the raw NEEDS bucket, which keeps a
@@ -322,36 +355,7 @@ pub fn sessions(
             .filter(|r| !r.done && r.bucket == "STALLED")
             .map(|r| (r, false)),
     );
-    let c = c.first(look.map(|(r, waiting)| {
-        let level = if waiting { Level::Red } else { Level::Warn };
-        let idle = r
-            .idle_min
-            .map(|m| format!(", idle {m}m"))
-            .unwrap_or_default();
-        let id = if r.target.is_empty() {
-            &r.session_id
-        } else {
-            &r.target
-        };
-        row(
-            if r.task.is_empty() {
-                r.key.clone()
-            } else {
-                r.task.clone()
-            },
-            format!(
-                "{} - {}{idle}",
-                r.project,
-                if waiting {
-                    "need you".into()
-                } else {
-                    r.bucket.to_lowercase()
-                }
-            ),
-            level,
-            Some(Link::to(crate::links::Kind::Session, id.clone())),
-        )
-    }));
+    let c = c.first(look.map(|(r, waiting)| session_first(r, waiting)));
     // Not `error`, which would drop every figure of the card (`widget_doc::figures`) while only
     // Need you is unknown; its NOT_READ part is no figure already.
     match waits {

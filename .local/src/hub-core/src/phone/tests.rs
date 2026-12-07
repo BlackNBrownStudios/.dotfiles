@@ -449,7 +449,6 @@ fn every_card_figure_reads_the_same_on_every_surface() {
         &Default::default(),
         &[],
     );
-    let board = crate::tasks::Feed::default();
     let costs = read_costs();
     let releases = crate::releases::Releases::default();
     let schedules = crate::schedules::Schedules::default();
@@ -457,11 +456,10 @@ fn every_card_figure_reads_the_same_on_every_surface() {
     // A day-log record is read: a card with a source unread carries an error and publishes
     // no figures, so the Done card's would not be in the check.
     let prs = merged(3);
-    let waits = home.waiting_sessions();
     cards.extend(crate::cards::grid(&crate::cards::Reads {
         sessions: Some(Ok(&sessions)),
-        waits: Some(Ok(&waits)),
-        board: Some(Ok(&board)),
+        waits: Some(Ok(&home.waiting_sessions())),
+        board: Some(Ok(&Default::default())),
         queue: Some(Ok(&q)),
         merged: Some(&prs),
         now: NOW,
