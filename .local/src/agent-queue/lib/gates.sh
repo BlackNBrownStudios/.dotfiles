@@ -413,12 +413,7 @@ cmd_gate() {
         *) if [ -z "$unread" ]; then st=dead why="after ${t#after/}$via: no board row has that id$(after_fix "$id")"
            else st=pending why="after ${t#after/} (notes board --json failed)"; fi ;;
       esac
-    elif [[ "$t" == outbox/?* ]]; then
-      id="${t#outbox/}"
-      if [ -z "$board" ]; then board="$(notes board --json 2>/dev/null)" || board=""; fi
-      if [ -z "$board" ]; then st=pending why="outbox $id (notes board --json failed)"
-      elif grep -qxF -- "${id,,}" < <(outbox_writers "$board"); then st=pending why="outbox $id (a follow-up from $id waits in the outbox or an inbox for triage)"
-      else st=dead why="outbox $id: no line from $id waits any more; triage filed it and rewrites this gate to #after/<its row> (agent-queue outbox-filed), or it was dropped with no row; take the tag off the row"; fi
+    elif [[ "$t" == outbox/?* ]]; then outbox_gate "${t#outbox/}"
     elif gate_queue_tag "$t"; then
       q="$GQ"
       # A tag check_tags refuses (a bad time, an ask that can never release) is dead, as a board gate (AQ_BOARD_GATE); the rest hold_for answers.
@@ -449,6 +444,15 @@ cmd_gate() {
 # queue item a session's follow-up came from. The state of an #outbox/<slug> gate.
 outbox_writers() {
   jq -r '.inbox.lines[]? | .raw // "" | [scan("(?i)(?:^|[[:space:]])#from/([A-Za-z0-9._-]+)")[]] | .[] | ascii_downcase' <<<"$1" | sort -u
+}
+
+# outbox_gate <slug> -> sets st and why (cmd_gate's locals, as is board, read once here when not yet) for an
+# #outbox/<slug> gate: pending while a follow-up from <slug> waits, dead once none does.
+outbox_gate() {
+  if [ -z "$board" ]; then board="$(notes board --json 2>/dev/null)" || board=""; fi
+  if [ -z "$board" ]; then st=pending why="outbox $1 (notes board --json failed)"
+  elif grep -qxF -- "${1,,}" < <(outbox_writers "$board"); then st=pending why="outbox $1 (a follow-up from $1 waits in the outbox or an inbox for triage)"
+  else st=dead why="outbox $1: no line from $1 waits any more; triage filed it and rewrites this gate to #after/<its row> (agent-queue outbox-filed), or it was dropped with no row; take the tag off the row"; fi
 }
 
 # cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
