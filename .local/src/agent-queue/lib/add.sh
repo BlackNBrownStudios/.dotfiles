@@ -115,8 +115,7 @@ row_brief() {
 # through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic of this
 # project (--epic, or its plan's `epic:` line), else the standing epic of its area's system, which
 # `notes ptask` links, at the item's priority, on the board aq_project_board names, with no size: the
-# machine load the item runs at was no estimate, so the nightly `agentctl-inbox-triage --backlog --size`
-# scores the row. The row is started, so dispatch never promotes it a second time. An open
+# machine load the item runs at was no estimate. The row is started, so dispatch never promotes it a second time. An open
 # row with the same text is linked instead of written twice, and a --repeat add brings its brief,
 # priority and tags up to date. A project with no lab sheet or no row
 # code files nothing, and a failed write never stops the add. The row is the task: the item's

@@ -28,7 +28,7 @@ setup() {
   export PROJECT_MAP_FILE="$SANDBOX/map.json" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   unset NOTES_PROFILE
   echo '{"trackers": {"scratch": {"code": "sc"}, "other": {"code": "ot"}}}' >"$PROJECT_MAP_FILE"
-  export INBOX_TRIAGE_CMD=model-stub INBOX_BACKLOG_CMD=model-stub
+  export INBOX_TRIAGE_CMD=model-stub
   # Call k keeps its prompt in prompt.<k>.txt as well as prompt.txt, and replies model.out.<k>
   # when a test gave one (answer_call), else model.out.
   cat >"$SANDBOX/bin/model-stub" <<'STUB'

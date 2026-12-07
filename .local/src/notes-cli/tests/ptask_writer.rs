@@ -382,7 +382,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
     assert_eq!(untyped.status.code(), Some(1));
     assert_eq!(h.board(), before, "a refused add writes nothing");
 
-    // No size: the nightly `agentctl-inbox-triage --backlog --size` pass scores it.
+    // No size: the row is left unsized.
     ok(&agent(
         &h,
         &["add", "fix(ui): the pause menu flickers on resume"],
