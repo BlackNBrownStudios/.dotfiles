@@ -411,7 +411,7 @@ route_records() {
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
-       (if (.why // "") == "" then "the story row of open item \(.item), which has no row" else .why end | gsub("[\t\n\u001f]"; " ")),
+       (if .move == "link" and (.why // "") == "" then "the story row of open item \(.item), which has no row" else .why // "" end | gsub("[\t\n\u001f]"; " ")),
        $row.raw] | join("\u001f")' "$2"
 }
 

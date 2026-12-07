@@ -196,7 +196,7 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
-# link <slug> <board>:<id> [profile=<p>] [lane=<l>] -- give an item with no board row the row filed for
+# link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free] -- give an item with no board row the row filed for
 # it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
 # Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
 # running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too: done ok with
