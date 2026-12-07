@@ -568,6 +568,18 @@ lab_states() {
   # NEGATIVE CONTROL: the row behind it waits on it and is not moved.
   run grep -E 'ptask .* gm-2$' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # ar-8042: the item is tagged shaping, so the return its brief names passes agent-queue's ar-7205 guard with no
+  # gate, and the row it rewrote goes back open for the next pass to pick.
+  grep -qx 'tags: shaping' "$(qitem queued gr-4)" || fail "$(cat "$(qitem queued gr-4)")"
+  grep -q 'agent-queue return gr-4 --why "shaped in place"' "$(qitem queued gr-4)"
+  AGENT_QUEUE_ITEM=gr-4 run agent-queue return gr-4 --why "shaped in place"
+  assert_success
+  grep -q '^gr-4	- \[ \] ' "$NOTES_FIXTURE/rows.game.agent" || fail "gr-4 not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  # NEGATIVE CONTROL: an item with no shaping tag still names a gate to return itself (ar-7205).
+  agent-queue add --project game --slug gm-1 --from board:game:gm-1 "plain work" >/dev/null
+  AGENT_QUEUE_ITEM=gm-1 run agent-queue return gm-1 --why "blocked"
+  assert_failure
+  assert_output --partial "from its own session with no --gate"
 }
 
 @test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run's other moves, never a link, and the next takes the rest (ar-7563, ar-6518)" {

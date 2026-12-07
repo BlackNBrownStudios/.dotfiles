@@ -174,7 +174,8 @@ plan_row_last_done() {
 # the item still waits on; each must be pending now, since a clear one holds nothing. A return of the
 # caller's own item ($AGENT_QUEUE_ITEM) that keeps its row needs one: a session hands its row back
 # because it waits on something, and a row with no gate is promoted again on the next pass (ar-7205:
-# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate).
+# bk-266 started 45 times overnight, each run returning "blocked" with an answered ask and no gate). A
+# shaping item (tag `shaping`) is the exception: it hands back a row it rewrote, to be picked (ar-8042).
 cmd_return() {
   local usage="usage: agent-queue return <slug> --why <text> [--ask <id>] [--gate <tag>]... [--drop]"
   local slug="${1:?$usage}" why="" ask="" drop="" f g s t st gw
@@ -215,7 +216,10 @@ cmd_return() {
   if [ -n "$AQ_RETURN_GATES" ] && [ -z "$row" ]; then
     die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; a wait on a resource is agent-queue requeue $slug --hold <resource>, and on the human, post the ask with --task $slug and stop (fleet-dispatch reap parks it in waiting/)"
   fi
-  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
+  # A shaping item (fleet-dispatch route_rows tags it `shaping`) that rewrote its row in place waits on nothing: its
+  # return hands dispatch a new row to judge, so it needs no gate (ar-8042: sessions gated it at/ a few minutes out).
+  if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ] &&
+    [[ " $(fm_get "$f" tags) " != *" shaping "* ]]; then
     die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
