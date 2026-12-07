@@ -521,10 +521,11 @@ human_cancel_drop() {
   echo "dropped $project: $key (queue item $slug cancelled: $why)"
 }
 
-# PR_CLOSE_DECISION_RE -- a PR close comment that cites a decision to close the PR unmerged (adopt_closed_drop):
-# an explicit close disposition (ingest-prs, land_brief), a superseding PR/commit, already landed on its base,
-# won't-fix/not-needed/obsolete/duplicate, or a human decision / ask id.
-PR_CLOSE_DECISION_RE='(\b(closing|closed|decision):|\b(superseded|duplicate|obsolete|decided|wontfix)\b|\bby decision\b|\bwon'\''t[[:space:]]+fix\b|\bno longer (wanted|needed)\b|\bnot needed\b|\balready (on|landed|merged)\b|\bon its base\b|\(ask [A-Za-z0-9_-]+\)|#ask/[A-Za-z0-9_-]+|\bask:[A-Za-z0-9_-]+)'
+# PR_CLOSE_DECISION_RE -- a PR comment that cites a decision to close the PR unmerged (adopt_closed_drop): what
+# superseded it, as land_brief asks ("Closing as superseded. #3608 ..." on #3595), a duplicate or replacement,
+# work already landed, won't fix or no longer wanted, or an ask. Words a failure note uses too (closing:,
+# obsolete, not needed, a bare duplicate) are left out: a false match drops the row for good.
+PR_CLOSE_DECISION_RE='(\bsuperseded\b|\b(duplicate of|replaced by)\b|\bwon'\''t[[:space:]]+fix\b|\bwontfix\b|\bno longer (wanted|needed)\b|\balready (landed|merged|on (main|master|its base))\b|\(ask [A-Za-z0-9_-]+\)|#ask/[A-Za-z0-9_-]+)'
 
 # adopt_closed_drop <item json> <profile> <project> <key> [--agent] -- an adopt item (`from: auto:adopt` or
 # tagged `adopt`) that ended failed on a PR closed unmerged whose close comment cites a decision
@@ -540,8 +541,10 @@ adopt_closed_drop() {
   IFS=$'\x1f' read -r pr item_project slug < <(jq -r '[.pr // "", .project // "", .slug // ""] | join("\u001f")' <<<"$it")
   [[ "$pr" == */*#* && "$pr" != *" "* ]] || return 1
   comment=$(so_pr_view "$pr" "$(so_pr_dir "$pr" "${item_project:-$project}")" state,comments \
-    'select(.state == "CLOSED") | (.comments // []) | map(.body // "") | map(select(. != "")) | last // empty' 2>/dev/null) || return 1
-  [ -n "$comment" ] && why=$(grep -Eim1 "$PR_CLOSE_DECISION_RE" <<<"$comment") || return 1
+    'select(.state == "CLOSED") | (.comments // [])[] | .body // ""' 2>/dev/null) || return 1
+  # Every comment, the last decision line kept: a bot or CI comment after the close must not hide it. A
+  # Forgejo PR's read carries no comments, so its row is handed back as before.
+  [ -n "$comment" ] && why=$(grep -Ei "$PR_CLOSE_DECISION_RE" <<<"$comment" | tail -n 1) && [ -n "$why" ] || return 1
   why=$(tr -cd ' -~' <<<"$why" | tr -d '<>' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-160)
   why="PR $pr closed by decision: $why"
   if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then

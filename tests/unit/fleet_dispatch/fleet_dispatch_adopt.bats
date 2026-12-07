@@ -203,7 +203,8 @@ prs_stub() {
   row game agent gm-1 '- [/] chore(review): land or close stranded PR o/game#19 <!-- id:gm-1 -->'
   started_item pr-o-game-19 lab:game-agent-1 run '' 'auto:adopt'
   agent-queue set pr-o-game-19 pr=o/game#19 row=game:gm-1 lane=agent tags=adopt >/dev/null
-  jq -nc '{state: "CLOSED", comments: [{body: "Closing: superseded by #25. Branch kept."}]}' > "$NOTES_FIXTURE/pr.json"
+  # The decision is not the newest comment: a bot note after it must not hide it.
+  jq -nc '{state: "CLOSED", comments: [{body: "Closing: superseded by #25. Branch kept."}, {body: "preview deploy removed"}]}' > "$NOTES_FIXTURE/pr.json"
   gh_script '
     printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
     case "$*" in
@@ -238,7 +239,8 @@ prs_stub() {
   agent-queue set pr-o-game-20 pr=o/game#20 row=game:gm-1 lane=agent tags=adopt >/dev/null
   started_item gm-2 lab:game-agent-2 run '' 'board:game:gm-2'
   agent-queue set gm-2 pr=o/game#21 row=game:gm-2 lane=agent >/dev/null
-  jq -nc '{state: "CLOSED", comments: [{body: "CI still red on lint"}]}' > "$NOTES_FIXTURE/pr.20.json"
+  # A failure note with words a loose match would read as a decision.
+  jq -nc '{state: "CLOSED", comments: [{body: "Closing: CI still red on lint, duplicate import, obsolete API; not needed until rework"}]}' > "$NOTES_FIXTURE/pr.20.json"
   jq -nc '{state: "CLOSED", comments: [{body: "Closing: superseded by #99"}]}' > "$NOTES_FIXTURE/pr.21.json"
   gh_script '
     printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
