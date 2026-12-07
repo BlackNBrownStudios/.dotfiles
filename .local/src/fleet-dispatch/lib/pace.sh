@@ -717,7 +717,7 @@ pending_load() {
   local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
   now=$(date +%s)
-  eps=$(notes log --from "$(date -d "@$(( now - WAKE_SETTLE_MIN * 60 ))" --iso-8601=seconds)" --json 2>/dev/null |
+  eps=$(notes log --days 2 --json 2>/dev/null |
     # bounded: two epoch seconds
     jq -r --argjson now "$now" --argjson c "$(( now - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
       select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null)

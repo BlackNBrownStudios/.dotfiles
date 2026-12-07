@@ -18,7 +18,7 @@
 //! Every part is a file read, fresh each time (judge-eval takes seconds, so agent-web keeps the read).
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -1121,10 +1121,48 @@ pub fn verdicts(text: &str, cut: bool, at: i64) -> Dispatch {
 /// Enough of the chain record for a day: notes-cli keeps a day to 14 MB (`ingest.rs` DAY_BYTES).
 const RECORD_DAY_TAIL: u64 = 16 << 20; // mechanism: sized to notes-cli's DAY_BYTES, not an operator choice
 
-/// The last day or so of the chain record (`ingest.jsonl`). It is this machine's: the fleet lease holder's holds
-/// every dispatch event, since dispatch runs there and imports its workers' lines.
+/// The stages whose events `dispatch_counts` reads, as the notes CLI writes them (compact JSON).
+const DISPATCH_STAGES: [&str; 3] = [
+    r#""stage":"dispatch""#,
+    r#""stage":"promote""#,
+    r#""stage":"land""#,
+];
+
+/// The dispatch, promote and land lines of the last day or so of the chain record (`ingest.jsonl`), read line
+/// by line so the rest of the day is never held. It is this machine's: the fleet lease holder's holds every
+/// dispatch event, since dispatch runs there and imports its workers' lines.
 pub(crate) fn record_day(notes_state: &Path) -> Result<String, String> {
-    tail(&notes_state.join("ingest.jsonl"), RECORD_DAY_TAIL).map(|(text, _)| text)
+    let p = notes_state.join("ingest.jsonl");
+    let err = |e: std::io::Error| format!("{}: {e}", p.display());
+    let mut f = match std::fs::File::open(&p) {
+        Ok(f) => f,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
+        Err(e) => return Err(err(e)),
+    };
+    let from = f
+        .metadata()
+        .map_err(err)?
+        .len()
+        .saturating_sub(RECORD_DAY_TAIL);
+    f.seek(SeekFrom::Start(from)).map_err(err)?;
+    let mut r = std::io::BufReader::new(f);
+    let mut line = vec![];
+    if from > 0 {
+        r.read_until(b'\n', &mut line).map_err(err)?; // the cut line's tail
+    }
+    let mut out = String::new();
+    loop {
+        line.clear();
+        if r.read_until(b'\n', &mut line).map_err(err)? == 0 {
+            return Ok(out);
+        }
+        if DISPATCH_STAGES
+            .iter()
+            .any(|s| line.windows(s.len()).any(|w| w == s.as_bytes()))
+        {
+            out.push_str(&String::from_utf8_lossy(&line));
+        }
+    }
 }
 
 /// Dispatch's events on the chain record at or after `since` (unix seconds), by verb: `started` and `reaped`
@@ -1141,15 +1179,10 @@ pub fn dispatch_counts(text: &str, since: i64) -> BTreeMap<String, u32> {
         action: String,
     }
     let mut out = BTreeMap::new();
-    for l in text.lines().filter(|l| {
-        [
-            r#""stage":"dispatch""#,
-            r#""stage":"promote""#,
-            r#""stage":"land""#,
-        ]
-        .iter()
-        .any(|s| l.contains(s))
-    }) {
+    for l in text
+        .lines()
+        .filter(|l| DISPATCH_STAGES.iter().any(|s| l.contains(s)))
+    {
         let Ok(e) = serde_json::from_str::<Event>(l) else {
             continue;
         };

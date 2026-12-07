@@ -218,7 +218,10 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]}" in
   log)   # --stage and --action filter as notes does; the window and the other filters are the reader's own
-    [ ! -f "$F/log.fail" ] || exit 2; [ -f "$F/log.jsonl" ] || exit 0
+    [ ! -f "$F/log.fail" ] || exit 2
+    # notes takes --from and --to with --steps only (clap refuses them alone), so a reader that passes one fails here too
+    [[ " ${args[*]} " != *" --from "* && " ${args[*]} " != *" --to "* ]] || [[ " ${args[*]} " == *" --steps "* ]] || { echo "error: --steps is required" >&2; exit 2; }
+    [ -f "$F/log.jsonl" ] || exit 0
     st=''; ac=''; for ((i = 1; i < ${#args[@]}; i++)); do case "${args[i]}" in --stage) st="${args[i+1]}" ;; --action) ac="${args[i+1]}" ;; esac; done
     jq -c --arg s "$st" --arg a "$ac" 'select(($s == "" or .stage == $s) and ($a == "" or .action == $a))' "$F/log.jsonl" ;;
   ingest)   # `ingest record --<field> <value>... -- <text>`: one event, stamped now, appended to log.jsonl

@@ -42,7 +42,7 @@ const SHEPHERD: &str = "## 2026-10-24 (pass 4)
 ";
 
 const DISPATCH: &str = r#"{"ts":"2026-11-04T08:28:00-08:00","action":"started","from":"bnb","to":"lab:bnb-agent-1","text":"Premium tier","by":"fleet-dispatch","stage":"dispatch","item":"premium-8","why":"origin=run sonnet on claude"}
-{"ts":"2026-11-04T08:31:00-08:00","action":"reaped","from":"dotfiles","text":"session dotfiles-agent-3 gone","by":"fleet-dispatch","stage":"dispatch","item":"x","why":"item was running"}
+{"ts":"2026-11-04T08:31:00-08:00","action":"reaped","from":"-","text":"session dotfiles-agent-3 gone","by":"fleet-dispatch","stage":"dispatch","item":"x","why":"item was running"}
 {"ts":"2026-11-04T08:32:00-08:00","action":"skipped","from":"dotfiles","text":"a row","by":"fleet-dispatch","stage":"dispatch","id":"ar-1","why":"gate=load"}
 {"ts":"2026-11-04T08:33:00-08:00","action":"item-moved","from":"dotfiles","text":"x","by":"fleet-dispatch","stage":"queue","item":"x","why":"running -> waiting"}
 "#;
@@ -139,6 +139,10 @@ fn dispatch_steps_come_from_the_record_as_the_dispatch_actor_and_queue_writes_ar
     assert_eq!(
         a[0].text,
         "bnb: premium-8: Premium tier on lab:bnb-agent-1 (origin=run sonnet on claude)"
+    );
+    assert_eq!(
+        a[1].text, "x: session dotfiles-agent-3 gone (item was running)",
+        "a missing project (\"-\") is no prefix"
     );
     assert_eq!(a[2].text, "dotfiles: ar-1: a row (gate=load)");
 }

@@ -791,7 +791,12 @@ fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action>
         .filter(|w| !w.is_empty())
         .map(|w| format!(" ({w})"))
         .unwrap_or_default();
-    let text = format!("{}: {what}{}{on}{why}", e.from, e.text);
+    // chain_event writes a missing project as "-", which says nothing on a row.
+    let from = Some(e.from.as_str())
+        .filter(|f| !f.is_empty() && *f != "-")
+        .map(|f| format!("{f}: "))
+        .unwrap_or_default();
+    let text = format!("{from}{what}{}{on}{why}", e.text);
     Some(Action::new(at, "dispatch", verb, &text, "ingest"))
 }
 
