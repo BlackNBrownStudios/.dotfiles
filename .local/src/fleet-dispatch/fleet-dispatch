@@ -260,6 +260,8 @@ LEVEL=$(machine_level)
 [ -n "$DISPATCH_WORKER_VERB" ] || load_tier3_policy   # a worker verb (kit, harness-ready, ...) reads none of them
 DIR="${FLEET_DISPATCH_DIR:-$(store_dir dispatch)}" || exit 2
 VERDICTS="$DIR/verdicts.jsonl"
+UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_rows, over, routed, unowned, nomove}: the KPI's per-pass record (row_state_write), which starved reads (unowned_streak)
+: "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
 AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
