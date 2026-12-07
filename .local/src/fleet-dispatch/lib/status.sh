@@ -695,7 +695,7 @@ row_skips() {
     ([$was[0].rows[]? | {key: "\(.project)\t\(.key)", value: [skip_gate, .judge_rule]}] | from_entries) as $w
     | .rows[]? | select(skip_gate != null and $w["\(.project)\t\(.key)"] != [skip_gate, .judge_rule])
     | [.project, .key, (.text // ""), skip_gate, (.judge_call // "")] | join("\u001f")' "$2" 2>/dev/null |
-    while IFS=$'\x1f' read -r p k t g c; do skip_event "$p" "${t:-$k}" --id "$k" "$g" "$c"; done
+    while IFS=$'\x1f' read -r p k t g c; do skip_event "$p" "${t:-$k}" --id "$k" "$g" "$c" </dev/null; done
 }
 
 # unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
