@@ -52,7 +52,7 @@ def read_stat(proc, pid):
     return int(rest[1]), int(rest[19])
 
 
-def short(args):
+def brief_cmd(args):
     """A command shown in a few words: paths as basenames, a multi-line argument (a bash -c
     function body) as its first line."""
     words = []
@@ -73,72 +73,83 @@ def boot_time(proc):
     return 0
 
 
+class Sampler:
+    """The runs of <pat> seen so far, keyed by the pid of each run's topmost matching process."""
+
+    def __init__(self, proc, pat):
+        self.proc, self.pat, self.me = proc, pat, str(os.getpid())
+        self.btime, self.hz = boot_time(proc), os.sysconf("SC_CLK_TCK")
+        self.seen, self.young, self.rows = set(), {}, {}  # young: pid -> rechecks left
+
+    def matches(self, pid):
+        c = read_cmdline(self.proc, pid)
+        return c is not None and pid != self.me and bool(self.pat.search(" ".join(c)))
+
+    def ancestry(self, pid):
+        line = [pid]
+        while line[-1] != "1":
+            st = read_stat(self.proc, line[-1])
+            if st is None or st[0] == 0:
+                break
+            line.append(str(st[0]))
+        return line
+
+    def record(self, pid):
+        """Count the run <pid> belongs to: its topmost matching ancestor, or itself."""
+        line = self.ancestry(pid)
+        top = max(i for i, p in enumerate(line) if i == 0 or self.matches(p))
+        run = line[top]
+        st = read_stat(self.proc, run)
+        if run in self.rows or st is None:
+            return
+        chain = []
+        for p in line[top + 1 : top + 1 + CHAIN_MAX]:
+            c = read_cmdline(self.proc, p)
+            chain.append(f"{p}:{brief_cmd(c) if c else '?'}")
+        cmd = brief_cmd(read_cmdline(self.proc, run) or ["?"])
+        self.rows[run] = (self.btime + st[1] / self.hz, run, cmd, chain)
+
+    def tick(self):
+        """One pass: note new pids, and record each young one that matches now."""
+        for pid in os.listdir(self.proc):
+            if pid.isdigit() and pid not in self.seen:
+                self.seen.add(pid)
+                self.young[pid] = RECHECKS + 1
+        for pid in list(self.young):
+            self.young[pid] -= 1
+            if self.matches(pid):
+                self.record(pid)
+                del self.young[pid]
+            elif self.young[pid] <= 0:
+                del self.young[pid]
+
+
+def report(rows, secs):
+    rows = sorted(rows)
+    for t, pid, cmd, chain in rows:
+        stamp = time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
+        print(f"{stamp}\t{pid}\t{cmd}\t<- " + " <- ".join(chain))
+    print()
+    by = Counter(chain[0].split(":", 1)[1] if chain else "?" for _, _, _, chain in rows)
+    for caller, n in by.most_common():
+        print(f"{n}\t{caller}")
+    print(f"total {len(rows)} in {secs:g}s")
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
     ap.add_argument("--secs", type=float, default=20, help="how long to sample (default 20)")
     ap.add_argument("--proc", default="/proc", help=argparse.SUPPRESS)
     ap.add_argument("pattern", help="regex matched against the joined command line")
     opt = ap.parse_args()
-    pat = re.compile(opt.pattern)
-    me = str(os.getpid())
-    btime, hz = boot_time(opt.proc), os.sysconf("SC_CLK_TCK")
-
-    seen, young, rows = set(), {}, {}  # young: pid -> rechecks left; rows: run pid -> row
-
-    def matches(pid):
-        c = read_cmdline(opt.proc, pid)
-        return c is not None and pid != me and bool(pat.search(" ".join(c)))
-
-    def ancestry(pid):
-        line = [pid]
-        while line[-1] != "1":
-            st = read_stat(opt.proc, line[-1])
-            if st is None or st[0] == 0:
-                break
-            line.append(str(st[0]))
-        return line
-
-    def record(pid):
-        """Count the run <pid> belongs to: its topmost matching ancestor, or itself."""
-        line = ancestry(pid)
-        top = max(i for i, p in enumerate(line) if i == 0 or matches(p))
-        run = line[top]
-        st = read_stat(opt.proc, run)
-        if run in rows or st is None:
-            return
-        chain = []
-        for p in line[top + 1 : top + 1 + CHAIN_MAX]:
-            c = read_cmdline(opt.proc, p)
-            chain.append(f"{p}:{short(c) if c else '?'}")
-        rows[run] = (btime + st[1] / hz, run, short(read_cmdline(opt.proc, run) or ["?"]), chain)
-
+    sampler = Sampler(opt.proc, re.compile(opt.pattern))
     end = time.monotonic() + opt.secs
     while True:
-        for pid in os.listdir(opt.proc):
-            if pid.isdigit() and pid not in seen:
-                seen.add(pid)
-                young[pid] = RECHECKS + 1
-        for pid in list(young):
-            young[pid] -= 1
-            if matches(pid):
-                record(pid)
-                del young[pid]
-            elif young[pid] <= 0:
-                del young[pid]
+        sampler.tick()
         if time.monotonic() >= end:
             break
         time.sleep(SAMPLE_EVERY)
-
-    rows = list(rows.values())
-    rows.sort()
-    for t, pid, c, chain in rows:
-        stamp = time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
-        print(f"{stamp}\t{pid}\t{c}\t<- " + " <- ".join(chain))
-    print()
-    by = Counter(chain[0].split(":", 1)[1] if chain else "?" for _, _, _, chain in rows)
-    for caller, n in by.most_common():
-        print(f"{n}\t{caller}")
-    print(f"total {len(rows)} in {opt.secs:g}s")
+    report(sampler.rows.values(), opt.secs)
     return 0
 
 
