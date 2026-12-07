@@ -217,12 +217,24 @@ LIB
   refute_output --partial 'projects --release demoapp'
 }
 
+# $1=what `notes projects --version-of <name> --cut` prints, or `fail` for a notes older than --cut.
+# Without it, the stub prints the sheet's number for --cut too.
+with_cut() {
+  mv "$SANDBOX/bin/notes" "$SANDBOX/bin/notes.stub"
+  cat > "$SANDBOX/bin/notes" <<EOF
+#!/usr/bin/env bash
+case " \$* " in *" --cut "*) [ '$1' = fail ] && exit 2; printf '%s\\n' '$1'; exit 0 ;; esac
+exec "\$(dirname "\$0")/notes.stub" "\$@"
+EOF
+  chmod +x "$SANDBOX/bin/notes"
+}
+
 @test "a no-level roll checks the tag of the number notes cuts, not the sheet's" {
   # A feature closed in v1.13.2 makes notes cut it as v1.14.0, a version the v1.13.2 tag never
   # shipped. Checking the sheet's number let that freeze through.
   with_frozen
   with_shipping_project demoapp v1.13.2 demoapp-v1.13.2
-  printf 'v1.14.0' > "$NOTES_FIXTURE/cut-of.demoapp"
+  with_cut v1.14.0
   run "$NOTES_ROLL" personal demoapp
   assert_failure
   assert_output --partial 'refusing to freeze v1.14.0'
@@ -240,7 +252,7 @@ LIB
   # NEGATIVE CONTROL: a notes older than --cut must not leave the sheet's number checked.
   with_frozen
   with_shipping_project demoapp v1.13.2 demoapp-v1.13.2
-  : > "$NOTES_FIXTURE/cut-of.fail"
+  with_cut fail
   run "$NOTES_ROLL" personal demoapp
   assert_failure
   assert_output --partial 'cannot say what number it cuts'
@@ -251,7 +263,7 @@ LIB
 @test "a no-level roll passes when a tag ships the number notes cuts" {
   with_frozen
   with_shipping_project demoapp v1.13.2 demoapp-v1.13.2 demoapp-v1.14.0
-  printf 'v1.14.0' > "$NOTES_FIXTURE/cut-of.demoapp"
+  with_cut v1.14.0
   run "$NOTES_ROLL" personal demoapp
   assert_success
 }
