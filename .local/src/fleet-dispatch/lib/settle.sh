@@ -324,9 +324,12 @@ host_lost() {
 }
 
 # restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds a conversation in that tmux session, or one of those Claude sessions: restore has not reopened
-# it yet. A record that will not read holds every session of its server, since cannot-tell is live.
-# REAP_LOST caches one read per pass.
+# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# session: restore has not reopened it yet. A record that will not read holds every session of its
+# server, since cannot-tell is live. REAP_LOST caches one read per pass.
+# Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
+# record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
+# record pinned 31 such items in running for a day (2026-12-06, ar-7853).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -340,8 +343,11 @@ restoring() {
     done
   fi
   [ -n "$REAP_LOST" ] || return 1
-  { [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"; } ||
-    { [ -n "$3" ] && grep -qxF -f <(printf 'sid:%s\n' $3) <<<"$REAP_LOST"; }
+  if [ -n "$3" ]; then
+    grep -qxF -f <(printf 'sid:%s\n' $3) -e "$1/*" <<<"$REAP_LOST"
+  else
+    [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"
+  fi
 }
 
 # cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
@@ -1265,9 +1271,9 @@ reap_once() {
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
     # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this
     # agent-panel's sight: its pane ends with its claude (wt's _prepare), so its tmux session is the witness.
-    # A session or conversation a lost pane record still holds is owed a reopen by restore, so its
-    # absence is no witness, and clears any miss, until restore consumes the record (ar-2140). One
-    # whose tmux session is back is read as usual.
+    # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
+    # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
+    # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
