@@ -4,7 +4,7 @@ use tokio::sync::{oneshot, Notify};
 
 /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
 /// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 26] = [
+const WARMED: [&str; 27] = [
     "actions",
     "agents",
     "alerts",
@@ -16,6 +16,7 @@ const WARMED: [&str; 26] = [
     "infra",
     "intake",
     "judge-eval",
+    "outbox-review",
     "projects",
     "providers",
     "queue",

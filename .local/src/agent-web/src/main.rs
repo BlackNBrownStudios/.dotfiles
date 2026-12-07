@@ -130,6 +130,8 @@ struct AppState {
     actions: feed::Cache,
     work: worklog::Cache,
     intake: intake::Cache,
+    /// Flow's inbox panel's read (`GET /api/outbox/review`).
+    review: outbox::Review,
     schedules: schedules::Cache,
     stack: stack::Cache,
     session_table: sessions::Cache,
@@ -206,6 +208,7 @@ fn new_state(
         actions: feed::Cache::new(events.subscribe()),
         work: worklog::Cache::new(events.subscribe()),
         intake: intake::Cache::new(events.subscribe()),
+        review: outbox::Review::new(events.subscribe()),
         alerts: alerts::Cache::new(events.subscribe()),
         queue: queue::Cache::new(&events),
         fleet: fleet::Cache::new(events.subscribe()),
@@ -504,6 +507,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.live.clear();
         s.home.clear();
         s.watch.clear();
+        s.review.clear();
         projects::GATHERED.clear();
     }
     res
