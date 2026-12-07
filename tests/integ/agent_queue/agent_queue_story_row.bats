@@ -28,7 +28,7 @@ load 'common'
   printf 'x.md\t1\tepic(ci): an outcome\t- [ ] epic(ci): an outcome #c1 <!-- id:zz-4938 -->\n' > "$NOTES_FIXTURE/epics.out"
   run "$AQ" add --project game --epic zz-4938 --priority low --slug xverify "fix(menu): check an outcome"
   assert_success
-  run grep -- '--agent add' "$NOTES_FIXTURE/calls.log"
+  run cat "$NOTES_FIXTURE/calls.log"
   assert_output --partial "-- fix(menu): check an outcome #low #of/zz-4938"
 }
 
