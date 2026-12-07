@@ -191,7 +191,7 @@ cmd_kick() {
     kick_start; start_failed_end $?; rc=$?
     kick_wake_moved || break
     if pass_waiting; then
-      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the next kick starts beside the pass"
+      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass or the next kick reads it"
       break
     fi
   done
@@ -260,7 +260,7 @@ beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 # before the write, so nothing read that wake until the next writer or pass (ar-7894).
 beside_reopen() {
   beside_mark || return 1
-  dispatch_wake_unread "$DIR" || return 0
+  dispatch_wake_unread "$DIR" "${INVOCATION_ID:--}" || return 0   # this pass's own note only
   dispatch_kick_start "$DIR" "a wake landed while this pass was starting"
 }
 
@@ -268,14 +268,16 @@ beside_reopen() {
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
 # room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
 # (pass_wait), so a kick beside the pass runs no further round (ar-6548). The pass's starts read the room
-# next, so the shut notes that read in .wake-read (dispatch_wake_note), which beside_reopen compares.
+# next, so a shut that holds .beside notes that read in .wake-read (dispatch_wake_note), which beside_reopen
+# compares. A shut that gave up on a kick still starting notes nothing: the pass starts nothing, and that
+# kick's own note makes its stop rewake for a wake after its last read (code review of ar-7894).
 beside_shut() {
   local fd rc=0
   [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
   exec {fd}>"$DIR/.beside"
   flock -n "$fd" || pass_wait "$fd" || rc=1
   rm -f "$DIR/.beside-open"
-  dispatch_wake_note "$DIR" "$(dispatch_wake_mtime "$DIR")"
+  [ "$rc" = 1 ] || dispatch_wake_note "$DIR" "$(dispatch_wake_mtime "$DIR")"
   exec {fd}>&-
   return "$rc"
 }

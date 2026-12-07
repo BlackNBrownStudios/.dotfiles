@@ -346,7 +346,7 @@ wake_left_unread() {
   rm -f "$SANDBOX/hold.done"
   KICK_STARTS=1 run bash -c 'echo $$ > "$1/.pass-wait"; exec "$2" kick' _ "$FLEET_DISPATCH_DIR" "$REPO_ROOT/.local/bin/fleet-dispatch"
   assert_success
-  assert_output --partial 'a pass waits on the lock: the next kick starts beside the pass'
+  assert_output --partial 'a pass waits on the lock: the pass or the next kick reads it'
   wake_left_unread   # so the unit's stop starts the next kick for it (ar-7894)
   refute_output --partial 'round 2: '
   assert_equal "$(running_n)" 3
