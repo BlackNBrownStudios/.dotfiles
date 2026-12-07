@@ -896,6 +896,12 @@ exec %q "$@"
   assert_failure 1
   assert_line --index 0 "keep: work left here: its item hc-y is running here"
   refute_line --partial "hc-x"
+  # A red item's watch-wait wording (watch_wait_text, ar-7901) is dropped the same way once its item reads done.
+  jq -c '.sessions[0].blockers[1] = "its item hc-x waits until watch w reads OK, every phase done or queued"' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
   rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
   # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
   git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
@@ -1195,8 +1201,9 @@ exec %q "$@"
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
 }
 
-@test "watch_wait_text: a held own red item whose watch reads TRIP waits on its watch; OK, no PR or not red keeps the close reason (ar-7901)" {
+@test "watch_wait_text: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
   export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
+  watch_route_owned() { return 1; }; watch_quarantine() { return 1; }
   q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
     tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
   held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
@@ -1207,6 +1214,15 @@ exec %q "$@"
   # Not its own item: nothing to read.
   run watch_wait_text moved:ar-1 "$(held ar-1)"
   assert_output "$(held ar-1)"
+  # A probe that errors refuses the close too (watch_probe), so ERROR waits like TRIP.
+  echo ERROR > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
+  watch_route_owned() { echo alert; }
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  watch_route_owned() { return 1; }
   # Negative control: the watch reads OK, so the item closes as any other.
   echo OK > "$SENTINEL_STATE/queue-age.state"
   run watch_wait_text own:ar-1 "$(held ar-1)"

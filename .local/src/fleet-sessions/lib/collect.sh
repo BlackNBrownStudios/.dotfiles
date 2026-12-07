@@ -393,16 +393,16 @@ collect_bucket() {
     esac
   fi
   if [[ "$blk$bucket" == *"is still open with every phase done or queued"* ]]; then
-    blk="$(watch_wait_text "$bitem" "$blk")"; bucket="$(watch_wait_text "$bitem" "$bucket")"
+    blk="$(watch_wait_text "$bitem" "$blk"$'\x1f'"$bucket")"; bucket="${blk#*$'\x1f'}"; blk="${blk%%$'\x1f'*}"
   fi
 }
 
 # watch_wait_text <item_of answer> <reason text> -> the text with each own item held open with every phase done or
-# queued that is a red item for a Sentinel watch (json_watch) whose watch reads TRIP (watch_tripped) named as waiting
-# on that watch: agent-land and agent-queue move done both refuse to close it ok while the watch trips
+# queued that is a red item for a Sentinel watch (json_watch) whose close the watch holds (watch_close_held) named as
+# waiting on that watch: agent-land and agent-queue move done both refuse to close it ok while the watch trips
 # (watch-item.sh), so the close verdict (CLOSE_JQ only-item) and the shepherd's nudge say to park it in review, where
-# reap closes it once the watch reads OK (ar-7901: ar-4554 was told twice to move done). collect_bucket runs it on the
-# bucket and the blockers. Only an item that records its PR: reap settles a review item by its PR (reap_close_ok),
+# reap closes it once the watch reads OK (ar-7901: ar-4554 was told twice to move done). collect_bucket runs it once
+# on the blockers and the bucket joined by a unit separator, so each item's watch is looked up once. Only an item that records its PR: reap settles a review item by its PR (reap_close_ok),
 # and leaves one without in review.
 watch_wait_text() {
   local s w held own="${1#own:}" text="$2"
@@ -411,7 +411,7 @@ watch_wait_text() {
     held="its item $s is still open with every phase done or queued"
     [[ "$text" == *"$held"* ]] || continue
     w="$(json_watch "$(q_items "$s" | jq -nc 'first(inputs | select(.state == "running" and (.pr // "") != ""))' 2>/dev/null)")"
-    [ -n "$w" ] && watch_tripped "$w" || continue
+    [ -n "$w" ] && watch_close_held "$w" || continue
     text="${text//"$held"/"its item $s waits until watch $w reads OK, every phase done or queued"}"
   done
   printf '%s' "$text"
