@@ -585,7 +585,7 @@ const spaceOf = (sp, rows) => {
 
 test("Space is one shared table, a row per machine, its class columns the served labels", () => {
   const h = spaceOf(space, spaceRows);
-  assert.match(h, /^<h3 class="sec" id="sec-space">Space <span class="n">2<\/span><\/h3>/);
+  assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
   assert.match(h, /disk 3\.1 of 9\.8T free, 17 of 19 machines read, <span class="warn">other 12% of busy<\/span> <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
   // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
   const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);

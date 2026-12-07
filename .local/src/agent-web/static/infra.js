@@ -61,7 +61,7 @@ function spaceSection(sp) {
   // Other's share of the busy cores, amber at hub_core::workload::OTHER_HIGH (other_warn).
   const other = sp.other_line ? `, <span class="${sp.other_warn ? "warn" : "muted"}">${esc(sp.other_line)}</span>` : "";
   const line = (t) => (t ? `<div class="muted">${esc(t)}</div>` : "");
-  return `${secHead("space", "Space", infraN("space"), "", "h3")}<div class="muted">${esc(sp.head)}${other}${done}</div>` +
+  return `${secHead("", "Space", infraN("space"), "", "h3")}<div class="muted">${esc(sp.head)}${other}${done}</div>` +
     INFRA_T.space.html() + line(sp.notes) + line(sp.no_split_note);
 }
 
