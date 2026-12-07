@@ -17,9 +17,10 @@ use axum::{Json, Router};
 use hub_core::intake_review::{self, Line, Review};
 use hub_core::outbox::{self, View};
 use hub_core::session_actions::System;
-use hub_core::table;
+use hub_core::table::{self, Keys};
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use tokio::sync::broadcast;
 
 use crate::cache::EventCache;
@@ -62,31 +63,15 @@ impl ReviewCache {
     }
 }
 
-/// The inbox table's view keys, under its `i` prefix (table.js), the same in the URL and here.
-#[derive(Deserialize, Default)]
-pub struct Q {
-    #[serde(default)]
-    iq: String,
-    #[serde(default)]
-    is: String,
-    #[serde(default)]
-    isort: String,
-    #[serde(default)]
-    idir: String,
-    #[serde(default)]
-    ipg: String,
-}
-
 /// The panel's head (runner, projects to move to, the inbox switches, errors), the page of rows
 /// the view keeps with its summary, and `live`: every line's kept-answer hash, filtered or not,
 /// which the page's approvals are pruned against.
-fn shown(r: &Review, q: &Q) -> Value {
-    let view = table::View::new::<Line>(&q.iq, &q.is, &q.isort, &q.idir);
-    let (mut rows, mut t) = view.summary(&r.lines);
+fn shown(r: &Review, k: Keys) -> Value {
+    let (mut rows, mut t) = k.view::<Line>().summary(&r.lines);
     table::page(
         &mut rows,
         &mut t,
-        q.ipg.parse().unwrap_or(1),
+        k.page(),
         hub_core::layout::page_rows("flow/inbox"),
     );
     let live: Vec<&str> = r
@@ -106,7 +91,11 @@ fn shown(r: &Review, q: &Q) -> Value {
     })
 }
 
-pub async fn review(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
+/// The inbox table's view keys are under its `i` prefix (table.js), the same in the URL and here.
+pub async fn review(
+    State(s): State<Shared>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Json<Value> {
     let r = s
         .inbox
         .0
@@ -118,7 +107,7 @@ pub async fn review(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> 
                 ..Review::default()
             })
         });
-    Json(shown(&r, &q))
+    Json(shown(&r, Keys::of(&q, "i")))
 }
 
 #[derive(Deserialize)]
@@ -188,11 +177,13 @@ mod tests {
             ],
             ..Review::default()
         };
-        let q = Q {
-            iq: "project:dotfiles".into(),
-            ..Q::default()
-        };
-        let v = shown(&r, &q);
+        let v = shown(
+            &r,
+            Keys {
+                q: "project:dotfiles",
+                ..Keys::default()
+            },
+        );
         let rows = v["rows"].as_array().unwrap();
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0]["from"], "dotfiles");

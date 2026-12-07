@@ -127,6 +127,7 @@ fn board(c: &Costs, q: &CostsQuery) -> Board {
             s: &q.cs,
             sort: &q.csort,
             dir: &q.cdir,
+            ..Keys::default()
         },
     );
     b

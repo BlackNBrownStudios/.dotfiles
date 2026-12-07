@@ -7,9 +7,9 @@ use axum::extract::{Query, State};
 use axum::Json;
 use hub_core::intake_trace::{self, Gathered, Line, DAYS_DEFAULT, DAYS_MAX};
 use hub_core::session_actions::System;
-use hub_core::table::{self, View};
-use serde::Deserialize;
+use hub_core::table::{self, Keys};
 use serde_json::{json, Value};
+use std::collections::HashMap;
 use std::sync::Arc;
 use tokio::sync::broadcast;
 
@@ -20,31 +20,13 @@ const KINDS: [&str; 1] = ["outbox"];
 /// The backstop for a read no event outdated, should the watcher be down.
 const READ_FOR_SECS: u64 = 60;
 
-/// The view keys carry the table's `i` prefix (table.js), the same in the URL and here.
-#[derive(Deserialize, Default)]
-pub struct Q {
-    #[serde(default)]
-    iq: String,
-    #[serde(default)]
-    is: String,
-    #[serde(default)]
-    isort: String,
-    #[serde(default)]
-    idir: String,
-    #[serde(default)]
-    ipg: String,
-    /// The window in days; blank is `DAYS_DEFAULT`.
-    #[serde(default)]
-    idays: String,
-}
-
-impl Q {
-    fn days(&self) -> u32 {
-        self.idays
-            .parse()
-            .unwrap_or(DAYS_DEFAULT)
-            .clamp(1, DAYS_MAX)
-    }
+/// The window in days the page asks for (`idays`, beside the table's `i` view keys); blank or
+/// unreadable is `DAYS_DEFAULT`.
+fn days(q: &HashMap<String, String>) -> u32 {
+    q.get("idays")
+        .and_then(|d| d.parse().ok())
+        .unwrap_or(DAYS_DEFAULT)
+        .clamp(1, DAYS_MAX)
 }
 
 pub struct Cache(EventCache<Gathered, READ_FOR_SECS, u32>);
@@ -74,26 +56,26 @@ impl Cache {
 }
 
 /// The page of rows the view keeps, Intake's `layout::page_rows` a page.
-fn shown(g: &Gathered, q: &Q) -> Value {
-    let view = View::new::<Line>(&q.iq, &q.is, &q.isort, &q.idir);
-    let (mut rows, mut table) = view.summary(&g.lines);
-    let page = q.ipg.parse().unwrap_or(1);
+fn shown(g: &Gathered, q: &HashMap<String, String>) -> Value {
+    let k = Keys::of(q, "i");
+    let (mut rows, mut table) = k.view::<Line>().summary(&g.lines);
     table::page(
         &mut rows,
         &mut table,
-        page,
+        k.page(),
         hub_core::layout::page_rows("intake"),
     );
     json!({
         "rows": rows,
         "errors": g.errors,
-        "days": q.days(),
+        "days": days(q),
         "table": table,
     })
 }
 
-pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> Json<Value> {
-    let g = s.intake.gathered(q.days()).await;
+/// The view keys carry the table's `i` prefix (table.js), the same in the URL and here.
+pub async fn get(State(s): State<Shared>, Query(q): Query<HashMap<String, String>>) -> Json<Value> {
+    let g = s.intake.gathered(days(&q)).await;
     Json(shown(&g, &q))
 }
 
@@ -116,28 +98,25 @@ mod tests {
 
     #[test]
     fn the_window_is_clamped_and_blank_is_the_default() {
-        let q = |d: &str| Q {
-            idays: d.into(),
-            ..Q::default()
-        };
-        assert_eq!(q("").days(), DAYS_DEFAULT);
-        assert_eq!(q("0").days(), 1);
-        assert_eq!(q("99").days(), DAYS_MAX);
-        assert_eq!(q("x").days(), DAYS_DEFAULT);
+        let q = |d: &str| days(&HashMap::from([("idays".to_string(), d.to_string())]));
+        assert_eq!(days(&HashMap::new()), DAYS_DEFAULT);
+        assert_eq!(q(""), DAYS_DEFAULT);
+        assert_eq!(q("0"), 1);
+        assert_eq!(q("99"), DAYS_MAX);
+        assert_eq!(q("x"), DAYS_DEFAULT);
     }
 
     #[test]
     fn the_refused_line_leads_and_a_search_finds_it_by_its_reason() {
         let g = gathered();
-        let v = shown(&g, &Q::default());
+        let v = shown(&g, &HashMap::new());
         assert_eq!(v["rows"][0]["state"], "refused");
         assert_eq!(v["rows"][0]["steps"][0]["tone"], "bad");
         assert_eq!(v["table"]["total"], 2);
-        let q = Q {
-            iq: "daily".into(),
-            ..Q::default()
-        };
-        let v = shown(&g, &q);
+        let v = shown(
+            &g,
+            &HashMap::from([("iq".to_string(), "daily".to_string())]),
+        );
         assert_eq!(v["table"]["shown"], 1);
         assert_eq!(
             v["rows"][0]["stopped"]
