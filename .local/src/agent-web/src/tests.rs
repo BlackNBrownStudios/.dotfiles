@@ -1170,6 +1170,18 @@ mod hosts {
         path: &str,
         headers: &[(&str, &str)],
     ) -> (StatusCode, String, String) {
+        send_body(app, method, host, path, headers, "").await
+    }
+
+    /// `send` with a request body.
+    async fn send_body(
+        app: &Router,
+        method: &str,
+        host: Option<&str>,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, String, String) {
         let mut req = Request::builder().method(method).uri(path);
         if let Some(h) = host {
             req = req.header("host", h);
@@ -1179,7 +1191,7 @@ mod hosts {
         }
         let res = app
             .clone()
-            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap())
             .await
             .unwrap();
         let code = res.status();
@@ -1373,6 +1385,26 @@ mod hosts {
                     "{host} {path}: {body}"
                 );
             }
+            // A refused key form too.
+            let origin = format!("https://{host}");
+            let form = [
+                ("origin", origin.as_str()),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ];
+            let (code, _, body) = send_body(
+                &app,
+                "POST",
+                Some(host),
+                "/login/key",
+                &form,
+                "key=wrong&next=%2F",
+            )
+            .await;
+            assert!(code.is_client_error(), "{host}: {code}");
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>")),
+                "{host} key: {body}"
+            );
         }
         // With no list the page keeps the bare name.
         let (bare, _) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));

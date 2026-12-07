@@ -262,17 +262,14 @@ pub fn index_for(list: &crate::sites::SiteList, id: &str, stale: Option<&str>) -
         esc(&meta.to_string())
     );
     let nav = switcher_html(list, id, stale.is_some()) + &nav_html(Some(id));
-    page(&nav, &brand, &meta, &site_name(Some(list), Some(id)))
-        .replace(VERSION_MARK, &built().version)
+    page(&nav, &brand, &meta, &site_name(Some(site))).replace(VERSION_MARK, &built().version)
 }
 
-/// The name a page on site `id` of `list` goes by, as HTML text: its title in the list, or the bare
-/// page's name with no list or no such site. The sign-in page uses it, so each host names itself
-/// before sign-in as its app page does after.
-pub fn site_name(list: Option<&crate::sites::SiteList>, id: Option<&str>) -> String {
-    list.zip(id)
-        .and_then(|(l, id)| l.site(id))
-        .map_or_else(|| BARE_SITE.to_string(), |s| esc(s.title.text()))
+/// The name a page on `site` goes by, as HTML text: its title in the site list, or the bare page's
+/// name with no site. The sign-in page uses it, so each host names itself before sign-in as its
+/// app page does after.
+pub fn site_name(site: Option<&crate::sites::Site>) -> String {
+    site.map_or_else(|| BARE_SITE.to_string(), |s| esc(s.title.text()))
 }
 
 /// The nav's first group: a `.kb-site` link to each site of `list`, the one `id` names marked

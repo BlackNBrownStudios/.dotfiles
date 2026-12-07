@@ -57,7 +57,12 @@ fn denied(s: &AppState, here: &Here, code: StatusCode, msg: &str, next: &str) ->
 /// The sign-in page for the host's site: the Forgejo button always, the key form while
 /// `login.key` holds a key.
 fn login_page(s: &AppState, here: &Here, error: &str, next: &str) -> String {
-    let site = assets::site_name(s.sites.current().as_deref(), here.site.as_deref());
+    let list = s.sites.current();
+    let site = list
+        .as_deref()
+        .zip(here.site.as_deref())
+        .and_then(|(l, id)| l.site(id));
+    let site = assets::site_name(site);
     login_html(&site, error, auth::login_key().is_some(), next)
 }
 
