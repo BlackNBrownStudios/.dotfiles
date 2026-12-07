@@ -682,17 +682,6 @@ add_resolve() {
 
 # add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
 add_admit() {
-  # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
-  # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
-  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
-  # so that add is filed as its row gated #after/<id> (add_board_hold). A --running record is already
-  # started, so it waits on nothing: an --after it names must already have closed ok, or the add is refused
-  # (ar-3260). Dispatch's pull of a board row (promote) judged that row's gates clear the moment before, so
-  # none is read twice.
-  if [ -n "$running" ] && [ -n "$after" ]; then
-    check_after "$after" "$slug"
-    start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
-  fi
   # `type(area): title` on the first line or --title, parsed by the grammar's one home before the lock (ar-5606);
   # its title (the line itself when it is untyped) is what land_step reads.
   local line ctitle
@@ -704,6 +693,19 @@ add_admit() {
     echo "agent-queue: notes row parse failed, so $slug is untyped (an old notes? notes-bootstrap --build-only)" >&2
   fi
   [ "$ok" = 1 ] || ctype='' carea='' ctitle="$line"
+  # A check measures what is live, so it waits for its after: to land and never stacks on its open PR (ar-8044).
+  [ "$ctype" != check ] || AQ_ADD_STACKS=''
+  # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
+  # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
+  # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
+  # so that add is filed as its row gated #after/<id> (add_board_hold). A --running record is already
+  # started, so it waits on nothing: an --after it names must already have closed ok, or the add is refused
+  # (ar-3260). Dispatch's pull of a board row (promote) judged that row's gates clear the moment before, so
+  # none is read twice.
+  if [ -n "$running" ] && [ -n "$after" ]; then
+    check_after "$after" "$slug"
+    start_gate "$slug" "$after" "" "start --running" "add it without --running, and it starts once that clears"
+  fi
   # A queue item's landing of its open PR is work under way, not a new idea (land_step).
   under_way=''
   [ -n "$running" ] || ! land_step "$ctitle" "$line" "$pr" || under_way=1

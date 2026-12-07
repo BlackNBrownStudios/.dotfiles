@@ -653,6 +653,47 @@ EOF
   assert_equal "$(st)" "pending|after ar-2 (open)|"
 }
 
+@test "a check phase waits for its after: item to land: no stack on the open PR, listed and added; a build phase still stacks (ar-8044)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base open_pr=Org/game#7
+  legacy measure $'after: base\ntype: check' --project game "Phase 3 of the plan $SANDBOX/p.md: re-measure"
+  legacy build "after: base" --project game "Phase 2 of the plan $SANDBOX/p.md: b"
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"measure\") | \"\\(.hold) \\(.stacked_on // \"none\")\"'"
+  assert_output "after base none"
+  [ "$("$AQ" next --json | jq -r .slug)" = build ]
+  # NEGATIVE CONTROL: the build phase after the same item with the same open PR stacks.
+  run bash -c "'$AQ' list --json | jq -r 'select(.slug == \"build\") | \"[\\(.hold // \"\")] \\(.stacked_on)\"'"
+  assert_output "[] base=Org/game#7"
+  # The add under way has no file yet: the typed check holds, the untyped phase stacks and is filed.
+  printf '%s\tcheck\tgame\tre-measure\t1\n' "check(game): re-measure" > "$NOTES_FIXTURE/row.parse"
+  run "$AQ" add --project game --slug measure2 --running --after base --title "check(game): re-measure" "Phase 4 of the plan $SANDBOX/p.md: re-measure"
+  assert_failure
+  assert_output --partial "waits on after base"
+  run "$AQ" add --project game --slug build2 --running --after base "Phase 5 of the plan $SANDBOX/p.md: c"
+  assert_success
+}
+
+@test "gate after/<row-id> does not clear a check(...) phase's row as stacked on the item's open PR (ar-8044)" {
+  stack_gh
+  printf '# P\n' > "$SANDBOX/p.md"
+  "$AQ" add --project game --slug base --running "a"
+  "$AQ" set base row=level:ar-2
+  "$AQ" set base open_pr=Org/game#7
+  st() { jq -r 'select(.tag == "after/ar-2") | "\(.state)|\(.stack)"' <<<"$output"; }
+  jq -n --arg d "Phase 2 of the plan $SANDBOX/p.md: b" '{rows: [{id: "ar-1", state: "open", text: "check(game): re-measure", tags: ["after/ar-2"], details: [$d]},
+    {id: "ar-2", state: "doing", tags: []}], done: []}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json --all
+  assert_failure 3
+  assert_equal "$(st)" "pending|"
+  # NEGATIVE CONTROL: the same row typed build clears as stacked.
+  jq '.rows[0].text = "build(game): b"' "$NOTES_FIXTURE/board.json" > "$SANDBOX/b.json" && mv "$SANDBOX/b.json" "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json --all
+  assert_success
+  assert_equal "$(st)" "clear|base"
+}
+
 @test "a plan phase is not stacked on an open PR in another project's repo: its worktree has no such commit, so it holds for the close (ar-5124)" {
   stack_gh
   printf '# P\n' > "$SANDBOX/p.md"
