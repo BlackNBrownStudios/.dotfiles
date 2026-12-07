@@ -207,15 +207,17 @@ private_surfaces() {
 @test "every runner conf line and KPI bar has a row or a pending entry, and no pending runner or kpi entry is stale" {
   [[ -n "${SETTINGS_PRIVATE_REPO:-}" ]] || skip "needs the private checkout (SETTINGS_PRIVATE_REPO)"
   export AGENTCTL_CONF_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents" AGENTCTL_KPI_DIR="$SETTINGS_PRIVATE_REPO/.config/agentctl" DISPATCH_CONF="$SETTINGS_PRIVATE_REPO/.config/agentctl/agents/fleet-dispatch.conf"
-  local s at k n p bad="" uncovered="" rows
+  local s at k n p bad="" uncovered=""
+  local -A rows=()
   # a row covers the conf line its default resolves to, whatever its group (notify.buzzes_per_day_max
-  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key
-  rows=$(while IFS= read -r k; do
+  # is the kpi bar buzzes_per_day_max); a runner ENABLED row with a registry default covers by its key.
+  # A set, looked up once per surface: bats' DEBUG trap prices every shell command, so no per-surface scan.
+  while IFS= read -r k; do
     n=$(settings_conf_name "$k")
-    if [[ -n "$n" ]]; then echo "$(settings_conf_file "$k"):$n"; fi
-  done < <(settings_keys))
+    if [[ -n "$n" ]]; then rows["$(settings_conf_file "$k"):$n"]=1; fi
+  done < <(settings_keys)
   while read -r s at; do
-    if settings_has "$s" || grep -qxF -- "$at" <<<"$rows"; then continue; fi
+    if settings_has "$s" || [[ -n "${rows[$at]-}" ]]; then continue; fi
     uncovered+="$s"$'\n'
     settings_covers "$s" || bad+="$s has no registry row and no pending entry"$'\n'
   done < <(private_surfaces | sort -u)

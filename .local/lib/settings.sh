@@ -133,12 +133,14 @@ settings_refusal() {
     return 1
 }
 
-# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME.
+# settings_has_row NAME -> exit 0 when a registry row is NAME or under NAME. One match against the keys
+# joined by newlines, not a loop over them: bats' DEBUG trap prices each shell command, so a per-key loop run
+# per surface held settings_registry.bats past its CI job limit.
 settings_has_row() {
-    _settings_ready || return 1
-    local k
-    for k in "${_ST_KEYS[@]}"; do [[ "$k" == "$1" || "$k" == "$1".* ]] && return 0; done
-    return 1
+    _settings_ready && [[ -n "${1:-}" ]] || return 1
+    local IFS=$'\n'
+    local all=$'\n'"${_ST_KEYS[*]}"$'\n'
+    [[ "$all" == *$'\n'"$1"$'\n'* || "$all" == *$'\n'"$1".* ]]
 }
 
 # settings_covers NAME -> exit 0 when the registry speaks for NAME, the key a surface would have (a
@@ -147,12 +149,11 @@ settings_has_row() {
 # shrinks
 settings_covers() {
     settings_has_row "$1" && return 0
-    local k
-    for k in "${_ST_PENDING[@]}"; do
-        # shellcheck disable=SC2053 # a pending entry is a glob
-        [[ "$1" == $k ]] && return 0
-    done
-    return 1
+    (( ${#_ST_PENDING[@]} )) || return 1
+    # every pending glob in one extglob alternation, matched once; an entry holds no | or ), as a key cannot
+    local IFS='|'
+    # shellcheck disable=SC2053 # the pending entries are globs
+    [[ "$1" == @(${_ST_PENDING[*]}) ]]
 }
 
 # settings_window_max_days -> the longest window `settings set` takes, from the registry
