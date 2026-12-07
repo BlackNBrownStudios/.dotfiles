@@ -85,7 +85,7 @@ while IFS= read -r line || [ -n "$line" ]; do
 done <"$MANIFEST"
 
 changed=0 conflicts=0
-act() { # act <verb: link, relink, remove> <dest> -> report it, and count it
+report_change() { # report_change <verb: link, relink, remove> <dest> -> report it, and count it
   changed=$((changed + 1))
   if [ -n "$apply" ]; then printf '  %sed ~/%s\n' "${1%e}" "$2"; else printf '  would %s ~/%s\n' "$1" "$2"; fi
 }
@@ -110,10 +110,10 @@ while IFS= read -r d; do
   inside_repo "$t" && continue
   if [ -n "${want[$d]+x}" ]; then
     same_target "$t" "${want[$d]}" && continue
-    act relink "$d"
+    report_change relink "$d"
     [ -n "$apply" ] && ln -sfn "${want[$d]}" "$t"
   else
-    act remove "$d"
+    report_change remove "$d"
     if [ -n "$apply" ]; then
       rm -f "$t"
       rmdir -p "$(dirname "$t")" 2>/dev/null || true
@@ -128,7 +128,7 @@ for d in "${!want[@]}"; do
   # A plain copy with the source's exact bytes holds no local work (an app that rewrites its config
   # in place, Karabiner, turns the link into one): it becomes the link again.
   if [ -f "$t" ] && [ ! -L "$t" ] && [ -f "${want[$d]}" ] && cmp -s "$t" "${want[$d]}"; then
-    act relink "$d"
+    report_change relink "$d"
     [ -n "$apply" ] && ln -sfn "${want[$d]}" "$t"
     continue
   fi
@@ -137,7 +137,7 @@ for d in "${!want[@]}"; do
     printf '  CONFLICT ~/%s: not a dotfiles link, left alone\n' "$d"
     continue
   fi
-  act link "$d"
+  report_change link "$d"
   [ -n "$apply" ] && mkdir -p "$(dirname "$t")" && ln -s "${want[$d]}" "$t"
 done
 
