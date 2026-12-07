@@ -278,8 +278,9 @@ exits_pass() {
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
 # (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
-# gate reads, ar-1380), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended sheet, the
-# capability the judge named kept on its line), `gate` tags it with the gate its waits skip named, `ungate` takes off
+# gate reads, ar-1380), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended as row_state's
+# `rec` says: the human sheet with the capability the judge named kept on its line, leave for a kind off or a
+# human-merge row with no key, ar-7830), `gate` tags it with the gate its waits skip named, `ungate` takes off
 # each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
 # to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842),
 # and `link` links an
@@ -288,7 +289,7 @@ exits_pass() {
 # DISPATCH_EXIT_MAX moves a run (0 is no cap). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate cap item gated why raw rec g c to end dead_json copy_json moved=0
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json moved=0
   local -a untag dead_ids
   local -A sheet_of=() copy_of=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -302,10 +303,10 @@ route_rows() {
     | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link"))) | $by["\(.project)\t\(.key)"] as $row
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
-       (if (.cap // "") == "" then "-" else .cap end), (.item // "-"), (if $gated[.key] then "1" else "-" end),
+       (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
        (.why | gsub("[\t\n\u001f]"; " ")), $row.raw] | join("\u001f")' "$1") ||
     { say "route: the row-state record $1 did not parse"; return 1; }
-  while IFS=$'\x1f' read -r mv prof p id gate cap item gated why raw; do
+  while IFS=$'\x1f' read -r mv prof p id gate rec item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
     [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || break
@@ -317,7 +318,6 @@ route_rows() {
           "" "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
           { say "route: could not start $p $id as a shaping item"; continue; } ;;
       sheet)
-        rec=sheet; [ "$cap" = - ] || rec="sheet, capability: $cap"
         sheet_join "$prof" "$p" "$id" "$rec" "$why; $raw" "$board" ||
           { say "route: $p $id did not join its board's decision sheet"; continue; } ;;
       gate)
