@@ -168,6 +168,10 @@ relay_fixture() { # <kind> <text> <shown>
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'zzz111 park' "$m" park
   assert_failure 1
   run "$AGENT_ASK" show "$m"; assert_line 'status: pending'
+  # Lines naming the id that name no option are read with the rest: "<id>:" then "wait" is no park.
+  relay_fixture answer "$m:"$'\n'"wait" "Ask $m: park or wait, once more?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$m:" "$m" park
+  assert_failure 1; assert_output --partial "whole message does not pick 'park'"
   # The option's meaning alone picks it, when its name is not in the words.
   local id2; id2="$("$AGENT_ASK" post --project demo --options 'keep=leave it as is|drop=remove it' 'keep or drop?')"
   relay_fixture answer 'Yes, leave it as is please' "Ask $id2: keep or drop?"

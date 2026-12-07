@@ -393,7 +393,7 @@ declare -gA CHECK_RAN=()
 
 # VERDICT_FIELDS: the judge_* fields one verdict writes beside `judge`, dropped before the next
 # verdict (cmd_judge, check_settle) so none outlives the verdict that wrote it.
-VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer'
+VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_level judge_level_evidence judge_level_raised judge_human_only judge_human_only_evidence judge_settled_by judge_settled_answer judge_held_answer'
 
 # verdict_save <file> / verdict_restore <file>: the ask's verdict keys to and from `<file>.first`,
 # one `key<TAB>value` a line. The restore writes only those keys (fm_set locks), never the whole

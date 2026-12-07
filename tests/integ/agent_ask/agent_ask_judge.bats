@@ -739,7 +739,10 @@ drop_items() {
   # An agent's drop is refused on it; its keep drops nothing and goes through.
   run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$id" drop
   assert_failure 1
-  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge_held_answer: drop'
+  run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$id" keep
+  assert_success
+  run "$AGENT_ASK" show "$id"; assert_line 'answer: keep'
   # The same ask recommending keep: the judge answers it (2cwwjk, Wx4WhQ: return and park waited on the human).
   id="$(CLAUDE_CODE_SESSION_ID=sid-k "$AGENT_ASK" post --project demo --options 'drop=drop hc-820|keep=keep it' --recommend keep \
     --context 'hc-820 is a queue item' 'keep hc-820 open?' 2>/dev/null)"

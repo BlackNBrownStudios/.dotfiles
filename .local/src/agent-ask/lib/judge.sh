@@ -152,13 +152,14 @@ Return the verdict in the structured output."
     fi
   fi
   # The answer the call would give, held for the human when it takes their work off the queue (ar-5962).
-  local given="${call#answer:}"
+  # judge_held_answer names it, so an agent may still give an answer that drops nothing (agent_refused).
+  local given="${call#answer:}" held=()
   [ "$call" != take-recommend ] || given="$(field "$f" recommend)"
   if [ "$call" != human ] && floor="$(human_cancel "$f" "$given")"; then
-    call=human rule=gate
+    call=human rule=gate held=(judge_held_answer "$(oneline "$given")")
     verdict="$(jq -c --arg r "its answer $given could take $floor off the queue, work the human asked for" '.reason = $r' <<<"$verdict")"
   fi
-  local fields=(judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
+  local fields=("${held[@]}" judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
     judge_evidence "$(oneline "$(jq -r .evidence <<<"$verdict")")")
   # The level: the judge's widest rating, raised to fleet by a policy floor name.
   # judge_level_raised says a floor raised it, which judge-eval counts per cell. judge_human_only

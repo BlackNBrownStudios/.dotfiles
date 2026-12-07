@@ -182,7 +182,8 @@ rejudge_missed() {
     elif [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]]; then why="$(timed_out_reason again)"
     else continue; fi
     rejudge "$f" "$why" >/dev/null
-    return 0
+    # Still no verdict (a budget stop, a judge that wrote none): the next ask, so one never holds the rest.
+    [ -z "$(field "$f" judge)" ] || return 0
   done < <(ask_files --all | ask_open_files | xargs -r -d '\n' awk '
     FNR == 1 { if (p != "" && !s) print p; p = FILENAME; s = 0 }
     /^judge: / && $0 != "judge: error" { s = 1; nextfile }
