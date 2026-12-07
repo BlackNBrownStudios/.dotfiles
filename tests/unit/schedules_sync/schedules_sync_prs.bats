@@ -291,6 +291,20 @@ label = "ubuntu-*"'
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
 }
 
+@test "prs --checks --by-repo: an object of the repo's PRs under its store name, with the same checks as the array (ar-7952)" {
+  prs_page o/game "$(gh_pr 9 open null a)" "$(gh_pr 8 open null b)"
+  "$SUBJECT"
+  row() { jq -nc --argjson id "$1" --arg sha "$2" --arg c "$3" '{forge: "github", repo: "o/game", id: $id, attempt: 1,
+    sha: $sha, status: "completed", conclusion: $c, path: "a.yml", event: "pull_request", created_at: "2025-11-06T11:0\($id):00Z"}'; }
+  { row 1 h9 failure; row 2 h8 success; } >> "$LEDGER"
+  jq -nc '{forge: "github", repo: "o/game", run_id: 1, attempt: 1, jobs: [{id: 11, conclusion: "failure"}]}' >> "$JOBS"
+  run "$SUBJECT" prs all --checks --by-repo
+  assert_success
+  assert_equal "$(jq -c 'map_values(map([.number, .ci, .red]))' <<<"$output")" '{"o/empty":[],"o/game":[[9,"FAIL","11"],[8,"PASS","-"]]}'
+  run "$SUBJECT" prs all --checks
+  assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"FAIL","11"],[8,"PASS","-"]]'
+}
+
 @test "PR store: a stored OPEN PR that reads MERGED wakes a fleet-dispatch kick once; a cold read or an unchanged PR wakes nothing (ar-5872)" {
   local wake="$HOME/.agent/dispatch/.wake"
   prs_page o/game "$(gh_pr 7 open null feat-x)" "$(gh_pr 6 closed 2025-11-06T05:00:00Z old)"

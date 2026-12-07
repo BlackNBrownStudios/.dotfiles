@@ -1409,3 +1409,51 @@ fn home_draws_only_its_own_sites_cards() {
     let want: Vec<_> = in_section("work").collect();
     assert_eq!(ids, want, "Home's cards are the Overview's Work section");
 }
+
+// The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
+// was asked for, or an epic past its due day, is in neither part (ar-7922).
+#[test]
+fn the_board_card_ranks_only_the_rows_open_counts() {
+    use crate::tasks::{Feed, Row};
+    let row = |id: &str| Row {
+        profile: "personal".into(),
+        project: Some("db".into()),
+        lane: "agent".into(),
+        state: "open".into(),
+        id: Some(id.into()),
+        title: crate::display::Shown::name(&format!("row {id}")),
+        section: Some("board".into()),
+        ..Default::default()
+    };
+    let mut parked = row("db-2");
+    parked.parked = true;
+    parked.requested = true;
+    let mut epic = row("db-3");
+    epic.section = Some("epics".into());
+    epic.due = Some("2026-11-17".into());
+    let mut asked = row("db-4");
+    asked.requested = true;
+    let f = Feed {
+        today: "2026-11-18".into(),
+        totals: Some(crate::tasks::Totals {
+            open: 2,
+            agent: 2,
+            ..Default::default()
+        }),
+        rows: vec![row("db-1"), parked, epic, asked],
+        ..Default::default()
+    };
+    let parts: Vec<_> = board(&f)
+        .parts
+        .into_iter()
+        .map(|p| (p.label, p.value))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("Doing".to_string(), "0".to_string()),
+            ("Requested".to_string(), "1".to_string()),
+            ("Late".to_string(), "0".to_string()),
+        ]
+    );
+}
