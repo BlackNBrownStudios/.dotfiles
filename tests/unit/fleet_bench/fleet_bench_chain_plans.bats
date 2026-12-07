@@ -95,15 +95,6 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r '.routes_unresolved["7d"]' <<<"$output")" 1
 }
 
-@test "chain: admission_held is the queue's held automated adds over 7 days, ? when admission cannot be read" {
-  chain_fixture
-  BENCH_ADMISSION_CMD="echo {\"held_7d\":4}" run "$SUBJECT" chain --json
-  assert_success
-  assert_equal "$(jq -r '.admission_held["7d"]' <<<"$output")" 4
-  BENCH_ADMISSION_CMD=false run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.admission_held["7d"]' <<<"$output")" null
-}
-
 @test "chain: plans_unqueued counts an approved plan with open phases and no session or item; unreadable sessions read ?" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"

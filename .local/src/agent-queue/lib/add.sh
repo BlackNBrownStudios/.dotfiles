@@ -123,7 +123,7 @@ row_brief() {
 # A plan phase runs on the rows it takes (AQ_ITEM_TAKES) and files no stand-in for them (ar-6672).
 # <want> is the channel of a human's want, or empty: the notes writer then stamps #requested.
 # An empty <priority> files the row untagged: a machine filer's, judged by the priority rubric.
-# <keep> non-empty files the row un-started (an add over the cap, see overflow_row). <gates>, board gate
+# <keep> non-empty files the row un-started (an add the queue does not take, see overflow_row). <gates>, board gate
 # tags with no #, go on the row it files, and onto an open twin it links (gate_row). <tags>, the item's,
 # add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
 # Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
@@ -631,7 +631,7 @@ add_plan_cmd() {
   if [ -z "$dry" ] && [ -n "$plan_row" ] && ! pull_ok "" "$from" "$from_given" && ! own_plan_item "$planf"; then
     echo "agent-queue: its row $plan_row is left where it is: dispatch promotes it" >&2; exit "$AQ_EX_HELD"
   fi
-  AQ_ADMITTED=1 plan_add_waiting || return
+  plan_add_waiting || return
   [ -n "$dry" ] || own_plan_pointer "$(realpath "$planf")"
 }
 
@@ -679,10 +679,10 @@ add_resolve() {
   [ -n "$slug" ] || die "could not derive a slug; pass --slug"
 }
 
-# add_admit: whether an add may be filed at all: its gates, the cap, room made for it, and its type and area.
+# add_admit: whether an add may be filed at all: its gates, its type and area, and who it is from.
 add_admit() {
   # An add still waiting on its own after: items or hold tags (hold_for) is queued holding on them: dispatch
-  # starts no held item (cmd_next), and admission counts none (admission_now), so the item needs no board
+  # starts no held item (cmd_next), and admission counts none as able to start, so the item needs no board
   # row to wait on (QUEUE.md "Admission"). A wait on a board row (--after <row-id>) has no form on an item,
   # so that add is filed as its row gated #after/<id> (add_board_hold). A --running record is already
   # started, so it waits on nothing: an --after it names must already have closed ok, or the add is refused
@@ -713,34 +713,12 @@ add_admit() {
     # runs rbw/gh/pr probes, which must not stall every queue reader (ar-5606).
     if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then board_gates "$slug" "$tags"; fi
   fi
-  # Admission: every add that is not running or the board's own pull counts against the cap
-  # (see admit); a queue item's session adding without --from is recorded as from the item.
-  # What skips the cap is a row of admission.json (QUEUE.md "Admission"), read by id: no row, no skip.
-  capped=1
-  case "$from" in
-    trainee) ! admission_exempt aq-cap-trainee || capped='' ;;
-    canary) ! admission_exempt aq-cap-canary || capped='' ;;
-    auto:epics) ! admission_exempt aq-cap-auto-epics || capped='' ;;
-    auto:validate) ! admission_exempt aq-cap-auto-validate || capped='' ;;
-  esac
-  ! caller_land || ! admission_exempt aq-cap-land || capped=''
-  [ -z "$under_way" ] || ! admission_exempt aq-cap-land-step || capped=''
-  # A hand start skips the cap only with no queue item between, as caller_at_hand reads it: a one-shot the
-  # human started (origin hand) runs unattended, and its scripted promotes are a capped pull (ar-5767).
-  ! caller_start || [ -n "$(caller_item)" ] || ! admission_exempt aq-cap-hand-start || capped=''
-  [[ "$from" != board:* ]] || ! plan_phase_task "$text" || ! admission_exempt aq-cap-plan-phase || capped=''
-  [ -z "$ADD_HOLD$AFTER_ROWS" ] || ! admission_exempt aq-cap-gated || capped=''
-  [ -z "$running" ] || ! admission_exempt aq-cap-running || capped=''
-  # A plan's phase goes in past the cap, as its board pull does: a phase held at the cap would leave the phases
-  # after it nothing to wait on, since they chain by item after: (add_plan_queue).
-  { [ -z "${AQ_ADMITTED:-}" ] && [ -z "${AQ_ITEM_PLAN:-}" ]; } || ! admission_exempt aq-cap-plan-add || capped=''
-  [ "$mode" != job ] || ! admission_exempt aq-cap-job || capped=''
-  [ -z "$capped$under_way" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
-  [ -z "$capped" ] || adm_held="$(admission_held)" || exit $?
-  [ -z "$capped" ] || ! pull_ok "$running" "$from" "$from_given" || make_room "$priority" "$tags" "$slug"
+  # A queue item's session adding without --from is recorded as from the item (a --running record takes
+  # running_from instead).
+  [ -n "$running" ] || [ -n "$from_given" ] || [ -z "$(caller_item)" ] || from="item:$(caller_item)"
 }
 
-# add_hold: under the lock, the add checked again for a twin, held at a gate or the cap, and the item's state and session.
+# add_hold: under the lock, the add checked again for a twin, held at a gate, and the item's state and session.
 add_hold() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug"
@@ -748,10 +726,8 @@ add_hold() {
   # Checked before slug is reused below: an explicit --slug is the same work by name.
   [ -n "$repeat" ] || why="$(finished_ok "$slug" "${slug_from_text:+$text}" "$from")"
   [ -z "${why:-}" ] || { echo "agent-queue: $why" >&2; exit "$AQ_EX_FINISHED"; }
-  # Under the lock, so two filers at once cannot both pass on the same count.
   hold_title="${title:-$(head -1 <<<"$text")}"
   if [ -n "$AFTER_ROWS" ] || ! pull_ok "$running" "$from" "$from_given"; then add_board_hold; fi
-  [ -z "$capped" ] || admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held" || add_cap_hold
   check_after "$after" "$slug"
   state=queued sid=''; now="$(now_utc)"
   [ -n "$running" ] && state=running
@@ -761,7 +737,7 @@ add_hold() {
   [ -z "$running" ] || sid="$(claude_sid)" || sid=
   # notes writes the story row (link_row, prior_story, file_story, brief_to_row) and can be slow, so
   # the lock is let go while it runs and taken again to write the item: held, a slow notes stalled
-  # every queue reader (ar-5606). Back under the lock, the slug, a cause: owner and the cap are checked
+  # every queue reader (ar-5606). Back under the lock, the slug and a cause: owner are checked
   # again, since another add may have come in meanwhile; a row this add filed stays for dispatch to promote.
   unlock
 }
@@ -864,18 +840,13 @@ add_write() {
   lock
   [ -z "$(find_item "$slug")" ] || die "already in the queue: $slug (added while its row was written${story:+; row $srow on $sboard stays open})"
   add_owners "$slug" "$tags" "$pr" "$text" "$from"
-  if [ -n "$capped" ] && ! admit "$from" "$priority" "$tags" "$project" "$slug" "$hold_title" "$adm_held"; then
-    unlock
-    [ -z "$story" ] || echo "agent-queue: row $srow on $sboard is left un-started: dispatch promotes it as the queue drains" >&2
-    exit "$AQ_EX_HELD"
-  fi
   mkdir -p "$AQ_DIR/$state"
   local f tmp
   f="$AQ_DIR/$state/$(date +%Y%m%d-%H%M%S)-$slug.md"
   tmp="$(mktemp "$AQ_DIR/$state/.add.XXXXXX")" || die "cannot write in $AQ_DIR/$state"
   add_item_text > "$tmp" && mv -- "$tmp" "$f" || die "could not write $f"
   item_event item-added "$f" --to "$state"
-  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" "" "" under-way
+  [ -z "$under_way" ] || admission_log "$from" "$project" "$slug" "$hold_title" under-way
   # Under the lock, like item_event: every chain event log line is written by the lock's holder (agent_queue_lock.bats, ar-5532).
   [ -z "$running" ] || [ -z "$row" ] || self_door "$project" "${title:-$(head -1 <<<"$text")}" "$srow" "$slug"
   unlock # the rest writes the board (notes) or starts the item, which takes the lock itself
@@ -927,15 +898,14 @@ overlap_settle() {
     echo "agent-queue: could not tell $overlap's session about the overlap" >&2
 }
 
-# cmd_add: an add over the admission cap that already has its row (a board pull from promote) leaves
-# that row where it is. Only one with no row gets an overflow row: a board pull's
-# overflow row was a twin that dispatch skipped to the human sheet beside the first (2026-11-25).
+# cmd_add: one add, in the steps below. An add the board holds that already has its row (a board pull from
+# promote) leaves that row where it is; only one with no row gets an overflow row (add_board_hold).
 cmd_add() {
   local project="" mode=oneshot priority=high tags="" after="" from=human agent=claude slug=""
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
-  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT capped ctype carea parsed ok
-  local why hold_title state now sid story sboard sprof srow linked_row linked adm_held='' overlap=''
+  local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
+  local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
   after="$(word_list "$after")"

@@ -489,37 +489,6 @@ runnable() {
   jq -c 'select(.hold == null and (.mode // "") != "job") | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
-# queue_headroom -> how many more items agent-queue's cap admits now (agent-queue admission): the most a
-# fill promotes, since an add over the cap is held and its row un-started again. Unreadable, it is no
-# limit here: agent-queue still holds each add past the cap.
-queue_headroom() {
-  agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
-}
-
-# trim_to_cap -- agent-queue trim: an over-cap queue's last-ranked runnable items go back to their board rows, so
-# the queue is at its cap before triage queues reds (make_room takes a red in only exactly at the cap) and before
-# the fill reads queue_headroom. Exempt adds, holds that clear and requeues raise the count with no add checked
-# (agent-queue cmd_trim, ar-5767). A failed trim is a line and never stops the pass: admission still holds each add.
-trim_to_cap() {
-  local out rc
-  out=$(agent-queue trim 2>&1); rc=$?   # stderr is each return's lines, and on a failure its reason
-  if [ "$rc" = 0 ]; then
-    out=$(grep '^trim: ' <<<"$out"); [ -z "$out" ] || say "$out"
-  else say "trim: agent-queue trim exited $rc (${out##*$'\n'}), so the queue may stay over its cap this pass"; fi
-}
-
-# low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
-# when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
-# so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
-# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). The cap is read as agent-queue's aq_cap reads it
-# (AGENT_QUEUE_CAP, else the setting queue.cap; 0 is no cap), not by `agent-queue admission`, which takes 0.8s
-# against 0.04s and held CI shards past their 10 minutes. Unreadable or 0, it is DISPATCH_LOW_WATER.
-low_water() {
-  local cap
-  cap=${AGENT_QUEUE_CAP:-$(settings get queue.cap 2>/dev/null)}
-  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
-}
-
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
@@ -567,7 +536,7 @@ main() {
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
     promote) shift; cmd_promote "$@" ;;
-    pull-after) shift; PULL=after cmd_pull_after "$@" ;;
+    pull-after) shift; cmd_pull_after "$@" ;;
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
