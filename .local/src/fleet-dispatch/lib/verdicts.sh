@@ -347,7 +347,7 @@ exits_pass() {
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json moved=0
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json moved=0 linked=0
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -358,7 +358,7 @@ route_rows() {
   while IFS=$'\x1f' read -r mv prof p id gate rec item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
+    [ "$mv" = link ] || ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
@@ -383,7 +383,8 @@ route_rows() {
         np "$prof" ptask "$p" --agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
       link)
         agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
-          { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;
+          { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; }
+        logline "route: link $p agent row $id to queue item $item"; linked=$(( linked + 1 )); continue ;;
       project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;
     esac
     logline "route: $mv $p agent row $id ($why)"
@@ -391,6 +392,7 @@ route_rows() {
   done <<<"$rows"
   project_lines "$board"
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
+  [ -n "$dry" ] || [ "$linked" = 0 ] || say "linked $linked story row(s) to their queue item"
   return 0
 }
 
@@ -411,7 +413,7 @@ route_records() {
 }
 
 # exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
-# move (0 is no cap); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
+# move (0 is no cap; a link, one queue write, is never capped or counted); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
 exit_capped() {
   [ "$1" != project ] || [ -z "$2" ] || return 1
   [ "$DISPATCH_EXIT_MAX" != 0 ] && [ "$3" -ge "$DISPATCH_EXIT_MAX" ]
