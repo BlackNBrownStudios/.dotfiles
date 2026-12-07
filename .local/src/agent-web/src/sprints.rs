@@ -9,6 +9,7 @@
 //! says the same.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
 use axum::extract::{Query, State};
 use axum::http::StatusCode;
@@ -62,40 +63,50 @@ fn shown(f: &Feed, scope: Option<(&str, &str)>, now: chrono::NaiveDateTime, q: &
 }
 
 /// A project's scored windows, each linked to its page, as the `sh` view of them.
-fn past_json(mut past: Vec<project_sprints::Past>, profile: &str, project: &str, q: &Q) -> Value {
+fn past_json(past: &[project_sprints::Past], profile: &str, project: &str, q: &Q, out: &mut Value) {
+    let mut past = past.to_vec();
     for w in &mut past {
         w.link = Some(sprint_page::link(profile, project, &w.version));
     }
     let (kept, table) = Keys::of(q, "sh").cut(&past, page_rows("sprints/past"));
-    json!({"past": kept, "past_table": table})
+    out["past"] = json!(kept);
+    out["past_table"] = json!(table);
+}
+
+/// The feed and each project's scored past, kept so a keystroke in a table's search narrows the
+/// kept rows instead of running `notes` again; a stale read answers and refreshes behind. The
+/// windows' times are worked out at each request from the kept feed.
+static FEED: ReadCache<Feed, 15> = ReadCache::new("sprints-feed");
+static PAST: ReadCache<Vec<project_sprints::Past>, 60, String> = ReadCache::new("sprints-past");
+static PAGE: ReadCache<sprint_page::Page, 15, String> = ReadCache::new("sprints-page");
+
+async fn feed(s: &Shared) -> Result<Arc<Feed>, String> {
+    let queue = s.queue.queue().await;
+    let read = crate::cache::off(move || hub_core::sheet_view::feed_with(&System, &queue));
+    FEED.get((), async move { read.await? }).await
 }
 
 pub async fn get(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json<Value>> {
-    let scope = scope_of(&q)?.to_string();
-    let queue = s.queue.queue().await;
-    let unscoped = scope.is_empty();
-    let read = move || {
-        let f = hub_core::sheet_view::feed_with(&System, &queue)?;
-        let one = scope.split_once('/');
-        let now = chrono::Local::now().naive_local();
-        let mut out = shown(&f, one, now, &q);
-        if let Some((profile, project)) = one {
-            let mut errors = Vec::new();
-            let past = project_sprints::past(&System, project)
-                .map_err(|e| errors.push(e))
-                .unwrap_or_default();
-            let p = past_json(past, profile, project, &q);
-            out["past"] = p["past"].clone();
-            out["past_table"] = p["past_table"].clone();
-            out["errors"] = json!(errors);
-        }
-        Ok::<_, String>((out, q))
-    };
-    let (mut out, q) = tokio::task::spawn_blocking(read)
+    let scope = scope_of(&q)?;
+    let f = feed(&s)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
-    if unscoped {
+    let now = chrono::Local::now().naive_local();
+    let one = scope.split_once('/');
+    let mut out = shown(&f, one, now, &q);
+    if let Some((profile, project)) = one {
+        let name = project.to_string();
+        let read = crate::cache::off(move || project_sprints::past(&System, &name));
+        let (rows, errors) = match PAST
+            .get(project.to_string(), async move { read.await? })
+            .await
+        {
+            Ok(rows) => (rows, Vec::new()),
+            Err(e) => (Arc::default(), vec![e]),
+        };
+        past_json(&rows, profile, project, &q, &mut out);
+        out["errors"] = json!(errors);
+    } else {
         let cards = crate::projects::GATHERED
             .get((), crate::cache::off(projects::gather))
             .await
@@ -133,10 +144,10 @@ pub async fn across(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Js
         return Err(bad(StatusCode::BAD_REQUEST, "scope is <profile>/<project>"));
     };
     let (profile, project) = (profile.to_string(), project.to_string());
-    let queue = s.queue.queue().await;
+    let f = feed(&s).await;
     let read = move || {
         let now = chrono::Local::now().naive_local();
-        let (open, note) = match hub_core::sheet_view::feed_with(&System, &queue) {
+        let (open, note) = match f {
             Ok(f) => (sprint_page::open_windows(&f, &profile, &project, now), None),
             Err(e) => (Vec::new(), Some(e)),
         };
@@ -156,14 +167,16 @@ pub async fn across(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Js
 /// table, then the rows the `sp` view keeps, with both tables' column heads. Neither prefix is
 /// the Board tab's (`q`, `s`, `sort`, `dir`). `asked` echoes the version, so a late answer for
 /// another page is never drawn.
-fn page_json(mut page: sprint_page::Page, version: &str, q: &Q) -> Value {
-    let rows = std::mem::take(&mut page.rows);
-    let (kept, table) = Keys::of(q, "sp").cut(&rows, page_rows("sprints/rows"));
-    let areas = std::mem::take(&mut page.by_area);
-    let (areas, area_table) = Keys::of(q, "sb").cut(&areas, page_rows("sprints/area"));
+fn page_json(page: &sprint_page::Page, version: &str, q: &Q) -> Value {
+    let (kept, table) = Keys::of(q, "sp").cut(&page.rows, page_rows("sprints/rows"));
+    let (areas, area_table) = Keys::of(q, "sb").cut(&page.by_area, page_rows("sprints/area"));
+    let mut head = json!(page);
+    for drawn in ["rows", "by_area"] {
+        head.as_object_mut().map(|h| h.remove(drawn));
+    }
     json!({
         "asked": version,
-        "page": page,
+        "page": head,
         "rows": kept,
         "table": table,
         "areas": areas,
@@ -185,40 +198,29 @@ pub async fn page(State(s): State<Shared>, Query(q): Query<Q>) -> ApiResult<Json
             format!("refusing {profile}/{project}/{version}"),
         ));
     }
-    let queue = s.queue.queue().await;
+    let key = format!("{profile}/{project}/{version}");
+    let f = feed(&s).await;
+    let v = version.clone();
     let read = move || {
         // The open and queued windows are the feed's: they are the neighbours a scored history lacks.
-        let mut note = None;
-        let windows: Vec<String> = match hub_core::sheet_view::feed_with(&System, &queue) {
-            Ok(f) => f
-                .sprint_rows(
-                    Some((&profile, &project)),
-                    chrono::Local::now().naive_local(),
-                )
-                .into_iter()
-                .map(|r| r.version)
-                .collect(),
-            Err(e) => {
-                note = Some(e);
-                Vec::new()
+        let now = chrono::Local::now().naive_local();
+        let (windows, note): (Vec<String>, _) = match f {
+            Ok(f) => {
+                let rows = f.sprint_rows(Some((&profile, &project)), now);
+                (rows.into_iter().map(|r| r.version).collect(), None)
             }
+            Err(e) => (Vec::new(), Some(e)),
         };
-        let mut page = sprint_page::read(
-            &System,
-            hub_core::areas::Areas::load(),
-            &profile,
-            &project,
-            &version,
-            &windows,
-        )?;
+        let areas = hub_core::areas::Areas::load();
+        let mut page = sprint_page::read(&System, areas, &profile, &project, &v, &windows)?;
         page.errors.extend(note);
-        Ok::<_, String>(page_json(page, &version, &q))
+        Ok::<_, String>(page)
     };
-    tokio::task::spawn_blocking(read)
+    let page = PAGE
+        .get(key, async move { crate::cache::off(read).await? })
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?;
+    Ok(Json(page_json(&page, &version, &q)))
 }
 
 #[cfg(test)]
@@ -311,7 +313,7 @@ mod tests {
         let areas = hub_core::areas::Areas::parse("ci  Tests\ngameplay  Engine\n");
         let page = sprint_page::build(json, &areas, "bnb", "unity", vec![]).unwrap();
         let q = ask(&[("spq", "group:Engine"), ("sbq", "tests")]);
-        let out = page_json(page, "v0.5.5", &q);
+        let out = page_json(&page, "v0.5.5", &q);
         assert_eq!(out["asked"], "v0.5.5");
         assert_eq!(
             out["rows"].as_array().unwrap().len(),
@@ -358,7 +360,10 @@ mod tests {
             2,
             "sh keys are Past's"
         );
+    }
 
+    #[test]
+    fn the_past_and_across_tables_read_their_own_prefixes() {
         let past = vec![
             project_sprints::Past {
                 version: "v0.5.4".into(),
@@ -369,7 +374,14 @@ mod tests {
                 ..Default::default()
             },
         ];
-        let out = past_json(past, "bnb", "demo", &ask(&[("shq", "version:v0.5.3")]));
+        let mut out = json!({});
+        past_json(
+            &past,
+            "bnb",
+            "demo",
+            &ask(&[("shq", "version:v0.5.3")]),
+            &mut out,
+        );
         assert_eq!(out["past"].as_array().unwrap().len(), 1);
         assert_eq!(out["past"][0]["version"], "v0.5.3");
         assert!(

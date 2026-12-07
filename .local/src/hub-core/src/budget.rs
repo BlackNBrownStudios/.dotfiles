@@ -241,13 +241,9 @@ fn shares(cuts: &[Cut]) -> Vec<Share> {
         .collect()
 }
 
-/// The block from the file.
-pub fn build(f: &File, now: i64) -> Budget {
-    let stale = now - f.as_of_epoch > crate::fleet_cost::STALE_SECS;
-    let mut needs = f.needs.clone();
-    let lines: Vec<&Line> = f.lines.iter().filter(|l| l.paid_by.is_none()).collect();
-    // A line off `ok` that the file's reasons do not name: a reader that failed under a day ago
-    // (the watch waits a day; the tab says it now).
+/// Adds each line off `ok` that the file's reasons do not name: a reader that failed under a day
+/// ago (the watch waits a day; the tab says it now).
+fn say_unnamed(needs: &mut Vec<String>, lines: &[&Line]) {
     for l in lines.iter().filter(|l| l.status != "ok") {
         let named = needs
             .iter()
@@ -270,6 +266,14 @@ pub fn build(f: &File, now: i64) -> Budget {
         }
         needs.push(s);
     }
+}
+
+/// The block from the file.
+pub fn build(f: &File, now: i64) -> Budget {
+    let stale = now - f.as_of_epoch > crate::fleet_cost::STALE_SECS;
+    let mut needs = f.needs.clone();
+    let lines: Vec<&Line> = f.lines.iter().filter(|l| l.paid_by.is_none()).collect();
+    say_unnamed(&mut needs, &lines);
     if stale {
         needs.insert(
             0,

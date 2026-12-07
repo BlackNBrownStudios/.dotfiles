@@ -3,7 +3,7 @@
 //! writer). Rolled up here on read and never stored, so the hub TUI, `hub --once` and agent-web
 //! show the same rows (dashboards rule 8). A day with no figure is missing, never $0.
 
-use crate::table::{Keys, Row, Summary, Val, View};
+use crate::table::{Row, Summary, Val, View};
 use agent_core::fmt::usd_est;
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -12,6 +12,8 @@ use std::sync::{Arc, Mutex};
 use std::time::SystemTime;
 
 use crate::reading::NO_DATA;
+
+mod table;
 
 /// Day rows shown before the "+N older" line.
 pub const DAY_ROWS: usize = 14;
@@ -127,58 +129,6 @@ pub struct History {
     /// The period rows' summary once a surface asks for a view (`view`); the TUI draws them whole.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub table: Option<Summary>,
-}
-
-impl History {
-    /// The period rows under `k`, `per` a page.
-    pub fn view(&mut self, k: Keys, per: usize) {
-        if self.why.is_some() {
-            return;
-        }
-        let (rows, table) = k.cut(&self.rows, per);
-        self.rows = rows;
-        self.table = Some(table);
-    }
-}
-
-/// A period's state is its kind: the chips narrow the rows to the years, months or days.
-impl Row for Period {
-    const COLUMNS: &'static [&'static str] = &[
-        "period",
-        "total",
-        "days",
-        "per_day",
-        "per_session",
-        "vs_prev",
-        "est",
-    ];
-    const STATES: &'static [&'static str] = &["all", "year", "month", "day"];
-    const FACETS: &'static [&'static str] = &[];
-    const LEAD: &'static str = "period";
-    const GLANCE: &'static [&'static str] = &["per_day", "per_session", "vs_prev"];
-
-    fn val(&self, col: &str) -> Val {
-        match col {
-            "period" => Val::word(&self.period),
-            "total" => Val::word(&self.total),
-            "days" => Val::Num(self.days as f64),
-            "per_day" => Val::word(&self.per_day),
-            "per_session" => Val::word(&self.per_session),
-            "vs_prev" => Val::word(&self.vs_prev),
-            "est" => Val::word(&self.est),
-            _ => Val::None,
-        }
-    }
-    fn in_state(&self, state: &str) -> bool {
-        self.kind == state
-    }
-    /// The figures sort by their numbers, not their words.
-    fn rank(&self, col: &str) -> Val {
-        match col {
-            "period" | "days" => self.val(col),
-            _ => self.val(col).shown().map_or(Val::None, |t| Val::figure(&t)),
-        }
-    }
 }
 
 /// Parsed snapshot days, by file: a past day's file changes only when a backfill rewrites it, so a
@@ -479,32 +429,6 @@ pub struct Tot {
     pub per_session: f64,
 }
 
-/// A group's row of the spend table; the day's total and the opened group are drawn above the
-/// table, not in its view.
-impl Row for Tot {
-    const COLUMNS: &'static [&'static str] =
-        &["name", "sessions", "cost", "share", "per_session", "est"];
-    const STATES: &'static [&'static str] = &["all"];
-    const FACETS: &'static [&'static str] = &[];
-    const LEAD: &'static str = "name";
-    const GLANCE: &'static [&'static str] = &["cost", "share", "per_session"];
-
-    fn val(&self, col: &str) -> Val {
-        match col {
-            "name" => Val::word(&self.name),
-            "sessions" => Val::Num(self.sessions as f64),
-            "cost" => Val::Num(self.cost),
-            "share" => Val::Num(self.share),
-            "per_session" => Val::Num(self.per_session),
-            "est" => Val::Num(self.est),
-            _ => Val::None,
-        }
-    }
-    fn in_state(&self, _: &str) -> bool {
-        true
-    }
-}
-
 /// `part` as a percent of `whole`, 0 when there is no whole.
 fn pct(part: f64, whole: f64) -> f64 {
     if whole > 0.0 {
@@ -673,18 +597,6 @@ pub fn day_view(all: &[Day], live: Option<&Day>, pick: &Pick) -> DayView {
     show_rows(&mut view, &rows, sort, dir);
     view.series = opened_series(all, d, sid, newest);
     view
-}
-
-impl DayView {
-    /// The group rows under `k`, `per` a page; a day with no rows has no table.
-    pub fn view_groups(&mut self, k: Keys, per: usize) {
-        if self.total.is_none() {
-            return;
-        }
-        let (rows, table) = k.cut(&self.groups, per);
-        self.groups = rows;
-        self.group_table = Some(table);
-    }
 }
 
 /// Puts the session table's first `SESSION_ROWS` rows under the `sort` and `dir` the table's own
@@ -1023,7 +935,7 @@ fn day_number(date: &str) -> i64 {
 mod tests {
     use super::*;
 
-    fn day(date: &str, usd: f64, est: f64) -> Day {
+    pub(super) fn day(date: &str, usd: f64, est: f64) -> Day {
         Day {
             date: date.into(),
             usd,
@@ -1130,42 +1042,6 @@ mod tests {
             h.rows.iter().find(|r| r.kind == "day").unwrap().period,
             "11-20",
             "newest day first"
-        );
-    }
-
-    #[test]
-    fn the_period_table_narrows_by_kind_and_word_and_sorts_by_dollars() {
-        let d: Vec<Day> = (1..=3)
-            .map(|i| day(&format!("2026-11-{i:02}"), 10.0 * i as f64, 0.0))
-            .collect();
-        let periods = |k: Keys| {
-            let mut h = build(&d, "2026-11-04");
-            h.view(k, 50);
-            assert!(h.table.is_some());
-            h.rows.into_iter().map(|r| r.period).collect::<Vec<_>>()
-        };
-        assert_eq!(
-            periods(Keys {
-                s: "day",
-                ..Keys::default()
-            }),
-            ["11-03", "11-02", "11-01"]
-        );
-        assert_eq!(
-            periods(Keys {
-                q: "11-02",
-                ..Keys::default()
-            }),
-            ["11-02"]
-        );
-        assert_eq!(
-            periods(Keys {
-                s: "day",
-                sort: "total",
-                dir: "asc",
-                ..Keys::default()
-            }),
-            ["11-01", "11-02", "11-03"]
         );
     }
 
@@ -1304,7 +1180,7 @@ mod tests {
         assert_eq!(s(Some("hand"), Some("opencode"), Some("x")), "opencode");
     }
 
-    fn spend_days() -> Vec<Day> {
+    pub(super) fn spend_days() -> Vec<Day> {
         let mut a = day("2026-11-08", 40.0, 0.0);
         a.sessions = vec![sess("s1", 10.0, 10.0, "dotfiles")].into();
         let mut b = day("2026-11-09", 100.0, 0.0);
@@ -1536,38 +1412,6 @@ mod tests {
         )
         .why
         .is_some());
-    }
-
-    #[test]
-    fn the_group_table_filters_its_groups_and_keeps_its_columns_while_sessions_show() {
-        let all = spend_days();
-        let by_project = Pick {
-            group: "project",
-            ..Pick::default()
-        };
-        let mut v = day_view(&all, None, &by_project);
-        assert_eq!(v.groups.len(), 2);
-        v.view_groups(
-            Keys {
-                q: "name:playground",
-                ..Keys::default()
-            },
-            50,
-        );
-        let t = v.group_table.as_ref().unwrap();
-        assert_eq!((t.total, t.shown), (2, 1));
-        assert_eq!(v.groups[0].name, "playground");
-        let mut s = day_view(
-            &all,
-            None,
-            &Pick {
-                group: "sessions",
-                ..Pick::default()
-            },
-        );
-        s.view_groups(Keys::default(), 50);
-        assert!(s.groups.is_empty());
-        assert_eq!(s.group_table.unwrap().columns.len(), Tot::COLUMNS.len());
     }
 
     #[test]

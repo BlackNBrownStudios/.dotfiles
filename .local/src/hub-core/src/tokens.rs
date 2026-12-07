@@ -253,7 +253,13 @@ impl Row for Share {
     const GLANCE: &'static [&'static str] = &["calls", "output", "share"];
 
     fn val(&self, col: &str) -> Val {
-        let timed = |v: u64| if self.timed == 0 { Val::None } else { Val::Num(v as f64) };
+        let timed = |v: u64| {
+            if self.timed == 0 {
+                Val::None
+            } else {
+                Val::Num(v as f64)
+            }
+        };
         match col {
             "tool" => Val::word(&self.name),
             "calls" => Val::Num(self.calls as f64),
@@ -656,7 +662,11 @@ mod tests {
                 .collect::<Vec<_>>()
         };
         let row = |n: &str, i| (n.to_string(), Some(i));
-        assert_eq!(view("sed", ""), [row("Bash", 0)], "a word finds a tool by a part");
+        assert_eq!(
+            view("sed", ""),
+            [row("Bash", 0)],
+            "a word finds a tool by a part"
+        );
         assert_eq!(view("tool:grep", ""), [row("Grep", 2)]);
         assert_eq!(
             view("", "calls"),
@@ -678,7 +688,11 @@ mod tests {
             let mut t = Tokens {
                 langfuse: LangfuseView {
                     figures: Some(Langfuse {
-                        tools: vec![lf("Bash", 900, 30), lf("Read", 20, 50), lf("Task", 5000, 10)],
+                        tools: vec![
+                            lf("Bash", 900, 30),
+                            lf("Read", 20, 50),
+                            lf("Task", 5000, 10),
+                        ],
                         ..Default::default()
                     }),
                     ..Default::default()

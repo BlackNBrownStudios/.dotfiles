@@ -49,7 +49,7 @@ const spa = tblTab({
 });
 
 function spgAreas(d) {
-  const t = d.area_table, labels = sprLabels(d.area_heads, ["rows", "delivered", "pending", "dropped", "pts"]), cols = t.columns.filter((c) => labels[c.key]);
+  const t = d.area_table, labels = sprLabels(d.area_heads, ["rows", "delivered", "pending", "dropped", "pts"]), cols = tblCols(t, labels);
   const row = (a) => `<tr class="jr" data-spgroup="${esc("group:" + sprQuote(a.group))}" title="rows of ${esc(a.group)}">${cols.map((c) => `<td${c.key === "group" ? "" : ` class="n"`}>${esc(a[c.key])}</td>`).join("")}</tr>`;
   return d.areas.length ? tblPanel(tblHead(t, labels), d.areas.map(row)) : tblEmpty(t, "No row in this window.");
 }
@@ -65,12 +65,12 @@ function spgHead(d) {
     `<div class="kb-card">${g.head.map((l) => `<div class="cline">${esc(l)}</div>`).join("")}</div>` +
     errPanels(g.errors) +
     secHead("p-sprint-areas", "By area", at.total) +
-    `<div data-tbl="sb">${tblBar("spg-area", at, "search, or group:Engine")}<div id="spg-area-body" class="tbl-body">${tblPaged(at, () => spgAreas(d))}</div></div>` +
+    tblBlock("sb", "spg-area", at, "search, or group:Engine", () => spgAreas(d)) +
     secHead("p-sprint-rows", "Rows", d.table.total);
 }
 
 function spgRows(d) {
-  const t = d.table, labels = sprLabels(d.heads, ["pts"]), cols = t.columns.filter((c) => labels[c.key]);
+  const t = d.table, labels = sprLabels(d.heads, ["pts"]), cols = tblCols(t, labels);
   const cell = (r, i, k) => {
     if (k === "pts") return `<td class="n">${r.pts}</td>`;
     if (k === "interrupt") return `<td>${r.interrupt ? `<span class="qtag">interrupt</span>` : "-"}</td>`;
@@ -124,7 +124,7 @@ const sprTable = (id, pre, shown, table, body, hint) => tblTab({
 // is over, and a queued one (the next version's, locked while the open one runs) starts at the
 // open one's cut.
 function sprWindows(d) {
-  const t = d.table, labels = sprLabels(d.heads), cols = t.columns.filter((c) => labels[c.key]);
+  const t = d.table, labels = sprLabels(d.heads), cols = tblCols(t, labels);
   const cell = (s, i, k) => {
     if (k === "version" || k === "project") return `<td>${tblLink(tblLinks(t, i)[k], s[k])}</td>`;
     if (k === "finish" && s.late) return `<td class="warn">${esc(s.finish)} late</td>`;
@@ -139,7 +139,7 @@ function sprWindows(d) {
 
 // Each project's last scored window, unscoped only.
 function sprLast(d) {
-  const t = d.last_table, labels = sprLabels(d.last_heads), cols = t.columns.filter((c) => labels[c.key]);
+  const t = d.last_table, labels = sprLabels(d.last_heads), cols = tblCols(t, labels);
   const cell = (l, i, k) => (k === "line" ? `<td class="wrap muted">${esc(l.line)}</td>` : `<td>${tblLink(tblLinks(t, i)[k], l[k])}</td>`);
   return d.last.length
     ? tblPanel(tblHead(t, labels), d.last.map((l, i) => `<tr>${cols.map((c) => cell(l, i, c.key)).join("")}</tr>`))
@@ -148,7 +148,7 @@ function sprLast(d) {
 
 // A project's scored windows, newest first; the version links to its page and a late cut is marked.
 function sprPast(d) {
-  const t = d.past_table, labels = sprLabels(d.past_heads, ["committed", "delivered", "carried", "dropped", "interrupted"]), cols = t.columns.filter((c) => labels[c.key]);
+  const t = d.past_table, labels = sprLabels(d.past_heads, ["committed", "delivered", "carried", "dropped", "interrupted"]), cols = tblCols(t, labels);
   const cell = (p, i, k) => {
     if (k === "version") return `<td>${tblLink(tblLinks(t, i).version, p.version)}</td>`;
     const late = k === "timing" && p.timing && p.timing !== "on time";

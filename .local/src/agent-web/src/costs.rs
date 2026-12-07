@@ -119,8 +119,10 @@ fn board(c: &Costs, q: &CostsQuery, all: &HashMap<String, String>) -> Board {
     }
     b.consumers = costs::consumers(c, Keys::of(all, "c"));
     b.budget.view(Keys::of(all, "b"), page_rows("budget"));
-    b.day.view_groups(Keys::of(all, "gr"), page_rows("spend-groups"));
-    b.history.view(Keys::of(all, "h"), page_rows("spend-periods"));
+    b.day
+        .view_groups(Keys::of(all, "gr"), page_rows("spend-groups"));
+    b.history
+        .view(Keys::of(all, "h"), page_rows("spend-periods"));
     b.burn.view(Keys::of(all, "a"), page_rows("burn"));
     if let Some(t) = b.tokens.as_mut() {
         t.view(Keys::of(all, "t"), Keys::of(all, "l"), page_rows("tokens"));
