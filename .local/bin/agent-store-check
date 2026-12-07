@@ -21,7 +21,8 @@ agent-core's `store` module resolve a name against it. `check` runs every part u
               `store_dir("<name>", write=True)`, `store_write_dir!("<name>")`) is in a file the
               store's writer(s) name, matched as the helpers match it at runtime (the path ends in
               the writer); the helpers refuse any other caller (exit 3, StoreError, Err), so this
-              fails it before it runs; a name that is not a literal is not read
+              fails it before it runs; a name that is not a literal is not read, and a
+              line of text (an echo, a docstring) that spells such a call counts as one
   --paths     the files that spell the store's home outside the helpers number exactly
               `paths_pinned`: a new one fails (resolve the store with store_dir), and so does one
               fewer (lower the pin), so the count only falls; LITERAL (settings.json) is not counted
@@ -72,8 +73,8 @@ PANICS = {"path", "env_dir", "under"}
 # The write-mode calls of the shell and Python helpers, with a literal store name; agent-core's
 # store_write_dir! is read by RESOLVER_RE.
 WRITE_RES = [
-    re.compile(r"""\bstore_dir\s+(["']?)""" + NAME + r"""\1\s+--write\b"""),
-    re.compile(r"""\bstore_dir\(\s*(["'])""" + NAME + r"""\1\s*,\s*(?:write\s*=\s*)?True\s*\)"""),
+    re.compile(r"""\bstore_dir\s+(["']?)""" + NAME + r"""\1\s+--write(?![\w=-])"""),
+    re.compile(r"""\bstore_dir\(\s*(?:name\s*=\s*)?(["'])""" + NAME + r"""\1\s*,\s*(?:write\s*=\s*)?True\s*,?\s*\)"""),
 ]
 
 
@@ -131,7 +132,7 @@ def load_registry(root):
 def writers_of(entry):
     w = entry.get("writers")
     if isinstance(w, list):
-        return w
+        return [x for x in w if isinstance(x, str)]
     return [entry["writer"]] if isinstance(entry.get("writer"), str) else []
 
 
@@ -235,9 +236,13 @@ def writes_here(w, rel):
     return not w.startswith("skill:") and ("/" + rel).endswith("/" + w.removeprefix("private:"))
 
 
-def check_writes(reg, writes):
+def check_writes(reg, writes, reported=()):
+    """FAIL lines for the write calls the writers do not name; an unknown store in `reported`
+    (the names --names already failed) is not said twice."""
     stores, bad = reg.get("stores", {}), []
     for rel, n in sorted(writes):
+        if n not in stores and n in reported:
+            continue
         if n not in stores:
             bad.append(f"{rel}: resolves '{n}' for writing, but {REGISTRY_REL} has no such store")
             continue
@@ -312,7 +317,7 @@ def main(argv):
         if "names" in parts:
             bad += check_names(reg, names, unread)
         if "writes" in parts:
-            bad += check_writes(reg, writes)
+            bad += check_writes(reg, writes, names if "names" in parts else ())
         if "paths" in parts:
             bad += check_paths(reg, spelled)
         if "dirs" in parts:

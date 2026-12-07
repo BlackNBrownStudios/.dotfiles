@@ -76,13 +76,14 @@ writer() {
 @test "--writes passes the declared writer's store_dir holds --write and fails a non-writer's, in shell, Python and Rust" {
   # Negative control: the writer's own write call, a read call and a name that is not a literal pass.
   writer .local/bin/agent-hold
-  printf 'd="$(store_dir holds)"\nstore_dir "$name" --write\n' >"$R/.local/bin/reader"
+  printf 'd="$(store_dir holds)"\nstore_dir "$name" --write\nstore_dir holds --write-only\n' >"$R/.local/bin/reader"
   printf 'from agent_store import store_dir\nd = store_dir("holds")\ne = store_dir(name, write=True)\n' >"$R/.local/src/tool/read.py"
   stage
   run "$CHECK" check --writes --root "$R"
   assert_success
   writer .local/bin/other
   printf 'from agent_store import store_dir\nd = store_dir("holds", write=True)\n' >"$R/.local/src/tool/w.py"
+  printf 'd = store_dir(name="holds", write=True,)\n' >"$R/.local/src/tool/kw.py"
   mkdir -p "$R/.local/src/tool/src"
   printf 'let d = agent_core::store_write_dir!(\n    "holds"\n)?;\n' >"$R/.local/src/tool/src/w.rs"
   printf 'store_dir nosuch --write\n' >"$R/.local/bin/unknown"
@@ -91,6 +92,7 @@ writer() {
   assert_failure 1
   assert_output --partial "FAIL .local/bin/other: resolves 'holds' for writing, but its writer is .local/bin/agent-hold"
   assert_output --partial "FAIL .local/src/tool/w.py: resolves 'holds' for writing"
+  assert_output --partial "FAIL .local/src/tool/kw.py: resolves 'holds' for writing"
   assert_output --partial "FAIL .local/src/tool/src/w.rs: resolves 'holds' for writing"
   assert_output --partial "FAIL .local/bin/unknown: resolves 'nosuch' for writing, but .config/agent-stores/stores.json has no such store"
   refute_output --partial "agent-hold: resolves"
