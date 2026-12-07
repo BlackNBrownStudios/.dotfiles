@@ -185,15 +185,24 @@ ask_failed_rows() {
   return 0
 }
 
-# sheet_pick <row id> <answer> <sheet context> -> what the answer on a decision sheet does to that row's line: start,
-# sheet, leave or drop, else nothing (the answer does not decide it). The row's own word first ("gm-4 sheet",
-# "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); else the one bulk option the rest of the answer names, every
-# "<id> <word>" pair cut: recs is the line's own recommendation, start-all, sheet-all and leave-all their word.
-SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop)([^a-z0-9_-]|$)'
+# sheet_pick <row id> <answer> <sheet context> [project] -> what the answer on a decision sheet does to that row's
+# line: start, sheet, leave, drop or inbox, else nothing (the answer does not decide it). The row's own word first
+# ("gm-4 sheet", "gm-4: leave", "gm-4:leave"; drop only so, by the human's word); on a project line ([project] given),
+# then the project's word ("gungan inbox", PROJECT_WORD: no drop); else the one bulk option the rest of the answer
+# names, every "<id> <word>" pair cut: recs is the line's own recommendation (a project line has none), start-all,
+# sheet-all and leave-all their word. inbox is a project line's word alone: a row's own inbox elsewhere decides nothing.
+SHEET_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|drop|inbox)([^a-z0-9_-]|$)'
+PROJECT_WORD='([[:space:]]*[:=][[:space:]]*|[[:space:]]+)(start|sheet|leave|inbox)([^a-z0-9_-]|$)'
 sheet_pick() {
-  local id=${1,,} a=${2,,} ctx=$3 re rest o b=''
+  local id=${1,,} a=${2,,} ctx=$3 p=${4:-} re rest o b=''
+  p=${p,,}
   re="(^|[^a-z0-9_-])$id$SHEET_WORD"
-  [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
+  if [[ $a =~ $re ]]; then
+    { [ "${BASH_REMATCH[3]}" != inbox ] || [ -n "$p" ]; } && printf '%s' "${BASH_REMATCH[3]}"
+    return 0
+  fi
+  re="(^|[^a-z0-9_-])$p$PROJECT_WORD"
+  [ -n "$p" ] && [[ $a =~ $re ]] && { printf '%s' "${BASH_REMATCH[3]}"; return 0; }
   rest=$(sed -E "s/(^|[^a-z0-9_-])[a-z]+-[0-9]+$SHEET_WORD/\1 \4/g" <<<"$a")
   for o in recs start-all sheet-all leave-all; do
     [[ $rest =~ (^|[^a-z0-9_-])$o([^a-z0-9_-]|$) ]] || continue
@@ -201,7 +210,7 @@ sheet_pick() {
     b=$o
   done
   case "$b" in
-    recs) re="(^| )- $id \\((start|sheet|leave)"; [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
+    recs) [ -n "$p" ] && return 0; re="(^| )- $id \\((start|sheet|leave)"; [[ ${ctx,,} =~ $re ]] && printf '%s' "${BASH_REMATCH[2]}" ;;
     ?*) printf '%s' "${b%-all}" ;;
   esac
   return 0
@@ -212,13 +221,15 @@ sheet_pick() {
 # there drops gm-4 alone: start retags it #ask/<sheet>, a gate the answer clears, so the row is gated work picks start
 # with no verdict; sheet moves it to the human lane (sheet_row, the capability its line names); leave retags it
 # #ask/<sheet>/left, which no sheet asks about again and no state reads as stuck; drop drops it on the human's words;
-# an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare #ask/<sheet>
-# (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.
+# inbox, on a project line (#ask/<sheet>/project) alone, unfiles it to its project's Inbox, "reopen <id>" in its
+# drop; an answer that does not decide it puts it on the board's next sheet, its recommendation kept. A bare
+# #ask/<sheet> (a start) reads dead only on an answer that names several options; that row goes on the next sheet too.
 settle_sheet_line() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 t=$7 ans ctx pick cap="" why re g2
-  [[ $g == */line ]] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "your answer on sheet $aid named several options" "$8"; return 0; }
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 t=$7 ans ctx pick cap="" why re g2 pl=''
+  [[ $g == */line || $g == */project ]] || { sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "your answer on sheet $aid named several options" "$8"; return 0; }
+  [[ $g != */project ]] || pl=$p
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask"); ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$ask")
-  pick=$(sheet_pick "$id" "$ans" "$ctx")
+  pick=$(sheet_pick "$id" "$ans" "$ctx" "$pl")
   why="the human answered \"$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)\" on decision sheet $aid"
   case "$pick" in
     start|leave)
@@ -233,6 +244,14 @@ settle_sheet_line() {
     drop)
       np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1 ||
         { say "settle_answered_gates: could not drop $p row $id ($why)"; return 0; } ;;
+    inbox)
+      # The gate comes off first: unfile keeps the row's tags, so a row the human reopens would carry the answered gate
+      # and the next reap would unfile it again. unfile refuses a started row or one with open children; with its gate
+      # off, route reads that row again.
+      np "$prof" ptask "$p" --agent tag --remove "$g" "$id" </dev/null >/dev/null 2>&1 ||
+        { say "settle_answered_gates: could not take #$g off $p row $id, so it stays on the agent board ($why)"; return 0; }
+      np "$prof" ptask "$p" --agent unfile --why "$why" "$id" </dev/null >/dev/null 2>&1 ||
+        { logline "decision sheet $aid: $p row $id -> its project's line on the next sheet ($why, but notes would not move it to its Inbox)"; return 0; } ;;
     *) sheet_rejoin "$prof" "$p" "$id" "$g" "$aid" "$ask" "$why, which did not name it" "$8"; return 0 ;;
   esac
   logline "decision sheet $aid: $p row $id -> $pick ($why)"
@@ -240,10 +259,20 @@ settle_sheet_line() {
 
 # sheet_rejoin <profile> <project> <row id> <gate> <sheet id> <ask file> <why> <board json> -- the row's line of a
 # sheet that did not settle it goes on the board's next sheet, its recommendation kept (leave when its line is gone).
+# A project line goes whole: its gate comes off, and the next route puts the project's rows on one line again.
 sheet_rejoin() {
   local re rec=leave ctx
   ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
-  re="(^| )- $3 \\((start|sheet|leave)([^)]*)\\)"; [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+  re="(^| )- $3 \\((start|sheet|leave)([^)]*)\\)"
+  # A started project row carries the bare #ask/<sheet>: with no line of its own on a sheet that has its project's
+  # line, it goes back to route as a /project row does, never onto a row line that recommends leave.
+  if [[ $4 == */project ]] || { ! [[ $ctx =~ $re ]] && [[ $ctx == *"- $2 (project"* ]]; }; then
+    np "$1" ptask "$2" --agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1 ||
+      { say "settle_answered_gates: could not take #$4 off $2 row $3, so it stays off the next sheet ($7)"; return 0; }
+    logline "decision sheet $5: $2 row $3 -> its project's line on the next sheet ($7)"
+    return 0
+  fi
+  [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
   if sheet_join "$1" "$2" "$3" "$rec" "$7" "$8" "$4"; then
     logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"
   else

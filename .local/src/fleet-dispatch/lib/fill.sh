@@ -101,19 +101,18 @@ day_picks() {
 # row_task <candidate row> -> the task promote gives its item: the row's own words.
 row_task() { jq -r .text <<<"$1" | sed 's/^- \[.\] //'; }
 
-# top_up_fill -- after every pass, top the queue up to the low water from the board (under the queue cap), whatever
+# top_up_fill -- after every pass, top the queue up to the low water from the board, whatever
 # held the pass's starts: the dispatch hold, a closed gate or a full pace target stops starts only. Only
-# the promote hold, a board behind origin (fill_day) and the cap stop it (the human, 2026-12-01: nothing stops
-# board -> queue but the cap). The run verb calls it after the pass, under its lock, just before the judge (main).
+# the promote hold and a board behind origin (fill_day) stop it (the human, 2026-12-01: nothing stops
+# board -> queue; 2026-12-06 removed the queue cap that was the one other stop). The run verb calls it after the pass, under its lock, just before the judge (main).
 top_up_fill() {
-  local want qroom lw
+  local want
   # The pass's own fill already took every row the board offered, and the judge ran once a pass: a second
   # walk this pass would find the same rows (each promoted one's area is busy now), about 20s for none (ar-7459).
   if [ -n "${FILL_DRAINED:-}" ]; then say "top-up: this pass's fill took every row the board offers, so the board is not walked again"; return 0; fi
-  lw=$(low_water); want=$(( lw - $(queue_depth) )); qroom=$(queue_headroom)
-  [ "$want" -le "$qroom" ] || want=$qroom
+  want=$(( DISPATCH_LOW_WATER - $(queue_depth) ))
   [ "$want" -gt 0 ] || return 0
-  say "top-up: the queue is under the low water $lw, so $want row(s) may be promoted whatever holds starts"
+  say "top-up: the queue is under the low water $DISPATCH_LOW_WATER, so $want row(s) may be promoted whatever holds starts"
   fill_day "$want"
 }
 
@@ -125,9 +124,9 @@ fill_promote_held() {
   echo "promote is held, so no row is promoted (${held#held: })"
 }
 
-# fill_day <room> [floors] [cap room] -- promote up to <room> day_picks into the queue, `from: board:`;
-# with <cap room> (a run pass's queue headroom) every committed (`gated`) pick goes too, ahead of the
-# <room> others and up to <cap room> in all, since its gates clearing is its start. A cleanup
+# fill_day <room> [floors] [committed] -- promote up to <room> day_picks into the queue, `from: board:`;
+# with `committed` (a run pass's fill) every committed (`gated`) pick goes too, ahead of the
+# <room> others, since its gates clearing is its start. A cleanup
 # row's item is tagged `cleanup` (the floor counts them), and every item `tier<N>` (item_tier). With
 # `cleanup`, `requested`, `gated`, `sprint`, `ask` or `project:<name>` (the floors: over the low water, and sprint_top_up's and ask_top_up's on every
 # pass) every scan under it, the judge's included when this pass has not judged yet, reads only those rows
@@ -154,10 +153,7 @@ fill_day() {
   local offered
   picked=$(day_picks 999); offered=$(grep -c . <<<"$picked" || true)
   if [ -n "${3:-}" ]; then
-    local committed rest
-    committed=$(jq -c 'select(.gated == true)' <<<"$picked"); committed=$(head -n "$3" <<<"$committed")
-    rest=$(( $3 - $(grep -c . <<<"$committed" || true) )); [ "$rest" -le "$1" ] || rest=$1
-    picked=$(printf '%s\n' "$committed"; jq -c 'select(.gated != true)' <<<"$picked" | awk -v n="$rest" 'NR<=n')
+    picked=$(jq -c 'select(.gated == true)' <<<"$picked"; jq -c 'select(.gated != true)' <<<"$picked" | awk -v n="$1" 'NR<=n')
   else
     picked=$(head -n "$1" <<<"$picked")
   fi
@@ -282,7 +278,7 @@ take_epic() {
     { say "skip $project: epic $id waits on the human: its plan ${wait[*]} has no approval in the last $PLAN_LEDGER_DAYS days (plan-approved.sh), or the session that approved it is still live"; return 1; }
   for f in "${queue[@]}"; do
     rc=0
-    out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --plan "$f" --project "$project" --priority low --from auto:epics 2>&1) || rc=$?
+    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$f" --project "$project" --priority low --from auto:epics 2>&1) || rc=$?
     # Held: its phases filed on their gated board rows, which dispatch pulls as each gate clears (reconcile_plans).
     if [ "$rc" -eq 0 ] || [ "$rc" -eq "$AQ_EX_HELD" ]; then flight+=("${f##*/}"); logline "took epic $id on $project as the chain of $(basename "$f")"
     else say "epic $id: could not queue the chain of $f: $out"; fi
@@ -522,10 +518,10 @@ promote() {
   if [ -n "$gone" ]; then
     out=$gone rc=1
   elif [ -n "$plan" ]; then
-    out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
+    out=$(AGENT_QUEUE_START=0 agent-queue add --plan "$plan" --project "$project" --priority "$(row_priority "$line" "$project")" \
         --from "board:$project:$id" ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} 2>&1) || rc=$?
   else
-    out=$(AGENT_QUEUE_PULL="${PULL:-}" AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
+    out=$(AGENT_QUEUE_START=0 agent-queue add --project "$project" --priority "$(row_priority "$line" "$project")" --from "board:$project:$id" --slug "$id" \
         ${qmode:+--mode "$qmode"} ${title:+--title "$title"} ${tags:+--tags "$tags"} ${stacks:+--after "$stacks"} ${repeat:+--repeat} -- "$task" 2>&1) || rc=$?
   fi
   if [ "$rc" -ne 0 ]; then promote_refused; return 1; fi
@@ -569,9 +565,9 @@ promoted_log() {
 # human saw it: the Board tab's Start. A row that changed since, or is already started, is refused. --row reads the line
 # by its id: the door `agent-queue add --row` names when it refuses an add that is not --running (ar-7240). No load
 # gate: the item starts like any board item (a row gate not yet clear refuses it, promote, as does an off project, --restart too). Who runs it
-# decides how agent-queue treats the add (agent-panel caller: a machine or a session under fleet-dispatch is a
-# capped pull like dispatch's own, fleet-triage triage's reds, and so is a one-shot the human started, on its item;
-# the human with no item is a hand start past the cap).
+# is the add's caller (agent-panel caller): a machine or a session under fleet-dispatch adds as dispatch's own
+# pull does, as fleet-triage triage's reds do, and so does a one-shot the human started, on its item; the human
+# with no item is a hand start.
 # --model pins the item's model (claude_pin), as triage pins its escalation of a red to Opus.
 # --restart also takes a started row its own closed item left with no live one (row_restart): triage's
 # retry of a red whose last fix closed with no merge.
@@ -603,10 +599,8 @@ cmd_promote() {
 
 # cmd_pull_after <row id> -- the open board rows gated #after/<row id>, pulled the moment that row's item
 # closed ok (agent-queue pull_after), so a plan's next phase takes the slot the closing session frees and
-# waits for no pass. Each is promoted as a pass would (its other gates still hold it: promote), its add
-# a pull in the `after` mode (AGENT_QUEUE_PULL=after, honoured for kind dispatch only), for which agent-queue's cap makes room (make_room) rather than hold
-# it, since a held row waits for a pass; a row it could not
-# queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
+# waits for no pass. Each is promoted as a pass would (its other gates still hold it: promote); a row it
+# could not queue gets a log line. An urgent or high one started at once (start --item); a low one waits for a
 # pass in its turn (agent-queue waits_turn). The row it waited on may still read open (an item with a PR
 # closes its row at the merge, after this move), so its after/ counts clear here: the ok close is the
 # proof. Under the promote hold (stage_held) nothing is pulled; under the dispatch hold the rows are queued
@@ -614,7 +608,7 @@ cmd_promote() {
 # --queue-only (agent-queue under AGENT_QUEUE_START=0, the shepherd's idle close) queues the rows and
 # starts none.
 cmd_pull_after() {
-  local id='' board c pri err kept='' rc queue_only='' a
+  local id='' board c pri err rc queue_only='' a
   for a in "$@"; do
     case "$a" in
       --queue-only) queue_only=1 ;;
@@ -638,14 +632,12 @@ cmd_pull_after() {
   while IFS= read -r -u 3 c; do
     [ -n "$c" ] || continue
     PROMOTED=''
-    # Its reason goes to the log too: the closing session's stderr is gone once it ends. AQ_ROOM_KEEP
-    # stops this pull's adds returning the rows it already queued to make room (agent-queue make_room).
-    rc=0; AQ_ROOM_KEEP="$kept" promote "$c" "" "$(jq -r .raw <<<"$c" | sed 's/^- \[.\] //')" 2>"$err" || rc=$?
+    # Its reason goes to the log too: the closing session's stderr is gone once it ends.
+    rc=0; promote "$c" "" "$(jq -r .raw <<<"$c" | sed 's/^- \[.\] //')" 2>"$err" || rc=$?
     cat "$err" >&2
     [ "$rc" = 0 ] || { logline "pull-after $id: row $(jq -r .key <<<"$c") was not queued: $(tail -n 1 "$err" | sed 's/^fleet-dispatch: //')"; continue; }
     # A plan row whose chain filed every phase on its own row queued nothing to start.
     [ -n "$PROMOTED" ] || continue
-    kept="$kept $PROMOTED"
     [ -z "$queue_only" ] || continue
     pri=$(agent-queue show "$PROMOTED" --json 2>/dev/null | jq -r '.priority // empty')
     # Normal and low wait for a pass, as at agent-queue add (waits_turn): only urgent and high jump.
@@ -672,7 +664,7 @@ pull_closed_after() {
   if [ -f "$AFTER_PENDING" ]; then
     while IFS= read -r id; do
       [ -n "$id" ] && [ "${GATE_ST[after/$id]:-}" = clear ] || continue
-      PULL=after cmd_pull_after --queue-only "$id" </dev/null || say "pull_closed_after: pull-after $id failed, so a pass ranks the rows after it"
+      cmd_pull_after --queue-only "$id" </dev/null || say "pull_closed_after: pull-after $id failed, so a pass ranks the rows after it"
     done <"$AFTER_PENDING"
   fi
   printf '%s' "$now" >"$AFTER_PENDING.tmp" && mv "$AFTER_PENDING.tmp" "$AFTER_PENDING"
@@ -718,7 +710,7 @@ take_approved_rows() {
   done 3<<<"$rows"
 }
 
-# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_PER_PASS picks (low_water at 0) into the queue, no
+# cmd_fill [--dry-run] [--json] -- by hand: promote up to DISPATCH_PER_PASS picks (DISPATCH_LOW_WATER at 0) into the queue, no
 # gate. --dry-run is the order a pass would promote rows in, with no judge call and no write:
 # `ready` rows are day_picks (cached verdicts only, a live area skipped, tier-3 rows included), then
 # `unjudged` rows, which no current verdict covers and the next pass judges first.
@@ -732,7 +724,7 @@ cmd_fill() {
   if [ "$dry" = 0 ]; then
     DRY=0; mkdir -p "$DIR"; exec 9>"$DIR/.lock"
     flock -n 9 || { say "fill: another pass is running"; return 0; }
-    fill_now "$(( PER_PASS > 0 ? PER_PASS : $(low_water) ))"; return
+    fill_now "$(( PER_PASS > 0 ? PER_PASS : DISPATCH_LOW_WATER ))"; return
   fi
   ready=$(day_picks 999)
   unj=$(unjudged_rows)

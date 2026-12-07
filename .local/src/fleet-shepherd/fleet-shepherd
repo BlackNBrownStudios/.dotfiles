@@ -332,9 +332,11 @@ ASK_WAIT_JQ='def ask_wait: .bucket == "NEEDS" and ((.reason // "") | test("pendi
 # NEEDS_NUDGE_JQ (after KEPT_JQ and CLOSE_NUDGE_JQ): needs_nudge -> true for a NEEDS row not
 # yet nudged for its fact, not the human's and not the close flow's, holding an ask its session filed, the session
 # idle FLEET_SHEPHERD_NEEDS_NUDGE_MIN or more (needs $needs_min; idle time, not the ask's age). A dialog or plan
-# approval holds no ask of its own; one carrying on past its ask is overdue_due's, which keys the same fact slot.
+# approval holds no ask of its own; one carrying on past its ask is overdue_due's, which keys the same fact slot. A row
+# whose every ask the human parked (fleet-sessions' parked_asks, ar-7872) waits on the human's later step: no nudge.
 NEEDS_NUDGE_JQ='def needs_nudge: .bucket == "NEEDS" and (.nudged | not) and (.close_sent | not)
   and (kept | not) and (close_nudge | not) and ((.reason // "") | endswith("carrying on") | not)
+  and ((.parked_asks // 0) > 0 and (.parked_asks // 0) >= (.asks // 0) | not)
   and (.own_asks // 0) > 0 and (.activity // "") == "idle" and (.idle_min // 0) >= $needs_min;'
 # HELD_JQ: held -> true for a DONE or LANDED row the close flow keeps for work left here
 # (`close.left`, set by CLOSE_JQ's unlanded, only-item and held steps), so it is nudged though its

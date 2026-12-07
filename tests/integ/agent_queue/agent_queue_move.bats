@@ -117,7 +117,7 @@ load 'common'
   assert_success
   assert_called "ptask game --agent tag --add ask/p1 gm-7"
   [ "$(grep -n 'tag --add ask/p1' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" -lt "$(grep -n 'unstart gm-7' "$NOTES_FIXTURE/calls.log" | cut -d: -f1)" ]
-  # NEGATIVE CONTROL: another caller's plain return (make_room, reap, the human) needs no gate.
+  # NEGATIVE CONTROL: another caller's plain return (reap, the human) needs no gate.
   "$AQ" add --project game --running --from shepherd --slug other "other work" >/dev/null
   "$AQ" set other row=game:gm-8 >/dev/null
   AGENT_QUEUE_ITEM=blk run "$AQ" return other --why "back"

@@ -448,25 +448,6 @@ EOF
   grep -qF -- '- [/] the row #low' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
 }
 
-# A promote under a dispatch caller (fleet-triage triage promotes its reds from a service, kind dispatch) is a capped
-# pull like dispatch's own; the human's Start (kind human, tool fleet-dispatch) is not (ar-3659, ar-6691).
-# NEGATIVE CONTROL: with the kind not read, the promote queues past the cap and this fails.
-@test "fleet-dispatch promote under a dispatch caller is held at the cap; the human's Start is not" {
-  unset AGENT_QUEUE_ITEM AGENT_CALLER_FAKE   # the human at a terminal, whatever session runs the suite
-  project game beta "$SANDBOX/repos/game"
-  row game agent 'fix one' '- [ ] fix one #low <!-- id:gm-5 -->'
-  agent-queue add --project game --slug filler "fills the cap" >/dev/null
-  export AGENT_QUEUE_CAP=1
-  AGENT_CALLER_FAKE='{"kind":"dispatch","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --tags red --raw '- [ ] fix one #low <!-- id:gm-5 -->'
-  assert_failure
-  assert_output --partial 'held by admission'
-  [ -z "$(qitem queued gm-5)" ] || fail "a dispatch pull went past the cap"
-  grep -qF -- '- [ ] fix one #low' "$NOTES_FIXTURE/rows.game.agent" || fail "the held row was left started"
-  AGENT_CALLER_FAKE='{"kind":"human","tool":"fleet-dispatch"}' run "$REPO_ROOT/.local/bin/fleet-dispatch" promote --agent --project game --profile bnb --tags red --raw '- [ ] fix one #low <!-- id:gm-5 -->'
-  assert_success
-  [ -n "$(qitem queued gm-5)" ] || fail "the human's Start was held by the cap"
-}
-
 @test "fleet-dispatch promote --tags puts the tags on the item; without it the item has none" {
   project game beta "$SANDBOX/repos/game"
   row game human 'fix one' '- [ ] fix one #low <!-- id:gm-5 -->'

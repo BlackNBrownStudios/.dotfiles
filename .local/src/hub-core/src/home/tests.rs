@@ -54,6 +54,21 @@ fn item(slug: &str, state: State, session: Option<&str>) -> Item {
     }
 }
 
+/// A waiting item that waits on the human's read of its report (`Wait::Report`), so it is the
+/// human's whether or not a session of it lives.
+fn reported(slug: &str) -> Item {
+    let mut i = item(slug, State::Waiting, None);
+    i.extra.insert("report".into(), json!("/r/report.md"));
+    i
+}
+
+/// `st` with `lab:repo-agent-9` as a live session that shows no question (WORKING).
+fn with_nine(mut st: Value) -> Value {
+    let row = json!({"target": "lab/repo-agent-9:1", "bucket": "WORKING"});
+    st["sessions"].as_array_mut().unwrap().push(row);
+    st
+}
+
 /// 2026-11-05T09:00:00-0800, an hour after the fixture's ask.
 const NOW: i64 = 1_793_898_000;
 
@@ -182,7 +197,8 @@ fn an_unreadable_signal_source_is_said_not_shown_as_nothing() {
 #[test]
 fn a_waiting_item_an_ask_holds_shows_once_under_the_ask() {
     // The asker ended: no live owner and no `task`, as an ask filed from a dispatched session.
-    let mut st = state();
+    // The item's tmux session lives on, so a later Claude session of it waits there.
+    let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
     let mut by_session = item("held", State::Waiting, Some("lab:repo-agent-9"));
     by_session
@@ -242,7 +258,7 @@ fn a_waiting_item_an_ask_holds_shows_once_under_the_ask() {
 fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
     // The Claude asker ended, then a trainee's opencode session ran the item: the ask's
     // session is no longer the last id in `sessions`, but it is the last Claude one.
-    let mut st = state();
+    let mut st = with_nine(state());
     st["asks"][0]["claude_session"] = json!("sid-gone");
     let mut held = item("held", State::Waiting, Some("lab:repo-agent-9"));
     held.extra
@@ -272,7 +288,7 @@ fn a_dead_askers_item_a_trainee_run_ran_after_shows_once_on_the_ask() {
 
 #[test]
 fn an_audit_ask_lists_nothing_but_still_stands_for_its_item() {
-    let mut st = state();
+    let mut st = with_nine(state());
     st["asks"][0]["audit_of"] = json!("q1");
     st["asks"][0]["claude_session"] = json!("sid-gone");
     let mut held = item("held", State::Waiting, Some("lab:repo-agent-9"));
@@ -290,9 +306,93 @@ fn an_audit_ask_lists_nothing_but_still_stands_for_its_item() {
     assert!(h.needs.iter().any(|n| n.id == "a1"));
 }
 
+/// A waiting item with `after:` and `session` as given.
+fn waiting_on(slug: &str, after: Option<&str>, session: Option<&str>) -> Item {
+    let mut i = item(slug, State::Waiting, session);
+    i.after = after.map(String::from);
+    i
+}
+
+/// The ids of the queue rows Home lists for `items` under `st`, sorted.
+fn queue_ids(st: &Value, items: Vec<Item>) -> Vec<String> {
+    let q = Queue {
+        items,
+        ..Default::default()
+    };
+    let h = build(Some(st), Some(&q), None, None, NOW);
+    let mut ids: Vec<String> = (h.needs.iter())
+        .filter(|n| n.kind == Kind::Queue)
+        .map(|n| n.id.clone())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn a_waiting_item_held_on_an_unfinished_after_item_is_no_queue_need() {
+    let nine = Some("lab:repo-agent-9");
+    let items = vec![
+        item("p1", State::Running, None),
+        item("r1", State::Review, None),
+        item("done-1", State::Done, None),
+        // agent-queue's hold_for: an after: slug holds while it is a live item.
+        waiting_on("on-p1", Some("p1"), nine),
+        waiting_on("on-r1", Some("r1"), nine),
+        waiting_on("on-both", Some("done-1, p1"), nine),
+        // Negative controls: an after: item that finished, one no longer in the queue, and a
+        // look-alike slug.
+        waiting_on("after-done", Some("done-1"), nine),
+        waiting_on("after-gone", Some("long-gone"), nine),
+        waiting_on("after-look-alike", Some("p1-old"), nine),
+    ];
+    assert_eq!(
+        queue_ids(&with_nine(state()), items),
+        ["after-done", "after-gone", "after-look-alike"]
+    );
+}
+
+#[test]
+fn a_stranded_waiting_item_is_no_queue_need() {
+    // Session lab:repo-agent-8 is no live row, and no ask stands for any of these.
+    let gone = Some("lab:repo-agent-8");
+    // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
+    // (lets-harmonic-phoenix-p5).
+    let mut parked = waiting_on("parked", None, gone);
+    parked.note = Some("session repo-agent-8 ended: waiting with no ask, PR or report".into());
+    let mut partial = waiting_on("partial", None, gone);
+    partial.pr = Some("o/r#7".into());
+    // Negative controls: a report for the human to read, and a live session.
+    let mut read_me = reported("read-me");
+    read_me.session = gone.map(String::from);
+    let items = vec![
+        waiting_on("stranded", None, gone),
+        waiting_on("never-ran", None, None),
+        parked,
+        partial,
+        read_me,
+        waiting_on("live", None, Some("lab:repo-agent-9")),
+    ];
+    assert_eq!(
+        queue_ids(&with_nine(state()), items.clone()),
+        ["live", "read-me"]
+    );
+    // Negative control: a state with no session rows to read strands nothing.
+    let mut unread = state();
+    unread["sessions"] = Value::Null;
+    let all = [
+        "live",
+        "never-ran",
+        "parked",
+        "partial",
+        "read-me",
+        "stranded",
+    ];
+    assert_eq!(queue_ids(&unread, items), all);
+}
+
 #[test]
 fn a_trainee_runs_wait_lists_nothing_and_a_claude_wait_does() {
-    let mut trainee = item("tr", State::Waiting, None);
+    let mut trainee = reported("tr");
     trainee.extra.insert("trainee".into(), json!("ocfree:beam"));
     trainee
         .extra
@@ -303,7 +403,7 @@ fn a_trainee_runs_wait_lists_nothing_and_a_claude_wait_does() {
     retried
         .extra
         .insert("sessions".into(), json!("ses_x sid-b"));
-    let plain = item("plain", State::Waiting, None);
+    let plain = reported("plain");
     let q = Queue {
         items: vec![trainee, retried, plain],
         ..Default::default()
@@ -320,7 +420,7 @@ fn a_trainee_runs_wait_lists_nothing_and_a_claude_wait_does() {
 
 #[test]
 fn an_answered_asks_waiting_item_leaves_needs_you() {
-    let mut st = state();
+    let mut st = with_nine(state());
     st["asks"] = json!([]);
     st["answered_asks"] = json!([{"id": "x", "claude_session": "sid-x", "answered_at": NOW - 600}]);
     let mut done = item("decided", State::Waiting, Some("lab:repo-agent-9"));
@@ -395,6 +495,23 @@ fn an_ask_finds_its_session_by_claude_session_never_by_name() {
     let ask = h.needs.iter().find(|n| n.kind == Kind::Ask).unwrap();
     assert_eq!(ask.target.as_deref(), Some("lab/repo-agent-1:1"));
     assert!(!h
+        .needs
+        .iter()
+        .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1"));
+}
+
+#[test]
+fn a_session_whose_every_ask_is_parked_is_not_a_needs_you_row() {
+    // The human parked its ask, so agent-ask lists it nowhere and the row waits on the human's later step (ar-7872).
+    let mut st = state();
+    st["asks"] = json!([]);
+    st["sessions"][0]["parked_asks"] = json!(1);
+    let h = build(Some(&st), None, None, None, NOW);
+    assert!(!h.needs.iter().any(|n| n.id == "lab/repo-agent-1:1"));
+    // negative control: one of two asks parked, the other is owed now
+    st["sessions"][0]["asks"] = json!(2);
+    let h = build(Some(&st), None, None, None, NOW);
+    assert!(h
         .needs
         .iter()
         .any(|n| n.kind == Kind::Session && n.id == "lab/repo-agent-1:1"));
@@ -487,7 +604,7 @@ fn asked_queue() -> Queue {
     Queue {
         items: vec![
             item("asked", State::Waiting, Some("lab:repo-agent-1")),
-            item("lone", State::Waiting, None),
+            reported("lone"),
             item("dialog", State::Waiting, Some("hub:dotfiles")),
             item("busy", State::Running, Some("lab:repo-agent-2")),
         ],
@@ -741,7 +858,7 @@ fn needs_rank_by_what_they_hold_times_how_long_they_waited() {
         {"id": "undated", "question": "q"},
     ]);
     st["main"] = json!([]);
-    let mut parent = item("parent", State::Waiting, None);
+    let mut parent = reported("parent");
     parent.started = Some("2026-11-05T08:40:00-0800".into());
     let kid = |slug: &str, after: &str| {
         let mut i = item(slug, State::Queued, None);
@@ -1149,7 +1266,7 @@ fn a_rows_rank_and_kind_are_counted_here_and_the_chips_are_the_kinds() {
     let labels = NeedKind::ALL.map(NeedKind::label);
     assert_eq!(Need::STATES[1..], labels);
     let q = Queue {
-        items: vec![item("lone", State::Waiting, None)],
+        items: vec![reported("lone")],
         ..Default::default()
     };
     let mut s = state();

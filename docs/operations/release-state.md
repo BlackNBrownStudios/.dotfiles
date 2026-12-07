@@ -115,7 +115,7 @@ The collector writes raw facts only, and every link between two of them is compu
 | Release: tag, sha, date, the tag before it | the git tag | `git_tags`, `git_prev_tag` in `git-release.sh` |
 | Deploy on a channel | a GitHub Deployment under the target id | the project's repo (Deploy history) |
 | CI run: workflow, run name, status, start and end | the run ledger `~/.local/state/ci/runs.jsonl` | `schedules-sync` (the graph reads it, never `refresh`) |
-| The tag a run's log named, for runs whose name carries none | `~/.local/state/ci/run-tags.jsonl` (`SCHEDULES_RUN_TAGS`) | `schedules-sync run-tags <repo> <workflow path>...` (a backfill; the ledger is never rewritten) |
+| The tag a run's log named, for runs whose name carries none | `~/.local/state/ci/run-tags.jsonl` (`SCHEDULES_RUN_TAGS`) | `schedules-sync run-tags <repo> <workflow path>...` (a backfill; the ledger is never rewritten) <!-- skill-drift: ignore --> |
 | Gitops pin, when it moved, what it held before | the manifest in the gitops repo | `git log -S` on the pinned file |
 | PRs a release carried | the merge subjects in `prev..tag` | `changelog` |
 

@@ -29,7 +29,7 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("locked", "Locked"),
 ];
 
-/// The registry groups the Settings Intake inner tab draws (the daily cap and the queue cap); every
+/// The registry groups the Settings Intake inner tab draws (the daily cap and the admission window); every
 /// other group is Fleet's. agent-web and hub-tui both read it from `Group::inner`.
 pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
 
@@ -650,12 +650,12 @@ mod tests {
     }
 
     #[test]
-    fn the_intake_and_queue_caps_are_the_intake_inner_tab_and_the_rest_fleet() {
+    fn the_intake_and_queue_groups_are_the_intake_inner_tab_and_the_rest_fleet() {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"queue.cap","group":"queue","type":"int","value":30,"default":30,"source":"default"}],
+              {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();

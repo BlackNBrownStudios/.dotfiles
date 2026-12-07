@@ -706,7 +706,7 @@ settle_partial() {
 # fix-ci on a red and a lander on a green or a conflict, then its own escalation row. Without this a parked
 # partial's PR had no owner: tilecast#24 sat red behind ar-5454 and held pr-blocked red (ar-6986).
 # own_parked_pr rewrites the note, so settle_partial's note markers would not hold it parked: partial_parked
-# (the pr: it parked on, partial_owned) does, or each fix-ci run, admission hold or twin note would requeue
+# (the pr: it parked on, partial_owned) does, or each fix-ci run or twin note would requeue
 # another final landing. A pending PR waits for its checks, as any parked PR does. Fails (1) when its PR is not
 # open or its forge cannot be read, for settle_partial's park note and row.
 partial_own_open_pr() {

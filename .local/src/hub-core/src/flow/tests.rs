@@ -706,18 +706,18 @@ fn a_head_past_its_bound_says_its_first_reason_as_the_snapshot_does() {
         r.head.as_ref().map(|h| h.text.as_str()),
         Some("Bottleneck: inbox, 4 items, the slowest 10% over 3.8d (limit 2.0d): dropped (32).")
     );
-    // A link past its bound says its reason too: promote's first.
+    // A link past its bound says its reason too: with no hold, dispatch's first.
     let mut p = pipe(0.5);
-    let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
+    let a = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
     (a.measure, a.measure_bound, a.score) = (Some(70.0), Some(50.0), Some(1.4));
     a.why = vec![Reason {
-        reason: "cap".into(),
-        n: 70,
+        reason: "a start failed".into(),
+        n: 3,
     }];
     let r = build(Some(&queue()), Some(p), &stages());
     assert_eq!(
         r.head.as_ref().map(|h| h.text.as_str()),
-        Some("Bottleneck: promote, past its bound: cap (70).")
+        Some("Bottleneck: dispatch, past its bound: a start failed (3).")
     );
     // Dispatch's reason is its hold, as the snapshot's.
     let mut p = pipe(0.5);
@@ -768,16 +768,11 @@ fn the_backlog_is_the_snapshots_count_the_board_feed_made() {
 }
 
 #[test]
-fn the_promote_link_counts_the_rows_the_queue_cap_held_and_land_its_failures() {
+fn the_promote_link_counts_its_moves_and_land_its_failures() {
     let mut p = pipe(0.5);
     let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
     (a.age_p90_min, a.bound, a.ratio) = (None, None, None);
-    (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
     a.moves_24h = Some(12);
-    a.why = vec![Reason {
-        reason: "cap".into(),
-        n: 7,
-    }];
     let review = p.steps.iter_mut().find(|s| s.step == "review");
     if let Some(rv) = review {
         rv.why = vec![
@@ -809,14 +804,18 @@ fn the_promote_link_counts_the_rows_the_queue_cap_held_and_land_its_failures() {
     let r = build(Some(&queue()), Some(p), &stages());
     let n = link_at(&r, "promote");
     assert_eq!(n.count, Some(12));
-    assert_eq!(n.facts, ["7 held by the cap in 24h (limit 50)"]);
+    assert!(n.facts.is_empty());
     assert!(!n.hot && n.state == LinkState::On);
     assert_eq!(
         link_at(&r, "land").facts,
         ["Failed, 24h: 56 (checks: gate 31, queue doc 25)"]
     );
-    // NEGATIVE CONTROL: a cap that held nothing says nothing.
-    let r = build(Some(&queue()), Some(pipe(0.5)), &stages());
+    // NEGATIVE CONTROL: a promote measure from a snapshot cut before the queue cap went says
+    // nothing about a cap: promote has no measure line now.
+    let mut p = pipe(0.5);
+    let a = p.stages.iter_mut().find(|s| s.step == "promote").unwrap();
+    (a.measure, a.measure_bound, a.score) = (Some(7.0), Some(50.0), Some(0.14));
+    let r = build(Some(&queue()), Some(p), &stages());
     assert!(link_at(&r, "promote").facts.is_empty());
     assert_eq!(
         link_at(&r, "intake").count,
