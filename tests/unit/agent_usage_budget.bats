@@ -209,6 +209,31 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   [ ! -e "$f" ]
 }
 
+@test "--write under agentctl declares the fleet-budget runner's outcome, and a hand run declares none" {
+  # agentctl promotes a pass that declares no outcome to STALLED, which trips fleet-liveness.
+  export AGENTCTL_STATE_DIR="$HOME/agentctl-state"
+  local o="$AGENTCTL_STATE_DIR/fleet-budget"
+  : > "$FIX/do"
+  AGENTCTL_NAME=fleet-budget run "$AU" budget --write
+  assert_success
+  run cat "$o/last-outcome"
+  assert_output WORKED
+  run tail -1 "$o/activity.log"
+  assert_output --partial 'outcome=WORKED 0 needs, not counted: do'
+  rm "$BUDGET_LEDGER"
+  AGENTCTL_NAME=fleet-budget run "$AU" budget --write
+  assert_failure
+  run cat "$o/last-outcome"
+  assert_output FAILED
+  run tail -1 "$o/activity.log"
+  assert_output --partial "why: agent-usage budget: no ledger at $BUDGET_LEDGER"
+  # negative control: a hand run (no AGENTCTL_NAME) records nothing
+  rm -r "$AGENTCTL_STATE_DIR"
+  run "$AU" budget --write
+  assert_failure
+  [ ! -e "$AGENTCTL_STATE_DIR" ]
+}
+
 # aws_budget <type> <time unit> <limit> <actual> [forecast] [currency]: describe-budget's answer
 aws_budget() {
   local u="${6:-USD}" fc=""

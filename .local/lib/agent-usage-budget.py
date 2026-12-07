@@ -478,6 +478,14 @@ def write(d):
             os.unlink(tmp)
 
 
+def declare(word, words):
+    """Under agentctl (the fleet-budget runner) declare the pass's outcome through agent-proof.sh's
+    proof_runner_outcome, which does nothing outside agentctl: a pass that declares none is STALLED."""
+    if ENV.get("AGENTCTL_NAME"):
+        lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "agent-proof.sh")
+        subprocess.run(["bash", "-c", '. "$1" && proof_runner_outcome "$2" "$3"', "-", lib, word, words], check=False)
+
+
 def main():
     ap = argparse.ArgumentParser(prog="agent-usage budget", description=__doc__.split("\n")[0])
     ap.add_argument("action", nargs="?", choices=["check"], help="check: exit 1 when $BUDGET_JSON needs a look")
@@ -493,11 +501,18 @@ def main():
         why = check(now)
         print("\n".join(why) if why else "budget on pace")
         sys.exit(1 if why else 0)
-    if not os.path.exists(LEDGER):
-        sys.exit(f"agent-usage budget: no ledger at {LEDGER} (set BUDGET_LEDGER)")
-    d = budget(now)
+    try:
+        if not os.path.exists(LEDGER):
+            sys.exit(f"agent-usage budget: no ledger at {LEDGER} (set BUDGET_LEDGER)")
+        d = budget(now)
+        if a.write:
+            write(d)
+    except BaseException as e:  # a bad ledger line exits through sys.exit too
+        if a.write:
+            declare("FAILED", e.code if isinstance(e, SystemExit) and isinstance(e.code, str) else repr(e))
+        raise
     if a.write:
-        write(d)
+        declare("WORKED", f"{len(d['needs'])} needs" + (f", not counted: {', '.join(d['partial'])}" if d["partial"] else ""))
     if a.json:
         print(json.dumps(d))
     elif a.write:
