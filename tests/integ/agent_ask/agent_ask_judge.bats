@@ -316,6 +316,37 @@ ASK-JUDGE-END'
   check other take-recommend other
 }
 
+@test "judge: a picked option that needs a person to act is the human's, never take-recommend (ar-7895)" {
+  person() {   # <options> <recommend> <question> [score args]: post runs the judge, scored ship_deploy, a live type
+    fake_judge "$(score ship_deploy "${4:-}")"
+    ASK_ID="$("$AGENT_ASK" post --project demo --options "$1" --recommend "$2" --context "case under test" "$3" 2>/dev/null)"
+  }
+  # IQ1JIc: the label is a letter, the act is in its meaning.
+  person 'a=you merge asset-library PR 14 with a merge commit on Forgejo, then I land the playground PR|b=add a small CI workflow to asset-library' a 'Merge asset-library PR 14 by hand?'
+  run "$AGENT_ASK" show "$ASK_ID"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  assert_line 'judge_rule: knowledge'
+  assert_line --partial 'judge_evidence: you merge asset-library PR 14'
+  # hsMjVe: the act is "by hand".
+  person 'merge=you merge audio PR 21 by hand in Forgejo|close=close it and keep the line in audio' merge 'Audio PR 21 has no CI: merge it or close it?'
+  run "$AGENT_ASK" show "$ASK_ID"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  assert_line 'judge_rule: knowledge'
+  # The judge's own answer is checked the same way as the recommendation.
+  person 'merge=agent-land lands PR 21|close=you close PR 21 in Forgejo' merge 'PR 21: merge or close?' close
+  run "$AGENT_ASK" show "$ASK_ID"
+  assert_line 'status: pending'
+  assert_line 'judge: human'
+  # Negative control: an option the agent carries out is still taken.
+  person 'merge=agent-land merges audio PR 21|close=close it and keep the line in audio' merge 'Audio PR 21: merge or close?'
+  run "$AGENT_ASK" show "$ASK_ID"
+  refute_line 'judge: human'
+  assert_line --regexp '^judge: (take-recommend|answer)'
+  assert_line 'judge_rule: ship_deploy'
+}
+
 @test "judge: every human criterion beats the type, however safe the type looks" {
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   sandbox_runner_on ask-judge

@@ -150,6 +150,14 @@ Return the verdict in the structured output."
     else rule=grounded   # nothing to take: no recommendation and no answer of its own
     fi
   fi
+  # An answer that is a person's act is no judge answer: the pick would record "answered" while
+  # nobody acts (ar-7895: IQ1JIc and hsMjVe, "you merge it by hand", took the recommendation).
+  # Decided here in code, whatever type the model gave the ask.
+  local act_note
+  if [ "$call" != human ] && act_note="$(person_option_note "$f" "${answer:-$(field "$f" recommend)}")"; then
+    call=human; rule=knowledge
+    verdict="$(jq -c --arg e "$act_note" '.evidence = $e | .reason = "the option picked needs a person to act, which the judge cannot do for them"' <<<"$verdict")"
+  fi
   local fields=(judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
     judge_evidence "$(oneline "$(jq -r .evidence <<<"$verdict")")")
   # The level: the judge's widest rating, raised to fleet by a policy floor name.
@@ -180,6 +188,25 @@ Return the verdict in the structured output."
     rm -f -- "$f.first"
   fi
   return 0
+}
+
+# person_option_note <file> <choice>: when the option <choice> names (or free text, taken as its own
+# note) says a person must act, print that text and succeed. The note is the option's `option_notes`
+# meaning, else its label. The test is the ERE runner.ask-judge.PERSON_ACT, a default here: a
+# note that leads with "you" or "the human", hands the act to "you"/"the human" after "then",
+# "and" or "so", or says "by hand". It errs toward the human: a false hit costs one answer.
+person_option_note() {
+  local f="$1" choice="$2" re i note opts notes
+  re="$(judge_conf PERSON_ACT '^(you|the human|human)([ :,]|$)|(then|and|so) (you|the human) |by hand')"
+  [ -n "$choice" ] || return 1
+  IFS='|' read -r -a opts <<< "$(field "$f" options)"
+  IFS='|' read -r -a notes <<< "$(field "$f" option_notes)"
+  note="$choice"
+  for i in "${!opts[@]}"; do
+    if [ "${opts[$i],,}" = "${choice,,}" ]; then note="${notes[$i]:-${opts[$i]}}"; break; fi
+  done
+  grep -qiE -- "$re" <<<"$note" || return 1
+  printf '%s\n' "$note"
 }
 
 # human_said <file>: what mem0 and the ask's project lessons already hold on its question, one
