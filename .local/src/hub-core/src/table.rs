@@ -452,6 +452,13 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
+        phone_table::<crate::page::System>(),
+        phone_table::<crate::project_releases::Version>(),
+        phone_table::<crate::project_releases::AppLine>(),
+        phone_table::<crate::project_lists::DocRow>(),
+        phone_table::<crate::outbound::Item>(),
+        phone_table::<crate::departments::Check>(),
+        phone_table::<crate::departments::Pipe>(),
     ];
     rows.into_iter().chain(cuts).collect()
 }
