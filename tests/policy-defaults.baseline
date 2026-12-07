@@ -549,7 +549,6 @@
 .local/src/hub-core/src/flake.rs DEFAULT_FALSE_RED_BUDGET
 .local/src/hub-core/src/flake.rs DEFAULT_FALSE_RED_DAYS
 .local/src/hub-core/src/flake.rs DEFAULT_LIFT_BOUND
-.local/src/hub-core/src/flake.rs KEEP_FLIPS
 .local/src/hub-core/src/flake.rs WILSON_Z
 .local/src/hub-core/src/flake_read.rs FLAKE_STALE_SECS
 .local/src/hub-core/src/flake_watch.rs TOP_FLIPPERS

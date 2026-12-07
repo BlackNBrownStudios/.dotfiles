@@ -3,8 +3,10 @@
 //!
 //! - `check` (`hub-cases check false-red|stale`): exit 0 when the file is fresh and under budget,
 //!   else the problems, one a line, which Sentinel's `flake-false-red` and `flake-json-stale`
-//!   watches read. A trip of `flake-false-red` files one row per repo whose action is the cause and
-//!   quarantine pass; no single flaky case gets a row of its own (2026-12-07).
+//!   watches read. No single flaky case gets a row of its own (2026-12-07): a trip of
+//!   `flake-false-red` files the one row for its repo, through Sentinel's `row:` on the watch
+//!   (`~/.agent/watches/flake-false-red.yaml`), and that row's work is the cause and quarantine
+//!   pass the watch's `action:` names.
 
 use crate::flake_read::{File, Reading};
 
