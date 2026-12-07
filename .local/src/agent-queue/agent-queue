@@ -387,9 +387,12 @@ AQ_GATE_DUP_HOPS=4
 
 # HDR_AWK: the awk function both header readers (header_rows, item_recs) split a line by, as fm_get
 # reads a key: hdr(line) is true for a `key: value` line and sets HK to the key, up to the first
-# colon (never empty), and HV to the value with its leading spaces dropped.
+# colon (never empty), and HV to the value with its leading spaces dropped. hdr_row(f, mt) prints the
+# header_rows line of file f from h, its header keys with the first value of each.
 HDR_AWK='function hdr(line,  i) { i = index(line, ":"); if (i < 2) return 0
-  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); while (substr(HV, 1, 1) == " ") HV = substr(HV, 2); return 1 }'
+  HK = substr(line, 1, i - 1); HV = substr(line, i + 1); while (substr(HV, 1, 1) == " ") HV = substr(HV, 2); return 1 }
+function hdr_row(f, mt) { printf "%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\037%s\n", f, mt, h["slug"],
+  h["finished"], h["status"], h["after"], h["tags"], h["project"], h["mode"], h["phases"], h["weight"], h["priority"] }'
 
 # SKIP_AWK: skip_headerless(f), the one answer for an item file with no `slug:` header (a stray file,
 # a truncated write): item_recs leaves it out of every read, so a listing never shows it as a queued
@@ -444,16 +447,16 @@ SKIP_AWK='function skip_headerless(f,  lg, line, seen, now, a, cmd) {
 # or item:<slug>) has no `by`, which every reader takes as not dispatch.
 ORIGIN_BY='{"run": "dispatch", "resume": "resume", "hand": "hand", "scratch": "hand", "ask": "ask"}'
 # HEADS_JQ: items_json --heads, an item's header keys (the last of a repeated one, as ITEM_JQ) with its state and file.
-HEADS_JQ='split("\u001d")[1] | split("\u001e")[:-1]
-  | map(split("\u001f")[:-1] as $f | ([range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {}) + {state: $f[0], file: $f[1]})'
-ITEM_JQ='def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
+REC_JQ='def rec_kv($f): [range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {};'
+HEADS_JQ="$REC_JQ"'split("\u001d")[1] | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | rec_kv($f) + {state: $f[0], file: $f[1]})'
+ITEM_JQ="$REC_JQ"'def lepoch($s): ($s + ":00Z" | fromdateiso8601) as $l | ($l - (($l | localtime | mktime) - $l)) as $e | $l - (($e | localtime | mktime) - $e);
   def at_ready($tags; $q): [$tags | split(" ")[] | select(startswith("at:")) | ltrimstr("at:")
     | try (if test("^[0-9]{4}-") then lepoch(.) else lepoch(($q | fromdateiso8601 | localtime | strftime("%Y-%m-%d")) + "T" + .) end | todate) catch empty];
   split("\u001d") as [$side, $recs]
   | ($side | split("\u001e")[:-1] | map(split("\u001f") | {key: .[0], value: {hold: .[1], weight: .[2], afin: .[3], stack: (.[4] // "")}})
      | from_entries) as $by
   | $recs | split("\u001e")[:-1] | map(split("\u001f")[:-1] as $f | ($by[$f[1]] // {}) as $x
-  | ([range(4; $f | length; 2) as $i | {($f[$i]): $f[$i + 1]}] | add // {})
+  | rec_kv($f)
     + {weight: (if $f[3] != "" then $f[3] else $x.weight end), state: $f[0], file: $f[1], task: $f[2]}
     + (if ($x.hold // "") == "" then {} else {hold: $x.hold} end)
     + (if ($x.stack // "") == "" then {} else {stacked_on: $x.stack} end)
