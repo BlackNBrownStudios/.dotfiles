@@ -5,7 +5,7 @@
 //! that copy. Hostnames are never in this public source, only in the list.
 //!
 //! The Directory, a section of the kblab Overview, is [`List::directory`]: every host a person can
-//! open, grouped by its section. It is the live view of home-config's static front page, which
+//! open as one shared table (`table::Row`), its section a column and a facet. It is the live view of home-config's static front page, which
 //! nginx serves only while agent-web is unreachable.
 
 use std::collections::HashSet;
@@ -14,6 +14,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::display::Shown;
+use crate::links::Link;
+use crate::table::{Row, Val};
 
 /// One site: a `layout::SITES` id and the host that serves it. Its title and its place come from
 /// `layout::SITES`, the one home of both; a `title` or `order` key in the file is ignored.
@@ -88,28 +90,46 @@ fn each<'de, D: Deserializer<'de>, T: serde::de::DeserializeOwned>(
         .collect())
 }
 
-/// One Directory heading and the systems under it.
-#[derive(Serialize, Clone, Debug, PartialEq, Eq)]
-pub struct DirSection {
-    pub id: String,
-    pub title: Shown,
-    pub hosts: Vec<DirHost>,
-}
-
-/// One system the Directory links to.
+/// One system the Directory links to, under its section's title.
 #[derive(Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct DirHost {
     pub name: String,
+    pub section: String,
     pub host: String,
     pub url: String,
 }
 
-/// The Directory: its sections, the names of hosts left out because their URL is not one a
-/// browser should open (anything but `http://` or `https://`), and the titles of `layout::SITES`
-/// sites the list gives no host, so a bad or missing entry is said, not hidden.
+/// A Directory row in the shared table: its name opens it, its section is the facet that narrows
+/// the list, and with no sort asked the rows keep the list's section order.
+impl Row for DirHost {
+    const COLUMNS: &'static [&'static str] = &["system", "section", "host"];
+    const STATES: &'static [&'static str] = &["all"];
+    const FACETS: &'static [&'static str] = &["section"];
+    const LEAD: &'static str = "system";
+    const GLANCE: &'static [&'static str] = &["section"];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "system" => Val::word(&self.name),
+            "section" => Val::word(&self.section),
+            "host" => Val::word(&self.host),
+            _ => Val::None,
+        }
+    }
+    fn in_state(&self, _state: &str) -> bool {
+        true
+    }
+    fn link(&self, col: &str) -> Option<Link> {
+        (col == "system").then(|| Link::Url(self.url.clone()))
+    }
+}
+
+/// The Directory: its rows in section order, the names of hosts left out because their URL is not
+/// one a browser should open (anything but `http://` or `https://`), and the titles of
+/// `layout::SITES` sites the list gives no host, so a bad or missing entry is said, not hidden.
 #[derive(Serialize, Clone, Debug, Default, PartialEq, Eq)]
 pub struct Directory {
-    pub sections: Vec<DirSection>,
+    pub rows: Vec<DirHost>,
     pub skipped: Vec<String>,
     pub unlisted: Vec<String>,
 }
@@ -215,6 +235,7 @@ impl List {
                 id,
                 DirHost {
                     name: name.clone(),
+                    section: String::new(),
                     host: h.host.clone(),
                     url: h.url.clone(),
                 },
@@ -229,18 +250,11 @@ impl List {
             (Some(s.id.as_str()), title)
         });
         for (id, title) in heads.chain([(None, Shown::name(OTHER))]) {
-            let hosts: Vec<DirHost> = by
-                .iter()
-                .filter(|(of, _)| *of == id)
-                .map(|(_, h)| h.clone())
-                .collect();
-            if !hosts.is_empty() {
-                d.sections.push(DirSection {
-                    id: id.unwrap_or_default().into(),
-                    title,
-                    hosts,
-                });
-            }
+            d.rows
+                .extend(by.iter().filter(|(of, _)| *of == id).map(|(_, h)| DirHost {
+                    section: title.text().to_string(),
+                    ..h.clone()
+                }));
         }
         d
     }
@@ -304,16 +318,16 @@ pub const TEST_LIST: &str = r#"{
 mod tests {
     use super::*;
 
+    /// The rows as runs of one section each, in order.
     fn titles(d: &Directory) -> Vec<(&str, Vec<&str>)> {
-        d.sections
-            .iter()
-            .map(|s| {
-                (
-                    s.title.text(),
-                    s.hosts.iter().map(|h| h.name.as_str()).collect(),
-                )
-            })
-            .collect()
+        let mut out: Vec<(&str, Vec<&str>)> = vec![];
+        for h in &d.rows {
+            match out.last_mut() {
+                Some((s, names)) if *s == h.section => names.push(&h.name),
+                _ => out.push((&h.section, vec![&h.name])),
+            }
+        }
+        out
     }
 
     #[test]
@@ -330,6 +344,35 @@ mod tests {
             "api hosts (Ntfy) are left out, an empty section (Media) too, an unknown one goes last"
         );
         assert!(d.skipped.is_empty());
+    }
+
+    #[test]
+    fn the_directory_table_keeps_section_order_narrows_by_section_and_links_each_system() {
+        let d = List::parse(TEST_LIST).unwrap().directory();
+        let names = |q: &str| {
+            let (rows, t) = crate::table::View::new::<DirHost>(q, "", "", "").summary(&d.rows);
+            (rows.iter().map(|h| h.name.as_str()).collect::<Vec<_>>(), t)
+        };
+        let (all, t) = names("");
+        assert_eq!(
+            all,
+            ["Front", "Mem0", "Ops", "Status", "Lost"],
+            "no sort asked keeps the list order"
+        );
+        let facet = t
+            .facets
+            .iter()
+            .find(|f| f.key == "section")
+            .expect("a section facet");
+        assert_eq!(facet.values.len(), 4, "{facet:?}");
+        assert_eq!(names("section:=ops").0, ["Ops", "Status"]);
+        assert_eq!(
+            names("section:=nothing").0,
+            Vec::<&str>::new(),
+            "a negative control matches no row"
+        );
+        let links = crate::table::links(&d.rows.iter().collect::<Vec<_>>());
+        assert_eq!(links[0]["system"], d.rows[0].url);
     }
 
     #[test]

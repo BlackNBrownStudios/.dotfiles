@@ -968,10 +968,27 @@ async fn vitals_board(State(s): State<Shared>) -> ApiResult<Json<serde_json::Val
 }
 
 /// The kblab Overview's Directory (`hub_core::sites::List::directory`) from the site list in use,
-/// the last good one while a read fails; a 503 saying why when there is none.
-async fn directory(State(s): State<Shared>) -> ApiResult<Json<hub_core::sites::Directory>> {
+/// the last good one while a read fails, as one shared table under the view keys (q, s, sort,
+/// dir); a 503 saying why when there is none.
+async fn directory(
+    State(s): State<Shared>,
+    Query(v): Query<infra::ViewQuery>,
+) -> ApiResult<Json<serde_json::Value>> {
     match s.sites.current() {
-        Some(list) => Ok(Json(list.directory())),
+        Some(list) => {
+            let d = list.directory();
+            let key = |k: &str| v.get(k).map_or("", String::as_str);
+            let view =
+                View::new::<hub_core::sites::DirHost>(key("q"), key("s"), key("sort"), key("dir"));
+            let (rows, mut table) = view.summary(&d.rows);
+            table.links = table::links(&rows);
+            Ok(Json(serde_json::json!({
+                "rows": rows,
+                "skipped": d.skipped,
+                "unlisted": d.unlisted,
+                "table": table,
+            })))
+        }
         None if s.sites.configured() => Err(bad(
             StatusCode::SERVICE_UNAVAILABLE,
             "The site list has not been read yet, so there is no Directory.",
