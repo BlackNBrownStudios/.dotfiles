@@ -1,7 +1,7 @@
 ---
 name: fix-red
 description: >-
-  Take one red to a fix: evidence, reproduce, fix the cause, re-run the probe, review, merge; or coordinate every red: shared cause, owner, ETA, why the system tripped it. Use for "fix this red", "why did this watch trip", "take care of the reds", a `red` item. CI reds: ci-cleanup.
+  Take one red to a fix (evidence, repro, cause, probe, review, merge), or coordinate every red: shared cause, owner, ETA. Use for "fix this red", "why did this watch trip", "take care of the reds", a `red` item. CI reds: ci-cleanup.
 metadata:
   category: monitoring
   tags: [fleet, triage, watches, runners, reds]

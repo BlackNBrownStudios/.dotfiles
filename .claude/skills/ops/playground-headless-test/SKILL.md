@@ -2,6 +2,10 @@
 name: playground-headless-test
 description: >-
   Run unity-core-playground tests on the runner pool: one class, a merge gate, the nightly; an agent session runs no Unity here. Use for "run the tests", "gate this PR", "is this green". Why CI keeps going red: ci-cleanup. Not for a live editor.
+paths:
+  - "Assets/**"
+  - "ProjectSettings/**"
+  - "Packages/**"
 metadata:
   category: ops
   tags: [unity, testing, ci, playground, headless]

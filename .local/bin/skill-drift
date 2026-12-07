@@ -252,11 +252,12 @@ FLEET_TRIAGE="${SKILL_FLEET_TRIAGE:-$(dirname "$(readlink -f "$0")")/fleet-triag
 DESC_MAX=300
 SKILL_MAX=500
 
-# What this tree may spend of that shared listing: about 30 KB, less about 6 KB of
-# built-in and plugin entries the harness adds that no deployed tree can show (measured
-# from a session's listing 2026-11-06). Counting the tree against the full 30 KB would
-# stay green past the point where entries really go bare.
-LISTING_MAX="${SKILL_LISTING_MAX:-24576}"
+# What this tree may spend of the shared listing. The listing is about 30 KB, and the
+# harness adds built-in and plugin entries no deployed tree can show (about 3.3 KB,
+# measured 2026-12-07), so 24 KB was the most before entries went bare. 18 KB is the
+# context budget: the listing is paid on every session's first turn (23.2 KB median,
+# 2026-12-04..06, ar-8004), so adding a listed skill means cutting another.
+LISTING_MAX="${SKILL_LISTING_MAX:-18432}"
 # The fix for each finding type, printed after the report.
 FIXES="$(dirname "$(readlink -f "$0")")/../../.config/skill-drift/fixes.txt"
 # The retired names WORDS checks in code (load_names in lib/refs.sh), from the same repo.
