@@ -33,7 +33,7 @@ const MAX_TEXT: usize = 64 * 1024;
 const REVIEW_KINDS: [&str; 2] = ["outbox", "settings"];
 /// A project's `## Inbox` line, the triager's kept answers and the runner's switch change with
 /// no event, so the review is not kept past this.
-const REVIEW_SECS: u64 = 60;
+const REVIEW_SECS: u64 = 60; // mechanism: a staleness backstop, as intake.rs READ_FOR_SECS
 
 /// Flow's inbox panel's read, kept until an event or `REVIEW_SECS` outdates it. A write through
 /// this server (an action row, a switch, an outbox save) clears it (`wrote`).
