@@ -14,6 +14,7 @@ use hub_core::action_table::{self, Args, Ctx, Def, Record, SnapshotStatus};
 use hub_core::session_actions::{Fail, System};
 use serde::Deserialize;
 
+use crate::cache::{off, ReadCache};
 use crate::{bad, failed, ApiResult, Shared};
 
 /// The params are the row's own, flat beside `confirm`; the table refuses one it does not declare.
@@ -40,12 +41,19 @@ async fn rows() -> Json<Vec<Def>> {
 
 /// `session-snapshot status`: whether the fleet is down for a planned reboot, and its words.
 async fn snapshot() -> ApiResult<Json<SnapshotStatus>> {
-    tokio::task::spawn_blocking(|| action_table::snapshot_status(&System))
+    let read = async { off(|| action_table::snapshot_status(&System)).await? };
+    SNAPSHOT
+        .get((), read)
         .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map(Json)
+        .map(|s| Json(SnapshotStatus::clone(&s)))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
+
+/// The snapshot status, kept: the Sessions header reads it on every refresh, and only a
+/// spin-down or up (a `Fleet` row, `written`) changes it.
+static SNAPSHOT: ReadCache<SnapshotStatus, SNAPSHOT_SECS> = ReadCache::new("session-snapshot");
+// mechanism: a backstop for a spin-down run outside this server; this server's own outdate it
+const SNAPSHOT_SECS: u64 = 60;
 
 /// The row named `name` when it is of the kind the method serves, else a 400.
 fn row(name: &str, view: bool) -> ApiResult<action_table::Def> {
@@ -87,6 +95,7 @@ async fn run(
 ) -> ApiResult<Json<serde_json::Value>> {
     let def = row(&name, false)?;
     let on = def.on;
+    let params = b.params.clone();
     let out = tokio::task::spawn_blocking(move || {
         action_table::run(&def, &b.params, b.confirm, &Ctx::new(&System)).map(|o| (def.name, o))
     })
@@ -100,10 +109,37 @@ async fn run(
         s.session_table.clear_capacity();
         written(on);
     }
-    let out = out.map_err(failed)?;
-    Ok(Json(
-        serde_json::json!({ "action": out.0, "output": out.1 }),
-    ))
+    let (action, output) = out.map_err(failed)?;
+    Ok(Json(answer(action, on, &params, output).await))
+}
+
+/// What a `do` row answers, so the page can put the change into what it holds: the row's name,
+/// what it printed, the kind of record it wrote (`on`) and its `target` param. A row on one queue
+/// item adds the item as agent-queue holds it now (`queue::shown`); a row whose command printed
+/// JSON adds that as `record`. Nothing else is read or made up: a row that prints words gives
+/// those words.
+async fn answer(
+    action: &'static str,
+    on: Record,
+    params: &Args,
+    output: String,
+) -> serde_json::Value {
+    let target = params.get("target").cloned();
+    let record = serde_json::from_str::<serde_json::Value>(output.trim())
+        .ok()
+        .filter(|v| v.is_object() || v.is_array());
+    let item = match (&on, &target) {
+        (Record::Item, Some(slug)) => crate::queue::shown(slug.clone()).await,
+        _ => None,
+    };
+    serde_json::json!({
+        "action": action,
+        "output": output,
+        "on": on,
+        "target": target,
+        "record": record,
+        "item": item,
+    })
 }
 
 /// The kept reads a row of this kind writes to and no file event refreshes (`crate::watcher`
@@ -117,6 +153,8 @@ fn written(on: Record) {
         Record::Runner | Record::Runners => crate::settings::written(),
         // A sprint lock, stage, target or version: the Settings page shows the project's stage.
         Record::Project => crate::settings::written(),
+        // A spin-down or back up: the Sessions header's snapshot status.
+        Record::Fleet => SNAPSHOT.clear(),
         _ => {}
     }
 }

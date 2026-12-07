@@ -41,6 +41,8 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/api/outbox", read(get).put(save))
 }
 
+/// Read each time, not kept: this is the editor's base (`outbox.js` `adopt`), and a kept doc older
+/// than the page's own save would merge back as taking its lines. Two `notes` calls, tens of ms.
 pub async fn get() -> ApiResult<Json<View>> {
     let today = chrono::Local::now().format("%Y-%m-%d").to_string();
     tokio::task::spawn_blocking(move || outbox::read(&System, &today))
