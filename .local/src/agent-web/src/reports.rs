@@ -11,7 +11,8 @@ use std::collections::HashMap;
 
 use axum::extract::Query;
 use axum::http::StatusCode;
-use axum::Json;
+use axum::routing::{get as read_route, post};
+use axum::{Json, Router};
 use hub_core::reports::{self, Read, Row};
 use hub_core::session_actions::System;
 use hub_core::table::{self, Keys};
@@ -19,7 +20,7 @@ use serde::Deserialize;
 use serde_json::{json, Value};
 
 use crate::cache::{off, ReadCache};
-use crate::{bad, ApiResult};
+use crate::{bad, ApiResult, Shared};
 
 /// A read lists every report file; the badge's read on each page load, the open tab's tick and
 /// each client share one for this long. A mark-read drops it, so the answer shows the stamp.
@@ -71,6 +72,15 @@ pub async fn today_list(Query(q): Query<HashMap<String, String>>) -> ApiResult<J
 pub async fn archive_list(Query(q): Query<HashMap<String, String>>) -> ApiResult<Json<Value>> {
     let r = read_all().await?;
     Ok(Json(shown(&r.lists.archive, Keys::of(&q, "a"), "archive")))
+}
+
+/// The tab's routes: the head, its two tables and the mark-read.
+pub fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/api/reports", read_route(get))
+        .route("/api/reports/today", read_route(today_list))
+        .route("/api/reports/archive", read_route(archive_list))
+        .route("/api/reports/read", post(read))
 }
 
 #[derive(Deserialize)]

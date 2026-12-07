@@ -21,7 +21,7 @@ use crate::{bad, ApiResult, Shared};
 /// The event kind that means a day-log record was written.
 const KINDS: [&str; 1] = ["log"];
 /// The backstop for a read no event outdated, should the watcher be down.
-const READ_FOR_SECS: u64 = 30;
+const READ_FOR_SECS: u64 = 30; // mechanism: a backstop for a missed event; the events drop it
 
 /// A day's sessions, costliest first; the key is the day asked for, blank for the latest.
 pub struct Cache(EventCache<Vec<BenchSession>, READ_FOR_SECS, String>);
