@@ -24,7 +24,7 @@ picks() {
   local cands="$1" room="$2"
   [ "$room" -gt 0 ] && [ -n "$cands" ] || return 0
   jq -sc --argjson room "$room" --argjson triage_queued "$(triage_queued_json "$cands")" --argjson games "$(game_areas <<<"$cands")" --argjson prules "$(policy_rules)" --argjson max "$UNATTENDED_TIER_CEILING" \
-    --argjson busy "$(queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)')" \
+    --argjson busy "$(busy_areas)" \
     --slurpfile v <(latest_verdicts) "$RANK_JQ$ROW_JQ"'
     ($v | map({key: ([.project, .lane, .key] | tostring), value: .}) | from_entries) as $by
     | map(select(triage_queued | not) | . as $c | $by[[.project, .lane, .key] | tostring] as $d
@@ -38,7 +38,7 @@ picks() {
               and ($d.tier | type) == "number" and $d.tier <= $c.tier and $c.tier <= $max
               and ($d.area | type) == "string" and ($d.area != "" or $red))
           | . + {area: row_area($d; $games)} end)
-    | map(select(.area == "" or ("\(.project | ascii_downcase)/\(.area)" as $a | $busy | index($a) | not)))
+    | map(select(area_held($busy) | not))
     | rank | unique_by([.project, area_key]) | rank
     | .[:$room] | .[]' <<<"$cands"
 }
