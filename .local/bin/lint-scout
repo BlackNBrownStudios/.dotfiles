@@ -5,14 +5,14 @@
 
 set -uo pipefail
 
-HERE="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
+SCOUT_BIN="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/agent-proof.sh
-. "$HERE/../lib/agent-proof.sh"
+. "$SCOUT_BIN/../lib/agent-proof.sh"
 # shellcheck source=../lib/scout-row.sh
-. "$HERE/../lib/scout-row.sh"
+. "$SCOUT_BIN/../lib/scout-row.sh"
 # trainee_manifests and trainee_file_ok: the files a trainee's sandbox may change, the floor's own rule.
 # shellcheck source=../src/fleet-dispatch/lib/trainee.sh
-. "$HERE/../src/fleet-dispatch/lib/trainee.sh"
+. "$SCOUT_BIN/../src/fleet-dispatch/lib/trainee.sh"
 
 CONF="${LINT_SCOUT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/lint-scout/scout.conf}"
 REPO="${LINT_SCOUT_REPO:-$HOME/.dotfiles}"
@@ -22,39 +22,36 @@ DISPATCH="${LINT_SCOUT_DISPATCH:-fleet-dispatch}"
 NOTES="${LINT_SCOUT_NOTES:-notes}"
 NOW="${LINT_SCOUT_NOW:-$(date +%s)}"
 
-dry_run=
+SCOUT_DRY=
 case "${1:-}" in
-    -n) dry_run=1 ;;
+    -n) SCOUT_DRY=1 ;;
     "") ;;
     *) sed -n '2,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 
-# report VERDICT WORDS: this pass's outcome under agentctl (the nightly-measure step), which reads a
-# step that declares none as STALLED; -n declares nothing.
-report() { [[ -n "$dry_run" ]] || proof_runner_outcome "$@"; }
-fail() { echo "lint-scout: $1" >&2; report FAILED "$1"; exit 1; }
+fail_pass() { echo "lint-scout: $1" >&2; scout_report FAILED "$1"; exit 1; }
 
-# conf <key>: its value in scout.conf, rc 1 when the conf lacks it; the conf holds every number, so a gap fails the pass.
-conf() { awk -v k="$1" 'index($0, k "=") == 1 {v = substr($0, length(k) + 2)} END {print v; exit v == ""}' "$CONF" 2>/dev/null; }
-codes=$(conf codes) || fail "$CONF has no codes="
-max_rows=$(conf max_rows) || fail "$CONF has no max_rows="
-refile_days=$(conf refile_days) || fail "$CONF has no refile_days="
-max_warnings=$(conf max_warnings) || fail "$CONF has no max_warnings="
-tags=$(conf tags) || fail "$CONF has no tags="
+# conf_value <key>: its value in scout.conf, rc 1 when the conf lacks it; the conf holds every number, so a gap fails the pass.
+conf_value() { awk -v k="$1" 'index($0, k "=") == 1 {v = substr($0, length(k) + 2)} END {print v; exit v == ""}' "$CONF" 2>/dev/null; }
+codes=$(conf_value codes) || fail_pass "$CONF has no codes="
+max_rows=$(conf_value max_rows) || fail_pass "$CONF has no max_rows="
+refile_days=$(conf_value refile_days) || fail_pass "$CONF has no refile_days="
+max_warnings=$(conf_value max_warnings) || fail_pass "$CONF has no max_warnings="
+tags=$(conf_value tags) || fail_pass "$CONF has no tags="
 include=${codes// /,}
 
 mkdir -p "$STATE"
 SCOUT_NAME=lint-scout SCOUT_NOTES=$NOTES SCOUT_FILED="$STATE/filed.tsv" SCOUT_NOW=$NOW
-SCOUT_REFILE_DAYS=$refile_days SCOUT_DRY=$dry_run
+SCOUT_REFILE_DAYS=$refile_days
 touch "$SCOUT_FILED"
 
 # The rows a trainee takes now, the floor's own count: the step files only the shortfall, and nothing when unread.
-pool=$("$DISPATCH" trainee-pool --json 2>"$STATE/pool.err") || fail "fleet-dispatch trainee-pool --json failed: $(head -c 200 "$STATE/pool.err")"
-eligible=$(jq -er '.eligible | select(type == "number")' <<<"$pool" 2>/dev/null) || fail "fleet-dispatch trainee-pool --json gave no eligible count"
+pool=$("$DISPATCH" trainee-pool --json 2>"$STATE/pool.err") || fail_pass "fleet-dispatch trainee-pool --json failed: $(head -c 200 "$STATE/pool.err")"
+eligible=$(jq -er '.eligible | select(type == "number")' <<<"$pool" 2>/dev/null) || fail_pass "fleet-dispatch trainee-pool --json gave no eligible count"
 SCOUT_MAX_ROWS=$(( max_rows - eligible ))
 if (( SCOUT_MAX_ROWS <= 0 )); then
     echo "trainee pool: $eligible rows a trainee takes, at least $max_rows, so no row is filed"
-    report NOOP "trainee pool holds $eligible rows a trainee takes"
+    scout_report NOOP "trainee pool holds $eligible rows a trainee takes"
     exit 0
 fi
 echo "trainee pool: $eligible rows a trainee takes, so up to $SCOUT_MAX_ROWS rows are filed"
@@ -62,7 +59,7 @@ echo "trainee pool: $eligible rows a trainee takes, so up to $SCOUT_MAX_ROWS row
 # The files the lint gate checks (tests/lint-files.sh), kept to the ones a trainee may change and not filed
 # within the refile window, so shellcheck reads no file it would not file.
 mapfile -t listed < <(cd "$REPO" && tests/lint-files.sh) || :
-(( ${#listed[@]} )) || fail "$REPO/tests/lint-files.sh listed no file"
+(( ${#listed[@]} )) || fail_pass "$REPO/tests/lint-files.sh listed no file"
 manifests=$(trainee_manifests "$REPO")
 files=()
 for f in "${listed[@]}"; do
@@ -72,11 +69,11 @@ for f in "${listed[@]}"; do
     (( last > 0 && NOW - last < refile_days * 86400 )) && continue
     files+=("$f")
 done
-(( ${#files[@]} )) || { echo "no file left to check: every one is filed within $refile_days days or no trainee's"; report NOOP "no file left to check"; exit 0; }
+(( ${#files[@]} )) || { echo "no file left to check: every one is filed within $refile_days days or no trainee's"; scout_report NOOP "no file left to check"; exit 0; }
 
 # One shellcheck call over them all (the tree takes about 4 CPU-minutes): exit 1 is warnings found, any other non-zero is unread.
 warnings=$(cd "$REPO" && "$SHELLCHECK" -x -S warning -f gcc --include="$include" "${files[@]}" 2>"$STATE/shellcheck.err"); rc=$?
-(( rc <= 1 )) || fail "shellcheck exit $rc: $(head -c 200 "$STATE/shellcheck.err")"
+(( rc <= 1 )) || fail_pass "shellcheck exit $rc: $(head -c 200 "$STATE/shellcheck.err")"
 
 # path TAB line TAB message TAB code, the codes asked for only, in path order.
 parsed=$(awk -v want=" $codes " '
@@ -105,6 +102,6 @@ while IFS= read -r path; do
     scout_row "$path" "fix(lint): clear shellcheck $found in $path $tags" "${details[@]}"
 done < <(cut -f1 <<<"$parsed" | uniq)
 
-if [[ -n "$scout_bad" ]]; then report FAILED "$scout_bad"; exit 1; fi
+if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad"; exit 1; fi
 tally="$scout_sent lint row(s) filed or already open, $scout_kept kept as improvements, $scout_held held by the board's intake"
-if (( scout_sent + scout_kept )); then report WORKED "$tally"; elif (( scout_held )); then report NOOP "$tally"; else report NOOP "no lint row filed"; fi
+if (( scout_sent + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no lint row filed"; fi

@@ -42,3 +42,7 @@ scout_row() {
         *) echo "  could not file the row for $key (notes exit $rc${err:+: ${err:0:200}})" >&2; scout_bad="${scout_bad:+$scout_bad, }row for $key refused (notes exit $rc)" ;;
     esac
 }
+
+# scout_report VERDICT WORDS: this pass's outcome under agentctl (the nightly-measure step), which reads a
+# step that declares none as STALLED; SCOUT_DRY declares nothing. The caller sources agent-proof.sh.
+scout_report() { [[ -n "${SCOUT_DRY:-}" ]] || proof_runner_outcome "$@"; }

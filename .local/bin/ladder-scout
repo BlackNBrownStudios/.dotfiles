@@ -27,9 +27,6 @@ case "${1:-}" in
     *) sed -n '3,4p' "$0" | sed 's/^# \{0,1\}//' >&2; exit 2 ;;
 esac
 
-# report VERDICT WORDS: this pass's outcome under agentctl (the nightly-measure step), which reads a
-# step that declares none as STALLED; -n declares nothing.
-report() { [[ -n "$dry" ]] || proof_runner_outcome "$@"; }
 
 mkdir -p "$STATE"
 # shellcheck source=../lib/scout-row.sh
@@ -39,7 +36,7 @@ SCOUT_REFILE_DAYS=$REFILE_DAYS SCOUT_MAX_ROWS=$MAX_ROWS SCOUT_DRY=$dry
 touch "$SCOUT_FILED"
 
 # The roster as lanes.yaml lists it, each pair with whether `model-lane trainee` admits it now.
-listed=$("$MODEL_LANE" trainee --listed 2>/dev/null) || { echo "ladder-scout: model-lane trainee --listed failed" >&2; report FAILED "model-lane trainee --listed failed"; exit 1; }
+listed=$("$MODEL_LANE" trainee --listed 2>/dev/null) || { echo "ladder-scout: model-lane trainee --listed failed" >&2; scout_report FAILED "model-lane trainee --listed failed"; exit 1; }
 
 while read -r source kind _ opts; do
     [[ "$source" == \#* || -z "$source" ]] && continue
@@ -85,6 +82,6 @@ while read -r source kind _ opts; do
     unset seen
 done < <(grep -vE '^[[:space:]]*(#|$)' "$SOURCES")
 
-if [[ -n "$scout_bad" ]]; then report FAILED "$scout_bad"; exit 1; fi
+if [[ -n "$scout_bad" ]]; then scout_report FAILED "$scout_bad"; exit 1; fi
 tally="$scout_sent gap row(s) filed or already open, $scout_kept kept as improvements, $scout_held held by the board's intake"
-if (( scout_sent + scout_kept )); then report WORKED "$tally"; elif (( scout_held )); then report NOOP "$tally"; else report NOOP "no gap row filed"; fi
+if (( scout_sent + scout_kept )); then scout_report WORKED "$tally"; elif (( scout_held )); then scout_report NOOP "$tally"; else scout_report NOOP "no gap row filed"; fi
