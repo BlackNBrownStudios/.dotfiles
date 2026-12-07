@@ -20,7 +20,7 @@ use crate::cache::{off, within, ReadCache};
 /// Prometheus evaluates the rules every minute; a second tab or a reload inside this window is
 /// served the last answer instead of asking again. Alertmanager is asked in the same gather, so
 /// this is its cadence too.
-const CACHE_SECS: u64 = 30;
+pub(crate) const CACHE_SECS: u64 = 30;
 
 /// The tables on the tab and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`,
 /// `mdir` for Machines); infra.js `INFRA_TABLES` names the same. Jobs keeps the plain keys.

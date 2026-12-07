@@ -374,10 +374,9 @@ pub fn app_page(p: &AppStatus, q: &ViewQuery) -> String {
 }
 
 /// `#releases/apps/<app>`'s read (`hub_core::app_status`): release-state and eight
-/// VictoriaMetrics queries, so the app last asked for is kept `APP_PAGE_SECS`, like a machine's
+/// VictoriaMetrics queries, so the app last asked for is kept `infra::CACHE_SECS`, like a machine's
 /// page, and each request draws its own view of it.
-pub struct AppPages(ReadCache<AppStatus, APP_PAGE_SECS, String>);
-const APP_PAGE_SECS: u64 = 30;
+pub struct AppPages(ReadCache<AppStatus, { crate::infra::CACHE_SECS }, String>);
 
 impl AppPages {
     pub const fn new(name: &'static str) -> Self {
