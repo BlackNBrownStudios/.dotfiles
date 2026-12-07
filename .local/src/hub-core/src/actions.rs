@@ -359,18 +359,11 @@ pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
         parse_notify(&notify),
         parse_audit(&audit),
     );
-    let mut all: Vec<Action> = [
-        sa,
-        na,
-        aa,
-        failed,
-        from_queue(items),
-        parse_ingest(&ingest),
-    ]
-    .into_iter()
-    .flatten()
-    .filter(|a| a.at >= since)
-    .collect();
+    let mut all: Vec<Action> = [sa, na, aa, failed, from_queue(items), parse_ingest(&ingest)]
+        .into_iter()
+        .flatten()
+        .filter(|a| a.at >= since)
+        .collect();
     let mut rejects: Vec<Reject> = [sr, nr, ar]
         .into_iter()
         .flatten()

@@ -1152,7 +1152,9 @@ mod tests {
     fn the_drip_counts_dispatch_starts_in_the_last_hour_and_day() {
         let at = 1_800_000_000;
         let ev = |ago: i64, stage: &str, action: &str| {
-            let ts = chrono::DateTime::from_timestamp(at - ago, 0).unwrap().to_rfc3339();
+            let ts = chrono::DateTime::from_timestamp(at - ago, 0)
+                .unwrap()
+                .to_rfc3339();
             format!(r#"{{"ts":"{ts}","action":"{action}","from":"x","stage":"{stage}"}}"#)
         };
         let log = [

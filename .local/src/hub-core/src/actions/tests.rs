@@ -132,7 +132,9 @@ fn a_shepherd_entry_after_new_year_takes_the_next_year() {
 fn dispatch_steps_come_from_the_record_as_the_dispatch_actor_and_queue_writes_are_left_out() {
     let a = parse_ingest(DISPATCH);
     assert_eq!(verbs(&a), ["start", "reap", "skipped"]);
-    assert!(a.iter().all(|a| a.actor == "dispatch" && a.source == "ingest"));
+    assert!(a
+        .iter()
+        .all(|a| a.actor == "dispatch" && a.source == "ingest"));
     assert_eq!(a[0].at, utc("2026-11-04T16:28:00Z"), "08:28 at UTC-8");
     assert_eq!(
         a[0].text,

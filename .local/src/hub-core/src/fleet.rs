@@ -1142,9 +1142,13 @@ pub fn dispatch_counts(text: &str, since: i64) -> BTreeMap<String, u32> {
     }
     let mut out = BTreeMap::new();
     for l in text.lines().filter(|l| {
-        [r#""stage":"dispatch""#, r#""stage":"promote""#, r#""stage":"land""#]
-            .iter()
-            .any(|s| l.contains(s))
+        [
+            r#""stage":"dispatch""#,
+            r#""stage":"promote""#,
+            r#""stage":"land""#,
+        ]
+        .iter()
+        .any(|s| l.contains(s))
     }) {
         let Ok(e) = serde_json::from_str::<Event>(l) else {
             continue;
