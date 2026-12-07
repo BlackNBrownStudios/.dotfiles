@@ -1234,8 +1234,7 @@ async fn build_log(Query(key): Query<hub_core::builds::RunKey>) -> ApiResult<Res
     Ok(([(header::CONTENT_TYPE, "text/plain; charset=utf-8")], text).into_response())
 }
 
-/// The opened run's header, jobs and steps.
-/// The run `key` names, its jobs cut to the view keys under `j` (`builds::JOBS_PRE`).
+/// The opened run's header, jobs and steps, its jobs cut to the view keys under `j` (`builds::JOBS_PRE`).
 async fn build_detail(
     State(s): State<Shared>,
     Query(key): Query<hub_core::builds::RunKey>,

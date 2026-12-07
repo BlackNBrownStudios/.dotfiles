@@ -230,7 +230,7 @@ impl DetailRun {
 }
 
 /// An opened pipeline's last runs are a table (`hub_core::table`): agent-web serves them under the
-/// `r` view keys of `/api/pipelines/detail`, newest first as read.
+/// `lr` view keys of `/api/pipelines/detail`, newest first as read.
 impl Row for DetailRun {
     const COLUMNS: &'static [&'static str] =
         &["started", "result", "branch", "event", "title", "took"];
