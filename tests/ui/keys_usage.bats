@@ -41,7 +41,9 @@ teardown() {
 }
 
 wrap() { tmux -L "$SRV" run-shell "'$KEYS' wrap-tmux"; }
-notes() { tmux -L "$SRV" list-keys -aN | sort; }
+# The noted binds only: under -aN a bind with no note shows its command, which the wrap changes on
+# purpose, and tmux 3.4 and 3.5a ship Prefix < and > with no note.
+notes() { tmux -L "$SRV" list-keys -N | sort; }
 # The binds that should be counted: every table but copy mode, no mouse key.
 counted() {
   tmux -L "$SRV" list-keys |

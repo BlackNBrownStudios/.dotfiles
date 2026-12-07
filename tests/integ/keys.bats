@@ -31,7 +31,8 @@ EOF
 
   # tmux: every call is logged. `-L <name> has-session` succeeds only for a socket named in
   # $FX/live. The binds are a prefix table with one noted and one plain key, a root key, and both
-  # copy-mode tables, of which only copy-mode-vi is live (mode-keys vi).
+  # copy-mode tables, of which only copy-mode-vi is live (mode-keys vi). The notes come from
+  # list-keys -F, or with $FX/no-format (tmux before 3.7b, which has no -F) from -N per table.
   export TMUX_TMPDIR="$FX/sock"
   mkdir -p "$TMUX_TMPDIR/tmux-$(id -u)"
   : > "$FX/live"
@@ -44,12 +45,12 @@ case "$*" in
   list-keys) printf '%s\n' 'bind-key -T prefix K display-popup keys' 'bind-key -T prefix x kill-pane' \
                'bind-key -T root M-h select-pane -L' 'bind-key -T copy-mode-vi v send-keys -X begin-selection' \
                'bind-key -T copy-mode C-Space send-keys -X begin-selection' ;;
-  "list-keys -N -P  -T prefix") echo ' K   Every key' ;;
-  "list-keys -aN -P  -T prefix") printf '%s\n' ' K   Every key' ' x   kill-pane' ;;
-  "list-keys -N -P  -T root") ;;
-  "list-keys -aN -P  -T root") echo ' M-h   select-pane -L' ;;
-  "list-keys -N -P  -T copy-mode-vi") echo ' v   Begin a selection' ;;
-  "list-keys -aN -P  -T copy-mode-vi") echo ' v   Begin a selection' ;;
+  "list-keys -F "*key_note*)
+    [ -e "$FX/no-format" ] && { echo 'command list-keys: unknown flag -F' >&2; exit 1; }
+    printf 'prefix\tK\tEvery key\ncopy-mode-vi\tv\tBegin a selection\n' ;;
+  "list-keys -N -P  -T prefix") echo 'K   Every key' ;;
+  "list-keys -N -P  -T root"|"list-keys -N -P  -T copy-mode") ;;
+  "list-keys -N -P  -T copy-mode-vi") echo 'v   Begin a selection' ;;
   "list-keys -T prefix -- K") echo 'bind-key -T prefix K display-popup keys' ;;
   *) echo "unexpected tmux call: $*" >&2; exit 1 ;;
 esac
@@ -92,6 +93,19 @@ live_socket() {
   assert_line $'tmux\troot\tM-h\t\tselect-pane -L'
   assert_line $'tmux\tcopy-mode-vi\tcopy-mode-vi: v\tBegin a selection\t'
   refute_output --partial 'C-Space'
+}
+
+@test "a tmux with no list-keys -F gives the same rows, its notes read from -N per table" {
+  live_socket hub
+  touch "$FX/no-format"
+  run "$KEYS" --print
+  assert_success
+  assert_line $'tmux\tprefix\tPrefix K\tEvery key\t'
+  assert_line $'tmux\tprefix\tPrefix x\t\tkill-pane'
+  assert_line $'tmux\troot\tM-h\t\tselect-pane -L'
+  assert_line $'tmux\tcopy-mode-vi\tcopy-mode-vi: v\tBegin a selection\t'
+  run grep -c -- 'list-keys -N -P  -T prefix' "$FX/tmux.log"
+  assert_output 1
 }
 
 @test "with no live tmux server the layer says so, and no list-keys ever runs" {
