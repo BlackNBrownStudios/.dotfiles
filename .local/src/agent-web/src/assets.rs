@@ -755,8 +755,8 @@ mod tests {
     }
 
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
-    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
-    /// the link shapes are written once, in hub_core, and these are what it writes.
+    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
+    /// link shapes and the health words are written once, in hub_core, and these are what it writes.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
         let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
             hub_core::layout::TABS
@@ -780,6 +780,14 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        let tone_word = hub_core::home::Level::ALL
+            .iter()
+            .map(|l| {
+                let tone = serde_json::to_value(hub_core::vocab::Level::from(*l)).unwrap();
+                format!("{tone}: \"{}\"", l.word())
+            })
+            .collect::<Vec<_>>()
+            .join(", ");
         vec![
             (
                 "app.js",
@@ -801,6 +809,11 @@ mod tests {
                 "ui.js",
                 "LINK_KINDS",
                 format!("const LINK_KINDS = {{ {kinds} }};"),
+            ),
+            (
+                "ui.js",
+                "TONE_WORD",
+                format!("const TONE_WORD = {{ {tone_word} }};"),
             ),
         ]
     }

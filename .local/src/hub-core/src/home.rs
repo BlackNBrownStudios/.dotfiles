@@ -663,6 +663,20 @@ impl Level {
             _ => Level::Nodata,
         }
     }
+
+    /// Every level, in `of`'s order.
+    pub const ALL: [Level; 4] = [Level::Ok, Level::Warn, Level::Red, Level::Nodata];
+
+    /// The word a health pill, chip or rollup says for this level: OK, WARN, RED, NO DATA. Infra's
+    /// KPI rollups say it, and agent-web mirrors it (ui.js `TONE_WORD`, keyed by tone).
+    pub fn word(self) -> String {
+        match self {
+            Level::Ok => "OK".to_string(),
+            Level::Warn => "WARN".to_string(),
+            Level::Red => "RED".to_string(),
+            Level::Nodata => crate::reading::NO_DATA.to_uppercase(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]

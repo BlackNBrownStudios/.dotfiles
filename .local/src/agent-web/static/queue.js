@@ -463,8 +463,8 @@ function qPanelHead() {
 function qOnlyChips() {
   const tile = (v, label, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
     `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
-  return `<div class="kb-tiles stiles kb-scroll">${tile("", "ALL", qst.all)}${tile("stuck", "STUCK", qst.stuck)}` +
-    `${qst.waiting === null ? "" : tile("waiting", "WAITING", qst.waiting)}</div>`;
+  return `<div class="kb-tiles stiles kb-scroll">${tile("", "all", qst.all)}${tile("stuck", "stuck", qst.stuck)}` +
+    `${qst.waiting === null ? "" : tile("waiting", "waiting", qst.waiting)}</div>`;
 }
 
 // Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the

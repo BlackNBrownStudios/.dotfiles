@@ -359,7 +359,7 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
 test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
   load(answer(running, "running"));
   let h = draw();
-  assert.match(h, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
+  assert.match(h, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">all<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">stuck<\/span><span class="tv">1<\/span><\/button><\/div>/);
   assert.match(h, /<tr class="qr warn" data-slug="s1"><td class="btitle"><div class="c1" title="title s1"><span class="bt">title s1<\/span><\/div><div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "a stuck row is amber, its why under the title");
   assert.match(h, /<tr class="qr" data-slug="r1">/, "the control: a fine row is not");
   asked = [];
@@ -370,7 +370,7 @@ test("running and on a PR filter to their stuck rows, amber with the server's wh
     assert.equal(run("st.views.flow"), "s=running&only=stuck");
     assert.ok(asked.includes("/api/queue?s=running&only=stuck"), asked.join(" "));
     h = parts["q-list"].innerHTML;
-    assert.match(h, /data-qonly="stuck" aria-pressed="true"><span class="tl">STUCK<\/span><span class="tv">1<\/span>/);
+    assert.match(h, /data-qonly="stuck" aria-pressed="true"><span class="tl">stuck<\/span><span class="tv">1<\/span>/);
     assert.doesNotMatch(h, /data-slug="r1"/);
     // NEGATIVE CONTROL: nothing stuck is said so, and zero tiles are muted.
     load(answer([], "on a PR", { rest: { only: "stuck" } }));
@@ -401,7 +401,7 @@ test("#flow/stuck opens running with the stuck filter on", async () => {
 test("running filters to its waiting part: the rail's waiting opens it, with what each row waits on", async () => {
   load(answer(running, "running", { rest: { waiting: 1 } }));
   let h = draw();
-  assert.match(h, /<button class="kb-tile" data-tone="warn" data-qonly="waiting" aria-pressed="false"><span class="tl">WAITING<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile" data-tone="warn" data-qonly="waiting" aria-pressed="false"><span class="tl">waiting<\/span><span class="tv">1<\/span><\/button>/);
   asked = [];
   const w1 = item("w1", { state: "waiting", waits_for: "ask A1", timing: { in_state: 30 } });
   reply = answer([w1], "running", { rest: { all: 2, stuck: 1, waiting: 1, only: "waiting" } });
@@ -637,7 +637,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.match(h, /<div class="cline warn">Worked on today, and no worker covers a row: trader<\/div>/);
     assert.match(h, /<b>auto<\/b> 2, <b>as of<\/b> 10:20/);
     assert.match(h, /<div data-tbl="c">.*id="qc-q"/s, "its bar sits in its own block, so its keys are c-prefixed");
-    assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">BLOCKED<\/span><span class="tv">11<\/span><\/button>/);
+    assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">blocked<\/span><span class="tv">11<\/span><\/button>/);
     for (const c of ["rank", "project", "key", "task", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);

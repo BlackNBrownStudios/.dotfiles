@@ -511,7 +511,7 @@ test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's
   assert.match(h, /CI RUNNING[\s\S]*?>5<[\s\S]*?23 queued, 12\/12 runners up; ci rollup RED/);
   assert.match(h, /<a class="kb-tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
   // SPEND (a link to Costs) is the page's own and sits before SESSIONS.
-  assert.ok(h.indexOf(">SPEND<") > h.indexOf(">WATCHES<") && h.indexOf(">SPEND<") < h.indexOf(">SESSIONS<"));
+  assert.ok(h.indexOf(">spend<") > h.indexOf(">WATCHES<") && h.indexOf(">spend<") < h.indexOf(">SESSIONS<"));
 });
 
 // tile() escapes the href it is given, as it is drawn into an attribute; a caller passes it raw.

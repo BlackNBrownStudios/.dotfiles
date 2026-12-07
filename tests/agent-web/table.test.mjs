@@ -503,7 +503,7 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
-  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
+  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">stuck<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">free<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
@@ -513,9 +513,9 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
   ctx.t = { ...summary, state: "agents", states };
-  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
+  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">agents/, "a tap on mine goes back to it");
 });
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {

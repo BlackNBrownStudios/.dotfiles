@@ -25,6 +25,7 @@
 }
 
 /* KPI tiles: a grid of boxes, each a label (.tl) over its value (.tv), with an optional sub line (.ts1).
+   The label is ui.md rule 6's small uppercase, made here: a script types it in lower case.
    --c hues the value and a selected (.on) tile's border and fill; data-tone sets --c from a status hue.
    A tile is a <div>, or a <button> or <a> when it filters or links. */
 .kb-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); gap: 8px; }
@@ -34,7 +35,7 @@ a.kb-tile { text-decoration: none; }
 button.kb-tile:hover, a.kb-tile:hover { border-color: var(--c, var(--accent)); }
 .kb-tile.on { border-color: var(--c, var(--accent)); background: color-mix(in srgb, var(--c, var(--accent)) 8%, var(--panel)); }
 .kb-tile[data-tone=ok] { --c: var(--idle); } .kb-tile[data-tone=warn] { --c: var(--busy); } .kb-tile[data-tone=bad] { --c: var(--wait); }
-.kb-tile .tl { font-size: var(--fs-xs); letter-spacing: .05em; color: var(--muted); font-weight: 600; }
+.kb-tile .tl { font-size: var(--fs-xs); text-transform: uppercase; letter-spacing: .05em; color: var(--muted); font-weight: 600; }
 .kb-tile .tv { font-size: var(--fs-2xl); font-weight: 650; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--c, var(--ink)); }
 .kb-tile .ts1 { font-size: var(--fs-md); font-family: var(--mono); }
 

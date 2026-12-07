@@ -1052,7 +1052,12 @@ pub fn section(name: &str) -> Option<&'static str> {
         .iter()
         .copied()
         .find(|s| *s == n && tab.id != n)
-        .or_else(|| MOVED.iter().find(|m| m.0 == n && m.1.is_empty()).map(|m| m.3))
+        .or_else(|| {
+            MOVED
+                .iter()
+                .find(|m| m.0 == n && m.1.is_empty())
+                .map(|m| m.3)
+        })
 }
 
 /// The inner tab a request word opens on `tab`: a section id (an old link) opens the inner tab

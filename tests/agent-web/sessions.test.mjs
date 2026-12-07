@@ -149,9 +149,9 @@ test("the table is the server's rows in its order, with the overview tiles and t
   const order = ["hub/b:1", "lab/x:1", "ucp-394"].map((k) => html.indexOf(`data-key="${k}"`));
   assert.ok(order.every((i) => i >= 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(html, /<button class="kb-tile" data-tone="ok" data-ts="ended today" title="ended today"><span class="tl">ENDED TODAY<\/span><span class="tv">1<\/span>/);
+  assert.match(html, /<button class="kb-tile" data-tone="ok" data-ts="ended today" title="ended today"><span class="tl">ended today<\/span><span class="tv">1<\/span>/);
   assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone");
-  assert.match(html, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">LIVE<\/span>/, "live, the opening view, is the lit first tile");
+  assert.match(html, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">live<\/span>/, "live, the opening view, is the lit first tile");
   assert.match(html, /<button class="kb-tile" data-ts="all"/, "the ended rows are one tile away, under all");
   assert.ok(html.indexOf("stiles") < html.indexOf("tqbar"), "the overview row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
