@@ -79,8 +79,27 @@ PY
   refute_line --partial 'class="tally"'
   assert_line '<dl class="meta"><dt>Web</dt><dd><a href="https://e.x">site</a></dd></dl>'
   assert_line '<h3>Not numbered</h3>'
+  # two lede paragraphs and no context line: neither is printed as one
+  printf '# T\n\nThe first lede paragraph, a sentence.\n\nThe second one.\n\n- **Web**: https://e.x\n' > "$f"
+  run render "$f"
+  assert_success
+  refute_line --partial 'class="ctx"'
+  assert_line '<p class="lede">The first lede paragraph, a sentence.</p>'
+  assert_line '<dl class="meta"><dt>Web</dt><dd>https://e.x</dd></dl>'
   printf '# Notes\n\nOne line.\n' > "$f"
   run render "$f"
   assert_success
   assert_output $'<h1>Notes</h1>\n<p>One line.</p>'
+}
+
+@test "a tally pill takes the first severity word of its part, and a wrapped bullet stays one item" {
+  f="$BATS_TEST_TMPDIR/README.md"
+  printf '# T\n\n**2 fix - 1 to verify the fix - 3 okay looking - 4 ok**\n\n## Web\n\n### 1. Step\n\n- **FIX** one\n  wrapped\n- **OK** two\n' > "$f"
+  run render "$f"
+  assert_success
+  pills=$(grep '^<div class="tally">' <<<"$output" | grep -o '<span class="sev [A-Za-z]*"><b>[0-9]*</b>' | sed -E 's/.*sev ([A-Za-z]*)"><b>([0-9]*).*/\1 \2/')
+  assert_equal "$pills" $'FIX 2\nVERIFY 1\nother 3\nOK 4'
+  assert_line '<li><span class="sev FIX">FIX</span> one wrapped</li>'
+  [ "$(grep -c '^<ul>' <<<"$output")" -eq 1 ]
+  refute_line '<p>  wrapped</p>'
 }

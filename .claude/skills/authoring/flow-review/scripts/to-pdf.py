@@ -47,8 +47,10 @@ img { display: block; max-width: 100%; max-height: 150mm; margin: 6pt 0 2pt; bor
 SEV = ("FIX", "POLISH", "VERIFY", "OK")
 # The tally line: **10 to fix - 5 polish - 1 to verify in prod**, one count per severity.
 TALLY = re.compile(r"\*\*(\d+ [^*]+?(?: - \d+ [^*]+?)*)\*\*")
-# A meta bullet in the head: - **Web** <url>.
-META = re.compile(r"\*\*([^*]+)\*\* (.+)")
+# A meta bullet in the head: - **Web** <url> (or **Web**: and **Web:**).
+META = re.compile(r"\*\*([^*]+?):?\*\*:? (.+)")
+# The context line: one short line, <project> - <flow> review - <env>, no sentence.
+CTX = re.compile(r"[^.]{1,120} - [^.]{1,120}")
 
 
 def inline(s):
@@ -68,6 +70,9 @@ def blocks(md):
                 items = []
                 out.append(("ul", items))
             items.append(line[2:])
+            continue
+        if items is not None and line[:1].isspace() and line.strip():
+            items[-1] += " " + line.strip()  # a bullet wrapped onto an indented line
             continue
         items = None
         s = line.strip()
@@ -96,7 +101,8 @@ def tally(s):
     pills = []
     for seg in re.split(r" - (?=\d)", TALLY.fullmatch(s.strip()).group(1)):
         n, rest = seg.split(" ", 1)
-        cls = next((v for v in SEV if re.search(rf"\b{v.lower()}", rest.lower())), "other")
+        word = re.search(r"\b(fix|polish|verify|ok)\b", rest, re.I)  # the first one: "1 to verify the fix"
+        cls = word.group(1).upper() if word else "other"
         pills.append(f'<span class="sev {cls}"><b>{n}</b> {html.escape(rest, quote=False)}</span>')
     return f'<div class="tally">{"".join(pills)}</div>'
 
@@ -104,7 +110,7 @@ def tally(s):
 def head(title, body):
     """The report's title block: context line above the title, lede, meta grid, tally pills."""
     paras = [i for i, b in enumerate(body) if b[0] == "p" and not is_tally(b)]
-    ctx = paras[0] if len(paras) > 1 else None
+    ctx = paras[0] if len(paras) > 1 and CTX.fullmatch(body[paras[0]][1].strip()) else None
     out = ['<header class="head">']
     if ctx is not None:
         out.append(f'<p class="ctx">{inline(body[ctx][1])}</p>')
