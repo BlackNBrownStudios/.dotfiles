@@ -415,13 +415,13 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
     // NEGATIVE CONTROL: two --as rows that are the same row write nothing.
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     assert!(!h.split(&SESSION, &[EXPORT, EXPORT]).status.success());
     assert!(!h.board().contains("dm-3"), "{}", h.board());
     // NEGATIVE CONTROL: a row with no brief is not ready, so nothing is written, the parent stays open.
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     let o = h.split(
         &SESSION,
         &[EXPORT, "fix(a2): the menu fails on resume #high #size/s"],
@@ -436,10 +436,10 @@ fn a_split_whose_rows_are_not_each_new_and_ready_writes_nothing() {
 }
 
 #[test]
-fn a_split_with_its_admission_row_off_waits_on_the_hold_like_any_new_row() {
+fn a_split_with_its_admission_row_off_waits_on_the_pause_like_any_new_row() {
     let h = Home::new();
     h.big_row();
-    h.hold();
+    h.pause();
     let fixture = concat!(
         env!("CARGO_MANIFEST_DIR"),
         "/../../../tests/fixtures/admission/admission.json"
