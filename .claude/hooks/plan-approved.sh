@@ -54,5 +54,5 @@ case "$(plan_epic_verdict "$plan")" in
   *) exit 0 ;;
 esac
 export CLAUDE_CODE_SESSION_ID="${CLAUDE_CODE_SESSION_ID:-$session}"
-tell "$(plan_epic_propose "$plan" "$project" "$title")"
+tell "$(plan_epic_propose "$plan" "$project" "$title")" # a failed proposal is told too
 exit 0

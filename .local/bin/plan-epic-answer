@@ -13,20 +13,23 @@ plan="${1:-}" project="${2:-}" ask="${3:-}"
 . "${PLAN_PHASES_LIB:-$LIB/plan-phases.sh}"
 # shellcheck source=../lib/agent-store.sh
 . "$LIB/agent-store.sh"
-answer="$("${AGENT_ASK:-agent-ask}" show "$ask" | sed -n 's/^answer: *//p' | head -1)"
+answer="$("${AGENT_ASK:-agent-ask}" show "$ask" | awk '/^answer: *[^ ]/ { sub(/^answer: */, ""); print; exit }')"
 case "$answer" in
   approve) ;;
   drop) echo "plan-epic-answer: $plan dropped: its phases stay unqueued"; exit 0 ;;
   *) echo "plan-epic-answer: ask $ask has answer '$answer', not approve or drop: nothing done" >&2; exit 1 ;;
 esac
-# The human's approve is the approval ExitPlanMode never got: one ledger line, as plan-approved.sh writes it,
-# so reconcile_plans queues the phases a held proposal could not.
-ledger="${PLAN_LEDGER:-$(store_dir plans --write)/approved.jsonl}" || exit 1
-# bounded: the epoch is one integer
-jq -nc --arg plan "$plan" --arg project "$project" --argjson epoch "$(date +%s)" \
-  '{epoch: $epoch, plan: $plan, project: $project, session: "", cwd: ""}' >> "$ledger"
 title="$(plan_epic_new "$plan")"
-[ -n "$title" ] || { echo "plan-epic-answer: $plan has no epic: new line any more (settled already); queueing it"; exec agent-queue add --plan "$plan" --project "$project"; }
-plan_epic_propose "$plan" "$project" "$title"
+if [ -n "$title" ]; then
+  plan_epic_propose "$plan" "$project" "$title" || exit 1
+fi
+# The human's approve is the approval ExitPlanMode never got: one ledger line, as plan-approved.sh writes it
+# (once, and only now the epic is in), so reconcile_plans queues the phases a held proposal could not.
+ledger="${PLAN_LEDGER:-$(store_dir plans --write)/approved.jsonl}" || exit 1
+if ! grep -qsF "\"plan\":\"$plan\"" "$ledger"; then
+  # bounded: the epoch is one integer
+  jq -nc --arg plan "$plan" --arg project "$project" --argjson epoch "$(date +%s)" \
+    '{epoch: $epoch, plan: $plan, project: $project, session: "", cwd: ""}' >> "$ledger"
+fi
 # Held (exit 5) is the proposal waiting in triage: the plan is queued by the next add --plan once it has a verdict.
 agent-queue add --plan "$plan" --project "$project"

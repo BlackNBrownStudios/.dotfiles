@@ -179,21 +179,24 @@ plan_check_markers() {
 # plan_epic_ask <plan> <project> <dry>: a plan whose `epic: new` line was never proposed (its session ended
 # before the human approved it) becomes one approval ask, so the plan is not left in a file nothing reads
 # (2026-11-30: a session parked such a plan in improvements.md and it never ran). `approve` runs
-# plan-epic-answer, which files the epic and queues the phases; `drop` leaves the plan unqueued. A plan with
-# an ask pending, or a dry run, posts none. Prints the pending ask's id, or nothing when none was posted.
+# plan-epic-answer, which files the epic and queues the phases; `drop` leaves the plan unqueued. The ask
+# belongs to no session (as settle_post's), and a plan with an ask in any state but cancelled posts no second
+# one, so a drop is not asked again. A dry run posts none. Prints that ask's id, or nothing when there is none.
 plan_epic_ask() {
-  local planf="$1" project="$2" dry="$3" slug title id
+  local planf="$1" project="$2" dry="$3" slug title id env=(AGENT_ASK_ROOT="$AQ_ASKS" PROJECT_MAP_FILE="$AQ_MAP")
   slug="$(basename "$planf" .md)"
   [ -z "$dry" ] || return 0
-  id="$("$AQ_ASK" list --all --pending 2>/dev/null | awk -F'\t' -v s="plan $slug " 'index($6, s) { print $1; exit }')"
+  id="$(env "${env[@]}" "$AQ_ASK" list --all 2>/dev/null | awk -F'\t' -v r="plan-epic-answer $planf " '$4 != "cancelled" && index($0, r) { print $1; exit }')"
   if [ -z "$id" ]; then
     title="$(plan_epic_new "$planf")"
-    id="$("$AQ_ASK" post ${project:+--project "$project"} --kind approval \
+    id="$(env -u CLAUDE_CODE_SESSION_ID -u AGENT_QUEUE_ITEM -u TMUX -u TMUX_PANE -u AGENTCTL_NAME "${env[@]}" \
+      "$AQ_ASK" post ${project:+--project "$project"} --kind approval \
       --options 'approve=file the epic and queue the plan'"'"'s phases|drop=leave the plan unqueued' --recommend approve \
       --why 'a plan that was never approved is work nobody queued' \
       --context "Plan $planf proposes $title and its session ended before it was approved, so agent-queue add --plan refused it. Approve files that epic and queues every open phase; drop leaves it in the plan store." \
       --resume "run: plan-epic-answer $planf ${project:-$(project_of_cwd)}" \
-      "Approve the plan $slug and its new epic: ${title:0:50}?")" || id=""
+      "Approve the plan $slug and its new epic: ${title:0:50}?" </dev/null | tail -n 1)" || id=""
+    [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || id=""
   fi
   [ -z "$id" ] || printf '%s\n' "$id"
 }

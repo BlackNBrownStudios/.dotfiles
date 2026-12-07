@@ -104,7 +104,7 @@ load 'common'
   assert_output --partial 'ask AbC123 asks the human to approve it'
   grep -q -- "post --project level --kind approval" "$SANDBOX/ask.log"
   grep -qF -- "--resume run: plan-epic-answer $SANDBOX/my-plan.md level" "$SANDBOX/ask.log"
-  printf 'XyZ789\tlevel\t\tpending\tapproval\tApprove the plan my-plan and its new epic: epic(ui): a lobby?\n' > "$SANDBOX/ask.pending"
+  printf 'XyZ789\tlevel\t\tanswered\tapproval\tApprove?\ta|b\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\t\trun: plan-epic-answer %s level\n' "$SANDBOX/my-plan.md" > "$SANDBOX/ask.pending"
   : > "$SANDBOX/ask.log"
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project level
   assert_output --partial 'ask XyZ789 asks the human'

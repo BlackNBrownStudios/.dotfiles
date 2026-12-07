@@ -183,3 +183,13 @@ answering() { # $1=the ask's answer
   assert_failure
   ! grep -q 'ptask\|agent-queue' "$CALLS"
 }
+
+@test "plan-epic-answer: an approve whose epic is not filed queues nothing and writes no ledger line" {
+  answering approve
+  ADD_RC=1 run bash "$ROOT/.local/bin/plan-epic-answer" "$HOME/plans/p.md" agame X1
+  assert_failure
+  assert_output --partial 'was not filed'
+  ! grep -q 'agent-queue' "$CALLS"
+  [ ! -e "$PLAN_LEDGER" ]
+  grep -q '^epic: new' "$HOME/plans/p.md"
+}

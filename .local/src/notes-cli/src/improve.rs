@@ -321,6 +321,9 @@ pub fn run(p: &Profile, log: &Logger, a: Args) -> Result<i32> {
         if one_line(&text).is_empty() {
             return Ok(1);
         }
+        if names_plan(&text) {
+            return Ok(refused_plan());
+        }
         return Ok(board_work(p, &text, line).map_or(0, refused));
     }
     save(p, log, &a.project, a.why.as_deref(), &text, line)
@@ -336,7 +339,7 @@ pub(crate) fn health_of(text: &str) -> Option<&'static str> {
 /// a verify pass (`gate::verify_epic_of` on `text` or its session `line`, read before [`one_line`]
 /// drops `#from/`). A verify gap shelved leaves its epic landed with its verify spent (ar-6520).
 fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static str> {
-    names_plan(text).or_else(|| health_of(text)).or_else(|| {
+    health_of(text).or_else(|| {
         std::iter::once(text)
             .chain(line)
             .any(|t| crate::gate::verify_epic_of(p, t).is_some())
@@ -344,18 +347,31 @@ fn board_work(p: &Profile, text: &str, line: Option<&str>) -> Option<&'static st
     })
 }
 
-/// Why `text` names a plan file under `~/.agent/plans/`, or `None`. A plan is queued work that needs
-/// its approval: parked here it is read by nobody (2026-11-30: the fleet-bench plan sat in
-/// `improvements.md` and never ran). An unproposed `epic: new` plan is an ask, which
-/// `agent-queue add --plan` posts.
-fn names_plan(text: &str) -> Option<&'static str> {
-    text.contains(".agent/plans/")
-        .then_some("it names a plan file: a plan is queued by agent-queue add --plan, which asks the human to approve an unproposed epic")
+/// Whether `text` names a plan file (`~/.agent/plans/`, `~/.claude/plans/`, `~/.claude-<account>/plans/`).
+/// A plan is queued work that needs its approval: parked in `improvements.md` it is read by nobody
+/// (2026-11-30: the fleet-bench plan sat here and never ran). An unproposed `epic: new` plan is an
+/// ask, which `agent-queue add --plan` posts.
+fn names_plan(text: &str) -> bool {
+    text.split_whitespace().any(|w| {
+        w.contains(".agent/plans/")
+            || w.contains(".claude/plans/")
+            || w.find(".claude-")
+                .is_some_and(|i| w[i..].contains("/plans/"))
+    })
 }
 
 /// The refusal exit, said on stderr, for board work.
 fn refused(why: &str) -> i32 {
     eprintln!("board work, not an improvement ({why}): it stays on the board");
+    HEALTH_EXIT
+}
+
+/// The refusal exit for a line that names a plan file: a plan is not a nice-to-have.
+fn refused_plan() -> i32 {
+    eprintln!(
+        "not an improvement: the line names a plan file. A plan is queued with agent-queue add --plan, \
+         which asks the human to approve an unproposed epic; a task of it goes to the outbox"
+    );
     HEALTH_EXIT
 }
 
@@ -370,6 +386,9 @@ fn save(
     if one_line(text).is_empty() {
         eprintln!("nothing to keep: the text is empty");
         return Ok(1);
+    }
+    if names_plan(text) {
+        return Ok(refused_plan());
     }
     if let Some(why) = board_work(p, text, line) {
         return Ok(refused(why));
@@ -426,13 +445,17 @@ mod tests {
     fn a_line_naming_a_plan_file_is_refused_and_writes_nothing() {
         let (root, p, log) = project("plan");
         let dir = root.join("lab/projects/current/demo");
-        let line = "feat(demo): move it to rust, plan ~/.agent/plans/_live/x.md";
+        let line = "feat(demo): move it to rust, plan ~/.claude-bnb/plans/x.md";
         assert_eq!(
             save(&p, &log, "demo", None, line, None).unwrap(),
             HEALTH_EXIT
         );
         assert!(!dir.join(IMPROVEMENTS).exists());
+        assert!(names_plan(
+            "see ~/.claude/plans/x.md and ~/.agent/plans/p/y.md"
+        ));
         // NEGATIVE CONTROL: the same words without the plan path are kept.
+        assert!(!names_plan("a .claude-notes file, and plans/ elsewhere"));
         let ok = "feat(demo): move it to rust";
         assert_eq!(save(&p, &log, "demo", None, ok, None).unwrap(), 0);
         assert!(dir.join(IMPROVEMENTS).exists());
