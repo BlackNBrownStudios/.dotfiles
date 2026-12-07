@@ -684,35 +684,48 @@ gz-1 skipped none -"
   assert_output ''
 }
 
-@test "starved: board_unowned_rows above its bar on two pass records in a row pages; one record, or a pass at the bar, does not (mighty-dawn P16)" {
+@test "starved: rows no route moves, unowned on two pass records over the bar, page; one record, a stale or held pair, or a pass at the bar, do not (mighty-dawn P16)" {
   contract_board
   run unowned_streak
   assert_output ''
   run row_state_write; assert_success
-  # Each pass appends one record to the dispatch store: the count, whether it was over the bar, the unowned keys.
-  assert_equal "$(jq -c '[.board_unowned_rows, .over, (.unowned | length), (.unowned | index("go-1") != null), (.ts | test("^[0-9]{4}-"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
-    '[12,true,12,true,true]'
+  # Each pass appends one record to the dispatch store: the count, over the bar, route's turn, the unowned keys and
+  # those of them no move takes.
+  assert_equal "$(jq -c '[.board_unowned_rows, .over, .routed, (.unowned | length), (.nomove | index("go-8") != null), (.nomove | index("go-6")), (.ts | test("^[0-9-]{10}T[0-9:]{8}Z$"))]' "$FLEET_DISPATCH_DIR/unowned.jsonl")" \
+    '[12,true,true,12,true,null,true]'
   # One pass above the bar is route's to move in that pass: no page yet.
   run unowned_streak
   assert_output ''
   run row_state_write; assert_success
   run unowned_streak
   assert_equal "${#lines[@]}" 2
-  assert_line --index 0 --regexp '^rows unowned on the last pass: .*go-1'
-  assert_line --index 1 'board_unowned_rows read 12 then 12, above its kpi-thresholds bar board_unowned_rows_max on two passes in a row (fleet-dispatch row-state --dry-run says why)'
+  assert_line --index 0 --regexp '^rows unowned with no move on two passes in a row: .*go-8'
+  # NEGATIVE CONTROL: a row route moves (go-6's sheet move) is stuck_rows', never this line's.
+  refute_line --index 0 --partial 'go-6'
+  assert_line --index 1 'board_unowned_rows read 12 then 12, above its kpi-thresholds bar board_unowned_rows_max, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)'
   local kpi=$output
   run starved_side '' "$kpi"
   assert_failure
   # The KPI line is last, so the red triage files from it signs the same whichever rows are unowned.
   assert_line --index -1 --partial 'board_unowned_rows read 12 then 12, above its kpi-thresholds bar'
   refute_line --partial 'board rows gated on what can never clear'
-  # A promote hold stops route, so the count it leaves is no page.
+  # A pair whose latest record is older than DISPATCH_STARVED_MIN is no streak: dispatch stopped, which others page.
+  cp "$FLEET_DISPATCH_DIR/unowned.jsonl" "$SANDBOX/u"
+  jq -c '.ts = "2026-01-01T00:00:00Z"' "$SANDBOX/u" > "$FLEET_DISPATCH_DIR/unowned.jsonl"
+  run unowned_streak
+  assert_output ''
+  cp "$SANDBOX/u" "$FLEET_DISPATCH_DIR/unowned.jsonl"
+  # Under a promote hold route moves nothing: once both records were taken under it, no page.
   local held_fn; held_fn=$(declare -f stage_held)
   stage_held() { [ "$1" = promote ] && echo "held: test"; }
+  run row_state_write; assert_success
+  run row_state_write; assert_success
+  assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq .routed)" false
   run unowned_streak
   assert_output ''
   eval "$held_fn"
   # NEGATIVE CONTROL: a pass at or under the bar ends the streak.
+  run row_state_write; assert_success
   kpi_bar 99
   run row_state_write; assert_success
   assert_equal "$(tail -n 1 "$FLEET_DISPATCH_DIR/unowned.jsonl" | jq -c '[.board_unowned_rows, .over]')" '[12,false]'
@@ -727,6 +740,6 @@ gz-1 skipped none -"
   local i
   for i in 1 2 3 4; do DISPATCH_UNOWNED_KEEP=2 unowned_record "{\"board_unowned_rows\":$i,\"rows\":[]}" 0; done
   assert_equal "$(wc -l < "$FLEET_DISPATCH_DIR/unowned.jsonl")" 4
-  DISPATCH_UNOWNED_KEEP=2 unowned_record '{"board_unowned_rows":5,"rows":[{"key":"x-1","live":false},{"key":"x-2","live":true}]}' 1
-  assert_equal "$(jq -c '[.board_unowned_rows, .over, .unowned]' "$FLEET_DISPATCH_DIR/unowned.jsonl" | paste -sd' ')" '[4,false,[]] [5,true,["x-1"]]'
+  DISPATCH_UNOWNED_KEEP=2 unowned_record '{"board_unowned_rows":5,"rows":[{"key":"x-1","live":false,"move":null},{"key":"x-3","live":false,"move":"sheet"},{"key":"x-2","live":true,"move":null}]}' 1
+  assert_equal "$(jq -c '[.board_unowned_rows, .over, .unowned, .nomove]' "$FLEET_DISPATCH_DIR/unowned.jsonl" | paste -sd' ')" '[4,false,[],[]] [5,true,["x-1","x-3"],["x-1"]]'
 }

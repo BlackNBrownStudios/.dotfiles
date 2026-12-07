@@ -235,19 +235,21 @@ starved_side() {
 }
 
 # unowned_streak -> two lines when the last two pass records of UNOWNED_LOG (unowned_record) both read
-# board_unowned_rows above its bar: the rows unowned on the latest, then the KPI line, last, so the red triage files
-# from the evidence's last line (watch_red_lines) signs the same on every pass whichever rows they are. Else nothing.
-# The Board contract's KPI must read 0 (QUEUE.md): a row unowned at one pass's record is route's to move in that pass,
-# so a second record above the bar means a move did not happen or rows fall out of contract faster than route moves
-# them (plan mighty-dawn Telemetry, P16). Nothing while promote is held, since route moves nothing then (exits_pass),
-# as stuck_rows reads it.
+# board_unowned_rows above its bar, route ran after the first (promote not held), the latest is under
+# DISPATCH_STARVED_MIN old, and some row is unowned with no move on both: those rows, then the KPI line. Else nothing.
+# The Board contract's KPI must read 0 (QUEUE.md). A row with a move is route's, and stuck_rows trips on one route had
+# room to move and did not; a row no move takes and still unowned a pass later is the miss nothing else names (plan
+# mighty-dawn Telemetry, P16). The record is taken before route, so rows newly out of contract at each pass, which route
+# then moves, are no streak. On a return only these trip, the KPI line is the evidence's last, so the red triage files
+# from it (watch_red_lines) signs the same whichever rows they are.
 unowned_streak() {
   [ -f "$UNOWNED_LOG" ] || return 0
-  ! stage_held promote >/dev/null || return 0
-  tail -n 2 "$UNOWNED_LOG" | jq -rs '
-    select(length == 2 and all(.[]; .over == true))
-    | "rows unowned on the last pass: \(.[1].unowned | .[:20] | join(", "))\(if (.[1].unowned | length) > 20 then ", ..." else "" end)",
-      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max on two passes in a row (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
+  tail -n 2 "$UNOWNED_LOG" | jq -rs --argjson cut "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 ))" '
+    select(length == 2 and all(.[]; .over == true) and .[0].routed == true and ((.[1].ts | fromdateiso8601?) // 0) >= $cut)
+    | (.[0].nomove // []) as $a | [(.[1].nomove // [])[] | select(. as $k | $a | index($k))] as $both
+    | select($both | length > 0)
+    | "rows unowned with no move on two passes in a row: \($both | .[:20] | join(", "))\(if ($both | length) > 20 then ", ..." else "" end)",
+      "board_unowned_rows read \(.[0].board_unowned_rows) then \(.[1].board_unowned_rows), above its kpi-thresholds bar board_unowned_rows_max, with rows no route moves unowned on both passes (fleet-dispatch row-state --dry-run says why)"' 2>/dev/null
   return 0
 }
 
@@ -669,20 +671,24 @@ row_state_write() {
   unowned_record "$out" "$rc"
 }
 
-# unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts, board_unowned_rows,
-# over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), unowned: the unowned rows'
-# keys}, so the count has a history and starved can page on two passes above the bar (unowned_streak; plan mighty-dawn
-# P16: P7 found "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines
-# it keeps the newest DISPATCH_UNOWNED_KEEP. A failed write is said, never fails the pass.
+# unowned_record <row-state json> <its rc> -- append the pass's KPI line to UNOWNED_LOG: {ts (UTC), board_unowned_rows,
+# over (rc 1: above the kpi-thresholds bar board_unowned_rows_max when the pass read it), routed (promote not held, so
+# route_rows runs after it: exits_pass), unowned: the unowned rows' keys, nomove: those of them with no move}, so the
+# count has a history and starved can page on rows it leaves unowned (unowned_streak; plan mighty-dawn P16: P7 found
+# "0 on every pass" unprovable with only the last two snapshots). Past twice DISPATCH_UNOWNED_KEEP lines it keeps the
+# newest DISPATCH_UNOWNED_KEEP; the pass lock (exits_pass) keeps a second writer out. A failed write is said, never
+# fails the pass.
 unowned_record() {
-  local n
+  local n routed=true
+  ! stage_held promote >/dev/null || routed=false
   mkdir -p "${UNOWNED_LOG%/*}" &&
-    jq -c --arg ts "$(date -Is)" --argjson over "$([ "$2" = 1 ] && echo true || echo false)" \
-      '{ts: $ts, board_unowned_rows, over: $over, unowned: [.rows[] | select(.live | not) | .key]}' <<<"$1" >> "$UNOWNED_LOG" ||
+    jq -c --arg ts "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --argjson over "$([ "$2" = 1 ] && echo true || echo false)" --argjson routed "$routed" \
+      '[.rows[]? | select(.live == false)] as $u
+      | {ts: $ts, board_unowned_rows, over: $over, routed: $routed, unowned: [$u[].key], nomove: [$u[] | select(.move == null) | .key]}' <<<"$1" >> "$UNOWNED_LOG" ||
     { say "row-state: could not append the KPI record to $UNOWNED_LOG"; return 0; }
   n=$(wc -l < "$UNOWNED_LOG")
   [ "$n" -le $(( DISPATCH_UNOWNED_KEEP * 2 )) ] ||
-    { tail -n "$DISPATCH_UNOWNED_KEEP" "$UNOWNED_LOG" > "$UNOWNED_LOG.$$" && mv -f "$UNOWNED_LOG.$$" "$UNOWNED_LOG"; } || true
+    { tail -n "$DISPATCH_UNOWNED_KEEP" "$UNOWNED_LOG" > "$UNOWNED_LOG.$$" && mv -f "$UNOWNED_LOG.$$" "$UNOWNED_LOG"; } || rm -f "$UNOWNED_LOG.$$"
 }
 
 # row_state_facts <dir> -- what cmd_row_state reads besides the board, as files (the candidate and verdict maps are too
