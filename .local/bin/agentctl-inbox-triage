@@ -214,9 +214,13 @@ project_inbox() {
   jq -c --arg p "$1" '[.[] | {from: $p, raw, text, details, typed}]' <<<"$got"
 }
 
+# json_join <array> <array>: the two arrays as one, read on stdin, because the inboxes a sweep gathers
+# outgrow the kernel's 128 KB cap on one argument.
+json_join() { printf '%s\n%s\n' "$1" "$2" | jq -cs '.[0] + .[1]'; }
+
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
-  local ob board all seen near rc=0 mrc p lines from raw text size r details off
+  local ob board all seen near rc=0 mrc p lines joined from raw text size r details off
   split_waiting || rc=1
   ob="$(notes outbox list --json 2>/dev/null)" || { say "notes outbox list failed"; proof_why "notes outbox list failed"; return 1; }
   # What the record says was left, held or refused, and the neighbours of a left outbox line (held.sh).
@@ -269,7 +273,7 @@ pass() {
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(project_inbox "$p")" || { rc=1; continue; }
-    all="$(jq -c --argjson all "$all" '$all + .' <<<"$lines")"
+    joined="$(json_join "$all" "$lines")" && all=$joined || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; rc=1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")"
 
