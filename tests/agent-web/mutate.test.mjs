@@ -1,0 +1,172 @@
+// The write layer, mutate (.local/src/agent-web/static/ui.js), run by `node --test` from
+// tests/unit/agent_web_queue.bats: ui.js and query.js in a vm context over a stub page, a fetch
+// whose writes answer when the test says, and a stub button.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import vm from "node:vm";
+
+const dir = new URL("../../.local/src/agent-web/static/", import.meta.url);
+
+// A stub element: attributes, a class list, children by append, innerHTML kept as text.
+function el(tag) {
+  const attrs = new Map(), kids = [];
+  return {
+    tagName: tag.toUpperCase(), dataset: {}, hidden: false, disabled: false, innerHTML: "", kids,
+    setAttribute: (k, v) => attrs.set(k, String(v)), getAttribute: (k) => attrs.get(k) ?? null, removeAttribute: (k) => attrs.delete(k),
+    insertAdjacentHTML(_, html) { this.innerHTML = html + this.innerHTML; },
+    querySelector(sel) { return sel === "[data-mutate-spin]" && this.innerHTML.includes("data-mutate-spin") ? { remove: () => { this.innerHTML = this.innerHTML.replace(/<span class="spin" data-mutate-spin[^>]*><\/span>/, ""); } } : null; },
+    addEventListener() {}, append: (k) => kids.push(k),
+  };
+}
+
+function page() {
+  const sent = [], held = [], body = el("body"), byId = new Map();
+  body.append = (k) => { body.kids.push(k); byId.set(k.id, k); };
+  const ctx = vm.createContext({
+    console, performance: { now: () => 0 },
+    document: { getElementById: (id) => byId.get(id) || null, hidden: false, body, createElement: el },
+    st: { tab: "a" }, conn: { open: true }, location: { reload() {} }, behind: false,
+    setInterval: () => 1, clearInterval() {}, confirm: () => true,
+    localStorage: { getItem: () => null, setItem() {}, removeItem() {}, length: 0 },
+    // Each request waits for answer(status, body); every one is recorded with its method and body.
+    fetch: (path, init = {}) => {
+      sent.push({ path, method: init.method || "GET", body: init.body ? JSON.parse(init.body) : null });
+      return new Promise((done) => held.push((status, b) => done({
+        ok: status < 400, status, statusText: "",
+        headers: { get: () => (typeof b === "string" ? "text/plain" : "application/json") },
+        json: async () => b, text: async () => (typeof b === "string" ? b : JSON.stringify(b)),
+      })));
+    },
+  });
+  for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+  const settle = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
+  const run = (src) => vm.runInContext(src, ctx);
+  return {
+    ctx, run, sent, settle, byId,
+    val: (src) => JSON.parse(run(`JSON.stringify(${src})`)),
+    async answer(status, b) { const f = held.shift(); assert.ok(f, "no request waits"); f(status, b); await settle(); },
+    // A key held as if read: querySet is the read layer's own way in.
+    hold: (path, data) => run(`querySet(${JSON.stringify(path)}, ${JSON.stringify(data)})`),
+    stale: (k) => run(`QUERY.get(${JSON.stringify(k)}).stale`),
+  };
+}
+
+const ROWS = { rows: [{ id: "a", state: "todo" }, { id: "b", state: "todo" }] };
+const patchA = `{ "/api/board": (d) => { d.rows.find((r) => r.id === "a").state = "doing"; return d; } }`;
+
+test("the clicked button is pending in the click itself: disabled, spinner, aria-busy, until it settles", async () => {
+  const p = page();
+  p.ctx.btn = el("button");
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, button: btn })`);
+  // No await before these reads: the pending state is set before the first await in mutate.
+  assert.equal(p.run("btn.disabled"), true);
+  assert.equal(p.run(`btn.getAttribute("aria-busy")`), "true");
+  assert.match(p.run("btn.innerHTML"), /data-mutate-spin/);
+  await p.settle();
+  assert.deepEqual(p.sent.map((s) => [s.method, s.path, s.body]), [["POST", "/api/board", { id: "a" }]]);
+  await p.answer(200, { out: "ok" });
+  assert.deepEqual(await p.run("done"), { out: "ok" });
+  assert.equal(p.run("btn.disabled"), false);
+  assert.equal(p.run(`btn.getAttribute("aria-busy")`), null);
+  assert.doesNotMatch(p.run("btn.innerHTML"), /data-mutate-spin/);
+});
+
+test("a patch shows at once and is put back on a refusal, whose reason is shown in the toast", async () => {
+  const p = page();
+  p.hold("/api/board?project=x", ROWS);
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: { id: "a" }, patch: ${patchA} })`);
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "doing", "patched before the answer");
+  assert.equal(p.val(`queryPeek("/api/board").path`), "/api/board?project=x", "patched at the path it was read at");
+  await p.settle();
+  await p.answer(409, "row a is not open");
+  assert.equal(await p.run("done"), null);
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "todo", "rolled back");
+  const toast = p.byId.get("mutate-say");
+  assert.ok(toast && !toast.hidden, "the failure is shown on the page, not only the console");
+  assert.match(toast.innerHTML, /HTTP 409.*row a is not open/);
+  assert.equal(toast.getAttribute("role"), "alert");
+});
+
+test("a caller's say hears the failure instead of the toast", async () => {
+  const p = page();
+  p.run(`globalThis.said = []; globalThis.done = mutate({ route: "/api/board", params: {}, say: (m) => said.push(m) })`);
+  await p.settle();
+  await p.answer(500, "boom");
+  assert.equal(p.val("said").length, 1);
+  assert.match(p.val("said")[0], /HTTP 500.*boom/);
+  assert.equal(p.byId.get("mutate-say"), undefined);
+});
+
+test("the server's record is written into the kept key", async () => {
+  const p = page();
+  p.hold("/api/queue?page=2", { items: [{ slug: "s1", priority: "normal", start: "x" }, { slug: "s2", priority: "normal" }] });
+  p.run(`globalThis.done = mutate({ route: "/api/queue/bump", params: { slug: "s1", priority: "high" },
+    into: { "/api/queue": (d, a) => { Object.assign(d.items.find((i) => i.slug === a.item.slug), a.item); return d; } } })`);
+  await p.settle();
+  await p.answer(200, { slug: "s1", item: { slug: "s1", priority: "high", title: "served" } });
+  const e = p.val(`queryPeek("/api/queue")`);
+  assert.deepEqual(e.data.items[0], { slug: "s1", priority: "high", start: "x", title: "served" }, "merged with the row's own fields");
+  assert.equal(e.path, "/api/queue?page=2", "kept at the path it was read at");
+  assert.equal(p.stale("/api/queue"), false, "a key written from the answer is fresh, not marked to read again");
+});
+
+test("only the named invalidates go stale, and nothing else is fetched", async () => {
+  const p = page();
+  for (const k of ["/api/board", "/api/projects", "/api/queue", "/api/flow"]) p.hold(k, { n: 1 });
+  p.run(`globalThis.done = mutate({ route: "/api/board", params: {}, invalidates: ["/api/board", "/api/projects"] })`);
+  await p.settle();
+  assert.equal(p.stale("/api/board"), false, "not before the answer");
+  await p.answer(200, {});
+  assert.deepEqual(["/api/board", "/api/projects", "/api/queue", "/api/flow"].map(p.stale), [true, true, false, false]);
+  assert.deepEqual(p.sent.map((s) => s.method), ["POST"], "the write alone: no read rides on it");
+});
+
+test("a double click sends one POST", async () => {
+  const p = page();
+  p.ctx.btn = el("button");
+  p.run(`globalThis.a = mutate({ route: "/api/board", params: { id: "a" }, button: btn }); globalThis.b = mutate({ route: "/api/board", params: { id: "a" }, button: btn })`);
+  await p.settle();
+  assert.equal(p.sent.length, 1);
+  assert.equal(await p.run("b"), null, "the second click is a no-op");
+  await p.answer(200, {});
+  // The same write with no button (a tab that redrew the clicked one) is refused while in flight too.
+  p.run(`globalThis.c = mutate({ route: "/api/board", params: { id: "b" } }); globalThis.d = mutate({ route: "/api/board", params: { id: "b" } })`);
+  await p.settle();
+  assert.equal(p.sent.length, 2);
+  await p.answer(200, {});
+  // A keystroke is meant twice.
+  p.run(`mutate({ route: "/api/send", params: { key: "Down" }, repeat: true }); mutate({ route: "/api/send", params: { key: "Down" }, repeat: true })`);
+  await p.settle();
+  assert.equal(p.sent.length, 4);
+});
+
+test("an action asks first, sends the confirm, and a no sends nothing", async () => {
+  const p = page();
+  p.run(`globalThis.asked = []; confirm = (q) => { asked.push(q); return asked.length < 2; }`);
+  p.run(`globalThis.a = mutate({ action: "hold-release", params: { target: "x" }, ask: ["Sure?", "Really?"] })`);
+  await p.settle();
+  assert.equal(await p.run("a"), null);
+  assert.equal(p.sent.length, 0, "the second ask said no");
+  p.run(`confirm = () => true; globalThis.b = mutate({ action: "hold-release", params: { target: "x" }, ask: "Sure?" })`);
+  await p.settle();
+  assert.deepEqual(p.sent[0], { path: "/api/action/hold-release", method: "POST", body: { target: "x", confirm: true } });
+  await p.answer(200, { output: "released" });
+  assert.deepEqual(await p.run("b"), { output: "released" });
+});
+
+test("throws hands the failure to the caller after the rollback; base answers a 409 with the doc as it is now", async () => {
+  const p = page();
+  p.hold("/api/board", ROWS);
+  p.run(`globalThis.a = mutate({ route: "/api/board", params: {}, patch: ${patchA}, throws: true }).catch((e) => "thrown: " + e.message)`);
+  await p.settle();
+  await p.answer(400, "bad");
+  assert.match(await p.run("a"), /^thrown: Could not send to .*HTTP 400.*bad/);
+  assert.equal(p.val(`queryPeek("/api/board").data.rows[0].state`), "todo");
+  p.run(`globalThis.b = mutate({ route: "/api/focus", method: "PUT", params: { base: "h1" }, base: true })`);
+  await p.settle();
+  assert.equal(p.sent[1].method, "PUT");
+  await p.answer(409, { note: { hash: "h2" } });
+  await p.run("b.then((v) => { globalThis.bv = v; })");
+  assert.deepEqual(p.val("bv"), { stale: true, doc: { note: { hash: "h2" } } });
+});
