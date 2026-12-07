@@ -105,6 +105,9 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         // RUNNING joins each item to its session (phase, ETA, PR, CI) through the fleet state,
         // which the live app reads in a worker.
         a.boards = Some(app::Boards::read(&a.files, None));
+    } else if tab == Some(Tab::Flow) {
+        // Done's detail on the rail draws today's merges by hour from the day record.
+        a.boards = Some(app::Boards::read(&a.files, None));
     }
     // Home counts the queue too, so it is read for the default pages as well.
     if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {

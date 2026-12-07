@@ -628,6 +628,16 @@ impl App {
         }
     }
 
+    /// Today's merges per project per hour from the kept day record, for done's detail on the
+    /// rail; None when the record is another day's (one picked in Log, or none written since
+    /// midnight), so the rail never shows a past day as today.
+    fn today_grid(&self) -> Option<hub_core::boards::HourGrid> {
+        let rec = self.boards.as_ref()?.rec.as_ref()?;
+        let today = chrono::Local::now().date_naive().to_string();
+        (rec["date"].as_str() == Some(today.as_str()))
+            .then(|| hub_core::boards::merges_by_hour(rec, &chrono::Local))
+    }
+
     /// Queue: the queue's rows under the flow rail, only the window `win` formatted.
     fn queue_page(
         &self,
@@ -639,6 +649,7 @@ impl App {
             None => self.reading("agent-queue"),
             Some(q) => {
                 let rail = self.rail(q, now);
+                let grid = self.today_grid();
                 let (l, at) = queuetab::page(
                     q,
                     &self.qv,
@@ -646,6 +657,7 @@ impl App {
                     (
                         &rail,
                         self.infra.as_ref().is_some_and(|i| i.grafana.is_some()),
+                        grid.as_ref(),
                     ),
                     self.p,
                     now,
