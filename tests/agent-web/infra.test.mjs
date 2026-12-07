@@ -219,13 +219,14 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
 });
 
 // hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
+const PROV_KEYS = ["provider", "state", "incident"];
 const providers = (o = {}) => ({
   level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
   rows: [
     { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: "Actions down", impact: "critical", url: "https://stspg.io/x" }] },
     { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
   ],
-  table: { columns: [{ key: "provider" }, { key: "state" }, { key: "incident" }], links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
+  table: { ...tbl([{}, {}], PROV_KEYS).table, links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
   ...o,
 });
 
@@ -247,12 +248,13 @@ test("Providers names the open incident in red, flags its inner tab, and draws o
 
 test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
   doc.getElementById = page;
-  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { columns: providers().table.columns, links: [{}] } });
+  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { ...tbl([{}], PROV_KEYS).table, links: [{}] } });
   ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: clear };
   run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
   let main = els["infra-main"].innerHTML;
   assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
-  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div class="panel/);
+  // Its table is a shared one, with its own bar under its v keys.
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div id="infra-v-stale"><\/div><div data-tbl="v">[\s\S]*?<input id="infra-v-q"[\s\S]*?<div class="panel/);
   ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
   run(`renderInfra()`);
   main = els["infra-main"].innerHTML;
@@ -310,12 +312,12 @@ test("a record's page inside an inner tab keeps its id: the route opens the inne
 
 // A machine page as GET /api/infra/machine sends it (hub_core::machine_page plus agent-web's
 // tables), the few fields each test reads.
-const machinePage = (o = {}) => ({
+const machinePage = ({ tables = {}, ...o } = {}) => ({
   host: "aws-burst-1", at: 1700000000, head: "aws-burst-1, cloud, no data", errors: [],
   parts: [{ label: "Now", text: "no reading: Prometheus has no node exporter series for it", link: null, warn: true },
     { label: "Grafana", text: "its fleet board", link: "https://g.example/d/kb-fleet?var-host=aws-burst-1", warn: false }],
-  machine: {}, cores: null, running: [], history: null,
-  live: null, tables: { slots: tbl([], ["slot"]), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables() }, ...o,
+  machine: {}, cores: null, history: null, live: null, ...o,
+  tables: { slots: tbl([], ["slot"]), running: tbl([], SLOT_KEYS), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables(), ...tables },
 });
 // The tables a machine page's live part rides in (hub_core::host_now), empty unless given.
 const liveTables = (o = {}) => ({ devices: tbl([], ["device"]), pods: tbl([], ["pod"]), containers: tbl([], ["name"]), processes: tbl([], ["name"]), sessions: tbl([], ["project"]), ...o });
@@ -338,6 +340,34 @@ test("a machine page with no reading says why, in amber", () => {
   assert.match(h, /href="https:\/\/g\.example\/d\/kb-fleet\?var-host=aws-burst-1" target="_blank"/);
   assert.match(h, /No runner and no core reading\./);
   assert.match(h, /Nothing firing names it\./);
+  assert.match(h, /Running <span class="n">0<\/span><\/h3><div class="empty">Nothing runs there now\.<\/div>/, "a list with no row is its empty text, with no bar over nothing");
+  assert.doesNotMatch(h, /data-tbl=/);
+});
+
+test("each machine page list is a shared table under its own view keys, read with the page", async () => {
+  const running = tbl([{ host: "ws", slot: "ws-unity-1", state: "busy", pool: "unity", ran: 600, usual: 900, job: "Tests", ref: "main", late: false }], SLOT_KEYS);
+  running.table.links = [{ pool: "#infra/pools/unity" }];
+  const pods = tbl([{ namespace: "arc", pod: "p-1", cpu: 1, mem: 2 ** 30 }], ["pod", "namespace", "cpu", "mem"]);
+  pods.table.total = 3;
+  const h = drawPage("machines/ws", machinePage({ live: { services: [], inventory: true, unread: {} }, tables: { running, ...liveTables({ pods }) } }));
+  for (const [name, pre] of [["running", "hr"], ["pods", "hp"]]) {
+    assert.equal(run(`MACHINE_TABLES.${name}`), pre);
+    assert.match(h, new RegExp(`<div data-tbl="${pre}"><div id="infra-${pre}-tiles">[\\s\\S]*?<input id="infra-${pre}-q"`), `${name} has its own bar`);
+  }
+  assert.match(h, /Running <span class="n">1<\/span>/);
+  assert.match(h, /<a class="tl" href="#infra\/pools\/unity">unity<\/a>/, "the slot's pool links to its page");
+  assert.doesNotMatch(h, /<td[^>]*>ws<\/td>/, "the host is the page's own, not a column");
+  assert.match(h, /Pods <span class="n">1 of 3<\/span>/, "a view hiding rows says N of M");
+  const fetch0 = ctx.fetch, asked = [];
+  try {
+    run(`st.views.infra = "mq=up&hrq=pool%3Aunity&hppg=2&omq=x"; Object.assign(pgst, { page: "machines/ws", data: null, err: null }); st.page = "machines/ws"`);
+    ctx.fetch = async (path) => { asked.push(path); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => machinePage() }; };
+    await run("refreshPage()");
+    assert.deepEqual(asked, ["/api/infra/machine?host=ws&hrq=pool%3Aunity&hppg=2"], "the page's own list keys ride along, not the tab's or the pool page's");
+  } finally {
+    ctx.fetch = fetch0;
+    run(`st.views.infra = ""; Object.assign(pgst, { page: "", data: null, err: null }); st.page = ""`);
+  }
 });
 
 test("a machine page draws its slots, its 7 days and its recent jobs with their links", () => {
@@ -375,7 +405,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
   const processes = tbl([{ name: "Unity", image: "", cpu: 3.5, mem: 8e9, count: 2 }], ["name", "cpu", "mem", "count"]);
   const sessions = tbl([{ project: "dotfiles", item: "ar-4859", cpu: 1.5, mem: 2e9, tests: "bats 1.20" }], ["project", "item", "cpu", "mem", "tests"]);
   const hours = [{ at: 1700000000, cpu: 0.5, pools: {}, seen: 1, temp: 97 }, { at: 1700003600, cpu: null, pools: {}, seen: 0, temp: null }];
-  const d = machinePage({ machine: {}, history: { step: 120, readings: 1, hours, down: [] },
+  const d = machinePage({ machine: {}, history: { step: 120, readings: 1, hours, down: [] }, sensors_hot: true,
     live: { services: ["nfs-server", "tailscaled"], processes_total: 612, inventory: true, unread: {} },
     tables: { slots: tbl([], ["slot"]), down: tbl([], ["from"]), recent: tbl([], ["job"]), alerts: tbl([], ["what"]), ...liveTables({ devices, pods, containers, processes, sessions }) } });
   const h = drawPage("machines/workstation", d);
@@ -385,6 +415,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
   assert.match(unread, /Downtime<\/h3><div class="empty">not read: Loki answer 503<\/div>/);
   assert.doesNotMatch(unread, /No downtime record/);
   assert.match(h, /<h3 class="sec warn">Sensors <span class="n">2<\/span>/, "a sensor at 85C or more makes the heading amber");
+  assert.match(drawPage("machines/workstation", { ...d, sensors_hot: false }), /<h3 class="sec">Sensors <span class="n">2<\/span>/, "the server's verdict, not the rows on show");
   assert.match(h, /<td class="n warn">96C<\/td>/);
   assert.match(h, /Tctl 96C  Tccd1 91C/);
   assert.match(h, /edge 52C  fan1 616rpm/);
@@ -442,6 +473,9 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
+  const paged = { ...waiting, table: { ...waiting.table, total: 60, shown: 60, pager: { page: 1, pages: 2, per: 50 } } };
+  assert.match(drawPool("unity", poolPage({ tables: { machines, waiting: paged } })), /Waiting <span class="n">60 workflows<\/span>/, "a paged list's jobs are not all sent, so none is counted");
+  assert.match(h, /<div data-tbl="om">[\s\S]*<div data-tbl="ow">/, "its machines and waiting are shared tables under their own o keys");
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
 });
 
@@ -556,37 +590,63 @@ test("the Runners head and the waiting line are hub_core's glance words, drawn a
   assert.equal(run(`pendingLine(${JSON.stringify({ ...glance, pending_line: null })})`), "");
 });
 
-// hub_core::workload::Space as /api/infra sends it under space.
+// hub_core::workload::Space as /api/infra sends it under space, and its table's rows (HostSpace)
+// under tables.space.
+const SPACE_KEYS = ["machine", "cores", "free", "runaway", "c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8", "other", "mem", "disk"];
 const space = {
-  head: "cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
-  done: 759, done_link: "#infra", columns: ["class", "cores used", "reserved", "room", "mem used", "reserved", "machines"],
-  classes: [
-    { cells: ["ci", "31.2", "48", "16.8", "120G", "200G", "9"], note: sh("") },
-    { cells: ["agents", "9.1", "-", "-", "40G", "-", "6"], note: sh("run units 6.4 of 16") },
-    { cells: ["other", "no data", "-", "-", "no data", "-", "0"], note: sh("") },
-  ],
+  head: "cores 54 of 236 busy, mem 310 of 640G, disk 3.1 of 9.8T free, 17 of 19 machines read", no_split_note: "no split: mac-mini (no node inventory there)",
+  other_line: "other 12% of busy", other_warn: true, notes: "agents: run units 6 of 16",
+  done: 759, done_link: "#infra",
+  labels: { machine: "machine", cores: "cores", free: "free", c1: "ci", c2: "trader", other: "other", mem: "mem free", disk: "disk free", runaway: "runaway" },
+  columns: [{ key: "c1", class: "ci", note: "" }, { key: "c2", class: "trader", note: "" }, { key: "other", class: "other", note: "also holds docker" }],
+};
+const hostRow = (host, cells, o = {}) => ({ host, hot: [], runaways: [], ...o,
+  cells: { machine: host, cores: "32", free: "20.1", c1: "-", c2: "-", c3: "-", c4: "-", c5: "-", c6: "-", c7: "-", c8: "-", other: "-", mem: "40/64G", disk: "190G/1.8T", runaway: "-", top: "", ...cells } });
+const spaceRows = [
+  hostRow("workstation", { c2: "6.5", other: "0.4", runaway: "trader-bot 6.5c", top: "trader 6.5" }, { hot: ["runaway", "mem"], runaways: [{ class: "trader", owner: "trader-bot", cores: 6.5 }] }),
+  hostRow("razer-laptop", { c1: "11.0", top: "ci 11.0" }),
+];
+const spaceTbl = (rows) => {
+  const t = tbl(rows, SPACE_KEYS.filter((k) => space.labels[k]));
+  t.table.columns.forEach((c) => { c.label = space.labels[c.key]; c.role = c.key === "machine" ? "lead" : ["free", "mem", "runaway"].includes(c.key) ? "glance" : ""; });
+  t.table.links = rows.map((r) => ({ machine: `#machine/${r.host}` }));
+  return t;
+};
+const spaceOf = (sp, rows) => {
+  ist.data = { ok: true, space: sp, tables: { ...tables({ rows: [], queue: [] }), space: spaceTbl(rows) } };
+  return run(`spaceSection(${JSON.stringify(sp)})`);
 };
 
-test("Space leads Machines with the cluster's split by class, laid out as hub_core words it", () => {
-  const h = run(`spaceSection(${JSON.stringify(space)})`);
-  assert.match(h, /^<h3 class="sec">Space<\/h3>/);
-  assert.match(h, /cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
-  assert.match(h, /<th data-role="lead" data-label="class">class<\/th><th class="n" data-role="glance" data-named data-label="cores used">cores used<\/th><th class="n" data-label="reserved">/);
-  // A phone shows each class with the cores and memory it uses; the other columns wait for a tap.
-  assert.match(h, /<th class="n" data-role="glance" data-named data-label="mem used">/);
-  assert.equal((h.match(/data-role="glance"/g) || []).length, 2);
-  assert.match(h, /<td>agents<\/td><td class="n">9\.1<\/td><td class="n">-<\/td>[\s\S]*<td class="muted wrap">run units 6\.4 of 16<\/td>/);
-  // The negative control: an unread class says no data, never 0.
-  assert.match(h, /<td>other<\/td><td class="n">no data<\/td>/);
-  assert.match(h, /no split: mac-mini \(no node inventory there\)<\/div>$/);
+test("Space is one shared table, a row per machine, its class columns the served labels", () => {
+  const h = spaceOf(space, spaceRows);
+  assert.match(h, /^<h3 class="sec">Space <span class="n">2<\/span><\/h3>/);
+  assert.match(h, /disk 3\.1 of 9\.8T free, 17 of 19 machines read, <span class="warn">other 12% of busy<\/span> <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
+  // The headers come from the read: the classes it names, in its order; an empty slot is not drawn.
+  const heads = [...h.matchAll(/data-label="([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(heads, ["machine", "cores", "free", "runaway", "ci", "trader", "other", "mem free", "disk free"]);
+  assert.match(h, /data-tsort="c2"[^>]*>trader</, "a class column sorts by its slot key");
+  assert.match(h, /<option value="c2\|desc">sort: trader<\/option>/, "the phone's sort menu says the class");
+  // A phone row: the machine leads with its biggest class under it, then free, mem and runaway.
+  assert.match(h, /data-role="lead" data-label="machine"/);
+  assert.equal((h.match(/data-role="glance"/g) || []).length, 3);
+  assert.match(h, /data-role="glance" data-label="free" data-named/);
+  assert.match(h, /<a class="tl" href="#machine\/workstation">workstation<\/a><\/div><div class="c1 muted" title="trader 6\.5">trader 6\.5<\/div>/);
+  // The runaway and the low memory are amber, as Rust's `hot` marks them; the rest plain.
+  assert.match(h, /<td class=" warn">trader-bot 6\.5c<\/td>/);
+  assert.match(h, /<td class="n warn">40\/64G<\/td>/);
+  assert.match(h, /<td class="n">20\.1<\/td><td class="">-<\/td>/, "no runaway is a dash beside free, not amber");
+  assert.match(h, /<td class="n" title="also holds docker">0\.4<\/td>/, "other's hover names what it folds in");
+  assert.match(h, /agents: run units 6 of 16<\/div><div class="muted">no split: mac-mini \(no node inventory there\)<\/div>$/);
 });
 
-test("Space says no data before the first read and when no class series exists, never an empty table", () => {
+test("Space's other share is muted under the bar and says no data before the first read", () => {
+  assert.match(spaceOf({ ...space, other_warn: false }, spaceRows), /<span class="muted">other 12% of busy<\/span>/);
   assert.match(run("spaceSection(null)"), /Space <span class="n">no data<\/span>[\s\S]*<div class="empty">no data<\/div>/);
-  const bare = run(`spaceSection(${JSON.stringify({ ...space, classes: [], head: "cores no data, mem no data, 0 of 0 machines read", done: 0 })})`);
-  assert.match(bare, /cores no data, mem no data, 0 of 0 machines read<\/div><div class="empty">no data<\/div>/);
+  const bare = spaceOf({ ...space, labels: {}, columns: [], other_line: "", notes: "", head: "cores no data, mem no data, disk no data, 0 of 0 machines read", done: 0 }, []);
+  assert.match(bare, /cores no data, mem no data, disk no data, 0 of 0 machines read<\/div>/);
+  assert.match(bare, /No machine reports its cores\./);
   assert.doesNotMatch(bare, /<table/);
-  assert.doesNotMatch(bare, /24h/, "no jobs done, no badge");
+  assert.doesNotMatch(bare, /24h|of busy/, "no jobs done, no badge; no share read, no other");
 });
 
 test("a machine's BOOKED cell hover is its split by class, and no split has no hover", () => {

@@ -35,6 +35,7 @@ mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
+mod parked_asks;
 mod phone;
 mod pipelines;
 mod projects;
@@ -121,8 +122,8 @@ struct AppState {
     /// The paths agent-web could not watch, so changes there reach no page until a retry works.
     watch_off: WatchOff,
     infra: infra::Cache,
-    machines: infra::Pages,
-    pools: infra::Pages,
+    machines: infra::Pages<hub_core::machine_page::MachinePage>,
+    pools: infra::Pages<hub_core::pool_page::PoolPage>,
     /// `#releases/apps/<app>`'s read (`hub_core::app_status`).
     apps: infra::Pages,
     alerts: alerts::Cache,
@@ -163,7 +164,7 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The board (`notes board`) pushes no event, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
 const HOME_SECS: u64 = 30;
 /// The Watch tab's sources: the fleet state and shepherd log (`classify`), and asks.
 const WATCH_KINDS: [&str; 2] = ["watch", "asks"];
@@ -259,7 +260,7 @@ async fn serve() -> Result<()> {
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
-    let sites = Arc::new(sites::Sites::from_env(oauth.scheme()));
+    let sites = Arc::new(sites::Sites::from_env(oauth.base()));
     sites.read().await;
     tokio::spawn(sites.clone().run());
     // Transcripts alone write about four events a second; a cache read less often than the
@@ -328,7 +329,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
         .route("/api/asks/answer", post(answer))
-        .route("/api/asks/parked", get(parked_asks))
+        .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
@@ -514,8 +515,8 @@ fn is_write(method: &Method, path: &str) -> bool {
 }
 
 /// After a write through this server (an answer, a park, a board or session action), the first
-/// paint's own caches are dropped, so the page's next read waits for the fresh answer and shows
-/// the write before its file event lands. A module with its own cache clears it in its handler
+/// paint's own caches are outdated before its file event lands: the page's next read answers at
+/// once and refreshes behind (`cache::ReadCache::clear`). A module with its own cache clears it in its handler
 /// (`queue`, `epics`). Typing into a pane (`/api/send`) writes no ledger they read.
 async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
     let write = is_write(req.method(), req.uri().path());
@@ -526,6 +527,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.watch.clear();
         s.inbox.clear();
         projects::GATHERED.clear();
+        board::KEPT.clear();
     }
     res
 }
@@ -712,21 +714,6 @@ async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(failed)
-}
-
-/// The asks `set` names, from the one reader (`boards::ask_list`). A failed `agent-ask` is a 502
-/// the page says, never an empty list it would draw as nothing waiting.
-async fn read_asks(set: boards::AskSet) -> ApiResult<Json<Vec<boards::Ask>>> {
-    cache::off(move || boards::ask_list(&actions::System, set))
-        .await
-        .and_then(|r| r)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// The parked asks, for Home's Parked fold.
-async fn parked_asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Parked).await
 }
 
 #[derive(Deserialize)]
@@ -1007,18 +994,20 @@ async fn home_read(s: &Shared) -> Result<Home, String> {
 async fn home_inputs(
     s: Shared,
 ) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
-    let (infra, queue, parts) = tokio::join!(
+    let (infra, queue, parts, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
-        s.home.get((), HomeParts::read)
+        s.home.get((), HomeParts::read),
+        board::kept()
     );
     let p = parts?;
+    let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
         let mut home = hub_core::home::build(
             Some(&p.state),
             Some(&queue),
-            Some(&p.board),
+            Some(&*feed),
             Some(&infra),
             hub_core::jobs::now(),
         );
@@ -1028,12 +1017,11 @@ async fn home_inputs(
     .await
 }
 
-/// Home's reads that no other tab keeps: the fleet state with its live asks, the board and the
-/// open proposals. `home_read` joins them with the queue and infra caches on each request, so
+/// Home's reads that no other tab keeps: the fleet state with its live asks and the open
+/// proposals. `home_read` joins them with the queue, infra and board caches on each request, so
 /// Home is as fresh as the freshest of them and never caches another cache.
 struct HomeParts {
     state: serde_json::Value,
-    board: Result<hub_core::tasks::Feed, String>,
     open: Result<Vec<hub_core::proposals::Proposal>, String>,
 }
 
@@ -1041,7 +1029,6 @@ impl HomeParts {
     fn read() -> Self {
         HomeParts {
             state: boards::state(&boards::fleet_state(), &actions::System),
-            board: hub_core::tasks::feed(&actions::System),
             open: hub_core::proposals::read(&actions::System),
         }
     }
@@ -1083,6 +1070,9 @@ async fn infra_board(State(s): State<Shared>, Query(q): Query<infra::ViewQuery>)
 #[derive(Deserialize)]
 struct MachineQuery {
     host: String,
+    /// Its tables' view keys (`infra::MACHINE_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One machine's page, read only when `#infra/machines/<host>` opens. An unknown name is a 404.
@@ -1090,7 +1080,7 @@ async fn infra_machine(
     State(s): State<Shared>,
     Query(q): Query<MachineQuery>,
 ) -> ApiResult<Response> {
-    let json = s.machines.machine(s.clone(), q.host).await?;
+    let json = s.machines.machine(s.clone(), q.host, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
@@ -1108,11 +1098,14 @@ async fn releases_app(State(s): State<Shared>, Query(q): Query<AppQuery>) -> Api
 #[derive(Deserialize)]
 struct PoolQuery {
     name: String,
+    /// Its tables' view keys (`infra::POOL_TABLES`).
+    #[serde(flatten)]
+    view: infra::ViewQuery,
 }
 
 /// One pool's page, read only when `#infra/pools/<pool>` opens. An unknown name is a 404.
 async fn infra_pool(State(s): State<Shared>, Query(q): Query<PoolQuery>) -> ApiResult<Response> {
-    let json = s.pools.pool(s.clone(), q.name).await?;
+    let json = s.pools.pool(s.clone(), q.name, q.view).await?;
     Ok(([(header::CONTENT_TYPE, "application/json")], json).into_response())
 }
 
