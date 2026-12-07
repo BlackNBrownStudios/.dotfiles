@@ -362,7 +362,8 @@ ask_context() {
 # it already kept.
 improve_line() {
   local from="$1" raw="$2" text="$3" dest="$4" why="$5"
-  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number) is no
+  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number, a security
+  # fault or broken behaviour; the list is `notes improve`'s, improve.rs health) is no
   # nice-to-have: `notes improve` refuses it with exit 3 and the line stays for a row to be filed.
   local rc=0
   if [ "$DRY" = 1 ]; then

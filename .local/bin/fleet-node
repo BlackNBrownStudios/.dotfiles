@@ -22,7 +22,7 @@
 #       blank here (`files`), and a Forgejo token forgejo-token cannot find: a lane without one degrades and
 #       still reports WORKED (razer-laptop, 2026-12-02 to 12-07: no model-lane key, so every dispatch routed to Opus).
 #       With FLEET_READY_OWNERS=1 it also reads what the holder runs from its owners: each tool the installer
-#       links (LOCAL_RUST_TOOLS), the Sentinel dead-man URL file, each tool a watch without `lease: tools`
+#       links (local_rust_tools), the Sentinel dead-man URL file, each tool a watch without `lease: tools`
 #       runs (sentinel-manifest runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384). Off by default
 #       until every lease home passes it.
 #   fleet-node files
@@ -293,11 +293,14 @@ web_needs() {
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
 # tool_needs -> one line per tool build_local_rust_tools links that is not in ~/.local/bin here. The names
-# are read from the installer's own LOCAL_RUST_TOOLS lines. agent-web is web_needs' (it names more).
+# are what the installer's own local_rust_tools prints. agent-web is web_needs' (it names more).
 tool_needs() {
   local f="$dotfiles/.local/src/installation_scripts/base_functions.sh" name
   [ -r "$f" ] || { echo "cannot read the installer's tool list at $f"; return 0; }
-  for name in $(sed -n '/^LOCAL_RUST_TOOLS=(/,/^)/s/^ *"\([^:"]*\):.*/\1/p' "$f"); do
+  local names
+  names=$(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$f" | cut -d: -f1)
+  [ -n "$names" ] || { echo "the installer at $f lists no local Rust tool (local_rust_tools)"; return 0; }
+  for name in $names; do
     [ "$name" != agent-web ] || continue
     [ -x "$HOME/.local/bin/$name" ] ||
       echo "$name is not linked in ~/.local/bin: the installer builds it (build_local_rust_tools; home-config's fleet-worker play runs it)"

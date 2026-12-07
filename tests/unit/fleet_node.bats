@@ -789,7 +789,7 @@ tools_all() {
 # naming a missing tool, and the memory floor at 1 MiB. Run after lease_ready_all.
 owners_all() {
   local name
-  for name in $(bash -c '. "$1" >/dev/null 2>&1; printf "%s\n" "${LOCAL_RUST_TOOLS[@]%%:*}"' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"); do
+  for name in $(bash -c '. "$1" >/dev/null 2>&1; local_rust_tools' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh" | cut -d: -f1); do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
