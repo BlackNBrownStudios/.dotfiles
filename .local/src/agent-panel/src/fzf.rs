@@ -95,8 +95,6 @@ fn args(
     let preview_cmd = format!("{exe} preview --map-file '{map}' {{}}");
     // A chord, never a bare letter: a bare key is not typed into the search box.
     let next_bind = format!("alt-n:execute-silent({exe} next)+abort");
-    // `fleet-shepherd open` is the one way to the running pass (Prefix o too): it hops worlds.
-    let shepherd_bind = "ctrl-s:execute-silent(fleet-shepherd open)+abort".to_string();
     // A new agent beside the selected one: wt hops to the new session, so the panel closes.
     let new_agent_bind = format!("ctrl-n:execute-silent({exe} new-agent {{1}})+abort");
     // Label keys write through fleet-sessions (the labels' one home), then reload the rows in
@@ -147,7 +145,6 @@ fn args(
         "--bind".into(),
         next_bind,
         "--bind".into(),
-        shepherd_bind,
         "--bind".into(),
         new_agent_bind,
         "--bind".into(),
@@ -226,10 +223,6 @@ mod tests {
         );
         assert!(l.ends_with(&format!(" _ {{1}})+{reload}")), "{l}");
         assert!(a.contains(&"load:pos(3)+unbind(load)".to_string()), "{a:?}");
-        assert!(
-            a.contains(&"ctrl-s:execute-silent(fleet-shepherd open)+abort".to_string()),
-            "{a:?}"
-        );
         let y = a
             .iter()
             .find(|x| x.starts_with("ctrl-y:"))
