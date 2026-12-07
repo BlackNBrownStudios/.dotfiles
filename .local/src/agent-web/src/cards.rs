@@ -1,11 +1,11 @@
 //! `/api/home/cards`: Home's status cards (`hub_core::cards`) in `cards::ORDER`, the work site's
 //! only (`cards::home`: Needs you from Home's read, then Board and Projects), each from its tab's
-//! own kept read, so a card and its tab show the same numbers. The widget, the push and the
-//! Overview read every card (`read`: Needs you, Main red, then the grid, one card per tab and Done
-//! today). It is its own read beside `/api/home` because it runs ten readers and a
-//! Home build (`home_read`, the build `/api/home` and the badge each run), and Home's Needs you
-//! table must not wait on them. The Board card maps the board Home itself keeps (`HomeParts`), so
-//! the grid adds no `notes board` read.
+//! own kept read, so a card and its tab show the same numbers; it runs only those readers (`get`).
+//! The widget, the push and the Overview read every card (`read`: Needs you, Main red, then the
+//! grid, one card per tab and Done today, ten readers). It is its own read beside `/api/home`
+//! because it adds a Home build (`home_read`, the build `/api/home` and the badge each run) and
+//! the projects gather, and Home's Needs you table must not wait on them. The Board card maps the
+//! board Home itself keeps (`HomeParts`), so the grid adds no `notes board` read.
 
 use axum::extract::State;
 use axum::Json;
@@ -26,13 +26,41 @@ fn got<T: ?Sized, P: std::ops::Deref<Target = T>>(r: &Result<P, String>) -> card
     Some(r.as_ref().map(|p| &**p).map_err(String::as_str))
 }
 
+/// Home's cards, reading only what they take: Home's read for Needs you, the board Home keeps and
+/// the projects gather. Every other site's reader is the Overview's and the widget's (`read`).
 pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
+    let (home, parts, projects) = tokio::join!(
+        crate::home_read(&s),
+        s.home.get((), crate::HomeParts::read),
+        crate::projects::GATHERED.get((), off(projects::gather)),
+    );
+    let board = match &parts {
+        Ok(p) => p.board.as_ref().map_err(String::as_str),
+        Err(e) => Err(e.as_str()),
+    };
     Json(
-        cards::home(read(&s).await)
+        page(home, board, got(&projects))
             .into_iter()
             .map(Card::drawn)
             .collect(),
     )
+}
+
+/// Home's page cards over the reads its work cards take; a card whose read is not here would say
+/// reading for ever, which `home_reads_every_card_it_draws` checks.
+fn page(
+    home: Result<hub_core::home::Home, String>,
+    board: Result<&hub_core::tasks::Feed, &str>,
+    projects: cards::Got<'_, projects::Projects>,
+) -> Vec<Card> {
+    let mut all = home_cards(home);
+    all.extend(cards::grid(&cards::Reads {
+        board: Some(board),
+        projects,
+        now: hub_core::jobs::now(),
+        ..Default::default()
+    }));
+    cards::home(all)
 }
 
 /// `/api/overview`: the Overview's sections (`hub_core::cards::overview`), work's, the agents' and ops'
@@ -130,6 +158,17 @@ mod tests {
             ["needs", "board", "projects"],
             "work's Home draws work's cards, Needs you first; Main red is Needs you's red rows"
         );
+    }
+
+    #[test]
+    fn home_reads_every_card_it_draws() {
+        let (feed, projects) = Default::default();
+        let drawn = page(Ok(Default::default()), Ok(&feed), Some(Ok(&projects)));
+        let tabs: Vec<_> = drawn.iter().map(|c| c.tab).collect();
+        assert_eq!(tabs, ["needs", "board", "projects"]);
+        for c in &drawn {
+            assert_ne!(c.unit, "reading", "{}: Home's read leaves it out", c.tab);
+        }
     }
 
     #[test]
