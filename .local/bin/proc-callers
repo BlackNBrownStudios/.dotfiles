@@ -1,0 +1,146 @@
+#!/usr/bin/env python3
+"""proc-callers - sample /proc for N seconds and list each run of a command with its callers.
+
+Usage: proc-callers [--secs N] [--proc DIR] <regex>
+
+Each process whose command line (args joined by spaces) matches <regex> is one row: the time it
+started, its pid, its command and its ancestor chain, nearest first ("pid:command <- ..."). A
+match with a matching ancestor is part of that run (a subshell of a script keeps its command line,
+even under a pipe or a process substitution), so it is not a row. A process already running when the sample starts is a row too. After
+the rows, a summary counts the runs per caller (the nearest ancestor that does not match) and
+prints the total.
+
+The check it was written for (ar-7869): `proc-callers 'agent-queue list'` for 20 s; an
+agent-mqtt-publish reader is a chain through `run_reader`, and one reader pid per topic per
+READER_TTL is the pass. Unprivileged: it reads only /proc, so a process of another user whose
+cmdline is hidden is skipped.
+"""
+import argparse
+import os
+import re
+import sys
+import time
+from collections import Counter
+
+# Cadence: no exec event reaches an unprivileged process (proc connector, audit and bpf need
+# root), so new processes are found by rescanning /proc. 20 ms is well under the life of the
+# commands this is for (agent-queue list takes hundreds of ms), and a rescan reads only new pids.
+SAMPLE_EVERY = 0.02
+# A new pid is read again this many ticks: one first seen between fork and exec still shows its
+# parent's command line.
+RECHECKS = 3
+CHAIN_MAX = 12  # ancestors printed per row; the walk itself goes on to pid 1
+ARG_MAX = 50    # characters of one command shown
+
+
+def read_cmdline(proc, pid):
+    try:
+        with open(f"{proc}/{pid}/cmdline", "rb") as f:
+            raw = f.read()
+    except OSError:
+        return None
+    return [a.decode(errors="replace") for a in raw.rstrip(b"\0").split(b"\0")] if raw else None
+
+
+def read_stat(proc, pid):
+    """(ppid, start ticks since boot), or None once the process is gone."""
+    try:
+        with open(f"{proc}/{pid}/stat") as f:
+            rest = f.read().rsplit(") ", 1)[1].split()
+    except (OSError, IndexError):
+        return None
+    return int(rest[1]), int(rest[19])
+
+
+def short(args):
+    """A command shown in a few words: paths as basenames, a multi-line argument (a bash -c
+    function body) as its first line."""
+    words = []
+    for a in args:
+        first = a.strip().split("\n", 1)[0]
+        if "\n" in a.strip():
+            first += "..."
+        words.append(os.path.basename(first) if first.startswith("/") else first)
+    s = " ".join(words)
+    return s if len(s) <= ARG_MAX else s[: ARG_MAX - 3] + "..."
+
+
+def boot_time(proc):
+    with open(f"{proc}/stat") as f:
+        for line in f:
+            if line.startswith("btime "):
+                return int(line.split()[1])
+    return 0
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n", 1)[0])
+    ap.add_argument("--secs", type=float, default=20, help="how long to sample (default 20)")
+    ap.add_argument("--proc", default="/proc", help=argparse.SUPPRESS)
+    ap.add_argument("pattern", help="regex matched against the joined command line")
+    opt = ap.parse_args()
+    pat = re.compile(opt.pattern)
+    me = str(os.getpid())
+    btime, hz = boot_time(opt.proc), os.sysconf("SC_CLK_TCK")
+
+    seen, young, rows = set(), {}, {}  # young: pid -> rechecks left; rows: run pid -> row
+
+    def matches(pid):
+        c = read_cmdline(opt.proc, pid)
+        return c is not None and pid != me and bool(pat.search(" ".join(c)))
+
+    def ancestry(pid):
+        line = [pid]
+        while line[-1] != "1":
+            st = read_stat(opt.proc, line[-1])
+            if st is None or st[0] == 0:
+                break
+            line.append(str(st[0]))
+        return line
+
+    def record(pid):
+        """Count the run <pid> belongs to: its topmost matching ancestor, or itself."""
+        line = ancestry(pid)
+        top = max(i for i, p in enumerate(line) if i == 0 or matches(p))
+        run = line[top]
+        st = read_stat(opt.proc, run)
+        if run in rows or st is None:
+            return
+        chain = []
+        for p in line[top + 1 : top + 1 + CHAIN_MAX]:
+            c = read_cmdline(opt.proc, p)
+            chain.append(f"{p}:{short(c) if c else '?'}")
+        rows[run] = (btime + st[1] / hz, run, short(read_cmdline(opt.proc, run) or ["?"]), chain)
+
+    end = time.monotonic() + opt.secs
+    while True:
+        for pid in os.listdir(opt.proc):
+            if pid.isdigit() and pid not in seen:
+                seen.add(pid)
+                young[pid] = RECHECKS + 1
+        for pid in list(young):
+            young[pid] -= 1
+            if matches(pid):
+                record(pid)
+                del young[pid]
+            elif young[pid] <= 0:
+                del young[pid]
+        if time.monotonic() >= end:
+            break
+        time.sleep(SAMPLE_EVERY)
+
+    rows = list(rows.values())
+    rows.sort()
+    for t, pid, c, chain in rows:
+        stamp = time.strftime("%H:%M:%S", time.localtime(t)) + f".{int(t % 1 * 1000):03d}"
+        print(f"{stamp}\t{pid}\t{c}\t<- " + " <- ".join(chain))
+    print()
+    by = Counter(chain[0].split(":", 1)[1] if chain else "?" for _, _, _, chain in rows)
+    for caller, n in by.most_common():
+        print(f"{n}\t{caller}")
+    print(f"total {len(rows)} in {opt.secs:g}s")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
