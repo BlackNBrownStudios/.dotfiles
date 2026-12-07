@@ -569,7 +569,7 @@ const OFF_TABLE_ALLOW = {
   "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
   "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
   "home.js": { n: 1, why: P(3) },
-  "infra.js": { n: 4, why: P(6) },
+  "infra.js": { n: 3, why: P(6) },
   "outbox.js": { n: 1, why: "the Tags legend of the outbox box, a static key/value legend, not a list of records" },
   "overview.js": { n: 1, why: P(8) },
   "projects.js": { n: 7, why: P(4) },
