@@ -31,6 +31,12 @@ pub struct Event {
     pub lane: String,
     /// The line's words.
     pub text: String,
+    /// The join key of an intake or row-write event ([`Event::is_intake`]): the line's words folded
+    /// ([`agent_core::lines::fold_line`]), stamped once on write ([`append`]), so a capture, its
+    /// move and its filing join by one field before the line has a row id. Chain steps join by row
+    /// id or item and carry none. [`Event::line_key`] reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     /// The row id it was filed as, or the open row it joined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -48,7 +54,8 @@ pub struct Event {
     pub by: String,
     /// Which step of the chain from intake to landed the write is about: `intake` (a line
     /// moved or filed), `backlog` (a verb's write to a row), `queue` (an agent-queue item),
-    /// `dispatch` (fleet-dispatch starting, reaping or settling) or `land` (a merge).
+    /// `dispatch` (fleet-dispatch starting, reaping or settling, or `skipped`: a dispatch gate held a
+    /// row or item back, `why` is `gate=<id>[ judge_call=<hex>]`) or `land` (a merge).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
     /// The channel a human's want entered by (`--want`), on the write that stamped `#requested`.
@@ -145,6 +152,15 @@ impl Event {
         self
     }
 
+    /// The words a reader joins this event's line by: the stamped [`Event::key`], else the text
+    /// folded. The fold fallback reads events written before the key (2026-12-07); drop it once
+    /// [`KEEP_DAYS`] have passed, on or after 2026-12-15.
+    pub fn line_key(&self) -> String {
+        self.key
+            .clone()
+            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+    }
+
     /// Whether the inbox page and the board channel read it: intake and row writes, not the
     /// chain steps (promote, queue, dispatch, land) that `notes ingest record --stage` writes.
     pub fn is_intake(&self) -> bool {
@@ -220,8 +236,19 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
 }
 
 /// Append `ev` to the JSONL file `path` as one line, making its directory, and return the file's size
-/// after. One write, so two sessions appending at once cannot interleave within a line.
+/// after. One write, so two sessions appending at once cannot interleave within a line. An intake or
+/// row-write event with no [`Event::key`] has it stamped here, so every writer's events carry it.
 pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
+    let keyed;
+    let ev = if ev.key.is_none() && ev.is_intake() {
+        keyed = Event {
+            key: Some(agent_core::lines::fold_line(&ev.text)),
+            ..ev.clone()
+        };
+        &keyed
+    } else {
+        ev
+    };
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
@@ -782,6 +809,7 @@ mod tests {
             got,
             vec![Event {
                 text: "the gun sound is late".into(),
+                key: Some("the gun sound is late".into()),
                 ..ev
             }]
         );
@@ -929,6 +957,61 @@ mod tests {
         );
         assert!(read_day(&p, day).1.len() == 1, "the day read keeps it too");
         assert_eq!(all(&p).len(), 1, "callers that want events see only events");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_capture_its_move_its_filing_and_a_row_write_share_one_key_and_a_chain_step_has_none() {
+        let dir = std::env::temp_dir().join(format!("ingest-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        record(
+            &p,
+            &Event::new("added", "outbox", "", "#agent Fix the flaky test #p:ar"),
+        );
+        record(
+            &p,
+            &Event::new("moved", "outbox", "ar", "Fix the flaky test #p:ar"),
+        );
+        record(
+            &p,
+            &Event {
+                id: Some("ar-1".into()),
+                ..Event::new("filed", "ar", "ar", "fix the flaky test")
+            },
+        );
+        record(
+            &p,
+            &Event {
+                id: Some("ar-1".into()),
+                stage: Some("backlog".into()),
+                ..Event::new("refused", "ar", "", "Fix the flaky test")
+            },
+        );
+        record(
+            &p,
+            &Event {
+                stage: Some("queue".into()),
+                ..Event::new("item-added", "ar", "running", "fix the flaky test")
+            },
+        );
+        let evs = all(&p);
+        let keys: Vec<Option<&str>> = evs.iter().map(|e| e.key.as_deref()).collect();
+        assert_eq!(
+            keys,
+            [
+                Some("fix the flaky test"),
+                Some("fix the flaky test"),
+                Some("fix the flaky test"),
+                Some("fix the flaky test"),
+                None
+            ]
+        );
+        assert_eq!(
+            evs[4].line_key(),
+            "fix the flaky test",
+            "an unkeyed event folds its text"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
