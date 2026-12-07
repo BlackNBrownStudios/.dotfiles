@@ -640,8 +640,7 @@ bucket_facts() {
     OPEN)
       if handed_off "$item" "$pr" "$dirty" "$inpr" "${17:--}"; then
         local slug="${item#*:}"; slug="${slug%% *}"; local why="PR #$pr parked for review, its item $slug owns it"
-        [[ "$item" != handed:* ]] || why="PR #$pr handed to item $slug, which owns it"
-        [[ "$item" != handed:row:* ]] || why="PR #$pr handed back to board row ${slug#row:}, which owns it"
+        case "$item" in handed:row:*) why="PR #$pr handed back to board row ${slug#row:}, which owns it" ;; handed:*) why="PR #$pr handed to item $slug, which owns it" ;; esac
         case "$phases" in
           -|none) echo "DONE $why" ;;
           missing) echo "STALLED $why, its plan file is missing" ;;
