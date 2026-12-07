@@ -550,6 +550,6 @@ load 'common'
   answer '{"n": 1, "action": "skip"}'
   run "$TRIAGE"
   refute_output --partial 'Argument list too long'
-  refute_output --partial 'integer expected'
-  [ -e "$NOTES_FIXTURE/model.log" ] || fail "the model was never asked: $output"
+  grep -q 'the other line 1 ' "$NOTES_FIXTURE/prompt.1.txt" || fail "other's inbox never reached the model: $output"
+  grep -q 'gun sound' "$NOTES_FIXTURE/prompt.1.txt" || fail "scratch's line never reached the model: $output"
 }
