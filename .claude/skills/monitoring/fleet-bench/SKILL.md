@@ -1,7 +1,7 @@
 ---
 name: fleet-bench
 description: >-
-  Benchmark the agent fleet from counted facts: ETAs and their accuracy, scorecard, KPIs, blocking asks. Use for "when will agent-N be done", "show me the scorecard", "what is waiting on me", "what rows are left on the boards". Load: fleet-pace.
+  Benchmark the fleet from counted facts: ETAs and accuracy, scorecard, KPIs, blocking asks. Use for "when will agent-N be done", "show me the scorecard", "what is waiting on me", "what rows are left on the boards". Load: fleet-pace.
 metadata:
   category: monitoring
   tags: [agents, fleet, benchmark, estimates, observability]
