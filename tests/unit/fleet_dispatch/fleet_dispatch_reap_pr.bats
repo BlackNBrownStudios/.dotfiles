@@ -5,6 +5,10 @@
 # shard-seconds: 82 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
+# TEMP ar-7876: each test's start and end straight to the container log, to name what holds the shard
+eval "$(declare -f setup | sed '1s/setup/_ar7876_setup/')"
+setup() { printf 'TRACE start %s\n' "$BATS_TEST_DESCRIPTION" > /proc/1/fd/1 2>/dev/null || :; _ar7876_setup; }
+teardown() { printf 'TRACE end %s\n' "$BATS_TEST_DESCRIPTION" > /proc/1/fd/1 2>/dev/null || :; }
 
 # takeover_item -- a running item on a gone session with no PR, whose Stop hook pushed branch work to
 # origin at a commit main lacks (WORK); BASE is main's head. The branch is gone from the checkout.
