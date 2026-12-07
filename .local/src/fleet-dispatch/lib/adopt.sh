@@ -201,11 +201,10 @@ stack_held() {
 # stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 own_parked_pr() {
   local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
-  # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
-  # fault) and finds nothing to fix, so two tries were spent and the item sat escalated until a push that
-  # never came (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun
-  # once per head (infra_rerun); a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
-  # A FAIL whose failed jobs ran no step is the runners' too, read again with step counts (unstarted_cut).
+  # INFRA (PR_STATE_JQ, or a FAIL whose failed jobs ran no step, unstarted_cut): the runners' red. fix-ci finds
+  # nothing to fix, so two tries were spent and the item sat escalated until a push that never came
+  # (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun once per
+  # head (infra_rerun); a head already rerun reads FAIL, so a job the code hangs still reaches fix-ci.
   if [ "$5" = INFRA ] || { [ "$5" = FAIL ] && [ "$2" != unrecorded ] && unstarted_cut "$slug" "$it" "$head" "${8:--}"; }; then
     [ "$2" = unrecorded ] || ! infra_rerun "$slug" "$it" "$head" "${7:--}" || return 0
     set -- "$1" "$2" "$3" "$4" FAIL "${6:-}" "${7:-}" "${8:-}"
