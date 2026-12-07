@@ -310,7 +310,9 @@ load 'common'
   printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
   run "$AQ" gate --json ask/o2/project
   assert_equal "$(jq -r .state <<<"$output")" clear
-  run "$AQ" gate --json ask/o2/skip
+  # Negative control: the other option it offers still reads dead for project.
+  printf 'id: o2\nstatus: answered\nanswer: skip\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  run "$AQ" gate --json ask/o2/project
   assert_equal "$(jq -r .state <<<"$output")" dead
   printf 'id: o3\nstatus: answered\nanswer: line 2 first\nanswered_by: human\n' > "$AGENT_ASK_ROOT/game/o3.md"
   run "$AQ" gate --json ask/o3/line
