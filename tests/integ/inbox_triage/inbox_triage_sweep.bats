@@ -541,3 +541,15 @@ load 'common'
   assert_line --regexp ' moved outbox -> scratch.*: chore\(build\): drop the old cache.*\[#p: tag\]$'
   assert_line --regexp ' filed sc-1 scratch.*\[typed\]$'
 }
+
+@test "inboxes past 128 KB together still reach the model: the sweep never passes them as one argument" {
+  # other sorts before scratch, so its 200 lines of 800 bytes are already gathered when scratch's line joins them.
+  local pad; pad=$(printf 'x%.0s' {1..800})
+  { printf '# other\n\nVersion: v0.1.0\n\n## Inbox\n'; for i in $(seq 200); do printf -- '- the other line %s %s\n' "$i" "$pad"; done; printf '\n## Tasks\n\n'; } >"$PROJ/other/README.md"
+  sheet '- the gun sound is off since the top-down patch\n' ''
+  answer '{"n": 1, "action": "skip"}'
+  run "$TRIAGE"
+  refute_output --partial 'Argument list too long'
+  refute_output --partial 'integer expected'
+  [ -e "$NOTES_FIXTURE/model.log" ] || fail "the model was never asked: $output"
+}

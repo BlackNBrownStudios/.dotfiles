@@ -269,7 +269,8 @@ pass() {
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(project_inbox "$p")" || { rc=1; continue; }
-    all="$(jq -c --argjson all "$all" '$all + .' <<<"$lines")"
+    # Both lists on stdin: as --argjson the gathered inboxes passed the kernel's 128 KB cap on one argument (2026-12-06).
+    all="$(printf '%s\n%s\n' "$all" "$lines" | jq -cs '.[0] + .[1]')" || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; return 1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")"
 
