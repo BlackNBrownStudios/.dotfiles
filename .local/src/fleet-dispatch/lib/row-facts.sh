@@ -650,7 +650,7 @@ unlisted() {
     repo) if [ -n "${4:-}" ]; then why="no checkout of its project $2's repo $4 is here, so no worker takes its rows"
           else why="its project $2 names no repo in the project map, so no worker takes its rows"; fi ;;
     draft) why="its project $2 is at stage $4, so dispatch takes only its stage rollup row and the rows under it until the human moves it to dev (notes projects --stage $2 --set dev)"
-           rollup=$(draft_scope "$(rows "$1" "$2" agent)" roots | head -n 1) ;;
+           rollup=$(draft_scope "$(rows "$1" "$2" agent)" roots) ;;
   esac
   printf '%s\t%s\t%s\n' "$2" "$why" "$rollup" >> "$UNLISTED_TO"
 }
