@@ -63,7 +63,7 @@ tmux_socket() {
 }
 
 tmux_rows() {
-    local sock tables t skip label noted line key text
+    local sock skip
     if ! sock="$(tmux_socket)"; then
         tab tmux "" "-" "no tmux server is running, so there are no tmux keys to read" ""
         return 0
@@ -71,27 +71,24 @@ tmux_rows() {
     # copy-mode and copy-mode-vi are the same keys for two mode-keys settings; list the live one.
     skip=copy-mode-vi
     [ "$(tmux -S "$sock" show-options -gv mode-keys 2>/dev/null)" = vi ] && skip=copy-mode
-    tables="$(tmux -S "$sock" list-keys 2>/dev/null |
-        awk '{ for (i = 1; i < NF; i++) if ($i == "-T") { print $(i + 1); break } }' | awk '!s[$0]++')"
-    for t in prefix root $(grep -vxE "prefix|root|$skip" <<<"$tables"); do
-        grep -qxF "$t" <<<"$tables" || continue
-        case "$t" in prefix) label="Prefix " ;; root) label="" ;; *) label="$t: " ;; esac
-        # -N alone lists the keys that have a note; -aN adds the rest, showing their command.
-        noted="$(tmux -S "$sock" list-keys -N -P '' -T "$t" 2>/dev/null | awk '{ print $1 }')"
-        while IFS= read -r line; do
-            line="${line#"${line%%[! ]*}"}"   # -P '' still leaves the separator space
-            [ -n "$line" ] || continue
-            key="${line%% *}"
-            text="${line#"$key"}"
-            text="${text#"${text%%[! ]*}"}"
-            text="${text#$TMUX_WRAP_PAT}"
-            if grep -qxF -- "$key" <<<"$noted"; then
-                tab tmux "$t" "$label$key" "$text" ""
-            else
-                tab tmux "$t" "$label$key" "" "$text"
-            fi
-        done < <(tmux -S "$sock" list-keys -aN -P '' -T "$t" 2>/dev/null)
-    done
+    # prefix, root, then the other tables. A noted bind shows its note, any other its command
+    # without the front wrap-tmux put on it (up to the first " \; " after the hit).
+    tmux_bind_rows "$sock" | awk -F'\t' -v OFS='\t' -v skip="$skip" '
+        $1 == skip { next }
+        { what = $5; cmd = ""
+          if (what == "") {
+              cmd = $6
+              if (cmd ~ /^run-shell -b .*hit tmux /) {
+                  rest = substr(cmd, index(cmd, "hit tmux ")); i = index(rest, " \\; ")
+                  if (i) cmd = substr(rest, i + 4)
+              }
+          }
+          lab = ($1 == "prefix") ? "Prefix " : ($1 == "root") ? "" : $1 ": "
+          row = "tmux" OFS $1 OFS lab $3 OFS what OFS cmd
+          if ($1 == "prefix") p[++np] = row; else if ($1 == "root") r[++nr] = row; else o[++no] = row }
+        END { for (i = 1; i <= np; i++) print p[i]
+              for (i = 1; i <= nr; i++) print r[i]
+              for (i = 1; i <= no; i++) print o[i] }'
 }
 
 # The dump runs inside nvim with the user's config, so lazy-loaded plugins' `keys` specs (which
@@ -133,35 +130,53 @@ rows() { hypr_rows; tmux_rows; nvim_rows; }
 # mouse bind fires on every click and scroll.
 TMUX_UNCOUNTED_TABLE='^copy-mode(-vi)?$'
 TMUX_UNCOUNTED_KEY='Mouse|Wheel|Click'
-# The front wrap-tmux puts on a command, as a pattern: the sheet shows the command without it.
-TMUX_WRAP_PAT='run-shell -b *hit tmux * \\; '
 
-# tmux_binds <socket>: every bind of every counted table, one TSV row each: table, the key as
-# list-keys prints it (escaped, as a bind line takes it), its name (as -N and the log have it),
-# -r or empty, its note, its command. wrap-tmux writes from these rows and checks against them.
-tmux_binds() {
+# tmux_notes <socket>: every bind that has a note, one TSV row each: table, key name, note.
+# tmux 3.7b and later print it through -F, one listing of every table with no key padding to
+# parse; 3.7b prints a listing of exactly one bind as a status message, not on stdout, so it is
+# never asked for one table. Before 3.7b there is no -F (the call fails), and -N per table pads
+# each key to the widest noted one, so the first word is the key.
+tmux_notes() {
     local sock="$1" t
+    tmux -S "$sock" list-keys -F "#{?key_note,#{key_table}"$'\t'"#{key_string}"$'\t'"#{key_note},}" \
+        2>/dev/null && return 0
+    for t in $(tmux -S "$sock" list-keys 2>/dev/null |
+                   awk '{ for (i = 1; i < NF; i++) if ($i == "-T") { print $(i + 1); break } }' |
+                   awk '!s[$0]++'); do
+        tmux -S "$sock" list-keys -N -P '' -T "$t" 2>/dev/null |
+            awk -v OFS='\t' -v t="$t" '{ sub(/^ +/, ""); k = $0; sub(/ .*/, "", k)
+                                        n = substr($0, length(k) + 1); sub(/^ +/, "", n); print t, k, n }'
+    done
+}
+
+# tmux_bind_rows <socket>: every bind of every table, one TSV row each: table, the key as
+# list-keys prints it (escaped, as a bind line takes it), its name (as -N and the log have it),
+# -r or empty, its note, its command. The binds come from the bind-key listing of every table,
+# which every tmux prints the same way, never from -aN: before 3.7b that pads a key only to the
+# widest noted one, so a longer key runs into its command, and 3.7b drops a one-bind table.
+tmux_bind_rows() {
+    local sock="$1"
     {
-        for t in $(tmux -S "$sock" list-keys 2>/dev/null |
-                       awk '{ for (i = 1; i < NF; i++) if ($i == "-T") { print $(i + 1); break } }' |
-                       awk '!s[$0]++' | grep -vE "$TMUX_UNCOUNTED_TABLE"); do
-            tmux -S "$sock" list-keys -N -P '' -T "$t" 2>/dev/null | sed "s/^/$t /"
-        done
+        tmux_notes "$sock"
         printf -- '--\n'
         tmux -S "$sock" list-keys 2>/dev/null
-    } | awk -v OFS='\t' -v skipt="$TMUX_UNCOUNTED_TABLE" -v skipk="$TMUX_UNCOUNTED_KEY" '
+    } | awk -v OFS='\t' '
         $0 == "--" { binds = 1; next }
-        !binds { t = $1; line = substr($0, length(t) + 2); sub(/^ +/, "", line)
-                 k = line; sub(/ .*/, "", k); n = substr(line, length(k) + 1); sub(/^ +/, "", n)
-                 note[t SUBSEP k] = n; next }
+        !binds { t = $0; sub(/\t.*/, "", t); rest = substr($0, length(t) + 2)
+                 k = rest; sub(/\t.*/, "", k); note[t SUBSEP k] = substr(rest, length(k) + 2); next }
         match($0, /^bind-key +(-r +)?-T +[^ ]+ +[^ ]+ +/) {
             head = substr($0, 1, RLENGTH); cmd = substr($0, RLENGTH + 1)
             nf = split(head, f, / +/); key = f[nf - 1]; table = f[nf - 2]
-            if (table ~ skipt) next
             name = (key ~ /^\\.$/) ? substr(key, 2) : key
-            if (name ~ skipk) next
             print table, key, name, (f[2] == "-r") ? "-r" : "", note[table SUBSEP name], cmd
         }'
+}
+
+# tmux_binds <socket>: the tmux_bind_rows of every counted table and key. wrap-tmux writes from
+# these rows and checks against them.
+tmux_binds() {
+    tmux_bind_rows "$1" | awk -F'\t' -v skipt="$TMUX_UNCOUNTED_TABLE" -v skipk="$TMUX_UNCOUNTED_KEY" \
+        '$1 !~ skipt && $3 !~ skipk'
 }
 
 # tmux_bind_lines wrap|plain: tmux_binds rows on stdin as bind lines, each prefixed with its table

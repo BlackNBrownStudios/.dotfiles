@@ -95,6 +95,23 @@ function abKeep(draw) {
   if (again) { again.focus(); if (typeof again.setSelectionRange === "function") again.setSelectionRange(at.s, at.s); }
 }
 
+// A page switch (app.js setTab) drops the bars no longer on the page, so a page open for days does
+// not keep one entry per due line or item it ever drew. A bar with state (armed, typed, running or
+// saying something) stays, and so does one drawn in the document or in a paint a select in use is
+// holding (ui.js PAINT_HELD): those are the only places a bar's HTML waits, and actBar writes the
+// entry again each time it builds one, so no bar is ever shown without its entry.
+function abPrune() {
+  // Before the rows are read a part its page draws (opts.draw) may hold no bar yet, and the read's
+  // abRedrawAll draws it through its entry, so nothing is dropped until then.
+  if (!AB.rows) return;
+  const drawn = new Set([...document.querySelectorAll("[data-abar]")].map((el) => el.dataset.abar));
+  // A held paint is HTML, so its keys are compared as actBar escaped them.
+  const held = new Set([...PAINT_HELD.values()].flatMap((p) => [...p.html.matchAll(/data-abar="([^"]*)"/g)].map((m) => m[1])));
+  for (const key of Object.keys(AB.bars)) {
+    if (!(AB.armed[key] || AB.vals[key] || AB.busy[key] || AB.msg[key] || drawn.has(key) || held.has(esc(key)))) delete AB.bars[key];
+  }
+}
+
 function abRedraw(key) {
   const draw = AB.bars[key] && AB.bars[key].opts.draw;
   if (draw) { draw(); return; }
@@ -141,6 +158,7 @@ async function abRun(key) {
 // abretry reads the rows again after a failed read).
 function abPress(key, d) {
   if (d.abretry !== undefined) { abLoad(); abRedrawAll(); return; }
+  if (!AB.bars[key]) return;
   // Cancel drops what was typed too, so it never lands in the next row armed here.
   if (d.abno !== undefined) { delete AB.armed[key]; delete AB.vals[key]; delete AB.msg[key]; }
   else if (d.abn) {

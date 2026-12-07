@@ -15,7 +15,6 @@ use crate::jobpods::{self, JobPod};
 use crate::machines::{self, Machine, Pool};
 
 use crate::prom::{self, Series, W};
-use crate::reading::NO_DATA;
 use crate::workload::{self, Space};
 
 /// Keeps a machine's run ledger series only while its textfile is fresh, as `cc:host_local_done_24h`.
@@ -329,12 +328,7 @@ impl Infra {
         let v = self.cc_values();
         let one = |n: &str| v.get(n).copied();
         let count = |n: &str| one(n).map_or("?".to_string(), |x| format!("{x:.0}"));
-        let word = |l: Level| match l {
-            Level::Ok => "OK".to_string(),
-            Level::Warn => "WARN".to_string(),
-            Level::Red => "RED".to_string(),
-            Level::Nodata => NO_DATA.to_uppercase(),
-        };
+        let word = Level::word;
         let (sessions_value, sessions_detail) =
             crate::session_table::tile_text(self.sessions.as_ref());
         let domain = |d: &str| Level::of(one(&format!("cc:domain_status/{d}")));

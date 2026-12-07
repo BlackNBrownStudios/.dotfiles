@@ -85,7 +85,7 @@ test("Needs you is the shared table: the columns, the server's chips, the rank a
   }));
   assert.match(html, /<h2 class="sec" id="sec-needs">Needs you <span class="n">2<\/span><\/h2>/);
   assert.match(html, /id="home-need-q" data-tsearch placeholder="search, or kind:ask project:dotfiles -kind:red"/);
-  assert.match(html, /data-ts="Question"><span class="tl">QUESTION<\/span><span class="tv">1</);
+  assert.match(html, /data-ts="Question"><span class="tl">Question<\/span><span class="tv">1</);
   assert.match(html, /<th class="n"[^>]*><button class="thsort" data-tsort="rank"[^>]*>rank \^<\/button><\/th>/);
   assert.match(html, /data-tsort="waited"[^>]*>waited<\/button>/);
   const row = /<tr class="jr" data-need="ask:a1"><td class="n">1<\/td><td>Question<\/td><td>p<\/td><td class="n" title="(\d{4}-\d\d-\d\dT[^"]+Z)">1h05m<\/td><td class="wrap muted">session, 2 phases<\/td><td class="wrap">Ship it\?<\/td><\/tr>/.exec(html);
@@ -427,7 +427,7 @@ test("a proposal row carries both actions; past one page the server's pager foll
   assert.match(html, /<div id="home-prop-head"><h2 class="sec" id="sec-proposals">Proposals <span class="n">10<\/span><\/h2><\/div>/);
   assert.match(html, /data-accept="p0".*data-reject="p0"/s);
   assert.equal((html.match(/data-accept=/g) || []).length, 6);
-  assert.match(html, /<div id="home-prop-body">.*<nav class="tpager" aria-label="pages">.*rows 1-6 of 10/s);
+  assert.match(html, /<div id="home-prop-body" class="tbl-body">.*<nav class="tpager" aria-label="pages">.*rows 1-6 of 10/s);
   assert.doesNotMatch(html, /\+\d+ more/);
 });
 
