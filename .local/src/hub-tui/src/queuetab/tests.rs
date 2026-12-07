@@ -1053,6 +1053,7 @@ fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_
         problems_n: 0,
         problems: vec![],
         moves: vec![],
+        question: None,
         said: vec![],
     };
     v.follow(hub_core::flow::Pick::Node(&n));
