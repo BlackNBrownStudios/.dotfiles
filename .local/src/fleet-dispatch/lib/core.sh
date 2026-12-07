@@ -533,7 +533,7 @@ main() {
   esac
   case "${1:-}" in
     run)
-      local wake_at=''; PASS_TIMES='' PASS_MARK=$SECONDS   # the pass's wake baseline (wake_seen), read past cmd_run
+      PASS_TIMES='' PASS_MARK=$SECONDS
       shift; cmd_run "$@"; start_failed_end $?; local rc=$?
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
@@ -543,9 +543,9 @@ main() {
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
-      # Past its starts: a kick may start beside the rest of this pass (beside_open); wake_replay wakes one after the mark.
+      # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1 && wake_replay; fi
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).
