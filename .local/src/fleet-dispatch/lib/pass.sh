@@ -279,13 +279,13 @@ wake_seen() { wake_at=$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none); }
 
 pass_wake_moved() { [ -n "${wake_at:-}" ] && [ "$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none)" != "$wake_at" ]; }
 
-# pass_wake_room <started> -- a pass's main start loop (start_items under WAKE_ROOM) that has used its room reads it
+# pass_wake_room <started> -- a pass's main start loop (start_items under its wake_loop, a local of cmd_run) that has used its room reads it
 # again when a wake landed since it last did, as the kick that stood down would have: the pace target, the
 # sessions started since the fleet state document (its own included) and the run units, at most KICK_STARTS
 # more a wake and DISPATCH_PER_PASS a pass. Not under a gate (RUN_GATED: its floors start past it) and not in a kick, which reads its own
 # wakes. Sets the caller's room to <started> plus what fits now; rc 0 when that is more than <started>.
 pass_wake_room() {
-  [ "${WAKE_ROOM:-}" = 1 ] && [ "${KICK:-}" != 1 ] && [ "$DRY" != 1 ] && [ "${RUN_GATED:-}" != 1 ] && pass_wake_moved || return 1
+  [ "${wake_loop:-}" = 1 ] && [ "${KICK:-}" != 1 ] && [ "$DRY" != 1 ] && [ "${RUN_GATED:-}" != 1 ] && pass_wake_moved || return 1
   (( PER_PASS <= 0 || STARTED < PER_PASS )) || return 1
   local words live gap seen
   seen=$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none); words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
@@ -477,7 +477,7 @@ cmd_run() {
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0
     fi
-    PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
+    full_skip "$queued" "$gap"; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
   # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
   # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
@@ -486,9 +486,9 @@ cmd_run() {
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' WAKE_ROOM=''; items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1 WAKE_ROOM=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 WAKE_ROOM=; pass_mark "queue (${STARTED:-0} started)"
+    HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
@@ -523,7 +523,7 @@ cmd_run() {
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   items=$(next_items --points)
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
-  WAKE_ROOM=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
+  wake_loop=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
 }
 
 # share_let_go <floors> <promoted> -> 1 when the project share cap may let go for the pass's start, 0 when
