@@ -247,7 +247,8 @@ async function runNeedAction(key, kind, target) {
     await actRun(d.name, d.usd ? { target, usd: (a.usd || "").trim() } : { target }, true);
     hst.act[key] = null;
     refreshHome();
-  } catch (e) { a.busy = false; a.ask = false; a.err = e.message; renderHome(); }
+  // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
+  } catch (e) { a.busy = false; a.err = e.message; renderHome(); }
 }
 
 // Ask first; a budget needs a number the table will take before it asks.
