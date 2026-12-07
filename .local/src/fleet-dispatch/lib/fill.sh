@@ -766,7 +766,7 @@ t3_rows() {
       [ -z "$(off_project "$name")" ] || continue
       ! floor_pass || floor_project "$name" || continue
       stage=$(stage_of "$sheet"); draft=$(stage_scope "$stage") || continue
-      repo=$(repo_dir "$name")
+      repo=$(project_repo_path "$name")
       [ -n "$repo" ] && [ -d "$repo" ] || continue
       pidle=$(pool_idle_of "$name")
       n=0

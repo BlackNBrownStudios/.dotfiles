@@ -143,11 +143,20 @@ def page_name(base, h, many):
     return (f"{host} #{h}", f"{host.replace(':', '_')}_{stem}") if many else (f"#{h}", stem)
 
 
+def sign_in(m, base, cookie):
+    """Set the cookie on base's origin. A cookie is set from a page on that origin: `/`, which
+    agent-web serves signed out as its sign-in page. Never /healthz: on the live site the front
+    door answers it as a download (home-config apps/front-door), and Firefox never loads it."""
+    name, value = cookie.split("=", 1)
+    m.cmd("WebDriver:Navigate", url=base + "/")
+    m.cmd("WebDriver:AddCookie", cookie={"name": name, "value": value, "path": "/", "secure": name.startswith("__Host-")})
+
+
 def open_page(m, base, h, label):
     """Load base/#h fresh and wait for it to draw: (ms, wrong), ms None when it did not draw and
     wrong when it drew another tab. Each miss is said on stderr."""
-    # A new hash on the same page would not reload it: load the page fresh each time.
-    m.cmd("WebDriver:Navigate", url=base + "/healthz")
+    # A new hash on the same page would not reload it: leave it for a blank page, so each load is fresh.
+    m.cmd("WebDriver:Navigate", url="about:blank")
     m.cmd("WebDriver:Navigate", url=f"{base}/#{h}")
     tab = h.split("/")[0].split("?")[0]
     try:
@@ -191,10 +200,8 @@ def main():
         prefs["layout.css.prefers-color-scheme.content-override"] = 0 if a.scheme == "dark" else 1
     over = []
     with scratch_firefox("agent-web-shot", a.width, a.height, prefs, DRAW_TIMEOUT_MS) as m:
-        name, value = a.cookie.split("=", 1)
         for base in bases:
-            m.cmd("WebDriver:Navigate", url=base + "/healthz")
-            m.cmd("WebDriver:AddCookie", cookie={"name": name, "value": value, "path": "/", "secure": name.startswith("__Host-")})
+            sign_in(m, base, a.cookie)
         pages = [(b, h) for b in bases for h in a.hashes]
         if a.every_tab:
             for base in bases:

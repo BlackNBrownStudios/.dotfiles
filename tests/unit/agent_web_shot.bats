@@ -103,3 +103,30 @@ PY
   assert_failure
   assert_output --partial "no firefox or firefox-esr on PATH: install the fleet module"
 }
+
+# A fake Marionette that records each command: the URLs a shot opens, with no Firefox.
+navs() {
+  python3 -I - "$BIN" <<'PY'
+import importlib.machinery, importlib.util, sys
+loader = importlib.machinery.SourceFileLoader("agent_web_shot", sys.argv[1])
+spec = importlib.util.spec_from_loader(loader.name, loader)
+shot = importlib.util.module_from_spec(spec); loader.exec_module(shot)
+class Fake:
+    def cmd(self, name, **p):
+        if name == "WebDriver:Navigate": print("nav", p["url"])
+        if name == "WebDriver:AddCookie": print("cookie", p["cookie"]["name"], p["cookie"]["value"], p["cookie"]["secure"])
+        return {"value": ["releases", 12]}
+shot.sign_in(Fake(), "https://site.example", "__Host-agent_web=s1d")
+print(*shot.open_page(Fake(), "https://site.example", "releases/apps", "#releases/apps"))
+PY
+}
+
+@test "agent-web-shot opens only agent-web's own pages, never /healthz, which the live front door serves as a download" {
+  run navs
+  assert_success
+  assert_output "nav https://site.example/
+cookie __Host-agent_web s1d True
+nav about:blank
+nav https://site.example/#releases/apps
+12 False"
+}

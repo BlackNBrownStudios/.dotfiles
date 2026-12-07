@@ -1305,10 +1305,10 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// Home's card order on every surface. Needs you and Main red lead the widgets, and Needs you the
-/// web Home (agent-web `cards::page`, where Main red is Needs you's red rows); the TUI Home has
-/// both as its Needs you list, so it draws `grid`, the rest of this list. After Needs you and
-/// Health the cards follow the work chain, board to done (`chain.rs`, the Home head's order).
+/// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
+/// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
+/// the TUI, whose Needs you is its list. After Needs you and Health the cards follow the work
+/// chain, board to done (`chain.rs`, the Home head's order).
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
@@ -1395,6 +1395,18 @@ pub fn overview(all: Vec<Card>) -> Vec<Section> {
                 cards,
             }
         })
+        .collect()
+}
+
+/// The cards Home draws from `all`, in its order: only those in Home's own site's Overview section
+/// (`SECTION`), so the work site's page holds work's headline cards and every other site's cards
+/// stay on the Overview and that site's tabs. Main red is an ops card, so the page leaves it out.
+pub fn home(all: Vec<Card>) -> Vec<Card> {
+    let Some(home) = crate::layout::resolve("home") else {
+        return Vec::new();
+    };
+    all.into_iter()
+        .filter(|c| section(c.tab) == Some(home.site))
         .collect()
 }
 

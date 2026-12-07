@@ -46,7 +46,7 @@ infra_rerun() {
   [ "${4:--}" != - ] && [ "$(jq -r '.rerun_tries // "" | split(" ")[1] // ""' <<<"$2")" != "$3" ] || return 1
   IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$2")
   agent-queue set "$1" "rerun_tries=1 $3" >/dev/null || return 1
-  [[ "$pr" == */*#* ]] || dir=$(repo_dir "$project") || return 1
+  [[ "$pr" == */*#* ]] || dir=$(project_repo_path "$project") || return 1
   for r in ${4//,/ }; do
     if [[ "$pr" == */*#* ]]; then gh run rerun "$r" --failed -R "${pr%#*}" >/dev/null 2>&1
     else (cd "$dir" && gh run rerun "$r" --failed >/dev/null 2>&1); fi && { ran+=" $r"; continue; }
@@ -77,7 +77,7 @@ regate_wait() {
   if [ "$h" != "$3" ] || [ "$j" != "$4" ]; then
     IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$2")
     if [[ "$pr" == */*#* ]]; then pr_ci_regate "${pr%#*}" "$4"
-    elif dir=$(repo_dir "$project"); then (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4")
+    elif dir=$(project_repo_path "$project"); then (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4")
     else (exit 2); fi
     rc=$?
     # A read that failed (gh, or no checkout to read from) is no verdict: nothing is stamped, and this
@@ -294,9 +294,9 @@ cmd_adopt_prs() {
     *) continue ;;   # checks still running or none: nothing to own yet
     esac
     repo=${ref%#*}
-    project=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
+    project=$(project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
     # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
-    [ -n "$project" ] && [ -n "$(repo_dir "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
+    [ -n "$project" ] && [ -n "$(project_repo_path "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
     # An off project gets no session from a probe either: its PR waits for the human or the project's return.
     [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
     slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue

@@ -240,7 +240,7 @@ file_row() {
   if intake_held; then stall_row "$2" "$3"; return 0; fi
   row=$(item_board_row "$2")
   if [ -n "$row" ]; then IFS=$'\x1f' read -r prof sheet _ <<<"$row"
-  else b=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_board "$sheet"); sheet=${b:-$sheet}
+  else b=$(project_board "$sheet"); sheet=${b:-$sheet}
   fi
   ef=$(mktemp) || ef=/dev/null
   out=$(np "$prof" ptask "$sheet" "${lane[@]}" add "$3" "${det[@]}" --origin fleet-dispatch "${why[@]}" 2>"$ef") || rc=$?
@@ -324,9 +324,12 @@ host_lost() {
 }
 
 # restoring <server> <tmux session> <session ids> -- exit 0 when a lost pane record (world_lost) still
-# holds a conversation in that tmux session, or one of those Claude sessions: restore has not reopened
-# it yet. A record that will not read holds every session of its server, since cannot-tell is live.
-# REAP_LOST caches one read per pass.
+# holds one of those Claude sessions, or, for an item that records none, a conversation in that tmux
+# session: restore has not reopened it yet. A record that will not read holds every session of its
+# server, since cannot-tell is live. REAP_LOST caches one read per pass.
+# Why by the Claude first, the rule claude_gone keeps for a live item: wt recycles lane names, so a
+# record nobody restored held every later item that ran and ended in one of its lanes; razer's lab
+# record pinned 31 such items in running for a day (2026-12-06, ar-7853).
 restoring() {
   if [ -z "${REAP_LOST+set}" ]; then
     local f srv held
@@ -340,8 +343,11 @@ restoring() {
     done
   fi
   [ -n "$REAP_LOST" ] || return 1
-  { [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"; } ||
-    { [ -n "$3" ] && grep -qxF -f <(printf 'sid:%s\n' $3) <<<"$REAP_LOST"; }
+  if [ -n "$3" ]; then
+    grep -qxF -f <(printf 'sid:%s\n' $3) -e "$1/*" <<<"$REAP_LOST"
+  else
+    [ -n "$2" ] && grep -qxF -e "$1/$2" -e "$1/*" <<<"$REAP_LOST"
+  fi
 }
 
 # cmd_row_tries <project> <lane> <key> [<item>] -> the failed runs one row has left before its failures hold
@@ -416,7 +422,7 @@ close_row() {
   [ "$shared" = false ] || { reap_unstuck "$1"; return 0; }
   # The row closes on the item's first PR: pr: and merged: are lists in step, one PR per repo.
   oid=$(jq -r '.merged // "" | split(" ")[0] // empty' <<<"$it"); pr=$(jq -r '.pr // "" | split(" ")[0] // empty' <<<"$it")
-  dir=$(pr_repo_dir "$pr" "$project")
+  dir=$(so_pr_dir "$pr" "$project")
   # A merged: that is no commit (fix-ci-ghw's held its PR ref, 2026-11-13) is re-read from the forge,
   # for an item with one PR, so the lists stay in step; agent-queue set refuses such a value now.
   if [ -n "$oid" ] && [[ ! "$oid" =~ ^[0-9a-f]+$ ]] && [ "$(jq -r '.pr // "" | split(" ") | length' <<<"$it")" = 1 ] &&
@@ -543,7 +549,7 @@ item_pr_state() {
   if [[ "$pr" == *" "* ]]; then
     for ref in $pr; do
       [[ "$ref" == */*#* ]] || return 1
-      line=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ") && [ -n "$line" ] || return 1
+      line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ") && [ -n "$line" ] || return 1
       read -r st oid _ <<<"$line"
       oids+="${oids:+,}$oid"; [ "$oid" != - ] || nooid=1
       case "$state:$st" in
@@ -557,8 +563,8 @@ item_pr_state() {
     [ "$state" != MERGED ] || { read -r _ _ line <<<"$pick"; pick="MERGED $oids $line"; }
     echo "$pick"; return
   fi
-  if [[ "$pr" == */*#* ]]; then so_pr_view "$pr" "$(pr_repo_dir "$pr" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ"; return; fi
-  so_pr_view "$pr" "$(repo_dir "$project")" "$PR_STATE_JSON,body" \
+  if [[ "$pr" == */*#* ]]; then so_pr_view "$pr" "$(so_pr_dir "$pr" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ"; return; fi
+  so_pr_view "$pr" "$(project_repo_path "$project")" "$PR_STATE_JSON,body" \
     "select(any(.body | split(\"\n\")[] | rtrimstr(\"\r\"); . == \"Item: $1\")) | $PR_STATE_JQ"
 }
 
@@ -721,7 +727,7 @@ partial_rest_merged() {
     | map(select((ascii_downcase | IN($landed[])) | not)) | join(" ")' <<<"$1" 2>/dev/null) && [ -n "$refs" ] || return 1
   for ref in $refs; do
     [[ "$ref" == */*#* ]] || return 1
-    line=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
+    line=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" state,mergedAt '[.state, (.mergedAt // "-")] | join(" ")') || return 1
     read -r st at <<<"$line"
     [ "$st" = MERGED ] && [[ "$at" == [0-9][0-9][0-9][0-9]-* ]] && n=$(date -d "$at" +%s 2>/dev/null) || return 1
     [ "$n" -le "$last" ] || last=$n
@@ -983,7 +989,7 @@ branch_pr() {
   local br project dir
   IFS=$'\x1f' read -r br project < <(jq -r '[.branch // "", .project // ""] | join("\u001f")' <<<"$1")
   [[ "$br" == ?*@?* ]] || return 1
-  dir=$(repo_dir "$project")
+  dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   so_branch_prs "$dir" "${br%@*}" "${br##*@}" |
     jq -er --arg sha "${br##*@}" '[.[] | select(.state != "CLOSED" and .headRefOid == $sha)] | max_by(.number) // empty | "\(.repo)#\(.number)"' 2>/dev/null
@@ -1030,7 +1036,7 @@ takeover_branch() {
   name=${br%@*} sha=${br##*@}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
   [ "$tries" -lt "$DISPATCH_FIX_TRIES" ] || return 1
-  dir=$(repo_dir "$project")
+  dir=$(project_repo_path "$project")
   [ -n "$dir" ] || return 1
   # The trunk on the forge's remote, as close_row proves a merge; the branch on origin, where push_item pushes it.
   r=$(so_forge_remote "$dir") && MERGE_PROOF_REMOTE=${r%% *}
@@ -1115,12 +1121,12 @@ settle_landed() {
     for ref in $refs; do
       [ -z "$why" ] || break   # its own PR settles it, so its ticks cost no forge read
       if [[ "$ref" == '#'* ]]; then
-        repo=$(origin_repo "$(repo_dir "$project")") || { why="no origin repo for project $project to read $ref in"; break; }
+        repo=$(origin_repo "$(project_repo_path "$project")") || { why="no origin repo for project $project to read $ref in"; break; }
         ref=$repo$ref
       fi
       [[ " ${prs[*],,} " != *" ${ref,,} "* ]] || continue   # `#12` and `<owner>/<repo>#12` on two lines are one PR
       prs+=("$ref")
-      info=$(so_pr_view "$ref" "$(pr_repo_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || info=''
+      info=$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$project")" "$PR_STATE_JSON" "$PR_STATE_JQ" 2>/dev/null) || info=''
       read -r state oid _ <<<"$info"
       [ -n "$state" ] || soft=1
       if [ "$state" != MERGED ] || [ "${oid:--}" = - ]; then why="PR $ref ${state:-could not be read}${state:+, not merged}"; break; fi
@@ -1265,9 +1271,9 @@ reap_once() {
     # that has not answered for DISPATCH_HOST_DEAD (host_lost) is lost, its session with it, and its
     # item is re-queued to a node that answers (settle_item). A live session on a worker is beyond this
     # agent-panel's sight: its pane ends with its claude (wt's _prepare), so its tmux session is the witness.
-    # A session or conversation a lost pane record still holds is owed a reopen by restore, so its
-    # absence is no witness, and clears any miss, until restore consumes the record (ar-2140). One
-    # whose tmux session is back is read as usual.
+    # A conversation a lost pane record still holds (by the item's Claude first: restoring) is owed a
+    # reopen by restore, so its absence is no witness, and clears any miss, until restore consumes the
+    # record (ar-2140). One whose tmux session is back is read as usual.
     gone='' lost='' live=0; [ -z "$sess" ] || { session_live "$sess" "$server" "$host"; live=$?; }
     if handoff_ended "$slug" "$state" "$server" "$sess" "$host" "$live"; then gone=1
     elif [ -z "$host" ] && { [ -z "$sess" ] || [ "$live" != 0 ]; } && restoring "$server" "$sess" "$sids"; then reap_seen "$slug"; continue
