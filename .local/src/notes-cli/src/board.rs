@@ -644,6 +644,9 @@ struct FeedProject {
     project: String,
     dir: String,
     version: Option<String>,
+    /// Its maturity stage, the sheet's `Version:` tag ([`crate::projects::stage_of`]); a picker
+    /// that files work leaves a `draft` out, whose rows dispatch never starts (stages.md).
+    stage: Option<String>,
     open: usize,
     /// The agent rows on the board ([`FeedRow::on_agent_board`]): the tiers line's Today.
     agent_open: usize,
@@ -1179,8 +1182,7 @@ fn feed_for_dir(
     let mut rows = Vec::new();
     let mut version = None;
     let mut open = 0;
-    let mut inbox = 0;
-    let mut done_old = 0;
+    let (mut inbox, mut done_old) = (0, 0);
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
@@ -1235,6 +1237,7 @@ fn feed_for_dir(
         profile: profile.to_string(),
         project: project.to_string(),
         dir: dir.display().to_string(),
+        stage: crate::projects::stage_of(dir),
         version,
         open,
         agent_open,

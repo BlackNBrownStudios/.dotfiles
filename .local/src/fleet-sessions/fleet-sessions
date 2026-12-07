@@ -92,6 +92,8 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/watch-item.sh"   # json_watch, watch_close_held: watch_wait_text's red item whose watch trips
+# shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-live.sh"   # fleet_live_count: write_state wakes a kick when it drops
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/dispatch-wake.sh"   # dispatch_wake
@@ -322,7 +324,9 @@ declare -A PARK_PANES=()
 # manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H, a prompt in its pane, a turn under way, unlanded
 # work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN.
 # The three work-left steps also set `left`, the blocker that holds the session, which fleet-shepherd
-# nudges a DONE or LANDED row on. Open plan phases hold nothing: once the window is gone,
+# nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item watch_wait_text
+# reads as waiting on its watch, since agent-land and move done refuse it while the watch trips.
+# Open plan phases hold nothing: once the window is gone,
 # fleet-dispatch reap files them (reconcile_plans), the one filer of a plan. A manual row always
 # keeps, `--self` too: the human set it and only the human ends it (asked 2026-11-20, ar-4124). A stay
 # row asked by `--self` reads quiet 0 mid-turn and keeps, so past the timer the shepherd's typed close
@@ -342,7 +346,9 @@ CLOSE_JQ='
     | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
       as $unlanded
     | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
-    | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $open_items
+    | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
+    | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
+    | ($close_items + [$probe_items[].s]) as $open_items
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
@@ -357,7 +363,8 @@ CLOSE_JQ='
       elif (.bucket == "WORKING" or (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on")))) # step:working
         and ($me | not) then {verdict: "keep", why: "working"}
       elif $unlanded then {verdict: "keep", why: "land it: \($unlanded)", left: $unlanded} # step:unlanded
-      elif $only_item then {verdict: "after", why: "close its item \($open_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued", left: $other[0], items: $open_items} # step:only-item
+      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet)" else empty end), # step:only-item
+          ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items}
       elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
       elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled
       elif ($me | not) and $quiet < $idle_close then {verdict: "after", why: "quiet \($quiet)m of \($idle_close)m"} # step:quiet

@@ -84,8 +84,10 @@ const bHead = () => pageHead(bOnBoard() ? "board" : "p-rows", "Board", null,
   `<button type="button" class="btn" id="b-refresh">Refresh</button>` + dialogButton(B_DLG, "New row"));
 
 // The projects a row can go to: none until the board is read, so New row opens before the read
-// lands (or when it fails) and fills its Project list once it does.
-const bProjKeys = () => (bst.feed ? bst.feed.projects.map(bProjKey) : []);
+// lands (or when it fails) and fills its Project list once it does. A draft is none: dispatch
+// never starts its rows past `chore(stage)` (stages.md).
+const bTakesWork = (p) => p.stage !== "draft";
+const bProjKeys = () => (bst.feed ? bst.feed.projects.filter(bTakesWork).map(bProjKey) : []);
 
 // The add dialog's fields: the row, then where it goes.
 function bFields() {
@@ -329,7 +331,7 @@ function bFormFields(kind, r) {
       input("in", done ? "Proof, or why it has none" : "Why, or the row it duplicates", done ? "pr:123, a URL, or why it is unverified" : "stale, superseded, moved: ideas.md, or ar-142", "", true);
   }
   if (kind === "move") {
-    const names = [...new Set(bst.feed.projects.map((p) => p.project))].filter((p) => p !== r.project).sort();
+    const names = [...new Set(bst.feed.projects.filter(bTakesWork).map((p) => p.project))].filter((p) => p !== r.project).sort();
     return row + `<label>Project<select id="${id}-dest" autofocus><option value="">this project</option>${bOpt(names, "")}</select></label>` +
       input("in", "Version", "vX.Y.Z, optional with a project") +
       (kids ? input("kids", `Its ${kids} open children`, "drop, or the row id they go under") : "");

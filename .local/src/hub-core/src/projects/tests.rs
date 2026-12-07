@@ -2,7 +2,10 @@
 fn queueable_projects_are_the_unique_map_values() {
     let map = r#"{"paths":{"/a":"dotfiles","/b":"notes-cockpit","/c":"dotfiles","/d":"-x"},"trackers":{}}"#;
     let reg = project_map::Registry::parse(map).unwrap();
-    assert_eq!(queueable(&reg, "personal"), ["dotfiles", "notes-cockpit"]);
+    assert_eq!(
+        queueable(&reg, "personal", &[]),
+        ["dotfiles", "notes-cockpit"]
+    );
 }
 
 #[test]
@@ -11,8 +14,32 @@ fn a_work_repo_is_queueable_only_on_its_work_machine() {
             "paths":{"/a":"dotfiles","/w":"acme-platform"},
             "trackers":{"acme-platform":{"client":"acme"}}}"#;
     let reg = project_map::Registry::parse(map).unwrap();
-    assert_eq!(queueable(&reg, "personal"), ["dotfiles"]);
-    assert_eq!(queueable(&reg, "acmework"), ["acme-platform", "dotfiles"]);
+    assert_eq!(queueable(&reg, "personal", &[]), ["dotfiles"]);
+    assert_eq!(
+        queueable(&reg, "acmework", &[]),
+        ["acme-platform", "dotfiles"]
+    );
+}
+
+#[test]
+fn a_draft_project_is_not_queueable_unless_another_profile_has_it_past_draft() {
+    let card = |profile: &str, name: &str, stage: &str| Card {
+        profile: profile.into(),
+        name: name.into(),
+        stage: stage.into(),
+        ..Default::default()
+    };
+    let cards = [
+        card("home", "dotfiles", "prod"),
+        card("home", "sketch", "draft"),
+        card("home", "twin", "draft"),
+        card("work", "twin", "alpha"),
+    ];
+    let drafts = draft_names(&cards);
+    assert_eq!(drafts, ["sketch"]);
+    let map = r#"{"paths":{"/a":"dotfiles","/b":"sketch","/c":"twin"},"trackers":{}}"#;
+    let reg = project_map::Registry::parse(map).unwrap();
+    assert_eq!(queueable(&reg, "personal", &drafts), ["dotfiles", "twin"]);
 }
 
 use super::*;
@@ -163,6 +190,37 @@ fn the_list_sorts_filters_and_searches_on_the_one_view() {
         "v0.10.0 is newer than v0.2.0"
     );
     assert_eq!(names("", "", "pace", "")[0], "low");
+}
+
+#[test]
+fn the_list_opens_without_drafts_and_shows_them_one_chip_away() {
+    use crate::table::View;
+    let card = |name: &str, stage: &str, waiting: usize| Card {
+        name: name.into(),
+        stage: stage.into(),
+        waiting,
+        ..Default::default()
+    };
+    let with_draft = [
+        card("normal", "beta", 1),
+        card("bare", "", 0),
+        card("sketch", "draft", 1),
+    ];
+    let chip = |s: &str| -> Vec<String> {
+        View::new::<Card>("", s, "", "")
+            .apply(&with_draft)
+            .iter()
+            .map(|c| c.name.clone())
+            .collect()
+    };
+    assert_eq!(
+        chip(""),
+        ["normal", "bare"],
+        "the opening chip leaves a draft out"
+    );
+    assert_eq!(chip("waiting"), ["normal"], "so does every work chip");
+    assert_eq!(chip("drafts"), ["sketch"]);
+    assert_eq!(chip("all"), ["normal", "bare", "sketch"]);
 }
 
 #[test]
