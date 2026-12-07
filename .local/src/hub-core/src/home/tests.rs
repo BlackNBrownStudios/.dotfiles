@@ -306,74 +306,88 @@ fn an_audit_ask_lists_nothing_but_still_stands_for_its_item() {
     assert!(h.needs.iter().any(|n| n.id == "a1"));
 }
 
-#[test]
-fn a_waiting_item_held_on_an_unfinished_after_item_or_stranded_is_no_queue_need() {
-    let waiting = |slug: &str, after: Option<&str>, session: Option<&str>| {
-        let mut i = item(slug, State::Waiting, session);
-        i.after = after.map(String::from);
-        i
-    };
-    let nine = Some("lab:repo-agent-9");
-    // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
-    // (lets-harmonic-phoenix-p5), each with its session gone.
-    let mut parked = waiting("parked", None, Some("lab:repo-agent-8"));
-    parked.note = Some("session repo-agent-8 ended: waiting with no ask, PR or report".into());
-    let mut partial = waiting("partial", None, Some("lab:repo-agent-8"));
-    partial.pr = Some("o/r#7".into());
-    let mut read_me = reported("read-me");
-    read_me.session = Some("lab:repo-agent-8".into());
+/// A waiting item with `after:` and `session` as given.
+fn waiting_on(slug: &str, after: Option<&str>, session: Option<&str>) -> Item {
+    let mut i = item(slug, State::Waiting, session);
+    i.after = after.map(String::from);
+    i
+}
+
+/// The ids of the queue rows Home lists for `items` under `st`, sorted.
+fn queue_ids(st: &Value, items: Vec<Item>) -> Vec<String> {
     let q = Queue {
-        items: vec![
-            item("p1", State::Running, None),
-            item("done-1", State::Done, None),
-            item("r1", State::Review, None),
-            // agent-queue's hold_for: an after: slug holds while it is a live item.
-            waiting("on-p1", Some("p1"), nine),
-            waiting("on-both", Some("done-1, p1"), nine),
-            waiting("on-r1", Some("r1"), nine),
-            // Its session lab:repo-agent-8 is no live row, it has no report and no ask stands for it.
-            waiting("stranded", None, Some("lab:repo-agent-8")),
-            waiting("never-ran", None, None),
-            parked,
-            partial,
-            // Negative controls: an after: item that finished, one no longer in the queue, a
-            // look-alike slug, and a report for the human to read with no live session.
-            waiting("after-done", Some("done-1"), nine),
-            waiting("after-gone", Some("long-gone"), nine),
-            waiting("after-look-alike", Some("p1-old"), nine),
-            read_me,
-        ],
+        items,
         ..Default::default()
     };
-    let queued = |st: &Value| {
-        let h = build(Some(st), Some(&q), None, None, NOW);
-        let mut ids: Vec<String> = (h.needs.iter())
-            .filter(|n| n.kind == Kind::Queue)
-            .map(|n| n.id.clone())
-            .collect();
-        ids.sort();
-        ids
-    };
+    let h = build(Some(st), Some(&q), None, None, NOW);
+    let mut ids: Vec<String> = (h.needs.iter())
+        .filter(|n| n.kind == Kind::Queue)
+        .map(|n| n.id.clone())
+        .collect();
+    ids.sort();
+    ids
+}
+
+#[test]
+fn a_waiting_item_held_on_an_unfinished_after_item_is_no_queue_need() {
+    let nine = Some("lab:repo-agent-9");
+    let items = vec![
+        item("p1", State::Running, None),
+        item("r1", State::Review, None),
+        item("done-1", State::Done, None),
+        // agent-queue's hold_for: an after: slug holds while it is a live item.
+        waiting_on("on-p1", Some("p1"), nine),
+        waiting_on("on-r1", Some("r1"), nine),
+        waiting_on("on-both", Some("done-1, p1"), nine),
+        // Negative controls: an after: item that finished, one no longer in the queue, and a
+        // look-alike slug.
+        waiting_on("after-done", Some("done-1"), nine),
+        waiting_on("after-gone", Some("long-gone"), nine),
+        waiting_on("after-look-alike", Some("p1-old"), nine),
+    ];
     assert_eq!(
-        queued(&with_nine(state())),
-        ["after-done", "after-gone", "after-look-alike", "read-me"]
+        queue_ids(&with_nine(state()), items),
+        ["after-done", "after-gone", "after-look-alike"]
     );
-    // Negative control: a state with no session rows to read strands nothing, but after: still holds.
+}
+
+#[test]
+fn a_stranded_waiting_item_is_no_queue_need() {
+    // Session lab:repo-agent-8 is no live row, and no ask stands for any of these.
+    let gone = Some("lab:repo-agent-8");
+    // The live shapes of 2026-12-06: parked by a note (fin-8), and a partial whose PR merged
+    // (lets-harmonic-phoenix-p5).
+    let mut parked = waiting_on("parked", None, gone);
+    parked.note = Some("session repo-agent-8 ended: waiting with no ask, PR or report".into());
+    let mut partial = waiting_on("partial", None, gone);
+    partial.pr = Some("o/r#7".into());
+    // Negative controls: a report for the human to read, and a live session.
+    let mut read_me = reported("read-me");
+    read_me.session = gone.map(String::from);
+    let items = vec![
+        waiting_on("stranded", None, gone),
+        waiting_on("never-ran", None, None),
+        parked,
+        partial,
+        read_me,
+        waiting_on("live", None, Some("lab:repo-agent-9")),
+    ];
+    assert_eq!(
+        queue_ids(&with_nine(state()), items.clone()),
+        ["live", "read-me"]
+    );
+    // Negative control: a state with no session rows to read strands nothing.
     let mut unread = state();
     unread["sessions"] = Value::Null;
-    assert_eq!(
-        queued(&unread),
-        [
-            "after-done",
-            "after-gone",
-            "after-look-alike",
-            "never-ran",
-            "parked",
-            "partial",
-            "read-me",
-            "stranded"
-        ]
-    );
+    let all = [
+        "live",
+        "never-ran",
+        "parked",
+        "partial",
+        "read-me",
+        "stranded",
+    ];
+    assert_eq!(queue_ids(&unread, items), all);
 }
 
 #[test]
