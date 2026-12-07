@@ -259,7 +259,7 @@ async fn serve() -> Result<()> {
     let oauth = auth::OAuth::load()?;
     let sessions = auth::Sessions::load();
     // Read before it serves, so the Host allowlist is in force from the first request.
-    let sites = Arc::new(sites::Sites::from_env(oauth.scheme()));
+    let sites = Arc::new(sites::Sites::from_env(oauth.base()));
     sites.read().await;
     tokio::spawn(sites.clone().run());
     // Transcripts alone write about four events a second; a cache read less often than the
