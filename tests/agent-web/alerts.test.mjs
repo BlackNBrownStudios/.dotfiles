@@ -393,3 +393,31 @@ test("a refused action shows the server's words under its control, and Keep it d
   run("actionRows = null");
   assert.doesNotMatch(show(data()), /data-act=/);
 });
+
+test("Resolve with no PR typed neither asks nor posts: it says what to give and keeps the form open", async () => {
+  ctx.actionRowsSet = ACTION_ROWS;
+  run("actionRows = actionRowsSet; for (const k of Object.keys(alAct.msg)) delete alAct.msg[k]");
+  const posted = [];
+  ctx.fetch = async (url, o) => {
+    if (o?.method === "POST") posted.push([url, JSON.parse(o.body)]);
+    return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => data() };
+  };
+  show(data());
+  press({ "data-al-open": "w:disk", "data-pr": "" });
+  run("alAct.pr = '   '");
+  press({ "data-act": "resolve", "data-at": "disk" });
+  assert.equal(run("alAct.ask"), "", "a blank PR is refused before the ask");
+  press({ "data-act": "resolve", "data-at": "disk" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted, [], "nothing is posted");
+  assert.equal(run("alAct.open"), "w:disk", "the form stays open");
+  assert.match(run("alAct.msg['resolve:disk'].text"), /owner\/repo#N/);
+  assert.match(box.innerHTML, /class="err">Give the merged fix PR as owner\/repo#N\./);
+  // NEGATIVE CONTROL: a typed PR asks, then posts.
+  run("alAct.pr = 'o/r#7'");
+  press({ "data-act": "resolve", "data-at": "disk" });
+  press({ "data-act": "resolve", "data-at": "disk" });
+  await new Promise((r) => setTimeout(r, 0));
+  assert.deepEqual(posted, [["/api/action/resolve", { target: "disk", pr: "o/r#7", confirm: true }]]);
+  run("actionRows = null; alAct.open = ''; alAct.pr = ''");
+});

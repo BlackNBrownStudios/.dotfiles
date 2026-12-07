@@ -8,7 +8,8 @@
 // Which folds are open, by data-k: a section (`sec:<name>`) or a card's details. `sending` holds
 // the answer in flight per card key (`ask:<id>`, `ses:<target>`), so a redraw mid-send keeps the
 // card locked and saying what it sent.
-const askst = { open: {}, sending: {} };
+// escaped: by session, the dialog (dialogId) a reply's Escape closed while its text has not gone yet.
+const askst = { open: {}, sending: {}, escaped: {} };
 
 function drawAsks() {
   if (st.tab === "home") renderHome();
@@ -50,8 +51,17 @@ const needBand = (label, meta) =>
 // tooltip and sits in Details. A plan shows whole, its buttons above it, so a long plan never
 // hides how to approve it. `here` is a card drawn where an Open button already is (the session's
 // own conversation), so it draws none.
+// A dialog's id: its kind and a hash of its words, so a session's next dialog has another.
+function dialogId(q) {
+  let h = 0;
+  for (const c of `${q.kind}\n${q.text}`) h = (h * 31 + c.codePointAt(0)) | 0;
+  return `${q.kind}:${(h >>> 0).toString(36)}`;
+}
+
 function sessionCard(a, here = false) {
-  const q = a.question, k = a.need.kind;
+  const q = a.question, k = a.need.kind, dlg = dialogId(q);
+  // Drawn for another dialog than the one an Escape closed: that one is gone, so the flag goes too.
+  if (askst.escaped[a.target] && askst.escaped[a.target] !== dlg) delete askst.escaped[a.target];
   let opts = "";
   if (q.kind === "choice") opts = q.options.map((o, i) => `<button class="btn" data-k="${i + 1}">${i + 1}. ${esc(o)}</button>`).join("");
   if (q.kind === "tool") opts = ["1", "2", "3"].map((k) => `<button class="btn" data-k="${k}">${k}</button>`).join("");
@@ -66,7 +76,7 @@ function sessionCard(a, here = false) {
   const open = here ? "" : `<button class="btn sm" data-open>Open session</button>`;
   const lead = q.kind === "plan" ? `<div class="opts">${opts}${open}</div>${body}<div class="opts">${reply}</div>`
     : `${body}<div class="opts">${opts}${open}${reply}</div>`;
-  return `<div class="kb-card need k-${k}${sendingCls(`ses:${a.target}`)}" data-t="${esc(a.target)}" data-kind="${esc(q.kind)}">${band}${title}${lead}${more}${statusLine(`ses:${a.target}`)}</div>`;
+  return `<div class="kb-card need k-${k}${sendingCls(`ses:${a.target}`)}" data-t="${esc(a.target)}" data-kind="${esc(q.kind)}" data-dlg="${esc(dlg)}">${band}${title}${lead}${more}${statusLine(`ses:${a.target}`)}</div>`;
 }
 
 // An ask's Full log, read when its fold opens (askTrace) and kept here by id, so a redraw shows
@@ -159,10 +169,16 @@ async function answerSession(card, e) {
   const key = e.target.dataset.k;
   const text = e.target.dataset.reply !== undefined ? card.querySelector("[data-free]").value : "";
   if (!key && !text.trim()) return;
-  if (key) await post("/api/send", { t, key });
+  // A key answers the dialog on screen, so no Escape is owed to an earlier one.
+  if (key) { delete askst.escaped[t]; await post("/api/send", { t, key }); }
   else {
-    if (card.dataset.kind !== "text") await post("/api/send", { t, key: "Escape" });
-    await post("/api/send", { t, text });
+    // An Escape that went out already closed this dialog; a second one would interrupt the turn.
+    // Another dialog (or one with no id) is closed first again.
+    const dlg = card.dataset.dlg;
+    if (card.dataset.kind !== "text" && !(dlg && askst.escaped[t] === dlg)) { await post("/api/send", { t, key: "Escape" }); askst.escaped[t] = dlg || true; }
+    try { await post("/api/send", { t, text }); }
+    catch (x) { throw askst.escaped[t] ? new Error(`The dialog was closed, but the reply did not go: ${x.message}`) : x; }
+    delete askst.escaped[t];
   }
   card.querySelector("[data-free]").value = "";
 }

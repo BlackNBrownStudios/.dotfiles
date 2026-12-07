@@ -115,7 +115,7 @@ test("a dangerous row asks twice, and a bar posts only its row's params with wha
     await new Promise((r) => setImmediate(r));
     run(`actBar("due:l", ["shepherd-skip"], { line: "stalled: lab/x:1" })`);
     run(`abPress("due:l", { abn: "shepherd-skip" })`);
-    assert.match(run(`abInner("due:l")`), /<input class="abin" data-abin="why" value="" placeholder="why">/, "a param the record does not give is an input");
+    assert.match(run(`abInner("due:l")`), /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/, "a param the record does not give is an input");
     run(`AB.vals["due:l"] = { why: "waits on CI" }; abPress("due:l", { abgo: "" })`);
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(plain(sent), [
@@ -125,6 +125,21 @@ test("a dangerous row asks twice, and a bar posts only its row's params with wha
     ]);
     assert.match(run(`abInner("due:l")`), /Skip: done\.\nok/);
   } finally { delete ctx.CSS; }
+});
+
+test("a due line's Skip bar is keyed by the line's key, so a check that moves its minutes keeps the confirm and the why typed", () => {
+  setup();
+  const due = (line) => ({ key: "nudge STALLED: hub/a:1 idle Nm", role: "shepherd", first_seen: 0, line, unhandled: false });
+  const at = (h) => (h.match(/data-abar="([^"]*)"/) || [])[1];
+  const first = at(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 40m"))})`));
+  const next = at(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 41m"))})`));
+  assert.equal(first, "due:nudge STALLED: hub/a:1 idle Nm");
+  assert.equal(next, first, "the same due line keeps its bar");
+  assert.match(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 41m"))})`), /idle 41m/, "the line drawn is the current one");
+  // Two lines can fold to one key: each keeps a bar of its own, the first under the plain key.
+  const two = [due("nudge STALLED: hub/a:1 idle 40m"), due("nudge STALLED: hub/a:1 idle 7m")];
+  const bars = JSON.parse(JSON.stringify(run(`(${JSON.stringify(two)}).map(dueRow)`).map(at)));
+  assert.deepEqual(bars, ["due:nudge STALLED: hub/a:1 idle Nm", "due:nudge STALLED: hub/a:1 idle Nm#2"]);
 });
 
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
@@ -587,7 +602,7 @@ test("Mark nudged asks once and posts the fact it was drawn on, a refusal stays 
     assert.match(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
     run(`abPress(__d, { abn: "label-add" })`, labels);
     assert.equal(run("__posted.length"), 1, "a row that needs a typed param arms, though it asks no confirm");
-    assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label">/);
+    assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label \(required\)" aria-label="label \(required\)">/);
     run(`AB.vals[__d] = { label: "manual" }; abPress(__d, { abgo: "" })`, labels);
     await tick();
     assert.deepEqual(plain(run("__posted"))[1], ["/api/action/label-add", { confirm: true, target: "hub/a:1", label: "manual" }]);
@@ -610,7 +625,7 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
     assert.match(html, /title="up">Fleet up<\/span> <span class="abar" data-abar="fleet"><button class="btn sm danger" data-abn="spin-down"/);
     assert.doesNotMatch(html, /data-abn="spin-up"/);
     run(`abPress("fleet", { abn: "spin-down" })`);
-    assert.match(run(`abInner("fleet")`), /<input class="abin" data-abin="reason" value="" placeholder="reason \(optional\)">/);
+    assert.match(run(`abInner("fleet")`), /<input class="abin" data-abin="reason" value="" placeholder="reason \(optional\)" aria-label="reason \(optional\)">/);
     run(`AB.vals.fleet = { reason: "kernel upgrade" }; abPress("fleet", { abgo: "" })`);
     assert.equal(run("__posted.length"), 0, "a twice row asks again");
     assert.match(run(`abInner("fleet")`), /Sure\? Spin down\? This will do spin-down\./);
