@@ -213,6 +213,21 @@ STUB
   assert_line 'reason: lockdown'
 }
 
+@test "a release on the human's words puts them first in its audit line, which a long reason would otherwise cut off" {
+  cat > "$SANDBOX/bin/agent-ask" <<STUB
+#!/usr/bin/env bash
+[ "\$1" = said ] || exit 2
+STUB
+  chmod +x "$SANDBOX/bin/agent-ask"
+  export AGENT_ASK="$SANDBOX/bin/agent-ask"
+  unset AGENT_QUEUE_ITEM
+  "$HOLD" set intake --kind resource --by human --until released "$(printf 'closed until the board is clean %.0s' {1..8})"
+  run env CLAUDE_CODE_SESSION_ID=sid-1 "$HOLD" release intake --by human --quote 'did you not open the intake'
+  assert_success
+  run jq -r 'select(.action == "hold.released") | .to' "$HOME/.agent/audit/actions.jsonl"
+  assert_output --partial "on the human's words: did you not open the intake"
+}
+
 @test "set --by human --until released writes no end; release refuses it but --by human, from a session only on the human's words; aged pages it at 7 days (ar-7723)" {
   cat > "$SANDBOX/bin/agent-ask" <<STUB
 #!/usr/bin/env bash
