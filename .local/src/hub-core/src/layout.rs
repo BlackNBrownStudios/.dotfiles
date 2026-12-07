@@ -105,19 +105,20 @@ pub const TABS: [Tab; 15] = [
         inner: &[],
     },
     // Every report an agent filed for the human (`hub_core::reports`, from `notes report list`):
-    // Today is what needs the human, then today's and the week's unread, then the day's digests and
-    // the human's own captures; Archive is every other report by day.
+    // Today is one table, what needs the human first, then today's and the week's unread, the
+    // day's digests and the human's own captures (its state chips pick one); Archive is every
+    // other report, a table of its own with a `day:` filter.
     Tab {
         id: "reports",
         site: "work",
         title: "Reports",
         question: "What did agents report to me?",
-        sections: &["needs", "stream", "digests", "captures", "archive"],
+        sections: &["reports", "archive"],
         inner: &[
             Inner {
                 id: "today",
                 title: "Today",
-                sections: &["needs", "stream", "digests", "captures"],
+                sections: &["reports"],
             },
             Inner {
                 id: "archive",

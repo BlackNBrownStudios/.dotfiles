@@ -36,23 +36,10 @@ fn the_log_view_stamps_every_pr_with_its_project_and_carries_the_grid() {
 }
 
 #[test]
-fn each_bench_session_is_named_by_its_plans_heading_else_its_plans_file_name() {
-    let dir = std::env::temp_dir().join(format!("hub-core-bench-names-{}", std::process::id()));
-    std::fs::create_dir_all(&dir).unwrap();
-    let plan = dir.join("ucp-145.md");
-    std::fs::write(
-        &plan,
-        "# ucp-145: first premium sets, Legends and own heroes\n",
-    )
-    .unwrap();
-    let rec = serde_json::json!({"bench": {"sessions": [
-            {"plan": plan.to_str().unwrap()}, {"plan": "/nowhere/quiet-ocean"}, {"target": "a:1"}]}});
+fn the_log_view_leaves_the_bench_sessions_to_their_own_table_and_keeps_its_headline() {
+    let rec = serde_json::json!({"bench": {"headline": "h", "sessions": [{"target": "a:1"}]}});
     let v = log_view(rec, &chrono::Utc);
-    let ss = &v["bench"]["sessions"];
-    assert_eq!(ss[0]["name"], "ucp-145: first premium sets");
-    assert_eq!(ss[1]["name"], "quiet-ocean");
-    assert_eq!(ss[2]["name"], Value::Null, "no plan, no name");
-    let _ = std::fs::remove_dir_all(&dir);
+    assert_eq!(v["bench"], serde_json::json!({"headline": "h"}));
 }
 
 #[test]

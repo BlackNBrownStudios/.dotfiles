@@ -1,8 +1,9 @@
 // Unit tests for the Reports tab (.local/src/agent-web/static/reports.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context, as the
-// browser loads them; only the DOM is a stub. What goes in which section, and that a capture is
-// never in the stream, is hub_core::reports, tested in Rust; this checks that the page draws the
-// view it is sent, opens what a link names and marks an opened report read once.
+// browser loads them; only the DOM is a stub. Which row is in which list and what a filter keeps is
+// hub_core::reports and hub_core::table, tested in Rust; this checks that the page draws the two
+// tables it is sent, reads each under its own view keys, opens what a link names and marks an
+// opened report read once.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -26,27 +27,36 @@ const row = (id, state, o = {}) => ({
   at: "2026-11-24T09:00:00-08:00", state, level: state === "needs you" ? "warn" : "", unread: state === "needs you" || state === "unread",
   target: `journal/refs/${id.slice(0, 10)}/${id.slice(11)}`, link: `#reports/${id}`, ...o,
 });
-const view = (unread = true) => ({
-  today: "2026-11-24",
-  tiles: [{ label: "unread", n: unread ? 2 : 1, level: "" }, { label: "needs you", n: 1, level: "warn" }, { label: "filed today", n: 2, level: "" }, { label: "digests", n: 1, level: "" }],
-  sections: [
-    { id: "needs", title: "Needs you", folded: false, rows: [row("2026-11-24-ups-switch", "needs you")] },
-    { id: "stream", title: "Reports", folded: false, rows: [row("2026-11-24-board-cleanup", unread ? "unread" : "read", { unread, from: "" })] },
-    { id: "digests", title: "Digests", folded: true, rows: [row("2026-11-24-briefing", "digest", { kind: "digest", from: "" })] },
-    { id: "captures", title: "Your notes", folded: true, rows: [] },
-  ],
-  moved: "1 unread moved to archive",
-  archive: [{ date: "2026-11-20", count: "1 report, 1 unread", rows: [row("2026-11-20-old-thing", "unread")] }],
-  older_days: 0, unread: unread ? 2 : 1,
+const head = (unread = true) => ({ today: "2026-11-24", moved: "1 unread moved to archive", unread: unread ? 2 : 1 });
+const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "report" ? "lead" : key === "state" || key === "when" ? "glance" : "" });
+const list = (rows, q = "") => ({
+  rows,
+  table: {
+    q, state: "all", sort: "", dir: "desc", total: rows.length, shown: rows.length,
+    states: [{ name: "all", n: rows.length }, { name: "needs you", n: rows.filter((r) => r.state === "needs you").length, tone: "warn" }],
+    columns: ["report", "from", "state", "when", "day"].map(col), facets: [],
+  },
 });
+const TODAY = (unread) => [row("2026-11-24-ups-switch", "needs you"), row("2026-11-24-board-cleanup", unread ? "unread" : "read", { unread, from: "" }), row("2026-11-24-briefing", "digest", { kind: "digest", from: "" })];
+const ARCHIVE = [row("2026-11-20-old-thing", "unread")];
+// What the fake server answers a table under its view keys: `id:=<id>` pins one record.
+// A report in `srv.hide` is past the first page: only that pin finds it.
+const pinned = (rows, qs, key) => {
+  const q = new URLSearchParams(qs).get(key) || "";
+  const id = /^id:=(.+)$/.exec(q)?.[1];
+  return list(id ? rows.filter((r) => r.id === id) : rows.filter((r) => r.id !== srv.hide), q);
+};
 
 const asked = [];
 const loc = { pathname: "/", hash: "" };
 // The fake server keeps the one stamp: after a mark-read, a read answers with it.
-const srv = { read: false };
+const srv = { read: false, hide: "" };
 const answer = (url) => {
-  if (url === "/api/reports/read") { srv.read = true; return view(false); }
-  return url.startsWith("/api/focus") ? { note: {}, sections: [{ title: { role: "title", text: "" }, markdown: "Load fell 76% -> 41%" }] } : view(!srv.read);
+  const [path, qs = ""] = url.split("?");
+  if (path === "/api/reports/read") { srv.read = true; return head(false); }
+  if (path === "/api/reports/today") return pinned(TODAY(!srv.read), qs, "tq");
+  if (path === "/api/reports/archive") return pinned(ARCHIVE, qs, "aq");
+  return path.startsWith("/api/focus") ? { note: {}, sections: [{ title: { role: "title", text: "" }, markdown: "Load fell 76% -> 41%" }] } : head(!srv.read);
 };
 const ctx = vm.createContext({
   console,
@@ -74,27 +84,38 @@ const open = async (arg) => {
   await new Promise((r) => setImmediate(r));
   await new Promise((r) => setImmediate(r));
 };
-const reset = () => { srv.read = false; asked.length = 0; rps.sel = null; rps.body = {}; rps.marked.clear(); rps.open = {}; };
+const reset = () => {
+  srv.read = false; srv.hide = ""; asked.length = 0;
+  Object.assign(rps, { sel: null, body: {}, open: {}, asked: null, pending: true });
+  rps.marked.clear();
+  run(`st.views.reports = ""; rptToday.data = null; rptArchive.data = null`);
+};
 
-test("Today draws the tiles, Needs you hued, the stream, and Digests folded; Archive is its own group", async () => {
+test("Today and Archive are each a table on the shared table, Archive in its own group", async () => {
   reset();
   await open("");
   const html = box.innerHTML;
-  assert.match(html, /class="tl">unread</);
-  assert.match(html, /<h2 class="sec warn" id="sec-needs">Needs you/);
+  assert.match(html, /<div data-tbl="t">/);
+  assert.match(html, /<div data-tbl="a">/);
+  assert.match(html, /<h2 class="sec warn" id="sec-reports">Reports/, "Needs you hues the head");
   assert.match(html, /data-href="#reports\/2026-11-24-ups-switch"/, "a row's link is the server's");
-  assert.match(html, /<details class="sec-d" data-k="sec:digests" id="sec-digests">/, "Digests starts shut");
-  assert.ok(!/Your notes/.test(html), "an empty folded section is not drawn");
   assert.match(html, /<div data-in="archive" hidden>/, "Archive waits behind its strip button");
   assert.match(html, /1 unread moved to archive/);
   assert.match(html, /<td class="muted rfrom" title="dotfiles">dotfiles<\/td>/, "From is the filer, whole on hover");
   assert.ok(!/>report<\/td>/.test(html), "a report with no filer has a blank From, never its kind");
   assert.match(html, /<td class="muted rfrom" title="digest">digest<\/td>/, "a digest has no filer, so its kind says what it is");
-  assert.match(html, /id="sec-day-2026-11-20" data-rec>/, "an Archive day is a record, so the outline skips it");
+  assert.match(html, /id="sec-r-2026-11-20-old-thing"/, "an Archive row is drawn");
   assert.equal(badge.innerHTML, `<span class="kb-badge">2</span>`);
-  assert.doesNotMatch(html, /pill warn/, "the Today button carries no count: Needs you is counted by its tile and head");
-  assert.match(html, /<h2 class="sec" id="sec-stream">Reports /, "the stream's head says reports, not the day");
+  assert.deepEqual([...new Set(asked.map(([, u]) => u))].sort(), ["/api/reports", "/api/reports/archive", "/api/reports/today"]);
   assert.ok(!asked.some(([m]) => m === "POST"), "nothing is marked read before it is opened");
+});
+
+test("each table reads only its own view keys", async () => {
+  reset();
+  run(`st.views.reports = "ts=unread&apg=2&tq=dotfiles"`);
+  await open("");
+  assert.ok(asked.some(([, u]) => u === "/api/reports/today?tq=dotfiles&ts=unread"));
+  assert.ok(asked.some(([, u]) => u === "/api/reports/archive?apg=2"));
 });
 
 test("opening an unread report reads its body and marks it read once, and the badge follows", async () => {
@@ -138,29 +159,40 @@ test("a read report opens without a post", async () => {
   await open("2026-11-24-ups-switch");
   assert.equal(asked.filter(([m]) => m === "POST").length, 1, "needs you is unread: marked");
   reset();
-  run("rps.data.sections[0].rows[0].unread = false");
-  run(`st.tab = "reports"; st.arg = "2026-11-24-ups-switch"; TABS.reports.show()`);
+  await open("");
+  rps.marked.clear();
+  asked.length = 0;
+  run("rptToday.data.rows[0].unread = false");
+  run(`st.arg = "2026-11-24-ups-switch"; TABS.reports.show()`);
   assert.equal(asked.filter(([m]) => m === "POST").length, 0);
 });
 
-test("a past day opens its fold on Archive; today's date is Today's top", async () => {
+test("a past day filters Archive to it; today's date is Today's top", async () => {
   reset();
   await open("2026-11-20");
   assert.equal(run("st.arg"), "archive");
-  assert.equal(rps.open["day:2026-11-20"], true);
-  assert.match(box.innerHTML, /<details class="sec-d" data-k="day:2026-11-20" id="sec-day-2026-11-20" data-rec open>/);
+  assert.ok(asked.some(([, u]) => u === "/api/reports/archive?aq=day%3A2026-11-20"), "the day is the archive's search");
   reset();
   await open("2026-11-24");
   assert.equal(run("st.arg"), "today");
   assert.equal(rps.sel, null);
+  assert.ok(!asked.some(([, u]) => u.includes("day%3A")));
 });
 
-test("a report that left Today opens on Archive, inside its day", async () => {
+test("a report that left Today opens on Archive", async () => {
   reset();
   await open("2026-11-20-old-thing");
   assert.equal(run("st.arg"), "archive");
-  assert.equal(rps.open["day:2026-11-20"], true);
   assert.equal(rps.sel, "2026-11-20-old-thing");
+});
+
+test("a report past the first page is asked for by id", async () => {
+  reset();
+  srv.hide = "2026-11-24-ups-switch";
+  await open("2026-11-24-ups-switch");
+  assert.ok(asked.some(([, u]) => u === "/api/reports/today?tq=id%3A%3D2026-11-24-ups-switch"));
+  assert.equal(rps.sel, "2026-11-24-ups-switch");
+  assert.equal(run("st.arg"), "today");
 });
 
 test("a click opens a row through its link; a click on the open row shuts it", async () => {

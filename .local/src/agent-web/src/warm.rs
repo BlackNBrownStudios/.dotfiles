@@ -75,6 +75,7 @@ pub(crate) async fn rest(s: Shared) {
         s.intake.gathered(hub_core::intake_trace::DAYS_DEFAULT)
     );
     step!(s, "inbox", s.inbox.gathered());
+    step!(s, "outbox-steps", s.steps.steps());
     step!(s, "feed", feed::kept(&s, None));
     step!(s, "epics", epics::chains());
     step!(s, "ranked", outcomes::kept());
@@ -96,7 +97,7 @@ mod tests {
 
     /// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
     /// fill projects, costs, schedules, alerts and the session table).
-    const WARMED: [&str; 27] = [
+    const WARMED: [&str; 28] = [
         "actions",
         "agents",
         "alerts",
@@ -109,6 +110,7 @@ mod tests {
         "infra",
         "intake",
         "judge-eval",
+        "outbox-steps",
         "projects",
         "providers",
         "queue",
@@ -128,7 +130,11 @@ mod tests {
     /// The caches read on their first open, and why that is fine. Times are each tab's first open
     /// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
     /// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-    const ON_OPEN: [(&str, &str); 14] = [
+    const ON_OPEN: [(&str, &str); 15] = [
+            (
+                "log-bench",
+                "Log Day's sessions table, one day-log record read from disk; the Log tab fills it on open",
+            ),
             (
                 "reports",
                 "Reports, a `notes report list` of local files; the nav badge reads it on page load",

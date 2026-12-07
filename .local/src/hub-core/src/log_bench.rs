@@ -1,0 +1,177 @@
+//! Log's "Sessions with a time record": the sessions a day-log record's `bench` lists, each with
+//! the hours it worked, waited and stalled, its merges, CI reds and peak context. `fleet-bench
+//! sessions --json` writes them into the record; this reads them as a table on the shared table
+//! (docs/dashboards.md rule 7), so the day's sessions filter by phase, state and name.
+
+use crate::table::{Row, Val};
+use crate::vocab::Level;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+/// One session of the record's `bench.sessions`. Every figure may be missing in an older record.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct BenchSession {
+    /// The tmux target, `lab/unity-core-playground-agent-4:1`.
+    pub target: String,
+    pub plan: Option<String>,
+    /// What the session works on: its plan's heading, else the plan's file name; blank with no plan.
+    pub name: String,
+    pub phase: Option<String>,
+    pub prs_merged: Option<f64>,
+    pub working_h: Option<f64>,
+    pub waiting_h: Option<f64>,
+    pub stalled_h: Option<f64>,
+    pub ci_reds: Option<f64>,
+    pub peak_k: Option<f64>,
+    pub cost_usd: Option<f64>,
+}
+
+impl BenchSession {
+    /// The row's words: the plan's name, else the plan, else the last part of the target.
+    fn what(&self) -> String {
+        if !self.name.is_empty() {
+            return self.name.clone();
+        }
+        match self.plan.as_deref().filter(|p| !p.is_empty()) {
+            Some(p) => p.to_string(),
+            None => self.target.rsplit('/').next().unwrap_or("").to_string(),
+        }
+    }
+
+    fn has(v: Option<f64>) -> bool {
+        v.is_some_and(|n| n > 0.0)
+    }
+}
+
+/// The record's sessions, costliest first, each named by its plan (`plans::named`). A session
+/// that does not read is left out, and a record with no bench has none.
+pub fn sessions(rec: &Value) -> Vec<BenchSession> {
+    let mut ss: Vec<BenchSession> = rec["bench"]["sessions"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .filter_map(|s| serde_json::from_value::<BenchSession>(s.clone()).ok())
+                .collect()
+        })
+        .unwrap_or_default();
+    for s in &mut ss {
+        if let Some(p) = s.plan.as_deref().filter(|p| !p.is_empty()) {
+            s.name = crate::plans::named(&crate::plans::path(p));
+        }
+    }
+    ss.sort_by(|a, b| {
+        b.cost_usd
+            .unwrap_or(0.0)
+            .total_cmp(&a.cost_usd.unwrap_or(0.0))
+    });
+    ss
+}
+
+/// The chips are the sessions worth a look: one that stalled, one with a CI red, one that merged.
+impl Row for BenchSession {
+    const COLUMNS: &'static [&'static str] = &[
+        "what", "phase", "prs", "working", "waiting", "stalled", "reds", "ctx", "session", "cost",
+    ];
+    const STATES: &'static [&'static str] = &["all", "merged", "stalled", "red"];
+    const FACETS: &'static [&'static str] = &["phase"];
+    const LEAD: &'static str = "what";
+    const GLANCE: &'static [&'static str] = &["phase", "prs", "working"];
+    const LEGEND: &'static [(&'static str, &'static str)] = &[
+        ("merged", "the session merged at least one PR"),
+        ("stalled", "the session sat stalled for some of the day"),
+        ("red", "a CI run of the session's PRs failed"),
+    ];
+    const TONES: &'static [(&'static str, Level)] =
+        &[("stalled", Level::Warn), ("red", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "what" => Val::word(&self.what()),
+            "phase" => self.phase.as_deref().map_or(Val::None, Val::word),
+            "prs" => self.prs_merged.into(),
+            "working" => self.working_h.into(),
+            "waiting" => self.waiting_h.into(),
+            "stalled" => self.stalled_h.into(),
+            "reds" => self.ci_reds.into(),
+            "ctx" => self.peak_k.into(),
+            "session" => Val::word(&self.target),
+            "cost" => self.cost_usd.into(),
+            _ => Val::None,
+        }
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        match state {
+            "merged" => Self::has(self.prs_merged),
+            "stalled" => Self::has(self.stalled_h),
+            "red" => Self::has(self.ci_reds),
+            _ => false,
+        }
+    }
+
+    /// A bare word searches the name, the plan, the phase and the target; a figure is not text.
+    fn text(&self) -> String {
+        [
+            self.what(),
+            self.plan.clone().unwrap_or_default(),
+            self.phase.clone().unwrap_or_default(),
+            self.target.clone(),
+        ]
+        .join("\n")
+        .to_lowercase()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::table::View;
+    use serde_json::json;
+
+    fn rec() -> Value {
+        json!({"bench": {"sessions": [
+            {"target": "lab/dotfiles-agent-1:1", "plan": "/nowhere/quiet-ocean", "phase": "2/4", "prs_merged": 2, "working_h": 1.5, "stalled_h": 0.0, "ci_reds": 0, "cost_usd": 3.0},
+            {"target": "lab/dotfiles-agent-2:1", "plan": "/nowhere/loud-river", "phase": "1/1", "prs_merged": 0, "working_h": 0.5, "stalled_h": 0.4, "ci_reds": 2, "cost_usd": 9.5},
+            {"target": "lab/notes-agent-3:1", "working_h": 0.2}
+        ]}})
+    }
+
+    fn what(rows: &[&BenchSession]) -> Vec<String> {
+        rows.iter().map(|s| s.what()).collect()
+    }
+
+    #[test]
+    fn each_session_is_named_by_its_plans_heading_else_its_plans_file_name_and_runs_costliest_first() {
+        let dir = std::env::temp_dir().join(format!("hub-core-bench-names-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let plan = dir.join("ucp-145.md");
+        std::fs::write(&plan, "# ucp-145: first premium sets, Legends and own heroes\n").unwrap();
+        let p = plan.to_str().unwrap();
+        let ss = sessions(&json!({"bench": {"sessions": [
+            {"plan": "/nowhere/quiet-ocean", "cost_usd": 1.0}, {"plan": p, "cost_usd": 5.0}, {"target": "a/b:1"}]}}));
+        assert_eq!(
+            ss.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["ucp-145: first premium sets", "quiet-ocean", ""]
+        );
+        assert_eq!(ss[2].what(), "b:1", "no plan: the target's last part");
+        assert!(sessions(&json!({})).is_empty(), "a record with no bench has no sessions");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_table_narrows_by_a_chip_a_facet_and_a_bare_word() {
+        let ss = sessions(&rec());
+        let ask = |q: &str, s: &str| {
+            let (rows, t) = View::new::<BenchSession>(q, s, "", "").summary(&ss);
+            (what(&rows.iter().map(|r| *r).collect::<Vec<_>>()), t.shown)
+        };
+        assert_eq!(ask("", "").1, 3);
+        assert_eq!(ask("", "red").0, ["loud-river"], "the red chip keeps the session with CI reds");
+        assert_eq!(ask("", "merged").0, ["quiet-ocean"]);
+        assert_eq!(ask("", "stalled").0, ["loud-river"]);
+        assert_eq!(ask("phase:2/4", "").0, ["quiet-ocean"]);
+        assert_eq!(ask("river", "").0, ["loud-river"], "a bare word finds the plan's name");
+        assert_eq!(ask("notes-agent", "").1, 1, "and the target");
+    }
+}

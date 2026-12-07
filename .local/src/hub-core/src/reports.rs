@@ -11,6 +11,8 @@ use serde::{Deserialize, Serialize};
 use crate::display::Shown;
 use crate::links::{Kind, Link};
 use crate::session_actions::Runner;
+use crate::table::{self, Val};
+use crate::vocab::Level;
 use agent_core::fmt::counted;
 
 /// The archive days listed before the rest fold into "+N older days": the layout's fold.
@@ -98,6 +100,57 @@ impl Row {
     }
 }
 
+/// Today's reports and the Archive are tables on the shared table (docs/dashboards.md rule 7), one
+/// row type under two scopes: the chip is the row's state word, a bare word searches the title,
+/// its first line, who filed it and its id, and `id:=<id>` names one report (a link to it). A
+/// report that needs the human is the warm one. The default order is the one [`lists`] builds:
+/// the ones that need the human, then the stream, then the day's digests and notes.
+impl table::Row for Row {
+    const COLUMNS: &'static [&'static str] = &["report", "from", "state", "when", "day", "id"];
+    const STATES: &'static [&'static str] =
+        &["all", "needs you", "unread", "read", "digest", "capture"];
+    const FACETS: &'static [&'static str] = &["from"];
+    const HIDE_EMPTY: bool = true;
+    const PIN: &'static str = "id";
+    const LEAD: &'static str = "report";
+    const GLANCE: &'static [&'static str] = &["state", "when"];
+    const LEGEND: &'static [(&'static str, &'static str)] = &[
+        ("needs you", "unread, and its filer says it needs you"),
+        ("unread", "filed and not opened yet: opening it marks it read"),
+        ("read", "opened"),
+        ("digest", "a generated file, such as the briefing"),
+        ("capture", "a note of your own, pasted or dictated"),
+    ];
+    const TONES: &'static [(&'static str, Level)] = &[("needs you", Level::Warn)];
+
+    fn val(&self, col: &str) -> Val {
+        match col {
+            "report" => Val::word(self.title.text()),
+            "from" => Val::word(&self.from),
+            "state" => Val::word(self.state),
+            "when" => Val::word(&self.at),
+            "day" => Val::word(&self.date),
+            "id" => Val::word(&self.id),
+            _ => Val::None,
+        }
+    }
+
+    fn text(&self) -> String {
+        format!(
+            "{}\n{}\n{}\n{}",
+            self.title.text(),
+            self.summary.text(),
+            self.from,
+            self.id
+        )
+        .to_lowercase()
+    }
+
+    fn in_state(&self, state: &str) -> bool {
+        self.state == state
+    }
+}
+
 /// A section of the Today inner tab, its id the layout's.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct Section {
@@ -170,15 +223,71 @@ pub fn read(runner: &dyn Runner, today: &str) -> Result<View, String> {
     Ok(build(&list(runner, None)?, today))
 }
 
+/// What Today's four sections keep, and what Archive does: every file is in exactly one of them.
+fn is_needs(e: &Entry) -> bool {
+    e.stream && e.needs_you && e.unread()
+}
+fn is_stream(e: &Entry) -> bool {
+    e.stream && e.is_report() && !(e.needs_you && e.unread())
+}
+fn is_digest(e: &Entry, today: &str) -> bool {
+    e.date == today && e.kind == "digest"
+}
+fn is_capture(e: &Entry, today: &str) -> bool {
+    e.date == today && e.kind == "capture"
+}
+fn is_archived(e: &Entry, today: &str) -> bool {
+    e.date != today && !(e.is_report() && e.stream)
+}
+
+/// The tab's two tables, whole: Today's rows (needs you, the stream, the day's digests and notes,
+/// in that order) and every archived file, newest day first. [`View`] is their summary.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Lists {
+    pub today: Vec<Row>,
+    pub archive: Vec<Row>,
+}
+
+/// The tab as of `today` with its lists: the view and its two tables from one read.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Read {
+    pub view: View,
+    pub lists: Lists,
+}
+
+pub fn read_lists(runner: &dyn Runner, today: &str) -> Result<Read, String> {
+    let all = list(runner, None)?;
+    Ok(Read {
+        view: build(&all, today),
+        lists: lists(&all, today),
+    })
+}
+
+pub fn lists(all: &[Entry], today: &str) -> Lists {
+    let kept = |keep: &dyn Fn(&Entry) -> bool| -> Vec<Row> {
+        all.iter().filter(|e| keep(e)).map(Row::of).collect()
+    };
+    Lists {
+        today: [
+            kept(&is_needs),
+            kept(&is_stream),
+            kept(&|e| is_digest(e, today)),
+            kept(&|e| is_capture(e, today)),
+        ]
+        .concat(),
+        archive: kept(&|e| is_archived(e, today)),
+    }
+}
+
 /// The sections from the CLI's rows, which come newest day first and newest first in a day.
 pub fn build(all: &[Entry], today: &str) -> View {
     let rows = |keep: &dyn Fn(&Entry) -> bool| -> Vec<Row> {
         all.iter().filter(|e| keep(e)).map(Row::of).collect()
     };
-    let needs = rows(&|e| e.stream && e.needs_you && e.unread());
-    let stream = rows(&|e| e.stream && e.is_report() && !(e.needs_you && e.unread()));
-    let digests = rows(&|e| e.date == today && e.kind == "digest");
-    let captures = rows(&|e| e.date == today && e.kind == "capture");
+    let needs = rows(&is_needs);
+    let stream = rows(&is_stream);
+    let digests = rows(&|e| is_digest(e, today));
+    let captures = rows(&|e| is_capture(e, today));
     let unread = all.iter().filter(|e| e.stream && e.unread()).count();
     let moved = all.iter().filter(|e| !e.stream && e.unread()).count();
     let reports_today = all
@@ -188,10 +297,7 @@ pub fn build(all: &[Entry], today: &str) -> View {
     // Archive is every file Today does not show, by day: a past day's reports that left the
     // stream, and its digests and captures, so the Daily Refs line's day always has its fold.
     let mut days: Vec<Vec<&Entry>> = vec![];
-    for e in all
-        .iter()
-        .filter(|e| e.date != today && !(e.is_report() && e.stream))
-    {
+    for e in all.iter().filter(|e| is_archived(e, today)) {
         match days.last_mut() {
             Some(d) if d[0].date == e.date => d.push(e),
             _ => days.push(vec![e]),
@@ -486,6 +592,54 @@ mod tests {
             "2 reports, 1 unread"
         );
         assert_eq!(day_line_of(&all, "2026-11-01"), None);
+    }
+
+    #[test]
+    fn today_and_archive_hold_every_file_once_and_today_leads_with_what_needs_you() {
+        let all = parse(LIST).unwrap();
+        let l = lists(&all, TODAY);
+        fn ids(rows: &[Row]) -> Vec<&str> {
+            rows.iter().map(|r| r.id.as_str()).collect()
+        }
+        assert_eq!(
+            ids(&l.today),
+            [
+                "2026-11-24-ups-switch",
+                "2026-11-24-board-pass",
+                "2026-11-24-flakes",
+                "2026-11-23-yday",
+                "2026-11-24-briefing",
+                "2026-11-24-paste"
+            ]
+        );
+        assert_eq!(
+            ids(&l.archive),
+            [
+                "2026-11-23-old-digest",
+                "2026-11-10-old",
+                "2026-11-10-lost"
+            ],
+            "the archive is every day, not the first ARCHIVE_DAYS"
+        );
+        assert_eq!(l.today.len() + l.archive.len(), all.len());
+    }
+
+    #[test]
+    fn the_report_table_narrows_by_a_facet_a_chip_and_a_bare_word_and_an_id_names_one() {
+        use crate::table::View;
+        let l = lists(&parse(LIST).unwrap(), TODAY);
+        let n = |q: &str, s: &str| View::new::<Row>(q, s, "", "").apply(&l.today).len();
+        assert_eq!(n("", ""), 6);
+        assert_eq!(n("from:ar-1", ""), 1);
+        assert_eq!(n("", "needs you"), 1);
+        assert_eq!(n("", "unread"), 2, "the stream's unread, a needs-you one apart");
+        assert_eq!(n("", "read"), 1);
+        assert_eq!(n("", "digest"), 1);
+        assert_eq!(n("", "capture"), 1);
+        assert_eq!(n("flake", ""), 1, "a bare word finds a report by its title");
+        assert_eq!(n("fell", ""), 1, "and by its summary's first line");
+        assert_eq!(n("id:=2026-11-24-flakes", ""), 1);
+        assert_eq!(n("day:2026-11-23", ""), 1);
     }
 
     struct Fake {

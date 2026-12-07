@@ -1,7 +1,10 @@
-//! Daily's outbox (`#daily/outbox`): `GET /api/outbox` is `hub_core::outbox::read` (the hub TUI's reader), and
+//! Daily's outbox (`#daily/outbox`): `GET /api/outbox` is the outbox doc of `hub_core::outbox` (the hub TUI's reader), and
 //! `PUT /api/outbox {base, text}` hands the page's text to `notes outbox put --base`, the one
 //! writer. The CLI compares `base` with the file's hash under its lock, so a sweep that took
 //! lines since the page last read comes back as 409 with the current doc for the page to merge.
+//! `GET /api/outbox/handled` is the same page's "Handled today": what intake did with its lines today
+//! (`hub_core::outbox::Step`), a table on the shared table under the `h` prefix, kept in an event
+//! cache like the review's.
 //! `GET /api/outbox/review` is Flow's inbox panel (`#flow/inbox`, `hub_core::intake_review`):
 //! every line waiting in the outbox and the projects' inboxes, with its source, age, why held and
 //! triage's kept answer, as a table on the shared table (`hub_core::table`, view keys under the
@@ -15,7 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get as read;
 use axum::{Json, Router};
 use hub_core::intake_review::{self, Line, Review};
-use hub_core::outbox::{self, View};
+use hub_core::outbox::{self, Step};
 use hub_core::session_actions::{argv, System};
 use hub_core::table::{self, Keys};
 use serde::Deserialize;
@@ -41,13 +44,55 @@ pub fn routes<S: Clone + Send + Sync + 'static>() -> Router<S> {
     Router::new().route("/api/outbox", read(get).put(save))
 }
 
-pub async fn get() -> ApiResult<Json<View>> {
-    let today = chrono::Local::now().format("%Y-%m-%d").to_string();
-    tokio::task::spawn_blocking(move || outbox::read(&System, &today))
+/// The page edits the doc; the steps are `/api/outbox/handled`'s, so a save re-reads no log.
+pub async fn get() -> ApiResult<Json<Value>> {
+    tokio::task::spawn_blocking(|| outbox::doc(&System))
         .await
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map(Json)
+        .map(|doc| Json(json!({ "doc": doc })))
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
+}
+
+/// Today's intake steps, newest first, kept per day and outdated by `REVIEW_KINDS`' `outbox`
+/// (the chain event log is one of the files that kind names), so a keystroke in the search
+/// re-reads nothing and the first read after midnight is the new day's.
+pub struct StepsCache(EventCache<Vec<Step>, REVIEW_FOR_SECS, String>);
+
+impl StepsCache {
+    pub fn new(events: broadcast::Receiver<String>) -> Self {
+        StepsCache(EventCache::new(events, &REVIEW_KINDS, "outbox-steps"))
+    }
+
+    pub fn clear(&self) {
+        self.0.clear();
+    }
+
+    pub async fn steps(&self) -> std::sync::Arc<Vec<Step>> {
+        let today = chrono::Local::now().format("%Y-%m-%d").to_string();
+        self.0
+            .get(today.clone(), move || {
+                outbox::steps(&outbox::log(&System, &today))
+            })
+            .await
+            .unwrap_or_default()
+    }
+}
+
+/// Handled today's page of rows with its summary, and the day's counts (`3 filed, 1 left`) over
+/// every step, whatever the view keeps.
+fn handled_shown(steps: &[Step], k: Keys) -> Value {
+    let (mut rows, mut t) = k.view::<Step>().summary(steps);
+    table::page(&mut rows, &mut t, k.page(), hub_core::layout::page_rows("handled"));
+    json!({ "rows": rows, "table": t })
+}
+
+/// Handled today's view keys are under its `h` prefix (table.js), the same in the URL and here.
+pub async fn handled(
+    State(s): State<Shared>,
+    Query(q): Query<HashMap<String, String>>,
+) -> Json<Value> {
+    let steps = s.steps.steps().await;
+    Json(handled_shown(&steps, Keys::of(&q, "h")))
 }
 
 /// The last review read, outdated by `REVIEW_KINDS` and cleared after a write through this server.
@@ -168,6 +213,35 @@ mod tests {
             says: None,
             off: false,
         }
+    }
+
+    fn step(action: &str, to: &str, text: &str) -> Step {
+        Step {
+            ts: "2026-12-07T09:10:00-08:00".into(),
+            action: action.into(),
+            to: to.into(),
+            text: text.into(),
+            ..Step::default()
+        }
+    }
+
+    #[test]
+    fn handled_today_narrows_by_a_facet_and_a_chip_and_a_bare_word_finds_the_line() {
+        let steps = vec![
+            step("filed", "dotfiles", "fix the chip"),
+            step("left", "", "tidy stuff"),
+            step("filed", "game", "a game line"),
+        ];
+        let n = |q: &str, s: &str| {
+            let v = handled_shown(&steps, Keys { q, s, ..Keys::default() });
+            assert_eq!(v["table"]["total"], 3);
+            v["rows"].as_array().unwrap().len()
+        };
+        assert_eq!(n("", ""), 3);
+        assert_eq!(n("project:dotfiles", ""), 1);
+        assert_eq!(n("", "filed"), 2);
+        assert_eq!(n("", "left"), 1);
+        assert_eq!(n("tidy", ""), 1, "a bare word finds a step by its line");
     }
 
     #[test]
