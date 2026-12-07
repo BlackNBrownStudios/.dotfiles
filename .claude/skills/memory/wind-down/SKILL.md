@@ -132,11 +132,7 @@ notes ptask <project> --agent add "<type(area): the next action> #size/s #low"  
 notes ptask <project> add "<the next action>"           # only the human can: device run, prod, money, a decision
 ```
 
-One line, a couple of words; the wrap-up note holds the detail. From a queue item or a runner the
-add writes no row: it prints `inboxed` and exits 4, and inbox-triage files the line or joins it to
-its twin about 30s later, so it is sent, not filed. From a session the human opened, it runs the
-self-check first: it needs the priority tag, and exit 5 lists the similar open rows on both lanes;
-join the one that is this work, or rerun with `--checked <every id shown>`. Check both lanes for the same thing first and
+One line, a couple of words; the wrap-up note holds the detail. From any session or runner the add writes no row: it prints `inboxed` and exits 4, and inbox-triage files the line or joins it to its twin about 30s later, so it is sent, not filed (while triage is off the add files the row itself, so give it a priority tag). Check both lanes for the same thing first and
 skip the add if it is already there. A follow-up nobody asked for is `#low`; a full board does not hold it. Skip it entirely when the session has no
 meaningful next step. "Pull the main checkout" is not a task: do it, or say it in the note.
 

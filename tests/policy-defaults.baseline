@@ -118,7 +118,6 @@
 .local/lib/mem0.sh MEM0_TIMEOUT
 .local/lib/mem0.sh MEM0_TRIES
 .local/lib/origin-repo.sh GIT_CONFIG_COUNT
-.local/lib/plan-phases.sh PLAN_JOBS
 .local/lib/prom.sh PROM_TIMEOUT
 .local/lib/prom.sh PROM_TIMEOUT
 .local/lib/say.sh SAY_COLOR
@@ -128,7 +127,6 @@
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
 .local/lib/say.sh SAY_QUIET
-.local/lib/session-outcomes.sh GIT_CONFIG_COUNT
 .local/lib/session-outcomes.sh SO_FORGEJO_GATE_WAIT
 .local/lib/session-outcomes.sh SO_REWORK_DAYS
 .local/lib/session-outcomes.sh SO_REWORK_VERIFY_DAYS
@@ -359,7 +357,6 @@
 .local/src/fleet-dispatch/lib/pass.sh PASS_MARK
 .local/src/fleet-dispatch/lib/pass.sh PASS_STARTED
 .local/src/fleet-dispatch/lib/pass.sh PICK_FULL
-.local/src/fleet-dispatch/lib/pass.sh PLAN_TAGGED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
 .local/src/fleet-dispatch/lib/pass.sh STARTED
@@ -552,11 +549,8 @@
 .local/src/hub-core/src/flake.rs DEFAULT_FALSE_RED_BUDGET
 .local/src/hub-core/src/flake.rs DEFAULT_FALSE_RED_DAYS
 .local/src/hub-core/src/flake.rs DEFAULT_LIFT_BOUND
-.local/src/hub-core/src/flake.rs KEEP_FLIPS
 .local/src/hub-core/src/flake.rs WILSON_Z
 .local/src/hub-core/src/flake_read.rs FLAKE_STALE_SECS
-.local/src/hub-core/src/flake_watch.rs FRESH_SECS
-.local/src/hub-core/src/flake_watch.rs MAX_ROWS
 .local/src/hub-core/src/flake_watch.rs TOP_FLIPPERS
 .local/src/hub-core/src/fleet.rs ACTIVITY_TAIL
 .local/src/hub-core/src/fleet.rs CALLS_TAIL
@@ -669,7 +663,6 @@
 .local/src/hub-core/src/session_actions.rs STOP_WAIT_SECS
 .local/src/hub-core/src/session_page.rs COUNTED
 .local/src/hub-core/src/session_table.rs ENDED_DAYS
-.local/src/hub-core/src/settings_live.rs PAUSE_OLD_SECS
 .local/src/hub-core/src/settings_live.rs REASON_MAX
 .local/src/hub-core/src/settings_live/tests.rs NOW
 .local/src/hub-core/src/sheet_view.rs NEXT_MAX
@@ -805,7 +798,6 @@
 .local/src/notes-cli/src/project_tasks/proposed.rs DROPPED_DAYS
 .local/src/notes-cli/src/project_tasks/similar.rs EPIC_MIN_SIMILAR
 .local/src/notes-cli/src/project_tasks/similar.rs EPIC_SHORTLIST_TOP
-.local/src/notes-cli/src/project_tasks/similar.rs EXIT_SHORTLIST
 .local/src/notes-cli/src/project_tasks/similar.rs MIN_SIMILAR
 .local/src/notes-cli/src/project_tasks/similar.rs NEAR_DUP
 .local/src/notes-cli/src/project_tasks/similar.rs SHORTLIST_TOP

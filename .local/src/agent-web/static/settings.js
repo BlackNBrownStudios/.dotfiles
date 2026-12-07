@@ -1,6 +1,6 @@
 "use strict";
-// The Settings tab, in six inner tabs, each drawn and read only while it shows. Fleet, Intake and
-// Projects are the registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
+// The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet and Projects
+// are the registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it. A
 // locked row (a safety switch) opens to its reason, file and rule with no editor; a who: human row
 // carries a human pill. A row opens to its editor (typed by the registry), how long it lasts (until
@@ -8,11 +8,11 @@
 // asked. Each write posts /api/settings/set or /end, which audit it as agent-web; the server's own
 // words come back on a refusal. A standing override older than the page's stale days is flagged, and
 // Promote (the action table's `promote`) opens the PR that makes it the default.
-// Intake holds the gates on new agent rows: the daily and queue caps, and each project's own intake
-// and inbox beside the rows its cap admitted and refused today (`notes ingest cap`). The fleet switch
-// is the intake stage's hold (`agent-hold set intake`), set on Switches.
+// Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
+// Flow's intake link (flow-intake.js) from this page's read, with these editors; while Flow shows,
+// settingsRender repaints that panel.
 // Projects holds each project's dispatch, share and focus. A project switch
-// posts /api/settings/project, which `notes projects` writes. Apps is home-config's app flags.
+// posts /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches and Watches are settings-live.js.
 
 // The overrides file pushes (watcher.rs SETTINGS_EVENT), so the poll is only the stale-days clock.
@@ -20,15 +20,10 @@ const SETTINGS_REFRESH_MS = 300e3;
 // Spans a setting may last from now, in seconds; "" is a standing override and "until" opens the from and until fields.
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
 const SETTINGS_SOURCE = { override: "ok", window: "warn", unreadable: "bad", default: "muted" };
-// The inner tabs each source feeds: the registry, and settings-live.js's switches. Apps reads its own.
-const SETTINGS_REG = ["fleet", "intake", "projects"], SETTINGS_LIVE = ["switches", "watches"];
+// The inner tabs each source feeds: the registry, and settings-live.js's switches.
+const SETTINGS_REG = ["fleet", "projects"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
-
-// Apps: the flags of home-config's apps on Forgejo master (/api/settings/apps). A flip is a
-// commit that Flux rolls out, so its row says pending until the cluster holds the value; a flag that
-// guards auth or compliance asks to be confirmed first. PMP's own in-app flags are a link.
-const sapps = { data: null, err: null, msg: {}, busy: "" };
 
 const sset = {
   data: null, err: null,
@@ -90,7 +85,7 @@ function settingsSchedule(it) {
     return `<tr><td class="n">${esc(r.value)}</td><td>${esc(r.from)}</td><td>${esc(r.until)}</td><td>${esc(r.by)}</td>` +
       `<td class="${r.state === "In force" ? "ok" : "muted"}">${esc(r.state)}</td><td>${end}</td></tr>`;
   }).join("");
-  return `<div class="panel scroll"><table class="tbl"><tr><th class="n" data-role="lead">value</th><th data-role="glance">from</th><th data-role="glance">until</th><th>by</th><th data-role="glance">state</th><th></th></tr>${rows}</table></div>`;
+  return tblPanel(`<tr><th class="n" data-role="lead">value</th><th data-role="glance">from</th><th data-role="glance">until</th><th>by</th><th data-role="glance">state</th><th></th></tr>`, rows);
 }
 
 function settingsHistory(it) {
@@ -99,8 +94,8 @@ function settingsHistory(it) {
   if (h === "loading") return `<div class="muted">Reading the history...</div>`;
   if (h.err) return errPanel(h.err);
   if (!h.rows.length) return `<div class="muted">No change has been made to ${esc(it.key)} with settings.</div>`;
-  return `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">when</th><th>by</th><th>what</th></tr>` +
-    h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`).join("") + `</table></div>`;
+  return tblPanel(`<tr><th data-role="lead">when</th><th data-role="glance">by</th><th data-role="glance">what</th></tr>`,
+    h.rows.map((e) => `<tr><td class="n">${esc(e.at)}</td><td class="muted">${esc(e.by)}</td><td class="wrap">${esc(shownFull(e.what))}</td></tr>`));
 }
 
 // Who may set a key, as its registry row says (settings.md, "Who may set a key").
@@ -167,43 +162,12 @@ function settingsProjects(g) {
   }).join("");
   const msg = sset.msg["p:"];
   return secHead("set-projects", "Projects", g.rows.length) +
-    `<div class="panel scroll">${errPanel(msg, { id: "set-msg-projects" })}<table class="tbl"><tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
-    `<th title="off: dispatch starts none of its rows">dispatch</th>` +
-    `<th title="the most of the starts dispatch gives it">share</th><th title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>${rows}</table>` +
-    `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are under Intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div></div>`;
-}
-
-// ---- Intake: every gate on new agent rows ----
-
-const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
-
-// Each project's own intake and inbox picks beside the rows its cap admitted and refused today.
-function settingsIntakeProjects(d, ik) {
-  const g = d.projects;
-  if (g.error) return errPanel(g.error, { card: true });
-  const by = new Map((ik.rows || []).map((r) => [r.project, r]));
-  const rows = g.rows.map((r) => {
-    const n = by.get(r.name) || { admitted: 0, refused: 0 };
-    return `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
-      settingsToggle(r, "intake", ["open", "paused"]) +
-      settingsToggle(r, "inbox", ["on", "off"]) +
-      `<td class="n">${n.admitted}</td><td class="n${n.refused ? " warn" : ""}">${n.refused}</td></tr>`;
-  }).join("");
-  return `<div class="panel scroll">${errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" })}<table class="tbl"><tr><th data-role="lead">project</th>` +
-    `<th title="paused: the board takes no new agent row, only your own words">intake</th>` +
-    `<th title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
-    `<th title="new agent rows its cap admitted today">admitted</th><th title="new agent rows its cap or its pause refused today">refused</th></tr>${rows}</table>` +
-    `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes ingest cap</code> counts the rows.</div></div>`;
-}
-
-function settingsIntake(d) {
-  const ik = d.intake || { error: null, rows: [], admitted: 0, refused: 0 };
-  const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  const caps = items.map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
-  const today = ik.error ? `<div class="set-row"><span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span></div>` : "";
-  const fleet = `<div class="muted fold">Every board at once: the intake hold, <code>agent-hold set intake</code>, or Switches with resource <code>intake</code>. Only the person's own words (<code>--want</code>) and work already on the board pass while it is held.</div>`;
-  return secHead("set-intake", "Intake", d.projects.error ? null : d.projects.rows.length) +
-    `<div class="panel">${today}${caps}${fleet}</div>` + settingsIntakeProjects(d, ik);
+    tblPanel(`<tr><th data-role="lead">project</th><th data-role="glance">stage</th>` +
+    `<th data-named title="off: dispatch starts none of its rows">dispatch</th>` +
+    `<th data-named title="the most of the starts dispatch gives it">share</th><th data-named title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>`, rows, "", {
+      lead: errPanel(msg, { id: "set-msg-projects" }),
+      tail: `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are on Flow, intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div>`,
+    });
 }
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
@@ -221,33 +185,7 @@ async function settingsPromote(key) {
   settingsRefresh();
 }
 
-const APPS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
-
-function appsFlag(a, f) {
-  const key = `${a.app}/${f.name}`, busy = sapps.busy === key;
-  const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
-    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || sapps.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
-  return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
-    (sapps.msg[key] ? `<tr><td colspan="4">${errPanel(sapps.msg[key])}</td></tr>` : "");
-}
-
-function appsApp(a) {
-  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), APPS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
-  const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
-    `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">flag</th><th>value</th><th>gates</th><th></th></tr>${a.items.map((f) => appsFlag(a, f)).join("")}</table></div>`;
-  return cfold("app:" + a.app, sum, `<div class="sdet">${inner}</div>`, sset.open);
-}
-
-function appsBody(d) {
-  if (!d) return readPanel(sapps.err, "Reading the app flags...");
-  const stale = sapps.err ? errPanel(`The last read failed, these are from an earlier one: ${sapps.err}`, { card: true }) : "";
-  if (d.error) return secHead("set-apps", "Apps", 0) + errPanel(d.error, { card: true });
-  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
-  return secHead("set-apps", "Apps", d.apps.length) + stale +
-    `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
-    `${d.apps.map(appsApp).join("")}${links}</div>`;
-}
-
+// The intake groups are Flow's (flow-intake.js).
 function settingsBody(d) {
   return settingsTally(d) + d.groups.filter((g) => g.inner !== "intake").map((g) =>
     secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("");
@@ -264,45 +202,26 @@ const settingsFocus = () => {
 
 // The strip, the toast, and the one inner tab that shows; the others are drawn when they show.
 function settingsRender() {
+  if (st.tab === "flow") { intakePaint(); return; }
   const el = $("settings");
   if (!el || st.tab !== "settings") return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
-    : (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)) + (sset.err ? errPanel(sset.err, { card: true }) : ""));
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
-    intake: () => innerWrap("settings", "set-intake", reg(settingsIntake)),
     projects: () => innerWrap("settings", "set-projects", reg((d) => settingsProjects(d.projects))),
-    apps: () => innerWrap("settings", "set-apps", appsBody(sapps.data)),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
   };
-  paint(el, innerStrip("settings") + settingsToast() + parts[settingsPart()](), sset.open);
+  paint(el, innerStrip("settings") + pageHead("", "Settings") + settingsToast() + parts[settingsPart()](), sset.open);
   if (f) el.querySelector(f[0])?.focus();
 }
 
-// Apart from the registry read: Forgejo and the cluster are slower than the overrides file, and a slow or failing one never holds the other.
-const appsRefresh = coalesce(async () => {
-  try { sapps.data = await api("/api/settings/apps"); sapps.err = null; } catch (e) { sapps.err = e.message; }
-  settingsRender();
-});
 const settingsRefresh = coalesce(async () => {
   try { sset.data = await api("/api/settings"); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
 });
-
-// A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
-async function appsFlip(key, to) {
-  const [app, name] = key.split("/"), it = sapps.data?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
-  if (!it) return;
-  if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
-  sapps.busy = key; sapps.msg[key] = "";
-  settingsRender();
-  try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
-  catch (e) { sapps.msg[key] = e.message; }
-  sapps.busy = "";
-  appsRefresh();
-}
 
 async function settingsHistoryLoad(key) {
   sset.hist[key] = "loading";
@@ -373,21 +292,21 @@ const settingsOnEdit = (e) => {
 };
 $("settings").addEventListener("input", settingsOnEdit);
 $("settings").addEventListener("change", settingsOnEdit);
-$("settings").addEventListener("click", (e) => {
+// Flow's intake panel (flow-intake.js) takes these same handlers.
+function settingsOnClick(e) {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
   if (b.dataset.pp) settingsProjectSet(b.dataset.pp, b.dataset.pf, b.dataset.pv);
-  else if (b.dataset.flip) appsFlip(b.dataset.flip, b.dataset.to);
   else if (b.dataset.set) settingsSend(b.dataset.set);
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
   else if (b.dataset.hist) settingsHistoryLoad(b.dataset.hist);
   else if (b.dataset.promote) settingsPromote(b.dataset.promote);
-});
+}
+$("settings").addEventListener("click", settingsOnClick);
 
 // Each source is read while an inner tab it feeds shows, and its poll stops once none does.
 const pollSettings = poll("settings", settingsRefresh, SETTINGS_REFRESH_MS, () => settingsShows(SETTINGS_REG));
-const pollApps = poll("settings", appsRefresh, SETTINGS_REFRESH_MS, () => settingsShows(["apps"]));
-const settingsRead = () => (settingsShows(SETTINGS_LIVE) ? pollSettingsLive : settingsShows(["apps"]) ? pollApps : pollSettings)();
+const settingsRead = () => (settingsShows(SETTINGS_LIVE) ? pollSettingsLive : pollSettings)();
 TABS.settings = {
   show() { settingsRender(); settingsRead(); },
   inner() { this.show(); },

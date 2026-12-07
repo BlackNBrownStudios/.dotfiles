@@ -8,7 +8,7 @@
   "ask_session": {
    "why": "An ask carries the id of the session that filed it, so the pending-ask check, the panel and the answer know whose it is; a session never holds another's ask.",
    "modes": {
-    "headless": "a headless run holds no ask of its own: its question files with requeue --ask and holds the item, which answer_reaches_work proves",
+    "headless": "a headless run holds no ask of its own: its question files with agent-ask post --task and reap puts the item behind it, on its board row or in waiting/, which answer_reaches_work proves",
     "interactive": [
      {
       "file": "tests/integ/ask_hooks.bats",

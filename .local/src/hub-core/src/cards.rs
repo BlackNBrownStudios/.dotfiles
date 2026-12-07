@@ -9,6 +9,9 @@ use crate::home::Level;
 use crate::links::Link;
 use crate::reading::NO_DATA;
 
+mod health;
+pub use health::health;
+
 /// How many "where to look first" rows a card shows; the rest are on its tab.
 pub const SHOWN_FIRST: usize = 3;
 
@@ -184,12 +187,15 @@ impl Card {
     }
 }
 
-/// The tab a card id opens: Needs you and Main red are Home's own lists, Done today is the
-/// queue's done items (the Flow tab) and Health the Infra tab; CI is `ci`, the retired tab name that lands on
-/// Infra's Runners tab (`layout::RETIRED`, `layout::section`); every other card is its tab's.
+/// The tab a card id opens, always on the card's own site (`an_overview_card_opens_a_tab_on_its_own_site`):
+/// Needs you is Home's own list, Done today is the queue's done items (the Flow tab), Health the
+/// Infra tab; CI and Main red are `ci`, the retired tab name that lands on Infra's Runners tab
+/// (`layout::RETIRED`, `layout::section`); every other card is its tab's.
 fn opens(id: &str) -> &str {
     match id {
-        "needs" | "red" => "home",
+        "needs" => "home",
+        // A red nightly is CI's, on the ops site, like the CI card.
+        "red" => "ci",
         "done" | "queue" => "flow",
         "health" => "infra",
         tab => tab,
@@ -225,6 +231,28 @@ fn row(text: impl Into<String>, sub: impl Into<String>, level: Level, link: Opti
         level,
         link,
     }
+}
+
+/// The Sessions card with the state document's unread machines (`session_table::silent`) named
+/// first: their sessions are in no row, so with no live row at all it has no count to show, never
+/// a 0 (dashboards.md rule 6). A list and not `error`, which would drop the count of every machine
+/// that did answer from the figures (`widget_doc::figures`) while one laptop sleeps.
+fn with_unread(mut c: Card, silent: &[String]) -> Card {
+    if silent.is_empty() {
+        return c;
+    }
+    let rows = silent.iter().map(|s| row(s, "", Level::Warn, None));
+    let head = "Missing machines".into();
+    let rows = rows.collect();
+    c.lists.insert(0, Rows { head, rows });
+    if c.level != Level::Red {
+        c.level = Level::Warn;
+    }
+    if c.big == "0" {
+        c.big = "-".into();
+        c.parts.clear();
+    }
+    c
 }
 
 /// Sessions: the live sessions by fleet-sessions bucket, need-you first.
@@ -300,8 +328,7 @@ pub fn sessions(rows: &[crate::session_table::SessionRow]) -> Card {
 /// running items, the ones parked on a PR and the next to start (`bar::ready`, in start order), each
 /// `SHOWN_FIRST` rows, then Flow (`queue_verdict`): the head verdict, then the item a hold keeps
 /// waiting and each other exception, each with its Do, worst first, uncapped; the card wears the
-/// worst. The waybar queue chip lays this card out from summary/cards, and the Queue tabs draw the
-/// same lines, so the three agree.
+/// worst. The hub and web Queue tabs draw these lines, so they agree.
 pub fn queue(
     q: &crate::queue::Queue,
     pipeline: Option<&Result<Option<crate::pipeline::Pipeline>, String>>,
@@ -325,9 +352,9 @@ pub fn queue(
         running + review + on_deck.map_or(queued, |n| n as usize),
         0,
         0,
-    )
-    .part("Running", running, Level::Ok)
-    .part("On a PR", review, Level::Ok);
+    );
+    // Running and On a PR are the Home head's (chain `running` and `review`): the card keeps the
+    // rows behind them (the Running and On a PR lists), not the count a second time.
     // The On deck and Held parts are what waybar's Q: sums, so with no stats they are absent and Q: says -,
     // never the queued count the headline falls back to.
     if let (Some(d), Some(h)) = (on_deck, held) {
@@ -702,69 +729,6 @@ fn done_deploys(
     }
 }
 
-/// Health: the machines Prometheus reads, the System domains (`cc:domain_status`,
-/// `Infra::domains`) the waybar health chip and the phone's System line show, and fleet-bench's
-/// vitals. CI is its own card (`ci`). It opens the Infra tab.
-pub fn health(i: &crate::infra::Infra) -> Card {
-    const COUNTED: &str = "machines with a reading and the cc:domain_status domains from \
-         Prometheus, a domain down turning the card red; vitals are fleet-bench's KPIs against their targets";
-    if !i.ok {
-        return Card::failed(
-            "health",
-            "Health",
-            COUNTED,
-            i.error
-                .clone()
-                .unwrap_or("Prometheus did not answer".into()),
-        );
-    }
-    let up = i.machines.iter().filter(|m| m.state == "up").count();
-    let unread = i.machines.iter().filter(|m| m.state == NO_DATA).count();
-    let (d_down, d_warn, d_up) = i.domains();
-    let mut c = Card::new("health", "Health", COUNTED)
-        .bar(up, i.machines.len() - up - unread, unread)
-        .part("Domains down", d_down, lvl(d_down, Level::Red))
-        .part("Domains warn", d_warn, lvl(d_warn, Level::Warn))
-        .part("Domains up", d_up, Level::Ok);
-    if let Some(v) = crate::vitals::read(i) {
-        let level = if v.rows.is_empty() {
-            Level::Nodata
-        } else if v.all_ok {
-            Level::Ok
-        } else {
-            Level::Warn
-        };
-        c = c.part("Vitals", v.tally(), level);
-        if level == Level::Warn && c.level == Level::Ok {
-            c.level = Level::Warn;
-        }
-    }
-    if d_down > 0 {
-        c.level = Level::Red;
-    }
-    c.big = format!("{up} of {}", i.machines.len());
-    c.unit = "machines up".into();
-    let machines = i.machines.iter().filter(|m| m.state != "up").map(|m| {
-        let level = if m.state == NO_DATA {
-            Level::Red
-        } else {
-            Level::Warn
-        };
-        row(
-            m.host.clone(),
-            m.state.clone(),
-            level,
-            Some(Link::to(crate::links::Kind::Machine, m.host.clone())),
-        )
-    });
-    let domains = i
-        .health()
-        .into_iter()
-        .filter(|d| d.level == Level::Red)
-        .map(|d| row(d.name, "domain down", Level::Red, None));
-    c.first(machines.chain(domains).collect::<Vec<_>>())
-}
-
 /// CI: the jobs running now and the ones waiting, from the CI glance the bar's `CI run N wait N`
 /// and the phone's CI row read, the runners up of the roster, the queued jobs no runner takes
 /// and what is stuck. Red only on a runner down, a job no runner takes or a stuck run
@@ -881,14 +845,11 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty())
         .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
-    let errors: Vec<_> = k.errors.iter().cloned().chain(fc.why.clone()).collect();
-    if !errors.is_empty() {
-        c.error = Some(errors.join("; "));
-    }
+    c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
         c.level = Level::Nodata;
-    } else if !k.errors.is_empty() && c.level == Level::Ok {
+    } else if !k.card_errors.is_empty() && c.level == Level::Ok {
         c.level = Level::Warn;
     }
     c.list(
@@ -899,6 +860,18 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
             .chain(top_session(k))
             .collect::<Vec<_>>(),
     )
+}
+
+/// What the Costs card names as unread: its own sources' errors (`card_errors`) and a fleet cost
+/// that could not be read. A `fleet-bench models` parse error belongs to the tab, not here.
+fn costs_error(k: &crate::costs::Costs, fc: &crate::fleet_cost::FleetCost) -> Option<String> {
+    let errors: Vec<_> = k
+        .card_errors
+        .iter()
+        .chain(&fc.why)
+        .map(String::as_str)
+        .collect();
+    (!errors.is_empty()).then(|| errors.join("; "))
 }
 
 /// The session that spent the most in the last 24h, from the live fleet-cost session rows: burn
@@ -1106,7 +1079,7 @@ pub fn projects(p: &crate::projects::Projects) -> Card {
 pub fn board(f: &crate::tasks::Feed) -> Card {
     use crate::tasks::Row;
     let today = f.today.as_str();
-    let open = f.unheld_rows();
+    let open = f.counted_rows();
     let doing = |r: &Row| r.state == "doing";
     // Where a row ranks among the places to look: late (started or not, it is still late), then
     // asked for and not started, then Now and Next not started; None is not a place to look.
@@ -1125,7 +1098,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     };
     let looked: Vec<_> = open.iter().map(|r| (*r, look_at(r))).collect();
     let at = |l: Level| looked.iter().filter(|(_, x)| *x == Some(l)).count();
-    let Some(t) = f.totals else {
+    let Some(t) = &f.totals else {
         return Card::failed(
             "board",
             "Board",
@@ -1138,7 +1111,7 @@ pub fn board(f: &crate::tasks::Feed) -> Card {
     let mut c = Card::new(
         "board",
         "Board",
-        "open tasks on every sheet, human, agent and playtest (notes board), never an epic or a row held to a later date; requested is asked \
+        "open tasks on every sheet, human and agent (notes board), never an epic, a parked agent row or a row held to a later date, so it is the bar's A + H; requested is asked \
          for and not started, late is past its due day; sprint is the \
          release windows' rows still open of the rows they hold, left out when none is recorded",
     )
@@ -1208,6 +1181,8 @@ pub type Got<'a, T> = Option<Result<&'a T, &'a str>>;
 #[derive(Default)]
 pub struct Reads<'a> {
     pub sessions: Got<'a, [crate::session_table::SessionRow]>,
+    /// The machines `sessions` has no rows of (`session_table::silent`).
+    pub silent: &'a [String],
     pub board: Got<'a, crate::tasks::Feed>,
     pub queue: Got<'a, crate::queue::Queue>,
     /// The project of each PR merged today (`phone::merged_today`); None with no day-log record.
@@ -1223,9 +1198,10 @@ pub struct Reads<'a> {
     pub projects: Got<'a, crate::projects::Projects>,
 }
 
-/// Needs you: Home's list, oldest first. The count and the kind split are Home's own
-/// (`Home::waiting`, `Home::split`), the same numbers the phone, the badge and the briefing show.
-pub fn needs(home: &crate::home::Home, now: i64) -> Card {
+/// Needs you: a count of Home's Needs you, which stays the one list of asks: the card links
+/// there and lists no copy. The count and the kind split are Home's own (`Home::waiting`,
+/// `Home::split`), the same numbers the phone, the badge and the briefing show.
+pub fn needs(home: &crate::home::Home) -> Card {
     let count = home.waiting().count;
     let mut c = Card::new(
         "needs",
@@ -1251,29 +1227,7 @@ pub fn needs(home: &crate::home::Home, now: i64) -> Card {
             c.level = Level::Warn;
         }
     }
-    let mut old: Vec<&crate::home::Need> = home.needs.iter().collect();
-    old.sort_by_key(|n| n.since.unwrap_or(i64::MAX));
-    c.list(
-        "Oldest",
-        old.into_iter().map(|n| {
-            let waited = n
-                .since
-                .map(|t| agent_core::fmt::age(now - t))
-                .unwrap_or_default();
-            let sub = [waited.as_str(), n.project.trim_start_matches('.')]
-                .iter()
-                .filter(|s| !s.is_empty())
-                .copied()
-                .collect::<Vec<_>>()
-                .join(" ");
-            row(
-                crate::text::cap(&n.text, 60),
-                sub,
-                Level::Warn,
-                Some(n.link()),
-            )
-        }),
-    )
+    c
 }
 
 /// Main red: the repos whose nightly on main is red.
@@ -1300,24 +1254,110 @@ pub fn main_red(home: &crate::home::Home) -> Card {
     )
 }
 
-/// Home's card order on every surface. Needs you and Main red lead the widgets, and Needs you the
-/// web Home (agent-web `cards::page`, where Main red is Needs you's red rows); the TUI Home has
-/// both as its Needs you list, so it draws `grid`, the rest of this list.
+/// The card order on every surface. Needs you and Main red lead the widgets; Home draws only its
+/// site's cards of it (`home`): Needs you, Board and Projects on the web, Board and Projects in
+/// the TUI, whose Needs you is its list. After Needs you and Health the cards follow the work
+/// chain, board to done (`chain.rs`, the Home head's order).
 pub const ORDER: &[&str] = &[
     "needs",
     "red",
-    "done",
     "health",
-    "ci",
-    "sessions",
-    "queue",
     "board",
+    "queue",
+    "sessions",
+    "ci",
+    "done",
     "alerts",
     "costs",
     "releases",
     "schedules",
     "projects",
 ];
+
+/// The Overview section each card sits in, a site id from `layout::SITES` (the Overview shows each
+/// site's headline cards as that site's section, linking down to it). One row per `ORDER` card,
+/// so a section is a filter of the one order and never a second list; the hostnames stay in
+/// home-config `config/sites.yaml`.
+pub const SECTION: &[(&str, &str)] = &[
+    ("needs", "work"),
+    ("red", "ops"),
+    ("health", "ops"),
+    ("board", "work"),
+    ("queue", "agents"),
+    ("sessions", "agents"),
+    ("ci", "ops"),
+    ("done", "agents"),
+    ("alerts", "ops"),
+    ("costs", "agents"),
+    ("releases", "ops"),
+    ("schedules", "ops"),
+    ("projects", "work"),
+];
+
+/// The Overview section `card` sits in, or none for an id no card has.
+pub fn section(card: &str) -> Option<&'static str> {
+    SECTION
+        .iter()
+        .find(|(c, _)| *c == id(card))
+        .map(|(_, s)| *s)
+}
+
+/// The cards in Overview section `site`, in `ORDER`.
+pub fn in_section(site: &str) -> impl Iterator<Item = &'static str> + '_ {
+    ORDER
+        .iter()
+        .copied()
+        .filter(move |c| section(c) == Some(site))
+}
+
+/// The Overview's sections, in page order: Work, Agents, Ops, each its site's headline cards, every
+/// card opening its tab on its own host.
+pub const OVERVIEW: [&str; 3] = ["work", "agents", "ops"];
+
+/// One Overview section: its site id from `layout::SITES`, its title, and its cards.
+#[derive(Clone, Debug, Serialize)]
+pub struct Section {
+    pub site: &'static str,
+    pub title: &'static str,
+    pub cards: Vec<Card>,
+}
+
+/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards from
+/// `SECTION`, red first, then amber and no data, then green (dashboards rule 4), `ORDER` within a
+/// level. A card `all` lacks is left out, never drawn empty.
+pub fn overview(all: Vec<Card>) -> Vec<Section> {
+    let rank = |l: &Level| match l {
+        Level::Red => 0,
+        Level::Warn | Level::Nodata => 1,
+        Level::Ok => 2,
+    };
+    OVERVIEW
+        .iter()
+        .map(|site| {
+            let mut cards: Vec<Card> = in_section(site)
+                .filter_map(|id| all.iter().find(|c| c.tab == id).cloned())
+                .collect();
+            cards.sort_by_key(|c| rank(&c.level));
+            Section {
+                site,
+                title: crate::layout::site(site).map_or(site, |s| s.title),
+                cards,
+            }
+        })
+        .collect()
+}
+
+/// The cards Home draws from `all`, in its order: only those in Home's own site's Overview section
+/// (`SECTION`), so the work site's page holds work's headline cards and every other site's cards
+/// stay on the Overview and that site's tabs. Main red is an ops card, so the page leaves it out.
+pub fn home(all: Vec<Card>) -> Vec<Card> {
+    let Some(home) = crate::layout::resolve("home") else {
+        return Vec::new();
+    };
+    all.into_iter()
+        .filter(|c| section(c.tab) == Some(home.site))
+        .collect()
+}
 
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
 /// (`layout.rs` holds the retired tab names beside this).
@@ -1372,12 +1412,14 @@ pub fn grid(r: &Reads) -> Vec<Card> {
         ),
     };
     vec![
-        done_today,
         one(r.infra, "health", "Health", health),
-        one(r.infra, "ci", "CI", ci),
-        one(r.sessions, "sessions", "Sessions", sessions),
-        one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
         one(r.board, "board", "Board", board),
+        one(r.queue, "queue", "Queue", |q| queue(q, r.pipeline, r.now)),
+        one(r.sessions, "sessions", "Sessions", |s| {
+            with_unread(sessions(s), r.silent)
+        }),
+        one(r.infra, "ci", "CI", ci),
+        done_today,
         one(r.alerts, "alerts", "Alerts", alerts),
         one(r.costs, "costs", "Costs", costs),
         one(r.releases, "releases", "Releases", releases),

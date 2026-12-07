@@ -389,20 +389,39 @@ pub fn machine_profile(runner: &dyn Runner) -> String {
 
 /// The projects a task may be queued for, through the registry: a `paths` value agent-queue
 /// takes as `--project` (`queue::is_slug`), less the work projects a machine on profile
-/// `machine` does not list.
-pub fn queueable(reg: &project_map::Registry, machine: &str) -> Vec<String> {
+/// `machine` does not list, and less `drafts` ([`draft_names`]).
+pub fn queueable(reg: &project_map::Registry, machine: &str, drafts: &[String]) -> Vec<String> {
     let mut names = reg.path_projects();
-    names.retain(|p| crate::queue::is_slug(p) && reg.project_visible(p, machine));
+    names.retain(|p| {
+        crate::queue::is_slug(p) && reg.project_visible(p, machine) && !drafts.contains(p)
+    });
+    names
+}
+
+/// The project names whose every card is a `draft`, whose rows dispatch never starts past
+/// `chore(stage)` (stages.md): no picker that files or queues work offers one. A name with one
+/// card past draft under another profile is kept.
+pub fn draft_names(cards: &[Card]) -> Vec<String> {
+    let mut names: Vec<String> = (cards.iter())
+        .filter(|c| c.stage == "draft")
+        .filter(|c| (cards.iter()).all(|o| o.name != c.name || o.stage == "draft"))
+        .map(|c| c.name.clone())
+        .collect();
+    names.dedup();
     names
 }
 
 /// `queueable` for this machine, from the registry at `paths::map_path()`; empty when it cannot be read,
 /// with the reason on stderr (the server's journal).
-pub fn queueable_here(runner: &dyn Runner) -> Vec<String> {
+pub fn queueable_here(runner: &dyn Runner, drafts: &[String]) -> Vec<String> {
     // The machine's profile does not change while a server runs, so notes is asked once.
     static MACHINE: std::sync::OnceLock<String> = std::sync::OnceLock::new();
     match project_map::Registry::from_path(&agent_core::paths::map_path()) {
-        Some(reg) => queueable(&reg, MACHINE.get_or_init(|| machine_profile(runner))),
+        Some(reg) => queueable(
+            &reg,
+            MACHINE.get_or_init(|| machine_profile(runner)),
+            drafts,
+        ),
         None => {
             eprintln!(
                 "queueable projects: cannot read {}",
@@ -460,8 +479,8 @@ pub struct Card {
     pub on_time: Option<OnTime>,
     /// One entry per version the open feature epics are aimed at, earliest first.
     pub versions: Vec<VersionEpics>,
-    /// The agent board's points over the last 7 days (`board_flow`); None until [`gather`] reads
-    /// the day-log records, or when none carries points.
+    /// The agent board's points over the last 7 days (`board_flow`); None until
+    /// [`build_with_flow`] joins the day-log records, or when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
 }
 
@@ -561,7 +580,10 @@ impl crate::table::Row for Card {
         "doing", "hot", "done", "7d", "pts", "pts7d", "window", "due", "pace", "run", "wait",
         "queued", "shipped", "oldest",
     ];
-    const STATES: &'static [&'static str] = &["all", "in flight", "waiting"];
+    /// `projects` first, the view the table opens on: every project but a draft, whose rows
+    /// dispatch never starts beyond its `chore(stage)` (stages.md). `drafts` is one chip away, the
+    /// Prefix+p popup's `d`, and `all` last keeps every project.
+    const STATES: &'static [&'static str] = &["projects", "in flight", "waiting", "drafts", "all"];
     const FACETS: &'static [&'static str] = &["profile", "stage", "state"];
     const LEAD: &'static str = "project";
     const GLANCE: &'static [&'static str] = &["state", "stage", "open"];
@@ -607,10 +629,16 @@ impl crate::table::Row for Card {
         }
     }
 
+    fn in_default(&self) -> bool {
+        self.stage != "draft"
+    }
+
     fn in_state(&self, s: &str) -> bool {
         match s {
-            "in flight" => self.in_flight(),
-            "waiting" => self.waiting > 0,
+            "in flight" => self.in_default() && self.in_flight(),
+            "waiting" => self.in_default() && self.waiting > 0,
+            "drafts" => !self.in_default(),
+            "all" => true,
             _ => false,
         }
     }
@@ -671,6 +699,10 @@ pub struct Projects {
     pub board_queued: Option<usize>,
     pub board_waiting: Option<usize>,
     pub board_epics: Option<usize>,
+    /// The human sheets' open rows (the feed's `totals.human`), beside `board_open`; and both
+    /// per profile (org). None and empty when the feed failed.
+    pub board_human: Option<usize>,
+    pub board_profiles: Vec<crate::tasks::ProfileTotal>,
     /// The whole agent board's points over the last 7 days, from the same day-log records as the
     /// cards' `board_7d`; None when none carries points.
     pub board_7d: Option<crate::board_flow::BoardFlow>,
@@ -682,6 +714,12 @@ impl Projects {
     /// waiting, which add up to it; `board_epics` is every project's open feature epics, which
     /// the board never counts. All `None` when the feed failed.
     pub fn set_board(&mut self, totals: Option<crate::tasks::Totals>) {
+        self.board_human = totals.as_ref().map(|t| t.human);
+        self.board_profiles = totals
+            .as_ref()
+            .map(|t| t.profiles.clone())
+            .unwrap_or_default();
+        let totals = totals.as_ref();
         self.board_open = totals.map(|t| t.agent);
         self.board_running = totals.map(|t| t.agent_running);
         self.board_queued = totals.map(|t| t.agent_queued);
@@ -994,9 +1032,8 @@ fn days_at(weight: u32, rate: u32) -> u32 {
 /// close at the project's net weight rate ([`net_rate`] over its [`Progress`]), after every row
 /// ranked ahead of it, in the sheet's order (section, then rank): the weight ahead and its own,
 /// times 28, over the net rate, rounded up, in days from `today`. An epic or a row another row
-/// names in `#of/` weighs what its children weigh, so it adds nothing and gets no day; a playtest
-/// check is no work item. A project whose net rate is at or below zero gets no day, never a
-/// guess.
+/// names in `#of/` weighs what its children weigh, so it adds nothing and gets no day. A
+/// project whose net rate is at or below zero gets no day, never a guess.
 pub fn forecast(feed: &mut Feed, stats: &[Stats], today: chrono::NaiveDate) {
     let parents: std::collections::HashSet<String> =
         feed.rows.iter().filter_map(|r| r.parent.clone()).collect();
@@ -1086,10 +1123,8 @@ pub fn build(
             };
             c.requested += usize::from(r.requested);
             // DOING and HOT count the rows OPEN counts: the open version's, in the human and
-            // agent lanes (no playtest list, nothing aimed at a later release), not yet done.
-            let counted = r.state != "done"
-                && r.lane != "playtest"
-                && (r.version.is_none() || r.version == c.version);
+            // agent lanes (nothing aimed at a later release), not yet done.
+            let counted = r.state != "done" && (r.version.is_none() || r.version == c.version);
             if counted {
                 c.doing += usize::from(r.doing());
                 c.hot += usize::from(r.hot());
@@ -1150,7 +1185,7 @@ pub fn build(
             .then_with(|| a.name.cmp(&b.name))
     });
     out.cards = cards;
-    out.set_board(feed.and_then(|f| f.totals));
+    out.set_board(feed.and_then(|f| f.totals.clone()));
     out
 }
 
@@ -1264,21 +1299,14 @@ pub fn gather() -> Projects {
     });
     let queue = Queue::from_reads(items, Ok(Default::default()));
     match stats {
-        Ok(stats) => {
-            let mut p = build(
-                &stats,
-                feed.as_ref(),
-                &state,
-                Some(&queue),
-                chrono::Utc::now(),
-            );
-            let flows = crate::board_flow::read(
-                &crate::boards::daylog_dir(),
-                chrono::Local::now().date_naive(),
-            );
-            attach_board_flow(&mut p, &flows);
-            p
-        }
+        Ok(stats) => build_with_flow(
+            &stats,
+            feed.as_ref(),
+            &state,
+            Some(&queue),
+            &board_flow(&crate::boards::daylog_dir()),
+            chrono::Utc::now(),
+        ),
         Err(e) => Projects {
             errors: vec![e],
             ..Default::default()
@@ -1286,8 +1314,29 @@ pub fn gather() -> Projects {
     }
 }
 
+/// The 7-day board flow ending today from the day-log records in `daylog`
+/// (`boards::daylog_dir`): one read per projects load, never per draw.
+pub fn board_flow(daylog: &std::path::Path) -> crate::board_flow::Flows {
+    crate::board_flow::read(daylog, chrono::Local::now().date_naive())
+}
+
+/// The cards ([`build`]) with the board's 7-day flow joined, which the Projects card's Growing
+/// part and the net7d cell read: `gather` and the hub's `App::cards` both build through this.
+pub fn build_with_flow(
+    stats: &[Stats],
+    feed: Option<&Feed>,
+    state: &Value,
+    queue: Option<&Queue>,
+    flows: &crate::board_flow::Flows,
+    now: chrono::DateTime<chrono::Utc>,
+) -> Projects {
+    let mut p = build(stats, feed, state, queue, now);
+    attach_board_flow(&mut p, flows);
+    p
+}
+
 /// Join the 7-day board flow onto the cards and the fleet.
-pub fn attach_board_flow(p: &mut Projects, flows: &crate::board_flow::Flows) {
+fn attach_board_flow(p: &mut Projects, flows: &crate::board_flow::Flows) {
     p.board_7d = flows.fleet;
     for c in &mut p.cards {
         c.board_7d = flows.of(&c.name);

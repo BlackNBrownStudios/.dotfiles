@@ -1,7 +1,7 @@
 //! The Settings tab's live switches: the fleet's state that already has a writer of its own, so the
-//! page reads it and calls that writer instead of keeping a registry row. Each pipeline stage's switch
-//! (one row per stage of the stage registry, `stage_switch`), holds (`agent-hold`), the
-//! fleet pause (`agentctl pause|resume`), the machine mode (`machine-mode`) and a Sentinel watch's
+//! page reads it and calls that writer instead of keeping a registry row. Holds (`agent-hold`, the
+//! `runners` hold included; a stage's hold is its switch on the Flow tab's connector, so Settings
+//! names it there and lists only the rest, ar-7723), the machine mode (`machine-mode`) and a Sentinel watch's
 //! pause and quarantine (`watch-companion-loop pause|resume|quarantine|unquarantine`). Each section is
 //! read on its own and carries its own error, so one unreadable store never hides the rest; a write is checked here against what was just
 //! read (a hold that exists and is not a claim, a mode the modes file lists, a watch that is there)
@@ -19,8 +19,8 @@ use crate::vocab::Level;
 
 /// How long the page's hold lasts, in hours; `agent-hold` takes at most 24.
 pub const HOLD_HOURS: [u32; 4] = [1, 4, 12, 24];
-/// A pause this old is a forgotten one: `agentctl liveness` reports it at the same age.
-pub const PAUSE_OLD_SECS: i64 = 86_400;
+/// The `hours` of a hold the human keeps until they release it (`agent-hold set --until released`).
+pub const UNTIL_RELEASED: &str = "released";
 /// The longest a reason runs, in characters.
 const REASON_MAX: usize = 200;
 /// Who the page signs a reason as when none is typed.
@@ -35,11 +35,11 @@ const QUARANTINE_OWNER: &str = "human";
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub holds: PathBuf,
-    /// agentctl's `PAUSED` flag.
-    pub pause: PathBuf,
     /// Sentinel's manifests, and the state its loop writes.
     pub watches: PathBuf,
     pub state: PathBuf,
+    /// Each watch's quarantine, in the store (`fleet::runner::quarantine_dir`).
+    pub quarantine: PathBuf,
     /// The stage registry (`agent_core::stages::file`).
     pub stages: PathBuf,
 }
@@ -47,12 +47,14 @@ pub struct Paths {
 impl Paths {
     pub fn from_env() -> Paths {
         let (watches, state) = crate::alerts::watch_dirs();
+        let home = std::env::var("HOME").unwrap_or_default();
         Paths {
             holds: holds::dir(),
-            pause: agent_core::paths::home_state_dir("AGENTCTL_STATE_DIR", "agentctl")
-                .join("PAUSED"),
             watches,
             state,
+            quarantine: crate::fleet::runner::quarantine_dir(&home, |k| {
+                std::env::var(k).unwrap_or_default()
+            }),
             stages: agent_core::stages::file(),
         }
     }
@@ -81,17 +83,9 @@ pub struct Holds {
     pub rows: Vec<HoldRow>,
     /// What a hold lasts, in hours, for the picker.
     pub hours: Vec<u32>,
-}
-
-/// agentctl's pause flag.
-#[derive(Clone, Debug, Default, PartialEq, Serialize)]
-pub struct Pause {
-    pub error: Option<String>,
-    pub paused: bool,
-    pub since: String,
-    pub reason: Shown,
-    /// `warn` once it has stood past `PAUSE_OLD_SECS`: no runner has started since.
-    pub level: &'static str,
+    /// The stage holds in force, left out of `rows`: each is its stage's switch, shown and changed on
+    /// the Flow tab's connector, so Settings names them and links there.
+    pub on_flow: Vec<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -141,7 +135,7 @@ pub struct WatchRow {
     pub can_quarantine: bool,
 }
 
-/// A red its owner has taken on: `<state>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
+/// A red its owner has taken on: `<quarantine>/<name>.quarantine`, one line `UNTIL OWNER AT WHY` that
 /// `watch-companion-loop quarantine` writes, in force while UNTIL (epoch) is ahead.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Quarantine {
@@ -164,10 +158,8 @@ pub struct Watches {
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Live {
-    /// Each stage's switch: its hold, shown and set per stage.
-    pub stages: crate::stage_switch::Stages,
+    /// The holds in force but the stages' (`Holds::on_flow`).
     pub holds: Holds,
-    pub pause: Pause,
     pub mode: Mode,
     pub watches: Watches,
 }
@@ -198,37 +190,9 @@ fn holds_of(paths: &Paths, now: i64) -> Holds {
         })
         .collect();
     Holds {
-        error: None,
         rows,
         hours: HOLD_HOURS.to_vec(),
-    }
-}
-
-/// `agentctl pause` writes `<date -Is> <reason>` to the flag; no file is no pause.
-fn pause_of(paths: &Paths, now: i64) -> Pause {
-    let text = match std::fs::read_to_string(&paths.pause) {
-        Ok(t) => t,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Pause::default(),
-        Err(e) => {
-            return Pause {
-                error: Some(format!("{}: {e}", paths.pause.display())),
-                ..Pause::default()
-            }
-        }
-    };
-    let line = text.lines().next().unwrap_or("").trim();
-    let (stamp, reason) = line.split_once(' ').unwrap_or((line, ""));
-    let since = crate::fleet::ts(stamp);
-    Pause {
-        error: None,
-        paused: true,
-        since: since.map_or("an unreadable time".into(), at),
-        reason: Shown::note(reason.trim()),
-        level: if since.is_none_or(|s| now - s >= PAUSE_OLD_SECS) {
-            "warn"
-        } else {
-            "ok"
-        },
+        ..Holds::default()
     }
 }
 
@@ -262,11 +226,11 @@ fn names(dir: &Path, ext: &str) -> Result<Vec<String>, String> {
     Ok(out)
 }
 
-/// The quarantine on `name` still in force at `now`, or none: a missing file is none, a past UNTIL
-/// is none (the loop removes the file on its next pass), and a file that does not parse is none too,
-/// so the watch reads as the loop reads it (`watch_quarantine_open`).
+/// The quarantine on `name` still in force at `now`, or none: a missing or empty file is none (the
+/// loop empties it when the quarantine ends), a past UNTIL is none, and a file that does not parse is
+/// none too, so the watch reads as the loop reads it (`watch_quarantine_open`).
 fn quarantine_of(paths: &Paths, name: &str, now: i64) -> Option<Quarantine> {
-    let text = std::fs::read_to_string(paths.state.join(format!("{name}.quarantine"))).ok()?;
+    let text = std::fs::read_to_string(paths.quarantine.join(format!("{name}.quarantine"))).ok()?;
     let mut f = text.lines().next()?.splitn(4, ' ');
     let until: i64 = f.next()?.parse().ok()?;
     let owner = f.next()?.to_string();
@@ -355,13 +319,20 @@ fn watches_of(paths: &Paths, now: i64) -> Watches {
     }
 }
 
-/// Read every switch: each section is its own store, so a failure is that section's error.
+/// Read every switch: each section is its own store, so a failure is that section's error. A stage's
+/// hold moves from the list to `on_flow`; with no registry to say which holds are stages, every hold
+/// stays listed (Flow says the registry is unreadable).
 pub fn read_at(runner: &dyn Runner, paths: &Paths, now: i64) -> Live {
-    let holds = holds_of(paths, now);
+    let mut holds = holds_of(paths, now);
+    if let Ok(reg) = agent_core::stages::read_at(&paths.stages) {
+        let (flow, rest): (Vec<HoldRow>, Vec<HoldRow>) = std::mem::take(&mut holds.rows)
+            .into_iter()
+            .partition(|r| reg.arrows.iter().any(|a| a.hold == r.resource));
+        holds.on_flow = flow.into_iter().map(|r| r.resource).collect();
+        holds.rows = rest;
+    }
     Live {
-        stages: crate::stage_switch::Stages::of(agent_core::stages::read_at(&paths.stages), &holds),
         holds,
-        pause: pause_of(paths, now),
         mode: mode_of(runner),
         watches: watches_of(paths, now),
     }
@@ -383,29 +354,34 @@ fn reason_of(raw: &str) -> Result<String, String> {
     })
 }
 
-/// A request to hold a resource for a span.
+/// A request to hold a resource for a span, or until the human releases it (`hours` None).
 #[derive(Clone, Debug, Default)]
 pub struct HoldReq {
     pub resource: String,
-    pub hours: u32,
+    pub hours: Option<u32>,
     pub reason: String,
+    /// The `<repo>[:<path>]` the hold locks for every project's work (`--scope`), or none.
+    pub scope: String,
 }
 
-/// `agent-hold set <resource> --by human --until @<epoch> <reason>`: the human's hold ends on its
-/// own within a day, as `agent-hold` demands of one set by the human (agent-web is no agent
-/// session, so it needs no quote).
+/// `agent-hold set <resource> --by human --until @<epoch>|released [--scope <repo>] <reason>`: the human's
+/// hold ends on its own within a day, or stands until they release it, the two ends `agent-hold` takes of
+/// one set by the human (agent-web is no agent session, so it needs no quote).
 pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
     if !crate::session_actions::is_word(&req.resource) {
         return Err(format!("{:?} is not a resource name", req.resource));
     }
-    if !HOLD_HOURS.contains(&req.hours) {
-        return Err(format!(
-            "a hold lasts {} hours",
-            HOLD_HOURS.map(|h| h.to_string()).join(", ")
-        ));
-    }
+    let until = match req.hours {
+        None => UNTIL_RELEASED.to_string(),
+        Some(h) if HOLD_HOURS.contains(&h) => format!("@{}", now + i64::from(h) * 3600),
+        Some(_) => {
+            return Err(format!(
+                "a hold lasts {} hours, or until released",
+                HOLD_HOURS.map(|h| h.to_string()).join(", ")
+            ))
+        }
+    };
     let reason = reason_of(&req.reason)?;
-    let until = format!("@{}", now + i64::from(req.hours) * 3600);
     let mut a = argv_of(&[
         "agent-hold",
         "set",
@@ -414,13 +390,14 @@ pub fn hold_argv(req: &HoldReq, now: i64) -> Result<Vec<String>, String> {
         "human",
         "--kind",
     ]);
-    a.extend([
-        "resource".into(),
-        "--until".into(),
-        until,
-        "--".into(),
-        reason,
-    ]);
+    a.extend(["resource".into(), "--until".into(), until]);
+    if !req.scope.is_empty() {
+        if !crate::session_actions::is_word(&req.scope) {
+            return Err(format!("{:?} is not a repo name", req.scope));
+        }
+        a.extend(["--scope".into(), req.scope.clone()]);
+    }
+    a.extend(["--".into(), reason]);
     Ok(a)
 }
 
@@ -430,7 +407,8 @@ pub struct ReleaseReq {
     pub resource: String,
 }
 
-/// `agent-hold release R` for a hold in force that is not a claim.
+/// `agent-hold release R --by human` for a hold in force that is not a claim: the page is the human,
+/// so it ends a hold the human set too, which `agent-hold` refuses to anyone else.
 pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> {
     let row = h
         .rows
@@ -443,26 +421,13 @@ pub fn release_argv(h: &Holds, req: &ReleaseReq) -> Result<Vec<String>, String> 
             req.resource
         ));
     }
-    Ok(argv_of(&["agent-hold", "release", &req.resource]))
-}
-
-/// A request to stop every oneshot runner from starting.
-#[derive(Clone, Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct PauseReq {
-    #[serde(default)]
-    pub reason: String,
-}
-
-/// `agentctl pause -- <reason>`: after `--`, so a reason that starts with a dash is still a reason.
-pub fn pause_argv(req: &PauseReq) -> Result<Vec<String>, String> {
-    let mut a = argv_of(&["agentctl", "pause", "--"]);
-    a.push(reason_of(&req.reason)?);
-    Ok(a)
-}
-
-pub fn resume_argv() -> Vec<String> {
-    argv_of(&["agentctl", "resume"])
+    Ok(argv_of(&[
+        "agent-hold",
+        "release",
+        &req.resource,
+        "--by",
+        "human",
+    ]))
 }
 
 /// A request to switch the machine mode; `auto` gives it back to the clock and `undo` puts back the
@@ -616,14 +581,6 @@ pub fn unquarantine_argv(w: &Watches, req: &UnquarantineReq) -> Result<Vec<Strin
 /// The holds in force now (`action_table`'s `hold-release` checks its target against them).
 pub fn holds_now() -> Holds {
     holds_of(&Paths::from_env(), chrono::Utc::now().timestamp())
-}
-
-pub fn pause(runner: &dyn Runner, req: &PauseReq) -> Result<String, String> {
-    runner.run(&pause_argv(req)?)
-}
-
-pub fn resume(runner: &dyn Runner) -> Result<String, String> {
-    runner.run(&resume_argv())
 }
 
 pub fn mode(runner: &dyn Runner, req: &ModeReq) -> Result<String, String> {

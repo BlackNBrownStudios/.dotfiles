@@ -19,28 +19,25 @@ fn queue_session() -> Writer {
 }
 
 #[test]
-fn with_triage_off_a_runner_and_a_queue_session_file_their_own_rows_and_with_it_on_they_wait() {
-    for w in [runner, queue_session] {
+fn with_triage_off_a_runner_and_any_session_file_their_own_rows_and_with_it_on_they_wait() {
+    // The human's own claude session takes the one path too (ar-7422).
+    let own_session = || Writer::of(None, s("c1"), None, None, &[], false);
+    for w in [runner, queue_session, own_session] {
         let on = w().triage(Triage::On);
-        assert!(on.inboxes() && !on.self_files() && !on.gated() && !on.self_checks());
+        assert!(on.inboxes() && !on.self_files() && !on.gated() && !on.held_to_grammar());
         let off = w().triage(Triage::Off);
         assert!(!off.inboxes() && off.self_files() && off.gated() && off.capped());
-        assert_eq!(
-            off.added_why().as_deref(),
-            Some(if off.session { SELF_CHECK } else { TRIAGE_OFF })
-        );
+        assert_eq!(off.added_why().as_deref(), Some(TRIAGE_OFF));
     }
-    // A claude session reads a shortlist, so it self-checks; a runner's shell does not.
-    assert!(queue_session().triage(Triage::Off).self_checks());
-    assert!(!runner().triage(Triage::Off).self_checks());
-    // NEGATIVE CONTROL: who files directly already is the same either way.
-    let hand = || Writer::of(None, s("c1"), None, None, &[], false);
+    // A claude session's own row is held to triage's grammar; a runner's is its template's.
+    assert!(queue_session().triage(Triage::Off).held_to_grammar());
+    assert!(own_session().triage(Triage::Off).held_to_grammar());
+    assert!(!runner().triage(Triage::Off).held_to_grammar());
+    // NEGATIVE CONTROL: the person files directly either way.
     let person = || Writer::of(None, None, None, None, &[], false);
-    for w in [hand, person] {
-        for t in [Triage::On, Triage::Off] {
-            let w = w().triage(t);
-            assert!(!w.inboxes() && !w.self_files(), "{t:?}");
-        }
+    for t in [Triage::On, Triage::Off] {
+        let w = person().triage(t);
+        assert!(!w.inboxes() && !w.self_files() && !w.gated(), "{t:?}");
     }
 }
 
@@ -48,12 +45,12 @@ fn with_triage_off_a_runner_and_a_queue_session_file_their_own_rows_and_with_it_
 fn with_triage_off_an_automated_add_lands_on_the_board_and_with_it_on_it_goes_to_the_outbox() {
     let v = vault("triage-off-add", "", "");
     let add = |w: &Writer, text: &str| {
-        add_via(
+        intake::file(
             &v.p,
             &v.log,
             "scratch",
             text,
-            &[],
+            &brief(),
             None,
             None,
             Lane::Agent,
@@ -112,15 +109,20 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
         "Dialogue is important #urgent",
         "#agent #p:scratch #from/ar-3 not a typed row",
     ] {
-        crate::outbox::add(&v.p, &v.log, line).unwrap();
+        put_briefed(&v, line);
     }
-    assert_eq!(crate::outbox::file_lines(&v.p, &v.log, true).unwrap(), 0);
     assert_eq!(
-        crate::outbox::lines(&v.p).unwrap().len(),
-        6,
-        "a dry run writes nothing"
+        crate::outbox::file_lines(&v.p, &v.log, true, None).unwrap(),
+        0
     );
-    assert_eq!(crate::outbox::file_lines(&v.p, &v.log, false).unwrap(), 0);
+    // ar-2 repeats ar-1's line, so it joined it at write: five wait, one naming both.
+    let w = crate::outbox::lines(&v.p).unwrap();
+    let joined = w[0].text.ends_with("#from/ar-2");
+    assert!(joined && w.len() == 5, "a dry run writes nothing");
+    assert_eq!(
+        crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
+        0
+    );
     let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
     assert_eq!(
         board
@@ -157,11 +159,56 @@ fn outbox_file_files_each_automated_line_and_leaves_the_humans_words() {
     );
 }
 
+/// An outbox line with a brief under it, as a session files a follow-up (`--detail goal: ...`).
+fn put_briefed(v: &Vault, line: &str) {
+    let block = [
+        vec![format!("- [ ] {line}")],
+        md::detail_lines("", &brief()),
+    ]
+    .concat();
+    crate::outbox::append(&v.p, &v.log, &block).unwrap();
+}
+
+#[test]
+fn outbox_file_sends_a_line_that_is_not_ready_to_its_projects_inbox() {
+    let v = vault("triage-off-unready", "", "## Tasks\n");
+    crate::outbox::add(
+        &v.p,
+        &v.log,
+        "#agent #p:scratch #from/ar-4 fix(cli): a bare row #size/s",
+    )
+    .unwrap();
+    // NEGATIVE CONTROL: the same row with its brief is filed on the board.
+    put_briefed(
+        &v,
+        "#agent #p:scratch #from/ar-5 fix(cli): a briefed row #size/s",
+    );
+    assert_eq!(
+        crate::outbox::file_lines(&v.p, &v.log, false, None).unwrap(),
+        0
+    );
+    let board = fs::read_to_string(v.root.join("projects/scratch/agent/README.md")).unwrap();
+    assert!(
+        !board.contains("a bare row") && board.contains("a briefed row"),
+        "{board}"
+    );
+    let sheet = v.read();
+    let inbox = sheet.split("## Tasks").next().unwrap();
+    assert!(
+        inbox.contains("fix(cli): a bare row #size/s #agent"),
+        "{sheet}"
+    );
+    assert!(
+        crate::outbox::lines(&v.p).unwrap().is_empty(),
+        "both lines left the outbox"
+    );
+}
+
 #[test]
 fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_file_it() {
     let v = vault("triage-off-epic", "", "");
     let w = runner().triage(Triage::Off);
-    let rc = add_via(
+    let rc = intake::file(
         &v.p,
         &v.log,
         "scratch",
@@ -185,9 +232,9 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
         .expect_err("scratch has no tracker code for an epic id")
         .to_string();
     assert!(e.contains("no `code`"), "{e}");
-    // NEGATIVE CONTROL: a hand session files directly, so its agent-lane epic is still refused.
-    let hand = Writer::of(None, s("c1"), None, None, &[], false).triage(Triage::Off);
-    let rc = add_via(
+    // NEGATIVE CONTROL: the person files directly, so their agent-lane epic is still refused.
+    let person = Writer::of(None, None, None, None, &[], false).triage(Triage::Off);
+    let rc = intake::file(
         &v.p,
         &v.log,
         "scratch",
@@ -196,10 +243,10 @@ fn with_triage_off_an_agent_lane_epic_goes_to_the_human_sheet_as_triage_would_fi
         None,
         None,
         Lane::Agent,
-        &hand,
+        &person,
         None,
     );
-    let e = rc.expect_err("a hand session's board epic").to_string();
+    let e = rc.expect_err("the person's board epic").to_string();
     assert!(e.contains("belongs on the human sheet"), "{e}");
 }
 

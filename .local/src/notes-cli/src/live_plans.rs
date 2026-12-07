@@ -19,9 +19,9 @@ pub(crate) struct LivePlan {
     pub epic: String,
 }
 
-/// `~/.agent/plans`, under `$HOME` so a test's sandbox redirects it.
+/// The `plans` store, under `$HOME` (or `$AGENT_STORE_DIR`) so a test's sandbox redirects it.
 pub(crate) fn root() -> PathBuf {
-    crate::config::home().join(".agent/plans")
+    agent_core::store::path("plans")
 }
 
 /// The stowed plan reader, `~/.local/lib/plan-phases.sh`.

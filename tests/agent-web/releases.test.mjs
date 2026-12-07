@@ -29,11 +29,19 @@ let status = {};
 let lanes = {};
 let relpage = {};
 let verpage = {};
+let appsNow = null;
+// What /api/settings/apps?app= answers: one app's flags (hub_core::app_flags::of_app).
+const noFlags = { error: null, repo: "o/home-config", git_ref: "master", apps: [], links: [] };
+let appFlagsNow = noFlags;
+let refuseSet = "";
+let yes = true;
+const prompts = [];
 const loc = { pathname: "/", hash: "" };
 const ctx = vm.createContext({
   console,
   document: doc,
   window: { addEventListener() {} },
+  confirm: (m) => { prompts.push(m); return yes; },
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
@@ -42,8 +50,9 @@ const ctx = vm.createContext({
   fetch: async (url, o) => {
     asked.push(url);
     if (o?.method === "POST") posted.push({ url, body: JSON.parse(o.body) });
+    if (url === "/api/settings/apps/set" && refuseSet) return { ok: false, status: 400, headers: { get: () => "text/plain" }, text: async () => refuseSet };
     const text = url.startsWith("/api/builds/log");
-    const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : body;
+    const json = url.startsWith("/api/builds/detail") ? detail : url.startsWith("/api/builds") ? builds : url.startsWith("/api/releases/changelog") ? cl : url.startsWith("/api/releases/app") ? status : url.startsWith("/api/releases/lanes") ? lanes : url.startsWith("/api/releases/release") ? relpage : url.startsWith("/api/releases/version") ? verpage : url === "/api/settings/apps" ? appsNow : url.startsWith("/api/settings/apps?app=") ? appFlagsNow : body;
     return { ok: true, status: 200, headers: { get: () => (text ? "text/plain" : "application/json") }, json: async () => json, text: async () => "FAIL: step 3 exited 1" };
   },
 });
@@ -127,9 +136,10 @@ test("the head counts the apps, names what it could not read under it, and folds
   assert.match(h, /<div class="kb-phead"><h2 class="sec warn" id="sec-releases">Releases <span class="n">\d+(?: of \d+)?<\/span><\/h2><div class="kb-pact"><button type="button" class="btn primary" data-dlgopen="rel-new">Queue build<\/button><\/div><\/div><div class="cline warn">1 channel not read: steam GetAppBetas failed \(1\)<\/div>/);
   assert.match(h, /<details class="cfold" data-k="rel-coverage"><summary>Coverage<\/summary><div class="cline">prev 2\/2, deployed 1\/2<\/div><\/details>/);
   assert.ok(h.indexOf("rel-coverage") > h.indexOf(`data-key="binks"`), "after the apps");
-  // When the snapshot was taken is a tile after the state tiles (the Releases tblTab's tiles).
-  const t = run("releasesTiles")(data());
-  assert.match(t, /^<div class="tile" style="--c:var\(--c-other\)"><span class="tl">REFRESHED<\/span><span class="tv">\d\d:\d\d<\/span><span class="ts1">2m ago<\/span>/);
+  // When the snapshot was taken is a quiet line at the apps table's foot, never a tile.
+  assert.match(h, /<div class="muted fold">Read \d\d:\d\d, 2m ago\.<\/div>/);
+  assert.doesNotMatch(h, /REFRESHED/, "a time is not a count");
+  assert.doesNotMatch(h, /older than the collector's cadence/, "a fresh snapshot draws no stale line");
 });
 
 test("a snapshot older than the collector's cadence is amber, and a full read draws no gap line", () => {
@@ -137,7 +147,7 @@ test("a snapshot older than the collector's cadence is amber, and a full read dr
   show(data({ ...old, gaps: "" }));
   assert.match(box.innerHTML, /<h2 class="sec warn" id="sec-releases">Releases /, "a stale snapshot hues the head");
   assert.doesNotMatch(box.innerHTML, /not read:/);
-  assert.match(run("releasesTiles")(data(old)), /--c:var\(--b-stalled\)/);
+  assert.match(box.innerHTML, /<div class="cline warn">Snapshot taken 2h00m ago, older than the collector's cadence\.<\/div>/, "and says why while it holds");
   show(data({ gaps: "" }));
   assert.match(box.innerHTML, /<h2 class="sec" id="sec-releases">Releases /, "fresh and fully read: a plain head");
 });
@@ -145,7 +155,7 @@ test("a snapshot older than the collector's cadence is amber, and a full read dr
 test("no snapshot names the error instead of drawing a stale table", () => {
   show(data({ at: 0, rows: [], gaps: "", errors: ["release-state show: no snapshot yet"], table: { ...table, total: 0 } }));
   assert.match(box.innerHTML, /release-state show: no snapshot yet/);
-  assert.match(run("releasesTiles")(data({ at: 0 })), /<span class="tv">-<\/span><span class="ts1">no snapshot read<\/span>/);
+  assert.match(box.innerHTML, /Read -, no snapshot read\./);
   assert.match(box.innerHTML, /No apps\./);
 });
 
@@ -189,7 +199,7 @@ test("an app's page reads its app, heads it with the way back and its Projects c
   await page();
   assert.deepEqual(asked, ["/api/releases?s=attention&app=binks", "/api/releases/changelog?project=binks"]);
   const b = box.innerHTML;
-  assert.match(b, /^<div class="seg fseg istrip" role="tablist">/, "the strip stays on top");
+  assert.match(b, /^<div class="seg fseg istrip kb-scroll" role="tablist">/, "the strip stays on top");
   assert.match(b, /<div class="bhead"><span>Releases \/ <b>binks<\/b> <span class="bad">drift<\/span><\/span><span><a class="btn sm" href="#releases\/apps\?s=attention">All apps<\/a> <a class="btn sm" href="#projects\/binks">Project page<\/a><\/span><\/div>/);
   assert.doesNotMatch(b, /rel-q|<tr class="jr"|Release runs:/, "no search bar, list or Release runs line under a page");
   assert.match(b, /<div class="cline"><b>Stage<\/b> <span class="warn">alpha: no alpha target deployed<\/span><\/div>/);
@@ -213,6 +223,18 @@ test("a page whose read is still on its way says reading, never another app's pa
   assert.match(b, /Releases \/ other<\/span>.*reading\.\.\./s);
   assert.doesNotMatch(b, /No such app|binks-prod/, "neither a false 'no such app' nor binks' body under other's URL");
   run("st.page = 'apps/binks'; relst.render()");
+});
+
+test("an app page whose first read failed says why, never that it shows the last read of another app", async () => {
+  await page();
+  run("st.page = 'apps/other'; relst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
+  const b = box.innerHTML;
+  assert.match(b, /Releases \/ other<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
+  assert.doesNotMatch(b, /Last read kept|reading\.\.\./, "nothing of this app was ever read, and the read is not on its way");
+  // NEGATIVE CONTROL: the same failure over this app's own read keeps it and says so above it.
+  run("st.page = 'apps/binks'; relst.render()");
+  assert.match(box.innerHTML, /<div class="kb-card err">Last read kept, not read again: Could not read releases \(HTTP 502\): gone<\/div>[\s\S]*binks-prod/);
+  run("relst.err = null; relst.render()");
 });
 
 test("reopening an app's page reads its changelog again, so a tag that landed meanwhile shows", async () => {
@@ -249,13 +271,13 @@ test("a fold of other envs the reader closed stays closed across a repaint", asy
 test("the strip is the first element of the page, before the first read and after it", () => {
   Object.assign(relst, { data: null, err: null, sel: null });
   run("st.tab = 'releases'; st.arg = ''; relst.render()");
-  assert.match(box.innerHTML, /^<div class="seg fseg istrip" role="tablist">.*Loading/, "loading");
+  assert.match(box.innerHTML, /^<div class="seg fseg istrip kb-scroll" role="tablist">.*Loading/, "loading");
   Object.assign(relst, { err: "fetch failed" });
   run("relst.render()");
-  assert.match(box.innerHTML, /^<div class="seg fseg istrip" role="tablist">.*fetch failed/, "a failed read");
+  assert.match(box.innerHTML, /^<div class="seg fseg istrip kb-scroll" role="tablist">.*fetch failed/, "a failed read");
   relst.err = null;
   show();
-  assert.match(box.innerHTML, /^<div id="rel-head"><div class="seg fseg istrip" role="tablist">/, "read");
+  assert.match(box.innerHTML, /^<div id="rel-head"><div class="seg fseg istrip kb-scroll" role="tablist">/, "read");
 });
 
 
@@ -622,6 +644,23 @@ test("a release's page draws its cut as a pipeline, then every cut with each wor
   relpage = {};
 });
 
+test("a release page whose first read failed says why, never that it shows the last read of another release", async () => {
+  relpage = { asked: "2", errors: [], page: { project: "binks", version: "2", tag: "binks-v2", sha: "", at_text: "11-05", app_href: "#releases/apps/binks", stages: [], channels: [], channels_note: "", workflows: [], cuts: [], prs_text: "", rows_text: "", note: { role: "note", text: "" } } };
+  await page(data(PAGE), "binks/2");
+  run("rlst.page = st.page");
+  await run("refreshRelease()");
+  await settled();
+  run("st.page = 'apps/binks/3'; rlst.page = st.page; rlst.err = 'Could not read releases (HTTP 502): gone'; relst.render()");
+  const b = box.innerHTML;
+  assert.match(b, /Releases \/ binks \/ 3<\/span>.*<div class="kb-card err">Could not read releases \(HTTP 502\): gone<\/div>/s);
+  assert.doesNotMatch(b, /Last read kept/, "release 3 was never read");
+  // NEGATIVE CONTROL: the same failure over release 2's own read says it shows the last read.
+  run("st.page = 'apps/binks/2'; rlst.page = st.page; relst.render()");
+  assert.match(box.innerHTML, /<div class="kb-card err">Last read kept, not read again: Could not read releases \(HTTP 502\): gone<\/div>/);
+  run("rlst.err = null");
+  relpage = {};
+});
+
 test("a version's page draws its status, the rows bar and table, then each app's pipeline", async () => {
   const pipe = { project: "dodginballs", version: "0.5.3", tag: "v0.5.3-dodginballs5", sha: "", at_text: "11-19", stages: [], channels: [], channels_note: "the app declares no channel",
     workflows: [], cuts: [{ tag: "v0.5.3-dodginballs5", at_text: "11-19", state: "red", level: "bad", results: [], reached_text: "", prs_text: "", href: "#releases/apps/dodginballs%2Fv0.5.3-dodginballs5" }],
@@ -719,4 +758,120 @@ test("a form the runner would refuse posts nothing and says why", async () => {
     assert.deepEqual(posted, [], JSON.stringify(o));
     assert.match(run("relBuild.msg"), why);
   }
+});
+
+// Flags: home-config's app flags, moved here from Settings > Apps. They are read only while the Flags inner tab shows.
+const shownText = (text) => ({ role: "note", text });
+const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shownText("Tool calls in chat."), confirm: false, ...o });
+const flagData = (flags, o = {}) => ({
+  error: null, repo: "o/home-config", git_ref: "master",
+  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shownText("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shownText("flags: first"), items: flags }],
+  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shownText("In its own admin screen.") }], ...o,
+});
+const showFlags = async (d) => {
+  appsNow = d; refuseSet = ""; yes = true; prompts.length = 0;
+  body = data();
+  run("st.tab = 'releases'; st.arg = 'flags'; st.page = ''; relCh = null");
+  Object.assign(run("flst"), { data: d, err: null, msg: {}, busy: "" });
+  Object.assign(relst, { data: body, err: null, sel: null });
+  run("relst.render()");
+  await settled();
+  return box.innerHTML;
+};
+const flip = (key, to) => fire("click", { type: "click", target: { dataset: {}, closest: (sel) => (sel === "[data-flip]" ? { dataset: { flip: key, to } } : null) } });
+
+test("Flags lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", async () => {
+  const h = await showFlags(flagData([flag(), flag({ name: "MODE", value: "fast", on: null })]));
+  assert.match(h, /id="sec-flags">Flags <span class="n">1<\/span>/);
+  assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
+  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
+  assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
+});
+
+test("a Flags read that failed says so, and one not yet answered says it is reading", async () => {
+  assert.match(await showFlags(flagData([], { error: "no token: FORGEJO_TOKEN unset" })), /no token: FORGEJO_TOKEN unset/);
+  Object.assign(run("flst"), { data: null, err: null });
+  run("relst.render()");
+  assert.match(box.innerHTML, /Reading the app flags\.\.\./);
+});
+
+test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
+  await showFlags(flagData([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
+  posted.length = 0;
+  flip("a/X_ENABLED", "false");
+  await settled(); await settled();
+  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
+  asked.length = 0; posted.length = 0; yes = false;
+  flip("a/AUTH_DISABLED", "true");
+  await settled(); await settled();
+  assert.equal(prompts.length, 1);
+  assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
+  assert.equal(posted.length, 0, "declined, so nothing is committed");
+  yes = true;
+  flip("a/AUTH_DISABLED", "true");
+  await settled(); await settled();
+  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "AUTH_DISABLED", value: "true", confirm: true } });
+  assert.ok(asked.includes("/api/settings/apps"), "the page reads the flags again");
+});
+
+test("a refused flip shows the server's words on its row", async () => {
+  await showFlags(flagData([flag()]));
+  refuseSet = "a/X_ENABLED guards nothing";
+  flip("a/X_ENABLED", "false");
+  await settled(); await settled();
+  assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
+  refuseSet = "";
+});
+
+test("an app's page lists its own flags from /api/settings/apps?app=, and a flip there commits and reads that app's again", async () => {
+  appFlagsNow = flagData([flag()], { links: [] });
+  status = { level: "ok", banner: "Operational", newest: null, monitor: "", context: [], at: 0, errors: [], checks: [], unchecked: [], groups: ["binks"], incidents: [] };
+  run("st.views.releases = ''");
+  await page();
+  run("TABS.releases").show();
+  for (let i = 0; i < 4; i++) await settled();
+  assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
+  assert.ok(!asked.includes("/api/settings/apps"), "the page reads its own flags, not every app's");
+  let h = box.innerHTML;
+  assert.match(h, /<h2 class="sec">Flags <span class="n">1<\/span><\/h2>/);
+  assert.match(h, /data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
+  assert.ok(h.indexOf("data-named>deployed") < h.indexOf(">Flags <"), "the channels lead, the flags follow");
+  asked.length = 0; posted.length = 0; yes = true;
+  flip("a/X_ENABLED", "false");
+  await settled(); await settled();
+  assert.deepEqual(posted[0], { url: "/api/settings/apps/set", body: { app: "a", name: "X_ENABLED", value: "false", confirm: false } });
+  assert.ok(asked.includes("/api/settings/apps?app=binks"), asked.join(" "));
+  // NEGATIVE CONTROL: an app with no flag file says where every app's are, never a bare empty section.
+  Object.assign(run("afst"), { data: noFlags, err: null });
+  run("relst.render()");
+  h = box.innerHTML;
+  assert.match(h, /Flags <span class="n">0<\/span>.*No flag file sits beside this app's channels in o\/home-config\..*Releases &gt; Flags<\/a> lists every app's/s);
+  assert.doesNotMatch(h, /data-flip=/);
+  appFlagsNow = noFlags;
+  status = {};
+  Object.assign(run("st"), { page: "", arg: "" });
+  run("TABS.releases").show();
+  await settled();
+});
+
+test("Flags is read only while its inner tab shows", async () => {
+  body = data();
+  run("st.tab = 'releases'; st.arg = ''; st.page = ''");
+  asked.length = 0;
+  run("TABS.releases").onEvent({ kind: "builds" });
+  await settled();
+  assert.ok(!asked.includes("/api/settings/apps"), "with Apps open the flags are not read");
+  run("innerGo('releases', 'flags')");
+  await settled();
+  assert.ok(asked.includes("/api/settings/apps"), asked.join(" "));
+  run("st.arg = ''");
+});
+
+test("a long Flow lane label is cut with the house ellipsis, keeping its tail, and whole in its title", () => {
+  const h = run(`swimlanes([{ label: "sample-mobile-app-android tags", sub: "3 tags", segs: [] }], 0, 1, () => "")`);
+  assert.match(h, /title="sample-mobile-app-android tags">sample\.\.\.android tags <i>3 tags<\/i>/);
+  assert.doesNotMatch(h, /[^.]\.\.[^.]/, "no two-dot cut");
+  assert.match(run(`swimlanes([{ label: "agent-web tags", segs: [] }], 0, 1, () => "")`), />agent-web tags<\/span>/);
 });

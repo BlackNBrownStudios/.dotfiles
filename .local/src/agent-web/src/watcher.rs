@@ -165,7 +165,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
     std::fs::create_dir_all(&parked)?;
     targets.push((parked, flat));
     // agent-queue's store; its states and done/<date>/ come and go, so watch it whole.
-    let queue = session::home().join(".agent").join("queue");
+    let queue = hub_core::queue::store_dir();
     std::fs::create_dir_all(&queue)?;
     targets.push((queue, RecursiveMode::Recursive));
     // agent-propose's store: Home's Proposals section.
@@ -324,15 +324,8 @@ pub(super) fn schedules_state() -> PathBuf {
 /// `settings` wrote the overrides file, so the Settings tab reads afresh. It replaces the file by a
 /// rename in `~/.agent/settings`, which is watched for this one path.
 pub(super) fn settings_overrides() -> PathBuf {
-    std::env::var_os("SETTINGS_OVERRIDES").map_or_else(
-        || {
-            session::home()
-                .join(".agent")
-                .join("settings")
-                .join("overrides")
-        },
-        PathBuf::from,
-    )
+    agent_core::paths::env_path("SETTINGS_OVERRIDES")
+        .unwrap_or_else(|| agent_core::store::path("settings").join("overrides"))
 }
 /// The directories of the state files that are replaced by a rename, so the watcher follows the
 /// directory and not the file.
@@ -352,7 +345,7 @@ pub(super) const CANDIDATES_EVENT: &str = r#"{"kind":"candidates"}"#;
 pub(super) const ALERTS_EVENT: &str = r#"{"kind":"alerts"}"#;
 
 pub(super) fn classify(p: &Path) -> Option<String> {
-    if p == agent_core::vocab::fleet_state_file() || p.ends_with(".agent/shepherd/watch.log") {
+    if p == agent_core::vocab::fleet_state_file() || p == boards::shepherd_dir().join("watch.log") {
         return Some(r#"{"kind":"watch"}"#.to_string());
     }
     // The token snapshots are named by day too, so they go before day-log's rule below.
@@ -385,7 +378,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         }
     }
     // A park ledger is named by its tmux session; one starting with `.` is still being written.
-    if p.parent()?.ends_with(".agent/parked") && !p.file_name()?.to_str()?.starts_with('.') {
+    if p.parent()? == parked::root() && !p.file_name()?.to_str()?.starts_with('.') {
         return Some(r#"{"kind":"sessions"}"#.to_string());
     }
     // A watch's state, written only when it changes (its lastrun and out files are not news).
@@ -410,7 +403,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     {
         return Some(r#"{"kind":"actions"}"#.to_string());
     }
-    // Daily's outbox: the doc and the ingest record of what intake did with its lines. Before
+    // Daily's outbox: the doc and the chain event log of what intake did with its lines. Before
     // `ext`, which reads any other `.jsonl` as a transcript.
     if name == "outbox.md" || (parent == "notes" && name == "ingest.jsonl") {
         return Some(r#"{"kind":"outbox"}"#.to_string());
@@ -426,12 +419,10 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         JSON if boards::is_proposal_file(&boards::proposals_dir(), p) => {
             Some(r#"{"kind":"proposals"}"#.to_string())
         }
-        MD if p.ancestors().any(|a| a.ends_with(".agent/queue")) => {
+        MD if p.starts_with(hub_core::queue::store_dir()) => {
             Some(r#"{"kind":"queue"}"#.to_string())
         }
-        MD if p.ancestors().any(|a| a.ends_with(".agent/asks")) => {
-            Some(r#"{"kind":"asks"}"#.to_string())
-        }
+        MD if p.starts_with(boards::asks_dir()) => Some(r#"{"kind":"asks"}"#.to_string()),
         MD if parent == "rundowns" => Some(r#"{"kind":"shepherd"}"#.to_string()),
         JSONL => {
             let stem = p.file_stem()?.to_str()?;

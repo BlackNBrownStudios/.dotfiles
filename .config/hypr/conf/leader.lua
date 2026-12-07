@@ -52,9 +52,11 @@ local function paused(script) return float("sh -c '" .. script .. " ; echo ; rea
 -- each of these chips shows its key in the bar.
 local PANELS = {
     { "u", "needs you", "custom/needs" },
-    { "h", "health", "custom/health" }, { "f", "fleet", "custom/fleet" },
-    { "p", "projects", "custom/projects" }, { "a", "agents", "custom/ai-agents" },
-    { "d", "queue", "custom/queue" }, { "c", "ci", "custom/ci" },
+    { "h", "health", "custom/health" }, { "j", "providers", "custom/providers" },
+    { "f", "fleet", "custom/fleet" },
+    { "e", "inbox", "custom/chain-inbox" }, { "p", "projects", "custom/projects" },
+    { "d", "queue", "custom/chain-queued" }, { "a", "sessions", "custom/chain-running" },
+    { "c", "ci", "custom/ci" }, { "g", "done", "custom/chain-done" },
     { "t", "timebox", "custom/timebox" }, { "w", "webcam", "custom/webcam" },
     { "x", "passthrough", "custom/passthrough" }, { "r", "printer", "custom/printer" },
     { "l", "load", "custom/load" }, { "s", "storage", "custom/storage" },
@@ -170,7 +172,7 @@ k.submap("pinbar-utils", function()
 end)
 
 k.submap("pinbar-settings", function()
-    for _, l in ipairs({ { "a", "agents" }, { "f", "fleet" }, { "t", "timebox" }, { "m", "machines" } }) do
+    for _, l in ipairs({ { "a", "session" }, { "f", "fleet" }, { "t", "timebox" }, { "m", "machines" } }) do
         leaf(l[1], "hide/show " .. l[2], "~/.config/waybar/modules.sh toggle " .. l[2])
     end
     leaf("l", "module list", float("~/.config/waybar/modules.sh menu"))

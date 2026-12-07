@@ -46,7 +46,6 @@ _WATCH_LIB="${SENTINEL_WATCH_LIB:-$HOME/.local/lib/sentinel-watch.sh}"
 [ -r "$_WATCH_LIB" ] || _WATCH_LIB="$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../lib/sentinel-watch.sh"
 # shellcheck source=/dev/null
 . "$_WATCH_LIB"
-WATCH_DIR="${WATCH_DIR:-$HOME/.agent/watches}"
 WATCH_STATE_DIR="${WATCH_STATE_DIR:-$HOME/.local/state/watch-companion}"
 
 # Same palette as panel-lib.sh so the surfaces read as one system.
@@ -218,8 +217,9 @@ runners() {
 watches() {
   head_row 'watches · sentinel'
   local y name state lastrun desc glyph col age stale
-  local any=0 now; now="$(date +%s)"
-  for y in "$WATCH_DIR"/*.yaml; do
+  local any=0 now dir; now="$(date +%s)"
+  dir="$(watch_dir)" || return 2
+  for y in "$dir"/*.yaml; do
     [ -f "$y" ] || continue
     any=1
     name="$(basename "$y" .yaml)"
@@ -246,7 +246,7 @@ watches() {
         "$col" "$state" "$C_OFF" \
         "$C_DIM" "$(_clip "${desc:-$name}" 52) · ${age} ago" "$C_OFF" "$stale")"
   done
-  [ "$any" -eq 0 ] && hint_row "no watches in $WATCH_DIR"
+  [ "$any" -eq 0 ] && hint_row "no watches in $dir"
   return 0
 }
 

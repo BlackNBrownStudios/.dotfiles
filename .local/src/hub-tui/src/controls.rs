@@ -84,7 +84,7 @@ pub struct Controls {
     /// The state document's bucket vocabulary, which orders the rows.
     vocab: Vocab,
     /// One line per fleet worker the state says did not answer (`session_table::silent`).
-    silent: Vec<String>,
+    pub silent: Vec<String>,
     /// fleet-bench forecast's `schedule` rows: each session's phases and finish p50.
     pub schedule: Vec<Value>,
     /// The selected session's detail is shown under the table (Enter).

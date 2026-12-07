@@ -1,4 +1,4 @@
-//! The intake trace: every step a line takes, read from the ingest record (`notes log --days N
+//! The intake trace: every step a line takes, read from the chain event log (`notes log --days N
 //! --json`, the one writer's `<state>/ingest.jsonl`). A line enters as an outbox capture or a
 //! row an agent files, and the record then says what became of it: the capture, triage's call,
 //! the gate (admitted, or refused and why), the board row, dispatch, the queue item, the session
@@ -47,6 +47,19 @@ struct Ev {
     session_id: Option<String>,
     pr: Option<String>,
     sha: Option<String>,
+    /// The intake join key notes stamps on write (`Event::key`, the words folded).
+    key: Option<String>,
+}
+
+impl Ev {
+    /// The words this event's line joins by: the stamped key, else its text folded. The fold
+    /// fallback reads events written before the key (2026-12-07); drop it once the record's week
+    /// has passed, on or after 2026-12-15.
+    fn line(&self) -> String {
+        self.key
+            .clone()
+            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+    }
 }
 
 impl std::ops::Deref for Ev {
@@ -100,6 +113,10 @@ pub struct Line {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stopped: Option<String>,
     pub steps: Vec<Step>,
+    /// Each of its events' words folded (`fold_line`), the key a waiting line finds it by
+    /// (`intake_review`); not shown.
+    #[serde(skip)]
+    pub words: Vec<String>,
 }
 
 /// What a read gives: the lines, attention first, and what went wrong reading.
@@ -221,6 +238,7 @@ fn intake_steps(e: &Ev) -> Option<Vec<Step>> {
             step(e, "inbox", format!("captured from {}", e.from))
         }
         "split" => step(e, "inbox", "split into lines"),
+        "joined" => step(e, "inbox", "a repeat joined it"),
         "moved" if CAPTURE_FROM.contains(&e.from.as_str()) => {
             step(e, "triage", format!("routed to {}", e.to))
         }
@@ -355,7 +373,8 @@ fn by_words(e: &Ev) -> bool {
         "moved" => CAPTURE_FROM.contains(&e.from.as_str()),
         // A promote `refused` is a row's later event: it joins by the row's id.
         "refused" => e.stage.as_deref() != Some("promote"),
-        "split" | "filed" | "dup" | "left" | "asked" | "answered" | "planned" | "capped" => true,
+        "split" | "joined" | "filed" | "dup" | "left" | "asked" | "answered" | "planned"
+        | "capped" => true,
         "dropped" => e.id.is_none(),
         _ => false,
     }
@@ -406,7 +425,7 @@ impl Joins {
 fn keys(e: &Ev) -> Vec<String> {
     let mut k = Vec::new();
     if by_words(e) && !e.text.trim().is_empty() {
-        k.push(format!("line:{}", agent_core::lines::fold_line(&e.text)));
+        k.push(format!("line:{}", e.line()));
     }
     if let Some(i) = id_of(e) {
         k.push(format!("row:{i}"));
@@ -560,17 +579,16 @@ fn attention(state: &str) -> u8 {
     }
 }
 
-/// The id of a line with no board row: its folded words, cut to `ID_MAX` with a short hash of
-/// the whole when cut, so two long briefs that share a start stay two ids.
-fn words_id(text: &str) -> String {
+/// The id of a line with no board row: its folded words (`Ev::line`), cut to `ID_MAX` with a
+/// short hash of the whole when cut, so two long briefs that share a start stay two ids.
+fn words_id(folded: &str) -> String {
     use std::hash::{Hash, Hasher};
-    let folded = agent_core::lines::fold_line(text);
     if folded.chars().count() <= ID_MAX {
-        return folded;
+        return folded.to_string();
     }
     let mut h = std::collections::hash_map::DefaultHasher::new();
     folded.hash(&mut h);
-    format!("{}~{:04x}", clip(&folded, ID_MAX), h.finish() as u16)
+    format!("{}~{:04x}", clip(folded, ID_MAX), h.finish() as u16)
 }
 
 fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
@@ -580,7 +598,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
     let id = evs
         .iter()
         .find_map(|(e, _)| id_of(e).map(str::to_string))
-        .unwrap_or_else(|| words_id(&evs[0].0.text));
+        .unwrap_or_else(|| words_id(&evs[0].0.line()));
     // The words as the row reads, else the first the line was seen as.
     let text = evs
         .iter()
@@ -626,6 +644,7 @@ fn line(events: &[(Ev, Vec<Step>)], members: &[usize]) -> Line {
         when: steps.iter().map(|s| s.last).max().unwrap_or(0),
         stopped: stopped(&steps, state),
         steps,
+        words: evs.iter().map(|(e, _)| e.line()).collect(),
     }
 }
 
@@ -643,6 +662,79 @@ pub fn read(runner: &dyn Runner, days: u32) -> Gathered {
             errors: vec![format!("notes log --days {days} --json: {e}")],
         },
     }
+}
+
+/// The hours Flow's intake panel counts back from now.
+pub const HOURS: usize = 12; // mechanism: the panel's height, a half day the table shows in one screen
+
+/// One hour of intake: the lines that came in, what the gate did with them, and how many were
+/// started and finished. Each line counts once per column, in the hour its first such step fell.
+#[derive(Serialize, Debug, Clone, Default, PartialEq)]
+pub struct Hour {
+    /// Its start, in epoch seconds.
+    pub at: i64,
+    pub came_in: usize,
+    pub admitted: usize,
+    pub refused: usize,
+    pub started: usize,
+    pub done: usize,
+}
+
+/// Which steps a column counts, and the count it bumps.
+type Mark = (fn(&Step) -> bool, fn(&mut Hour));
+
+/// The last `n` hours up to `now`, newest first. A line came in at its capture, its gate step or
+/// its row's opening (a line from before the window has none, and a sweep dropping old lines is
+/// none, so neither is counted as new); it is done at its row's done or its PR's merge, whichever came first.
+pub fn hours(lines: &[Line], now: i64, n: usize) -> Vec<Hour> {
+    let top = now - now.rem_euclid(3600);
+    let mut out: Vec<Hour> = (0..n as i64)
+        .map(|i| Hour {
+            at: top - i * 3600,
+            ..Hour::default()
+        })
+        .collect();
+    let marks: [Mark; 5] = [
+        (
+            |s| {
+                (s.phase == "inbox" && s.word.starts_with("captured"))
+                    || s.phase == "gate"
+                    || (s.phase == "row" && s.word.ends_with("opened"))
+            },
+            |h| h.came_in += 1,
+        ),
+        (
+            |s| s.phase == "gate" && s.word == "admitted",
+            |h| h.admitted += 1,
+        ),
+        (
+            |s| s.phase == "gate" && s.tone == Some("bad"),
+            |h| h.refused += 1,
+        ),
+        (
+            |s| s.phase == "dispatch" && s.word.starts_with("started"),
+            |h| h.started += 1,
+        ),
+        (
+            |s| {
+                (s.phase == "row" && s.word == "done")
+                    || (s.phase == "pr" && s.word.starts_with("merged"))
+            },
+            |h| h.done += 1,
+        ),
+    ];
+    for l in lines {
+        for (is, bump) in &marks {
+            let Some(at) = l.steps.iter().filter(|s| is(s)).map(|s| s.at).min() else {
+                continue;
+            };
+            let back = (top - (at - at.rem_euclid(3600))) / 3600;
+            if let Some(h) = usize::try_from(back).ok().and_then(|i| out.get_mut(i)) {
+                bump(h);
+            }
+        }
+    }
+    out
 }
 
 impl Row for Line {
@@ -735,6 +827,30 @@ mod tests {
     }
 
     #[test]
+    fn each_hour_counts_what_came_in_what_the_gate_did_and_what_started_and_finished() {
+        // The control: a line the sweep only dropped did not come in.
+        let swept = ev(
+            "12:10:00",
+            r##""action":"dropped","from":"demo","text":"#agent an old flake line","why":"human: no flake lines","by":"human","stage":"intake""##,
+        );
+        let lines = build(&format!("{}\n{swept}", record()));
+        assert!(lines.iter().any(|l| l.line.contains("old flake")));
+        let door = lines.iter().find(|l| l.id == "de-1").unwrap();
+        // 12:30 the same day: the record's lines fall in the 10:00, 11:00 and 12:00 hours.
+        let now = door.steps[0].at + 9000;
+        let got: Vec<[usize; 5]> = hours(&lines, now, 4)
+            .iter()
+            .map(|h| [h.came_in, h.admitted, h.refused, h.started, h.done])
+            .collect();
+        assert_eq!(
+            got,
+            [[0; 5], [1, 0, 1, 0, 0], [1, 1, 0, 1, 1], [0; 5]],
+            "newest first; the capped line counts once though the cap turned it away twice, and a line left or dropped with no capture in the window did not come in"
+        );
+        assert_eq!(hours(&lines, now, 4)[0].at % 3600, 0);
+    }
+
+    #[test]
     fn a_line_is_its_steps_from_capture_to_merge_and_the_refused_ones_come_first() {
         let lines = build(&record());
         let got: Vec<(&str, &str, &str)> = lines
@@ -750,6 +866,18 @@ mod tests {
             ],
             "refused, then left for the human, then the rest; a sweep tally and a torn line are no line"
         );
+    }
+
+    #[test]
+    fn a_keyed_capture_joins_its_filing_by_the_key_not_by_refolding_its_text() {
+        let log = [
+            ev("10:00:00", r##""action":"added","from":"outbox","text":"#agent repair the gate latch","key":"fix the door","by":"ar-1","stage":"intake""##),
+            ev("10:00:31", r##""action":"filed","from":"demo","to":"demo","lane":"agent","text":"#agent fix the door","key":"fix the door","id":"de-1","by":"inbox-triage","stage":"intake""##),
+        ]
+        .join("\n");
+        let lines = build(&log);
+        assert_eq!(lines.len(), 1, "one line: {lines:?}");
+        assert_eq!(lines[0].id, "de-1");
     }
 
     #[test]
@@ -865,8 +993,8 @@ mod tests {
     #[test]
     fn two_long_briefs_that_share_a_start_get_two_ids() {
         let brief = "check(watch): ".to_string() + &"the pool tripped ".repeat(8);
-        let a = words_id(&format!("{brief}on a"));
-        let b = words_id(&format!("{brief}on b"));
+        let a = words_id(&agent_core::lines::fold_line(&format!("{brief}on a")));
+        let b = words_id(&agent_core::lines::fold_line(&format!("{brief}on b")));
         assert_ne!(a, b);
         assert_eq!(words_id("short one"), "short one");
     }

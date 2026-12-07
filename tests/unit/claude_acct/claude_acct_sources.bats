@@ -49,24 +49,46 @@ load 'common'
   [ "$(field codex .room.ok <<<"$output")" = true ]
 }
 
-@test "sources: a host= row exists only on the hosts it names, and says nothing elsewhere" {
+# 2026-12-02 to 12-05: razer-laptop held the lease, the agy rows named the workstation, and razer listed no agy source (ar-7623).
+@test "sources: a host= row is read on the first host it names: another host asks that one, and names it when it cannot" {
   src_setup
   sed -i 's/^codex   codex         \(.*\)$/codex   codex         \1 host=ws,other/' "$CLAUDE_ACCT_SOURCES"
-  CLAUDE_ACCT_HOST=ws run --separate-stderr "$ACCT" status --json
-  [ "$(jq -r '[.[] | select(.name == "codex")] | length' <<<"$output")" = 1 ]
-  CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" status --json
-  [ "$(jq -r '[.[] | select(.name == "codex")] | length' <<<"$output")" = 0 ]
-  [[ "$stderr" != *codex* ]] || fail "$stderr"
-  # the underuse watch says it read nothing here, which is not a fault, and not green
-  CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse codex
-  assert_failure 1
-  assert_output 'unreadable: codex is a source of another host (host= in the sources file)'
-  # a name no row has anywhere is still a fault
+  rollout 40 10 84
+  CLAUDE_ACCT_HOST=ws run "$ACCT" source-host codex
+  assert_output ''
+  CLAUDE_ACCT_HOST=razer run "$ACCT" source-host codex
+  assert_output ws
+  CLAUDE_ACCT_HOST=razer run "$ACCT" source-host lazer
+  assert_output ''
+  # razer asks ws (fleet_host_run, here since FLEET_HOST is ws), whose claude-acct reads the row as its own
+  mkdir -p "$HOME/.local/bin"
+  ln -s "$ACCT" "$HOME/.local/bin/claude-acct"
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
+  [ "$(field codex .state <<<"$output")" = ok ]
+  [ "$(field codex .week_used <<<"$output")" = 40 ]
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" usage-source codex
+  assert_success
+  # negative control: ws cannot be asked, so the row is unread and the stderr names the host
+  rm -f "$XDG_CACHE_HOME/claude-acct/codex.json"
+  : > "$SANDBOX/empty.yml"
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=other FLEET_INVENTORY="$SANDBOX/empty.yml" run --separate-stderr "$ACCT" status --json
+  [ "$(field codex .state <<<"$output")" = unread ]
+  [[ "$stderr" == *"codex: its host ws did not read it"* ]] || fail "$stderr"
+  # ws that did not answer is not asked again within the TTL, though it would answer now
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
+  [ "$(field codex .state <<<"$output")" = unread ]
+  [[ "$stderr" == *"codex: its host ws did not answer"*"asked again after 300 s"* ]] || fail "$stderr"
+  touch -d '@1' "$XDG_CACHE_HOME/claude-acct/host-ws.failed"
+  CLAUDE_ACCT_HOST=razer FLEET_HOST=ws run --separate-stderr "$ACCT" status --json
+  [ "$(field codex .state <<<"$output")" = ok ]
+  # a name no row has is a fault, for usage-source and the underuse watch
+  run --separate-stderr "$ACCT" usage-source nosuch
+  assert_failure 3
   CLAUDE_ACCT_HOST=razer run --separate-stderr "$ACCT" check underuse nosuch
   assert_output 'not a paced source: nosuch'
-  # the shipped file keeps both codex rows off every host but the workstation
-  CLAUDE_ACCT_SOURCES="$REPO_ROOT/.config/claude-acct/sources" CLAUDE_ACCT_HOST=razer-laptop run --separate-stderr "$ACCT" status --json
-  [ "$(jq -r '[.[] | select(.kind == "codex")] | length' <<<"$output")" = 0 ]
+  # the shipped file has razer-laptop ask the workstation for both agy rows
+  CLAUDE_ACCT_SOURCES="$REPO_ROOT/.config/claude-acct/sources" CLAUDE_ACCT_HOST=razer-laptop run "$ACCT" source-host agy-3p
+  assert_output cachyos-x8664-main
 }
 
 @test "sources: a gateway source with no key file is unread and the stderr names the file" {

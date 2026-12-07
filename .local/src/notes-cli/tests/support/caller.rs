@@ -37,20 +37,18 @@ fn settings_bin() -> PathBuf {
         }
     }
     // `agentctl enabled inbox-triage` reads on, so an automated add waits in the outbox as the
-    // tests expect, whatever the workstation's own switch says (ar-7321).
+    // tests expect, whatever the workstation's own switch says (ar-7321); a test that passes
+    // `NOTES_TEST_TRIAGE=1` reads it off, so the writer files its own row (ar-7422).
     let agentctl = dir.join("agentctl");
-    if !agentctl.exists() {
+    let stub = "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit \"${NOTES_TEST_TRIAGE:-0}\"\nexit 2\n";
+    if fs::read_to_string(&agentctl).ok().as_deref() != Some(stub) {
         use std::os::unix::fs::PermissionsExt;
         let tmp = dir.join(format!(
             ".agentctl.{}.{:?}",
             std::process::id(),
             std::thread::current().id()
         ));
-        fs::write(
-            &tmp,
-            "#!/bin/sh\n[ \"$*\" = \"enabled inbox-triage\" ] && exit 0\nexit 2\n",
-        )
-        .unwrap();
+        fs::write(&tmp, stub).unwrap();
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o755)).unwrap();
         fs::rename(&tmp, &agentctl).unwrap();
     }
@@ -82,7 +80,7 @@ pub fn fake_caller(env: &[(&str, &str)]) -> String {
 }
 
 /// `c` run as the writer `env` describes: those variables, the caller derived from them, the fixture
-/// admission table in place of the overlay's, and the settings CLI on the fixture registry. Its
+/// admission table (or the one `env` names in `AGENT_ADMISSION_FILE`) in place of the overlay's, and the settings CLI on the fixture registry. Its
 /// overrides are the test HOME's `.agent/settings/overrides` (empty until a test writes a row), so a
 /// cap is the registry's default unless the test sets one; its holds are the test HOME's
 /// `.agent/holds`, on the fixture stage registry, so intake is open unless the test holds it.
@@ -110,8 +108,13 @@ pub fn as_writer(c: &mut Command, env: &[(&str, &str)]) {
     ] {
         c.env_remove(k);
     }
+    // A test may plant its own admission table (a row turned off); every other run reads the fixture.
+    let admission = env
+        .iter()
+        .find(|(k, _)| *k == "AGENT_ADMISSION_FILE")
+        .map_or(ADMISSION_FILE, |(_, v)| *v);
     c.env("AGENT_CALLER_FAKE", fake_caller(env))
-        .env("AGENT_ADMISSION_FILE", ADMISSION_FILE)
+        .env("AGENT_ADMISSION_FILE", admission)
         .env("SETTINGS_REGISTRY", SETTINGS_REGISTRY)
         .env("AGENT_FLOW_FILE", STAGES_FILE)
         .env("PATH", format!("{}:{path}", settings_bin().display()));

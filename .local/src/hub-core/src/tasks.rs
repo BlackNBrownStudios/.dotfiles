@@ -16,7 +16,7 @@ use crate::table::Val;
 /// The lanes a board can write. The feed's `focus` rows are counted into `Feed::focus` and
 /// left out of `rows`: a profile's Focus is the Daily tab's (`crate::focus`), and a board shows
 /// only how many are open, linking there.
-pub const LANES: [&str; 3] = ["human", "agent", "playtest"];
+pub const LANES: [&str; 2] = ["human", "agent"];
 
 /// One project, listed even with no open rows so a board can offer `add` on it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
@@ -26,6 +26,9 @@ pub struct Project {
     pub project: String,
     pub dir: String,
     pub version: Option<String>,
+    /// Its maturity stage (notes-cli `projects::stage_of`); `None` with no stage tag, or from a
+    /// notes that predates it. A picker that files work leaves a `draft` out (stages.md).
+    pub stage: Option<String>,
     pub open: usize,
     /// The agent sheet's rows on its board, the AGENTS chip's (notes-cli
     /// `board::FeedRow::on_agent_board`): the tiers line's Today.
@@ -34,7 +37,6 @@ pub struct Project {
     /// ones aimed at none; standing `<system> to standard` epics are in neither.
     pub epic_open: usize,
     pub epic_backlog: usize,
-    pub playtest_open: usize,
     /// Lines waiting in the sheet's `## Inbox` for the triager.
     pub inbox: usize,
     /// The open version's release window (notes-cli `window::Sprint`), `None` with no window
@@ -90,7 +92,6 @@ pub struct Row {
     pub project: Option<String>,
     pub lane: String,
     pub version: Option<String>,
-    pub game: Option<String>,
     /// The row's `type(area):` type (`feat`, `run`, ...), when its title has a well-formed one.
     pub r#type: Option<String>,
     /// That prefix's area (`ci`, `gameplay`, ...).
@@ -99,8 +100,8 @@ pub struct Row {
     /// `YYYY-MM-DDTHH:MM` while an open row's `#at/` gate is ahead: dispatch will not start it
     /// before then (notes-cli `at_gate::held_until`, read off the tag on each feed).
     pub held_until: Option<String>,
-    /// An open row nothing is working and dispatch will not take: parked by a skip rule or by
-    /// the human's `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
+    /// An open row nothing is working and dispatch will not take: parked by the human's
+    /// `#hold/row-<id>` (notes-cli `dispatch_hold`). The AGENTS chip leaves it out.
     pub parked: bool,
     pub priority: String,
     pub tier: Option<u8>,
@@ -124,7 +125,7 @@ pub struct Row {
     pub line: usize,
     pub raw: String,
     /// The sheet section the sweep lays it out in (`epics`, `now`, `next`, `backlog`, `done`);
-    /// None on a playtest row. With `rank` it is the one order a view draws (notes-cli rank.rs).
+    /// None on a row no sheet section holds. With `rank` it is the one order a view draws (notes-cli rank.rs).
     pub section: Option<String>,
     /// Smaller is sooner; comparable across sheets.
     pub rank: u64,
@@ -157,7 +158,7 @@ pub struct Row {
     pub queue: Option<String>,
 }
 
-/// The sections in sheet order, then a row in none (a playtest check). `board` is the agent
+/// The sections in sheet order, then a row in none. `board` is the agent
 /// board's rows inside its budget; the human sheet has none.
 pub const SECTIONS: [&str; 6] = ["epics", "now", "next", "board", "backlog", "done"];
 
@@ -177,7 +178,7 @@ pub fn section_title(section: Option<&str>) -> &'static str {
         Some("board") => "BOARD",
         Some("backlog") => "BACKLOG",
         Some("done") => "DONE",
-        _ => "PLAYTEST",
+        _ => "OTHER",
     }
 }
 
@@ -223,27 +224,23 @@ pub const ACTION_REOPEN: &str = "reopen";
 
 impl Row {
     /// The actions a row takes. A closed row is the record: it takes only a reopen, by its id,
-    /// and a playtest check or a row with no id takes none. A playtest check has no version and
-    /// no edit, so `notes` takes add, done and drop there; any other open row can also be started
+    /// and a row with no id takes none. An open row takes done and drop, and can also be started
     /// (when `open`, not yet doing, and not [`Row::held`]), moved a release, edited,
     /// re-prioritised and re-tagged.
     pub fn actions(&self) -> Vec<&'static str> {
         if self.state == "done" {
-            return if self.lane != "playtest" && self.id.as_deref().is_some_and(is_row_id) {
+            return if self.id.as_deref().is_some_and(is_row_id) {
                 vec![ACTION_REOPEN]
             } else {
                 Vec::new()
             };
         }
         let mut a = Vec::new();
-        let versioned = self.lane != "playtest";
-        if versioned && self.state == "open" && !self.held() {
+        if self.state == "open" && !self.held() {
             a.push("start");
         }
         a.push(ACTION_DONE);
-        if versioned {
-            a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
-        }
+        a.extend(["promote", "demote", "move", "edit", "prio", "tag"]);
         a.push(ACTION_DROP);
         a
     }
@@ -278,6 +275,17 @@ impl Row {
         words.join("  ")
     }
 
+    /// Counted in the feed's `totals.open` (notes-cli `FeedRow::on_board`): a human row open or
+    /// started, never an epic nor held, or an agent row on the agent board (the AGENTS chip's rule).
+    /// The Board card ranks its late and requested rows over these, so its parts sum to `open`.
+    pub fn on_board(&self) -> bool {
+        match self.lane.as_str() {
+            "human" => self.state != "done" && !self.is_epic() && !self.held(),
+            "agent" => self.state != "done" && !self.is_epic() && !self.held() && !self.parked,
+            _ => false,
+        }
+    }
+
     /// An epic: a row the sweep lays out in the `epics` section. It lists on its own chip, never
     /// among the tasks, unless an `id:=` term names it (`PIN`).
     pub fn is_epic(&self) -> bool {
@@ -309,15 +317,6 @@ impl Row {
     /// (notes-cli `epics::Index::epic_priority`), so counting it would count that row twice.
     pub fn hot(&self) -> bool {
         !self.is_epic() && matches!(self.priority.as_str(), "urgent" | "high")
-    }
-
-    /// What it ships in: a playtest check's game, any other row's version.
-    pub fn release(&self) -> Option<&str> {
-        if self.lane == "playtest" {
-            self.game.as_deref()
-        } else {
-            self.version.as_deref()
-        }
     }
 }
 
@@ -354,14 +353,14 @@ impl crate::table::Row for Row {
         let text = |s: &str| Val::Text(s.to_string());
         let some = |s: Option<&str>| s.map_or(Val::None, text);
         match col {
-            "section" => text(self.section.as_deref().unwrap_or("playtest")),
+            "section" => some(self.section.as_deref()),
             "priority" => text(&self.priority),
             "project" => some(self.project.as_deref()),
             "lane" => text(&self.lane),
             "state" if self.held() => text("held"),
             "state" => text(&self.state),
             "id" => some(self.id.as_deref()),
-            "version" => some(self.release()),
+            "version" => some(self.version.as_deref()),
             "size" => some(self.size.as_deref()),
             "pts" => self.points.map_or(Val::None, |n| Val::Num(f64::from(n))),
             "tier" => self.tier.map_or(Val::None, |t| Val::Num(f64::from(t))),
@@ -464,7 +463,8 @@ impl crate::table::Row for Row {
                 .as_ref()
                 .map_or(Val::None, |_| Val::Num(f64::from(self.weight))),
             "version" => self
-                .release()
+                .version
+                .as_deref()
                 .map_or(Val::None, |v| Val::Text(release_order(v))),
             // Most open rows first under a descending sort, not the words' alphabet.
             "rows" => self.children.map_or(Val::None, |c| Val::Num(c.open as f64)),
@@ -473,8 +473,8 @@ impl crate::table::Row for Row {
     }
 }
 
-/// `v0.10.0` as text that sorts after `v0.9.0`; a playtest game's name stays itself. All text, so
-/// the two kinds still compare in one total order.
+/// `v0.10.0` as text that sorts after `v0.9.0`; text that is no version stays itself. All text,
+/// so the two kinds still compare in one total order.
 pub(crate) fn release_order(v: &str) -> String {
     let parts = v.strip_prefix('v').map(|n| {
         n.split('.')
@@ -500,13 +500,13 @@ pub struct FocusOpen {
 }
 
 /// The board's one count, the feed's `totals` (notes-cli `board::Totals`): every open row, open
-/// or doing, on the human, agent and playtest sheets, never a Focus, closed or held row (an open
-/// row whose `#at/` date is ahead counts from that date). Home's Board
+/// or doing, on the human and agent sheets, never a Focus, closed or held row, an epic, nor a parked agent row (an open
+/// row whose `#at/` date is ahead counts from that date): `open == agent + human`. Home's Board
 /// card and the waybar hover's `all lanes` line show `open`; the Projects strip and waybar's `T`
 /// show `agent`, the Today of the tiers line: the AGENTS chip's rows, never a held one.
 /// `sprint` is every release window summed, the tiers line's Sprint and waybar's `S`. No reader
 /// counts for itself. `epic_open` and `epic_backlog` are every project's.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Totals {
     pub open: usize,
@@ -520,10 +520,22 @@ pub struct Totals {
     pub agent_queued: usize,
     pub human: usize,
     pub agent: usize,
-    pub playtest: usize,
+    /// Agent rows no item has picked up (the Flow rail's backlog, via fleet-bench's snapshot).
+    pub backlog: usize,
     pub epic_open: usize,
     pub epic_backlog: usize,
     pub sprint: Sprint,
+    /// `agent` and `human` per profile (org), in feed order. Empty from a notes that predates it.
+    pub profiles: Vec<ProfileTotal>,
+}
+
+/// One profile's share of [`Totals`]' `agent` and `human` (notes-cli `board::ProfileTotal`).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ProfileTotal {
+    pub profile: String,
+    pub agent: usize,
+    pub human: usize,
 }
 
 /// The release windows, the agent board's rows and the human sheet's feature epics: the
@@ -759,6 +771,10 @@ pub struct Feed {
     /// `totals` in the CLI's words (notes-cli `board::tiers`), the tiers line; `None` from a
     /// notes that predates it, so a view shows no line, never a 0.
     pub tiers: Option<String>,
+    /// What waits on the human: the outbox plus every sheet's `## Inbox`, counted once by
+    /// notes-cli (`waiting.rs`). `None` from a notes that predates it.
+    #[serde(rename = "inbox")]
+    pub waiting: Option<waiting::Waiting>,
 }
 
 /// Is `r` in `scope`, a (profile, project), or is there no scope?
@@ -790,6 +806,13 @@ impl Feed {
         rows
     }
 
+    /// The rows `totals.open` counts ([`Row::on_board`]), in `open_rows`' order: the Board card ranks these.
+    pub fn counted_rows(&self) -> Vec<&Row> {
+        let mut rows = self.open_rows(None);
+        rows.retain(|r| r.on_board());
+        rows
+    }
+
     pub fn open_rows(&self, scope: Option<(&str, &str)>) -> Vec<&Row> {
         let mut rows: Vec<&Row> = self
             .rows
@@ -800,9 +823,13 @@ impl Feed {
         rows
     }
 
-    /// Lines still in the inboxes of `scope`'s project, or of every project with no scope: rows
-    /// the triager has not filed.
+    /// Lines still in the inboxes of `scope`'s project, or what waits fleet-wide with no scope:
+    /// the feed's own total (the outbox included), and the project entries' sum from a notes
+    /// that predates it.
     pub fn inbox(&self, scope: Option<(&str, &str)>) -> usize {
+        if let (None, Some(w)) = (scope, &self.waiting) {
+            return w.total;
+        }
         self.projects
             .iter()
             .filter(|p| {
@@ -1031,7 +1058,7 @@ pub enum Verb {
         unverified: Option<String>,
     },
     /// Queues the row: `fleet-dispatch promote` starts it and adds its queue item, the same
-    /// path a fill takes. An open row only, and not on the playtest lane.
+    /// path a fill takes. An open row only.
     Start { raw: String },
     /// Closes the row undelivered and keeps it: exactly one of `why` and `dup` (the id of the
     /// row it duplicates); `notes` refuses a drop with no reason.
@@ -1268,23 +1295,17 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
         return Err("pick a project".into());
     }
     if !LANES.contains(&w.lane.as_str()) {
-        return Err("the lane is human, agent or playtest".into());
+        return Err("the lane is human or agent".into());
     }
-    let playtest = w.lane == "playtest";
     let mut a: Vec<String> = ["notes", "ptask", &w.project, "--profile", &w.profile]
         .into_iter()
         .map(String::from)
         .collect();
-    match w.lane.as_str() {
-        "agent" => a.push("--agent".into()),
-        "playtest" => a.push("--playtest".into()),
-        _ => {}
+    if w.lane == "agent" {
+        a.push("--agent".into());
     }
     let tail = match &w.verb {
         Verb::Add { text, priority, to } => {
-            if playtest {
-                return Err("nothing adds a playtest check: the lane is retired".into());
-            }
             if !one_line(text) {
                 return Err("type the task, on one line".into());
             }
@@ -1315,9 +1336,6 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
             raw.clone()
         }
         Verb::Start { raw } => {
-            if playtest {
-                return Err("a playtest check has no in-progress state".into());
-            }
             if !is_row(raw) {
                 return Err("that is not a row's line".into());
             }
@@ -1347,17 +1365,6 @@ pub fn argv(w: &Write) -> Result<Vec<String>, String> {
                 _ => return Err("drop needs why, or the id of the row it duplicates".into()),
             }
             raw.clone()
-        }
-        Verb::Move { .. }
-        | Verb::Promote { .. }
-        | Verb::Demote { .. }
-        | Verb::Edit { .. }
-        | Verb::Reopen { .. }
-            if playtest =>
-        {
-            return Err(
-                "a playtest check has no version and no edit: drop it and add it again".into(),
-            );
         }
         Verb::Move {
             raw,
@@ -1475,3 +1482,4 @@ pub fn apply(runner: &dyn Runner, w: &Write) -> Result<String, String> {
 pub mod count;
 #[cfg(test)]
 mod tests;
+pub mod waiting;

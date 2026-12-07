@@ -1,5 +1,5 @@
 //! Every automated row goes through ingest (the human, 2026-11-30): the old direct filers wait in
-//! the outbox, the ingest runners file by their unit, a keyed proposal is written once, and a red
+//! the outbox, the intake runners file by their unit, a keyed proposal is written once, and a red
 //! that says ingest itself is broken files from a runner's own shell.
 
 use super::{add_as, ids, ok, outbox, Home};

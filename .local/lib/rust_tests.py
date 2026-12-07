@@ -5,7 +5,9 @@ shape-grow (never indexed for copies) and fact-owners (test text, not code): `sr
 inside a file, so splitting that module out adds none."""
 import re
 
-_MOD = re.compile(r'(pub(\([^)]*\))? )?mod \w+')
+# An inline module (`mod tests {`, or its `{` on the next line); `mod tests;` is out of line, a file
+# of its own, and the code below it is still this file's.
+_MOD = re.compile(r'(pub(\([^)]*\))? )?mod \w+\s*(\{|$)')
 _CFG_TEST = '#[cfg(test)]'
 
 

@@ -190,8 +190,8 @@ cmd_sweep() {
   while IFS= read -r f; do
     [ "$(field "$f" status)" = pending ] || continue
     id="$(field "$f" id)"
-    if gh_login_settle "$f" 2>/dev/null; then
-      printf '%s\t%s\t%s\t%s\t%s\n' "$(field "$f" project)" "$id" "answered gh-login" gh-login "$(field "$f" judge_reason)"
+    if check_settle "$f" 2>/dev/null; then
+      printf '%s\t%s\t%s\t%s\t%s\n' "$(field "$f" project)" "$id" "answered check" check "$(field "$f" judge_reason)"
       continue
     fi
     is_parked "$f" && continue
@@ -207,8 +207,8 @@ cmd_sweep() {
 cmd_assume_due() {
   local f ans due now floor; now="$(date +%s)"
   load_queue_asks
-  while IFS= read -r f; do gh_login_settle "$f" || true
-  done < <(ask_files --all | xargs -r -d '\n' grep -lx 'login: gh' 2>/dev/null |
+  while IFS= read -r f; do check_settle "$f" || true
+  done < <(ask_files --all | xargs -r -d '\n' grep -l '^check: .' 2>/dev/null |
     ask_open_files)
   while IFS= read -r f; do
     load_ask "$f"
@@ -358,7 +358,7 @@ cmd_unpark() {
 #     PARK_DAYS, marked `parked_by: idle`. Back from that park and still idle, it is cancelled. The
 #     file stays (cancelled, with its reason), so nothing is copied to a board row; a hand park or
 #     unpark drops the mark, so the human's own park always gets one more full round.
-# A parked ask, audit or not, is left until it is back. A gh-login ask is left to gh_login_settle,
+# A parked ask, audit or not, is left until it is back. An ask with a check is left to check_settle,
 # and one with a resume command of its own is never idle: the answer starts work.
 cmd_expire() {
   local dry=0; [ "${1:-}" = --dry-run ] && dry=1
@@ -376,8 +376,8 @@ cmd_expire() {
     born="$(date -d "${ASK[created]:-}" +%s 2>/dev/null)" || continue
     age=$((now - born)); id="${ASK[id]:-}"
     ! is_parked "$f" || continue
-    # free: no queue item waits on it, read from a queue that answered; a gh-login ask is gh_login_settle's.
-    free=""; [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$id" && [ "${ASK[login]:-}" != gh ] && free=1
+    # free: no queue item waits on it, read from a queue that answered; an ask with a check is check_settle's.
+    free=""; [ -n "${QUEUE_READ:-}" ] && ! queue_waits "$id" && [ -z "${ASK[check]:-}" ] && free=1
     # row: the board row a human answer has settled since this ask was posted. dated: its today or
     # tonight is over. Either closes it only when no live session waits on it; a dated ask with a
     # resume command of its own is work the answer starts, so it stays for the idle park.
@@ -446,7 +446,9 @@ row_named() {
 
 # load_row_answers: for each board row an answered ask's question names, the newest answer the
 # human gave on it (answered_by human, or empty in a legacy file; never the judge, a hold or an
-# agent): ROW_ANS_AT[<row>] (epoch), ROW_ANS_ID and ROW_ANS_SAID. An audit the human answered counts:
+# agent): ROW_ANS_AT[<row>] (epoch), ROW_ANS_ID and ROW_ANS_SAID. The empty case is kept 2026-12-05
+# (ar-7712): 171 answered asks from 2026-10-30 to 11-03 lack answered_by, and this reads every
+# answered file with no window; drop it once agent-ask writes answered_by: human into them. An audit the human answered counts:
 # it names the row in the judge's question it quotes. One awk over the answered files and one date.
 load_row_answers() {
   declare -gA ROW_ANS_AT=() ROW_ANS_ID=() ROW_ANS_SAID=()
@@ -513,4 +515,29 @@ cmd_recommend() {
   # The asker changed its mind, and an `answer:` verdict would not notice at the deadline.
   [ "$(field "$f" status)" = pending ] && [ -n "$(field "$f" assume_at)" ] && drop_arm "$f"
   echo "recommend $id: $opt${*:+ ($*)}" >&2
+}
+
+# line <id> <text...>: append one line to a pending ask's context, " - <text>", under the ask's lock, so a
+# later item joins an open ask instead of posting a second one (fleet-dispatch's decision sheet, one per
+# board). rc 1, nothing written, when the ask is gone or no longer pending: the caller posts a new one. rc 3
+# when the write failed on a pending ask, so the caller does not open a second one beside it.
+cmd_line() {
+  local id="${1:-}" f text rc=0
+  [ -n "$id" ] && [ $# -ge 2 ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
+  shift
+  text="$(oneline "$*")"
+  [ -n "$text" ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
+  f="$(find_ask "$id")"
+  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    [ "$(field "$f" status)" = pending ] || exit 1
+    FM_LOCKED=1 fm_set "$f" context "$(field "$f" context) - $text" || exit 3
+  ) 9>"$(dirname "$f")/.lock" || rc=$?
+  case $rc in
+    0) ;;
+    3) echo "agent-ask: could not write $id; nothing added" >&2; return 3 ;;
+    *) echo "agent-ask: $id is not pending; nothing added" >&2; return 1 ;;
+  esac
+  queue_changed
 }

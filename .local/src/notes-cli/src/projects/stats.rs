@@ -553,6 +553,9 @@ impl TargetWork {
 pub(crate) struct LeafRow {
     pub id: String,
     pub kind: String,
+    /// The `(area)` of its `type(area):` prefix, empty for a row with no well-formed one. The
+    /// system the row's work was scoped to: session outcome rows stamp it as `system`.
+    pub area: String,
     pub title: String,
     /// The id its `#of/` names, empty for a row under no parent.
     pub parent: String,
@@ -572,6 +575,7 @@ impl LeafRow {
         LeafRow {
             id: md::row_id(line).unwrap_or_default(),
             kind: row_kind(line),
+            area: row_type_area(line).map(|(_, a)| a).unwrap_or_default(),
             title: row_title(line),
             parent: crate::epics::parent_of(line).unwrap_or_default(),
             size: size_name(line).unwrap_or_default(),

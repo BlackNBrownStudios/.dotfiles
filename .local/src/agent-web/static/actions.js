@@ -54,17 +54,17 @@ function triageLine(t) {
 // Log's Actions fold carries the title (index.html); the window buttons and the state chips count
 // the rows, so the head is only what could not be read.
 function actionsHead(d) {
-  return [ast.err, ...d.errors.map((e) => `unread: ${e}`)].filter(Boolean).map((e) => errPanel(e, { card: true })).join("");
+  return errPanels(d.errors.map((e) => `unread: ${e}`));
 }
 
 function actionsBody(d) {
   return d.actions.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(d.table, ACTION_COLS)}${d.actions.map(actionRow).join("")}</table></div>`
+    ? tblPanel(tblHead(d.table, ACTION_COLS), d.actions.map(actionRow))
     : `<div class="empty">${d.table.total ? "No action matches." : "Nothing recorded in the window."}</div>`;
 }
 
 // The shepherd's log and agent-notify's push "actions"; the dispatch log and the run ledger
-// arrive as "fleet", the queue as "queue", the ingest record as "outbox".
+// arrive as "fleet", the queue as "queue", the chain event log as "outbox".
 const actionsFeed = pushed("log", ["actions", "fleet", "queue", "outbox"], ast.refresh, () => logShows("actions"));
 LOG_PARTS.push({
   sec: "actions",

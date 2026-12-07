@@ -296,6 +296,10 @@ pub struct Need {
     /// and never finds it again in a second list.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub ask: Option<boards::Ask>,
+    /// The queue item the row stands for (an ask's, a session's, a waiting item's own), so a
+    /// surface that lists the item draws this row's card for it (`Home::needs_for`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub item: Option<String>,
 }
 
 /// A row as the pages receive it: the row, and the words every surface draws it with, so no page
@@ -314,14 +318,20 @@ struct NeedRow<'a> {
     what: &'static str,
 }
 
+impl<'a> NeedRow<'a> {
+    fn of(need: &'a Need) -> NeedRow<'a> {
+        NeedRow {
+            need,
+            label: need.need.label(),
+            holds: need.holds(),
+            holds_line: need.holds_line(),
+            what: need.kind.what(),
+        }
+    }
+}
+
 fn need_rows<S: serde::Serializer>(needs: &[Need], s: S) -> Result<S::Ok, S::Error> {
-    s.collect_seq(needs.iter().map(|need| NeedRow {
-        need,
-        label: need.need.label(),
-        holds: need.holds(),
-        holds_line: need.holds_line(),
-        what: need.kind.what(),
-    }))
+    s.collect_seq(needs.iter().map(NeedRow::of))
 }
 
 /// A session's open dialog as a Needs you kind, for the pane that shows it outside Home.
@@ -653,6 +663,20 @@ impl Level {
             _ => Level::Nodata,
         }
     }
+
+    /// Every level, in `of`'s order.
+    pub const ALL: [Level; 4] = [Level::Ok, Level::Warn, Level::Red, Level::Nodata];
+
+    /// The word a health pill, chip or rollup says for this level: OK, WARN, RED, NO DATA. Infra's
+    /// KPI rollups say it, and agent-web mirrors it in lower case (ui.js `TONE_WORD`, keyed by tone).
+    pub fn word(self) -> String {
+        match self {
+            Level::Ok => "OK".to_string(),
+            Level::Warn => "WARN".to_string(),
+            Level::Red => "RED".to_string(),
+            Level::Nodata => crate::reading::NO_DATA.to_uppercase(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -714,6 +738,16 @@ impl Home {
                 .count(),
             href: crate::links::Link::tab("home").href(),
         }
+    }
+
+    /// The Needs you rows that stand for queue item `slug` (each of its pending asks, its session's
+    /// dialog), in the list's order and as the pages receive a row, for a surface that lists the
+    /// item and answers it in place (the Flow tab's waiting part); empty when none does.
+    pub fn needs_for(&self, slug: &str) -> Vec<Value> {
+        (self.needs.iter())
+            .filter(|n| n.item.as_deref() == Some(slug))
+            .filter_map(|n| serde_json::to_value(NeedRow::of(n)).ok())
+            .collect()
     }
 
     /// The kind split of that count, one `(label, rows)` per kind that has rows, in chip order:
@@ -818,6 +852,13 @@ fn needs_the_human(r: &Row) -> bool {
 
 pub(crate) fn str_of<'a>(v: &'a Value, k: &str) -> &'a str {
     v[k].as_str().unwrap_or("")
+}
+
+/// A session row (fleet-sessions state.json) whose every ask the human parked (`parked_asks`, ar-7872):
+/// it waits on the human's later step, so it is not a Needs you row, and no live read flips it.
+pub(crate) fn waits_on_parked(s: &Value) -> bool {
+    let parked = s["parked_asks"].as_i64().unwrap_or(0);
+    parked > 0 && parked >= s["asks"].as_i64().unwrap_or(0)
 }
 
 /// The first line, whitespace squeezed, capped at `TEXT_MAX` chars.
@@ -933,6 +974,7 @@ fn ask_need(
     }
     let recommend = str_of(a, "recommend");
     Need {
+        item: item.map(|i| i.slug.clone()),
         kind: Kind::Ask,
         need: NeedKind::Ask,
         rank: 0,
@@ -1133,6 +1175,7 @@ fn hold_needs(state: &Value) -> Vec<Need> {
     rows.map(|h| {
         let resource = str_of(h, "resource");
         Need {
+            item: None,
             kind: Kind::Hold,
             need: NeedKind::of_condition(Kind::Hold),
             rank: 0,

@@ -32,7 +32,6 @@ use crate::md;
 use crate::project_sweep;
 use crate::project_tasks;
 use crate::sheet::{self, V};
-use agent_core::fmt;
 use anyhow::{Context, Result};
 use chrono::Local;
 use std::fs;
@@ -128,27 +127,6 @@ fn lane_tasks(dir: &std::path::Path, lane: Lane) -> Option<(String, Vec<String>)
     Some((
         w.version,
         rows.filter(|t| !crate::epics::is_epic(t)).collect(),
-    ))
-}
-
-/// The one line the human board gives a project's playtest.md: how many checks wait, linked
-/// to the file. Never the rows themselves: they are played from the file. `None` when no check
-/// is open.
-fn playtest_line(dir: &std::path::Path) -> Option<String> {
-    let vault = config::resolve(None).ok()?.vault;
-    playtest_line_for(dir, &vault)
-}
-
-/// The pure half of [`playtest_line`], linked by the same fail-closed rule as a heading.
-fn playtest_line_for(dir: &std::path::Path, vault: &std::path::Path) -> Option<String> {
-    let n = crate::playtest::open_count(dir);
-    if n == 0 {
-        return None;
-    }
-    let link = link_for("playtest.md", vault, Some(&crate::playtest::path(dir)));
-    Some(format!(
-        "- {} waiting -> {link}\n",
-        fmt::counted(n, "playtest check")
     ))
 }
 
@@ -279,9 +257,6 @@ fn project_block(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String
     for l in &open {
         s.push_str(&format!("- [ ] {}\n", render(l)));
     }
-    if lane == Lane::Human {
-        s.push_str(&playtest_line(dir).unwrap_or_default());
-    }
     Some(s)
 }
 
@@ -290,8 +265,7 @@ fn project_block(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String
 /// The board has to hold every org or it is not a board, and it has to be readable or nobody
 /// opens it. One client project contributing 47 multi-sentence rows made the two goals fight;
 /// folding the orgs you are not in settles it without hiding anything, because the count is
-/// still exact and the name is still a link to the full list. On the human board a project
-/// with playtest checks waiting gets its playtest line indented under that one.
+/// still exact and the name is still a link to the full list.
 fn project_rollup_line(name: &str, dir: &std::path::Path, lane: Lane) -> Option<String> {
     let (version, open) = lane_tasks(dir, lane)?;
     if open.is_empty() && lane == Lane::Agent {
@@ -307,9 +281,6 @@ fn project_rollup_line(name: &str, dir: &std::path::Path, lane: Lane) -> Option<
         s.push_str(&format!(" - next: {}", truncate_words(&next, 60)));
     }
     s.push('\n');
-    if let Some(pl) = playtest_line(dir).filter(|_| lane == Lane::Human) {
-        s.push_str(&format!("  {pl}"));
-    }
     Some(s)
 }
 
@@ -566,8 +537,7 @@ fn agent_rows_for_dir(proj: &str, dir: &std::path::Path) -> Vec<String> {
 ///
 /// A VIEW over the sheets, never a store: each field is read off the line on each call, and
 /// `raw` is the line itself, which a UI hands back to `notes ptask --exact` to act on it.
-/// `version` is the sheet's version (`None` for a playtest check, which has none) and `game`
-/// the playtest heading (`None` on a sheet row).
+/// `version` is the sheet's version (`None` on a Focus row).
 #[derive(Clone, Debug, serde::Serialize, PartialEq)]
 struct FeedRow {
     profile: String,
@@ -575,7 +545,6 @@ struct FeedRow {
     project: Option<String>,
     lane: &'static str,
     version: Option<String>,
-    game: Option<String>,
     state: &'static str,
     /// The row's tag as its word; an epic's is its most urgent open row's, or `empty` with none
     /// ([`epic_ranked`]).
@@ -600,8 +569,8 @@ struct FeedRow {
     /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
     /// Derived from the tag on each read, never written.
     held_until: Option<String>,
-    /// An open row dispatch will not take and nobody is working: its latest verdict is a held exit
-    /// ([`crate::dispatch_hold`]), or the human's `#hold/row-<id>` is on it. Never a started row.
+    /// An open row dispatch will not take and nobody is working: the human's `#hold/row-<id>` is on
+    /// it ([`crate::dispatch_hold`]). Never a started row.
     /// Neither the AGENTS chip nor its count lists it, since it cannot move.
     parked: bool,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
@@ -627,7 +596,7 @@ struct FeedRow {
     line: usize,
     raw: String,
     /// The lines indented under the row (`goal:`, `check:`, children), trimmed; empty for a
-    /// Focus or playtest row.
+    /// Focus row.
     details: Vec<String>,
     /// False when the row's profile has `automation = false`: board automation (dispatch,
     /// triage) skips it, and the UIs still show it.
@@ -645,8 +614,8 @@ struct FeedRow {
     prio_why: Option<String>,
     /// The sheet section the sweep lays the row out in: `epics`, `now`, `next`, `board` (an
     /// agent-board row inside the budget), `backlog`, or `done` for a closed row
-    /// ([`project_sweep::section_of`]). `None` on a Focus or playtest row, which no sheet
-    /// section holds.
+    /// ([`project_sweep::section_of`]). `None` on a Focus row, which no sheet section
+    /// holds.
     section: Option<&'static str>,
     /// [`crate::rank`] as one number, smaller sooner: within a section, the sheet's order.
     /// Comparable across sheets, so a reader sorts by it instead of deriving its own order.
@@ -675,6 +644,9 @@ struct FeedProject {
     project: String,
     dir: String,
     version: Option<String>,
+    /// Its maturity stage, the sheet's `Version:` tag ([`crate::projects::stage_of`]); a picker
+    /// that files work leaves a `draft` out, whose rows dispatch never starts (stages.md).
+    stage: Option<String>,
     open: usize,
     /// The agent rows on the board ([`FeedRow::on_agent_board`]): the tiers line's Today.
     agent_open: usize,
@@ -682,8 +654,7 @@ struct FeedProject {
     /// ones not yet aimed at any ([`crate::epics::strip_counts`]).
     epic_open: usize,
     epic_backlog: usize,
-    playtest_open: usize,
-    /// Lines waiting in the sheet's `## Inbox` for the triager.
+    /// Lines waiting in the project's `## Inbox` sections, both lanes ([`crate::waiting`]).
     inbox: usize,
     /// Its window, agent board and feature epics in [`tiers`]'s words, which every surface shows.
     tiers: String,
@@ -710,9 +681,10 @@ struct FeedProject {
     uncommitted: Vec<String>,
 }
 
-/// The board's one count: every open task (open or doing) on the human, agent and playtest
-/// sheets of every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
-/// `#at/` date is ahead counts from that date). Home's Board card and the waybar
+/// The board's one count: every open task (open or doing) on the human and agent sheets of
+/// every profile, never an epic (the epics chip's), a Focus or a closed row, nor a held one (an open row whose
+/// `#at/` date is ahead counts from that date), nor a parked agent row: `open == agent + human`
+/// ([`FeedRow::on_board`]). Home's Board card and the waybar
 /// hover's `all lanes` line show `open`; the tiers line's Today, waybar's `T` and the hub and
 /// agent-web Projects strip show `agent`, the agent board dispatch pulls from
 /// ([`FeedRow::on_agent_board`]: no held row, the AGENTS chip's count), so none counts
@@ -730,15 +702,43 @@ struct Totals {
     /// The same split over the agent board (`agent`), whose rest is open rows still waiting.
     agent_running: usize,
     agent_queued: usize,
+    /// The agent board's open rows no item has picked up: `agent - agent_running - agent_queued`.
+    /// The Flow rail's backlog node and the Candidates heading read this one count.
+    backlog: usize,
     human: usize,
     agent: usize,
-    playtest: usize,
     epic_open: usize,
     epic_backlog: usize,
     sprint: crate::window::Sprint,
+    /// `agent` and `human` per profile (org), by the same rules, in feed order: the Projects
+    /// dropdown's per-org split.
+    profiles: Vec<ProfileTotal>,
+}
+
+/// One profile's share of [`Totals`]' `agent` and `human`.
+#[derive(Debug, Default, serde::Serialize, PartialEq)]
+struct ProfileTotal {
+    profile: String,
+    agent: usize,
+    human: usize,
 }
 
 impl Totals {
+    /// The profile's entry, added in feed order the first time it is seen.
+    fn profile(&mut self, name: &str) -> &mut ProfileTotal {
+        let i = match self.profiles.iter().position(|p| p.profile == name) {
+            Some(i) => i,
+            None => {
+                self.profiles.push(ProfileTotal {
+                    profile: name.to_string(),
+                    ..ProfileTotal::default()
+                });
+                self.profiles.len() - 1
+            }
+        };
+        &mut self.profiles[i]
+    }
+
     /// The totals in [`tiers`]'s words.
     fn tiers(&self) -> String {
         tiers(self.sprint, self.agent, (self.epic_open, self.epic_backlog))
@@ -751,6 +751,9 @@ impl Totals {
             agent: rows.iter().filter(|r| r.on_agent_board()).count(),
             ..Totals::default()
         };
+        for r in rows.iter().filter(|r| r.on_agent_board()) {
+            t.profile(&r.profile).agent += 1;
+        }
         for s in projects
             .iter()
             .filter(|p| p.runs_sprints)
@@ -758,17 +761,13 @@ impl Totals {
         {
             t.sprint += s;
         }
-        for r in rows
-            .iter()
-            .filter(|r| r.state != "done" && r.r#type.as_deref() != Some("epic") && !r.held())
-        {
-            // A row held to a future `#at/` date is no open work until that date, on any lane: it
-            // is in the feed (the Held chip lists it) and in no count.
-            match r.lane {
-                "human" => t.human += 1,
-                "agent" => {}
-                "playtest" => t.playtest += 1,
-                _ => continue,
+        // `open` is `agent + human` by one rule each ([`FeedRow::on_board`]): a row held to a
+        // future `#at/` date, a parked one and an epic are in the feed (their chips list them)
+        // and in no count.
+        for r in rows.iter().filter(|r| r.on_board()) {
+            if r.lane == "human" {
+                t.human += 1;
+                t.profile(&r.profile).human += 1;
             }
             t.open += 1;
             t.doing += usize::from(r.state == "doing");
@@ -778,7 +777,7 @@ impl Totals {
     }
 }
 
-#[derive(serde::Serialize)]
+#[derive(Default, serde::Serialize)]
 struct Feed {
     today: String,
     totals: Totals,
@@ -810,6 +809,8 @@ struct Feed {
     windows: Vec<FeedSprint>,
     /// `totals` in [`tiers`]'s words, which every surface shows beside the table.
     tiers: String,
+    /// Every line waiting untriaged, the one count ([`crate::waiting`]).
+    inbox: crate::waiting::Waiting,
 }
 
 /// One focus window as the feed carries it: its counts and cut for a reader that sorts or
@@ -1021,10 +1022,8 @@ struct Origin<'a> {
     project: Option<&'a str>,
     lane: &'static str,
     version: Option<&'a str>,
-    game: Option<&'a str>,
     sheet: &'a std::path::Path,
-    /// A project sheet's row, which the sweep lays out in a section; false for Focus and
-    /// playtest rows.
+    /// A project sheet's row, which the sweep lays out in a section; false for a Focus row.
     sheet_row: bool,
     /// The project's targeted version and the rows aimed at it, for the rank of an open row;
     /// `None` off a project sheet, or with no target.
@@ -1092,7 +1091,6 @@ fn feed_row(
         project: o.project.map(str::to_string),
         lane: o.lane,
         version: o.version.map(str::to_string),
-        game: o.game.map(str::to_string),
         state: row_state(line),
         priority,
         tier,
@@ -1169,8 +1167,7 @@ fn epic_ranked(
     row
 }
 
-/// Every open row of one project dir: its sheet's open version, its agent sheet's, and its
-/// playtest checks, in that order. Split from [`print_json`] to test without a vault.
+/// Every open row of one project dir: its sheet's open version, then its agent sheet's. Split from [`print_json`] to test without a vault.
 fn feed_for_dir(
     profile: &str,
     project: &str,
@@ -1179,9 +1176,8 @@ fn feed_for_dir(
 ) -> (FeedProject, Vec<FeedRow>) {
     let mut rows = Vec::new();
     let mut version = None;
-    let (mut open, mut playtest_open) = (0, 0);
-    let mut inbox = 0;
-    let mut done_old = 0;
+    let mut open = 0;
+    let (mut inbox, mut done_old) = (0, 0);
     let aim = crate::rank::Aim::of(dir);
     // Built on the first epic row only: most projects have none.
     let tree = std::cell::OnceCell::new();
@@ -1191,26 +1187,21 @@ fn feed_for_dir(
         };
         if lane == Lane::Human {
             version = Some(w.version.clone());
-            inbox = w.inbox;
             open = w.rows.len();
         }
+        inbox += w.inbox;
         done_old += w.done_old;
         let o = Origin {
             profile,
             project: Some(project),
             lane: name,
             version: Some(&w.version),
-            game: None,
             sheet: &w.sheet,
             sheet_row: true,
             aim: aim.as_ref(),
         };
         for r in w.rows {
-            let mut row = feed_row(&o, (r.line, &r.text), r.details, today);
-            if name == "agent" {
-                let at = (project, row.id.as_deref(), row.state == "open");
-                crate::dispatch_hold::park_row(&mut row.parked, at, crate::dispatch_hold::held());
-            }
+            let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
                 continue;
@@ -1218,23 +1209,6 @@ fn feed_for_dir(
             let tree = tree
                 .get_or_init(|| crate::epics::Index::of(dir, crate::projects::open_version(dir)));
             rows.push(epic_ranked(row, &r.text, tree, today, o.aim));
-        }
-    }
-    let file = crate::playtest::path(dir);
-    if let Ok(content) = fs::read_to_string(&file) {
-        for (n, game, l) in crate::playtest::open_rows(&content) {
-            playtest_open += 1;
-            let o = Origin {
-                profile,
-                project: Some(project),
-                lane: "playtest",
-                version: None,
-                game: Some(&game),
-                sheet: &file,
-                sheet_row: false,
-                aim: None,
-            };
-            rows.push(feed_row(&o, (n, l), Vec::new(), today));
         }
     }
     let (epic_open, epic_backlog) = crate::epics::strip_counts(dir);
@@ -1258,12 +1232,12 @@ fn feed_for_dir(
         profile: profile.to_string(),
         project: project.to_string(),
         dir: dir.display().to_string(),
+        stage: crate::projects::stage_of(dir),
         version,
         open,
         agent_open,
         epic_open,
         epic_backlog,
-        playtest_open,
         inbox,
         done_old,
         automation: true,
@@ -1360,7 +1334,6 @@ fn done_for_dir(
             project: Some(project),
             lane: name,
             version: Some(&version),
-            game: None,
             sheet: &path,
             sheet_row: true,
             aim: None,
@@ -1410,7 +1383,6 @@ fn done_for_dir(
                     "agent"
                 },
                 version: version.as_deref(),
-                game: None,
                 sheet: &note,
                 sheet_row: true,
                 aim: None,

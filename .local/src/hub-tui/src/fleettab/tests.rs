@@ -214,9 +214,10 @@ fn text(f: &Fleet, w: usize) -> String {
 #[test]
 fn the_page_shows_the_one_table_and_no_accounts() {
     let s = text(&fixture(), 160);
+    let runners = format!("RUNNERS  3 of 3 rows, {}", hub_core::costs::spend_badge());
     for want in [
         "dispatch: unreadable",
-        "RUNNERS  3 of 3 rows, spend: Costs",
+        runners.as_str(),
         "all 3  lead 1  deliver 0  observe 2  learn 0  maintain 0",
         "KIND",
         "FOR",
@@ -692,7 +693,7 @@ fn sentinels_page_counts_its_watches_and_sends_them_to_alerts() {
     r.extras = Extras::sentinel(vec![watch("TRIP"), watch("OK")]);
     let lines = page_text(Some(&Ok(r)), 120);
     assert!(
-        lines.contains(&"WATCHES  2 watches, 1 tripped: 8 Alerts, Watches".to_string()),
+        lines.contains(&"WATCHES  2 watches, 1 tripped: Alerts, Watches".to_string()),
         "{lines:?}"
     );
     assert!(!lines.iter().any(|l| l.contains("LAST RUN")), "{lines:?}");

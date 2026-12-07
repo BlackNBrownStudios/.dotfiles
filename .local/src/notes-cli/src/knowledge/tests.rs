@@ -915,7 +915,7 @@ fn every_gated_source_gets_a_disposition_and_todo_items_go_to_the_outbox() {
             .matches(r#""action":"added","from":"outbox""#)
             .count()
     };
-    assert_eq!(added(), 2, "each routed item is in the ingest record");
+    assert_eq!(added(), 2, "each routed item is in the chain event log");
 
     // Trace a source by its path, and a day: both read the Dispositions.
     let today = NaiveDate::from_ymd_opt(2026, 10, 14).unwrap();

@@ -21,7 +21,9 @@ set -uo pipefail
 # reliable there (relative invocation, symlink on PATH, shell function wrapper).
 SELF="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/$(basename "${BASH_SOURCE[0]}")"
 
-SESS_ROOT="$HOME/.agent/sessions"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+SESS_ROOT="$(store_dir sessions --write)" || exit 2
 # Every Claude account's transcript dirs, as claude-recall (by path beside this script) reads them.
 projects_roots() { "$(dirname "$SELF")/claude-recall" roots | cut -f1; }
 # find_transcripts <name glob> [find actions] -> the matching transcripts across those dirs, one find
@@ -454,13 +456,14 @@ PLANS_N=10
 plan_lib() {
   # shellcheck source=../lib/plan-phases.sh
   declare -F plan_headings >/dev/null || . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/plan-phases.sh"
+  plan_store_ready
 }
 
 plans_build() {
   local tmp; tmp="$(mktemp "$PLANS_DIR/.plans.XXXXXX")" || return 1
   # shellcheck disable=SC2064 # expand now: tmp is local and gone when the trap runs
   trap "rm -f '$tmp' '$tmp'.*; trap - RETURN" RETURN
-  plan_lib
+  plan_lib || return 2
   # A run killed mid-build leaves its temp files; the next build sweeps any an hour old.
   find "$PLANS_DIR" -maxdepth 1 -name '.plans*' -mmin +60 -delete 2>/dev/null
   # The stamp is taken before the walk, so a plan written during it is newer than the cache.
@@ -477,7 +480,7 @@ plans_build() {
 }
 
 plans_cache() {
-  plan_lib
+  plan_lib || return 2
   [ -d "$PLAN_STORE" ] || return 0
   mkdir -p "$PLANS_DIR" 2>/dev/null || return 0
   # A new or edited plan is newer than the cache; a moved, renamed or deleted one changes its dir.
@@ -506,7 +509,7 @@ cmd_plans() {
   [ -n "$q" ] || { echo "usage: sessions plans [--days N] [-n N] <topic words>" >&2; return 2; }
   plans_cache
   [ -s "$PLANS_CACHE" ] || return 0
-  plan_lib
+  plan_lib || return 2
   local since=0 doc picks
   [ "$days" -eq 0 ] || since=$(( $(date +%s) - days * 86400 ))
   doc="$(mktemp "$PLANS_DIR/.plans-doc.XXXXXX")" || return 1
@@ -1003,10 +1006,10 @@ are read from the transcript, so closed sessions have them too.
 `show` is read straight from the transcript - no model call. For a written
 summary, `sessions compact <id>` is the explicit LLM escalation.
 
-Registry:    ~/.agent/sessions/{project}/sessions.jsonl
+Registry:    {project}/sessions.jsonl in the sessions store (agent-store-check list)
 Live state:  ~/.claude*/sessions/<pid>.json (every account, running pids only)
-Index:       ~/.agent/sessions/index.tsv  (built by `claude-recall cards`)
-Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of ~/.agent/plans/*/*.md, for `plans`)
+Index:       index.tsv in the sessions store  (built by `claude-recall cards`)
+Plans:       $XDG_CACHE_HOME/sessions/plans.tsv, else ~/.cache  (titles of */*.md in the plans store, for `plans`)
 EOF
 }
 

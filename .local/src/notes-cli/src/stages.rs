@@ -207,8 +207,7 @@ pub fn intake_held() -> anyhow::Result<Option<String>> {
 const TRIAGE_RUNNER: &str = "inbox-triage";
 
 /// Whether inbox-triage is switched off (`agentctl enabled inbox-triage` exits 1), so nothing files an
-/// outbox line: an automated add then files its row itself (`Writer::self_files`), and fleet-dispatch's
-/// drain, which asks the same switch (`triage_off`, verdicts.sh), does not run. Any other answer, an
+/// outbox line: an automated add then files its row itself (`Writer::self_files`). Any other answer, an
 /// agentctl that cannot run included, reads it on: the outbox is the intake path, and this only turns a
 /// row aside while nobody reads it (ar-7321). Read once a process. A unit test reads it on.
 pub fn triage_off() -> bool {
@@ -261,6 +260,11 @@ mod tests {
         ] {
             assert_eq!(r.check(s, a), Ok(()), "{s} {a}");
         }
+    }
+
+    #[test]
+    fn a_dispatch_gate_holding_work_back_is_a_registered_skipped_step() {
+        assert_eq!(Registry::fixture().check("dispatch", "skipped"), Ok(()));
     }
 
     #[test]

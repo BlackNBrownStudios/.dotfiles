@@ -3,7 +3,8 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # move_to <file> <state> -> the new path. done/ is dated by today, and a name that is already
-# there (the same slug finished twice in a day) gets a numeric suffix.
+# there (the same slug finished twice in a day) gets a numeric suffix. queue_index done reads the slug
+# back from this name.
 move_to() {
   local f="$1" to="$2" dir name dest n=2
   item_write_ok "$f"
@@ -84,7 +85,7 @@ watch_close_check() {
 # moment ago never undoes a move made since (a requeue, the session's own close).
 cmd_move() {
   local slug="${1:?usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--if state]}" to="${2:?usage: agent-queue move <slug> <state>}"
-  local status="" end="" cause="" expect="" why="" ask="" f from dest run tags
+  local status="" end="" cause="" expect="" why="" ask="" as="" f from dest run tags
   shift 2
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -93,9 +94,8 @@ cmd_move() {
       --if) expect="${2:?--if needs a state}"; shift 2 ;;
       --cause) cause="${2:?--cause needs a cause}"; shift 2
         case " $MOVE_CAUSES " in *" $cause "*) ;; *) die "--cause is one of $MOVE_CAUSES (lib/end-reasons.sh), not $cause" ;; esac ;;
-      --why) why="${2:?--why needs a reason}"; shift 2 ;;
-      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
-      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--ask id] [--if state]" ;;
+      --why | --ask | --as) cancel_opt "$1" "${2-}"; shift 2 ;;
+      *) die "usage: agent-queue move <slug> <state> [--status s] [--end reason] [--cause c] [--why text] [--as done|duplicate] [--ask id] [--if state]" ;;
     esac
   done
   case "$to" in queued | running | waiting | review | done) ;; *) die "state is queued, running, waiting, review or done, not $to" ;; esac
@@ -103,8 +103,8 @@ cmd_move() {
   if [ "$to" = "done" ]; then
     case "$status" in ok | failed | cancelled) ;; *) die "move to done needs --status ok, failed or cancelled" ;; esac
   fi
-  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why"
-  elif [ -n "$why$ask" ]; then die "--why and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
+  if [ "$to" = done ] && [ "$status" = cancelled ]; then cancel_check "$why" "$as"
+  elif [ -n "$why$ask$as" ]; then die "--why, --as and --ask record a cancel: use them with move <slug> done --status cancelled"; fi
   # The watch probe runs outside the lock, after the --if compare (made again under the lock below), so a
   # caller whose item moved on meanwhile reads 3, not the watch's 6 (ar-5414).
   if [ "$to" = done ] && [ "$status" = ok ] && [ -z "${AQ_LOCKED-}" ]; then
@@ -151,7 +151,7 @@ cmd_move() {
       fi
       header_del "$f" session window started waiting review origin lane_run host desk_start share_door ;;
     running) [ -n "$(fm_get "$f" started)" ] || fm_set "$f" started "$(now_utc)"
-      phases_resolve "$f"
+      phases_resolve "$f" keep-after
       # A new run has not ended yet: the last run's reason goes.
       header_del "$f" end_reason
       # A hold: tag gates one start: once running, the item's own session may claim that resource,
@@ -168,7 +168,7 @@ cmd_move() {
     review) fm_set "$f" review "$(now_utc)" ;;
     # A landed or cancelled run has no end to report (a reason left from a wait on its PR goes), but landed_by_other stays: settle_landed.
     done) fm_set "$f" status "$status"; fm_set "$f" finished "$(now_utc)"
-      [ "$status" != cancelled ] || cancel_stamp "$f" "$why"
+      [ "$status" != cancelled ] || cancel_stamp "$f" "$why" "$as"
       case "$status:$end" in ok:landed_by_other) ;; ok:* | cancelled:*) header_del "$f" end_reason; end="" ;; esac ;;
   esac
   [ -z "$end" ] || fm_set "$f" end_reason "$end"
@@ -280,39 +280,29 @@ close_row_on_item() {
   echo "agent-queue: $slug is done, but its board row ${row#*:} on ${row%%:*} may still be open (${out##*$'\n'}): notes ${prof:+--profile $prof }ptask ${row%%:*} ${flag[*]} done ${row#*:} --proof item:$slug" >&2
 }
 
-# requeue <slug> --hold <resource> | --ask <id>[=<option>] -- put an active item back in the queue, held on an
-# agent-hold resource or on an agent-ask the human has not answered: the item gains `hold:<resource>` or
-# `ask:<id>` and waits in queued/ (hold_for), with or without a board row, and dispatch starts it once that clears.
-# --hold is for a session that finds a resource it needs held by another (`agent-hold claim` said busy); --ask for a
-# headless run (Codex) that needs the human, whose run ends when it stops: the answer starts it again and its brief
-# carries the decision (fleet-dispatch ask_decisions), where a run left waiting would have no session to hear it.
+# requeue <slug> --hold <resource> -- put an active item back in the queue, held on an agent-hold resource: the
+# item gains `hold:<resource>` and waits in queued/ (hold_for), and dispatch starts it once the resource frees. For a
+# session that finds a resource it needs held by another (`agent-hold claim` said busy). A wait on the human is no
+# queue hold (ar-7309): a run posts its ask (`agent-ask post --task <slug>`) and stops, and fleet-dispatch reap puts
+# the item on its board row behind the ask, or in waiting/ (ask_home).
 # Not a redo: the model did nothing wrong, so its lane run is dropped, not reported to model-lane, as a cancel is.
 cmd_requeue() {
-  local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>] | --ask <id>[=<option>[+<option>]]"
-  local slug="${1:?$usage}" res="" ask="" cls="" tag f tags mark='' run
+  local usage="usage: agent-queue requeue <slug> --hold <resource> [--class <class>]"
+  local slug="${1:?$usage}" res="" cls="" tag f tags mark='' run
   shift
   while [ $# -gt 0 ]; do
     case "$1" in
       --hold) res="${2:?--hold needs a resource}"; shift 2 ;;
-      --ask) ask="${2:?--ask needs an ask id}"; shift 2 ;;
       --class) cls="${2:?--class needs a class (agent-hold classes)}"; shift 2 ;;
       *) die "$usage" ;;
     esac
   done
-  [ -n "$res$ask" ] && { [ -z "$res" ] || [ -z "$ask" ]; } || die "$usage"
-  [ -z "$cls" ] || [ -n "$res" ] || die "$usage"
+  [ -n "$res" ] || die "$usage"
   [ -z "$cls" ] || check_tags "desk:$cls"
-  if [ -n "$res" ]; then
-    hold_resource "$res" || die "not an agent-hold resource: $res (letters, digits, . _ -)"
-    # A free resource would restart the item at once: the caller claims it instead.
-    [ -n "$(hold_pending "$res")" ] || die "$res is not held: claim it (agent-hold claim $res) instead of requeueing"
-    tag="hold:$res"
-  else
-    tag="ask:$ask"
-    # An answered or missing ask would release it at once, or never: check_tags says which.
-    check_tags "$tag"
-    [ -n "$(ask_pending "$ask")" ] || die "ask ${ask%%=*} is already answered: read the answer and go on instead of requeueing"
-  fi
+  hold_resource "$res" || die "not an agent-hold resource: $res (letters, digits, . _ -)"
+  # A free resource would restart the item at once: the caller claims it instead.
+  [ -n "$(hold_pending "$res")" ] || die "$res is not held: claim it (agent-hold claim $res) instead of requeueing"
+  tag="hold:$res"
   lock
   f="$(find_item "$slug")"; [ -n "$f" ] || die "nothing active with slug $slug"
   tags="$(fm_get "$f" tags)"
@@ -360,7 +350,8 @@ cmd_requeue() {
 # ends before the wait passes the prompt-cache TTL, since a wake after it rewrites the whole context. The item goes to
 # review with `pr:` set instead of queued, so no fresh session starts at once only to wait again: fleet-dispatch
 # own_parked_pr starts a lander on a green PR or a fix-ci session on a red one once its session is gone, and the next
-# brief reads the note (handoff_line). `awaiting:` records the PR for that brief.
+# brief reads the note (handoff_line). `awaiting:` records the PR for that brief. A partial item (one PR merged with
+# --partial) hands off the same way: reap's settle_partial parks it on that PR (awaits_checks) instead of requeueing it.
 cmd_handoff() {
   local usage="usage: agent-queue handoff <slug> --note <file> [--dir <checkout>] [--await <owner>/<repo>#<N>]"
   local slug="${1:?$usage}" note="" dir="$PWD" f n max="${AGENT_HANDOFF_MAX:-2}" br sha trunk remote sv="" await="" to=queued
@@ -398,8 +389,6 @@ cmd_handoff() {
   n="$(fm_get "$f" handoffs)"; [[ "$n" =~ ^[0-9]+$ ]] || n=0
   [ "$n" -lt "$max" ] || die "$slug has handed off $n times (AGENT_HANDOFF_MAX $max): finish it in this session"
   [ -z "$(fm_get "$f" pr)" ] || sv=""
-  # A partial item (a first PR merged with --partial) is requeued by reap at once, whatever its checks: holding it in review for a PR is not possible.
-  [ -z "$await" ] || [ "$(fm_get "$f" partial)" != yes ] || die "$slug is a partial landing: reap requeues it without waiting for $await's checks, so it keeps waiting in this session"
   [ -z "$await" ] || { to=review; sv=""; }
   # The move first: one that is refused leaves the item as it was, its handoffs unspent.
   local AQ_LOCKED=1

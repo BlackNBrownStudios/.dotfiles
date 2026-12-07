@@ -326,23 +326,6 @@ SH
   [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
 }
 
-@test "end to end: a legacy session:window ledger dedupes on its session, not on a pane id a tmux restart reused" {
-  # 2026-11-17: six Nov-11 session:window_index ledgers read as pane ledgers, their %pane ids matched no live pane,
-  # so 7 PARKED rows showed, 4 beside a live claude in the same session.
-  landed_fixture
-  mkdir -p "$HOME/.agent/parked"
-  printf '%s\n' session=s1 server=lab target=lab/s1:3 pane=%99 direct=0 pid=1 session_id=sid-2 \
-    "cwd=$SANDBOX/wt" from= status=idle why=park "parked=$(( $(date +%s) - 1800 ))" 'resume=claude --resume sid-2' \
-    > "$HOME/.agent/parked/s1:3"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  assert_success
-  [ "$(jq -sr 'map(.bucket) | join(",")' <<<"$output")" = LANDED ]
-  # Negative control: a legacy ledger whose session has no live claude is still a PARKED row
-  sed -i 's|^session=s1|session=s9|; s|target=lab/s1:3|target=lab/s9:3|' "$HOME/.agent/parked/s1:3"
-  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
-  [ "$(jq -sr 'map("\(.target) \(.bucket)") | sort | join(",")' <<<"$output")" = 'lab/s1:1 LANDED,lab/s9:3 PARKED' ]
-}
-
 @test "end to end: a park whose pane is gone, or sits in a session made after the park, is no PARKED row; an unreadable server decides nothing (ar-2679)" {
   # 2026-11-17: dotfiles-agent-2/4/6/16/17:1 and home-config-agent-10:1 ledgers outlived a lab restart (panes
   # %1156-%1325 gone), so the pace line told the shepherd to unpark a second claude into a live window.
@@ -578,6 +561,9 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
+  # A red item whose watch still trips (watch_wait_text) is parked in review, the move agent-land and move done do not refuse (ar-7901).
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits until watch queue-age reads OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -714,7 +700,7 @@ SH
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   # The holder's row for this session: working, nothing left. The session closes itself, so the
   # worker step does not keep it (the shepherd cannot type into its pane, but it needs no one to).
@@ -790,12 +776,50 @@ SH
   [[ "$stderr" == *"no live session sid-w"* ]]
 }
 
+# ar-7707: the holder's close --self ran a whole pass, a queue listing among it, about 10 s each time.
+@test "close --self on the lease holder: its own tick's now answers it with no pass; any other answer runs the fresh collect (ar-7707)" {
+  bats_require_minimum_version 1.5.0
+  export CLAUDE_CODE_SESSION_ID=sid-h FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
+  tick_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
+  # Every agent-queue run is logged: a pass lists the queue, the tick's row does not.
+  printf '#!/usr/bin/env bash
+echo "$*" >> %q
+exec %q "$@"
+' "$SANDBOX/aq.calls" "$REPO_ROOT/.local/bin/agent-queue" > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-queue"
+  tick_doc "$now" '{"session_id":"sid-h","bucket":"DONE","idle_min":0,"blockers":[]}'
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  [ ! -e "$SANDBOX/aq.calls" ] || ! grep -q '^list' "$SANDBOX/aq.calls"
+  # NEGATIVE CONTROL: a tick row that keeps it is not the answer: the fresh collect is, and this
+  # sandbox's pass has no such session.
+  tick_doc "$now" '{"session_id":"sid-h","bucket":"WORKING","blockers":["PR #9 open"]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 2
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  grep -q '^list' "$SANDBOX/aq.calls"
+  # Nor is a stale tick, or one with no row for this session.
+  tick_doc "$(( now - 1200 ))" '{"session_id":"sid-h","bucket":"DONE","blockers":[]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  tick_doc "$now" '{"session_id":"other","bucket":"DONE","blockers":[]}'
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+  # Nor a tick that could not read a source: its rows kept their last cells (ar-2839).
+  jq -nc --argjson t "$now" '{generated_epoch: $t, unreadable: ["agent-queue"], sessions: [{session_id: "sid-h", bucket: "DONE", blockers: []}]}' > "$f"
+  run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  [[ "$stderr" == *"no live session sid-h"* ]]
+}
+
 @test "close --self on a fleet worker: a PR merged since the holder's store polled reads merged here (ar-5947)" {
   rm -f "$SANDBOX/lease-held"
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   # This worker's store polled before the merge; its refresh reads PR #11 MERGED (after_sync_).
   forgejo_stale_fixture
@@ -830,12 +854,73 @@ SH
   assert_line --index 0 "keep: land it: PR #11 open, CI PENDING"
 }
 
+@test "close --self on a fleet worker: a landing the holder has not read yet (no PR, item running) reads landed here (hc-1550)" {
+  rm -f "$SANDBOX/lease-held"
+  bats_require_minimum_version 1.5.0
+  export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
+  mkdir -p "$SANDBOX/state"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
+  worker_ssh
+  # This worker's refreshed store reads the branch's PR #11 MERGED (after_sync_); the holder's store never listed it.
+  forgejo_stale_fixture
+  local w="$SANDBOX/fjwt" d="$HOME/.agent/queue/done/$(date +%F)"
+  git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m base
+  git -C "$w" update-ref refs/remotes/origin/main HEAD
+  git -C "$w" checkout -q -b feat/x
+  git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m work
+  local head; head="$(git -C "$w" rev-parse HEAD)"
+  printf 'feat/x\t11\tMERGED\tPASS\t%s\t-\t\n' "$head" > "$LEDGER_DIR/after_sync_fj.example_o_r.tsv"
+  # agent-land moved the item done here; the holder's queue read predates the store sync (home-config#1996, hc-1547).
+  mkdir -p "$d"
+  printf 'slug: hc-x\nproject: demo\nmode: oneshot\npriority: high\nfrom: human\nagent: claude\nqueued: 2026-12-03T08:29:08Z\nsessions: sid-w\n---\nfix x\n' \
+    > "$d/20261203-082908-hc-x.md"
+  jq -nc --argjson t "$now" --arg w "$w" '{generated_epoch: $t, sessions: [{session_id: "sid-w", host: "razer-laptop",
+    bucket: "STALLED", cwd: $w, branch: "feat/x", pr: "-", blockers: ["4 file(s) not on the default branch, no PR",
+    "no plan file and nothing merged", "its item hc-x is running here"]}]}' > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_success
+  assert_output "now: quiet 0m, nothing to land"
+  [ "$(grep -c '^sync-prs --wait fj.example/o/r$' "$LEDGER_DIR/calls")" -eq 1 ]
+  # NEGATIVE CONTROL: an item the queue here still reads running keeps the holder's blocker.
+  mkdir -p "$HOME/.agent/queue/running"; mv "$d/20261203-082908-hc-x.md" "$HOME/.agent/queue/running/"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-x is running here"
+  refute_line --partial "no PR"
+  # Of two items, only the one the queue reads done is dropped; the other's wording ("still open") too.
+  mv "$HOME/.agent/queue/running/20261203-082908-hc-x.md" "$d/"
+  sed 's/hc-x/hc-y/' "$d/20261203-082908-hc-x.md" > "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
+  jq -c '.sessions[0].blockers = ["4 file(s) not on the default branch, no PR", "its item hc-x is still open with every phase done or queued",
+    "its item hc-y is running here"]' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
+  # A red item's watch-wait wording (watch_wait_text, ar-7901) is dropped the same way once its item reads done.
+  jq -c '.sessions[0].blockers[1] = "its item hc-x waits until watch w reads OK, every phase done or queued"' "$f" > "$f.new" && mv "$f.new" "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: work left here: its item hc-y is running here"
+  refute_line --partial "hc-x"
+  rm "$HOME/.agent/queue/running/20261203-082908-hc-y.md"
+  # NEGATIVE CONTROL: a reused branch name whose merged PR's head is not in HEAD is not this work's PR.
+  git -C "$w" reset -q --hard HEAD~1 && git -C "$w" -c user.name=t -c user.email=t@t commit -q --allow-empty -m other
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: land it: 4 file(s) not on the default branch, no PR"
+  # NEGATIVE CONTROL: a branch the refreshed store lists no PR for keeps the holder's no-PR blocker.
+  printf 'feat/other\t11\tMERGED\tPASS\tabc\t-\t\n' > "$LEDGER_DIR/after_sync_fj.example_o_r.tsv"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" close --self
+  assert_failure 1
+  assert_line --index 0 "keep: land it: 4 file(s) not on the default branch, no PR"
+}
+
 @test "close --self on a fleet worker: a submodule pin behind master is not unlanded work (ar-2445)" {
   rm -f "$SANDBOX/lease-held"
   bats_require_minimum_version 1.5.0
   export CLAUDE_CODE_SESSION_ID=sid-w FLEET_HOST=razer-laptop FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
-  local f="$SANDBOX/state/holder-state.json" now; now="$(date +%s)"
+  local f="$SANDBOX/state/state.json" now; now="$(date +%s)"
   worker_ssh
   holder_doc() { jq -nc --argjson t "$1" --argjson r "$2" '{generated_epoch: $t, sessions: [$r]}' > "$f"; }
 
@@ -857,25 +942,41 @@ SH
   assert_line --index 0 --partial "keep: land it: 1 file(s) not on the default branch here since the lease holder last read"
 }
 
-@test "the lease holder pushes each worker its own rows, and no one else (ar-3356)" {
+@test "the lease holder pushes each worker the whole document from its side, as its state.json" {
   rm -f "$SANDBOX/lease-held"
   export FLEET_HOST=state FLEET_STATE_FILE="$SANDBOX/holder/state.json" XDG_STATE_HOME="$SANDBOX/worker-state"
-  mkdir -p "$SANDBOX/holder"
+  mkdir -p "$SANDBOX/holder" "$XDG_STATE_HOME/fleet"
   worker_ssh
-  jq -nc '{generated_epoch: 1000, sessions: [
+  : > "$XDG_STATE_HOME/fleet/holder-state.json"
+  jq -nc '{generated_epoch: 1000, host: "state", silent: [], sessions: [
     {session_id: "a", host: "razer-laptop", target: "razer-laptop@lab/a:1"},
-    {session_id: "b", host: null, target: "lab/b:1"}]}' > "$FLEET_STATE_FILE"
+    {session_id: "b", host: null, target: "hub/b:3"},
+    {session_id: "c", host: "asus", target: "asus@lab/c:1"}]}' > "$FLEET_STATE_FILE"
   # Not the holder: nothing leaves.
   worker_state_push "$FLEET_STATE_FILE"
   [ ! -e "$SANDBOX/ssh.log" ]
   : > "$SANDBOX/lease-held"
   worker_state_push "$FLEET_STATE_FILE"
-  local got="$XDG_STATE_HOME/fleet/holder-state.json"
-  assert_equal "$(jq -c '[.generated_epoch, .host, [.sessions[].session_id]]' "$got")" '[1000,"razer-laptop",["a"]]'
+  local got="$XDG_STATE_HOME/fleet/state.json"
+  # The worker's rows are local there, the holder's carry its name, a third machine's are as they were.
+  assert_equal "$(jq -c '[.generated_epoch, .host, .written_by, [.sessions[] | [.session_id, .host, .target]]]' "$got")" \
+    '[1000,"razer-laptop","state",[["a",null,"lab/a:1"],["b","state","state@hub/b:3"],["c","asus","asus@lab/c:1"]]]'
   [ ! -e "$got.tmp" ]
+  [ ! -e "$XDG_STATE_HOME/fleet/holder-state.json" ]
+  # A worker the pass could not read gets nothing.
+  rm -f "$SANDBOX/ssh.log"
+  jq -c '.silent = [{host: "razer-laptop", why: "x"}]' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+  worker_state_push "$FLEET_STATE_FILE"
+  [ ! -e "$SANDBOX/ssh.log" ]
+  # A view that comes out empty never replaces the worker's document.
+  jq -c '.silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+  worker_view() { :; }
+  worker_state_push "$FLEET_STATE_FILE"
+  assert_equal "$(jq -r .written_by "$got")" state
+  unset -f worker_view
   # A worker that does not answer is left as it was, and the pass goes on.
   printf '#!/usr/bin/env bash\nexit 255\n' > "$SANDBOX/bin/ssh"
-  jq -c '.generated_epoch = 2000' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
+  jq -c '.generated_epoch = 2000 | .silent = []' "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.n" && mv "$FLEET_STATE_FILE.n" "$FLEET_STATE_FILE"
   run worker_state_push "$FLEET_STATE_FILE"
   assert_success
   assert_equal "$(jq -r .generated_epoch "$got")" 1000
@@ -1002,16 +1103,15 @@ SH
   [ -z "$output" ]
 }
 
-@test "bare fleet-sessions on a worker reads the lease holder's pushed rows, not the old local document" {
+@test "bare fleet-sessions on a worker reads the document the lease holder pushed" {
   bats_require_minimum_version 1.5.0
   export FLEET_STATE_FILE="$SANDBOX/state/state.json"
   mkdir -p "$SANDBOX/state"
   rm -f "$SANDBOX/lease-held"
-  list_doc 5000 > "$FLEET_STATE_FILE"
-  list_doc 30 | jq '.sessions |= map(select(.target == "lab/w2:1")) | .main = []' > "$SANDBOX/state/holder-state.json"
+  list_doc 30 | jq '.sessions |= map(select(.target == "lab/w2:1")) | .main = [] | .written_by = "cachyos"' > "$FLEET_STATE_FILE"
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions"
   assert_success
-  assert_line --index 0 --regexp "^state document 0m old \(the lease holder's rows for this host only\)"
+  assert_line --index 0 --regexp "^state document 0m old \(pushed by the lease holder\)"
   assert_line --index 1 WORKING
   [ "${#lines[@]}" = 3 ]
 }
@@ -1023,7 +1123,7 @@ SH
   rm -f "$SANDBOX/lease-held"
   export FLEET_HOST=razer-laptop
   worker_ssh
-  # no holder-state.json, but on the roster: a worker, told to wait for the holder and not to run --fresh
+  # no pushed document, but on the roster: a worker, told to wait for the holder and not to run --fresh
   run --separate-stderr "$REPO_ROOT/.local/bin/fleet-sessions"
   assert_failure 1
   [[ "$stderr" == *"no state document"*"lease holder"* ]]
@@ -1099,4 +1199,32 @@ SH
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+}
+
+@test "watch_wait_text: a held own red item whose watch reads TRIP or ERROR waits on its watch; OK, exempt, no PR or not red keeps the close reason (ar-7901)" {
+  export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
+  watch_route_owned() { return 1; }; watch_quarantine() { return 1; }
+  q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
+    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
+  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
+  run watch_wait_text own:ar-1,plain,nopr "$(held ar-1); $(held plain); $(held nopr)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued; $(held plain); $(held nopr)"
+  run watch_wait_text own:ar-1 "STALLED PR #1 merged, $(held ar-1)"
+  assert_output "STALLED PR #1 merged, its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # Not its own item: nothing to read.
+  run watch_wait_text moved:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  # A probe that errors refuses the close too (watch_probe), so ERROR waits like TRIP.
+  echo ERROR > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "its item ar-1 waits until watch queue-age reads OK, every phase done or queued"
+  # A watch routed to alert or owned: closes ok while it trips, so it keeps the close reason.
+  watch_route_owned() { echo alert; }
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
+  watch_route_owned() { return 1; }
+  # Negative control: the watch reads OK, so the item closes as any other.
+  echo OK > "$SENTINEL_STATE/queue-age.state"
+  run watch_wait_text own:ar-1 "$(held ar-1)"
+  assert_output "$(held ar-1)"
 }

@@ -274,6 +274,14 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   run run_types_check; assert_failure; assert_output --partial "agy: ready_probe lacks cmd"
   profile_file '.run_types.agy.ready_probe.failed = ""'
   run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.failed is not a message"
+  profile_file 'del(.run_types.codex.ready_probe.models)'
+  run run_types_check; assert_failure; assert_output --partial "codex: ready_probe lacks models"
+  profile_file '.run_types.agy.ready_probe.models.cmd = []'
+  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.models.cmd is not a non-empty argv"
+  profile_file '.run_types.agy.ready_probe.models.unknown = ""'
+  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.models.unknown is not a message"
+  profile_file '.run_types.agy.ready_probe.models = "agy models"'
+  run run_types_check; assert_failure; assert_output --partial "agy: ready_probe.models is not null or an object"
   profile_file '.run_types.codex.ready_probe = "login"'
   run run_types_check; assert_failure; assert_output --partial "codex: ready_probe is not null or an object"
   profile_file '.run_types.codex.process_match = "agent-codex (run"'
@@ -299,7 +307,7 @@ fd_files() { (cd "$REPO_ROOT" && ls $FD_SRC/fleet-dispatch $FD_SRC/lib/*.sh $FD_
   HARNESSES=$DISPATCH_HARNESSES
   harness_set '.harnesses.wombat = {source: "codex", headless: true, timeout_min: 60, models: {w: "wombat-1"}}'
   profile_file '.run_types.wombat = {kind: "harness", harnesses: ["wombat"], default: false, item_match: "", liveness: "process", process_match: "agent-wombat go",
-    ready_probe: {tools: ["agent-wombat"], cmd: ["wombat", "check"], timeout: 5, sandboxed: false, tools_missing: "agent-wombat is not on PATH", no_answer: "wombat check did not answer in 5s", failed: "wombat is unwell (rc {rc})"},
+    ready_probe: {tools: ["agent-wombat"], cmd: ["wombat", "check"], timeout: 5, sandboxed: false, tools_missing: "agent-wombat is not on PATH", no_answer: "wombat check did not answer in 5s", failed: "wombat is unwell (rc {rc})", models: null},
     judged_by: "none", end_classifier: "none", outside_ends: []}'
   run run_types_check; assert_success
   # ready: the profile's tool, then its command, bounded, each with the profile's own message

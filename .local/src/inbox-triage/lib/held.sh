@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # held.sh - what a sweep holds and what a later sweep skips: the board's daily quota
 # (intake.daily_cap), which holds a line in its inbox and never demotes it (ar-6777), and the
-# ingest record's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses.
+# chain event log's seen map. Sourced by agentctl-inbox-triage, whose note, say and RECORD it uses,
+# and agentctl-inbox-plan (cap_blocked); both set REASONS_TSV and source admission-table.sh.
 
 # hold <from> <text> <why>: a line a daily quota holds stays in its inbox, recorded `left` as
 # `held: <why>` and counted in left and held alike. <why> starts `cap <board>:`, which pass reads to skip the line
@@ -53,12 +54,36 @@ agent_new() {
   [[ " $* ${text} " == *" --lane agent "* || " ${text} " == *" #agent "* ]]
 }
 
-# record_seen <script>...: the ingest record read for pass, {seen, near}. seen: the lines left or
+# reason_priority <slug>: the priority the reason gives in REASONS_TSV (the sourcing script sets
+# it), or nothing for a slug the list does not have.
+reason_priority() { awk -F'\t' -v s="$1" '$1 == s && $1 !~ /^#/ { print $2; exit }' "$REASONS_TSV"; }
+
+# urgent_rows <text> [<row>...]: whether every new row of a filing (its <row>s, or <text> when it
+# names none) carries a `#why/` reason at level urgent, while the admission row notes-cap-urgent is
+# active: a fault happening now passes the daily cap (QUEUE.md "Admission"), so triage's file_routed
+# sends it to notes and the planner's cap_blocked plans it. quick-fault is urgent in the list but
+# only a verify pass gives it, so it passes nothing (RANKED in notes-cli gate.rs urgent_in, which
+# decides; a row notes still refuses exits 6 and file_routed's second cap check holds it). The rows
+# still count toward the day (CAP_TAKEN), as notes counts them.
+urgent_rows() {
+  local text="$1" r slug; shift
+  [ "$#" -gt 0 ] || set -- "$text"
+  admission_exempt notes-cap-urgent || return 1
+  for r in "$@"; do
+    [[ " $r " =~ [[:space:]]#why/([A-Za-z0-9_-]+)([^A-Za-z0-9_/-]|$) ]] || return 1
+    slug="${BASH_REMATCH[1],,}"
+    [ "$slug" != quick-fault ] && [ "$(reason_priority "$slug" 2>/dev/null)" = urgent ] || return 1
+  done
+}
+
+# record_seen <script>...: the chain event log read for pass, {seen, near}. seen: the lines left or
 # refused, by where they waited and their words. A line the model left before any <script> last changed
 # is asked once more, so a better router reaches what an older one passed over; a refusal is the
 # CLI's, so it holds until the words change; a line the daily cap held (`held: cap <board>:`)
 # waits while that board has no room (read by cap_load before this) and is asked again once it has,
-# whenever the script changed. near: for an outbox line asked
+# whenever the script changed. A line left for the planner (`plan: `, leave_for_plan) is the
+# planner's until it plans the line (a later `planned` record of the same words), so no sweep asks
+# it again; the same words typed again after that are new. near: for an outbox line asked
 # again, the projects the lines written beside it were filed to (they left the outbox with their
 # rows), from its newest left record that names them.
 record_seen() {
@@ -70,10 +95,11 @@ record_seen() {
     def full: (.why // "") as $w
       | ($w | capture("^held: cap (?<p>[^:]+): no room today for (?<n>[0-9]+) ")?) as $h
       | $h != null and $rooms != null and (($rooms.room[$h.p] // $rooms.cap // 1) < ($h.n | tonumber));
-    [inputs | select((.action == "refused" or .action == "left") and (.text | type) == "string")] as $r
-    | {seen: ([$r[] | select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full else ((.ts | epoch) // 0) >= $since end))
-               | {key: ((.from // "") + "\t" + .text), value: true}] | from_entries),
+    [inputs | select((.action == "refused" or .action == "left" or .action == "planned") and (.text | type) == "string")] as $r
+    | {seen: ([$r[] | if .action == "planned" then {key: ((.from // "") + "\t" + .text), value: false}
+               else select(.action == "refused" or (if (.why // "" | startswith("held: ")) then full elif (.why // "" | startswith("plan: ")) then true else ((.ts | epoch) // 0) >= $since end))
+               | {key: ((.from // "") + "\t" + .text), value: true} end] | from_entries | with_entries(select(.value))),
        near: ([$r[] | select(.action == "left" and .from == "outbox" and (.near | type) == "string" and .near != "")
                | {key: .text, value: (.near | split(",") | map(select(. != "")))}] | from_entries)}' "$RECORD" \
-    || { say "the ingest record did not parse; every line is asked as new"; echo "$none"; }
+    || { say "the chain event log did not parse; every line is asked as new"; echo "$none"; }
 }

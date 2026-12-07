@@ -470,6 +470,28 @@ mod tests {
     }
 
     #[test]
+    fn the_costs_figures_survive_an_error_of_a_source_only_the_tab_draws() {
+        let mut k = crate::costs::Costs::default();
+        k.burn.level = "ok";
+        k.fleet_cost.usd = "$573".into();
+        k.fleet_cost.cash = "$12".into();
+        k.fleet_cost.burn = "$561".into();
+        k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+        let f = figures(&[crate::cards::costs(&k)]);
+        assert_eq!(
+            [
+                f.get("costs_headline"),
+                f.get("costs_api_cash"),
+                f.get("costs_sub_burn")
+            ],
+            [Some(&573), Some(&12), Some(&561)]
+        );
+        // Negative control: an error of a source the card draws still drops its figures.
+        k.card_errors = vec!["Prometheus: timed out".into()];
+        assert!(figures(&[crate::cards::costs(&k)]).is_empty());
+    }
+
+    #[test]
     fn the_document_carries_figures_only_when_a_reader_sets_them() {
         let cards = [card()];
         let mut d = document(&cards, &[], 0, None);
@@ -585,6 +607,7 @@ mod tests {
             (Default::default(), Default::default(), Default::default());
         let reads = Reads {
             sessions: Some(Ok(&sessions[..])),
+            silent: &[],
             board: Some(Ok(&board)),
             queue: Some(Ok(&queue)),
             merged: Some(&[]),
@@ -598,7 +621,7 @@ mod tests {
             projects: Some(Ok(&projects)),
         };
         let home = crate::home::Home::default();
-        let mut all = vec![cards::needs(&home, 0), cards::main_red(&home)];
+        let mut all = vec![cards::needs(&home), cards::main_red(&home)];
         all.extend(cards::grid(&reads));
         all.push(Card::reading("health", "Health"));
         assert_eq!(all.len(), cards::ORDER.len() + 1);

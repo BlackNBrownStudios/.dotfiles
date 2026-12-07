@@ -29,5 +29,7 @@ opt-level = "z"
 lto = true
 
 [dev-dependencies]
+# The site list fixture (hub_core::sites::TEST_LIST).
+hub-core = { path = "../hub-core", features = ["fixtures"] }
 tower = { version = "0.5", features = ["util"] }
 tokio = { version = "1", features = ["test-util"] }

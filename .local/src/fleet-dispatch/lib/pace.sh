@@ -83,7 +83,7 @@ pace_target() {
   if human_here; then TARGET=$DISPATCH_TARGET_PRESENT TARGET_WHEN=present
   else TARGET=$DISPATCH_TARGET_AWAY TARGET_WHEN=away; fi
   local spare live
-  spare=$(jq -r '.fleet.spare // empty' <<<"${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}" 2>/dev/null)
+  spare=$(jq -r '.fleet.spare // empty' <<<"$(acct_rows)" 2>/dev/null)
   live=$(jq -c --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
     'select($now - (.generated_epoch // 0) <= $fresh) | '"$LIVE_JQ" \
     "$FLEET_STATE_FILE" 2>/dev/null)
@@ -181,7 +181,7 @@ share_door_of() {
 }
 
 # held_return -- a canary queue item its pinned source holds goes back to its lane (canary_return) once it has
-# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: a finding or the project share cap
+# queued DISPATCH_STARVED_MIN or longer. No board item goes back to its row: the project share cap
 # holds starts, never the queue (the human, 2026-12-01: nothing stops board -> queue but the cap). Run after the pass.
 held_return() {
   canary_return "$(date -u -d "-$DISPATCH_STARVED_MIN min" +%Y-%m-%dT%H:%M:%SZ)"
@@ -189,16 +189,15 @@ held_return() {
 }
 
 # outside_mark -- records on each queued item the other open red that holds it, as agent-queue's
-# `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work, else "finding <held_by>"), and clears
+# `outside_hold` ("cluster <fleet-shepherd infra>" for cluster work), and clears
 # it with an `outside_cleared` stamp once that red no longer holds it, so `ready` and the queued age
-# count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The landing queue (DEEP_LANDING) is a
-# dispatch gate, not another red, so it is left out. The item keeps no hold, so the pass weighs it as before. Unread findings change no mark.
+# count only the wait dispatch itself owns (ask eUUTE6, ar-4554). The item keeps no hold, so the pass
+# weighs it as before.
 # Why: seven fixes since 2026-11-24 each let one held class out of queued/, and the next trip came from
 # a class still held: on 2026-12-01 hc-1103 (k3s NotReady) and db-429, db-461 (the unity pool finding)
 # made the p90 436m against its 420m bound, while each outage had its own watch.
 outside_mark() {
   local it slug why was now cwords='' cread=0
-  load_findings || return 0
   now=$(date -u +%Y-%m-%dT%H:%M:%SZ)
   while IFS= read -r it; do
     [ -n "$it" ] || continue
@@ -207,7 +206,6 @@ outside_mark() {
       [ "$cread" = 1 ] || { cwords=$(cluster_words); cread=1; }
       [ -z "$cwords" ] || why="cluster $cwords"
     fi
-    [ -n "$why" ] || { why=$(DEEP_LANDING='' finding_hold "$it"); why=${why:+finding $why}; }
     was=$(jq -r '.outside_hold // ""' <<<"$it")
     [ "$why" != "$was" ] || continue
     slug=$(jq -r .slug <<<"$it")
@@ -237,8 +235,26 @@ live_tagged() { live_where '(" " + (.tags // "") + " ") | contains(" '"$1"' ")';
 
 live_plans() { live_where "$HUMAN_ASK_JQ"' human_plan_item'; }
 
+# active_items -> the active queue items, one JSON object a line (`agent-queue list --json --state active`), or
+# pass_room's one read of them (ACTIVE_SNAP) while it counts. item_sessions, live_where and watch_reds read through it.
+active_items() {
+  if [ -n "${ACTIVE_SNAP+x}" ]; then [ -z "$ACTIVE_SNAP" ] || printf '%s\n' "$ACTIVE_SNAP"
+  else agent-queue list --json --state active 2>/dev/null; fi
+}
+
+# room_sessions <active items> -> "<host>|<server>|<session> <rc>" for each worker session the items name, rc
+# session_live's answer, one ssh each. pass_room keeps them in SESSION_SNAP for every count of one room (ar-7539).
+room_sessions() {
+  local host server sess
+  fleet_hosts >/dev/null
+  while read -r host server sess; do
+    session_live "$sess" "$server" "$host"; echo "$host|$server|$sess $?"
+  done < <(jq -rs --arg me "${FLEET_HOST:-}" '[.[] | select(.state != "queued" and (.mode // "") != "job" and (.host // "") != "" and .host != $me)
+    | .host as $h | (.session // "") | select(contains(":")) | index(":") as $i | "\($h) \(.[:$i]) \(.[$i + 1:])"] | unique[]' <<<"$1" 2>/dev/null)
+}
+
 live_where() {
-  agent-queue list --json --state active 2>/dev/null | jq -r '
+  active_items | jq -r '
     select(.state != "queued" and .by == "dispatch")
     | select('"$1"')
     | (.host // "") as $h | (.session // "") | select(contains(":")) | index(":") as $i | "\(.[:$i]) \(.[$i + 1:]) \($h)"' 2>/dev/null |
@@ -255,7 +271,7 @@ watch_reds() {
   # had printed 0 for the empty input, so `|| echo 0` made it "0\n0" and every pass died in the red
   # floor's arithmetic (2026-11-18 00:51 to 01:36, nothing started).
   local n
-  n=$(agent-queue list --json --state active 2>/dev/null | jq -s '[.[] | select(.state == "running" or (.state == "queued" and (.hold // "") == ""))
+  n=$(active_items | jq -s '[.[] | select(.state == "running" or (.state == "queued" and (.hold // "") == ""))
     | select((" " + (.tags // "") + " ") | contains(" red ") and contains(" watch "))] | length' 2>/dev/null) || n=0
   echo "${n:-0}"
 }
@@ -405,19 +421,18 @@ sync_sprint_tags() {
 # the sprint floor take them ahead of the queued items off the sprint. The low-water fill reads the board only
 # after the queue pass, and over the low water not for sprint rows at all, so on 2026-11-21 sprint rows that
 # turned dispatchable could wait behind queued off-sprint low items, and an urgent one the sprint floor never
-# saw (ar-3816). <room> is the pass's room: it queues up to that or low_water, whichever is more,
-# as the low-water fill does, under the queue cap. Nothing to do with no unstarted open sprint row
-# (SPRINT_PROJECT), at the queue cap, or in a dry run: a gate stops the floor's start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
+# saw (ar-3816). <room> is the pass's room: it queues up to that or DISPATCH_LOW_WATER, whichever is more,
+# as the low-water fill does. Nothing to do with no unstarted open sprint row
+# (SPRINT_PROJECT) or in a dry run: a gate stops the floor's start, never the queueing. Its judge call reads the sprint's rows alone and keeps its JUDGE_RC to itself, so the
 # pass's own fill still judges every new row; a judge that fails here fails rc 1 with SPRINT_JUDGE_RC and
 # SPRINT_JUDGE_WHY set, which cmd_run makes the pass's, so the pass calls a failing judge once.
 sprint_top_up() {
-  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   sprint_rows_ready
   sync_sprint_tags
   [ "${#SPRINT_PROJECT[@]}" -gt 0 ] || return 0
-  want=$(low_water); [ "${1:-0}" -le "$want" ] || want=$1
-  qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
+  want=$DISPATCH_LOW_WATER; [ "${1:-0}" -le "$want" ] || want=$1
   [ "$want" -gt 0 ] || return 0
   if ! fill_day "$want" sprint; then
     SPRINT_JUDGE_RC=$JUDGE_RC SPRINT_JUDGE_WHY=$JUDGE_WHY
@@ -471,16 +486,14 @@ ask_rows_load() {
 # the human floor and the preempt only ever saw a QUEUED fresh ask, and the board fill does not run at a full
 # target or past a gate, so a row asked today sat as a row until the pace cleared (ar-3471, as sprint_top_up
 # for ar-3816). It only queues: what starts is the human floor's and the preempt's, past the same gates.
-# Nothing to do with no fresh ask row, at the queue cap, or in a dry run: a gate stops the floor's start,
+# Nothing to do with no fresh ask row or in a dry run: a gate stops the floor's start,
 # never the queueing. Like sprint_top_up, its judge call keeps its JUDGE_RC to itself;
 # a judge that fails rc 1 with ASK_JUDGE_RC and ASK_JUDGE_WHY set, which cmd_run makes the pass's.
 ask_top_up() {
-  local want qroom JUDGE_RC='' JUDGE_WHY='' FILLED=0
+  local want JUDGE_RC='' JUDGE_WHY='' FILLED=0
   [ "$DRY" = 0 ] || return 0
   ask_rows_load
   want=${#ASK_ROW[@]}
-  [ "$want" -gt 0 ] || return 0
-  qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
   [ "$want" -gt 0 ] || return 0
   if ! fill_day "$want" ask; then
     ASK_JUDGE_RC=$JUDGE_RC ASK_JUDGE_WHY=$JUDGE_WHY
@@ -520,6 +533,9 @@ human_floor_start() {
 # plan_load_past -> the machine holds a start on the plan load floor goes past (PLAN_PASS), or nothing.
 plan_load_past() { [ "${PLAN_PASS:-0}" = 1 ] || return 0; PLAN_PASS=0 machine_here_why; }
 
+# acct_rows -> the `claude-acct room --json` answer the caller already read (ACCT_ROWS), else one asked now.
+acct_rows() { printf '%s\n' "${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}"; }
+
 # acct_room -- the account a run start may take, from claude-acct's published answer: one
 # `claude-acct room --json` a step (ACCT_ROWS holds it, local to the caller that shares it; each
 # start asks afresh, since a start moves the burn). Its pick, the best account with room; while a
@@ -531,7 +547,7 @@ plan_load_past() { [ "${PLAN_PASS:-0}" = 1 ] || return 0; PLAN_PASS=0 machine_he
 acct_room() {
   local lift=false pick unread
   ACCT_DIR='' ACCT_WHY='' ACCT_PAST_PACE=0
-  [ -n "${ACCT_ROWS:-}" ] || ACCT_ROWS=$(claude-acct room --json 2>/dev/null)
+  ACCT_ROWS=$(acct_rows)
   if ! jq -e '.accounts | type == "array"' <<<"$ACCT_ROWS" >/dev/null 2>&1; then
     ACCT_ROWS='' ACCT_WHY="claude-acct room --json gave no answer"; return 2
   fi
@@ -645,7 +661,7 @@ chain_floor_start() {
 # Rc FLOOR_SHUT when nothing is due.
 other_source_start() {
   local items rows slots open s v fresh
-  rows=${ACCT_ROWS:-$(claude-acct room --json 2>/dev/null)}
+  rows=$(acct_rows)
   open=$(jq -c --slurpfile map "$HARNESSES" '[.sources[]? | select(.room.ok == true) | .name] as $ok
     | [$map[0].harnesses | to_entries[]? | select(.value.source as $s | $s != null and any($ok[]; . == $s)) | .key]' <<<"$rows" 2>/dev/null)
   slots=$(jq -r --slurpfile map "$HARNESSES" '[$map[0].harnesses[]? | .source // empty] as $s
@@ -682,83 +698,6 @@ short_floor_start() {
   SHORT_PASS=1 FLOOR_GATE=$3; start_items "$short" "$2"; rc=$?
   SHORT_PASS=0 FLOOR_GATE=''
   return "$rc"
-}
-
-# load_findings -- FIRING is the findings firing now, read once a pass; rc 1 when they cannot be
-# read, which holds every item.
-load_findings() {
-  landing_deep
-  [ "${FIRING+set}" = set ] && return 0
-  local f
-  f=$(fleet-bench findings --json 2>/dev/null) && f=$(firing_findings <<<"$f") || return 1
-  FIRING=$f
-}
-
-# landing_deep -- DEEP_LANDING is "<repo> <depth>" for each repo whose landing queue holds more than
-# DISPATCH_LANDING_QUEUE_MAX PRs (empty or 0 is off), read once a pass from the fleet state document: the deepest
-# landing_queue a session row of that repo carries (fleet-sessions counts the PRs labeled
-# FLEET_QUEUE_LABEL in the PR store, on each row waiting its landing turn, so a queue no live session
-# waits in reads as none). A missing or stale document names none, as freed_item reads it, since
-# pace_target already holds every start on one.
-# Why: on 2026-11-24 30 to 45 unity-core-playground PRs waited in the queue, waits passed 3h, and
-# dispatch kept starting the repo's items; the human's answer (ask xxrlO7, ar-5306) was to hold new
-# starts for a repo while its queue is over 15 PRs and resume below it.
-landing_deep() {
-  [ "${DEEP_LANDING+set}" = set ] && return 0
-  DEEP_LANDING=''
-  [[ "${DISPATCH_LANDING_QUEUE_MAX:-}" =~ ^[0-9]+$ ]] && [ "$DISPATCH_LANDING_QUEUE_MAX" -gt 0 ] || return 0
-  local p d r
-  while IFS=$'\t' read -r p d; do
-    r=$(item_repo "$p"); [ -n "$r" ] && DEEP_LANDING+="$r $d"$'\n'
-  done < <(jq -r --argjson now "$(date +%s)" --argjson fresh "$(state_stale_secs)" \
-      --argjson max "$DISPATCH_LANDING_QUEUE_MAX" '
-    select($now - (.generated_epoch // 0) <= $fresh)
-    | [.sessions[] | select((.landing_queue | type) == "number" and (.project // "") != "")]
-    | group_by(.project)[] | {p: .[0].project, d: (map(.landing_queue) | max)}
-    | select(.d > $max) | "\(.p)\t\(.d)"' "$FLEET_STATE_FILE" 2>/dev/null)
-}
-
-# finding_hold <item json> -> the findings in FIRING that hold the item (held_by): the test the reserve,
-# preempt and starved share with the pick.
-finding_hold() { held_by "$1" "$FIRING"; }
-
-# held_by <item json> <findings> -> "<rule> <scope>" of each firing finding that holds this item,
-# comma-joined, else nothing. Every firing finding holds every item (firing_findings leaves out the
-# ones that hold nothing).
-# A landing queue deeper than DISPATCH_LANDING_QUEUE_MAX (landing_deep) holds its repo's items too, all
-# but an urgent one (gate-line.py seats an urgent PR ahead of the queue, so it does not wait behind it),
-# a red one (the red on main is often why the queue backs up) and the human's own ask (human_ask), the
-# items the project share cap lets through too.
-held_by() {
-  local repo f d out=()
-  repo=$(item_repo "$(jq -r .project <<<"$1")")
-  while IFS= read -r f; do
-    [ -n "$f" ] || continue
-    out+=("$(jq -r '"\(.rule) \(.scope)"' <<<"$f")")
-  done <<<"$2"
-  if [ -n "$repo" ] && [ -n "${DEEP_LANDING:-}" ] && ! jq -e "$HUMAN_ASK_JQ"'
-      .priority == "urgent" or ((" " + (.tags // "") + " ") | contains(" red ")) or human_ask' <<<"$1" >/dev/null; then
-    # Two projects on one repo give a line each: the deepest is the repo's.
-    d=$(awk -v r="$repo" '$1 == r && $2 > m { m = $2 } END { if (m) print m }' <<<"$DEEP_LANDING")
-    [ -z "$d" ] || out+=("landing queue $repo $d PRs over $DISPATCH_LANDING_QUEUE_MAX")
-  fi
-  [ ${#out[@]} -eq 0 ] || (IFS=,; echo "${out[*]}")
-}
-
-# firing_findings -> the shared faults firing now, one per line. Open is not firing: a finding stays
-# open for an hour after its last sample, which would hold starts long after the fault cleared.
-# A blind finding is not one: it says a reader has a gap (a worktree name the merges source cannot
-# map, say), not that new work would make anything worse, so it holds nothing. Nor is a throughput
-# drop: it names no stage that binds, so holding starts on it lowers the merges and live sessions
-# it waits on, and it clears only once the fleet has starved to its demand floor (ar-3991). Nor is a
-# starved CI pool, on any bind: CI queues its own jobs and each PR waits at its gate, so a session held
-# back frees no slot, it only idles. On 2026-12-01 starved pool:unity held every game row on the board
-# from 20:41 while the fleet ran under its pace target (the human: block none).
-# Each line is {rule, scope}.
-firing_findings() {
-  jq -c --argjson now "$(date +%s)" --argjson fresh "$DISPATCH_FINDING_FRESH_MIN" '
-    select(.rule == "starved" and ((.scope // "") | startswith("pool:") | not))
-    | select((.epoch // $now) >= $now - $fresh * 60) | {rule, scope}'
 }
 
 # pending_load [<cores>] -> "<starts> <load>": the sessions started in the last WAKE_SETTLE_MIN minutes (pace.conf, wake-pace.sh: the one settle window)
@@ -941,13 +880,26 @@ cluster_words() { fleet-shepherd infra 2>/dev/null; }
 cluster_item() { [[ " $DISPATCH_CLUSTER_PROJECTS " == *" $(jq -r '.project // ""' <<<"$1") "* ]]; }
 
 # cluster_login_item <item json> -- rc 0 for an item that needs the cluster login (kubeconfig, flux, the Pi
-# host keys), which only this machine has: one tagged needs:cluster (a session sets it on its own item,
+# host keys): one tagged needs:cluster (a session sets it on its own item,
 # `agent-queue set <slug> tags="<its tags> needs:cluster"`, which replaces the list; trader tr-109 failed four runs on razer-laptop, Forbidden on
 # freqtrade jobs, ar-5944), or a research row of a cluster_item project (hc-700 ran on a worker with no
-# kubeconfig). host_agent keeps it off every worker, so it starts here or waits here.
+# kubeconfig). agent-land tags every after-merge and after-deploy item it adds: an ansible apply or a
+# live step needs rbw, the SOPS age key and the fleet ssh aliases, and three ran on razer-laptop, which
+# has none (asks lwG1vz and TFs3Mt, row hc-1300, 2026-11-28; hc-1337, ar-7354).
+# It starts only on the machine with the login, the tools lease holder (fleet_tools_host, fleet-hosts.sh).
 cluster_login_item() {
   [[ " $(jq -r '.tags // ""' <<<"$1") " == *" needs:cluster "* ]] && return 0
   [[ "$(jq -r '.from // ""' <<<"$1")" == research:* ]] && cluster_item "$1"
+}
+
+# cluster_login_why <item json> <host, empty for here> -> why that machine cannot start this item, or
+# nothing when it can (it is no cluster_login_item, or the machine holds the tools lease).
+cluster_login_why() {
+  local login
+  cluster_login_item "$1" || return 0
+  login=$(fleet_tools_host) || { echo "it needs the cluster login (needs:cluster), and no machine is known to hold the tools lease (fleet-lease status --lease tools)"; return 0; }
+  [ "${2:-}" != "$login" ] || return 0
+  echo "it needs the cluster login (needs:cluster), which only ${login:-this machine}, the tools lease holder, has"
 }
 
 # load_gateway_down -- GATEWAY_DOWN, read once a pass (cmd_run clears GATEWAY_READ): "<infra words>,
@@ -1004,6 +956,19 @@ gate() {
   esac
   [ "${#why[@]}" -eq 0 ] && return
   out=$(printf '%s; ' "${why[@]}"); echo "${out%; }"
+}
+
+# gate_id <gate's why> -> the gate id (DISPATCH_GATES) of its first reason, which an item it holds waits on: the words
+# gate itself writes, so the two change together.
+gate_id() {
+  case "${1%%; *}" in
+    'held (agent-hold dispatch)'*) echo hold ;;
+    'a restore walk '*) echo restore ;;
+    *', and no other source has room') echo room ;;
+    'account usage unreadable'*) echo usage ;;
+    github*) echo github ;;
+    *) echo machine ;;
+  esac
 }
 
 # low_water_floors <requested gap> <cleanup gap> [project gaps] -> the classes a run pass over the low water still

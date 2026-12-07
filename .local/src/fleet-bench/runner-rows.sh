@@ -5,26 +5,34 @@
 
 # triage_runner_rows -> key, text and priority (tab-separated) for each scheduled runner whose
 # last-outcome is FAILED (#high) or STALLED (#low), with the reason from its newest matching
-# activity.log line. A singleton runner runs only on the fleet lease's holder, so off the holder its
-# last-outcome is whatever it said before the lease moved: a hand triage on razer filed comms
-# STALLED from an 11-19 verdict while the holder ran it WORKED every 30 minutes (ar-6922). Off the
-# holder (fleet-lease held exit 1) only an every-node runner counts, as in agentctl liveness. An
-# unknown holder (exit 2) or no fleet-lease (127) counts every runner: a fault detector errs loud.
+# activity.log line. A singleton runner runs only on the holder of the lease its conf names (LEASE=,
+# fleet when unset), so off that holder its last-outcome is whatever it said before the lease moved:
+# a hand triage on razer filed comms STALLED from an 11-19 verdict while the holder ran it WORKED every
+# 30 minutes (ar-6922), and again once razer took `fleet` while cachyos kept comms' `tools` lease.
+# Off its lease's holder (fleet-lease tenure --lane exit 1) a singleton is skipped, as in agentctl
+# liveness. An unknown holder (exit 2) or no fleet-lease (127) counts it: a fault detector errs loud.
+# On the holder, a verdict written before this machine's tenure of the lease began (fleet-lease tenure)
+# is skipped too: the runner may have run under another holder since, and its next run here writes a
+# fresh verdict (a fault of its own from before a flap waits for that run). The workstation took `fleet` back on
+# 2026-12-05 08:18 and reopened nightly-measure from its 12-02 FAILED while razer had run it WORKED
+# three times since (ar-4272).
 # One bad pass is a row, with no bad_streak debounce: a failed pass is work to fix, while the streak
 # gates only the fleet-liveness page (ar-7123), and the row's key dedups the next pass's filing.
 triage_runner_rows() {
-  local c name sd v detail held=1
+  local c name sd v detail ten rc at
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] || return 0
-  fleet-lease held >/dev/null 2>&1 || [ $? != 1 ] || held=0
   for c in "$LEDGER_CONF_DIR"/*.conf; do
     [ -e "$c" ] || continue
     grep -qE '^KIND=["'"'"']?call' "$c" && continue
     runner_off "$c" && continue
-    [ "$held" = 1 ] || grep -qE '^SCOPE=["'"'"']?every-node' "$c" || continue
     name=$(scheduled_runner "$c") || continue
     v=$(awk 'NR == 1 { print $1 }' "$sd/$name/last-outcome" 2>/dev/null)
     case "$v" in FAILED|STALLED) ;; *) continue ;; esac
+    rc=0; ten=$(AGENTCTL_CONF_DIR="$LEDGER_CONF_DIR" fleet-lease tenure --lane "$(basename "$c" .conf)" 2>/dev/null) || rc=$?
+    [ "$rc" != 1 ] || continue
+    at=$(stat -c %Y "$sd/$name/last-outcome" 2>/dev/null) || at=   # unread: counted, never hidden
+    [ "$rc" != 0 ] || [[ ! "$ten" =~ ^[0-9]+$ ]] || [ -z "$at" ] || [ "$at" -ge "$ten" ] || continue
     detail=$(grep "outcome=$v" "$sd/$name/activity.log" 2>/dev/null | tail -1 \
       | sed -E 's/^\[([0-9-]{10})[^]]*\] outcome=[A-Z]+ ?/\1 /; s/^([0-9-]{10}) .* (why: .*)$/\1 \2/' | cut -c1-100)
     printf 'fix(runner): %s is\tfix(runner): %s is %s: %s\t%s\n' "$name" "$name" "$v" "${detail:-no detail}" \

@@ -1,0 +1,26 @@
+# The closed list of gate ids a dispatch `skipped` event names (fleet-dispatch skip_event, its why "gate=<id>[ judge_call=<hex>]").
+# id	subject	meaning
+judge	row	the judge skipped the row by a policy rule; judge_call links its verdict in verdicts.jsonl
+waits	row	the row waits on a gate tag (#after/, #pr/, a check) or an area another queue item holds
+human	row	the row waits on the human: an open ask, rbw, or its line on the decision sheet
+shaping	row	the row needs shaping first (#plan, size L or XL, no brief)
+parent	row	the row has open child rows
+project-off	row	the row's project is off for dispatch (DISPATCH_OFF_PROJECTS, #dispatch/off)
+unlisted	row	dispatch lists no candidate for the row: its project is unlisted, or its kind, tier or worker is off
+hold	item	the dispatch stage is held (agent-hold dispatch)
+restore	item	a restore walk is reopening sessions
+room	item	no account has room and no other source has room either
+usage	item	account usage is unreadable
+machine	item	this machine's load or pace holds starts here, and no fleet worker takes the item
+github	item	the GitHub API budget is low or unreadable
+units	item	the item needs more run units than are free
+login	item	the item needs a cluster login where it would be placed
+cluster	item	cluster work waits while the cluster is red or unreadable
+overlap	item	live work overlaps the item's row
+checkout	item	no checkout of the item's repo here, and no fleet worker with one takes it
+harness	item	the item's harness is not logged in here, and no fleet worker that runs it takes it
+sprint	item	a running sprint holds the slots
+share	item	the project's share cap is full
+pace	item	the fleet is at its pace target
+pass-cap	item	the pass started DISPATCH_PER_PASS items, its cap
+no-route	item	no source with room may run the item

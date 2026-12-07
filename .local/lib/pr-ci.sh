@@ -54,12 +54,16 @@ pr_ci_regate() {
   [ -n "$PR_CI_REGATE" ] && [ "${2:--}" != - ] || return 1
   for id in ${2//,/ }; do
     [ "$id" != - ] || return 1
-    # Every page, read as one list: a job's notices can push its failures past the first page.
-    msgs=$(set -o pipefail; gh api "repos/$1/check-runs/$id/annotations?per_page=100" --paginate 2>/dev/null | jq -rs '
-      [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]
-      | if length > 0 and all(test($ENV.PR_CI_REGATE)) then "regate" else "other" end') || return 2
+    msgs=$(set -o pipefail; pr_ci_failures "$1" "$id" | jq -r 'if length > 0 and all(test($ENV.PR_CI_REGATE)) then "regate" else "other" end') || return 2
     [ "$msgs" = regate ] || return 1
   done
+}
+# pr_ci_failures <owner/repo> <job id> -> the job's failure annotations as one JSON array of messages, less
+# the runner's own "Process completed with exit code" line; rc 1 when gh cannot read them. Every page, read
+# as one list: a job's notices can push its failures past the first page. pr_ci_regate and ci-lost-runner read it.
+pr_ci_failures() {
+  (set -o pipefail; gh api "repos/$1/check-runs/$2/annotations?per_page=100" --paginate 2>/dev/null | jq -cs '
+    [add // [] | .[] | select(.annotation_level == "failure") | .message | select(test("^Process completed with exit code [0-9]+[.]?$") | not)]')
 }
 # shellcheck disable=SC2034  # read by the scripts that source it
 CI_JQ='def red_re: "FAIL|ERROR|CANCEL|TIMED_OUT|ACTION_REQUIRED";

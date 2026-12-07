@@ -272,10 +272,21 @@ fn today_head(rec: &Value, p: Palette, now: i64, w: usize) -> Line<'static> {
 fn today_summary(rec: &Value, now: i64) -> Vec<String> {
     let n = hub_core::boards::day_counts(rec);
     let open = rec["open"].as_array();
-    let mut items = vec![format!("merged {} in {} repos", n.merged, n.repos)];
+    // The words Log's tiles say (`vocab::TILES`), inline in lower case.
+    let word = |k| hub_core::vocab::tile(k).to_lowercase();
+    let mut items = vec![format!(
+        "{} {} in {} repos",
+        word("merged"),
+        n.merged,
+        n.repos
+    )];
     if let Some(o) = open {
         let fresh = o.iter().filter(|x| recent(x, now)).count();
-        items.push(format!("open {fresh} (+{} older)", o.len() - fresh));
+        items.push(format!(
+            "{} {fresh} (+{} older)",
+            word("open"),
+            o.len() - fresh
+        ));
     }
     items.push(format!(
         "{} sessions",
@@ -492,7 +503,7 @@ pub mod tests {
         let pg = today(Some(&record()), Palette { no_color: true }, NOW, 160);
         let t = text(&pg.lines);
         let at = |s: &str| t.find(s).unwrap_or_else(|| panic!("no {s} in\n{t}"));
-        assert!(at("3 waiting on you  1 Home answers them") < at("SESSIONS (1)"));
+        assert!(at("3 waiting on you  2 Home answers them") < at("SESSIONS (1)"));
         assert!(!t.contains("WAITING ON YOU"), "Home lists them");
         assert!(
             !t.contains("MERGED (2)") && !t.contains("STILL OPEN"),
@@ -519,7 +530,7 @@ pub mod tests {
                 .is_ascii_uppercase());
         }
         assert!(
-            t.contains("merged 2 in 2 repos  open 1 (+1 older)  65 sessions  spend: Costs"),
+            t.contains("merged 2 in 2 repos  open 1 (+1 older)  65 sessions  spend: 8 Costs"),
             "{t}"
         );
         assert!(

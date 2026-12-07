@@ -210,7 +210,7 @@ mod tests {
         let c = coverage();
         let all = grid(&c, &CoverageQuery::default());
         assert_eq!(all["rows"].as_array().unwrap().len(), 2);
-        assert_eq!(all["head"], "1 red  |  9 off");
+        assert_eq!(all["head"], "1 red cell  |  9 off cells");
         assert_eq!(all["failing"], 1);
         assert_eq!(all["rows"][0]["cells"]["legal"], "red");
         assert_eq!(all["rows"][0]["tones"]["legal"], "bad");

@@ -299,13 +299,12 @@ pub(super) fn live_rows(p: &Profile, name: &str) -> Result<Vec<String>> {
     Ok(out)
 }
 
-/// How a row of the project at `dir` under `#of/<parent>` moves when `parent` is closed
-/// ([`crate::epics::Index::relink`]): add, filing, tag and reopen each apply it before they
-/// write, so none leaves an open row under a closed one (ar-6522: ar-7162 was added under
-/// ar-7103 three hours after it closed).
-pub(super) fn relink(dir: &Path, parent: &str) -> Option<crate::epics::Relink> {
-    crate::epics::Index::naming(dir, projects::open_version(dir), &[parent.to_string()])
-        .relink(parent)
+/// How a row of the project at `dir` under `#of/<parent>` moves when `parent` is closed, in
+/// this project or another ([`crate::epics::Parents`]): add, filing, tag and reopen each apply it
+/// before they write, so none leaves an open row under a closed one (ar-6522: ar-7162 was added
+/// under ar-7103 three hours after it closed).
+pub(super) fn relink(p: &Profile, dir: &Path, parent: &str) -> Option<crate::epics::Relink> {
+    crate::epics::Parents::of(p, dir, &[parent.to_string()]).relink(parent)
 }
 
 /// Rewrite with `f` every open row on the project's live sheets that `hit` names, each sheet

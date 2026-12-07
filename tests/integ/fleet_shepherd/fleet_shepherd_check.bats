@@ -129,7 +129,8 @@ load 'common'
   doc "[$(needs a false '{}'), $(needs b false '{"idle_min": 60}'), $(needs c false '{"activity": "busy"}'),
         $(needs d false '{"own_asks": 0}'), $(needs e true '{}'), $(needs f false '{"labels": ["manual"]}'),
         $(row g NEEDS false false | jq -c '. + {own_asks: 1, activity: "idle", idle_min: 300, reason: "1 pending ask(s)"}'), $(needs h false '{}'),
-        $(needs i false '{}'), $(needs j false '{"reason": "1 pending ask(s), carrying on"}')]"
+        $(needs i false '{}'), $(needs j false '{"reason": "1 pending ask(s), carrying on"}'),
+        $(needs k false '{"asks": 1, "parked_asks": 1}'), $(needs l false '{"asks": 2, "parked_asks": 1}')]"
   said h human "$(ago 10)" "still here"
   jq -nc --arg at "$(date -d '20 minutes ago' -Iseconds)" '{at:$at, sid:"i", kind:"nudge", fact:"x"}' > "$FLEET_SHEPHERD_DIR/nudges.jsonl"
   run "$SH" due
@@ -137,11 +138,14 @@ load 'common'
   # a: idle 5h on its own ask. b: under the threshold; c: carrying on; d: a dialog, no ask of its own;
   # e: already nudged for this fact; f: the human's; g: never escalated, which an ask row
   # never is (ar-2763), so it is nudged the same; h: the human just typed; i: nudged 20m ago, inside the gap;
-  # j: carrying on, which overdue_due owns.
+  # j: carrying on, which overdue_due owns; k: its one ask the human parked, its answer already coming (ar-7872);
+  # l: one of its two asks parked, so the other is owed now and it is nudged.
   assert_line 'nudge NEEDS: a f-a'
   assert_line 'nudge NEEDS: g f-g'
-  assert_equal "$(grep -c '^nudge NEEDS' <<<"$output")" 2
+  assert_line 'nudge NEEDS: l f-l'
+  assert_equal "$(grep -c '^nudge NEEDS' <<<"$output")" 3
   refute_output --partial 'escalate NEEDS: g'
+  refute_output --partial 'NEEDS: k'
 }
 
 @test "due holds a held DONE or LANDED row's nudge for a hand-started session whose only human turn is its first, and frees it once the lease passes (ar-1576)" {

@@ -113,14 +113,23 @@ pub fn clip(v: Value) -> Value {
     }
 }
 
+/// The log's file name in the audit store.
+const LOG: &str = "actions.jsonl";
+
+/// The log to read: `AGENT_AUDIT_LOG`, else `actions.jsonl` in the audit store.
 pub fn path() -> PathBuf {
-    std::env::var_os("AGENT_AUDIT_LOG")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default())
-                .join(".agent/audit/actions.jsonl")
-        })
+    agent_core::paths::env_path("AGENT_AUDIT_LOG")
+        .unwrap_or_else(|| agent_core::store::path("audit").join(LOG))
+}
+
+/// The log to append to: `path()`, resolved as the store's registered writer (this file).
+fn write_path() -> Result<PathBuf, String> {
+    match agent_core::paths::env_path("AGENT_AUDIT_LOG") {
+        Some(p) => Ok(p),
+        None => agent_core::store_write_dir!("audit")
+            .map(|d| d.join(LOG))
+            .map_err(|e| e.to_string()),
+    }
 }
 
 /// Append one line to `path` in a single write, so lines from two writers never interleave. A new
@@ -144,7 +153,7 @@ pub fn append_to(path: &std::path::Path, e: &Entry) -> Result<(), String> {
 /// Append `e` to the log. A line that cannot be written says so on stderr (the journal for
 /// agent-web), never silently: the change itself already happened.
 pub fn record(e: &Entry) {
-    if let Err(err) = append_to(&path(), e) {
+    if let Err(err) = write_path().and_then(|p| append_to(&p, e)) {
         eprintln!("audit: {} {} not recorded: {err}", e.action, e.target);
     }
 }
@@ -237,6 +246,13 @@ mod tests {
         for d in crate::action_table::table() {
             assert!(!past(d.name).contains("eed"), "{}", d.name);
         }
+    }
+
+    #[test]
+    fn this_file_is_the_audit_stores_writer() {
+        let d = agent_core::store_write_dir!("audit").unwrap();
+        assert_eq!(path().file_name(), Some(std::ffi::OsStr::new(LOG)));
+        assert!(d.ends_with("audit"));
     }
 
     #[test]

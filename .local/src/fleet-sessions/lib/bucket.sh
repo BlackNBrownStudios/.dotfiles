@@ -141,33 +141,28 @@ queue_gate() {
   return 1
 }
 
-# proc_snapshot <prefix>: every process's "pid<TAB>ppid" in <prefix>.ppid and "pid<TAB>cwd" in <prefix>.cwd.
-proc_snapshot() {
-  ps -e -o pid=,ppid= 2>/dev/null | awk '{ print $1 "\t" $2 }' > "$1.ppid"
-  ls -l /proc/[0-9]*/cwd 2>/dev/null | sed -nE 's|^.* /proc/([0-9]+)/cwd -> (.*)$|\1\t\2|p' > "$1.cwd" || :   # ls fails on a process that exits mid-read, whatever it listed
-}
-
 # gate_log_idle <host|-> <status, or detached for an idle session whose gate runs detached> <open job> <cwd> <idle min>
-# [<transcript>] -> the idle minutes the bucket reads. For a local session whose shell (or detached process) is a gate or test, the age of the newest FLEET_GATE_LOGS file under the worktree, or of
-# an open background task's output file (open_outputs), when it is under <idle min>; otherwise <idle min>. A local
+# [<transcript>] [<worker wait>] -> the idle minutes the bucket reads. For a session whose shell (or detached process) is a gate or test, the
+# minutes since the newest write to a FLEET_GATE_LOGS file under the worktree or to an open background task's output file
+# (open_outputs), gate_log_min, when under <idle min>; otherwise <idle min>. A worker's row reads its <worker wait>'s
+# log_min, read there (wp_wait), and no output file: its transcript is on the worker. A local
 # suite.sh gate prints into Logs/gate.txt while the transcript sees nothing (2026-11-04 agent-23 read "background
 # shell idle over 120m" with ~80 classes done), and a gate in the landing-slot wait prints a line a minute
 # (2026-11-10 agent-92's gate-and-land.sh, 2h behind #2103, read STALLED CI red, ar-1334). The mtime is the event; a
 # gate that ended leaves a log whose age only grows. idle_min and the wake and close reads keep the transcript's own idle.
 gate_log_idle() {
-  local idle="$5" f m age root
-  local -a logs=()
-  [ "$1" = - ] && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
-  # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.
-  root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
-  read -ra logs <<<"$FLEET_GATE_LOGS"
-  logs=("${logs[@]/#/$root/}")
-  [ -z "${6:-}" ] || mapfile -t -O "${#logs[@]}" logs < <(open_outputs "$6")
-  for f in "${logs[@]}"; do
-    m="$(stat -c %Y "$f" 2>/dev/null)" || continue
-    age=$(( ($(date +%s) - m) / 60 ))
-    [ "$age" -ge 0 ] && [ "$age" -lt "$idle" ] && idle="$age"
-  done
+  local idle="$5" age root
+  local -a outs=()
+  { [ "$1" = - ] || [ -n "${7:-}" ]; } && { [ "$2" = shell ] || [ "$2" = detached ]; } && { [ "$3" = gate ] || [ "$3" = test ]; } || { echo "$idle"; return; }
+  if [ "$1" = - ]; then
+    # The worktree root, so a session started in a subdirectory finds the same log; no glob expands.
+    root="$(git -C "$4" rev-parse --show-toplevel 2>/dev/null)" || root="$4"
+    [ -z "${6:-}" ] || mapfile -t outs < <(open_outputs "$6")
+    age="$(gate_log_min "$root" "${outs[@]}")"
+  else
+    age="$(jq -r '.log_min // empty' <<<"$7" 2>/dev/null)"
+  fi
+  [[ "$age" =~ ^[0-9]+$ ]] && [ "$age" -lt "$idle" ] && idle="$age"
   echo "$idle"
 }
 
@@ -288,7 +283,7 @@ time_use_argv_lines() {
   printf '%s\n' "$out"
 }
 
-# live_wait <cwd> [<claude pid>]: queue when such a process is a FLEET_QUEUE_GATES one (a gate waiting for its
+# live_wait <cwd> [<claude pid>] [<worker wait>]: queue when such a process is a FLEET_QUEUE_GATES one (a gate waiting for its
 # landing turn: WORKING past FLEET_SHELL_STALE_MIN, it ends itself), else gate, test or build when a process running in <cwd> (or below it), or
 # descended from the session's claude whatever its cwd, runs a `gate`, `test` or `build` line of
 # agent-panel's time-use.conf (anchored at its argv, past wrappers), else checkout for a live Git checkout or LFS transfer (git_checkout), else nothing. A background subagent's commands run in its own
@@ -297,7 +292,8 @@ time_use_argv_lines() {
 # with & only as the until-loop watching its output file (2026-11-07 unity-core-playground-agent-30:
 # Tests run in progress, row STALLED), so agent-panel reads it as `jobs`; the process itself is the
 # fact. No event API names a gate's process, so this reads /proc: `ls -l` of every cwd link and one `ps`, once per pass (PROC_SNAP,
-# proc_snapshot), so a gate that starts after a pass's first call is seen by the next tick, a minute on. Not counted: a `-c` command line that is not a git_checkout (a shell holding its
+# proc_snapshot), so a gate that starts after a pass's first call is seen by the next tick, a minute on. A worker's row
+# reads the processes its worker listed in <worker wait> (wp_wait) instead, the same pick read there. Not counted: a `-c` command line that is not a git_checkout (a shell holding its
 # script's text, not the gate), the session's own `claude` (its argv carries the dispatch prompt,
 # which names agent-land), and this pass's own ancestors. With no claude pid (an agent-panel row
 # without .pid) only the worktree is read.
@@ -323,19 +319,19 @@ live_wait() {
   [ -z "$checkout" ] || echo "$checkout"
 }
 
-# detached_gate <host|-> <status> <idle min> <open job> <cwd> <claude pid> <target> <panel rows> -> gate, test or queue
-# (live_wait) when an idle local session past FLEET_IDLE_MIN runs one detached, else nothing. A gate started with &
+# detached_gate <host|-> <status> <idle min> <open job> <cwd> <claude pid> <target> <panel rows> [<worker wait>] -> gate,
+# test or queue (live_wait) when an idle session past FLEET_IDLE_MIN runs one detached, else nothing. A gate started with &
 # outlives the Bash call that started it: the call returns, Claude reads idle, and ci-gate.sh still runs in the worktree,
 # so the shell probes never ran and the row read STALLED (unity-core-playground-agent-3, run 42525454189, ar-1085). The
 # detached process is reparented away from the claude, so only its cwd ties it to the session: a checkout that another
-# live row (<panel rows>, by cwd) shares, or $HOME, which holds every worktree, names nobody's gate.
+# live row (<panel rows>, by cwd) shares, or $HOME, names nobody's gate (checkout_alone). A worker's row reads both from
+# its <worker wait> (wp_wait), which its worker read against its own rows; with none it reads nothing.
 detached_gate() {
-  local top kind
-  [ "$1" = - ] && [ "$2" = idle ] && [ "$3" -ge "$FLEET_IDLE_MIN" ] && [ "$4" != agent ] && [ "$4" != human ] || return 0
-  top="$(git -C "$5" rev-parse --show-toplevel 2>/dev/null)" && [ "$top" != "$HOME" ] || return 0
-  jq -e --arg t "$7" --arg top "$top" 'select(.target != $t and ((.cwd // "") as $c
-    | $c == $top or ($c | startswith($top + "/")) or ($top | startswith($c + "/"))))' <<<"$8" >/dev/null 2>&1 && return 0
-  kind="$(live_wait "$5" "$6")"
+  local kind
+  [ "$2" = idle ] && [ "$3" -ge "$FLEET_IDLE_MIN" ] && [ "$4" != agent ] && [ "$4" != human ] || return 0
+  if [ "$1" = - ]; then checkout_alone "$5" "$7" "$8" || return 0
+  else [ "$(jq -r '.alone // false' <<<"${9:-}" 2>/dev/null)" = true ] || return 0; fi
+  kind="$(live_wait "$5" "$6" "${9:-}")"
   case "$kind" in gate | test | queue) echo "$kind" ;; esac
 }
 
@@ -344,14 +340,15 @@ git_checkout() {
     || [[ "$1" =~ ^([^\ ]*/)?git-lfs[[:space:]]+(smudge|filter-process|pull|fetch|checkout)([[:space:]]|$) ]]
 }
 
-# queue_gate_of <cwd> [<claude pid>] -> "<minutes>\t<repo>\t<pr>" of the oldest FLEET_QUEUE_GATES process live_wait
+# queue_gate_of <cwd> [<claude pid>] [<worker wait>] -> "<minutes>\t<repo>\t<pr>" of the oldest FLEET_QUEUE_GATES process live_wait
 # would find, or nothing. <minutes> is how long the session has waited its landing turn (ar-2525: 2026-11-15
 # unity-core-playground-agent-3's gate-and-land.sh sat 3.5h behind #2733 with #2726 green); one `ps` of the matched
 # pids, and a pid gone since the snapshot reads nothing. collect asks for a session whose open job is queue and for
 # one whose PR is held by the landing queue or a train, since a gate-and-land behind another PR's re-check can read
 # as another open job (ar-3486: agent-27 #2900 behind #2539 read overdue). <repo> is the owner/repo that gate lands in
 # (agent-land's own order: --repo, the item's recorded pr:, its cwd's origin) and <pr> the number `agent-land <N>`
-# names, each "-" when the command line or checkout does not say.
+# names, each "-" when the command line or checkout does not say. A worker's process gives its age from <worker wait>
+# and no checkout here.
 # Why: a lander the session runs from another repo's worktree (2026-11-21 lab/dotfiles-agent-24: a gate-line.py --land
 # on unity-core-playground #2492) waits on that repo's PR, and the landing line read the session's own, `dotfiles PR
 # #2492` (ar-4303).
@@ -365,7 +362,9 @@ queue_gate_of() {
   while read -r age pid; do
     [[ "$age" =~ ^[0-9]+$ ]] || continue
     if [ -z "$top" ] || [ "$age" -gt "$top" ]; then top="$age" old="$pid"; fi
-  done < <(ps -o etimes=,pid= -p "$pids" 2>/dev/null)
+  done < <(if [ -n "${3:-}" ]; then
+              jq -r --arg p ",$pids," '.procs[]? | (.[0] | tostring) as $id | select($p | contains("," + $id + ",")) | "\(.[1]) \(.[0])"' <<<"$3" 2>/dev/null
+            else ps -o etimes=,pid= -p "$pids" 2>/dev/null; fi)
   [ -n "$top" ] || return 0
   cmd="${cmds[$old]:-}"
   # agent-land <pr>'s number: its first bare integer before --plan and --phase (their text holds numbers), past any --flag value.
@@ -390,58 +389,40 @@ queue_gate_of() {
     fi
     if [ -z "$repo" ]; then
       repo=-
-      if dir="$(readlink "/proc/$old/cwd" 2>/dev/null)" && [ -n "$dir" ]; then repo="$(origin_repo "$dir" 2>/dev/null)" || repo=-; fi
+      # A worker's pid names another machine's process: its cwd is not this one's.
+      if [ -z "${3:-}" ] && dir="$(readlink "/proc/$old/cwd" 2>/dev/null)" && [ -n "$dir" ]; then repo="$(origin_repo "$dir" 2>/dev/null)" || repo=-; fi
     fi
   fi
   [ -n "$repo" ] || repo=-
   printf '%s\t%s\t%s\n' $(( top / 60 )) "$repo" "$pr"
 }
 
-# queue_wait_of <cwd> <claude pid> <git dir or -> -> "<minutes>\t<repo>\t<pr>" of queue_gate_of, each "-" when unknown, the repo
+# queue_wait_of <cwd> <claude pid> <git dir or -> [<worker wait>] -> "<minutes>\t<repo>\t<pr>" of queue_gate_of, each "-" when unknown, the repo
 # "-" too when it is the row's own (<git dir>'s origin, compared case-insensitively): only a lander run from another
 # repo's worktree names its repo (ar-4303).
 queue_wait_of() {
   local w r p own=-
-  IFS=$'\t' read -r w r p < <(queue_gate_of "$1" "$2")
+  IFS=$'\t' read -r w r p < <(queue_gate_of "$1" "$2" "${4:-}")
   [ "$3" = - ] || own="$(origin_repo "$3" 2>/dev/null)" || own=-
   [ "${r,,}" != "${own,,}" ] || r=-
   printf '%s\t%s\t%s\n' "${w:--}" "${r:--}" "${p:--}"
 }
 
-# wait_procs <cwd> [<claude pid>] -> "pid<TAB>command line" of each process live_wait reads: running in <cwd>
-# or below it, or below the claude, less this pass's ancestors, `-c` command lines other than a git_checkout and the session's own claude.
+# wait_procs <cwd> [<claude pid>] [<worker wait>] -> "pid<TAB>command line" of each process live_wait reads: wp_procs'
+# pick (running in <cwd> or below it, or below the claude, less this pass's ancestors) from this pass's snapshot, or the
+# procs a worker read for its row (<worker wait>, wp_wait), less `-c` command lines other than a git_checkout and the
+# session's own claude.
 wait_procs() {
-  local cwd="$1" root="${2:-0}" kind pid cmd
-  local snap="${PROC_SNAP:-}" own=""
-  cwd="$(realpath "$cwd" 2>/dev/null)" || return 0
-  [[ "$root" =~ ^[0-9]+$ ]] && [ "$root" -gt 1 ] || root=0
+  local pid cmd
   # A pass reads /proc once (collect sets PROC_SNAP) instead of once per session: 57 calls of
   # `ls -l` over every process and a bash loop on each line were 8s of a 50s pass (2026-11-16).
-  [ -n "$snap" ] || { own="$(mktemp)" || return 0; snap="$own"; }
-  [ -f "$snap.cwd" ] || proc_snapshot "$snap"
-  local -A skip=()
-  local pick
-  # This pass's own ancestors (skip), then each process running in <cwd> or below it, or below the claude.
-  # The cwd goes in by ENVIRON, not -v, which would read a backslash in it as an escape. FILENAME, not NR == FNR,
-  # splits the two files: an empty ppid file (ps failed) must not swallow the cwd lines.
-  pick="$({ awk -F'\t' -v me="$$" '{ up[$1] = $2 } END { for (p = me; p > 1; p = up[p]) { print "S\t" p; if (!(p in up)) break } }' "$snap.ppid"
-    LW_CWD="$cwd" awk -F'\t' -v r="$root" '
-      BEGIN { c = ENVIRON["LW_CWD"] }
-      FILENAME == ARGV[1] { up[$1] = $2; next }
-      { p = $1
-        if (r > 1) { x = up[p]; n = 0; while (x > 1 && x != r && (x in up) && n++ < 64) x = up[x]; if (x == r) { print "P\t" p; next } }
-        if ($2 == c || index($2, c "/") == 1) print "P\t" p }' "$snap.ppid" "$snap.cwd"
-  } )"
-  [ -z "$own" ] || rm -f "$own" "$own".*
-  while IFS=$'\t' read -r kind pid; do [ "$kind" != S ] || skip[$pid]=1; done <<<"$pick"
-  while IFS=$'\t' read -r kind pid; do
-    [ "$kind" = P ] && [ -z "${skip[$pid]:-}" ] || continue
-    cmd="$(tr '\0\n' '  ' 2>/dev/null < "/proc/$pid/cmdline")"   # one record a process, whatever its argv holds
+  while IFS=$'\t' read -r pid cmd; do
     case "$cmd" in "" | claude" "* | */claude" "*) continue ;; esac
     # A shell's -c holds unevaluated command text; git's -c sets configuration on a real git process.
     if [[ "$cmd" == *" -c "* ]] && ! git_checkout "$cmd"; then continue; fi
     printf '%s\t%s\n' "$pid" "$cmd"
-  done <<<"$pick"
+  done < <(if [ -n "${3:-}" ]; then jq -r '.procs[]? | "\(.[0])\t\(.[2])"' <<<"$3" 2>/dev/null
+           else wp_procs "${PROC_SNAP:-}" "$1" "${2:-0}"; fi)
 }
 
 # self_wait <claude pid>: `hung` when a process under that claude is a `tail --pid=N` whose N is one of its
@@ -673,6 +654,9 @@ bucket_facts() {
         "failed "*) validate_failed_bucket "$pr" "${wait_on#failed }" "$item" "$dirty" "$inpr"; return ;;
         *) echo "WORKING PR #$pr waiting on $wait_on"; return ;;
       esac
+      if pr_left "$item" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then
+        local s="${item#moved:}"; echo "DONE PR #$pr stays with its item ${s%% *}, which ${s#* }"; return
+      fi
       case "$ci" in
         FAIL)    echo "STALLED PR #$pr CI red" ;;
         NOSTART) echo "WORKING PR #$pr CI never started (its jobs ran no steps), waiting on billing" ;;
@@ -730,6 +714,21 @@ validate_failed_bucket() {
 # validate_failed_done <item> <dirty> <in_pr>: validate_failed_bucket reads DONE.
 validate_failed_done() { [[ "$1" == moved:* ]] && [ "$2" = 0 ] && [ "$3" = 1 ]; }
 
+# pr_left <item> <pr> <ci> <dirty> <in_pr> [<job>]: the session's open PR stays with an item that closed without landing
+# it (cancelled or failed, item_of's where), nothing here is outside the PR, and no gate or queue waiter still runs.
+# The item's close note and its board row own the PR and any phase the close dropped, as with handed_off and
+# validate_failed_done, so the session is DONE. Not one: a PR other than the one the item recorded (when it recorded
+# one), a red PR (nobody else will see it), an item that landed (an open PR beside it is unlanded), or one requeued or
+# running elsewhere (it may still take this session's commits, validate_failed_bucket). Why: db-527 closed cancelled
+# with unity-core #1271 open and green for a later run (judge split, ask qFFOuS), and agent-20 read STALLED green, not
+# merged, 9.6h (ar-5878, 2026-12-03).
+pr_left() {
+  local w="${1##* moved on (}"; w="${w%)}"
+  [[ "$1" == moved:*" moved on ("*")" ]] && [[ "${w%% *}" == cancelled || "${w%% *}" == failed ]] || return 1
+  [[ "$w" != *" pr "* ]] || [ "${w##* pr }" = "${2##*#}" ] || return 1
+  [ "$3" != FAIL ] && [ "$4" = 0 ] && [ "$5" = 1 ] && [ "${6:--}" != gate ] && [ "${6:--}" != queue ]
+}
+
 # handed_off <item> <pr> <dirty> <in_pr> [<job>] -> exit 0 when this session's open PR is another item's and
 # nothing here is outside it: no dirty file, HEAD inside the PR, and no live waiter (gate or queue) still
 # running in the background. The PR is its parked item's (item_of's "review:<slug> pr <n>", the item's own pr:),
@@ -763,11 +762,7 @@ pr_owner() {
   local repo="${3:--}"
   [[ "${4:-}" =~ ^[0-9]+$ ]] || return 0
   if [ "$repo" = - ]; then [ "${2:--}" != - ] && repo="$(origin_repo "$2")" || return 0; fi
-  jq -rn --arg p "${repo,,}#$4" --arg sid "${5:-}" --arg me "${6:-}" 'first(inputs
-    | select((.state // "") | test("^(queued|running|waiting|review)$"))
-    | select((.state == "queued") or ((((.session // "") == $me and $me != "")
-        or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
-    | select(.pr // "" | tostring | ascii_downcase | split(" ") | any(. == $p)) | .slug) // empty' <<<"$1" 2>/dev/null
+  open_pr_owner "${repo,,}#$4" '^(queued|running|waiting|review)$' pr - "${5:-}" "${6:-}" "$1"
 }
 
 # salvaged_here <queue lines: q_row> <slug> <dir> -> exit 0 when the item that moved on from this session carries this
@@ -837,7 +832,7 @@ session_finished() {
 work_blockers() {
   local ids="$1"; shift
   local asks="$3" git="$6" dirty="$7" ahead="$8" pr="$9" state="${10}" ci="${11}" inpr="${12}" \
-        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 vfail=0 out="" nm="" mwhy="nothing merged" cs=""
+        red="${13:--}" phases="${14:--}" next="${15:--}" b=() id merged=0 left=0 out="" nm="" mwhy="nothing merged" cs=""
   [ "${18:--}" = - ] || nm=" (${18})"
   # A PR of the session's own merged while another is open or unread: landed stays - (nothing is landed
   # until every PR settles), but "nothing merged" would deny the PR the transcript and `prs` name (ar-165).
@@ -857,11 +852,11 @@ work_blockers() {
       [ "$inpr" != 1 ] && b+=("commits after merged PR #$pr") ;;
     OPEN) if handed_off "${20:--}" "$pr" "$dirty" "$inpr" "${17:--}"; then merged=1
           elif [[ "${21:--}" == "failed "* ]]; then
-            if validate_failed_done "${20:--}" "$dirty" "$inpr"; then merged=1 vfail=1
+            if validate_failed_done "${20:--}" "$dirty" "$inpr"; then merged=1 left=1
             else b+=("PR #$pr failed validation (${21#failed })"); fi
           elif [[ "${21:--}" == "lapsed "* ]]; then b+=("PR #$pr open, ${21#lapsed } has nobody landing it")
           elif [ "${21:--}" != - ]; then b+=("PR #$pr open, waiting on ${21}")
-          else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
+          elif pr_left "${20:--}" "$pr" "$ci" "$dirty" "$inpr" "${17:--}"; then merged=1 left=1; else b+=("PR #$pr open, CI ${ci:--}"); fi ;;
     CLOSED) [ "$merged" = 1 ] || b+=("PR #$pr closed without merging") ;;
     *)
       cs="$(canary_open "${20:--}")"
@@ -872,8 +867,8 @@ work_blockers() {
         [ "$ahead" -gt 0 ] && b+=("$ahead file(s) not on the default branch, no PR")
       fi ;;
   esac
-  # A failed validation sent the item and its phase back to the queue (validate_failed_bucket): no phase is left here.
-  [ "$vfail" = 1 ] ||
+  # A failed validation (validate_failed_bucket) or an item that moved on with the PR (pr_left) took its phases along: none is left here.
+  [ "$left" = 1 ] ||
   case "$phases" in
     # An item that moved on took the work with it: nothing here is left to finish.
     -) [ "$merged" = 1 ] || [[ "${20:--}" == moved:* ]] || b+=("no plan file and $mwhy") ;;

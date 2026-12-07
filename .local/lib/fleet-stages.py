@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """fleet-stages: time per delivery stage over a window, read from the shepherd's watch.log.
 
-  fleet-stages.py [--log FILE] [--state FILE] [--from EPOCH] [--to EPOCH] [--json]
+  fleet-stages.py --log FILE --state FILE [--from EPOCH] [--to EPOCH] [--json]
 
 `fleet-sessions stages` runs this; `fleet-sessions tick` writes the log (one line per session
 per minute in which something moved: "YYYY-MM-DD HH:MM  <session>  <field a -> b>, ...", a stage
@@ -27,7 +27,6 @@ import statistics
 import sys
 import time
 from datetime import datetime
-from pathlib import Path
 
 LINE = re.compile(r"^(\d{4}-\d\d-\d\d \d\d:\d\d)  (\S+)  (.*)$")
 STAGE = re.compile(r"stage ([A-Z]+) -> ([A-Z]+)(?:,.*?)?(?: \((.*)\))?$")
@@ -46,7 +45,8 @@ STALLED = (("main_red", ("nightly red after", "main red after")), ("plan_missing
            ("green_unmerged", ("green, not merged",)), ("conflict", ("conflicts with",)),
            ("ahead", ("not on the default branch",)), ("dirty", ("dirty file",)),
            ("pr_closed", ("closed without merging",)), ("item_running", ("is running here",)),
-           ("item_open", ("is still open with every phase",)), ("train_lapsed", ("with nobody landing it",)),
+           ("item_open", ("is still open with every phase",)),
+           ("item_watch", ("reads OK, every phase",)), ("train_lapsed", ("with nobody landing it",)),
            ("validate_failed", ("failed validation",)))
 FLICKER_MIN = 2   # a gone and a new of one window this close is one session the probe missed for a tick
 UNKNOWN = "(unknown)"   # a session the log has no project line for: one that ended before projects were logged
@@ -344,7 +344,7 @@ def text(r):
 
 def main(argv=None):
     ap = argparse.ArgumentParser(prog="fleet-sessions stages")
-    ap.add_argument("--log", default=str(Path.home() / ".agent/shepherd/watch.log"))
+    ap.add_argument("--log", required=True, help="the shepherd ledger's watch.log (fleet-sessions passes $LEDGER/watch.log)")
     ap.add_argument("--state", required=True, help="fleet-sessions' state.json, which carries vocab.finished")
     ap.add_argument("--from", dest="start", type=int)
     ap.add_argument("--to", dest="end", type=int)

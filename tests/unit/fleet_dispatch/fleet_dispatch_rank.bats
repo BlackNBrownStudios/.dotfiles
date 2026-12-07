@@ -626,7 +626,7 @@ game low: fleet, #low, beta, 4d old"
   run item_brief '{"slug": "rel", "mode": "oneshot", "project": "game", "title": "release(steam): x", "task": "release(steam): x"}' opencode
   assert_line --index 0 'Read ~/.claude/skills/release/SKILL.md and follow it for this task:'
   assert_output --partial 'agent-queue move rel done --status ok.'
-  assert_output --partial 'agent-queue requeue rel --ask <id>, and stop: the answer starts this item again'
+  assert_output --partial 'agent-ask post --task rel (your recommendation in --recommend) and stop: reap puts the item back on its board row behind the ask'
   refute_output --partial 'wind-down'
   refute_output --partial 'only that step is blocked'
   # a release board row never dispatches on its own: the human starts it, or /release queues it

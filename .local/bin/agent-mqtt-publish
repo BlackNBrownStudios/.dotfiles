@@ -4,16 +4,18 @@
 #   agent-mqtt-publish            publish what changed since the last run
 #   agent-mqtt-publish --full     republish everything (the timer; refreshes expire_after)
 #   agent-mqtt-publish --dry-run  print `topic<TAB>payload` lines, touch nothing
+#   agent-mqtt-publish --runner <name>  that runner's entity and the feed line, deleting nothing (agentctl's skip report)
 #
-# Two topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
-# hovers, and agents/<host>/summary/feed, whether this host holds the fleet lease (feed_lines).
+# Three topics are not HA entities: agents/<host>/summary/bar, the lease holder's `hub bar --json` for the chip
+# hovers, agents/<host>/summary/projects, its `hub projects --json` for the projects chip (projects_lines), and
+# agents/<host>/summary/feed, whether this host holds the fleet lease (feed_lines).
 # Entities use HA MQTT discovery: runners, watches, open asks, the dispatch queue, the pager, live sessions, the fleet overview and the fleet cards (hub's widget document) appear as
 # sensors with no HA-side config, and one that disappears is deleted, not left as a ghost.
 # mqtt2prom keeps only numeric and boolean keys, so each text fact Prometheus needs has a
 # number beside it: runner updated_epoch, duration_s (the main process of the last run, null
 # while one runs) and outcome_code (0 ok: WORKED, NOOP; 1 warn: BLOCKED, PENDING; 2 fail:
 # FAILED, STALLED; null when none is recorded), and watch since_epoch.
-# Triggers: agentctl after every status write, sentinel on a watch state change, and
+# Triggers: agentctl after every status write (--runner after a skipped start), sentinel on a watch state change, and
 # agent-mqtt-publish.timer (--full, every 5 minutes).
 # Broker comes from ~/.config/agent-mqtt.env (private overlay); with none set this is a no-op.
 set -uo pipefail
@@ -25,15 +27,18 @@ CONF="${AGENT_MQTT_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/agent-mqtt.env}"
 # Same env names as fleet.sh, the other reader of these roots.
 CONFIG_DIR="${AGENTCTL_CONF_DIR:-$HOME/.config/agentctl/agents}"
 STATE_DIR="${AGENTCTL_STATE_DIR:-${AGENTCTL_STATE:-$HOME/.local/state/agentctl}}"
-WATCHES="${WATCH_DIR:-${SENTINEL_WATCHES:-$HOME/.agent/watches}}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+WATCHES="${WATCH_DIR:-${SENTINEL_WATCHES:-$(store_dir watches)}}" || exit 2
 WSTATE="${WATCH_STATE_DIR:-${SENTINEL_STATE:-$HOME/.local/state/watch-companion}}"
 CACHE="${AGENT_MQTT_CACHE:-$HOME/.local/state/agent-mqtt}"
 # Seconds each slow reader may run (slow_reader). fleet-dispatch stats and the hub readers read the
 # agent-queue store, so a locked store must not hold the publish lock or the --full run past
 # TimeoutStartSec=60 (agent-mqtt-publish.service, private overlay): the lock wait (20s) plus this and
-# its 2s KILL grace leaves 13s for the publishes, which took under 5s on 2026-11-27 (ar-1486).
+# its READER_GRACE KILL grace leaves 13s for the publishes, which took under 5s on 2026-11-27 (ar-1486).
 READER_TIMEOUT="${AGENT_MQTT_READER_TIMEOUT:-25}" # mechanism: a guard that fits the unit's TimeoutStartSec
 [[ "$READER_TIMEOUT" =~ ^[1-9][0-9]*$ ]] || READER_TIMEOUT=25
+READER_GRACE=2 # mechanism: seconds between a cut-off reader's TERM and its KILL (timeout -k)
 READER_TTL=45 # seconds: under fleet-state.timer's minute, so the slow readers render at least once a tick
 # The manifest reader: next to this script unless a test or a host names another.
 SENTINEL_MANIFEST="${SENTINEL_MANIFEST:-$(dirname "$(realpath "$0")")/sentinel-manifest}"
@@ -63,30 +68,28 @@ PUB_BACKOFF="${AGENT_MQTT_BACKOFF:-1}" # mechanism: retry backoff
 # asleep turns its sensors `unavailable` instead of leaving them stale-but-green.
 EXPIRE_AFTER=900
 
-mode=diff quiet=0
-for a in "$@"; do
-    case "$a" in
+# runner: --runner's name. The whole snapshot costs about 10s of CPU (every runner, watch and summary
+# reader); a skipped start changes one runner's status, and agentctl's stop hook paid that on every
+# lease-skipped tick of every singleton (ar-7541).
+mode=diff quiet=0 runner=''
+while [ $# -gt 0 ]; do
+    case "$1" in
         --full) mode=full ;;
         --dry-run) mode=dry ;;
         --quiet) quiet=1 ;;
-        -h|--help) sed -n '2,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
-        *) printf 'agent-mqtt-publish: unknown arg %s\n' "$a" >&2; exit 2 ;;
+        --runner) shift; runner="${1:-}"
+            [ -n "$runner" ] && [[ "$runner" != */* ]] || { printf 'agent-mqtt-publish: --runner needs a runner name\n' >&2; exit 2; } ;;
+        -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        *) printf 'agent-mqtt-publish: unknown arg %s\n' "$1" >&2; exit 2 ;;
     esac
+    shift
 done
+# --full refreshes and prunes every topic, which a --runner run does not read.
+[ -n "$runner" ] && [ "$mode" = full ] && { printf 'agent-mqtt-publish: --runner and --full do not combine\n' >&2; exit 2; }
 
-AGENT_WEB="${AGENT_WEB_URL:-http://127.0.0.1:8790}"
-
-# web_key -> rc 0 and the curl options that send agent-web's widget key as a bearer header, one a
-# line, when the key file holds a key of token characters. curl reads the key from the file itself
-# (--variable), so it is never in argv.
-web_key() {
-    local f="${XDG_CONFIG_HOME:-$HOME/.config}/agent-web/widget.token" key
-    key="$(cat "$f" 2>/dev/null)" || return 1
-    # A key with anything but token characters (a newline inside it) would forge a second header.
-    case "$key" in "" | *[!A-Za-z0-9_-]*) return 1 ;; esac
-    command -v curl >/dev/null 2>&1 || return 1
-    printf '%s\n' --variable "key@$f" --expand-header 'Authorization: Bearer {{key:trim}}'
-}
+# AGENT_WEB and web_key, the widget key as curl options (one definition, hub-figure's too).
+# shellcheck source=../lib/agent-web-key.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-web-key.sh"
 WEB_AUTH=()
 mapfile -t WEB_AUTH < <(web_key)
 
@@ -201,22 +204,98 @@ hand_fired() {
     ! grep -qE '^(SCHEDULE=["'"'"']?[^"'"'"' ]|AUTOSTART=["'"'"']?yes)' "$1"
 }
 
-# sent_within <file> <secs> -> rc 0 when outside a dry run <file> is a sent payload younger than <secs>.
-sent_within() { [ "$mode" != dry ] && [ -f "$1" ] && (($(date +%s) - $(date -r "$1" +%s) < $2)); }
+# young <file> <secs> -> rc 0 when <file> exists and was written under <secs> ago.
+young() { [ -f "$1" ] && (($(date +%s) - $(date -r "$1" +%s) < $2)); }
 
-# slow_reader <fd var> <kind/id> <cmd...> -> sets <fd var> to an fd that yields the command's output,
-# started now, cut off after READER_TIMEOUT (then KILLed 2s on) and printed only on success; or, outside
-# a dry run, the last payload sent on that topic when it is younger than READER_TTL. A reader cut off
-# yields that last payload while it is younger than EXPIRE_AFTER, so a slow pass keeps the HA entity
-# instead of deleting it; one that keeps hanging past that drops the topic. A failed reader yields nothing.
+# sent_within <file> <secs> -> rc 0 when outside a dry run <file> is a sent payload younger than <secs>.
+sent_within() { [ "$mode" != dry ] && young "$1" "$2"; }
+
+# rfile <topic> -> the read cache of <topic>'s slow reader: the last output it landed (empty when it failed).
+# Its mtime is the read's, so a repeat read whose payload did not change still counts, which the sent file
+# (rewritten only on a change) did not: hooks re-ran hub bar 3x and hub phone 2x inside READER_TTL (ar-7869).
+# Beside it, <read>.lock is held while the reader runs (the in-flight guard) and its mtime is the last start.
+rfile() { printf '%s/read/%s' "$CACHE" "${1//\//%}"; }
+
+# last_read <read> <sent> -> the last read while younger than EXPIRE_AFTER, else the last send while it is.
+# An empty read (a failed reader) is skipped, so a cut-off pass still keeps the last good document.
+last_read() {
+    if [ -s "$1" ] && young "$1" "$EXPIRE_AFTER"; then cat "$1"
+    elif young "$2" "$EXPIRE_AFTER"; then cat "$2"; fi
+}
+
+# run_reader <lock fd> <secs> <grace> <read> <cmd...>: the reader, run in its own session: lands the output in
+# <read> on success and an empty <read> on a failure (one that is missing or crashed included); cut off at
+# <secs> (timeout's 124, or 137 once KILLed <grace> on) it leaves <read> as it was. Only this process holds
+# the lock: the command runs with <lock fd> closed, so a child it leaves behind cannot hold the reader off.
+run_reader() {
+    local lfd="$1" secs="$2" grace="$3" read="$4" out rc; shift 4
+    out="$(timeout -k "$grace" "$secs" "$@" 2>/dev/null {lfd}>&-)"; rc=$?
+    case "$rc" in 124|137) return 0 ;; esac
+    [ "$rc" = 0 ] || out=''
+    printf '%s' "$out" > "$read.$BASHPID" && mv -f "$read.$BASHPID" "$read"
+}
+
+# start_reader <lock fd> <read> <cmd...>: run_reader detached, holding the lock <lock fd> holds until it
+# exits. Its own session, because agentctl cuts its publish with timeout, which kills the whole process
+# group: a reader killed mid-read was started again by the next hook. It closes every other fd (the
+# publish lock, the snapshot's pipe, the other readers'), so nothing waits on it but the lock. setsid is
+# util-linux, as flock is.
+start_reader() {
+    local lfd="$1"; shift
+    (
+        for f in /proc/"$BASHPID"/fd/*; do
+            n="${f##*/}"
+            [[ "$n" =~ ^[0-9]+$ ]] && [ "$n" -gt 2 ] && [ "$n" != "$lfd" ] && eval "exec $n>&-" 2>/dev/null
+        done
+        exec setsid bash -c "$(declare -f run_reader); run_reader \"\$@\"" _ "$lfd" "$READER_TIMEOUT" "$READER_GRACE" "$@"
+    ) </dev/null >/dev/null 2>&1 &
+}
+
+# await_read <read> <lock> <sent> -> the read the reader in flight lands, once it lets go of <lock> (bounded
+# by its own timeout and KILL grace), or last_read when it was cut off and landed nothing.
+await_read() {
+    local w
+    exec {w}>>"$2"
+    if flock -w $((READER_TIMEOUT + READER_GRACE + 1)) "$w" && [ "$1" -nt "$2" ]; then cat "$1"; else last_read "$1" "$3"; fi
+}
+
+# slow_reader <fd var> <kind/id> <cmd...> -> sets <fd var> to an fd that yields the command's output, read
+# at most once per READER_TTL. Each run takes the first that applies:
+#   - a read younger than READER_TTL: that read.
+#   - a reader in flight (another run started it): a diff run takes last_read now; a --full run awaits it.
+#   - a diff run inside READER_TTL of a start that landed nothing (cut off, or killed with its unit's
+#     cgroup): last_read. A --full run starts one anyway, so a dead try never holds the timer's run off.
+#   - else: start the reader (start_reader) and await it.
+# A reader cut off at READER_TIMEOUT yields the last read or send while younger than EXPIRE_AFTER, so a slow
+# pass keeps the HA entity instead of deleting it; one that keeps hanging past that drops the topic. A
+# failed reader yields nothing. A dry run reads now and keeps nothing.
 slow_reader() {
-    local var="$1" sent fd; sent="$(tfile "agents/$HOST_ID/$2")"; shift 2
-    if sent_within "$sent" "$READER_TTL"; then
-        exec {fd}< "$sent"
+    local var="$1" topic="agents/$HOST_ID/$2" sent read lock fd lfd started=false; shift 2
+    if [ "$mode" = dry ]; then
+        exec {fd}< <(out="$(timeout -k "$READER_GRACE" "$READER_TIMEOUT" "$@" 2>/dev/null)" && printf '%s' "$out")
+        printf -v "$var" '%s' "$fd"
+        return 0
+    fi
+    sent="$(tfile "$topic")"; read="$(rfile "$topic")"; lock="$read.lock"
+    if young "$read" "$READER_TTL"; then
+        exec {fd}< "$read"
     else
-        exec {fd}< <(out="$(timeout -k 2 "$READER_TIMEOUT" "$@" 2>/dev/null)"; rc=$?
-            if [ "$rc" = 0 ]; then printf '%s' "$out"
-            elif [ "$rc" -ge 124 ] && sent_within "$sent" "$EXPIRE_AFTER"; then cat "$sent"; fi)
+        # Read before the open below, which creates a first lock and would date a start that never ran.
+        young "$lock" "$READER_TTL" && started=true
+        exec {lfd}>>"$lock"
+        if ! flock -n "$lfd"; then
+            exec {lfd}>&-
+            if [ "$mode" = diff ]; then exec {fd}< <(last_read "$read" "$sent")
+            else exec {fd}< <(await_read "$read" "$lock" "$sent"); fi
+        elif [ "$mode" = diff ] && $started; then
+            exec {lfd}>&-
+            exec {fd}< <(last_read "$read" "$sent")
+        else
+            touch "$lock"
+            start_reader "$lfd" "$read" "$@"
+            exec {lfd}>&-
+            exec {fd}< <(await_read "$read" "$lock" "$sent")
+        fi
     fi
     printf -v "$var" '%s' "$fd"
 }
@@ -227,13 +306,30 @@ slow_reader() {
 # fleet-dispatch reads the lease the same way.
 dispatch_here() { command -v fleet-dispatch >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1; }
 
-# bar_here -> rc 0 when this machine reads the lease holder's views, summary/bar and summary/cards: `hub bar --json`
+# bar_here -> rc 0 when this machine reads the lease holder's views, summary/bar, summary/projects and summary/cards: `hub bar --json`
 # reads its queue, fleet state and dispatch snapshot (ar-4362), and the cards chip takes only its figures.
 bar_here() { command -v hub >/dev/null 2>&1 && fleet-lease held >/dev/null 2>&1; }
 
+# watches_here -> rc 0 when this machine sends the watch states: it holds Sentinel's lease, so its
+# watch-companion state is live. A machine Sentinel left keeps the states it last wrote, and every
+# agentctl status write here republished them as live reds (razer-laptop, 64 of them, 2026-12-02).
+# Read once a run into WATCH_RC: only 1 (another machine holds it) retracts the states sent here; any
+# other rc (2 no holder known here, 127 no fleet-lease) keeps them as sent and sends no new ones.
+watches_here() { fleet-lease held --lane sentinel >/dev/null 2>&1; }
+
+# watch_manifests: sets WFILES to the manifests this run publishes (a paused one shows as paused) and
+# loads their labels, all of them where Sentinel runs (WATCH_RC 0) and none elsewhere, where main
+# retracts the ones sent before.
+watch_manifests() {
+    WFILES=()
+    [ "${WATCH_RC:-}" = 0 ] || return 0
+    load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
+    WFILES=("$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused)
+}
+
 # overview_lines <fd> -> the HA sensor lines for `hub phone --json` read from <fd>, the phone widget's
 # rows. They ride as attributes because an HA state over 255 chars is rejected; the state is the worst
-# row. A run within READER_TTL of the last send repeats it (slow_reader), and PROM_TIMEOUT keeps a dead
+# row. A run within READER_TTL of the last read repeats it (slow_reader), and PROM_TIMEOUT keeps a dead
 # Prometheus out of a hooked run. Closes <fd>; prints nothing when the document has no rows.
 overview_lines() {
     local fd="$1" overview
@@ -254,10 +350,41 @@ bar_lines() {
         printf '%s\t%s\n' "agents/$HOST_ID/summary/bar" "$(jq -c . <<< "$bar")"
 }
 
+# projects_lines <fd> -> the summary/projects line for `hub projects --json` read from <fd>, which the waybar
+# projects chip lays out. Each waybar host ran it every minute, about 9 CPU-s a call (ar-7707); the lease
+# holder's --full run now reads it once per timer tick (holder_readers). Retained with no HA discovery, like summary/bar. hub stamps no
+# time, so the line adds `as_of` (epoch) when it read the document, and a repeat of the last send keeps that
+# send's: the chip reads an old one as stale. A hub that fails or prints no cards sends nothing. Closes <fd>.
+projects_lines() {
+    local fd="$1" doc
+    doc="$(cat <&"$fd")"; exec {fd}<&-
+    jq -e '.cards | arrays' <<< "$doc" >/dev/null 2>&1 &&
+        printf '%s\t%s\n' "agents/$HOST_ID/summary/projects" "$(jq -c 'if .as_of then . else . + {as_of: (now | floor)} end' <<< "$doc")"
+}
+
+# holder_readers: start the lease holder's hub readers into snapshot's bfd (summary/bar) and pfd
+# (summary/projects). Only a --full run (the 5-min timer, 60s to run) or a --dry-run reads `hub projects
+# --json`, about 9 CPU-s, a failing call included (once per tick); a diff run repeats the last send while it is younger than EXPIRE_AFTER. Why: agentctl's status
+# hook cuts a diff run at 5s (AGENTCTL_MQTT_BUDGET), before any read lands, and when a diff run stamped a
+# try that stamp held every --full run off hub: the chip showed one document for 30m (2026-12-06).
+holder_readers() {
+    slow_reader bfd summary/bar hub bar --json
+    local sent; sent="$(tfile "agents/$HOST_ID/summary/projects")"
+    if [ "$mode" != diff ]; then READER_TTL=0 slow_reader pfd summary/projects hub projects --json
+    elif sent_within "$sent" "$EXPIRE_AFTER"; then exec {pfd}< "$sent"
+    else exec {pfd}< /dev/null; fi
+}
+
+# holder_lines: the lines of the readers holder_readers started; none on a machine that started none.
+holder_lines() {
+    [ -z "$bfd" ] || bar_lines "$bfd"
+    [ -z "$pfd" ] || projects_lines "$pfd"
+}
+
 # cards_lines <cards json> -> the summary/cards lines for agent-web's `/widget.json?figures=true` (read once in
 # snapshot): Home's cards as the widget document plus `figures`, their whole numbers by name, so every
 # figure on a snapshot surface is hub-core's own and carries `updated_at`. agent-web answers from the reads it keeps
-# (about 0.1s); a cold `hub cards --json --figures` took 43s and 67 CPU-s at load 45, past
+# (about 0.1s); a cold `hub cards` took 43s and 67 CPU-s at load 45, past
 # READER_TIMEOUT, and the queue chip read Q? (ar-6913). A stopped agent-web sends no cards: the last
 # send stands until EXPIRE_AFTER, then the topic drops (slow_reader), so the chip says it cannot read.
 # The document rides as attributes (its `state` is the worst card's level). mqtt2prom drops the text and keeps `figures` as
@@ -303,53 +430,59 @@ sessions_summary() {
          fleet_state_at: $f.at, main_red: $f.main_red, sessions: .}'
 }
 
-snapshot() {
-    local f name st dfd='' ofd='' cfd='' bfd=''
+# runner_lines <conf> -> the runner's discovery and state lines (emit), from its conf and status file.
+runner_lines() {
+    local f="$1" name st state updated hand=false
+    name="$(basename "$f" .conf)"
+    st="$STATE_DIR/$name/status"
+    state="$(kv "$st" state)"; updated="$(kv "$st" updated)"
+    hand_fired "$f" && hand=true
+    emit runner "$name" mdi:robot "$(jq -cn \
+        --arg state "${state:-unknown}" \
+        --arg project "$(kv "$st" project)" \
+        --arg item "$(kv "$st" item)" \
+        --arg detail "$(kv "$st" detail)" \
+        --arg updated "$(iso "$updated")" --argjson updated_epoch "$(num "$updated")" \
+        --argjson duration "$(last_run_secs "agentctl@$name.service")" \
+        --arg outcome "$(cat "$STATE_DIR/$name/last-outcome" 2>/dev/null)" \
+        --argjson hand "$hand" \
+        --arg active "$(unit_prop "agentctl@$name.service" ActiveState)" \
+        --arg next "$(iso_ts "$(unit_prop "agentctl-$name.timer" NextElapseUSecRealtime)")" \
+        "$AGENT_VERDICT_JQ"'($outcome | verdict_class) as $class | {state: $state, project: $project, item: $item, detail: $detail,
+          updated: (if $updated == "" then null else $updated end),
+          last_outcome: $outcome, unit: $active,
+          next_run: (if $next == "" then null else $next end),
+          # Booleans, because mqtt2prom drops text: these are what Prometheus sees.
+          # A hand-fired runner (no clock) keeps one old verdict: only its state can fail it.
+          failed: ($state == "error" or (($hand | not) and $class == "bad")),
+          # Waiting on a human is not a failure, but it is the one state worth a glance.
+          blocked: ($state == "blocked" or $class == "wait"),
+          running: ($active == "active" or $active == "activating"),
+          updated_epoch: $updated_epoch, duration_s: $duration,
+          outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
+}
 
-    # The slow readers (fleet-dispatch stats, hub phone, hub bar, agent-web's cards: 2s to 21s at load, each capped
+snapshot() {
+    local f name dfd='' ofd='' cfd='' bfd='' pfd=''
+
+    # The slow readers (fleet-dispatch stats, hub phone, hub bar, hub projects, agent-web's cards: 2s to 21s at load, each capped
     # at READER_TIMEOUT) start here and run while the runner and watch loops do, so a run costs the slowest,
-    # not the sum (ar-1753). A run within READER_TTL of a reader's last send repeats that send: hooks fire
+    # not the sum (ar-1753). A run within READER_TTL of a reader's last read repeats that read: hooks fire
     # many times a minute, and each re-running the readers under the lock starved the --full run (ar-2310).
     dispatch_here && slow_reader dfd summary/dispatch fleet-dispatch stats
     command -v hub >/dev/null 2>&1 && slow_reader ofd summary/overview env PROM_TIMEOUT=3 hub phone --json
-    bar_here && slow_reader bfd summary/bar hub bar --json
+    bar_here && holder_readers
     bar_here && [ "${#WEB_AUTH[@]}" -gt 0 ] && slow_reader cfd summary/cards curl -sSf "${WEB_AUTH[@]}" "$AGENT_WEB/widget.json?figures=true"
 
     # Runners: the roster is the conf dir, so a retired runner drops out of HA with its conf.
     for f in "$CONFIG_DIR"/*.conf; do
         [ -f "$f" ] || continue
-        name="$(basename "$f" .conf)"
-        st="$STATE_DIR/$name/status"
-        local state updated hand=false; state="$(kv "$st" state)"; updated="$(kv "$st" updated)"
-        hand_fired "$f" && hand=true
-        emit runner "$name" mdi:robot "$(jq -cn \
-            --arg state "${state:-unknown}" \
-            --arg project "$(kv "$st" project)" \
-            --arg item "$(kv "$st" item)" \
-            --arg detail "$(kv "$st" detail)" \
-            --arg updated "$(iso "$updated")" --argjson updated_epoch "$(num "$updated")" \
-            --argjson duration "$(last_run_secs "agentctl@$name.service")" \
-            --arg outcome "$(cat "$STATE_DIR/$name/last-outcome" 2>/dev/null)" \
-            --argjson hand "$hand" \
-            --arg active "$(unit_prop "agentctl@$name.service" ActiveState)" \
-            --arg next "$(iso_ts "$(unit_prop "agentctl-$name.timer" NextElapseUSecRealtime)")" \
-            "$AGENT_VERDICT_JQ"'($outcome | verdict_class) as $class | {state: $state, project: $project, item: $item, detail: $detail,
-              updated: (if $updated == "" then null else $updated end),
-              last_outcome: $outcome, unit: $active,
-              next_run: (if $next == "" then null else $next end),
-              # Booleans, because mqtt2prom drops text: these are what Prometheus sees.
-              # A hand-fired runner (no clock) keeps one old verdict: only its state can fail it.
-              failed: ($state == "error" or (($hand | not) and $class == "bad")),
-              # Waiting on a human is not a failure, but it is the one state worth a glance.
-              blocked: ($state == "blocked" or $class == "wait"),
-              running: ($active == "active" or $active == "activating"),
-              updated_epoch: $updated_epoch, duration_s: $duration,
-              outcome_code: (if $outcome == "PENDING" then 1 else {ok: 0, wait: 1, bad: 2}[$class // "none"] end)}')"
+        runner_lines "$f"
     done
 
-    # Watches: the registry is the manifest dir; a paused manifest stays visible as paused.
-    local qnow; qnow="$(date +%s)"; load_watch_labels   # once a pass: each watch's quarantine is in force while UNTIL is ahead; so is the manifest read (labels)
-    for f in "$WATCHES"/*.yaml "$WATCHES"/*.yaml.paused; do
+    # Watches: the registry is the manifest dir, sent only where Sentinel runs (watch_manifests).
+    local qnow; qnow="$(date +%s)"; watch_manifests
+    for f in "${WFILES[@]}"; do
         [ -f "$f" ] || continue
         name="$(basename "$f")"; name="${name%.paused}"; name="${name%.yaml}"
         local ws paused=false lr stale=false since quarantined=false
@@ -417,7 +550,7 @@ snapshot() {
     fi
 
     [ -n "$ofd" ] && overview_lines "$ofd"
-    [ -n "$bfd" ] && bar_lines "$bfd"
+    holder_lines
     # The cards document is read once: it is a summary of its own and the Sessions figures below.
     local cards=''
     [ -n "$cfd" ] && { cards="$(read_cards "$cfd")"; exec {cfd}<&-; }
@@ -499,16 +632,30 @@ publish() {
     return 1
 }
 
+# snapshot_lines -> the run's `topic<TAB>payload` lines: one runner's under --runner (a runner with no conf has
+# none), else the whole snapshot; the feed line either way, since a lease skip is when a former holder's
+# retained lease_holder:true must turn false.
+snapshot_lines() {
+    if [ -n "$runner" ]; then
+        [ -f "$CONFIG_DIR/$runner.conf" ] && runner_lines "$CONFIG_DIR/$runner.conf"
+    else
+        snapshot
+    fi
+    feed_lines
+}
+
 main() {
     local snap topic payload f
+    # The watch states' sender (watches_here), read only by the whole snapshot and its deletions.
+    WATCH_RC=0; [ -n "$runner" ] || watches_here || WATCH_RC=$?
 
     if [ "$mode" = dry ]; then
-        snapshot; feed_lines
+        snapshot_lines
         return 0
     fi
 
     command -v mosquitto_pub >/dev/null 2>&1 || { say "mosquitto_pub not installed"; return 1; }
-    mkdir -p "$CACHE/sent"
+    mkdir -p "$CACHE/sent" "$CACHE/read"
 
     # One run at a time, so two hooks firing together cannot interleave cache writes. Each
     # waiter re-reads the state after it gets the lock, so the last writer always wins. A
@@ -517,7 +664,7 @@ main() {
     exec 9>"$CACHE/lock"
     flock -w 20 9 || { say "lock busy"; return 0; }
     MQTT_ADDR="$(broker_addr "$MQTT_HOST")" || { say "cannot resolve broker $MQTT_HOST"; return 1; }
-    snap="$(snapshot; feed_lines)"
+    snap="$(snapshot_lines)"
 
     local -A want=()
     local sent=0 reloaded=0
@@ -540,11 +687,12 @@ main() {
     done <<< "$snap"
 
     # Deletions: an empty retained payload removes both the HA entity (config topic) and
-    # the broker's retained state.
-    for f in "$CACHE/sent/"*; do
+    # the broker's retained state. A --runner run saw one runner, so every other topic is not gone.
+    [ -z "$runner" ] && for f in "$CACHE/sent/"*; do
         [ -f "$f" ] || continue
         topic="$(basename "$f")"; topic="${topic//%//}"
         [ -n "${want[$topic]:-}" ] && continue
+        [ "$WATCH_RC" != 1 ] && case "$topic" in agents/"$HOST_ID"/watch/*|homeassistant/sensor/agent_"$HOST_ID"_watch_*/config) continue ;; esac
         publish "$topic" "" || { say "publish failed ($MQTT_HOST:$MQTT_PORT)"; return 1; }
         rm -f "$f"
         sent=$((sent + 1))

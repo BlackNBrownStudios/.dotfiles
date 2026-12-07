@@ -18,7 +18,6 @@ const SECTIONS: &[(&str, &[(&str, &str)])] = &[
             ("Up / Down", "next row (project headers are skipped)"),
             ("type", "search rows, titles, prompts, branch and files"),
             ("A-n", "jump to the next session that needs you"),
-            ("C-s", "the shepherd pass running now"),
         ],
     ),
     (
@@ -132,7 +131,7 @@ mod tests {
             reverse: true,
         });
         for key in [
-            "S-Tab", "C-o", "A-o", "C-y", "A-d", "C-n", "C-t", "C-l", "C-s", "A-n", "C-/",
+            "S-Tab", "C-o", "A-o", "C-y", "A-d", "C-n", "C-t", "C-l", "A-n", "C-/",
         ] {
             assert!(page.contains(key), "{key} missing");
         }

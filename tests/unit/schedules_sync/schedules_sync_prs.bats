@@ -177,6 +177,23 @@ label = "ubuntu-*"'
   [ "$(jq -c '[.[].number] | sort' <<<"$output")" = '[4,5]' ]
 }
 
+@test "PR store: a failed read fails the pass only once the store's last sync is past 30 minutes (ar-3605)" {
+  fj_list o/fj
+  fj_page | fj_serve 1
+  run "$SUBJECT"
+  assert_success
+  touch "$FJD/$(key "$(fj_pulls o/fj 1)").403"
+  SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success  # the runs synced and the store is 10 minutes old: a missed pass
+  assert_output --partial 'PRs of fj.test/o/fj:'
+  run jq -c '.repos["fj.test/o/fj"] | [.synced_at, (.error != null)]' "$PRS/sync.json"
+  assert_output '["2025-11-06T12:00:00Z",true]'
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  assert_failure 1
+  run jq -r '.repos["forgejo:o/fj"].synced_at' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output 2025-11-06T12:40:00Z  # the runs are fresh: the PR store alone failed it
+}
+
 @test "PR store, forgejo: a pull mirror with PRs off is synced with none, not stale; another 404 stays an error" {
   fj_list o/fj o/gone
   fj_page | fj_serve 1
@@ -272,6 +289,20 @@ label = "ubuntu-*"'
   run "$SUBJECT" prs o/game --checks
   assert_success
   assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"PENDING","-"],[8,"FAIL","55"],[7,"PASS","-"],[6,"NONE","-"]]'
+}
+
+@test "prs --checks --by-repo: an object of the repo's PRs under its store name, with the same checks as the array (ar-7952)" {
+  prs_page o/game "$(gh_pr 9 open null a)" "$(gh_pr 8 open null b)"
+  "$SUBJECT"
+  row() { jq -nc --argjson id "$1" --arg sha "$2" --arg c "$3" '{forge: "github", repo: "o/game", id: $id, attempt: 1,
+    sha: $sha, status: "completed", conclusion: $c, path: "a.yml", event: "pull_request", created_at: "2025-11-06T11:0\($id):00Z"}'; }
+  { row 1 h9 failure; row 2 h8 success; } >> "$LEDGER"
+  jq -nc '{forge: "github", repo: "o/game", run_id: 1, attempt: 1, jobs: [{id: 11, conclusion: "failure"}]}' >> "$JOBS"
+  run "$SUBJECT" prs all --checks --by-repo
+  assert_success
+  assert_equal "$(jq -c 'map_values(map([.number, .ci, .red]))' <<<"$output")" '{"o/empty":[],"o/game":[[9,"FAIL","11"],[8,"PASS","-"]]}'
+  run "$SUBJECT" prs all --checks
+  assert_equal "$(jq -c 'map([.number, .ci, .red])' <<<"$output")" '[[9,"FAIL","11"],[8,"PASS","-"]]'
 }
 
 @test "PR store: a stored OPEN PR that reads MERGED wakes a fleet-dispatch kick once; a cold read or an unchanged PR wakes nothing (ar-5872)" {
@@ -476,6 +507,8 @@ EOF
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
   mkdir -p "$XDG_STATE_HOME/ci"; : > "$LEDGER"
   echo '{"repos":{"github:O/Game":{"synced_at":"2025-11-05T09:00:00Z","error":null}}}' > "$XDG_STATE_HOME/ci/sync.json"
+  # last read 27h ago, before the feed's window: the pass reads that gap (ar-5591), and it ran nothing
+  runs | serve 'repos/o/game/actions/runs?created=2025-11-05T08:00:00Z..2025-11-05T13:00:00Z&per_page=100&page=1'
   run "$SUBJECT"
   assert_success
   run jq -c '.repos | keys' "$XDG_STATE_HOME/ci/sync.json"
@@ -504,6 +537,31 @@ EOF
   assert_failure 3
   run "$SUBJECT" sync-prs o/work
   assert_success
+}
+
+@test "sync --local: off the lease holder a pass writes the ledger and state, never the PR store or a wake (ar-7618)" {
+  jq '.trackers.work = {github: "o/work", prsOnly: true}' "$PROJECT_MAP" > "$SANDBOX/m" && mv "$SANDBOX/m" "$PROJECT_MAP"
+  prs_page o/game "$(gh_pr 4 closed 2025-11-06T10:00:00Z feat-g)"
+  prs_page o/work "$(gh_pr 5 closed 2025-11-06T10:00:00Z feat-w)"
+  : > "$GHD/calls"
+  run "$SUBJECT" sync --local
+  assert_success
+  assert_output "$STATE"
+  run jq -r '.repos | keys | join(" ")' "$XDG_STATE_HOME/ci/sync.json"
+  assert_output 'github:o/empty github:o/game'
+  run jq -c '[.repos[].repo]' "$STATE"
+  assert_output '["o/game","o/empty"]'
+  run grep -c '/pulls?' "$GHD/calls"
+  assert_output 0
+  [ ! -e "$PRS" ]
+  # the holder's pass, the negative control: the same fixtures fill the PR store
+  run "$SUBJECT"
+  assert_success
+  run "$SUBJECT" prs o/work
+  assert_success
+  assert_equal "$(jq -c 'map(.number)' <<<"$output")" '[5]'
+  run "$SUBJECT" sync --local --fill-since 2025-11-06T00:00:00Z
+  assert_failure 2
 }
 
 @test "run-tags: a finished dispatched release run's log names its tag or upload, appended once; the ledger is untouched" {

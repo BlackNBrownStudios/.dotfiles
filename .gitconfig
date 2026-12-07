@@ -30,12 +30,14 @@
 	fsyncMethod = fsync
 [fetch]
 	prune = true
+# gh by PATH, not /usr/bin/gh: macOS has it at /opt/homebrew/bin, where the absolute path failed every
+# https fetch from GitHub on the mac-mini (ar-7726). Test: tests/unit/gitconfig.bats.
 [credential "https://github.com"]
 	helper = 
-	helper = !/usr/bin/gh auth git-credential
+	helper = !gh auth git-credential
 [credential "https://gist.github.com"]
 	helper = 
-	helper = !/usr/bin/gh auth git-credential
+	helper = !gh auth git-credential
 [url "git@bitbucket-nova:"]
 	insteadOf = git@bitbucket.org:
 [url "ssh://git@bitbucket-nova/"]

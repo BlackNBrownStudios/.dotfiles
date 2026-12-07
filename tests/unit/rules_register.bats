@@ -155,6 +155,35 @@ gh_stub() { gh_script "echo $(printf %q "$1") >&2; exit 1"; }
   assert_line 'measured=0'
 }
 
+# 13 hook rows each ran the same `agentctl-session-outcomes worst --by hook` and the Stack read
+# took 105 s (ar-7784): a plain head two rows share runs once, and each row filters its output.
+@test "rules: a command that heads two measures runs once, and each row reads its own number" {
+  printf '#!/bin/sh\necho run >> "%s/runs"\nprintf "3\\n11\\n"\n' "$SANDBOX" > "$SANDBOX/bin/twice"
+  chmod +x "$SANDBOX/bin/twice"
+  row 'under ten' high "twice | head -1" 10
+  row 'force push' low "twice | tail -1" 10
+  row 'under ten' high 'echo 4' 10
+  run "$SUBJECT" rules --json
+  assert_success
+  assert_equal "$(jq -c 'map(.value)' <<<"$output")" '[3,11,4]'
+  assert_equal "$(grep -c run "$SANDBOX/runs")" 1
+  # Its stderr still reads: a shared gh head that hit the rate limit leaves both rows limited.
+  : > "$RULES_REGISTER"
+  gh_stub 'gh: API rate limit exceeded for user ID 1. (HTTP 403)'
+  row 'under ten' high "gh run list | wc -l" 10
+  row 'force push' high "gh run list | wc -l" 10
+  run "$SUBJECT" rules --json
+  assert_equal "$(jq -c 'map([.state, .limited])' <<<"$output")" '[["absent",true],["absent",true]]'
+  # A shared head past the bound times every row it heads out, with no number, even from a filter that prints one.
+  : > "$RULES_REGISTER"
+  printf '#!/bin/sh\nsleep 5\n' > "$SANDBOX/bin/slow"
+  chmod +x "$SANDBOX/bin/slow"
+  row 'under ten' high "slow | wc -l" 10
+  row 'force push' high "slow | wc -l" 10
+  RULES_MEASURE_TIMEOUT=1 run "$SUBJECT" rules --json
+  assert_equal "$(jq -c 'map([.value, .err])' <<<"$output")" '[[null,"timed out after 1s"],[null,"timed out after 1s"]]'
+}
+
 @test "rules --check: a bound copied from the file its measure reads restates it, whatever the number" {
   printf 'CAP=10\n' >> "$SANDBOX/rules.md"
   row 'under ten' low "sed -n 's/^CAP=//p' '$SANDBOX/rules.md'" 10

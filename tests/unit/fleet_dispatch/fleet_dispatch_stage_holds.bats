@@ -85,6 +85,26 @@ setup_rows() {
   assert_equal "$(queued_slugs)" ''
 }
 
+# 2026-12-04: the top-up walked the whole board again after the pass's fill had taken every row it offered, about 20s a pass for none (ar-7459).
+@test "top_up_fill: after a fill with no floor that took every pick, the pass does not walk the board again; a fill that left picks behind does" {
+  setup_rows
+  export DISPATCH_LOW_WATER=5
+  DRY=0 JUDGE_RC='' FILL_DRAINED=1 run top_up_fill
+  assert_success
+  assert_output --partial "top-up: this pass's fill took every row the board offers"
+  assert_equal "$(queued_slugs)" ''
+  # What sets it: a fill that left a pick behind, or one of a floor, does not; one that took every pick does.
+  DRY=0 JUDGE_RC='' fill_day 1
+  [ -z "$FILL_DRAINED" ] || fail "a fill that left a pick behind read as a full one"
+  DRY=0 JUDGE_RC='' fill_day 5 cleanup
+  [ -z "$FILL_DRAINED" ] || fail "a floor fill read as a full one"
+  DRY=0 JUDGE_RC='' fill_day 5
+  [ "$FILL_DRAINED" = 1 ] || fail "a fill that took every pick did not say so"
+  # A dry fill never sets it.
+  DRY=1 JUDGE_RC='' fill_day 5
+  [ -z "$FILL_DRAINED" ] || fail "a dry fill read as a full one"
+}
+
 @test "stopped: each held stage is one line naming who, why and how it clears; --json leaves them out; none held prints none" {
   hold_stages promote land
   run cmd_stopped

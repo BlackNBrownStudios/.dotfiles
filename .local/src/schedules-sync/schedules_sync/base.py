@@ -7,7 +7,7 @@ import json
 import os
 from datetime import datetime, timezone
 
-from .config import JOB_KEYS, STEP_KEYS, SYNC
+from .config import JOB_KEYS, STALE, STEP_KEYS, SYNC
 
 
 class GhError(Exception):
@@ -26,6 +26,11 @@ class GhShared(GhError):
     def __init__(self, msg, detail=None, kind="budget"):
         super().__init__(msg, detail)
         self.kind = kind
+
+
+class GhConfig(GhError):
+    """A fault in the repo list or the project map, not upstream: the next pass meets it too, so it
+    fails the pass at once, where an upstream read fails it only once the repo is past STALE."""
 
 
 class GhDeferred(GhShared):
@@ -53,6 +58,13 @@ def when(s):
     except (AttributeError, TypeError, ValueError):
         return None
     return t if t.year > 2000 else None
+
+
+def past_stale(synced_at, t):
+    """Whether a repo last synced at `synced_at` (None or unreadable: never) is past STALE at `t`: the
+    line every reader (`runs`, `prs`, the schedules-fresh watch) draws between a missed pass and a stale repo."""
+    at = when(synced_at)
+    return not at or at < t - STALE
 
 
 def wait_s(a, b):

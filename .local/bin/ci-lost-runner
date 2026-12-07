@@ -1,0 +1,109 @@
+#!/usr/bin/env bash
+# ci-lost-runner - of a PR's red Actions jobs, the ones GitHub cut because it lost their runner, each with
+# the machine that ran it and when that machine last booted.
+#
+#   ci-lost-runner <owner/repo> <job id>[,<job id>...]
+#
+# A job lost its runner when one of its failure annotations matches LOST_RUNNER_RE ("The self-hosted
+# runner: X lost communication with the server", "The runner has received a shutdown signal"). One line a
+# lost job, nothing for a red that lost none, so a caller appends the output as it is (agent-land on a red
+# check, fix-ci step 2). The machine is the node kube_pod_info names for the runner's pod (an ARC
+# runner's name is its pod's), else the host github_runner_state gives the runner; its boot is
+# node_boot_time_seconds, by host or by node name. The first boot since the job started, when it came
+# before the job ended, is the reboot that cut it; a last boot before the start says the machine stayed up
+# and the runner went. <owner/repo> may be gh's {owner}/{repo}
+# for a caller inside the checkout; a job id of - (a check that is no job) is skipped.
+# Why: deskslim-1 rebooted at 09:04 on 2026-12-02 and cut every job on it; the reds read "lost
+# communication" and nothing named the machine or the reboot (ar-7471).
+set -uo pipefail
+
+[ $# -eq 2 ] || { sed -n '/^#   ci-lost-runner/p' "$0" | sed 's/^#   /usage: /' >&2; exit 2; }
+CLR_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
+# shellcheck source=../lib/prom.sh
+. "$CLR_LIB/prom.sh"
+# shellcheck source=../lib/pr-ci.sh
+. "$CLR_LIB/pr-ci.sh"
+LOST_RUNNER_RE="${LOST_RUNNER_RE-lost communication with the server|runner has received a shutdown signal}"
+repo=$1
+
+# series_label <promql> <label> -> the first series' value of <label>, empty for none; rc 1 when Prometheus
+# did not answer.
+series_label() {
+  local out
+  out=$(prom_q "$1") || return 1
+  jq -r --arg l "$2" '.data.result[0].metric[$l] // empty' <<<"$out" 2>/dev/null
+}
+
+# machine <runner> -> the node or host that ran it, empty when no series names one; rc 1 when
+# Prometheus did not answer. \ and " are escaped so the name stays one PromQL string.
+machine() {
+  local r=${1//\\/\\\\} m
+  r=${r//\"/\\\"}
+  m=$(series_label "max by (node) (last_over_time(kube_pod_info{pod=\"$r\"}[2d]))" node) || return 1
+  [ -n "$m" ] || m=$(series_label "max by (host) (last_over_time(github_runner_state{name=\"$r\"}[2d]))" host) || return 1
+  printf '%s' "$m"
+}
+
+# A machine's boot by host (cc:host_instance) and by node name (node_uname_info), so a k8s node and a
+# runner's host both match.
+BOOT_SERIES='node_boot_time_seconds * on (instance) group_left (host) cc:host_instance * on (instance) group_left (nodename) node_uname_info'
+
+# boot_epoch <boots json> <machine> -> its boot epoch, empty when the answer has none.
+boot_epoch() {
+  jq -r --arg m "$2" '[.data.result[] | select(.metric.host == $m or .metric.nodename == $m) | .value[1] | tonumber | floor] | max // empty' <<<"$1" 2>/dev/null
+}
+
+# boot_at <epoch> -> Dec 2 09:04 (1h12m ago)
+boot_at() { printf '%s (%s ago)' "$(date -d "@$1" '+%b %-d %H:%M')" "$(prom_dur $((now - $1)))"; }
+
+now=$(date +%s) last=''
+for id in ${2//,/ }; do
+  [[ $id =~ ^[0-9]+$ ]] || continue
+  lost=$(pr_ci_failures "$repo" "$id" | jq -r --arg re "$LOST_RUNNER_RE" 'any(test($re))' 2>/dev/null)
+  [ "$lost" = true ] || continue
+  job=$(gh api "repos/$repo/actions/jobs/$id" --jq '[.name, (.runner_name // ""), (.started_at // ""), (.completed_at // "")] | join("\u001f")' 2>/dev/null) || job=''
+  if [ -z "$job" ]; then
+    echo "job $id: lost its runner; the job could not be read, so its runner is not known"
+    continue
+  fi
+  # A unit separator, not a tab: read collapses adjacent tabs, so an empty runner would shift the rest.
+  IFS=$'\x1f' read -r name runner started ended <<<"$job"
+  if [ -z "$runner" ]; then
+    echo "${name:-job $id}: lost its runner, which GitHub did not name"
+    continue
+  fi
+  line="${name:-job $id}: lost its runner $runner"
+  m=$(machine "$runner") || { echo "$line; Prometheus did not answer, so its machine was not read"; continue; }
+  if [ -z "$m" ]; then
+    echo "$line; its machine is not known (no kube_pod_info or github_runner_state names it)"
+    continue
+  fi
+  # Every machine's last boot in one read, once.
+  [ -n "$last" ] || last=$(prom_q "max by (host, nodename) ($BOOT_SERIES)") || last=''
+  boot=$(boot_epoch "$last" "$m")
+  if [ -z "$boot" ]; then
+    echo "$line on $m, whose boot time was not read"
+    continue
+  fi
+  # date -d '' is today's midnight, so an empty time stays empty.
+  start='' end=''
+  [ -z "$started" ] || start=$(date -d "$started" +%s 2>/dev/null)
+  [ -z "$ended" ] || end=$(date -d "$ended" +%s 2>/dev/null)
+  if [ -z "$start" ]; then
+    echo "$line on $m, which booted at $(boot_at "$boot")"
+    continue
+  elif [ "$boot" -lt "$start" ]; then
+    echo "$line on $m, up since $(boot_at "$boot"): the machine stayed up and the runner went"
+    continue
+  fi
+  # The last boot is at or after the start, but a later reboot can hide the one that cut the job: the
+  # verdict is the first boot since the start.
+  first=$(prom_q "min by (host, nodename) (min_over_time(($BOOT_SERIES >= $start)[$((now - start + 60))s:1m]))") && first=$(boot_epoch "$first" "$m")
+  if [ -z "$first" ]; then
+    echo "$line on $m, last booted at $(boot_at "$boot"); its first boot since the job started was not read"
+  elif [ -n "$end" ] && [ "$first" -gt "$end" ]; then
+    echo "$line on $m, which first booted after the job ended, at $(boot_at "$first"): no boot cut it"
+  else
+    echo "$line on $m, which rebooted at $(boot_at "$first") while the job ran"
+  fi
+done

@@ -43,6 +43,11 @@
 #   claude-acct models <source>
 #                        # the model ids a litellm-key source's key may call (the gateway's /v1/models), one a line;
 #                        # exit 1 when the gateway cannot be read, 3 when the source is none or not a litellm-key row
+#   claude-acct usage-source <name>
+#                        # one source row's usage JSON, read on this host; exit 3 when no row has the name. Another
+#                        # host's claude-acct asks the host a row's host= names for it (read_remote)
+#   claude-acct source-host <name>
+#                        # the host that reads the source when its host= names others than this one, else nothing
 #   claude-acct check tokens # a line per token that is missing, expired or inside TOKEN_WARN_DAYS (pace.conf; token-expiry reads them), exit 1, 2 when rbw cannot be read
 #   claude-acct check usage  # one line, exit 1 when an account cannot be read live, cache or not (the Sentinel watch probes)
 #   claude-acct check pace   # one line, exit 1 when a source is past its pace line or in its reserve (one marked alert=off only when unread)
@@ -87,7 +92,7 @@
 #
 # Accounts: ~/.config/claude-acct/accounts, one `name dir` per line (`-` = default).
 # Sources: ~/.config/claude-acct/sources, one `name kind ref [reserve=N] [max_live=N] [rpm=N run_rpm=N] [run_usd=N] [rpd=N] [parent=name] [alert=off] [priority=must|low] [host=a,b]`
-# per line (host: the row exists only on those hosts, by hostname; CLAUDE_ACCT_HOST overrides it), for every source that is not a Claude account (read by this script only; cl and
+# per line (host: the hosts that read the row, by hostname, CLAUDE_ACCT_HOST overriding it; any other host asks the first of them, read_remote), for every source that is not a Claude account (read by this script only; cl and
 # agent-panel read accounts). Kinds: codex (ref: the Codex sessions dir; the plan's rate limits come
 # from the newest rollout), agy (ref: an AI Pro quota group's bucket stem; its windows from
 # `agy -p /usage`), litellm-key (ref: a key file; its budget from /key/info), litellm-team
@@ -131,6 +136,8 @@ ACCT_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")}
 . "${CHAIN_EVENT_LIB:-$ACCT_BIN/../lib/chain-event.sh}"
 # shellcheck source=../lib/audit.sh
 . "$ACCT_BIN/../lib/audit.sh"
+# shellcheck source=../lib/agent-store.sh
+. "$ACCT_BIN/../lib/agent-store.sh"   # store_dir: the parked ledgers, plans_store
 # shellcheck source=../lib/tmux-pane.sh
 . "$ACCT_BIN/../lib/tmux-pane.sh"   # leave_mode
 # shellcheck source=../lib/tmux-servers.sh
@@ -312,7 +319,7 @@ TRUST_CURSOR=$'\xe2\x9d\xaf'
 # tokens were such wakes on sessions waiting on CI). park exits it and writes a ledger with
 # what unpark needs; unpark resumes it in the same pane on the account best() names then.
 # move is park and unpark back to back, so there is one exit path and one resume path.
-PARKED="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
+PARKED="${CLAUDE_ACCT_PARKED_DIR:-$(store_dir parked)}" || exit 2
 
 # Sourceable for tests; the dispatch runs only when executed.
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
@@ -327,6 +334,8 @@ case "${1:-}" in
     room)   shift; cmd_room "$@" ;;
     check)  shift; cmd_check "$@" ;;
     models) shift; cmd_models "$@" ;;
+    usage-source) shift; cmd_usage_source "$@" ;;
+    source-host) shift; cmd_source_host "$@" ;;
     setup-token) shift; cmd_setup_token "$@" ;;
     token)  shift; if [[ "${1:-}" == push ]]; then shift; cmd_token_push "$@"; else cmd_token "$@"; fi ;;
     token-prefix) shift; cmd_token_prefix "$@" ;;

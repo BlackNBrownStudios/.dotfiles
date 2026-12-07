@@ -24,7 +24,9 @@ PROJECT_NAME_LIB="${PROJECT_NAME_LIB:-$LIB}"
 . "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/agent-merge-proof.sh"   # merge_proof_ref
 
 DEPARTMENTS_TSV="${DEPARTMENTS_TSV:-$HOME/.config/agentctl/departments.tsv}"
-OUT_DIR="${EVENT_CATALOGUE_DIR:-$HOME/.agent/event-catalogue}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+OUT_DIR="${EVENT_CATALOGUE_DIR:-$(store_dir event-catalogue --write)}" || exit 2
 NO_EVENTS_MARKER='<!-- event-catalogue: sends no events -->'   # content: the one line a doc uses to declare it
 FETCH_TIMEOUT="${EVENT_CATALOGUE_FETCH_TIMEOUT:-60}"   # mechanism: seconds per repo fetch; a hung remote is no reason to skip the build
 

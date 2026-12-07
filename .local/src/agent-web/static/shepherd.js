@@ -27,19 +27,22 @@ function shepWhen(stamp) {
 }
 
 function rundownCard(r) {
-  return fold("card rd", `<b>${esc(shownFull(r.title))}</b> <span class="muted">${shepWhen(r.stamp)}</span>`, `<div class="rd-body md">${md(r.body)}</div>`,
+  return fold("kb-card rd", `<b>${esc(shownFull(r.title))}</b> <span class="muted">${shepWhen(r.stamp)}</span>`, `<div class="rd-body md">${md(r.body)}</div>`,
     { attrs: ` data-file="${esc(r.file)}"`, open: shst.open.has(r.file) });
 }
 
 // Minutes since an epoch in seconds, as "12m"; "-" when the ledger does not say.
 const shepAge = (t) => (t ? dur((Date.now() / 1e3 - t) / 60) : "-");
 
-// Skip asks why; the shepherd keeps the line out of its passes while it stays due.
-function dueRow(d) {
+// Skip asks why; the shepherd keeps the line out of its passes while it stays due. Its bar is keyed
+// by the line's key (fleet-shepherd due_key), since the line's minutes move with every check, plus
+// its place among the lines sharing that key (due_key folds the minutes, so two lines can share it).
+function dueRow(d, i = 0, all = []) {
+  const n = all.slice(0, i).filter((x) => x.key === d.key).length, key = `due:${d.key}${n ? `#${n + 1}` : ""}`;
   const flag = d.unhandled ? `<span class="pill ask">unhandled</span>` : "";
-  return `<div class="card"><div class="pills">${flag}<span class="pill">${esc(d.role || "?")}</span>` +
+  return `<div class="kb-card"><div class="pills">${flag}<span class="pill">${esc(d.role || "?")}</span>` +
     `<span class="pill">due ${shepAge(d.first_seen)}</span></div><div class="rd-body">${esc(d.line)}</div>` +
-    `<div class="rd-body">${actBar(`due:${d.line}`, ["shepherd-skip"], { line: d.line }, refreshShepherd)}</div></div>`;
+    `<div class="rd-body">${actBar(key, ["shepherd-skip"], { line: d.line }, refreshShepherd)}</div></div>`;
 }
 
 // The pass card: hub-core shepherd::Card words `fleet-shepherd stats`, the numbers the Queue chip and Home Assistant show.
@@ -47,7 +50,7 @@ function passHtml(c, err) {
   if (!c) return `<div class="empty">fleet-shepherd stats gave nothing${err ? `: ${esc(err)}` : ""}.</div>`;
   const pills = c.flags.map((f) => `<span class="pill ask">${esc(f)}</span>`).join("");
   const attach = c.attach ? ` <code>${esc(c.attach)}</code>` : "";
-  return `<div class="card">` +
+  return `<div class="kb-card">` +
     (pills ? `<div class="pills">${pills}</div>` : "") + (c.why ? `<div class="rd-body">${esc(c.why)}</div>` : "") +
     `<div class="rd-body">${esc(c.now)}${attach}</div><div class="rd-body">${esc(c.last)}</div>` +
     `<div class="rd-body muted">${esc(c.totals)}</div></div>`;

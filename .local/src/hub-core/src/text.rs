@@ -187,8 +187,8 @@ pub fn clean(text: &str) -> Clean {
             out.kind = out.kind.or(Some(k));
             out.area = out.area.or(a);
         } else if out.area.as_deref() == Some(head) {
-            // The area said again (`chore(docs): docs: `). Any other bare word stays: a playtest
-            // check's `headset: ` is its own head.
+            // The area said again (`chore(docs): docs: `). Any other bare word stays: a row's
+            // `headset: ` is its own head.
         } else {
             break;
         }

@@ -354,6 +354,15 @@ fn knowledge_lists_the_projects_docs_asks_and_queue_and_says_so_when_unread() {
     ] {
         assert!(k.contains(s), "{s} in {k}");
     }
+    // Home's Needs you is the one list of asks: the space counts them and lists none.
+    pg.space.as_mut().unwrap().asks = vec![hub_core::boards::Ask {
+        id: "a1".into(),
+        title: hub_core::display::Shown::name("Which menu ships first?"),
+        ..Default::default()
+    }];
+    let k = at(&pg);
+    assert!(k.contains("OPEN ASKS  1  on Home's Needs you"), "{k}");
+    assert!(!k.contains("Which menu ships first?"), "{k}");
 }
 
 #[test]
@@ -659,7 +668,7 @@ fn the_list_is_one_row_a_project_and_names_what_no_card_claims() {
         s[0].starts_with("PROJECTS  2 projects, 1 in flight"),
         "{s:?}"
     );
-    assert_eq!(s[1], "all 2  in flight 1  waiting 1");
+    assert_eq!(s[1], "projects 2  in flight 1  waiting 1  drafts 0  all 2");
     assert_eq!(s[3].split_whitespace().collect::<Vec<_>>(), HEADER.to_vec());
     assert_eq!(
         s[4].split_whitespace().collect::<Vec<_>>(),
@@ -1377,4 +1386,42 @@ fn a_sprint_link_opens_that_projects_sprint_page() {
         Some("v0.2.0")
     );
     assert_eq!(tv.project.as_ref().map(|(_, n)| n.as_str()), Some("garden"));
+}
+
+/// A real window's row (a board id, an area) at 80 and 120 columns, its title from 4 to 60
+/// letters: the title always shows whole, so INTERRUPT, the last column kept, gives way before
+/// it squeezes TITLE (`Table::layout` asks the title's text plus `flexmin`), and with a short
+/// title at 120 every column shows.
+#[test]
+fn the_sprint_rows_never_squeeze_the_title_for_interrupt() {
+    let page = |title: &str| {
+        let json = format!(
+            r#"{{"version":"v0.2.0","state":"closed","opened":"2026-01-01","committed":1,
+            "delivered":1,"open":0,"dropped":0,"interrupted":0,
+            "rows":[{{"id":"ar-7921","type":"fix","area":"gameplay","title":"{title}","pts":3,"state":"done","outcome":"delivered","interrupt":false}}]}}"#
+        );
+        let areas = hub_core::areas::Areas::parse("gameplay  Engine\n");
+        sprint_page::build(&json, &areas, "personal", "garden", vec![]).unwrap()
+    };
+    let p = Palette { no_color: true };
+    let table = |title: &str, w: usize| {
+        let so = SprintOpen {
+            version: "v0.2.0".into(),
+            page: Some(Ok(page(title))),
+            ..Default::default()
+        };
+        let t = lines(&sprint_open(&so, p, w).0);
+        let at = t.iter().position(|l| l.contains("TITLE")).unwrap();
+        (t[at].clone(), t[at + 1].clone())
+    };
+    let words = "the dispatch pass serves the wakes its shut window turned";
+    for n in (4..=words.len()).step_by(4) {
+        let title = words[..n].trim_end();
+        for w in [80, 120] {
+            let (head, row) = table(title, w);
+            assert!(row.contains(title), "TITLE whole at {w}:\n{head}\n{row}");
+        }
+    }
+    let (head, _) = table("red main", 120);
+    assert!(head.contains("INTERRUPT") && head.contains("ID"), "{head}");
 }

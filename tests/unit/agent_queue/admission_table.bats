@@ -74,32 +74,32 @@ check_ids() {
 }
 
 @test "negative control: a row nothing names, and an id with no row, are both reported" {
-  jq '.exemptions += [(.exemptions[0] | .id = "aq-cap-planted")] | .exemptions |= map(select(.id != "aq-cap-job"))' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
+  jq '.exemptions += [(.exemptions[0] | .id = "aq-pull-planted")] | .exemptions |= map(select(.id != "aq-pull-plan"))' "$FIXTURE" >"$BATS_TEST_TMPDIR/t.json"
   run check_ids "$BATS_TEST_TMPDIR/t.json"
-  assert_output --partial 'no code names row: aq-cap-planted'
-  assert_output --partial 'the code names no row: aq-cap-job'
+  assert_output --partial 'no code names row: aq-pull-planted'
+  assert_output --partial 'the code names no row: aq-pull-plan'
 }
 
 @test "the shell reader: a row is an exemption only while it is listed and active, and a missing table exempts nothing" {
   . "$TABLE_LIB"
-  AGENT_ADMISSION_FILE="$FIXTURE" run admission_exempt aq-cap-running
+  AGENT_ADMISSION_FILE="$FIXTURE" run admission_exempt aq-pull-running
   assert_success
-  AGENT_ADMISSION_FILE="$FIXTURE" run admission_exempt aq-cap-nothing
+  AGENT_ADMISSION_FILE="$FIXTURE" run admission_exempt aq-pull-nothing
   assert_failure
-  jq '(.exemptions[] | select(.id == "aq-cap-running") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
-  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run admission_exempt aq-cap-running
+  jq '(.exemptions[] | select(.id == "aq-pull-running") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
+  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run admission_exempt aq-pull-running
   assert_failure
-  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/none.json" run admission_exempt aq-cap-running
+  AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/none.json" run admission_exempt aq-pull-running
   assert_failure
 }
 
 @test "agent-queue admission --exemptions prints a line for each row, on or off" {
-  jq '(.exemptions[] | select(.id == "aq-cap-job") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
+  jq '(.exemptions[] | select(.id == "aq-pull-plan") | .active) = false' "$FIXTURE" >"$BATS_TEST_TMPDIR/off.json"
   AGENT_ADMISSION_FILE="$BATS_TEST_TMPDIR/off.json" run "$REPO_ROOT/.local/src/agent-queue/agent-queue" admission --exemptions
   assert_success
   [ "${#lines[@]}" = "$(jq '.exemptions | length' "$FIXTURE")" ] || fail "a line per row: $output"
-  assert_line --regexp '^aq-cap-job	off	'
-  assert_line --regexp '^aq-cap-running	on	'
+  assert_line --regexp '^aq-pull-plan	off	'
+  assert_line --regexp '^aq-pull-running	on	'
 }
 
 @test "the real table (the private overlay's copy) lists the same ids as the fixture and is well formed" {

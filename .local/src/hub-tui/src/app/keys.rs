@@ -46,7 +46,7 @@ impl App {
         }
         if t == Tab::Flow {
             self.read_queue();
-            self.read_candidates();
+            self.read_folds();
             self.read_pipeline();
         }
         if t == Tab::Projects {
@@ -55,7 +55,8 @@ impl App {
         }
         self.read_ladder_due();
         self.read_coverage_due();
-        if t == Tab::Home {
+        // The Overview's sections are Home's cards, so it reads what Home reads.
+        if t.cards() {
             self.read_home();
             self.read_home_cards();
         }
@@ -211,68 +212,149 @@ impl App {
     }
 
     /// The Flow tab's own keys (queuetab.rs): j/k, PgUp/PgDn, space, g/G and Ctrl-d/Ctrl-u
-    /// pick a row or a candidate, `/ f s S x` are the shared table's, Enter opens a row's detail
-    /// and Esc closes it or clears the view, c arms a cancel and +/- move the priority of an
-    /// active item, C folds or opens the candidates (open at first) and p promotes one. The draw keeps the selected row
-    /// in view.
+    /// pick a row, a candidate or an inbox line, `/ f s S x` are the shared table's, Enter opens
+    /// a row's detail and Esc closes it or clears the view, +/- move the priority of an active
+    /// item, C folds or opens the candidates (open at first) and p promotes one, I folds or opens
+    /// the inbox and m approves a line's kept answer. `a` opens the action menu on the selection
+    /// (`queuetab::acts`), `c` opens it at an item's Cancel and `H` opens the picked rail stage's
+    /// switch; while it is open every key is the menu's. The draw keeps the selected row in view.
     pub(super) fn queue_key(&mut self, k: KeyEvent) -> bool {
         // g and G take the page to its very top (the headings) and bottom (the Candidates fold),
         // which keeping the selected row in view alone would stop short of.
-        let typing = self.qv.table.typing.is_some() || self.qv.confirm.is_some();
+        let typing = self.qv.table.typing.is_some() || self.qv.menu.is_some();
         match k.code {
             _ if typing => {}
             KeyCode::Char('g') | KeyCode::Home => self.scroll = 0,
             KeyCode::Char('G') | KeyCode::End => self.scroll = usize::MAX / 2,
             _ => {}
         }
+        let took = (!typing && self.rail_key(k))
+            || match self.qv.key(
+                k,
+                self.queue.as_ref(),
+                cands_of(&self.candidates),
+                self.page,
+                jobs::now(),
+            ) {
+                queuetab::Ask::Pass => false,
+                queuetab::Ask::Done => true,
+                queuetab::Ask::Menu(arm) => {
+                    self.open_menu(arm);
+                    true
+                }
+                queuetab::Ask::Switch => {
+                    self.open_switch();
+                    true
+                }
+                queuetab::Ask::Run(label, run) => {
+                    self.run_menu(label, run);
+                    true
+                }
+                queuetab::Ask::Bump(slug, prio) => {
+                    let e =
+                        entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
+                    self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
+                        hub_core::queue::bump(r, &slug, prio)
+                    });
+                    true
+                }
+                queuetab::Ask::Promote(label, w) => {
+                    let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
+                    self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
+                    true
+                }
+                queuetab::Ask::Follow(l) => {
+                    self.follow(&l);
+                    true
+                }
+            };
+        self.inbox_opened();
+        self.gates_opened();
+        took
+    }
+
+    /// The action menu on the Flow selection: an item's from its state's flow.json actions (at
+    /// `arm`'s confirm for `c`), a candidate's, or, on an inbox line or with the open inbox below
+    /// nothing, the inbox's.
+    fn open_menu(&mut self, arm: Option<&'static str>) {
+        let Some(q) = self.queue.as_ref() else {
+            return;
+        };
+        let now = jobs::now();
+        let cands = cands_of(&self.candidates);
+        let rail = self.rail(q, now);
+        // With the rail on the inbox, `a` off an inbox line is the inbox's own menu (Propose,
+        // Apply, the switches), which an item or candidate row would otherwise shadow.
+        let on_inbox = matches!(self.qv.line.picked(&rail), Some(hub_core::flow::Pick::Node(n))
+            if n.table.as_ref().is_some_and(|t| t.section == hub_core::flow::INBOX_TABLE));
+        let line = self.qv.selected_line(q, cands, now);
+        let inbox = self.qv.inbox.as_ref().filter(|_| self.qv.inbox_open);
+        let m = if let Some(r) = inbox.filter(|_| arm.is_none() && (line.is_some() || on_inbox)) {
+            Ok(queuetab::acts::inbox(r, line, &self.qv.approved))
+        } else if let Some(i) = self.qv.selected(q, now) {
+            let acts = queuetab::acts::actions_of(&rail, i);
+            match arm {
+                Some(_) => queuetab::acts::cancel(i, &acts),
+                None => Ok(queuetab::acts::item(i, &acts)),
+            }
+        } else if let Some(c) = self.qv.selected_cand(q, cands, now) {
+            Ok(queuetab::acts::candidate(c))
+        } else if let Some(r) = inbox {
+            Ok(queuetab::acts::inbox(r, None, &self.qv.approved))
+        } else {
+            Err("j/k onto a row, a candidate or an inbox line (I opens the inbox)".into())
+        };
+        match m {
+            Ok(m) => self.qv.menu = Some(m),
+            Err(e) => self.qv.said = Some(Err(e)),
+        }
+    }
+
+    /// The hold switch of the stage picked on the rail (`[ ]`), as its switch on agent-web's rail.
+    fn open_switch(&mut self) {
+        let Some(q) = self.queue.as_ref() else {
+            return;
+        };
+        let rail = self.rail(q, jobs::now());
+        let m = match self.qv.line.picked(&rail) {
+            Some(hub_core::flow::Pick::Link(l)) => queuetab::acts::link(l),
+            _ => Err("[ ] onto a stage of the rail to switch its hold".into()),
+        };
+        match m {
+            Ok(m) => self.qv.menu = Some(m),
+            Err(e) => self.qv.said = Some(Err(e)),
+        }
+    }
+
+    /// The rail's keys over the Flow table (flowline.rs): `[ ] { }` move the pick, Enter opens
+    /// the marked problem's item and Esc unmarks it. A new pick on the rail picks the table's state
+    /// with it.
+    fn rail_key(&mut self, k: KeyEvent) -> bool {
         let line_key = matches!(
             k.code,
             KeyCode::Char('[' | ']' | '{' | '}') | KeyCode::Esc | KeyCode::Enter
         );
-        if line_key && !typing && !k.modifiers.contains(KeyModifiers::CONTROL) {
-            if let Some(q) = &self.queue {
-                let rail = self.rail(q, jobs::now());
-                match self.qv.line.key(k.code, &rail) {
-                    flowline::Took::No => {}
-                    flowline::Took::Moved => return true,
-                    flowline::Took::Open(slug) => {
-                        self.open_queue(&slug);
-                        self.scroll = 0;
-                        return true;
+        let Some(q) = self.queue.as_ref().filter(|_| line_key) else {
+            return false;
+        };
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return false;
+        }
+        let rail = self.rail(q, jobs::now());
+        let was = self.qv.line.picked(&rail).map(|e| e.key().to_string());
+        match self.qv.line.key(k.code, &rail) {
+            flowline::Took::No => false,
+            flowline::Took::Moved => {
+                if let Some(e) = self.qv.line.picked(&rail) {
+                    if was.as_deref() != Some(e.key()) {
+                        self.qv.follow(e);
                     }
                 }
-            }
-        }
-        match self.qv.key(
-            k,
-            self.queue.as_ref(),
-            cands_of(&self.candidates),
-            self.page,
-            jobs::now(),
-        ) {
-            queuetab::Ask::Pass => false,
-            queuetab::Ask::Done => true,
-            queuetab::Ask::Cancel(slug) => {
-                let e = entry("queue.canceled", &slug);
-                self.queue_act(format!("cancel {slug}"), e, move |r| {
-                    hub_core::queue::cancel(r, &slug)
-                });
                 true
             }
-            queuetab::Ask::Bump(slug, prio) => {
-                let e = entry("queue.bumped", &slug).to(serde_json::json!({ "priority": prio }));
-                self.queue_act(format!("bump {slug} to {prio}"), e, move |r| {
-                    hub_core::queue::bump(r, &slug, prio)
-                });
-                true
-            }
-            queuetab::Ask::Promote(label, w) => {
-                let e = w.audit_entry(&hub_core::audit::local_actor(), "hub");
-                self.queue_act(label, e, move |r| hub_core::tasks::apply(r, &w));
-                true
-            }
-            queuetab::Ask::Follow(l) => {
-                self.follow(&l);
+            flowline::Took::Open(slug) => {
+                self.open_queue(&slug);
+                self.scroll = 0;
                 true
             }
         }
@@ -642,6 +724,7 @@ impl App {
         let merged = hub_core::phone::merged_today();
         hub_core::cards::grid(&hub_core::cards::Reads {
             sessions: self.controls.all().map(Ok),
+            silent: &self.controls.silent,
             board: self
                 .tasks
                 .as_ref()
@@ -668,7 +751,7 @@ impl App {
             None => home.proposals_unread = true,
         }
         let mut all = vec![
-            hub_core::cards::needs(&home, jobs::now()),
+            hub_core::cards::needs(&home),
             hub_core::cards::main_red(&home),
         ];
         all.extend(self.home_cards(self.infra.as_ref()));
@@ -704,15 +787,17 @@ impl App {
                 use hub_core::session_table as table;
                 (gather(runner), table::feed(runner, &table::registry()))
             });
-            let costs =
-                s.spawn(|| hub_core::costs::read(runner, &hub_core::costs::Paths::from_env(), now));
+            let costs = s.spawn(|| {
+                hub_core::costs::read_card(runner, &hub_core::costs::Paths::from_env(), now)
+            });
             let read_reds = move || reds.get_or_init(|| hub_core::reds::read(runner)).clone();
             let schedules = s.spawn(move || {
                 let paths = hub_core::fleet::Paths::from_env();
                 hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
             });
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
-            let projects = s.spawn(|| projtab::load(runner));
+            let daylog = &self.files.daylog;
+            let projects = s.spawn(move || projtab::load(runner, daylog));
             // `--once` with no tab has read Alerts already; it is not read twice.
             let alerts = self
                 .infra
@@ -1213,14 +1298,14 @@ impl App {
     pub(super) fn releases_key(&mut self, k: KeyEvent) -> bool {
         let typing = self.rv.table.typing.is_some();
         let on = self.rv.on();
-        // Left and Right switch the inner tabs (Apps, Flow).
+        // Left and Right switch the inner tabs (Apps, Flow, Flags); Flags is a pointer with no keys of its own.
         if !typing && matches!(k.code, KeyCode::Left | KeyCode::Right) {
             let to = crate::innertabs::step(releases::tab(), on, k.code == KeyCode::Left);
             self.rv.show(to);
             return true;
         }
-        if on == "flow" {
-            return self.flow_key(k);
+        if matches!(on, "flow" | "flags") {
+            return on == "flow" && self.flow_key(k);
         }
         if self.rv.table.key::<ReleaseApp>(k.code) != Took::No {
             self.sync_changelog();

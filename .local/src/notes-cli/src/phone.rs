@@ -133,7 +133,7 @@ pub(crate) fn doctor_findings(content: &str, heading: &str) -> Vec<String> {
         .iter()
         .filter(|l| {
             let t = l.trim();
-            !t.is_empty() && !md::is_task(l) && !(t.starts_with("<!--") && t.ends_with("-->"))
+            !(t.is_empty() || md::is_task(l) || (t.starts_with("<!--") && t.ends_with("-->")))
         })
         .count();
     if stray > 0 {

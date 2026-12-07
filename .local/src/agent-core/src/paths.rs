@@ -57,6 +57,25 @@ pub fn home_state_dir(var: &str, rel: &str) -> PathBuf {
     env_path(var).unwrap_or_else(|| home_state(rel))
 }
 
+/// `p` as the human reads it: `~/<rest>` when it is under this process's home, else as it is.
+pub fn tilde(p: &Path) -> String {
+    tilde_in(&crate::session::home(), p)
+}
+
+/// `p` with a given `home` shown as `~`, for a caller that holds an injected home.
+pub fn tilde_in(home: &Path, p: &Path) -> String {
+    match p.strip_prefix(home) {
+        Ok(rest) if home != Path::new("/") && home != Path::new("") => {
+            if rest.as_os_str().is_empty() {
+                "~".to_string()
+            } else {
+                format!("~/{}", rest.display())
+            }
+        }
+        _ => p.display().to_string(),
+    }
+}
+
 /// Whether `p` has the store suffix `ext` (`MD`, `JSON`, `JSONL`).
 pub fn has_suffix(p: &Path, ext: &str) -> bool {
     p.extension().is_some_and(|e| e == ext)
@@ -93,6 +112,18 @@ mod tests {
         std::env::set_var("PATHS_TEST_EMPTY", "");
         assert_eq!(env_path("PATHS_TEST_EMPTY"), None);
         assert_eq!(env_path("PATHS_TEST_NEVER_SET"), None);
+    }
+
+    #[test]
+    fn tilde_shows_home_as_a_tilde_by_component() {
+        let h = Path::new("/home/k");
+        assert_eq!(
+            tilde_in(h, Path::new("/home/k/.agent/holds")),
+            "~/.agent/holds"
+        );
+        assert_eq!(tilde_in(h, Path::new("/home/k")), "~");
+        assert_eq!(tilde_in(h, Path::new("/home/kb/x")), "/home/kb/x");
+        assert_eq!(tilde_in(Path::new("/"), Path::new("/x")), "/x");
     }
 
     #[test]

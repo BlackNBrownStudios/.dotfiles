@@ -56,25 +56,35 @@ handed_asks() {
     <(printf '%s\n' "${PENDING_ASKS-$(pending_asks)}") <(printf '%s\n' "$1") | sort -u
 }
 
-# pending_asks -> "<claude session>\t<ask id>" per pending ask, per owner line (a blocker ask names
-# every session it stops). agent-ask decides which asks are pending: a parked one (`parked_until`
-# still ahead) waits on the human's later step, so it holds no session in NEEDS. A failed read
-# returns 1 with nothing, and collect marks its pass blind (tick keeps every last cell, as for a
-# failed panel read) rather than drop every NEEDS.
+# pending_asks -> "<claude session>\t<ask id>\t<parked_until>" per pending ask, per owner line (a blocker ask
+# names every session it stops). agent-ask decides which asks are pending and which of them are parked
+# (`list --open`, its parked_until column filled only while the date is ahead). A parked ask still holds its
+# session: it waits on the human's later step, so the session is NEEDS with a reason that says parked, which
+# the shepherd neither escalates nor nudges (ar-7872: with parked asks dropped here, the 11-29 parks moved three
+# sessions with work left to STALLED and into the fleet-bottleneck KPI). The third column is empty for an
+# unparked ask. A failed read returns 1 with nothing, and collect marks its pass blind (tick keeps every
+# last cell, as for a failed panel read) rather than drop every NEEDS.
 pending_asks() {
   local l
-  l="$(AGENT_ASK_ROOT="$ASK_ROOT" agent-ask list --all --pending 2>/dev/null)" || return 1
+  l="$(AGENT_ASK_ROOT="$ASK_ROOT" agent-ask list --all --open 2>/dev/null)" || return 1
   [ -n "$l" ] || return 0
-  awk -v ids="$(cut -f1 <<<"$l")" '
-    BEGIN { n = split(ids, a, "\n"); for (i = 1; i <= n; i++) want[a[i]] = 1 }
+  awk -v ids="$(cut -f1,27 <<<"$l")" '
+    BEGIN { n = split(ids, a, "\n"); for (i = 1; i <= n; i++) { split(a[i], c, "\t"); want[c[1]] = c[2] } }
     function flush(   i, id) {
       id = file; sub(/.*\//, "", id); sub(/\.md$/, "", id)
-      if (id in want) for (i = 1; i <= k; i++) print owner[i] "\t" id
+      if (id in want) for (i = 1; i <= k; i++) print owner[i] "\t" id "\t" want[id]
       k = 0
     }
     FNR == 1 { if (file != "") flush(); file = FILENAME }
     /^claude_session: ./ { owner[++k] = substr($0, 17) }
     END { if (file != "") flush() }' "$ASK_ROOT"/*/*.md 2>/dev/null
+}
+
+# parked_of <ask ids, comma-separated> -> how many of them pending_asks reads as parked.
+parked_of() {
+  [ -n "$1" ] || { echo 0; return; }
+  awk -F'\t' -v ids=",$1," '$3 != "" && index(ids, "," $2 ",") && !seen[$2]++ { n++ } END { print n + 0 }' \
+    <<<"${PENDING_ASKS-$(pending_asks)}"
 }
 
 # Panes (<server>/<pane id>, agent-panel's .pane) holding a heavy process, one per line, from
@@ -515,8 +525,7 @@ park_pane_gone() {
 # parked session's git, PR and main facts are read like any other's. A ledger beside a live claude
 # is stale: the live row wins. A window ledger is one claude of a shared session (hub/dotfiles),
 # whose other windows stay live; it is stale only when a claude lives in its own pane, since the
-# window index its target recorded renumbers. A legacy session:window_index ledger (before #2116)
-# has a pane id a tmux restart made unmatchable, so it dedupes on its session like a session ledger.
+# window index its target recorded renumbers.
 parked_lines() {
   local f live panes
   PARK_PANES=()
@@ -540,7 +549,8 @@ parked_lines() {
 # item_of <qitems> <session id> <server:tmux session> <claudes in that tmux session> <claude start epoch|->
 # -> the queue item this session worked: own:<slug>[,<slug>...] while any runs here (every one,
 # so a merged side item never hides the one still open), moved:<slug> moved on
-# (<where>) once it is done, requeued or running elsewhere, or -. sessions: (Claude session ids)
+# (<where>) once it is done, requeued or running elsewhere, or -; a done item cancelled or failed reads (cancelled[ pr <n>])
+# or (failed[ pr <n>]), and any other match outranks it. sessions: (Claude session ids)
 # is the match for an item that records them. session: (the tmux session) counts only for one that
 # records none, when one claude lives there, and a done item by it only when it finished after this
 # claude started: worktree names are recycled (fleet-dispatch claude_gone reads the same rule).
@@ -568,8 +578,11 @@ item_of() {
         here = 1; next
       }
       if ($1 == "done" && !bysid && !(start ~ /^[0-9]+$/ && $5 + 0 >= start + 0)) next
-      if (moved != "") next
-      where = ($1 == "done" || $1 == "queued") ? $1 : $1 " in " $2
+      # A done item that gave its work up (cancelled or failed) says so, with the PR it recorded: its open PR then stays
+      # with the item (pr_left). Any other match outranks it, so a retry queued or running elsewhere is never hidden.
+      if (moved != "" && !gaveup) next
+      gaveup = ($1 == "done" && ($7 == "cancelled" || $7 == "failed"))
+      where = gaveup ? $7 ($6 != "-" && $6 != "" ? " pr " $6 : "") : ($1 == "done" || $1 == "queued") ? $1 : $1 " in " $2
       moved = $4 " moved on (" where ")"
     }
     END {
@@ -605,7 +618,7 @@ item_plan() {
 # candidate is older than the copy (an earlier run's plan of a reused slug, as item_plan rejects), the copy is all
 # there is.
 canonical_plan() {
-  local f="$1" b="${1##*/}" home="$HOME/.agent/plans" c r
+  local f="$1" b="${1##*/}" home="$PLANS_STORE" c r
   [[ "$f" == "$HOME"/.claude*/plans/*.md && -f "$f" ]] || { printf '%s\n' "$f"; return 0; }
   r="$(realpath -q -- "$f" 2>/dev/null)" || r="$f"
   [[ "$r" == "$home"/* ]] && { printf '%s\n' "$f"; return 0; }

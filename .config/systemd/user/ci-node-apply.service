@@ -3,7 +3,7 @@ Description=Make each CI node's taint match its ci.<node>.ENABLED setting (ci-no
 
 [Service]
 Type=oneshot
-# Idempotent. A host whose login cannot patch nodes says so and exits 0, so the unit is armed everywhere
-# and only the workstation acts.
+# Idempotent. A machine that does not hold the tools lease says so and exits 0, so the unit is armed
+# everywhere and only the tools-lease holder writes taints (ci-node apply asks fleet-lease held itself).
 ExecStart=%h/.local/bin/ci-node apply
 TimeoutStartSec=60

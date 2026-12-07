@@ -239,6 +239,19 @@ answer() { { echo ASK-SWEEP-START; printf '%s\n' "$@"; echo ASK-SWEEP-END; } > "
   refute_output --partial 'old, only touched'   # updated since the floor, merged long before it
 }
 
+@test "a Forgejo-canonical repo whose origin is its GitHub mirror is read under its Forgejo key" {
+  # gungan's shape: origin the GitHub mirror, a forgejo remote on a listed host, the marker committed.
+  export SO_FORGEJO_HOSTS=git.example.test
+  git -C "$R/board" remote add forgejo https://git.example.test/o/board.git
+  mkdir -p "$R/board/.forgejo/workflows" && : >"$R/board/.forgejo/workflows/mirror-to-github.yaml"
+  message 'board words'
+  answer
+  run "$SWEEP" run
+  assert_success
+  assert_equal "$(awk '{print $2}' "$NOTES_FIXTURE/store.log" | sort -u | paste -sd,)" "git.example.test/o/board"
+  [ ! -e "$NOTES_FIXTURE/gh.log" ]
+}
+
 @test "a repo the PR store cannot answer for is said, and the board is still asked" {
   message 'board words'
   ss_script 'echo "stale" >&2; exit 1'

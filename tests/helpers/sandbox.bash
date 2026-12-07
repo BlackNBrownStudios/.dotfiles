@@ -43,9 +43,12 @@ PLAN_PHASES_LIB="$REPO_ROOT/.local/lib/plan-phases.sh"
 # The fleet worker roster wt and fleet-dispatch share. No suite reads the real roster: a test
 # that wants workers writes its own inventory and points FLEET_INVENTORY at it.
 FLEET_HOSTS_LIB="$REPO_ROOT/.local/lib/fleet-hosts.sh"
+# The store resolver session-preflight sources: suites run a copy of the hook, whose own path
+# reaches no .local/lib.
+AGENT_STORE_LIB="$REPO_ROOT/.local/lib/agent-store.sh"
 FLEET_INVENTORY=/nonexistent/fleet-inventory.yml
 unset FLEET_HOSTS_JSON
-export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB FLEET_INVENTORY
+export FLEET NOTES_ROLL STATUS_SH EDITOR_SH AGENT_ASK ASK_RESUME AGENTCTL_BIN LAB_FEED_LIB MD_RENDER_LIB MERGE_PROOF_LIB GIT_RELEASE_LIB MD_SPLICE_LIB CHAIN_EVENT_LIB PLAN_PHASES_LIB FLEET_HOSTS_LIB AGENT_STORE_LIB FLEET_INVENTORY
 
 # store-sync --bg forks with setsid, out of the test's process tree, so a fork outlives its bats run
 # (ar-4050): every sync runs in the foreground, and store_sync.bats tests the fork with =0. A suite
@@ -136,6 +139,8 @@ sandbox_tool_files() {
   # sandbox_detach_env ran first) and asks the host's `hub` when it is stale: a test with no hub-figure stub read the workstation's
   # live figure (agent_ask_judge.bats count --all printed 31, not ?). Point both inside the sandbox;
   # hub-figure test sets its own after sandbox_init, and a `hub` stub in $SANDBOX/bin is the one it asks.
+  # Its card figures come from agent-web, opened only with the widget key in XDG_CONFIG_HOME, the
+  # sandbox's, which holds none: they read ? unless a test writes a key and stubs curl.
   export HUB_FIGURE_CACHE="$SANDBOX/tmp/hub-figure.json" HUB_FIGURE_HUB="$SANDBOX/bin/hub"
 }
 
@@ -413,6 +418,11 @@ sandbox_terminal() {
 sandbox_runner_off() { sandbox_runner_on "$1"; printf 'runner.%s.ENABLED|no|0||sandbox\n' "$1" >> "$SETTINGS_OVERRIDES"; }
 sandbox_runner_on() { { grep -v "^runner\.$1\.ENABLED|" "$SETTINGS_OVERRIDES" || true; } > "$SETTINGS_OVERRIDES.new"; mv -f "$SETTINGS_OVERRIDES.new" "$SETTINGS_OVERRIDES"; }
 
+# sandbox_hold_runners [agent-hold set flag]...|sandbox_release_runners: set or release the runners hold (the stop for every
+# machine's oneshot runners) through the real agent-hold, in this test's HOME.
+sandbox_hold_runners() { "$REPO_ROOT/.local/bin/agent-hold" set runners --by test "$@" "hot box" >/dev/null; }
+sandbox_release_runners() { "$REPO_ROOT/.local/bin/agent-hold" release runners >/dev/null; }
+
 # sandbox_init [fixture-name]
 # Builds $SANDBOX with an isolated HOME/TMPDIR, puts stubs first on PATH, and seeds
 # fixture data by copy (never by running the real tool).
@@ -428,10 +438,18 @@ sandbox_init() {
   mkdir -p "$SANDBOX"/{home,tmp,bin,fixture}
   # No suite reaches the real fleet lease: fleet-dispatch's guard (lease_guard) reads this stub,
   # which says this machine holds it. A test of the guard sets FLEET_LEASE_STUB_RC and _OUT;
+  # FLEET_LEASE_TOOLS_HOLDER names another holder of the tools lease ("none": no holder known);
   # tests/unit/fleet_lease.bats runs the real one by path.
   cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
 #!/usr/bin/env bash
+if [ -n "${FLEET_LEASE_TOOLS_HOLDER:-}" ] && [[ " $* " == *" --lease tools "* ]]; then
+  [ "$1" = holder ] || exit 1
+  [ "$FLEET_LEASE_TOOLS_HOLDER" != none ] || exit 2
+  echo "$FLEET_LEASE_TOOLS_HOLDER"; exit 0
+fi
 [ -z "${FLEET_LEASE_STUB_OUT:-}" ] || echo "$FLEET_LEASE_STUB_OUT" >&2
+# tenure: held's answer plus, on the holder, the since-<lease> a test wrote, as the real one prints it
+[ "$1" != tenure ] || [ "${FLEET_LEASE_STUB_RC:-0}" != 0 ] || cat "$HOME/.agent/.sync/since-$([ "${2:-}" = --lease ] && echo "$3" || echo fleet)" 2>/dev/null
 exit "${FLEET_LEASE_STUB_RC:-0}"
 EOF
   chmod +x "$SANDBOX/bin/fleet-lease"

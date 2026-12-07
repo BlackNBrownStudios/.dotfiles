@@ -8,6 +8,7 @@
 // spends (Consumers, one row per runner or gateway key with a priority), where the tokens go and
 // what Langfuse sees; the Budget inner tab is what we pay in cash this month.
 
+const COSTS_HEAD = pageHead("", "Costs");
 // open: the folded sections' state; tokWin: the tokens section's window.
 const cost = tblTab({
   tab: "costs", id: "costs", api: "/api/costs", hint: "search, or harness:codex -model:opus project:dotfiles",
@@ -19,7 +20,7 @@ const cost = tblTab({
     for (const k of ["by", "w", "day", "sid", "g", "gv"]) if (v.get(k)) p.set(k, v.get(k));
     for (const pre of Object.keys(COST_TABLES)) for (const [k, x] of tblParams(st.views.costs, pre)) p.set(k, x);
   },
-  head: (t) => costsHead(t.data), lead: () => innerStrip("costs"),
+  head: (t) => costsHead(t.data), lead: () => innerStrip("costs") + COSTS_HEAD,
   // The table (its bar and rows) belongs to the Spend inner tab, with the switches above it.
   wrap: (html) => innerWrap("costs", "table", html),
   body: (t) => costsBody(t.data), tail: (t) => costsTail(t.data),
@@ -46,7 +47,7 @@ const COST_TABLES = {
 // prefix routes its events.
 const costBlock = (pre, id, t, hint, rows) => {
   const body = tblPaged(t, rows);
-  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body">${body}</div></div>`;
+  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${body}</div></div>`;
 };
 
 // Every source is a file written nightly or per call; only the token snapshots push (onEvent), so
@@ -83,8 +84,8 @@ function costsBody(d) {
   if (!rows.length) return `<div class="panel">${t.total ? "Nothing matches the query." : "Nothing spent in this window."}</div>`;
   // The table sends every Line column in one order; each cut draws its own (model before harness).
   const head = { ...t, columns: d.columns.map((k) => t.columns.find((c) => c.key === k)).filter(Boolean) };
-  return `<div class="panel scroll"><table class="tbl">${tblHead(head, Object.fromEntries(d.columns.map((k) => [k, COST_COLS[k]])))}` +
-    rows.map((r) => `<tr>${d.columns.map((k) => costCell(r, k, d)).join("")}</tr>`).join("") + `</table></div>`;
+  return tblPanel(tblHead(head, Object.fromEntries(d.columns.map((k) => [k, COST_COLS[k]]))),
+    rows.map((r) => `<tr>${d.columns.map((k) => costCell(r, k, d)).join("")}</tr>`));
 }
 
 // The window and cut switches: each a link, so a view is a URL.
@@ -97,22 +98,22 @@ function costsSwitch(name, all, on, key, label = (x) => x) {
 // never reads as all of it. The pool and its keys are Burn rows.
 function directTile(dr) {
   const unpriced = dr.unpriced ? `<span class="warn">+${dr.unpriced} unpriced</span>, ` : "";
-  return tile("LAZER DIRECT", usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
+  return tile(TILE_WORD.lazer_direct, usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
 }
 
 // The Spend tile row on the shared tile(): the whole fleet's 24h (hub_core::fleet_cost, the TUI's
 // `fleet_head`), then the 7d and 30d nightly days and direct Lazer use, each sub saying what it counts.
 function costsTiles(d) {
-  return `<div class="tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: "nothing read" }) + (d.totals || []).map((t) =>
-    tile(`SPEND ${t.window.toUpperCase()}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
+  return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: "nothing read" }) + (d.totals || []).map((t) =>
+    tile(`${TILE_WORD.spend} ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
       t.days ? `${t.days} nightly days to ${esc(t.through.slice(5))}, ${t.sessions} sessions` : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
     directTile(d.direct || {}) + `</div>` + (d.totals_note ? `<div class="muted fold">${esc(d.totals_note)}</div>` : "");
 }
 
 function fleetTile(f) {
-  if (f.why) return tile("FLEET 24H", "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
+  if (f.why) return tile(TILE_WORD.fleet_24h, "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
   const age = f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : `as of ${when(f.as_of)}`;
-  return tile("FLEET 24H", "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
+  return tile(TILE_WORD.fleet_24h, "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
 }
 
 // The Budget inner tab (hub_core::budget, the TUI's coststab.rs `budget`): this month's cash, what
@@ -134,9 +135,10 @@ function budgetSection(d) {
   const group = (g) => `<tr class="allrow"><td>${esc(g.name)}</td><td></td><td></td><td class="n">${esc(g.spent)}</td><td class="n">${esc(g.month)}</td><td></td></tr>` +
     g.bills.map(row).join("");
   return secHead("budget", "Budget", null, level) + stale +
-    `<div class="panel scroll">${sum}${partial}${needs}` +
-    `<table class="tbl"><tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance">so far</th><th class="n" data-role="glance">month est.</th><th>note</th></tr>${b.groups.map(group).join("")}</table>` +
-    `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div></div>`;
+    tblPanel('<tr><th data-role="lead">bill</th><th>kind</th><th class="n">cap</th><th class="n" data-role="glance" data-named>so far</th><th class="n" data-role="glance" data-named>month est.</th><th>note</th></tr>', b.groups.map(group), "", {
+      lead: sum + partial + needs,
+      tail: `<div><b>By project</b> ${shares(b.by_project)}</div><div><b>By lane</b> ${esc(b.by_lane.join(", "))}</div><div class="muted">${esc(b.foot)}</div>`,
+    });
 }
 
 // The Spend section (hub_core::spend_history, the TUI's coststab/blocks.rs `history`, coststab.rs `spend_chart` and
@@ -181,11 +183,10 @@ function dayRows(dv) {
     `<div id="spend-series">${columns(spendBars(dv.series.bars, 7), { height: 80, sel: dv.day, yfmt: usd })}</div></div>` : "";
   const rows = dv.rows.map((r) => `<tr data-sid="${esc(r.sid)}" class="${dv.series && dv.series.sid === r.sid ? "sel" : ""}">` +
     Object.keys(SESS_COLS).map((k) => sessCell(r, k)).join("") + `</tr>`).join("");
-  return series + `<div class="panel scroll"><table class="tbl">${tblHead(t, SESS_COLS)}${rows}</table>` +
-    (dv.more ? `<div class="muted more">+${dv.more} more sessions</div>` : "") + `</div>`;
+  return series + tblPanel(tblHead(t, SESS_COLS), rows, "", { tail: dv.more ? `<div class="muted more">+${dv.more} more sessions</div>` : "" });
 }
 
-const grpTable = (rows, outside) => `<div class="panel scroll"><table class="tbl" id="spend-groups">${GRP_HEAD}${rows}</table>${outside}</div>`;
+const grpTable = (rows, outside) => tblPanel(GRP_HEAD, rows, "", { id: "spend-groups", tail: outside });
 
 // The table under the switches: the groups (total row on top, a click opens one), or the sessions
 // of the cut `sessions` or of an opened group, which keep the total row on top and the group's
@@ -234,10 +235,9 @@ function historySection(d) {
     `<div id="spend-days">${columns(spendBars(h.chart, 7), { height: 160, sel: dv.day, yfmt: usd })}</div>${pace}</div>` +
     (h.months.length ? `<div class="panel"><h3>By month</h3>${columns(spendBars(h.months, 1), { height: 160, yfmt: usd })}</div>` : "") + `</div>`;
   const periods = fold("sec-d", "Year, month and day rows",
-    `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">period</th><th class="n">total</th><th class="n">days</th><th class="n" data-role="glance" data-named>$/day</th><th class="n" data-role="glance" data-named title="what one session cost on an average day">$/session</th><th class="n" data-role="glance" data-named>vs prev</th><th class="n">est.</th></tr>` +
-    h.rows.map(row).join("") + `</table>${h.older ? older(h.older) : ""}` +
-    (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : "") +
-    `</div><div class="muted fold">${esc(h.note)}</div>`,
+    tblPanel('<tr><th data-role="lead">period</th><th class="n">total</th><th class="n">days</th><th class="n" data-role="glance" data-named>$/day</th><th class="n" data-role="glance" data-named title="what one session cost on an average day">$/session</th><th class="n" data-role="glance" data-named>vs prev</th><th class="n">est.</th></tr>', h.rows.map(row), "", {
+      tail: (h.older ? older(h.older) : "") + (h.missing ? `<div class="warn">${h.missing} days in the range have no figure and are not counted</div>` : ""),
+    }) + `<div class="muted fold">${esc(h.note)}</div>`,
     { k: "spend-periods", open: secOpen(cost.open, "spend-periods"), sum: ' class="muted fold"' });
   return fold("csec", secHead("", "Spend", null, h.stale ? "warn" : null), stale + charts + periods,
     { k: "spend", id: "sec-spend", open: secOpen(cost.open, "spend") });
@@ -295,8 +295,8 @@ function burnTotal(f, cols) {
   return `<tr class="tot">${cols.map(([t, num]) => cells[t] || `<td${num ? ' class="n"' : ""}>-</td>`).join("")}</tr>`;
 }
 
-const burnTable = (b, cols, rows) => `<table class="tbl"><tr>${cols.map(([t, n, phone]) => `<th${n ? ' class="n"' : ""}${phone || ""}>${t}</th>`).join("")}</tr>` +
-  rows.map((a) => burnRow(a, cols)).join("") + burnTotal(b.total, cols) + `</table>`;
+const burnTable = (b, cols, rows) => tblTable(`<tr>${cols.map(([t, n, phone]) => `<th${n ? ' class="n"' : ""}${phone || ""}>${t}</th>`).join("")}</tr>`,
+  rows.map((a) => burnRow(a, cols)).join("") + burnTotal(b.total, cols));
 
 // The keys inside a pool are Consumers rows, so Burn only points there.
 const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</span> <span class="${b.keys.level !== "ok" ? "warn" : "muted"}">${esc(b.keys.head)}</span> <a href="${hrefTo("section", "costs/consumers")}">rows in Consumers</a></div>` : "");
@@ -307,7 +307,7 @@ const burnKeys = (b) => (b.keys ? `<div class="panel"><span class="muted">Keys</
 function consumerRows(c) {
   const labels = Object.fromEntries(c.columns.map((k, i) => [k, [c.headers[i].toLowerCase()]]));
   const row = (r) => `<tr>${c.columns.map((k) => `<td${r.level === "bad" ? ' class="bad"' : ""}>${esc(r[k])}</td>`).join("")}</tr>`;
-  return c.rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(c.table, labels)}${c.rows.map(row).join("")}</table></div>`
+  return c.rows.length ? tblPanel(tblHead(c.table, labels), c.rows.map(row))
     : `<div class="panel muted">${c.table.total ? "No consumer matches." : "No consumer configured."}</div>`;
 }
 
@@ -334,7 +334,7 @@ function costsBurn(d) {
   return fold("csec", secHead("", "Burn", null, b.level),
     `<div class="panel"><div><span class="muted">Burn</span> <span class="burn ${cls}">${esc(b.head)}</span></div><div><span class="muted">Drip</span> ${esc(b.drip_line)}${held}</div>` +
     `<div><span class="muted">Back on pace</span> ${burnPace(b)}</div></div>` +
-    `<div class="panel scroll">${burnTable(b, BURN_COLS, b.accounts.filter((a) => !a.nested))}</div>` + burnKeys(b) +
+    `<div class="panel kb-scroll">${burnTable(b, BURN_COLS, b.accounts.filter((a) => !a.nested))}</div>` + burnKeys(b) +
     (b.legend?.length ? `<div class="muted fold">${b.legend.map(([t, d]) => `${esc(t.toLowerCase())}: ${esc(d)}`).join("; ")}</div>` : ""),
     { k: key, id: "sec-burn", open });
 }
@@ -343,7 +343,7 @@ function costsBurn(d) {
 // what it lets through. Reading only: the setting, its schedule and its history are Settings' Fleet
 // tab (#settings), where a window is set or ended. claude-acct recomputes allowed and spare on its
 // timer, so they lag a change (the as-of line).
-const paceErr = (e) => `<div class="panel down">${esc(e)}</div>`;
+const paceErr = (e) => errPanel(e, { card: true });
 const paceRate = (n) => (n == null ? "-" : n.toFixed(2));
 function costsAllowance(d) {
   const p = d.pace;
@@ -353,7 +353,7 @@ function costsAllowance(d) {
   const lag = a.lagging ? `<span class="warn">claude-acct's figures are for the allowance before this one (wrote them ${when(a.as_of)}); they catch up on its next run</span>`
     : a.as_of ? esc(`claude-acct wrote the figures ${when(a.as_of)}; a change shows there on its next run`) : esc(d.burn?.no_data || "");
   const over = a.level;
-  const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force)} (${esc(a.source)}), default ${esc(a.default)}</div>` +
+  const lines = `<div class="panel"><div><span class="muted">Allowance</span> ${esc(a.in_force)} (${esc(a.source)})${a.default ? `, default ${esc(a.default)}` : ""}</div>` +
     `<div><span class="muted">Lets through</span> <span class="burn ${over}">${paceRate(a.burn)}/h now</span> against ${paceRate(a.sustain)}/h sustainable and ${paceRate(a.allowed)}/h allowed` +
     `${a.spare != null ? `, ${a.spare} spare sessions` : ""}</div><div class="muted fold">${lag}. ${esc(a.note)}</div>` +
     `<div class="muted fold">Change it, or end a window, in <a href="${hrefTo("tab", "settings")}">Settings</a>.</div></div>`;
@@ -383,7 +383,7 @@ function tokensTable(rows) {
     if (on) walk(kids, depth + 1, path + "/");
   });
   walk(rows, 0, "");
-  return `<table class="tbl"><tr><th data-role="lead">by tool</th><th class="n" data-role="glance" data-named>calls</th><th class="n" data-role="glance" data-named>output</th><th>share</th><th class="n" data-role="glance" data-named>% of output</th><th class="n">re-read</th><th class="n">time</th><th class="n">avg</th></tr>${out.join("")}</table>`;
+  return tblTable('<tr><th data-role="lead">by tool</th><th class="n" data-role="glance" data-named>calls</th><th class="n" data-role="glance" data-named>output</th><th>share</th><th class="n" data-role="glance" data-named>% of output</th><th class="n">re-read</th><th class="n">time</th><th class="n">avg</th></tr>', out);
 }
 
 const TOK_WINDOWS = { day: "yesterday", week: "7d" };
@@ -393,14 +393,14 @@ const TOK_WINDOWS = { day: "yesterday", week: "7d" };
 // The dollars per tool are the tool cut of the table below, so this links there.
 function tokensSection(d) {
   const t = d.tokens;
-  if (!t) return secHead("tokens", "Where the tokens go", null, "warn") + `<div class="cline warn">no snapshot in ~/.agent/token-usage</div>`;
+  if (!t) return secHead("tokens", "Where the tokens go", null, "warn") + `<div class="cline warn">no snapshot in the token-usage store</div>`;
   const w = t[cost.tokWin], key = "tokens", open = secOpen(cost.open, key);
   const stale = t.stale ? `<div class="cline warn">stale: newest snapshot ${esc(t.date)}</div>` : "";
   const seg = `<div class="seg fseg"><span class="muted">window</span>` + Object.entries(TOK_WINDOWS).map(([k, l]) =>
     `<button class="${k === cost.tokWin ? "on" : ""}" data-tokwin="${k}">${l}</button>`).join("") + `</div>`;
   const partial = w.partial ? `<span class="warn">, ${w.partial} of ${w.days} partial</span>` : "";
   return fold("csec", secHead("", "Where the tokens go", null, t.stale ? "warn" : null),
-    stale + `<div class="panel scroll">${seg}<div class="muted">${cost.tokWin === "day" && t.stale ? esc(t.date) : TOK_WINDOWS[cost.tokWin]}: ${kfmt(w.context)} context, ${kfmt(w.per_response)}/response, tool output carried ${pct(w.carried_share)} ` +
+    stale + `<div class="panel kb-scroll">${seg}<div class="muted">${cost.tokWin === "day" && t.stale ? esc(t.date) : TOK_WINDOWS[cost.tokWin]}: ${kfmt(w.context)} context, ${kfmt(w.per_response)}/response, tool output carried ${pct(w.carried_share)} ` +
     `(snapshot ${esc(t.date.slice(5))}, ${t.generated_at ? clock(t.generated_at * 1e3) : "-"}${partial})</div>` +
     tokensTable(w.tools) +
     `<div class="muted more">a + row opens: Bash by command, a tool by file type, Other to every tool; counted by claude-recall tool-output, nightly, its time the wall clock between call and result (a permission wait included); dollars per tool: <a href="${withQuery(hrefTo("cost_by", "tool"), "w=7d")}">the tool cut</a></div></div>`,
@@ -431,10 +431,12 @@ function langfuseSection(d) {
   const models = f.gateway_models.map((m) => `${esc(m.model)} ${usd(m.cost_usd)}`).join(", ") + (f.gateway_other_models ? `, ${f.gateway_other_models} more` : "");
   const trunc = f.truncated ? `<span class="warn"> (classes partial: more errors than were paged)</span>` : "";
   return lfFold(t.stale, (t.stale ? `<div class="cline warn">stale: newest snapshot ${esc(t.date)}</div>` : "") +
-    `<div class="panel scroll">${shares}<table class="tbl"><tr><th data-role="lead">slowest tools, by total time</th><th class="n" data-role="glance" data-named>calls</th><th class="n">p50</th><th class="n" data-role="glance" data-named>p95</th><th class="n" data-role="glance" data-named>total</th></tr>${rows}</table>` +
-    `<div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
-    `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
-    `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div></div>`);
+    tblPanel('<tr><th data-role="lead">slowest tools, by total time</th><th class="n" data-role="glance" data-named>calls</th><th class="n">p50</th><th class="n" data-role="glance" data-named>p95</th><th class="n" data-role="glance" data-named>total</th></tr>', rows, "", {
+      lead: shares,
+      tail: `<div class="muted">tool errors: ${f.tool_errors.toLocaleString()} of ${f.tool_executions.toLocaleString()} executions (${esc(f.tool_error_line)})${trunc}</div>` +
+        `<div class="muted">gateway: ${f.gateway_calls.toLocaleString()} calls, ${f.gateway_errors.toLocaleString()} errors (${esc(f.gateway_error_line)}), ${kfmt(f.gateway_tokens)} tokens; dearest: ${models || "none"}</div>` +
+        `<div class="muted more">snapshot ${esc(t.date.slice(5))}, counted by agent-usage langfuse, nightly; the gateway is not Claude sessions, whose cost is <a href="${hrefTo("section", "costs/sessions")}">the spend table</a> on Spend</div>`,
+    }));
 }
 
 // The Sections block (hub_core::sections, the TUI's coststab/blocks.rs `sections`): what each section of
@@ -442,8 +444,8 @@ function langfuseSection(d) {
 // top of its rows, and the note says what the figures cannot.
 function sectionRows(b) {
   const cells = (r, cls) => `<tr${cls}>` + r.map((c, i) => `<td class="${i ? "n" : ""}">${esc(c)}</td>`).join("") + `</tr>`;
-  return `<div class="panel scroll"><div><b>window</b> last ${b.days}d</div><table class="tbl">${tblHead(b.table, Object.fromEntries(b.columns.map((k, i) => [k, i ? [b.headers[i], "n"] : [b.headers[i]]])))}` +
-    cells(b.all, ' class="allrow"') + b.rows.map((r) => cells(r, "")).join("") + `</table></div>`;
+  return tblPanel(tblHead(b.table, Object.fromEntries(b.columns.map((k, i) => [k, i ? [b.headers[i], "n"] : [b.headers[i]]]))),
+    cells(b.all, ' class="allrow"') + b.rows.map((r) => cells(r, "")).join(""), "", { lead: `<div><b>window</b> last ${b.days}d</div>` });
 }
 
 function costsSections(d) {
@@ -458,15 +460,14 @@ function costsSections(d) {
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): the strip first, then
 // each section inside its inner tab's group in the layout's order (Spend: the tile row, the spend table,
 // the history chart and period rows, the outcomes table, the sections table; Limits: burn, allowance,
-// consumers; Models: tokens, langfuse; Budget).
+// consumers; Tokens: tokens, langfuse; Budget).
 function costsHead(d) {
   const asOf = (d.sources || []).map((s) => `<span class="${s.stale ? "warn" : "muted"}">${esc(s.name)} ${s.as_of ? when(s.as_of) : NO_DATA}</span>`).join(" &middot; ");
   const g = d.grafana ? ` <a class="glink" href="${esc(d.grafana)}" target="_blank" rel="noopener">trends in Grafana</a>` : "";
   const totals = costsTiles(d) + `<div class="muted fold">as of: ${asOf}${g}</div>`;
   const switches = `<div id="sec-table">${costsSwitch("window", d.windows, d.window, "w")}${costsSwitch("by", d.cuts, d.by, "by")}</div>`;
-  let html = innerStrip("costs", d.amber) + innerWrap("costs", "totals", totals) + innerWrap("costs", "sessions", spendTable(d)) + innerWrap("costs", "spend", historySection(d)) + innerWrap("costs", "table", switches);
-  if (cost.err) html += `<div class="panel down">${esc(cost.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  let html = innerStrip("costs", d.amber) + COSTS_HEAD + innerWrap("costs", "totals", totals) + innerWrap("costs", "sessions", spendTable(d)) + innerWrap("costs", "spend", historySection(d)) + innerWrap("costs", "table", switches);
+  html += errPanels(d.errors);
   return html;
 }
 
@@ -476,7 +477,7 @@ function costsTail(d) {
     ? ` Landed, redo, rev and $/PR are fleet-bench models${d.eval_days ? ` over ${d.eval_days}d` : ""}, per family (opus), queue items only.` : "";
   const note = `<div class="muted fold">${d.unpriced ? `<span class="warn">${esc(d.unpriced)}.</span> ` : ""}Rows: ${esc(d.source)}.${ev} ` +
     `${d.table.shown} of ${d.table.total} rows, ${d.unpriced ? "-" : usd(d.shown_usd)}.</div>`;
-  // Sections sits under the table on Spend, then the Limits and Models sections, as the layout lists them.
+  // Sections sits under the table on Spend, then the Limits and Tokens sections, as the layout lists them.
   return innerWrap("costs", "table", note) + innerWrap("costs", "sections", costsSections(d)) + innerWrap("costs", "burn", costsBurn(d)) + innerWrap("costs", "allowance", costsAllowance(d)) + innerWrap("costs", "consumers", costsConsumers(d)) +
     innerWrap("costs", "tokens", tokensSection(d)) +
     innerWrap("costs", "langfuse", langfuseSection(d)) +

@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# agent-ask lib/post.sh: The post verb: form and term checks, human work approval, blockers that join one ask, the gh login ask and its settle, and waiting for the answer.
+# agent-ask lib/post.sh: The post verb: form and term checks, human work approval, blockers that join one ask, an ask's check and its settle (`check`), and waiting for the answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # human_work_approval <file>: make a filed ask that could take the human's work off the queue an
@@ -69,7 +69,7 @@ resume_form_ok() {
   return 1
 }
 
-# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
+# post_args_parse <args>: cmd_post's flag loop. It sets cmd_post's own locals (project profile session agent task kind options recommend why resume wait question context audit_of previews blocker check) by dynamic scope, so they stay declared there. Returns 2 on a bad flag.
 post_args_parse() {
   while [ $# -gt 0 ]; do
     case "$1" in
@@ -85,6 +85,7 @@ post_args_parse() {
       --resume)  resume="$2"; shift 2 ;;
       --context) context="$2"; shift 2 ;;
       --audit-of) audit_of="$2"; shift 2 ;;
+      --check)   check="${2:-}"; shift 2 ;;
       --blocker) blocker="$(blocker_key "${2:-}")"; shift 2
                  [[ "$blocker" == ?*/?*:?* ]] || { echo "agent-ask post: --blocker is <owner/repo>:<cause>, e.g. kblack0610/.dotfiles-private:billing" >&2; return 2; } ;;
       --preview) [ $# -ge 2 ] && [ -f "$2" ] && [[ "$2" != *[$'|\t\n']* ]] || { echo "agent-ask post: no preview file ${2:-} (or its path has a |, tab or newline)" >&2; return 2; }
@@ -200,16 +201,22 @@ post_check_recommend() {
     { echo "agent-ask post: --why says why the --recommend option is the one; give --recommend too" >&2; return 2; }
 }
 
-# post_gh_login <kind> <audit_of> <question> <blocker>: sets cmd_post's local gh_login (dynamic scope, so the GH_CLEAN cache survives); returns 2 when gh is signed in
-# An ask that says gh is signed out is checked against the live login first (see "THE GH LOGIN").
-# An approval is the human's by rule, and an audit quotes another ask's question.
-post_gh_login() {
-  if [ "$1" != approval ] && [ -z "$2" ] && gh_login_ask "$3" "$4"; then
-    if gh_clean_on "$FLEET_HOST"; then
-      echo "agent-ask post: gh auth status is clean on $FLEET_HOST, so gh is signed in and this ask would wait on nothing. Rerun the step that failed; if it still fails, the cause is something else, so find it and ask about that." >&2
-      return 2
-    fi
-    gh_login=1
+# post_check <kind> <audit_of> <question> <blocker> <options> <recommend>: settles cmd_post's local check (dynamic
+# scope, so the CHECK_RAN cache survives): an ask that says gh is signed out gets the gh check when it
+# gave none (see "THE CHECK"). Returns 2 when the check already passes here, since the ask would wait
+# on nothing, or when a passing check could not pick an option. An approval is the human's by rule,
+# and an audit quotes another ask's question, so neither carries a check.
+post_check() {
+  [ -z "$check" ] && [ "$1" != approval ] && [ -z "$2" ] && gh_login_ask "$3" "$4" && check="$GH_CHECK"
+  [ -n "$check" ] || return 0
+  case "$check" in *$'\n'*) echo "agent-ask post: --check is one line, run with bash -c" >&2; return 2 ;; esac
+  if [ "$1" = approval ] || [ -n "$2" ]; then
+    echo "agent-ask post: --check settles a question or gate; an approval and an audit are the human's own review" >&2
+    return 2
+  fi
+  if check_passes "$FLEET_HOST" "$check"; then
+    echo "agent-ask post: its check passes on $FLEET_HOST ($check), so what it asks for is done already and the ask would wait on nothing. Rerun the step that failed; if it still fails, the cause is something else, so find it and ask about that." >&2
+    return 2
   fi
   return 0
 }
@@ -230,7 +237,7 @@ post_new_file() {
   printf '%s\n' "$file"
 }
 
-# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker gh_login)
+# post_write_ask <file> <id>: writes the ask's front matter from cmd_post's locals (dynamic scope: project profile session owner agent task kind question options option_notes context recommend why resume audit_of previews blocker check)
 post_write_ask() {
   {
     printf 'id: %s\n'         "$2"
@@ -263,7 +270,7 @@ post_write_ask() {
     [ -z "$audit_of" ] || printf 'audit_of: %s\n' "$(oneline "$audit_of")"
     [ -z "$previews" ] || printf 'previews: %s\n' "$(oneline "$previews")"
     [ -z "$blocker" ] || printf 'blocker: %s\n' "$blocker"
-    [ -z "$gh_login" ] || printf 'login: gh\nhost: %s\n' "$FLEET_HOST"
+    [ -z "$check" ] || printf 'check: %s\nhost: %s\n' "$check" "$FLEET_HOST"
   } > "$1"
 }
 
@@ -311,7 +318,7 @@ post_deliver() {
 # floor check reads only the poster's own words, never that default.
 cmd_post() {
   local project="" profile="" session="" agent="" task="" kind="question" \
-        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker=""
+        options="" recommend="" why="" resume="" wait=0 question="" context="" audit_of="" previews="" blocker="" check=""
   post_args_parse "$@" || return
   [ -n "$question" ] || { echo "agent-ask post: no question given" >&2; return 2; }
   question="$(oneline "$question")"
@@ -336,8 +343,8 @@ cmd_post() {
   # a gate with no explicit options defaults to a yes/hold decision
   [ "$kind" != question ] && [ -z "$options" ] && options="approve|hold"
   post_check_recommend "$options" "$recommend" "$why" || return
-  local gh_login="" blk="" shared=""
-  post_gh_login "$kind" "$audit_of" "$question" "$blocker" || return
+  local blk="" shared=""
+  post_check "$kind" "$audit_of" "$question" "$blocker" "$options" "$recommend" || return
 
   # One blocker, one ask: a pending ask on the same blocker takes this session as another
   # `claude_session:` line and post prints its id, so the answer reaches every session waiting on
@@ -505,28 +512,76 @@ gh_login_ask() {
     'you (please )?run gh auth login|(^|[^a-z])(gh|github)([^a-z][^.?]{0,40})?((signed|logged) out|lost (its|the) login)|(signed|logged) out of (gh|github)'
 }
 
-gh_clean_on() {
-  if [ -z "${GH_CLEAN[$1]:-}" ]; then
+check_passes() {
+  local key="$1"$'\t'"$2"
+  if [ -z "${CHECK_RAN["$key"]:-}" ]; then
     local rc=0   # fleet_host_run runs it here when $1 is this machine
-    fleet_host_run "$1" timeout 10 gh auth status --hostname github.com --active >/dev/null 2>&1 < /dev/null || rc=$?
-    GH_CLEAN[$1]=$rc
+    fleet_host_run "$1" timeout "$AGENT_ASK_CHECK_TIMEOUT" bash -c "$2" >/dev/null 2>&1 < /dev/null || rc=$?
+    CHECK_RAN["$key"]=$rc
   fi
-  [ "${GH_CLEAN[$1]}" = 0 ]
+  [ "${CHECK_RAN["$key"]}" = 0 ]
 }
 
-# gh_login_settle <file>: answer a pending gh-login ask as the judge when gh auth status is clean on
-# its host, a parked one too, since what it waits on is done. Left to the human, as live_answer
-# leaves them: an approval, an audit, one a queue item holds. The verdict
-# replaces the post-time judge's whole cell, so an override of this answer counts against no type.
-gh_login_settle() {
-  local f="$1" host ans
-  [ "$(field "$f" status)" = pending ] && [ "$(field "$f" login)" = gh ] || return 1
-  [ "$(field "$f" kind)" != approval ] && [ -z "$(field "$f" audit_of)" ] || return 1
-  host="$(field "$f" host)"
-  [ -n "$host" ] && ! queue_waits "$(field "$f" id)" && gh_clean_on "$host" || return 1
-  ans="gh is signed in again on $host (gh auth status clean at $(date +%H:%M)). Rerun the step that needed it."
+# check_answer <file>: what a passing check answers: the recommendation, or for an ask with no
+# options a line saying it is done. Fails when the answer would not release every queue item held on
+# the ask (its `ask:<id>=<options>` tag names others), or the ask has options and no recommendation.
+check_answer() {
+  local f="$1" ans want
+  if [ -n "$(field "$f" options)" ] && [ -n "$(field "$f" recommend)" ]; then
+    ans="$(field "$f" recommend)"
+  else
+    ans="done: its check passed on $(field "$f" host) at $(date +%H:%M) ($(field "$f" check)). Rerun the step that needed it."
+  fi
+  while IFS=$'\t' read -r _ want; do
+    [ -z "$want" ] || case "+${want,,}+" in *"+${ans,,}+"*) ;; *) return 1 ;; esac
+  done < <(queue_holders "$(field "$f" id)")
+  printf '%s\n' "$ans"
+}
+
+# check_settle <file>: answer a pending ask as the judge (rule `check`) when its check passes on its
+# host, a parked one too, since what it waits on is done. The answer delivers to every waiting
+# session and releases the queue items held on the ask. Left to the human: an approval, an audit,
+# one the judge marked human-only, one whose answer could take the human's work off the queue
+# (human_cancel), and one check_answer finds no answer for. The verdict replaces the judge's whole
+# cell, so an override of this answer counts against no type.
+check_settle() {
+  local f="$1" host cmd ans
+  [ "$(field "$f" status)" = pending ] || return 1
+  cmd="$(field "$f" check)"; host="$(field "$f" host)"
+  [ -n "$cmd" ] && [ -n "$host" ] || return 1
+  [ "$(field "$f" kind)" != approval ] && [ -z "$(field "$f" audit_of)" ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
+  ans="$(check_answer "$f")" && check_passes "$host" "$cmd" || return 1
+  ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" >/dev/null || return 1
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
-  judge_record "$f" "answer:$ans" gh-login "gh auth status is clean on $host" ""
+  judge_record "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
   cmd_answer --by judge "$(field "$f" id)" "$ans"
+}
+
+# cmd_check <id> '<command>': give a pending ask the command that proves what it asks for is done,
+# run on this machine, and settle it at once when it passes; assume-due runs it each pass after.
+# The asker that finds the act done gives the proof, not a claim (`recommend` records a claim, which
+# leaves an ask the judge sent to the human waiting on them). Ask Rc359I, 2026-12-03: its why said
+# razer ssh worked since 12-02 14:20, and its high H2 item waited for the human until 12-03 10:36.
+cmd_check() {
+  [ "$#" -eq 2 ] && [ -n "$1" ] && [ -n "$2" ] && [[ "$2" != *$'\n'* ]] ||
+    { echo "usage: agent-ask check <id> '<command>' (one quoted line, run with bash -c)" >&2; return 2; }
+  local id="$1" cmd="$2"
+  local f; f="$(find_ask "$id")"
+  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
+  [ "$(field "$f" status)" = pending ] || { echo "agent-ask check: $id is $(field "$f" status); only a pending ask takes a check" >&2; return 1; }
+  if [ "$(field "$f" kind)" = approval ] || [ -n "$(field "$f" audit_of)" ]; then
+    echo "agent-ask check: $id is an approval or an audit, the human's own review; a check settles a question or gate" >&2; return 2
+  fi
+  local floor
+  if floor="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then
+    echo "agent-ask check: $id ${floor%$'\n'}, so only the human answers it" >&2; return 2
+  fi
+  fm_set "$f" check "$cmd" host "$FLEET_HOST"
+  queue_changed
+  load_queue_asks
+  if check_settle "$f"; then return 0; fi
+  if [ "$(field "$f" status)" = pending ]; then
+    echo "agent-ask check: $id keeps its check ($cmd); it does not settle it now, so assume-due runs it each pass and answers once it passes" >&2
+  fi
 }

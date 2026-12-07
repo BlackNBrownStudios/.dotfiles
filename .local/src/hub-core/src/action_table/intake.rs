@@ -1,14 +1,18 @@
 //! The intake rows: P10's status view, then P9's review (of the agent-web epic): the review itself (`crate::intake_review`), a
 //! triage dry run that keeps an answer for each waiting line, the human's own answer for one, the
-//! apply of the answers approved, and an outbox line moved to a project or dropped. Every write is
-//! the triager's (`agentctl-inbox-triage --dry-run`, `--change`, `apply --only`, so filing runs its
-//! own path, `link_item` included) or the outbox's (`notes outbox move|drop`), never one of this
-//! table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
+//! apply of the answers approved, an outbox line moved to a project or dropped, and a project inbox
+//! line dropped. Every write is the triager's (`agentctl-inbox-triage --dry-run`, `--change`,
+//! `apply --only`, so filing runs its own path, `link_item` included), the outbox's
+//! (`notes outbox move|drop`) or the sheet's own skip (`notes ptask <p> --exact file --skip`),
+//! never one of this table's. A line is named by its kept answer's hash or its raw words, so a line changed since the
 //! page read it is no match and nothing is written.
 
 use super::{one, Args, Build, Confirm, Ctx, Def, Kind, Param, Record};
 use crate::intake_review::{self, TRIAGE};
 use crate::session_actions::{self as sa, Step};
+// The lanes a filed line goes to: the human's sheet (QUEUE.md's `to-sheet` exit) or the agent
+// board (lib/route.sh files `--lane agent` only for `agent`).
+use crate::tasks::LANES;
 
 /// The actions `--change` takes (lib/intake.sh `intake_change`).
 const ANSWERS: [&str; 4] = ["file", "dup", "skip", "improvement"];
@@ -35,6 +39,7 @@ const CHANGE: &[Param] = &[
     req("target", Kind::Hash),
     req("action", Kind::Word),
     opt("project", Kind::Word),
+    opt("lane", Kind::Word),
     opt("rows", Kind::Line),
     opt("id", Kind::Word),
     opt("why", Kind::Line),
@@ -43,6 +48,14 @@ const APPLY: &[Param] = &[req("only", Kind::Hashes)];
 /// An outbox line by its raw words, as `notes outbox list` printed them.
 const MOVE: &[Param] = &[req("target", Kind::Line), req("project", Kind::Word)];
 const DROP: &[Param] = &[req("target", Kind::Line), opt("why", Kind::Line)];
+/// A project's `## Inbox` line by its raw words, its project and the sheet's lane (`human`, the
+/// default, or `agent`), as the review names them.
+const INBOX_DROP: &[Param] = &[
+    req("target", Kind::Line),
+    req("project", Kind::Word),
+    opt("lane", Kind::Word),
+    opt("why", Kind::Line),
+];
 
 fn propose(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&[TRIAGE, "--dry-run"]);
@@ -68,9 +81,12 @@ fn answer(a: &Args) -> Result<serde_json::Value, String> {
     if action == "skip" && !a.contains_key("why") {
         return Err("a skip says why".into());
     }
+    if let Some(l) = a.get("lane").filter(|l| !LANES.contains(&l.as_str())) {
+        return Err(format!("lane is one of {}, not '{l}'", LANES.join(", ")));
+    }
     let mut m = serde_json::Map::new();
     m.insert("action".into(), action.into());
-    for k in ["project", "id", "why"] {
+    for k in ["project", "lane", "id", "why"] {
         if let Some(v) = a.get(k) {
             m.insert(k.into(), v.as_str().into());
         }
@@ -111,6 +127,23 @@ fn move_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
 
 fn drop_line(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
     let mut argv = sa::argv(&["notes", "outbox", "drop"]);
+    if let Some(w) = a.get("why") {
+        argv.push(format!("--why={w}"));
+    }
+    argv.extend(sa::argv(&["--", &a["target"]]));
+    Ok(one(argv))
+}
+
+/// A project inbox line out through the sheet's own skip, the triager's write path for a line that
+/// asks for no row: it leaves `## Inbox` byte for byte, recorded `dropped` with the why.
+fn inbox_drop(_: &Def, a: &Args, _: &Ctx) -> Result<Vec<Step>, String> {
+    let mut argv = sa::argv(&["notes", "ptask", &a["project"]]);
+    match a.get("lane").map(String::as_str) {
+        None | Some("human") => {}
+        Some("agent") => argv.push("--agent".into()),
+        Some(l) => return Err(format!("lane is one of {}, not '{l}'", LANES.join(", "))),
+    }
+    argv.extend(sa::argv(&["--exact", "file", "--skip"]));
     if let Some(w) = a.get("why") {
         argv.push(format!("--why={w}"));
     }
@@ -159,7 +192,7 @@ pub(super) fn rows() -> Vec<Def> {
         Def {
             confirm: Confirm::No,
             ..super::row(
-                ("intake-change", "Change answer", "Set your own answer for one line: file it as other words or on another project, a dup of a row, or a skip and why"),
+                ("intake-change", "Change answer", "Set your own answer for one line: file it as other words, on another project or on the human's sheet, a dup of a row, or a skip and why"),
                 on, CHANGE, &["agentctl-inbox-triage --change"], change,
             )
         },
@@ -174,6 +207,10 @@ pub(super) fn rows() -> Vec<Def> {
         super::row(
             ("outbox-drop", "Drop", "Take the outbox line out, filing nothing"),
             on, DROP, &["notes outbox drop"], drop_line,
+        ),
+        super::row(
+            ("inbox-drop", "Drop", "Take the line out of its project's inbox, filing nothing"),
+            on, INBOX_DROP, &["notes ptask file --skip"], inbox_drop,
         ),
     ]
 }
@@ -290,6 +327,17 @@ mod tests {
         )
         .unwrap();
         assert_eq!(dup[0][3], r#"{"action":"dup","id":"ar-7012"}"#);
+        // To sheet: the line filed on the human's sheet as it reads.
+        let sheet = ran(
+            "intake-change",
+            &[
+                ("target", "0123456789"),
+                ("action", "file"),
+                ("lane", "human"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(sheet[0][3], r#"{"action":"file","lane":"human"}"#);
     }
 
     #[test]
@@ -303,6 +351,14 @@ mod tests {
         assert!(
             ran("intake-change", &[t, ("action", "skip")]).is_err(),
             "a skip says why"
+        );
+        assert!(
+            ran(
+                "intake-change",
+                &[t, ("action", "file"), ("lane", "sideways")]
+            )
+            .is_err(),
+            "a lane is the human's sheet or the agent board"
         );
         assert!(ran(
             "intake-change",
@@ -356,6 +412,56 @@ mod tests {
     }
 
     #[test]
+    fn inbox_drop_skips_the_project_line_from_its_lanes_sheet() {
+        assert_eq!(
+            ran(
+                "inbox-drop",
+                &[
+                    ("target", "- jump"),
+                    ("project", "game"),
+                    ("why", "-done: #12")
+                ]
+            )
+            .unwrap(),
+            [words(&[
+                "notes",
+                "ptask",
+                "game",
+                "--exact",
+                "file",
+                "--skip",
+                "--why=-done: #12",
+                "--",
+                "- jump"
+            ])]
+        );
+        assert_eq!(
+            ran(
+                "inbox-drop",
+                &[
+                    ("target", "- a note"),
+                    ("project", "game"),
+                    ("lane", "agent")
+                ]
+            )
+            .unwrap(),
+            [words(&[
+                "notes", "ptask", "game", "--agent", "--exact", "file", "--skip", "--", "- a note"
+            ])]
+        );
+        assert!(
+            ran("inbox-drop", &[("target", "- x")]).is_err(),
+            "a project line names its project"
+        );
+        assert!(ran("inbox-drop", &[("target", "- x"), ("project", "--all")]).is_err());
+        assert!(ran(
+            "inbox-drop",
+            &[("target", "- x"), ("project", "p"), ("lane", "sideways")]
+        )
+        .is_err());
+    }
+
+    #[test]
     fn the_writes_ask_first_and_the_answer_change_does_not() {
         use super::super::Confirm;
         for (n, c) in [
@@ -365,6 +471,7 @@ mod tests {
             ("intake-apply", Confirm::Once),
             ("outbox-move", Confirm::Once),
             ("outbox-drop", Confirm::Once),
+            ("inbox-drop", Confirm::Once),
         ] {
             assert_eq!(find(n).unwrap().confirm, c, "{n}");
         }

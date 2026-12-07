@@ -31,7 +31,9 @@ fi
 # shellcheck source=/dev/null
 . "$PROJECT_NAME_LIB"
 MAP_FILE="${1:-$(project_map_file)}"
-AGENT_DIR="${AGENT_DIR:-$HOME/.agent}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+AGENT_DIR="${AGENT_DIR:-$(store_root)}"
 
 fails=0
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -357,17 +359,17 @@ if [ -d "$AGENT_DIR" ]; then
     n=$((n + 1))
     if ! is_known "$name"; then
       if key="$(project_lookup "$name")"; then
-        fail "runtime key \"$name\" ($kinds) under ~/.agent is another spelling of $key; readers look under $key, so move its files there"
+        fail "runtime key \"$name\" ($kinds) under $AGENT_DIR is another spelling of $key; readers look under $key, so move its files there"
         bad=$((bad + 1)); continue
       fi
-      fail "runtime key \"$name\" ($kinds) under ~/.agent names no registered project: register its repo in paths, or move it under ~/.agent/_archive/"
+      fail "runtime key \"$name\" ($kinds) under $AGENT_DIR names no registered project: register its repo in paths, or move it under $AGENT_DIR/_archive/"
       bad=$((bad + 1))
     fi
   done < <(awk -F'\t' '{k[$1] = k[$1] (k[$1] ? " " : "") $2} END {for (x in k) print x "\t" k[x]}' <<<"$strays" | sort)
   if [ "$n" -eq 0 ]; then
     skip "no keys under $AGENT_DIR to check"
   elif [ "$bad" -eq 0 ]; then
-    pass "all $n runtime keys under ~/.agent are registered projects"
+    pass "all $n runtime keys under $AGENT_DIR are registered projects"
   fi
 else
   skip "no $AGENT_DIR; cannot check runtime keys"

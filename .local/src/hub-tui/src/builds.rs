@@ -618,7 +618,7 @@ fn run_row(r: &Run, p: Palette, now: i64) -> Vec<Cell> {
         clock(r.started, now).into(),
         state,
         r.repo.clone().into(),
-        r.workflow.clone().into(),
+        r.name.clone().into(),
         r.class_label().to_string().into(),
         r.branch.clone().into(),
         took.into(),
@@ -652,6 +652,7 @@ pub mod tests {
             id,
             attempt: 1,
             workflow: "Tests".into(),
+            name: "Tests".into(),
             branch: format!("{owner}/work"),
             state: state.into(),
             level: match state {

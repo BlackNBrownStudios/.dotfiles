@@ -276,6 +276,19 @@ load 'common'
   assert_output ''
   run pr_owner "$wk" "$SANDBOX/c" - 9 sid-2 razer-laptop@lab:s1
   assert_output 'w1'
+  # base_red_owner: any item but a done one or the row's own whose pr: or open_pr: lists it; a state that is no
+  # string or no state at all is not done (ar-7349)
+  local red
+  red="$(jq -nc '{slug: "d1", state: "done", pr: "o/c#9"}, {slug: "own1", state: "running", pr: "o/c#9"},
+    {slug: "num", state: 5, open_pr: "o/c#9"}, {slug: "bare", open_pr: "O/C#9"}')"
+  run base_red_owner "$SANDBOX/c" 9 "$red" -
+  assert_output 'own1'
+  run base_red_owner "$SANDBOX/c" 9 "$red" own1
+  assert_output 'num'
+  run base_red_owner "$SANDBOX/c" 9 "$red" own1,num
+  assert_output 'bare'
+  run base_red_owner "$SANDBOX/c" 9 "$(grep -v bare <<<"$red")" own1,num
+  assert_output ''
   # handed_item: only an open PR of a session whose item is - or moved on is handed, and only when handed_off passes on
   # it; a running or parked item keeps its own, and a moved: one keeps its relation while the PR is still this session's
   local m='moved:a moved on (queued)'
@@ -304,6 +317,18 @@ load 'common'
   run item_of "$(qi "queued${t}lab:s1${t}-${t}a${t}0")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (queued)'
   run item_of "$(qi "done${t}lab:s2${t}sid-1 sid-9${t}a${t}500")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (done)'
+  # a done item that gave its work up says how (pr_left reads it), a landed one stays done
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}-${t}cancelled")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (cancelled)'
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:a moved on (failed pr 9)'
+  # any other match outranks a gave-up one, whatever the order: a retry running elsewhere is never hidden
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed" "running${t}lab:s3${t}sid-9${t}b${t}0")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:b moved on (running in lab:s3)'
+  run item_of "$(qi "running${t}lab:s3${t}sid-9${t}b${t}0" "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}failed")" sid-9 lab:s1 1 "$start"
+  assert_output 'moved:b moved on (running in lab:s3)'
+  run item_of "$(qi "done${t}lab:s2${t}sid-9${t}a${t}500${t}9${t}landed")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (done)'
   run item_of "$(qi "running${t}lab:s2${t}sid-9${t}a${t}0")" sid-9 lab:s1 1 "$start"
   assert_output 'moved:a moved on (running in lab:s2)'
@@ -650,6 +675,42 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .own_asks <<<"$output")" = 0 ]
   [ "$(jq -r .bucket <<<"$output")" != NEEDS ]
+}
+
+@test "end to end: a session whose own ask the human parked waits on the human's later step: NEEDS, never STALLED, and its window reopens on the answer (ar-7872)" {
+  # 2026-11-29 06:55: parks moved dotfiles-agent-29, -55 and platform-agent-3 to STALLED for about an hour, so they
+  # counted in the fleet-bottleneck KPI (fleet-bench counts STALLED samples only): pending_asks dropped a parked ask.
+  landed_fixture
+  export ASK_ROOT="$HOME/.agent/asks"
+  mkdir -p "$ASK_ROOT/demo"
+  echo wip > "$SANDBOX/wt/notes.txt"
+  git -C "$SANDBOX/wt" add notes.txt
+  git -C "$SANDBOX/wt" -c user.email=t@t -c user.name=t commit -q -m 'more work'
+  # negative control: no ask, a commit after the merged PR left idle an hour is STALLED
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
+  # its own ask, parked until a later date: still its ask, and the reason says parked
+  printf 'id: Pk1\nstatus: pending\nsession: s1\nclaude_session: sid-9\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/Pk1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = NEEDS ]
+  [ "$(jq -r .reason <<<"$output")" = "1 pending ask(s) parked for the human's later step" ]
+  [ "$(jq -r .asks <<<"$output")" = 1 ]
+  [ "$(jq -r '.blockers[0]' <<<"$output")" = 'open ask Pk1' ]
+  [ "$(jq -r .parked_asks <<<"$output")" = 1 ]
+  # negative control: the same ask unparked is a plain pending ask
+  sed -i '/^parked_until: /d' "$ASK_ROOT/demo/Pk1.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = '1 pending ask(s)' ]
+  [ "$(jq -r .parked_asks <<<"$output")" = 0 ]
+  # one parked and one not: the human owes an answer now, so the reason is a plain pending one
+  printf 'id: Pk2\nstatus: pending\nsession: s1\nclaude_session: sid-9\nparked_until: 2999-01-01T00:00:00Z\n' > "$ASK_ROOT/demo/Pk2.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .reason <<<"$output")" = '2 pending ask(s)' ]
+  # answered, both: the unlanded commit is STALLED again
+  sed -i 's/^status: pending/status: answered/' "$ASK_ROOT/demo/Pk1.md" "$ASK_ROOT/demo/Pk2.md"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r .bucket <<<"$output")" = STALLED ]
 }
 
 @test "end to end: a session that joined an ask a queued item holds still waits on it; the hand-over leaves only a joiner its ask (ar-5878)" {

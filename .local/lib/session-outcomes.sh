@@ -20,6 +20,8 @@ SO_LIB="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 . "$SO_LIB/edit-tools.sh" || return 1
 # shellcheck source=claude-end.sh
 . "$SO_LIB/claude-end.sh" || return 1
+# shellcheck source=agent-store.sh
+. "$SO_LIB/agent-store.sh" || return 1
 
 # SO_PR_JQ - the jq defs every harness's scan shares: the PR scan, and time_use_class (below), which counts a
 # session's test runs and CI polls. pr_cmd: a command that opens or merges
@@ -506,7 +508,8 @@ so_agy_rows() {
 # session that wrote it is not its first recurrence. The same sig in several files is one lesson,
 # dated by its first writing; a lesson's claim is its first bold span, without `#` (a tag on a row).
 so_lesson_sigs() {
-  local dir="${1:-${SO_LESSONS_DIR:-$HOME/.agent/lessons}}"
+  local dir
+  dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2
   { grep -H -- '<!-- sig:' "$dir"/*.md 2>/dev/null || true; } | jq -nR "$SO_CLAIM_JQ"'
     [inputs | capture("^(?<file>[^:]+):(?<line>.*)<!-- sig:(?<since>[0-9]{4}-[0-9]{2}-[0-9]{2}) (?<sig>.+?) -->")
      | {sig, since, file: (.file | split("/")[-1]), claim: (.line | claim)}]
@@ -525,7 +528,8 @@ SO_CLAIM_JQ='def claim: sub("^\\s*-\\s*"; "") | sub("^\\*\\*[0-9-]+\\*\\*:?\\s*"
 # in a lesson wins (the later one on a tie). The title drops inline markers, so a marker edit never
 # changes it; one entry per file and title. Fails when that listing does.
 so_lesson_seen() {
-  local dir="${1:-${SO_LESSONS_DIR:-$HOME/.agent/lessons}}" f starts rows
+  local dir f starts rows
+  dir="${1:-${SO_LESSONS_DIR:-$(store_dir lessons)}}" || return 2
   rows=$(for f in "$dir"/*.md; do
     [ -f "$f" ] && grep -q -- '<!-- seen:' "$f" || continue
     starts=$("${SO_LESSONS_CMD:-$SO_LIB/../bin/lessons}" fat --max 0 "$f") || return 1
@@ -616,11 +620,11 @@ so_forgejo_statuses() {
 # "could not read" on every pass for two days (270 lines, 2026-11-08 to 11-10), and agent-queue's pr:
 # holds spent 5,241 failed REST calls on 2026-11-14. There <fields> is fixed: <jq> sees only what
 # so_forgejo_pr gives, plus statusCheckRollup when <fields> names it (else the status read is skipped).
-# The PR is the number on the checkout's own Forgejo remote: the ref names the GitHub mirror, whose
-# owner may differ. Else gh reads the repo the ref names, or a bare number from the checkout.
+# The forge is so_ref_forgejo's: the one the ref names, else the one the checkout lands on. On Forgejo the
+# PR is the number on that Forgejo remote; else gh reads the repo the ref names, or a bare number from the checkout.
 so_pr_view() {
   local n=${1##*#} repo pr ci rc=0
-  repo=$(so_forgejo_repo "$2") || rc=$?
+  repo=$(so_ref_forgejo "$1" "$2") || rc=$?
   if [ "$rc" -eq 2 ]; then return 1
   elif [ "$rc" -eq 0 ]; then
     # Authed in this shell, so the token is read once and both reads below carry it (each $(...) is a subshell).
@@ -631,6 +635,49 @@ so_pr_view() {
   elif [[ "$1" == */*#* ]]; then so_gh_pr_view "$(so_repo_here "$2" "${1%#*}" && echo 1)" "$n" "$3" "$4" -R "${1%#*}"
   else [ -n "$2" ] && (cd "$2" && so_gh_pr_view 1 "$n" "$3" "$4")
   fi
+}
+
+# so_ref_forgejo <ref> <checkout> -> HOST/OWNER/REPO to read <ref> on, with so_forgejo_repo's rc (1: gh).
+# A ref is the owner/repo of its PR's URL, case and all, so a remote of <checkout> whose URL names exactly
+# that repo names the ref's forge, whichever forge the checkout lands on now: .dotfiles-private flipped to
+# Forgejo and its GitHub-era ref Kblack0610/.dotfiles-private#1488 was read as Forgejo PR 1488, so reap
+# logged "could not read PR" and the item sat in running from 2026-12-01 (ar-7566); forge-failover is the
+# same in reverse. Only a remote on a so_forgejo_hosts host or a GitHub host (host_is_github) names a
+# forge, so no token goes to a host not listed. Case is the forge's mark (Kblack0610 on GitHub, kblack0610
+# on Forgejo), so the match is exact: a case-blind one names both remotes. A ref no such remote names
+# exactly, or one remotes on both forges name, and a bare number are read where the checkout lands (so_forgejo_repo).
+# A GitHub-named ref on a Forgejo-canonical clone with no Forgejo remote stays rc 2, unread: a mirror-only
+# clone cannot tell a pre-flip PR from a mirror ref (agent_queue_job_front.bats, "a Forgejo-canonical PR").
+# With no checkout there is no remote, so the project map names the forge (so_map_forgejo): audio is not
+# cloned on razer-laptop, and its kblack0610/audio#20 went to gh, "Could not resolve to a Repository" (au-33).
+so_ref_forgejo() {
+  local url host hosts fj='' gh=''
+  if [[ "$1" == */*#* ]] && [ -n "$2" ]; then
+    hosts=" $(so_forgejo_hosts) "
+    while read -r _ url; do
+      [ "$(url_repo "$url")" = "${1%#*}" ] || continue
+      host=$(url_host "$url")
+      if [ -n "$host" ] && [[ "$hosts" == *" $host "* ]]; then fj="$host/${1%#*}"
+      elif [ -n "$host" ] && host_is_github "$host"; then gh=1; fi
+    done < <(git -C "$2" config --get-regexp '^remote\..*\.url$' 2>/dev/null)
+    if [ -n "$fj" ] && [ -z "$gh" ]; then printf '%s\n' "$fj"; return 0; fi
+    if [ -z "$fj" ] && [ -n "$gh" ]; then so_forgejo_repo "$2" >/dev/null || [ $? -ne 2 ] || return 2; return 1; fi
+  fi
+  if [[ "$1" == */*#* ]] && [ -z "$2" ]; then so_map_forgejo "${1%#*}"; return; fi
+  so_forgejo_repo "$2"
+}
+
+# so_map_forgejo <owner/repo> -> HOST/OWNER/REPO when a tracker of the project map (project_map_file, from
+# project-name.sh, which so_pr_dir's callers source) has that `forgejo` slug exactly, on its forges.forgejo
+# host and that host is on so_forgejo_hosts; rc 1 otherwise (gh). Exact, and listed hosts only, as
+# so_ref_forgejo matches remotes: case is the forge's mark.
+so_map_forgejo() {
+  local map out
+  declare -F project_map_file >/dev/null && map=$(project_map_file) && [ -f "$map" ] || return 1
+  out=$(jq -er --arg r "$1" '(.forges.forgejo // "") as $h | select($h != "")
+    | first((.trackers // {})[] | objects | select(.forgejo == $r)) | "\($h)/\($r)"' "$map" 2>/dev/null) || return 1
+  [[ " $(so_forgejo_hosts) " == *" ${out%%/*} "* ]] || return 1
+  printf '%s\n' "$out"
 }
 
 # so_branch_prs <checkout> <branch> [sha] -> a JSON array [{number, state, headRefOid, repo}] of the PRs (any
@@ -743,31 +790,6 @@ so_forgejo_auth() {
       SO_FORGEJO_ERR="${why#forgejo-token: }, $repo unread"; return 1
     fi
   fi
-}
-
-# so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
-# with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config
-# never reaches: a submodule clone reads only the global config, so the repo-local helper home-config
-# role fleet-worker sets on its clones does not answer there. On razer-laptop every
-# unity-core-playground recycle failed on External/asset-library, "could not read Username"
-# (2026-11-29, ar-3218). The empty value first drops the global `store` helper, so the token is never
-# saved to ~/.git-credentials, the role's own reason. Nothing without the worker's token file: the
-# workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
-# the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
-# token whatever the username.
-so_forgejo_git_env() {
-  [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
-  local n=${GIT_CONFIG_COUNT:-0} host helper bin="$SO_LIB/../bin/forgejo-token"
-  bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
-  helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
-  helper+=" printf 'username=token\\npassword=%s\\n' \"\$t\"; }; f"
-  for host in $(so_forgejo_hosts); do
-    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n="
-    n=$((n + 1))
-    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n=$helper"
-    n=$((n + 1))
-  done
-  export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
 }
 
 # so_forgejo_get HOST/OWNER/REPO PATH [CURL ARG...] - one authed API call, after so_forgejo_auth; on
@@ -932,14 +954,50 @@ so_session_links() {
   [ "${PIPESTATUS[0]}" -le 1 ]
 }
 
-# so_latest OUT_DIR - the newest observation of every session, one JSON line each.
-# Prints nothing (and succeeds) when no outcome has been written yet.
+# so_newest - stdin: outcome rows. stdout: the newest observation of each session, one JSON line
+# each: the one ranking every so_latest reader shares.
+so_newest() {
+  jq -cn '[inputs] | group_by(.session_id) | map(max_by([.observed, .updated])) | .[]'
+}
+
+# so_latest OUT_DIR [SINCE IDS_FILE] - the newest observation of every session, one JSON line each.
+# Prints nothing (and succeeds) when no outcome has been written yet. With SINCE (epoch seconds),
+# only the sessions with a row updated at or after it and those IDS_FILE names, one id a line:
+# every row of each, so its newest is the one the full read picks, and a reader that keeps only
+# rows updated since SINCE loses nothing. One awk reads the store twice before jq parses anything
+# (agentctl-session-outcomes ended, which the Sessions table runs on each refresh: 0.6 s against
+# 2.4 s for the full read of 90 MB at load 10, ar-7554). A row with no updated_epoch number counts
+# as new, and a row is kept for any session_id it names, so the guess only ever keeps too much: a
+# session neither named nor new may come back with some of its rows, all older than SINCE.
 so_latest() {
-  local out="$1"
+  local out="$1" since="${2:-}" ids="${3:-/dev/null}"
   compgen -G "$out/*/*.jsonl" >/dev/null || return 0
-  cat "$out"/*/*.jsonl | jq -cn '
-    [inputs] | group_by(.session_id)
-    | map(max_by([.observed, .updated])) | .[]'
+  if [ -z "$since" ]; then
+    cat "$out"/*/*.jsonl | so_newest
+    return
+  fi
+  # shellcheck disable=SC2016 # awk's own fields
+  LC_ALL=C awk -v since="$since" '
+    function sids(line,   p, n, s) {
+      n = 0
+      while ((p = index(line, "\"session_id\":")) > 0) {
+        line = substr(line, p + 13); sub(/^ */, "", line)
+        if (substr(line, 1, 1) == "\"") { s = substr(line, 2); p = index(s, "\""); if (p > 0) id[++n] = substr(s, 1, p - 1) }
+      }
+      return n
+    }
+    function newest(line,   p, e, v) {
+      e = -1
+      while ((p = index(line, "\"updated_epoch\":")) > 0) {
+        line = substr(line, p + 16); v = line; sub(/^ */, "", v)
+        if (match(v, /^[0-9]+/)) { v = substr(v, 1, RLENGTH) + 0; if (v > e) e = v }
+      }
+      return e
+    }
+    pass == 0 { want[$0] = 1; next }
+    pass == 1 { e = newest($0); if (e < 0 || e >= since) { n = sids($0); for (i = 1; i <= n; i++) want[id[i]] = 1 }; next }
+    { n = sids($0); for (i = 1; i <= n; i++) if (id[i] in want) { print; next } }
+  ' pass=0 "$ids" pass=1 "$out"/*/*.jsonl pass=2 "$out"/*/*.jsonl | so_newest
 }
 
 # so_latest_of OUT PREFIX - so_latest for the sessions whose id starts with PREFIX alone: grep picks
@@ -950,9 +1008,7 @@ so_latest_of() {
   local out="$1" p="$2"
   [[ "$p" =~ ^[0-9A-Za-z-]+$ ]] || return 1
   compgen -G "$out/*/*.jsonl" >/dev/null || return 0
-  cat "$out"/*/*.jsonl | { grep -E "\"session_id\": *\"$p" || :; } | jq -cn '
-    [inputs] | group_by(.session_id)
-    | map(max_by([.observed, .updated])) | .[]'
+  cat "$out"/*/*.jsonl | { grep -E "\"session_id\": *\"$p" || :; } | so_newest
 }
 
 # so_friction_def - the ONE ranking every reader uses: a sort key for "look at this

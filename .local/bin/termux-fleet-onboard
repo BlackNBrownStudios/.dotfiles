@@ -146,9 +146,9 @@ printf '\nApply the Termux terminal profile (theme + row-saving layout)? [y/N]: 
 ask STYLE_ANS
 case "${STYLE_ANS:-N}" in
     [yY]*)
-        # Deliberately no curl fallback: termux-style LINKS the repo copies so a
-        # later `git pull` retheme reaches the phone. Copying the two files in
-        # would deploy a second source of truth that silently stops updating.
+        # Deliberately no curl fallback: termux-style copies from the clone, so
+        # `git pull` plus a re-run is the one update path. Files fetched by curl
+        # would be a second source with no pull to refresh them.
         if [ -x "$HOME/.dotfiles/.local/bin/termux-style" ]; then
             "$HOME/.dotfiles/.local/bin/termux-style"
         else

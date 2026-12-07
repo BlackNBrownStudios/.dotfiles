@@ -27,7 +27,7 @@ pub(crate) const WEIGHTS: &[(&str, u32)] = &[("xs", 1), ("s", 1), ("m", 3), ("l"
 /// The `#pts/<n>` scale: a row's effort estimate, and the `#size/` band each count falls in.
 /// Points are the source; the size is derived from them (`ptask tag --add pts/<n>` rewrites
 /// it), so a row's two never disagree. What each count means: `agentctl-inbox-triage`
-/// the size rubric (`~/.config/inbox-size/prompt.md`), the one rubric the scoring pass and a filing session read. It stops at 13:
+/// the size rubric (`~/.config/inbox-size/rubric.md`), the one rubric a filing session reads. It stops at 13:
 /// an epic's appetite is `#size/xl`, never points, so a leaf cannot reach xl.
 pub(crate) const POINTS: &[(u32, &str)] =
     &[(1, "s"), (2, "s"), (3, "m"), (5, "m"), (8, "l"), (13, "l")];
@@ -74,6 +74,67 @@ impl Relink {
             Some(q) => format!("-#of/{p} +#of/{q}: {p} is closed"),
             None => format!("-#of/{p}: {p} is closed, and no open row is above it"),
         }
+    }
+}
+
+/// The trees the `#of/` parents of rows about to be written in the project at `dir` are judged
+/// in ([`Index::relink`]): its own, then for each parent it lacks the tree of the project that
+/// holds that row, looked for in `p`'s projects and then every profile's (a row id is unique
+/// across them). Why: a row's parent may sit in another project, and judged only in its own tree
+/// such a link was left as written, so rows were still filed under another project's closed
+/// parent after #4340 (ar-6522: hc-1484 under agent-runtime's ar-6357). A chain is judged in
+/// the one tree holding the parent: one that climbs out of it is left as written
+/// ([`Index::open_above`]).
+pub(crate) struct Parents(Vec<Index>);
+
+impl Parents {
+    pub(crate) fn of(p: &crate::config::Profile, dir: &Path, names: &[String]) -> Parents {
+        let own = Index::naming(dir, projects::open_version(dir), names);
+        let mut lost: Vec<String> = names
+            .iter()
+            .filter(|q| own.node(q).is_none())
+            .cloned()
+            .collect();
+        let mut trees = vec![own];
+        let mut seen = HashSet::from([dir.to_path_buf()]);
+        for every in [false, true] {
+            if lost.is_empty() {
+                break;
+            }
+            let dirs: Vec<_> = match every {
+                false => crate::daily::discover_project_dirs(p)
+                    .into_iter()
+                    .filter_map(|(_, s)| s.parent().map(Path::to_path_buf))
+                    .collect(),
+                true => crate::daily::all_project_dirs()
+                    .into_iter()
+                    .map(|(_, d)| d)
+                    .collect(),
+            };
+            for d in dirs {
+                if lost.is_empty() {
+                    break;
+                }
+                if !seen.insert(d.clone()) {
+                    continue;
+                }
+                let ix = Index::naming(&d, projects::open_version(&d), &lost);
+                let before = lost.len();
+                lost.retain(|q| ix.node(q).is_none());
+                if lost.len() < before {
+                    trees.push(ix);
+                }
+            }
+        }
+        Parents(trees)
+    }
+
+    /// [`Index::relink`] in the first tree holding `parent`, or None when no tree does.
+    pub(crate) fn relink(&self, parent: &str) -> Option<Relink> {
+        self.0
+            .iter()
+            .find(|ix| ix.node(parent).is_some())?
+            .relink(parent)
     }
 }
 

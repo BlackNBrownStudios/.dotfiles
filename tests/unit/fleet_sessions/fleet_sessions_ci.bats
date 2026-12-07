@@ -131,6 +131,34 @@ load 'common'
   assert_output 'WORKING PR #9 CI running'
 }
 
+@test "an open PR whose item closed without landing it is the item's: DONE, never green-unmerged (ar-5878)" {
+  # db-527 closed cancelled with unity-core #1271 left open for a later run; agent-20 read STALLED 9.6h
+  run b idle 0 0 0 30 1 0 1 1271 OPEN PASS 1 - 1/1 - - - - - 'moved:db-527 moved on (cancelled)'
+  assert_output 'DONE PR #1271 stays with its item db-527, which moved on (cancelled)'
+  session_finished idle 0 0 0 30 1 0 1 1271 OPEN PASS 1 - 1/1 - - - - - 'moved:db-527 moved on (cancelled)'
+  # the PR the item recorded, a sibling repo's included; a cancel drops the phases left with it
+  run b idle 0 0 0 30 1 0 1 o/r#9 OPEN PENDING 1 - - - - - - - 'moved:s moved on (failed pr 9)'
+  assert_output 'DONE PR #o/r#9 stays with its item s, which moved on (failed pr 9)'
+  [ -z "$(work_blockers '' idle 0 0 0 30 1 0 1 1271 OPEN PASS 1 - 0/2 p2 - - - - 'moved:db-527 moved on (failed)')" ]
+  # not one: an item that landed, one requeued or running elsewhere, a PR the item did not record, a red PR,
+  # work outside the PR, or a live gate or landing-queue waiter
+  for m in 'moved:s moved on (done)' 'moved:s moved on (queued)' 'moved:s moved on (running in lab:s2)' 'moved:s moved on (cancelled pr 8)'; do
+    run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - "$m"
+    assert_output 'STALLED PR #9 green, not merged'
+  done
+  run b idle 0 0 0 30 1 0 1 9 OPEN FAIL 1 - - - - - - - 'moved:s moved on (cancelled)'
+  assert_output 'STALLED PR #9 CI red'
+  run b idle 0 0 0 30 1 2 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)'
+  assert_output 'STALLED PR #9 green, not merged'
+  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 0 - - - - - - - 'moved:s moved on (cancelled)'
+  assert_output 'STALLED PR #9 green, not merged'
+  for j in gate queue; do run pr_left 'moved:s moved on (cancelled)' 9 PASS 0 1 "$j"; assert_failure; done
+  run pr_left 'own:s' 9 PASS 0 1 -; assert_failure
+  # a wait the facts name outranks it
+  run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (cancelled)' 'train #12'
+  assert_output 'WORKING PR #9 waiting on train #12'
+}
+
 @test "a green PR a second agent failed is never green-unmerged: DONE once its item moved on, else the fix is here (ar-5286)" {
   run b idle 0 0 0 30 1 0 1 9 OPEN PASS 1 - - - - - - - 'moved:s moved on (queued)' 'failed validate-s-abc'
   assert_output 'DONE PR #9 failed validation (validate-s-abc), its item went back to the queue with the findings'
@@ -445,6 +473,24 @@ load 'common'
   shared="$(jq -c 'select(.bucket == "SHARED")' <<<"$output")"
   [ "$(jq -r .reason <<<"$shared")" = 'T.Count red on 3 branches in 2h: feat/b, feat/c, feat/d' ]
   [ "$(jq -r '.owners | length' <<<"$shared")" = 0 ]
+}
+
+@test "end to end: a test FLEET_SHARED_RED_OWN names is each branch's own red on any number of branches, not SHARED (ar-7454)" {
+  # 2026-12-03: agents 53, 55 and 58 each bumped the unity-core pin, so NetProtocolTests printed a new hash on
+  # each, and the SHARED row sent all three to a merge-main.sh tooling item instead of to their own append.
+  landed_fixture
+  local now f t=Playground.Tests.NetProtocolTests.TheWireShapeMatchesTheProtocol
+  now="$(date +%s)" f="$XDG_STATE_HOME/unity-test-runs/test-failures.tsv"
+  mkdir -p "${f%/*}"
+  printf '%s\t%s\t%s\t%s\n' $((now - 900)) wt feat/x "$t" $((now - 800)) uc-b feat/b "$t" $((now - 600)) uc-c feat/c "$t" \
+    $((now - 500)) uc-d feat/d "$t.Other" $((now - 400)) uc-e feat/e "$t.Other" $((now - 300)) uc-f feat/f "$t.Other" > "$f"
+  run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  assert_success
+  # a test whose name only starts like it is still shared
+  [ "$(jq -r 'select(.bucket == "SHARED") | .target' <<<"$output")" = "$t.Other" ]
+  # negative control: with the list off, the same reds are one SHARED row
+  FLEET_SHARED_RED_OWN='' run "$REPO_ROOT/.local/bin/fleet-sessions" --json
+  [ "$(jq -r 'select(.bucket == "SHARED") | .target' <<<"$output" | sort | paste -sd' ')" = "$t $t.Other" ]
 }
 
 @test "a repo's runs are read from the run ledger once per pass; a failed read is UNKNOWN, a repo it does not sync has no runs" {

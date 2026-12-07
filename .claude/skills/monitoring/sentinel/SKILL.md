@@ -46,7 +46,7 @@ manifest CRUD; the running service does the watching.
   `~/.local/state/watch-companion/<name>.state`.
 - Runbook (schema, probe types, cost model): `~/.config/agentctl/SENTINEL.md`.
 - Templates: copy the nearest live manifest of the same probe kind in `~/.agent/watches/`; `~/.config/agentctl/sentinel-watches.examples/` keeps only the bake-watch (`pmp-bake.yaml`).
-- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` once the runner's FAILED or STALLED outcome holds for two passes in a row (one bad pass pages nothing, since its verdict stands until the next pass even after a fix lands), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
+- One signal per failure: a failed `agentctl@<runner>.service` is reported by `fleet-liveness` once the runner's FAILED or STALLED outcome holds for two passes in a row (one bad pass pages nothing, since its verdict stands until the next pass even after a fix lands; its timer, persistent, never-reported, PENDING and no-run faults also page only on a second pass in a row, `fleet-runners`), so `systemd-user-failed` skips `agentctl@*` (and desktop `app-*` units and every transient systemd-run unit: fleet-triage triage resets a failed transient service, auto-named or `--unit` named, and files a failed scope as a `fix(unit)` row) and watches every other user unit (`user-units-failed --exclude ... --exclude-transient`).
 
 ## Hard constraints (read first, non-negotiable)
 
@@ -77,7 +77,7 @@ Picking the probe (deterministic-first):
 | "is <url> up / returning 200" | `http` | `target`, `expect_status`, optional `expect_body_contains` |
 | "alert if <metric> goes above/below N" | `metric` | `target` (a /metrics URL), `expect_metric`, `expect_op`, `expect_threshold` |
 | "watch pod restarts / is the rollout healthy" | `kubectl` | `target: ctx/ns/selector`, `expect_restarts_max` or `expect_rollout: ready` |
-| "run this check / exit code" | `command` | `expect_cmd`, `expect_exit` |
+| "run this check / exit code" | `command` | `expect_cmd`, `expect_exit`; `lease: tools` when it reads rbw, a codex login, the age key, an admin kube context other than home-k3s, or home-k3s past the scoped fleet account (`kubectl exec`, `config view --raw`, a helper whose header says `# lease: tools`, like trivy-criticals); it then runs on the tools lease holder, plain `validate` refuses the home-k3s ones without it and `--strict` a literal admin `--context` |
 | "does X *look* healthy / are payments flowing / something off" | `agent` | `agent_question`, a `signal:` list, slow `interval`, `expiry` if temporary |
 
 Always stamp `created:` (current ISO-8601) and `source: user`. Set `severity` (low/normal/high/urgent, meanings in `~/.local/src/docs/priority.md`) and
@@ -177,7 +177,7 @@ jq -r --arg w <name> '.. | objects | select(has("channel")) | select(.telemetry 
 
 Why: a target naming a gone watch trips `release-links` (`hub releases check`); ar-6865 removed `prod-mercury-payouts` without it (ar-5591).
 
-Then `rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
+Then `watch-companion-loop unquarantine <name>` if it is quarantined (an end empties its file in `~/.agent/quarantine/`; never `rm` one there, as a delete against a renewal on another machine stops the store sync), then `rm ~/.agent/watches/<name>.yaml` and its `~/.local/state/watch-companion/<name>.*` state. The
 watch is gone on the next pass. (Removing a manifest does **not** notify.)
 
 ## Verb: `pause` / `resume <name>`

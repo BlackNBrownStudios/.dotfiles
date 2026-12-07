@@ -4,7 +4,7 @@
 #   fleet-sessions                    one row per session, grouped by bucket, from the state document
 #                                     (under a second); its age is the first line, and one older than
 #                                     FLEET_STATE_STALE_SECS exits 1 naming --fresh. On a fleet worker
-#                                     it reads the lease holder's pushed rows: this host's sessions only
+#                                     it reads the document the lease holder pushed (worker_state_push)
 #   fleet-sessions --fresh            the same table from a full pass (about a minute)
 #   fleet-sessions --json             the same, one JSON object per line (for the shepherd)
 #   fleet-sessions --write            --json, and the fleet state document every view renders
@@ -36,7 +36,7 @@
 #                                     close-now first (CLOSE_JQ; the shepherd skill's triage verb)
 #   fleet-sessions close --self [<sid>]  this session's verdict from a fresh pass, as at the end of
 #                                     its turn, then its blockers; exit 0 on now (/wind-down auto). On a
-#                                     fleet worker it reads the lease holder's pushed row, not a pass,
+#                                     fleet worker it reads the lease holder's pushed document, not a pass,
 #                                     with an open PR read again from this worker's refreshed PR store
 #   fleet-sessions stages [--from EPOCH] [--to EPOCH] [--json]  watch.log replayed over a window
 #                                     (default the last 24h): minutes and episodes per stage and
@@ -92,6 +92,8 @@ EDIT_TOOLS_RE="$(edit_tools_re)"
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/plan-phases.sh"
 # shellcheck source=/dev/null
+. "$SESSIONS_BIN/../lib/watch-item.sh"   # json_watch, watch_close_held: watch_wait_text's red item whose watch trips
+# shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/fleet-live.sh"   # fleet_live_count: write_state wakes a kick when it drops
 # shellcheck source=/dev/null
 . "$SESSIONS_BIN/../lib/dispatch-wake.sh"   # dispatch_wake
@@ -142,8 +144,7 @@ done
 : "${FLEET_TIME_USE_CONF:=$HOME/.config/agent-panel/time-use.conf}" # agent-panel's gate, test and build texts (gate_text, live_wait)
 : "${FLEET_SHELL_STALE_MIN:=120}" # a background shell this long past the last entry is not work:
                                   # a real gate wait is under an hour, a forgotten ugrep is not
-: "${FLEET_GATE_LOGS:=Logs/gate.txt Logs/gate-and-land.out}" # files under a session's worktree a running local gate writes to: a write
-                                  # within the transcript's idle minutes is activity (gate_log_idle, ar-42)
+# FLEET_GATE_LOGS, the files a running gate writes to under its worktree, is set in fleet-worker-panel.sh, which a worker reads too.
 : "${FLEET_QUEUE_GATES:=gate-and-land.sh|ci-gate.sh|gate-line.py --recheck|agent-land}" # processes that are a gate waiting for its landing turn
                                   # behind another PR or on its checks (a gate polls every 120s, gives up after 280m; agent-land
                                   # waits on a queued run with no limit, and ends itself): live, never idle, whatever the output age
@@ -158,6 +159,12 @@ done
 # the week to 2026-11-06.
 : "${FLEET_SHARED_RED_BRANCHES:=3}"
 : "${FLEET_SHARED_RED_MIN:=120}"
+# Tests (ERE over the test name) whose red is by design the branch's own change, so the same test red
+# on several branches is each branch's own work and makes no SHARED row. NetProtocolTests fails on any
+# branch that changes the wire shape (a unity-core pin bump does) until that branch appends the hash the
+# failure prints (playground docs/operations/dedicated-server.md): on 2026-12-03 agents 53, 55 and 58
+# each bumped the pin, and the SHARED row sent all three to a tooling item (ar-7454). Empty: off.
+: "${FLEET_SHARED_RED_OWN=(^|\.)NetProtocolTests\.TheWireShapeMatchesTheProtocol(\(|$)}"
 # Run names (ERE) of the dispatched workflows that gate a PR (gate_ci). Tests is unity-core-playground's
 # pool gate, `Tests (affected)` from ci-gate.sh; a dispatched Multi, Shots or tour is not a merge gate,
 # and counting one held ready PRs at CI red.
@@ -211,15 +218,22 @@ done
 # local gate writes the first; pool-test-failures sync writes the runner pool's from its artifacts.
 TEST_FAILURES="${UNITY_TEST_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/test-failures.tsv}"
 POOL_FAILURES="${UNITY_POOL_FAILURES:-${XDG_STATE_HOME:-$HOME/.local/state}/unity-test-runs/pool-failures.tsv}"
-LEDGER="${FLEET_SHEPHERD_DIR:-$HOME/.agent/shepherd}"
+# shellcheck source=../lib/agent-store.sh
+. "$SESSIONS_BIN/../lib/agent-store.sh"   # store_dir, store_root: each store below
+# LEDGER, the shepherd's, and PARKED_DIR: claude-acct park writes one file per tmux session whose
+# claude it exited to save usage. Such a session has no claude, so agent-panel cannot list it; the
+# pass lists it from here.
+# shellcheck source=../lib/shepherd-stores.sh
+. "$SESSIONS_BIN/../lib/shepherd-stores.sh" || exit 2
 STATE_FILE="${FLEET_STATE_FILE:-${XDG_STATE_HOME:-$HOME/.local/state}/fleet/state.json}"
 # shellcheck source=../lib/ask-store.sh
 . "$SESSIONS_BIN/../lib/ask-store.sh"
-ASK_ROOT="$(ask_root)"
+ASK_ROOT="$(ask_root)" || exit 2
 # The agent store: store-sync commits and pushes it every 15 minutes, so a file a session wrote
 # there (a lesson, a plan, its wind-down note) is never unlanded work. Counting it held finished
 # sessions STALLED and kept them on the pace target (2026-11-19).
-AGENT_STORE="${AGENT_STORE_DIR:-$HOME/.agent}"
+AGENT_STORE="$(store_root)"
+PLANS_STORE="$(store_dir plans)" || exit 2   # canonical_plan: the home of every plan a session copy points at
 # The notes vault is the second store-sync store (`store-sync --store notes`), landed the same way.
 NOTES_STORE="${NOTES_DIR:-$HOME/.notes}"
 # The kind registry fleet-dispatch routes by: a kind whose `exit` is doc+ask finishes on a doc and an
@@ -227,9 +241,6 @@ NOTES_STORE="${NOTES_DIR:-$HOME/.notes}"
 KINDS="${DISPATCH_KINDS:-$HOME/.config/fleet-dispatch/kinds.json}"
 # A session working a queue item is named by that item's `session:` (<server>:<tmux session>, a
 # bare name on this server); its "<project>: <slug>" is shown so the shepherd knows what it works.
-# claude-acct park writes one ledger per tmux session whose claude it exited to save usage.
-# Such a session has no claude, so agent-panel cannot list it; the pass lists it from here.
-PARKED_DIR="${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"
 # Labels say what git, gh and the transcript cannot: a human's `manual` (the shepherd
 # leaves that session alone and never closes it; `label self` cannot set it), a session's own
 # `stay` on the human's order to stay open (wind-down step 0, coordinate; it keeps until quiet
@@ -313,7 +324,9 @@ declare -A PARK_PANES=()
 # manual, or it is stay or chat and quiet under FLEET_CHAT_CLOSE_H, a prompt in its pane, a turn under way, unlanded
 # work) or until one named step (close its item); otherwise it closes once quiet FLEET_IDLE_CLOSE_MIN.
 # The three work-left steps also set `left`, the blocker that holds the session, which fleet-shepherd
-# nudges a DONE or LANDED row on. Open plan phases hold nothing: once the window is gone,
+# nudges a DONE or LANDED row on; only-item names a park in review, not a close, for an item watch_wait_text
+# reads as waiting on its watch, since agent-land and move done refuse it while the watch trips.
+# Open plan phases hold nothing: once the window is gone,
 # fleet-dispatch reap files them (reconcile_plans), the one filer of a plan. A manual row always
 # keeps, `--self` too: the human set it and only the human ends it (asked 2026-11-20, ar-4124). A stay
 # row asked by `--self` reads quiet 0 mid-turn and keeps, so past the timer the shepherd's typed close
@@ -333,7 +346,9 @@ CLOSE_JQ='
     | ($other | map(select(test("dirty file|not on the default branch|(^|: )PR ([^ /]+/[^ /]+)?#[0-9]+ open|commits after merged PR")))[0])
       as $unlanded
     | ($other | map(select(test("is running here$|^nightly red after PR")))[0]) as $held
-    | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $open_items
+    | ([$other[] | capture("^its item (?<s>[^ ]+) is still open with every phase done or queued$").s]) as $close_items
+    | [$other[] | capture("^its item (?<s>[^ ]+) waits until watch (?<w>[^ ]+) reads OK, every phase done or queued$")] as $probe_items
+    | ($close_items + [$probe_items[].s]) as $open_items
     | (($open_items | length) > 0 and ($open_items | length) == ($other | length)) as $only_item
     | (if .bucket == "PARKED" then (.idle_min // 0) else $quiet end) as $quiet
     | if .bucket == "PARKED" and ($unlanded or $held or ((.blockers // []) | any(test("^(open ask |[0-9]+ open ask)")))) then {verdict: "keep", why: "parked: its claude is gone, work is left here"} # step:parked
@@ -348,7 +363,8 @@ CLOSE_JQ='
       elif (.bucket == "WORKING" or (.bucket == "NEEDS" and ((.reason // "") | endswith("carrying on")))) # step:working
         and ($me | not) then {verdict: "keep", why: "working"}
       elif $unlanded then {verdict: "keep", why: "land it: \($unlanded)", left: $unlanded} # step:unlanded
-      elif $only_item then {verdict: "after", why: "close its item \($open_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued", left: $other[0], items: $open_items} # step:only-item
+      elif $only_item then {verdict: "after", why: (([(if ($close_items | length) > 0 then "close its item \($close_items | join(", ")) (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet)" else empty end), # step:only-item
+          ($probe_items[] | "park its item \(.s) in review (agent-queue move \(.s) review; the shepherd parks it once quiet): its watch \(.w) still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK")] | join("; ")) + ": every phase is done or queued"), left: $other[0], items: $open_items}
       elif $held then {verdict: "keep", why: "work left here: \($held)", left: $held} # step:held
       elif .wake then {verdict: "keep", why: "it wakes itself: \(.wake) (CronDelete, TaskStop or ScheduleWakeup stop ends it once the work is done)"} # step:scheduled
       elif ($me | not) and $quiet < $idle_close then {verdict: "after", why: "quiet \($quiet)m of \($idle_close)m"} # step:quiet

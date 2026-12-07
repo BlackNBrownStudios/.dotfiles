@@ -5,9 +5,10 @@ Description=Start a fleet-dispatch kick when work is queued, a slot frees or a h
 # the writers are listed in .local/src/fleet-dispatch/docs/contract.md (kick). Each write starts one
 # `fleet-dispatch kick`, the fast start-only path. PathChanged= is an edge: systemd stops watching while the
 # kick runs and does not look again when it stops, so a write that lands mid-run is dropped here and the kick
-# runs another round while the wake file moved (cmd_kick, KICK_ROUNDS). PathExists= would look again, but it
-# re-fires on every stop, a busy loop when the kick's ExecCondition skips it (paused, not the lease holder).
-# The 15-minute `fleet-dispatch run` (agentctl-fleet-dispatch.timer) catches what the rounds missed.
+# runs another round while the wake file moved (cmd_kick, KICK_ROUNDS); when it stops, its ExecStopPost starts
+# it again for a write it never read (dispatch_rewake, agentctl@fleet-dispatch-kick.service.d/rewake.conf).
+# PathExists= would look again, but it re-fires on every stop, a busy loop when the kick's ExecCondition skips
+# it (paused, not the lease holder).
 # The unit is a generated agentctl runner (agents/fleet-dispatch-kick.conf), a singleton: on a machine
 # that does not hold the fleet lease its ExecCondition skips the start.
 [Path]

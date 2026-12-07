@@ -911,6 +911,52 @@ runtime_dir() {
   assert_equal "${output##*all }" "$n_with"
 }
 
+# add_submodule <repo> <path> - a gitlink: a nested repo with a file and a subdirectory.
+add_submodule() {
+  local d="$1/$2"
+  mkdir -p "$d/bin"
+  git -C "$d" init -q
+  printf 'readme\n' > "$d/README"
+  printf 'x\n' > "$d/bin/x"
+  git -C "$d" add . && git -C "$d" -c user.email=t@example.com -c user.name=tester commit -qm sub
+  git -C "$1" add -- "$2" 2>/dev/null
+  assert_equal "$(git -C "$1" ls-files -s -- "$2" | cut -d' ' -f1)" '160000'
+}
+
+@test "a submodule stow laid out per file is MIRROR, and --apply makes it one directory link" {
+  # `stow --no-folding` lays a gitlink out file by file, and its .git link is a gitfile read from
+  # the wrong place: the installer's stow did it to ~/.local/src/gungan (ar-6981).
+  world
+  add_submodule "$PUB" .local/src/sub
+  for p in README bin/x .git; do link ".local/src/sub/$p" "$PUB"; done
+  mkdir -p "$HOME/.local/src/sub/ci"
+  ln -s ../../../../.dotfiles/.local/src/sub/ci/gone "$HOME/.local/src/sub/ci/gone"
+  run "$DEPLOY" --check
+  assert_failure
+  assert_output --regexp 'MIRROR +public +\.local/src/sub +served by .*per-file links'
+  run "$DEPLOY" --apply
+  assert_success
+  assert_equal "$(readlink "$HOME/.local/src/sub")" '../../.dotfiles/.local/src/sub'
+  assert_equal "$(cat "$HOME/.local/src/sub/bin/x")" 'x'
+}
+
+@test "a directory at a submodule path holding a file or a foreign link is refused, and kept" {
+  world
+  add_submodule "$PUB" .local/src/sub
+  link .local/src/sub/README "$PUB"
+  printf 'mine\n' > "$HOME/.local/src/sub/notes"
+  run "$DEPLOY" --apply
+  assert_failure
+  assert_output --partial 'SKIP  .local/src/sub'
+  assert_equal "$(cat "$HOME/.local/src/sub/notes")" 'mine'
+  rm "$HOME/.local/src/sub/notes"
+  ln -s ../../../elsewhere "$HOME/.local/src/sub/other"
+  run "$DEPLOY" --apply
+  assert_failure
+  assert_output --partial 'SKIP  .local/src/sub'
+  [ -L "$HOME/.local/src/sub/other" ] || fail 'the foreign link was removed'
+}
+
 # ── refusals ─────────────────────────────────────────────────────────────────
 
 @test "a path deployed by BOTH repos is a hard error, not a precedence rule" {

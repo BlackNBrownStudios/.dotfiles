@@ -1,9 +1,11 @@
-// Unit tests for the Intake panel under Daily's outbox (.local/src/agent-web/static/triage.js), run by
+// Unit tests for Flow's inbox panel (.local/src/agent-web/static/triage.js, `#flow/inbox`), run by
 // `node --test` from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm
 // context; the DOM, fetch, prompt and confirm are stubs. What the review holds is
 // hub_core::intake_review and what each button runs is action_table's intake rows, both tested in
-// Rust; this checks the page draws the server's lines, gates each action on its line, and that every
-// button posts its action-table row with the params that row takes.
+// Rust; this checks the page draws the server's page of lines on the shared table (its view keys
+// under `i` in the read, the summary's headers and bar), gates each action on its line, that every
+// button posts its action-table row with the params that row takes, and that a project's inbox
+// switch posts Settings' writer.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -17,21 +19,40 @@ const el = () => new Proxy({}, {
 });
 const on = {};
 const panel = Object.assign(el(), { innerHTML: "", addEventListener: (ev, f) => { (on[ev] ??= []).push(f); } });
-const doc = { getElementById: (id) => (id === "o-intake" ? panel : el()), addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
+// The listeners sit on the Flow tab; the panel is what triRender paints.
+const flow = Object.assign(el(), { addEventListener: (ev, f) => { (on[ev] ??= []).push(f); } });
+const doc = { getElementById: (id) => (id === "q-inbox" ? panel : id === "flow" ? flow : el()), addEventListener() {}, createElement: el, body: el(), querySelector: el, querySelectorAll: () => [], activeElement: null };
+const NOW = Math.floor(Date.now() / 1000);
 
+const LINES = [
+  { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", source: "human", since: NOW - 3 * 3600, held: null, hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
+  { from: "outbox", raw: "- new idea", text: "new idea", source: "capture", since: null, held: null, hash: null, says: null, off: false },
+  { from: "agent-runtime", lane: "human", raw: "- [ ] P6 review", text: "P6 review", source: "follow-up", since: NOW - 600, held: "left: needs a human call", hash: "abcdefabcd", says: "skip", off: false },
+  { from: "game", lane: "human", raw: "- jump", text: "jump", source: "red", since: null, held: "inbox off", hash: null, says: null, off: true },
+  { from: "agent-runtime", lane: "agent", raw: "- an agent note", text: "an agent note", source: "human", since: null, held: "agent sheet", hash: null, says: null, off: true },
+];
+// hub_core::table's summary as agent-web sends it beside the page of rows.
+const col = (key) => ({ key, sort: "", next_sort: key, next_dir: "desc", role: key === "line" ? "lead" : "" });
+const TABLE = {
+  q: "", state: "", sort: "", dir: "", total: 5, shown: 5,
+  states: [{ name: "all", n: 5 }, { name: "waiting", n: 1 }, { name: "proposed", n: 1 }, { name: "held", n: 1, tone: "warn" }, { name: "off", n: 2 }],
+  columns: ["line", "project", "lane", "source", "since", "held", "answer"].map(col),
+  facets: [{ key: "lane", on: [], clear: "", values: [{ value: "human", n: 2, pct: 67, on: false, q: "lane:human" }] }],
+};
 const REVIEW = {
   runner_on: true,
   projects: ["agent-runtime", "dotfiles", "game"],
   errors: [],
-  lines: [
-    { from: "outbox", raw: "- fix waybar chip", text: "fix waybar chip", hash: "0123456789", says: "file on dotfiles: fix(waybar): x", off: false },
-    { from: "outbox", raw: "- new idea", text: "new idea", hash: null, says: null, off: false },
-    { from: "agent-runtime", raw: "- [ ] P6 review", text: "P6 review", hash: "abcdefabcd", says: "skip", off: false },
-    { from: "game", raw: "- jump", text: "jump", hash: null, says: null, off: true },
+  inboxes: [
+    { profile: "home", project: "agent-runtime", lines: 1, off: false },
+    { profile: "home", project: "game", lines: 1, off: true },
   ],
+  rows: LINES,
+  table: TABLE,
+  live: ["0123456789", "abcdefabcd"],
 };
 
-let posts = [], prompts = [], asks = [];
+let posts = [], prompts = [], asks = [], reads = [];
 const ctx = vm.createContext({
   console, document: doc, window: { addEventListener() {} }, location: { reload() {} },
   setTimeout: () => 0, clearTimeout() {}, URLSearchParams,
@@ -39,17 +60,19 @@ const ctx = vm.createContext({
   confirm: (q) => { asks.push(q); return true; },
   fetch: async (path, opts) => {
     if (opts && opts.method === "POST") posts.push([path, JSON.parse(opts.body)]);
-    const body = path === "/api/outbox/review" ? REVIEW : { action: "x", output: "answer changed" };
+    else reads.push(path);
+    const body = path.startsWith("/api/outbox/review") ? REVIEW : { action: "x", output: "answer changed" };
     return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => body, text: async () => "" };
   },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "app.js", "outbox.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "md.js", "app.js", "table.js", "triage.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (code) => vm.runInContext(code, ctx);
+run("st.tab = 'flow'");
 
 async function shown() {
   run("tri.approved.clear(); tri.said = null;");
   await run("TRIAGE.show(), triRead()");
-  posts = []; prompts = []; asks = [];
+  posts = []; prompts = []; asks = []; reads = [];
   return panel.innerHTML;
 }
 // A click on the control drawn as data-t=t (data-i=i), as the panel's one listener gets it.
@@ -60,25 +83,72 @@ const click = async (t, i, extra = {}) => {
 };
 const row = (h, text) => h.split("<tr").find((r) => r.includes(text));
 
-test("each waiting line is a row with its source and kept answer, and the head says the runner", async () => {
+test("the inbox is the shared table: its bar, sortable headers, state tiles, and each line's project, source, age, why held and kept answer", async () => {
   const h = await shown();
-  assert.match(h, /<h2 class="sec" id="sec-outbox-intake">Intake <span class="n">4<\/span><\/h2>/);
-  assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on; inbox off: game; switches in <a class="wl" href="#settings\/intake">Settings<\/a>/);
+  assert.doesNotMatch(h, /<h2/, "the rail's panel head names it; the panel draws no head of its own");
+  assert.match(h, /<div data-tbl="i">/, "its view keys are the i-prefixed ones");
+  assert.match(h, /id="qi-q" data-tsearch placeholder="search, or project:dotfiles/, "a search box that takes key:value filters");
+  assert.match(h, /data-ts="held"[^>]*><span class="tl">held<\/span><span class="tv">1<\/span>/, "a state tile per chip");
+  for (const label of ["line", "project", "source", "age", "why held", "kept answer"]) assert.match(h, new RegExp(`title="sort by ${label}">${label}<`));
+  assert.match(h, /data-fkey="lane"/, "the undrawn lane column's facet is in the bar");
+  assert.doesNotMatch(h, /<table>|class="rec"/, "no bare table");
+  assert.match(h, /href="#sessions\/runners\/inbox-triage">inbox-triage<\/a>: on/);
   assert.match(h, /data-t="apply" disabled>Apply 0 approved</);
-  assert.match(row(h, "fix waybar chip"), /file on dotfiles: fix\(waybar\): x/);
-  assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a>/);
-  assert.match(row(h, "new idea"), /no kept answer yet: Propose keeps one/);
+  assert.match(row(h, "fix waybar chip"), /fix waybar chip<\/td><td><span class="muted">outbox<\/span><\/td><td>human<\/td><td>3h00m<\/td><td><\/td><td><div class="muted">file on dotfiles: fix\(waybar\): x<\/div>/);
+  assert.match(row(h, "P6 review"), /href="#projects\/agent-runtime">agent-runtime<\/a><\/td><td>follow-up<\/td><td>10m<\/td><td><span class="warn">left: needs a human call<\/span><\/td>/);
+  assert.match(row(h, "new idea"), /<td>capture<\/td><td>-<\/td>.*no kept answer yet: Propose keeps one/, "a line outside the log's window has no age");
+  assert.match(row(h, "jump"), /<td>red<\/td><td>-<\/td><td><span class="warn">inbox off<\/span><\/td>/);
 });
 
-test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off line does nothing", async () => {
+test("a search, a tile or a sort reads the server's view under the i keys, and the URL keeps it", async () => {
+  await shown();
+  // A view change starts its read; the read after it is the one in force once it settles.
+  run("tri.view({ q: 'project:dotfiles source:red' })");
+  await run("triRead()");
+  assert.equal(reads.at(-1), "/api/outbox/review?iq=project%3Adotfiles+source%3Ared");
+  assert.match(run("st.views.flow"), /iq=project%3Adotfiles\+source%3Ared/);
+  run("tri.view({ s: 'held' })");
+  await run("triRead()");
+  assert.equal(reads.at(-1), "/api/outbox/review?iq=project%3Adotfiles+source%3Ared&is=held");
+  run("st.views.flow = ''");
+});
+
+test("an approval outlives a view change while its line still waits, and goes once it does not", async () => {
+  await shown();
+  await click("approve", 0, { checked: true });
+  assert.match(panel.innerHTML, /Apply 1 approved/);
+  REVIEW.live = ["abcdefabcd"];
+  try {
+    await run("triRead()");
+    assert.match(panel.innerHTML, /Apply 0 approved/, "pruned by live, not by the rows on screen");
+  } finally { REVIEW.live = ["0123456789", "abcdefabcd"]; }
+});
+
+test("each listed project's #inbox/off switch posts Settings' writer and reads again", async () => {
+  const h = await shown();
+  assert.match(h, /data-t="inbox" data-p="home\/agent-runtime" data-v="off"[^>]*>agent-runtime on<\/button>/);
+  assert.match(h, /data-t="inbox" data-p="home\/game" data-v="on"[^>]*>game <span class="warn">off<\/span><\/button>/);
+  assert.match(h, /every project in <a class="wl" href="#flow\/gates">Flow, intake<\/a>/);
+  await click("inbox", 0, { dataset: { t: "inbox", p: "home/game", v: "on" } });
+  assert.deepEqual(posts, [["/api/settings/project", { profile: "home", name: "game", field: "inbox", value: "on" }]]);
+  assert.match(panel.innerHTML, /game inbox on\./);
+});
+
+test("a line acts only as far as it can: no kept answer moves or drops, an inbox-off or agent-sheet line only drops", async () => {
   const h = await shown();
   const kept = row(h, "fix waybar chip"), bare = row(h, "new idea"), inbox = row(h, "P6 review"), off = row(h, "jump");
   assert.doesNotMatch(kept, /disabled/);
   assert.match(bare, /data-t="file" data-i="1" disabled/);
   assert.match(bare, /data-t="move" data-i="1" aria-label="move to"><option value="">Move to...<\/option><option value="agent-runtime">/);
-  assert.doesNotMatch(inbox, /data-t="move"|data-t="drop"/, "notes outbox move|drop take outbox lines only");
-  assert.match(off, /inbox off: no sweep reads game/);
+  assert.doesNotMatch(inbox, /data-t="move"/, "notes outbox move takes outbox lines only");
+  assert.match(inbox, /data-t="drop" data-i="2">Drop</, "a project line drops through its sheet");
+  assert.match(off, /inbox off: no sweep reads it/);
   assert.match(off, /data-t="approve" data-i="3" aria-label="approve" disabled/);
+  assert.match(off, /data-t="drop" data-i="3">Drop</, "a drop needs no sweep");
+  const agent = row(h, "an agent note");
+  assert.match(agent, /agent sheet: no sweep reads it/);
+  assert.match(agent, /data-t="sheet" data-i="4" disabled/);
+  assert.match(agent, /data-t="drop" data-i="4">Drop</);
 });
 
 test("approved lines apply together through intake-apply, after its one ask", async () => {
@@ -92,7 +162,7 @@ test("approved lines apply together through intake-apply, after its one ask", as
   assert.match(panel.innerHTML, /answer changed/);
 });
 
-test("File as, Dup of and Skip change the kept answer; an empty answer to Dup or Skip runs nothing", async () => {
+test("File as, Dup of, Skip and To sheet change the kept answer; an empty answer to Dup or Skip runs nothing", async () => {
   await shown();
   ctx.answer = "fix(waybar): stale chip #low";
   await click("file", 0);
@@ -101,9 +171,11 @@ test("File as, Dup of and Skip change the kept answer; an empty answer to Dup or
   await click("skip", 0);
   ctx.answer = "said twice";
   await click("skip", 2);
+  await click("sheet", 2);
   assert.deepEqual(posts, [
     ["/api/action/intake-change", { target: "0123456789", action: "file", rows: "fix(waybar): stale chip #low" }],
     ["/api/action/intake-change", { target: "abcdefabcd", action: "skip", why: "said twice" }],
+    ["/api/action/intake-change", { target: "abcdefabcd", action: "file", lane: "human" }],
   ]);
   assert.deepEqual(asks, [], "intake-change asks nothing");
 });
@@ -125,10 +197,23 @@ test("Move and Drop route an outbox line by its raw words through notes outbox",
   assert.equal(sel.value, "", "the picker resets for the next move");
 });
 
+test("Drop takes a project's line out through inbox-drop, with its project and the sheet's lane", async () => {
+  await shown();
+  ctx.answer = "row ar-1 done";
+  await click("drop", 2);
+  ctx.answer = "";
+  await click("drop", 4);
+  assert.deepEqual(posts, [
+    ["/api/action/inbox-drop", { target: "- [ ] P6 review", project: "agent-runtime", lane: "human", why: "row ar-1 done", confirm: true }],
+    ["/api/action/inbox-drop", { target: "- an agent note", project: "agent-runtime", lane: "agent", why: "", confirm: true }],
+  ]);
+  assert.match(prompts[0], /from agent-runtime's inbox\?/);
+});
+
 test("Propose runs the dry run, and a part the review could not read says so above the rows", async () => {
   await shown();
   await click("propose");
   assert.deepEqual(posts, [["/api/action/intake-propose", { confirm: true }]]);
-  run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); triRender();`);
-  assert.match(panel.innerHTML, /<div class="err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
+  run(`tri.data = Object.assign({}, tri.data, { errors: ["agentctl-inbox-triage --report --json: no such command"] }); tri.render();`);
+  assert.match(panel.innerHTML, /<div class="kb-card err">not read: agentctl-inbox-triage --report --json: no such command<\/div>/);
 });

@@ -21,12 +21,12 @@ const kbUi = (() => {
     `<details${cls ? ` class="${cls}"` : ""}${o.k ? ` data-k="${esc(o.k)}"` : ""}${o.id ? ` id="${esc(o.id)}"` : ""}${o.attrs || ""}${o.open ? " open" : ""}>` +
     `<summary${o.sum || ""}>${summary}</summary>${inner}</details>`;
 
-  // An error block: msg (text) in the error hue. card sizes it as a card, tag "span" draws it
-  // inline, id keeps an empty one as a live region, cls adds classes. An empty msg draws the
-  // empty block.
+  // An error block: msg (text) in the error hue. card sizes it as a kb-card (components.css),
+  // tag "span" draws it inline, id keeps an empty one as a live region, cls adds classes. An
+  // empty msg draws the empty block.
   const errPanel = (msg, o = {}) => {
     const tag = o.tag || "div";
-    return `<${tag} class="${[o.cls, o.card && "card", "err"].filter(Boolean).join(" ")}"${o.id ? ` id="${esc(o.id)}"` : ""}>${esc(msg || "")}</${tag}>`;
+    return `<${tag} class="${[o.cls, o.card && "kb-card", "err"].filter(Boolean).join(" ")}"${o.id ? ` id="${esc(o.id)}"` : ""}>${esc(msg || "")}</${tag}>`;
   };
 
   // A table cell's text at most two lines (ui.md rule 9), the whole of it (full, text) on hover.
@@ -41,9 +41,10 @@ const kbUi = (() => {
 
   // A record list as a table: each row is its cells (html), the first the lead, or {cells, cls}
   // for a row that carries a class. Cells are drawn as sent (wrap one in clamp2 or rec2 to cut it),
-  // and one renderer means no page hand-builds a <ul> of sentences.
-  const tblRec = (rows, cls = "") =>
-    `<table class="rec${cls ? ` ${cls}` : ""}">${rows.map((r) => {
+  // and one renderer means no page hand-builds a <ul> of sentences. `head`, when given, is the
+  // column names (text, escaped) over the rows, for a list whose cells do not name themselves.
+  const tblRec = (rows, cls = "", head = null) =>
+    `<table class="rec${cls ? ` ${cls}` : ""}">${head ? `<tr>${head.map((h) => `<th>${esc(h)}</th>`).join("")}</tr>` : ""}${rows.map((r) => {
       const cells = Array.isArray(r) ? r : r.cells;
       return `<tr${r.cls ? ` class="${r.cls}"` : ""}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
     }).join("")}</table>`;

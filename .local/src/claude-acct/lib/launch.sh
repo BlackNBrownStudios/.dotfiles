@@ -55,15 +55,16 @@ cmd_link() {
     done < <(accounts)
 }
 
-# plans_store [--init]: Claude Code writes plans to ~/.claude/plans; the one store is
-# ~/.agent/plans/_live, which store-sync versions and carries to peers, and ~/.claude/plans is a
-# link to it. A project's entry in ~/.agent/plans/<project>/ is a relative link ../_live/<name>
+# plans_store [--init]: Claude Code writes plans to ~/.claude/plans; the one store is _live in the
+# plans store, which store-sync versions and carries to peers, and ~/.claude/plans is a
+# link to it. A project's entry in <plans store>/<project>/ is a relative link ../_live/<name>
 # (85-sync-plans.sh), so it resolves in every clone. A machine links only once _live exists,
 # which on a peer means git brought it; the first machine passes --init. Two machines each
 # creating _live would collide on every plan name in the merge.
 plans_store() {
-    local root="$HOME/.agent/plans" live main="$MAIN_DIR/plans" e f n parked
+    local root live main="$MAIN_DIR/plans" e f n parked
     local -a ents
+    root="$(store_dir plans --write)" || return 1
     live="$root/_live"
     if [[ "$(readlink "$main" 2>/dev/null)" != "$live" ]]; then
         if [[ ! -d "$live" ]]; then

@@ -42,11 +42,9 @@ mod live_plans;
 mod logging;
 mod md;
 mod meeting;
-mod migrate_rows;
 mod outbox;
 mod outbox_cmd;
 mod phone;
-mod playtest;
 mod project_space;
 mod project_sweep;
 mod project_tasks;
@@ -65,6 +63,7 @@ mod steps;
 mod summarize;
 mod sweep;
 mod tags;
+mod waiting;
 mod window;
 mod zettel;
 
@@ -192,10 +191,6 @@ enum Cmd {
         /// before or after the verb (`ptask <name> reopen --agent ...` parses too)
         #[arg(long, global = true)]
         agent: bool,
-        /// Act on the project's `playtest.md`: one row is one thing to play and check off.
-        /// Takes `list`, `done` and `drop` only: the lane is retired and nothing adds a row
-        #[arg(long, conflicts_with = "agent")]
-        playtest: bool,
         /// The query is one whole open task line, byte for byte (the `raw` field of
         /// `notes board --json`), not words from it. For a UI: a row edited since it was
         /// read matches nothing, so nothing is written and the exit is 1. Pass the line
@@ -211,8 +206,8 @@ enum Cmd {
     /// the board is one click away.
     Board {
         /// Print every open row of every project as JSON instead of writing the board:
-        /// the human and agent sheets' open-version rows and the playtest checks, across all
-        /// profiles. READ-ONLY. The feed the board UIs read; the row shape is in the README
+        /// the human and agent sheets' open-version rows, across all profiles. READ-ONLY. The
+        /// feed the board UIs read; the row shape is in the README
         #[arg(long, conflicts_with = "agent")]
         json: bool,
         /// With --json: the feed's `done` lists the rows closed in the last N days, the
@@ -279,7 +274,7 @@ enum Cmd {
     /// Keep an agent's nice-to-have in the project's `improvements.md`, never as a board row
     /// (the triager's `improvement` verdict). Writes only that file; `ideas.md` is the person's
     Improve(improve::Args),
-    /// The ingest record (`<state>/ingest.jsonl`) that the inbox status page shows
+    /// The chain event log (`<state>/ingest.jsonl`) that the inbox status page shows
     Ingest {
         #[command(subcommand)]
         sub: IngestCmd,
@@ -382,7 +377,9 @@ enum Cmd {
         #[arg(long, requires = "projects")]
         untyped: bool,
     },
-    /// What was written to which row, and by whom: today, or `--day` / `--days`
+    /// What was written to which row, and by whom: today, or `--day` / `--days`. This machine's
+    /// record plus the agent rows other hosts added or filed, from the synced intake ledger, which
+    /// keeps about a week: an older day shows this machine's rows only
     Log {
         /// One day, `YYYY-MM-DD`
         #[arg(long, conflicts_with = "days")]
@@ -480,21 +477,11 @@ struct ProjectsArgs {
     /// With --move: the destination profile
     #[arg(long, value_name = "PROFILE", requires = "move_project")]
     to_profile: Option<String>,
-    /// Remove the retired `#ai` tag from live project sheets (the lane is the agent
-    /// sheet now). Bare = every project in the profile; with a NAME = just that one.
-    /// Frozen versions/ notes keep their tags as history. Idempotent.
-    #[arg(long, value_name = "NAME", num_args = 0..=1, default_missing_value = "")]
-    retire_ai_tag: Option<String>,
-    /// Migrate every project sheet and agent board, in every profile, onto `## Tasks`
-    /// and the row grammar: ids, `#c` tags, no retired tags, done rows under `### Done`.
-    /// Exact duplicates are reported, never removed. Idempotent
-    #[arg(long)]
-    migrate_rows: bool,
     /// Sweep every project sheet and agent board, in every profile, into Now / Next up /
     /// Board (agent boards) / Backlog / Done, rolling closed rows past the `[sheet]` window into versions notes
     #[arg(long)]
     sweep: bool,
-    /// With --retire-ai-tag, --migrate-rows, --sweep or --backfill: report what would change and write nothing
+    /// With --sweep or --backfill: report what would change and write nothing
     #[arg(long)]
     dry_run: bool,
     /// With --release: step the patch (v0.1.2 -> v0.1.3). With no level the bump is
@@ -797,16 +784,12 @@ enum PtaskCmd {
         #[arg(long, value_name = "CHANNEL")]
         want: Option<String>,
         /// The writer this add is for (`plan` for a plan's phases, else a tool or runner name),
-        /// counted only when the process vouches for it: it labels the row's origin and spares a
-        /// hand session's tool triage's checks. It files nothing directly: an automated add other
-        /// than a hand session's or an ingest runner's goes to the outbox for inbox-triage (exit 4),
-        /// or, while inbox-triage is off, files itself under triage's gate and cap
+        /// counted only when the process vouches for it: it labels the row's origin, and a plan's
+        /// phase or a story row passes the gate and the cap by it. It files nothing directly: any
+        /// automated add but an intake runner's goes to the outbox for inbox-triage (exit 4), or,
+        /// while inbox-triage is off, files itself under triage's gate and cap
         #[arg(long, value_name = "NAME")]
         origin: Option<String>,
-        /// The shortlist ids a hand session read and found to be other work (comma-separated or
-        /// repeated). Its add exits 5 with the shortlist until every id shown is named here
-        #[arg(long, value_name = "IDS", value_delimiter = ',')]
-        checked: Vec<String>,
         /// Why the row has its priority: a slug of `priority-reasons.tsv`. It writes `#why/<slug>`
         /// and, when the text names no priority, the reason's own
         #[arg(long, value_name = "SLUG")]
@@ -868,6 +851,20 @@ enum PtaskCmd {
         /// The row's id, as `ar-142`
         id: String,
     },
+    /// Move the open row with this id to the other lane of the same project, keeping its id:
+    /// `agent` takes it off the human sheet (agent work), `human` puts it there (only the human
+    /// can do it). Not intake, so the intake hold does not gate it; `--agent` is not needed
+    Lane {
+        /// The lane it goes to
+        #[arg(value_parser = ["agent", "human"])]
+        to: String,
+        /// A detail line to add under the row as it moves (repeatable), such as the
+        /// `capability:` line saying why it is the human's
+        #[arg(long = "detail", value_name = "LINE")]
+        details: Vec<String>,
+        /// The row's id, as `ar-142`
+        id: String,
+    },
     /// Undo a false close: the closed row with this id back to todo, its done or drop stamp
     /// off the marker. A row already archived moves back onto its sheet. The id finds the row in
     /// either lane, so `--agent` is not needed
@@ -877,6 +874,17 @@ enum PtaskCmd {
         why: String,
         /// The row's id, as `ar-142`
         id: String,
+    },
+    /// An open row that is not work yet back to the project's `## Inbox` for the planner: its
+    /// text and details become an Inbox line ending `(was <id>)`, and the row is dropped
+    /// `moved: inbox (<why>)`. Refuses a started row and a row with open children
+    Unfile {
+        /// What the row needs before it is work (it goes in the drop stamp)
+        #[arg(long, value_name = "WHY")]
+        why: String,
+        /// The row: its id, as `ar-142`, or words from it
+        #[arg(required = true, num_args = 1..)]
+        query: Vec<String>,
     },
     /// Add or take hashtags off the first matching open task (before its marker). A release
     /// tag is refused: move, promote and demote own it
@@ -975,8 +983,11 @@ enum PtaskCmd {
         #[arg(required = true, num_args = 1.., allow_hyphen_values = true)]
         text: Vec<String>,
     },
-    /// Turn each list waiting in `## Inbox` into one line per ask. A triage sweep's first step
-    Split,
+    /// With no id: turn each list waiting in `## Inbox` into one line per ask (a triage sweep's
+    /// first step). With an id: close that open row `dropped: split -> <ids>` and write the
+    /// `--as` rows in its place, in one write, each with `#from/<id>` and the parent's `#of/`;
+    /// each must pass the ready check, and the intake hold and cap pass them (`notes-cap-split`)
+    Split(project_tasks::SplitArgs),
     /// List the open epics on the human sheet, whichever release they aim at (TSV, as `list`)
     Epics,
     /// List the lines waiting in `## Inbox`, oldest first (TSV `path<TAB>line<TAB>text`)
@@ -1044,7 +1055,7 @@ enum IngestCmd {
     /// made (agent-queue's `item-*`, fleet-dispatch's promote, dispatch and settle steps, agent-land's `merged` and `land-failed`,
     /// claude-acct's `parked` and `unparked`). A pair the stage registry does not name is refused (stages::check_write). An empty flag value is no value.
     Record(Box<RecordArgs>),
-    /// Append the queue-item events of a fleet worker's record (JSONL on stdin) this record lacks,
+    /// Append the events of a fleet worker's record (JSONL on stdin) this record lacks,
     /// word for word once, then print the newest instant the input carried (fleet-dispatch's
     /// next read of that worker starts there)
     Import,
@@ -1383,55 +1394,6 @@ fn main() -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    fn ptask(args: &[&str]) -> Result<playtest::Op> {
-        let argv = ["notes", "ptask", "demo", "--playtest"].iter().chain(args);
-        match Cli::try_parse_from(argv).expect("parses").cmd {
-            Cmd::Ptask { sub, exact, .. } => playtest_op(sub, exact),
-            _ => unreachable!(),
-        }
-    }
-
-    #[test]
-    fn playtest_takes_three_verbs_and_refuses_the_rest() {
-        assert!(matches!(ptask(&[]), Ok(playtest::Op::List)));
-        assert!(matches!(ptask(&["list"]), Ok(playtest::Op::List)));
-        assert!(matches!(
-            ptask(&["done", "--proof", "pr:7", "arena"]),
-            Ok(playtest::Op::Done { .. })
-        ));
-        assert!(matches!(
-            ptask(&["drop", "--why", "cut", "arena"]),
-            Ok(playtest::Op::Drop { .. })
-        ));
-        for bad in [
-            &["start", "arena"][..],
-            &["sweep"],
-            &["promote", "arena"],
-            &["edit", "arena", "--text", "x"],
-            &["list", "--all"],
-            &["add", "arena"],
-            &["add", "--to", "v1.0.0", "arena"],
-            &["add", "--detail", "why", "arena"],
-        ] {
-            let e = ptask(bad).err().expect("refused").to_string();
-            assert!(
-                e.contains("--playtest takes list, done and drop only"),
-                "{bad:?}: {e}"
-            );
-        }
-        // the add flags the lane had are gone: clap refuses them
-        let argv = ["notes", "ptask", "demo", "add", "--pr", "7", "x"];
-        assert!(Cli::try_parse_from(argv).is_err());
-    }
-
-    #[test]
-    fn playtest_and_agent_are_exclusive() {
-        assert!(
-            Cli::try_parse_from(["notes", "ptask", "demo", "--playtest", "--agent", "list"])
-                .is_err()
-        );
-    }
 
     #[test]
     fn agent_parses_after_the_verb() {

@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage, the outbox and the area passes: routing, --watch, #ask lines, --retag, --size and --link.
+# agentctl-inbox-triage, the outbox and the area passes: routing, --watch, #ask lines, --retag and --link.
 # One of the tests/integ/inbox_triage/*.bats files, split so CI shards can spread them; the fixtures and setup they share are in common.bash beside it.
 # shard-seconds: 60 (estimated by test share of the old inbox_triage.bats; tests/shard.sh reads it until main's table lists this file)
 
@@ -74,17 +74,44 @@ ask_stub() {
   assert_output --partial 'why: no open row zz-9'
 }
 
-@test "outbox: the model routes a line to its project, flags it for a plan, and a dup joins the open row's project" {
+@test "outbox: a line naming asks of one project moves there with no model; asks on two projects, a session's line or no ask go to the model (ar-7529)" {
+  sheet '' ''
+  mkdir -p "$HOME/.agent/asks/other" "$HOME/.agent/asks/scratch" "$HOME/.agent/asks/nowhere"
+  for a in other/gbLMPs other/AF8i7p scratch/suqc44 nowhere/Zq81xw; do printf 'id: %s\nproject: %s\n' "${a#*/}" "${a%/*}" >"$HOME/.agent/asks/$a.md"; done
+  outbox '- [ ] Wear the EPOC X headset: gbLMPs and AF8i7p. One wear covers both.\n- [ ] both gbLMPs and suqc44 wait on it\n- [ ] fix(asks): the card for gbLMPs reads wrong #from/agent-7\n- [ ] only Zq81xw, whose project is no board\n- [ ] a plain line, no ask here\n'
+  answer '{"n": 1, "action": "skip", "why": "not now"}'
+  run "$TRIAGE"
+  assert_success
+  # The line on one project's asks is that project's inbox line now; the rest reach the model from the outbox.
+  # (prompt.1.txt: the first call; a second asks again the lines the reply did not answer.)
+  p1="$NOTES_FIXTURE/prompt.1.txt"
+  grep -q '^[0-9]*\. \[other\] Wear the EPOC X headset: gbLMPs and AF8i7p' "$p1" || fail "$(cat "$p1")"
+  ! grep -qF '[outbox] Wear the EPOC' "$p1" || fail "the moved line reached the model from the outbox"
+  for t in 'both gbLMPs and suqc44' 'fix(asks): the card for gbLMPs' 'only Zq81xw' 'a plain line'; do
+    grep -qF "[outbox] $t" "$p1" || fail "not routed by the model: $t: $(cat "$p1")"
+  done
+  run cat "$HOME/.notes/outbox.md"
+  refute_output --partial 'EPOC X'
+  assert_output --partial 'both gbLMPs and suqc44'
+  run jq -r 'select(.action == "moved") | .why' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output --partial 'names an ask on other'
+}
+
+@test "outbox: the model routes a line to its project, leaves one that needs a plan in that project's Inbox, and a dup joins the open row's project" {
   sheet '' '- [ ] fix(ui): the menu flickers <!-- id:sc-4 -->\n'
   outbox '- [ ] other needs a whole brand kit\n  logo, colours, a font\n- [ ] the menu flickers again\n- [ ] a line for nowhere\n'
-  answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "project": "other", "plan": true}' \
+  answer '{"n": 1, "action": "file", "rows": ["feat(brand): a brand kit #size/l"], "project": "other", "lane": "agent", "plan": true}' \
     '{"n": 2, "action": "dup", "id": "sc-4", "project": "other"}' \
     '{"n": 3, "action": "file", "rows": ["chore(x): nowhere #size/s"], "project": "nowhere"}'
   run "$TRIAGE"
   assert_success
-  assert_output --partial 'moved 2 from the outbox, filed 2, left 0, refused 1'
-  grep -qE 'feat\(brand\): a brand kit #size/l #plan .*id:ot-1' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  grep -qx '  logo, colours, a font' "$PROJ/other/README.md" || fail "the details did not travel: $(cat "$PROJ/other/README.md")"
+  assert_output --partial 'moved 2 from the outbox, filed 1, left 1, refused 1'
+  assert_output --partial 'other: left in the inbox for the planner: other needs a whole brand kit'
+  # no row on any board: the planner files it once it is planned
+  ! sed -n '/^## Tasks/,$p' "$PROJ/other/README.md" | grep -q 'brand kit' || fail "a plan line reached the board: $(cat "$PROJ/other/README.md")"
+  run notes ptask other inbox --json
+  assert_success
+  [ "$(jq -r '.[] | select(.text == "other needs a whole brand kit") | .details | join("|")' <<<"$output")" = 'logo, colours, a font' ] || fail "the line or its details did not reach the Inbox: $output"
   grep -qx '  was: the menu flickers again' "$SHEET" || fail "$(cat "$SHEET")"
   run cat "$HOME/.notes/outbox.md"
   assert_output --partial '- [ ] a line for nowhere'
@@ -92,45 +119,58 @@ ask_stub() {
   refute_output --partial 'flickers'
   run jq -r '[.action, .from, .to, .text] | join(" ")' "$HOME/.local/state/notes/ingest.jsonl"
   assert_line 'moved outbox other other needs a whole brand kit'
-  assert_line 'filed other other other needs a whole brand kit'
+  refute_line --regexp '^filed .*brand kit'
   assert_line 'moved outbox scratch the menu flickers again'
   assert_line 'dup scratch scratch the menu flickers again'
   assert_line --regexp '^refused outbox  a line for nowhere'
+  run jq -r 'select(.action == "left") | [.from, .text, .why] | join(" | ")' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_line --regexp '^other \| other needs a whole brand kit \| plan: lane agent; '
   grep -qx -- '--user start --no-block agentctl@inbox-plan.service' "$NOTES_FIXTURE/systemctl.log" || fail "the planner was not started"
+  # the planner owns the line now: the next sweep does not ask it again
+  rm -f "$NOTES_FIXTURE/model.log"
+  run "$TRIAGE"
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/model.log" ] || fail "a line left for the planner was asked again: $(cat "$NOTES_FIXTURE/prompt.txt")"
 }
 
-@test "outbox: the person's own #plan and #go reach the row when the model drops them; a plain line gets neither" {
+@test "outbox: the person's own #plan leaves the line in the Inbox even when the model drops it; a plain line is filed with no #plan" {
   sheet '' ''
   outbox '- [ ] other needs a logo #plan #go\n- [ ] other needs a font\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a logo #size/m"], "project": "other", "plan": false}' \
     '{"n": 2, "action": "file", "rows": ["feat(brand): a font #size/s"], "project": "other", "plan": false}'
   run "$TRIAGE"
   assert_success
-  grep -qE 'feat\(brand\): a logo #size/m #plan #go .*id:ot-' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
+  assert_output --partial 'filed 1, left 1'
+  run notes ptask other inbox --json
+  assert_success
+  jq -e 'any(.[]; .text | test("other needs a logo #plan"))' <<<"$output" >/dev/null || fail "the #plan line left the Inbox: $output"
+  ! sed -n '/^## Tasks/,$p' "$PROJ/other/README.md" | grep -q 'a logo' || fail "a #plan line reached the board: $(cat "$PROJ/other/README.md")"
+  # negative control: the plain line is a row, and triage tags no row #plan or #go
   run grep 'a font' "$PROJ/other/README.md"
   assert_success
   refute_output --partial '#plan'
   refute_output --partial '#go'
 }
 
-@test "outbox: a plan only the model asked for gets #go, so only the person's own #plan holds the row for review" {
+@test "outbox: a plan the model asked for, by its flag or by #plan in its row, leaves the line in the Inbox too; no row gets #plan" {
   sheet '' ''
-  outbox '- [ ] other needs a logo\n- [ ] other needs a font #plan\n- [ ] other needs a color\n'
+  outbox '- [ ] other needs a logo\n- [ ] other needs a font\n- [ ] other needs a color\n'
   answer '{"n": 1, "action": "file", "rows": ["feat(brand): a logo #size/m"], "project": "other", "plan": true}' \
-    '{"n": 2, "action": "file", "rows": ["feat(brand): a font #size/s"], "project": "other", "plan": true}' \
+    '{"n": 2, "action": "file", "rows": ["feat(brand): a font #size/s"], "project": "other", "plan": false}' \
     '{"n": 3, "action": "file", "rows": ["feat(brand): a color #size/s #plan"], "project": "other", "plan": false}'
   run "$TRIAGE"
   assert_success
-  grep -qE 'feat\(brand\): a logo #size/m #plan #go .*id:ot-' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  # a #plan the model wrote into its row text, with plan false, is the model's too
-  grep -qE 'feat\(brand\): a color #size/s #plan #go .*id:ot-' "$PROJ/other/README.md" || fail "$(cat "$PROJ/other/README.md")"
-  # negative control: the person's own #plan, with no #go, is theirs to review
-  run grep 'a font' "$PROJ/other/README.md"
-  assert_output --partial '#plan'
+  assert_output --partial 'filed 1, left 2'
+  run notes ptask other inbox --json
+  assert_success
+  jq -e '[.[].text] | index("other needs a logo") and index("other needs a color")' <<<"$output" >/dev/null || fail "$output"
+  run cat "$PROJ/other/README.md"
+  refute_output --partial '#plan'
   refute_output --partial '#go'
+  assert_output --regexp 'feat\(brand\): a font #size/s'
 }
 
-@test "outbox: the routing prompt names the homes and the shared-code rule, as --backlog does" {
+@test "outbox: the routing prompt names the homes and the shared-code rule" {
   echo '{"trackers": {"scratch": {"code": "sc"}, "other": {"code": "ot", "repo": "scratch"}}}' >"$PROJECT_MAP_FILE"
   sheet '' ''
   outbox '- [ ] other needs a logo\n'
@@ -230,8 +270,9 @@ ask_stub() {
   assert_success
   run grep -F '1. [outbox] the menu flickers' "$NOTES_FIXTURE/prompt.txt"
   assert_output '1. [outbox] the menu flickers (asked before: the lines written beside it went to other and scratch)'
-  run jq -r 'select(.action == "left") | .near' "$HOME/.local/state/notes/ingest.jsonl"
-  assert_output $'scratch,other\nother,scratch'
+  # the seeded line is years past KEEP_DAYS, so this append prunes it: the new record carries near
+  run jq -rs 'map(select(.action == "left")) | last | .near' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output 'other,scratch'
 }
 
 @test "outbox: a line goes where its own words point, over its neighbours' project; empty or unknown own leaves project (negative controls)" {
@@ -500,18 +541,6 @@ ask_stub() {
   refute_line --regexp 'roll the credits .*#of/'
 }
 
-@test "--backlog: a rewrite may carry a new epic, filed #new before the row goes under it" {
-  systems ui
-  sheet '' '- [ ] pause menu #low <!-- id:sc-1 -->\n'
-  answer '{"n": 1, "action": "rewrite", "row": "feat(ui): a pause menu with resume and quit #size/m", "epic": "epic(ui): a pause menu mid-match"}'
-  run "$TRIAGE" --backlog --project scratch
-  assert_success
-  grep -qx 'scratch: ui' "$NOTES_FIXTURE/prompt.txt" || fail "the systems never reached the model"
-  run tasks
-  assert_output --regexp 'epic\(ui\): a pause menu mid-match .*#new.*id:sc-2'
-  assert_output --regexp 'feat\(ui\): a pause menu with resume and quit .*#of/sc-2.*id:sc-1'
-}
-
 @test "--backlog --priority: each untagged row gets the model's priority through ptask tag, a tagged row is not asked, a bad answer writes nothing" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the save is slow <!-- id:sc-4 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #low <!-- id:sc-7 -->\n- [ ] the menu flickers #requested #v0.2.0 <!-- id:sc-5 -->\n'
@@ -612,32 +641,14 @@ ask_stub() {
   [ ! -e "$NOTES_FIXTURE/model.log" ]
 }
 
-@test "--backlog --size: each row with no points gets the model's points and their size band, a pointed row or an epic is not asked, an off-scale answer writes nothing" {
-  export INBOX_SIZE_CMD=model-stub
-  sheet '' '- [ ] epic(ui): menus #epic <!-- id:sc-3 -->\n- [ ] the save is slow #size/s <!-- id:sc-4 -->\n- [ ] the menu flickers <!-- id:sc-5 -->\n- [ ] the jump is floaty <!-- id:sc-6 -->\n- [ ] the logo #pts/2 #size/s <!-- id:sc-7 -->\n  - [ ] a child step <!-- id:sc-8 -->\n'
-  # rows reach the model in sheet order: sc-4, sc-5, sc-6; a second answer for n 1 is ignored
-  answer '{"n": 1, "pts": 5}' '{"n": 1, "pts": 1}' '{"n": 2, "pts": 13}' '{"n": 3, "pts": 4}'
-  CLAUDE_CODE_SESSION_ID=feedface0123 AGENT_CALLER_FAKE='{"kind":"machine"}' run "$TRIAGE" --backlog --size --project scratch
-  assert_success
-  assert_output --partial 'size: scored 2, left 1, refused 0'
-  run notes log --json --action tagged
-  assert_equal "$(jq -sc 'map([.id, .by])' <<<"$output")" '[["sc-4","inbox-size"],["sc-5","inbox-size"]]'
-  refute grep -q 'logo\|epic(ui)\|child step' "$NOTES_FIXTURE/prompt.txt"
-  grep -q 'should be split' "$NOTES_FIXTURE/prompt.txt" || fail "the rubric never reached the model"
-  run tasks
-  assert_output --regexp 'the save is slow #pts/5 #size/m <!-- id:sc-4 -->'
-  refute_output --partial 'slow #size/s'
-  assert_output --regexp 'the menu flickers #pts/13 #size/l <!-- id:sc-5 -->'
-  assert_output --regexp '\[ \] the jump is floaty <!-- id:sc-6 -->'
-}
-
-# NEGATIVE CONTROL: --size with --priority would run two passes' writes under one name; refused.
-@test "--size without --backlog, or with --priority, is refused and asks no model" {
-  run "$TRIAGE" --size
+# NEGATIVE CONTROL: the rewrite and size passes are retired (inbox-backlog, inbox-size), so each is refused and asks no model.
+@test "the retired passes are refused: a plain --backlog and --size" {
+  run "$TRIAGE" --backlog
   assert_failure 2
-  assert_output --partial '--size goes with --backlog'
-  run "$TRIAGE" --backlog --size --priority
+  assert_output --partial '--backlog goes with --priority or --link'
+  run "$TRIAGE" --backlog --size
   assert_failure 2
+  assert_output --partial 'unknown argument: --size'
   [ ! -e "$NOTES_FIXTURE/model.log" ]
 }
 

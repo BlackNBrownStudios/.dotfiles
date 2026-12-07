@@ -72,12 +72,8 @@ load_ask() {
   done < "$1"
 }
 
-# path of an ask id, searching every project dir; prints nothing if not found
-find_ask() {
-  local id="$1" f
-  f="$(find "$ASKS_ROOT" -mindepth 2 -maxdepth 2 -name "${id}.md" -print -quit 2>/dev/null)"
-  [ -n "$f" ] && printf '%s\n' "$f"
-}
+# path of an ask id, searching every project dir; prints nothing if not found (ask-store.sh)
+find_ask() { ask_file "$1"; }
 
 # queue_changed: the queue's one change signal. fleet-state.path watches this file, so a post,
 # answer or cancel refreshes the fleet state document (and the phone) within seconds, not at
@@ -133,10 +129,6 @@ ask_files() {
 # drop_arm <file>: the ask is not armed any more, and keeps no answer to assume.
 drop_arm() { drop_field "$1" assume_at assume_answer "${@:2}"; }
 
-# session_transcript <claude session>: its transcript file. Accounts share the transcripts, so
-# any copy will do.
-session_transcript() { ls "$HOME"/.claude*/projects/*/"$1".jsonl 2>/dev/null | awk 'NR==1'; }
-
 # session_resumable <session id>: claude --resume can open it, because it has a Claude
 # transcript. A headless run that owns an ask under another harness's id (a Codex thread) has
 # none, so nothing offers to reopen it and its answer is given on the card.
@@ -184,10 +176,11 @@ session_alive() { live_session_alive "$1"; }
 # session_titles: Claude session ids on stdin -> "<id><TAB><title>", the newest titled registry
 # row per id. The card's request line and the questions panel's rows both read it here.
 session_titles() {
-  local ids
+  local ids reg
   ids="$(grep . | sed 's/.*/"session_id":"&"/')"
   [ -n "$ids" ] || return 0
-  grep -hF -f <(printf '%s\n' "$ids") "$HOME"/.agent/sessions/*/sessions.jsonl 2>/dev/null |
+  reg="$(store_dir sessions)" || return 2
+  grep -hF -f <(printf '%s\n' "$ids") "$reg"/*/sessions.jsonl 2>/dev/null |
     jq -r 'select((.title // "") != "") | [.session_id, .title] | @tsv' 2>/dev/null |
     awk -F'\t' '{ t[$1] = $2 } END { for (s in t) print s "\t" t[s] }'
 }
@@ -235,15 +228,17 @@ named_options_into() {
   return 0
 }
 
-# word_in <word> <text>: true when <word> occurs in <text> as a whole word, as `grep -wF` reads
-# it: at some occurrence, the character on each side is not a letter, digit or underscore.
+# word_in <word> <text> [var]: true when <word> occurs in <text> as a whole word, as `grep -wF`
+# reads it: at some occurrence, the character on each side is not a letter, digit or underscore.
+# With <var>, the caller's variable of that name gets the offset of the first such occurrence
+# (picked_option reads the words before it).
 word_in() {
-  local w="$1" h="$2" off=0 rest pre i
+  local w="$1" h="$2" v="${3:-}" off=0 rest pre i
   [ -n "$w" ] || return 1
   while rest="${h:off}"; [[ "$rest" == *"$w"* ]]; do
     pre="${rest%%"$w"*}"; i=$((off + ${#pre}))
     { [ "$i" -eq 0 ] || [[ "${h:i-1:1}" != [[:alnum:]_] ]]; } &&
-      [[ "${h:i+${#w}:1}" != [[:alnum:]_] ]] && return 0
+      [[ "${h:i+${#w}:1}" != [[:alnum:]_] ]] && { [ -z "$v" ] || printf -v "$v" '%s' "$i"; return 0; }
     off=$((i + 1))
   done
   return 1

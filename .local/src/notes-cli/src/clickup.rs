@@ -69,9 +69,7 @@ fn priority_tag(word: &str) -> &'static str {
         .map_or(md::default_priority(), |(_, tag, _)| tag)
 }
 
-/// Parse the TSV cache. Phase 2 format is 4-col `id<TAB>priority<TAB>status<TAB>title`; a
-/// legacy 3-col `id<TAB>priority<TAB>title` line (written by a Phase-1 fetch) is still read,
-/// with an empty status. Blank/`#`-comment lines are skipped; a row missing the id or title is
+/// Parse the 4-col TSV cache, `id<TAB>priority<TAB>status<TAB>title`. Blank/`#`-comment lines are skipped; a row missing the id or title is
 /// dropped rather than injecting a malformed task. Tolerant by design — a separate tool writes it.
 fn parse_cache(text: &str) -> Vec<Ticket> {
     let mut out = Vec::new();
@@ -83,7 +81,6 @@ fn parse_cache(text: &str) -> Vec<Ticket> {
         let cols: Vec<&str> = line.splitn(4, '\t').collect();
         let (id, priority, status, title) = match cols.as_slice() {
             [id, priority, status, title] => (*id, *priority, *status, *title),
-            [id, priority, title] => (*id, *priority, "", *title), // legacy Phase-1 cache
             _ => continue,
         };
         let (id, title) = (id.trim(), title.trim());
@@ -380,20 +377,15 @@ mod tests {
     use crate::md::date as d;
 
     #[test]
-    fn parse_cache_reads_4col_and_legacy_3col() {
-        // 4-col (Phase 2) mixed with a legacy 3-col row; blank/comment/malformed dropped.
-        let tsv = "# header\n\nabc\thigh\tin progress\tWire pin-code flow\nleg\tlow\tLegacy 3-col\nnoTitle\tlow\tin progress\t\n\tlow\tin progress\tno id\n";
+    fn parse_cache_reads_4col_and_drops_the_rest() {
+        // Blank, comment, short and malformed lines are dropped; a 3-col line is not a ticket.
+        let tsv = "# header\n\nabc\thigh\tin progress\tWire pin-code flow\nshort\tlow\tno status\nnoTitle\tlow\tin progress\t\n\tlow\tin progress\tno id\n";
         let t = parse_cache(tsv);
-        assert_eq!(t.len(), 2);
+        assert_eq!(t.len(), 1);
         assert_eq!(t[0].id, "abc");
         assert_eq!(t[0].priority, "high");
         assert_eq!(t[0].status, "in progress");
         assert_eq!(t[0].title, "Wire pin-code flow");
-        // Legacy 3-col: status defaults empty, title is the 3rd column.
-        assert_eq!(t[1].id, "leg");
-        assert_eq!(t[1].priority, "low");
-        assert_eq!(t[1].status, "");
-        assert_eq!(t[1].title, "Legacy 3-col");
     }
 
     #[test]

@@ -44,7 +44,7 @@ load 'fleet_dispatch_run_trainee'
   export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0
   fleet_state 8
   d="$HOME/.local/state/agentctl/dispatch/trainee"; mkdir -p "$d"
-  local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"max_open":5,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
+  local s b it lane='{"candidates":[{"harness":"gotrain","model":"glm"}],"points":1,"review_batch":1,"reviewer":"opus","reviewer_model":"opus"'
   local fb=',"reviewer_fallback":{"harness":"codex","model":"sol"}'
   for s in w-1 w-2; do
     agent-queue add --project game --slug "$s" --tags tier1 "Fix the $s label #pts/1" >/dev/null
@@ -257,4 +257,94 @@ load 'fleet_dispatch_run_trainee'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'trainee floor: shut, infra: k3s nodes red'
   [ ! -e "$TRAINEE_DRY" ] || fail "a shut floor left the dry mark: $(cat "$TRAINEE_DRY")"
+}
+
+@test "trainee floor: the harness whose last trainee start is oldest walks the board first, not the first by name, and trainee-pool shows that order (ar-7624)" {
+  trainee_ready
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  fleet_state 8
+  # atrain sorts before gotrain by name and spends its own free source, as nim did before opencode-go.
+  harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
+  srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
+  TRAINEE_LANE=$(jq -c '.candidates += [{harness: "atrain", model: "glm"}]' <<<"$TRAINEE_LANE"); export TRAINEE_LANE
+  unset TRAINEE_TRIED TRAINEE_CONF
+  # No run logged: name order.
+  : > "$DISPATCH_LANE_RUNS"
+  LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
+  assert_output $'atrain\ngotrain'
+  # gotrain's last start is older: it walks first, against name order.
+  jq -nc '{ts: "2026-12-05T10:00:00+00:00", lane: "trainee", harness: "gotrain", item: "old-g"}, {ts: "2026-12-05T11:00:00+00:00", lane: "trainee", harness: "atrain", item: "old-a"}' > "$DISPATCH_LANE_RUNS"
+  LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
+  assert_output $'gotrain\natrain'
+  # Negative control: the same log with the times swapped puts atrain first again.
+  jq -nc '{ts: "2026-12-05T10:00:00+00:00", lane: "trainee", harness: "atrain", item: "old-a"}, {ts: "2026-12-05T11:00:00+00:00", lane: "trainee", harness: "gotrain", item: "old-g"}' > "$DISPATCH_LANE_RUNS"
+  LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
+  assert_output $'atrain\ngotrain'
+  # atrain started last and gotrain never: gotrain walks first. A run of another lane is no trainee start.
+  jq -nc '{ts: "2026-12-05T10:00:00+00:00", lane: "trainee", harness: "atrain", item: "old-a"}, {ts: "2026-12-05T12:00:00+00:00", lane: "sonnet", harness: "gotrain"}' > "$DISPATCH_LANE_RUNS"
+  LANE_RUNS=$DISPATCH_LANE_RUNS run trainee_harnesses
+  assert_output $'gotrain\natrain'
+  # One row the pool holds: the readout and the pass both give it to gotrain, and atrain finds none.
+  row game agent tr-one "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-one -->"
+  verdict game agent tr-one dispatch
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -cS '[.sources[].next[]] | map({(.harness): .id}) | add' <<<"$output")" '{"atrain":null,"gotrain":"tr-one"}'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'trainee floor: promoted row tr-one to queue item tr-one for gotrain'
+  refute_output --partial 'for atrain'
+}
+
+@test "trainee-pool: a harness the floor passes over takes no row in the readout, so the next harness shows it (ar-7624)" {
+  trainee_ready
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  fleet_state 8
+  harness_set '.harnesses.atrain = (.harnesses.gotrain + {source: "nim"})'
+  srcs go:ok:0.1 nim:ok:0.2 codex:ok:5
+  TRAINEE_LANE=$(jq -c '.candidates += [{harness: "atrain", model: "glm"}]' <<<"$TRAINEE_LANE"); export TRAINEE_LANE
+  : > "$DISPATCH_LANE_RUNS"
+  row game agent tr-one "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-one -->"
+  verdict game agent tr-one dispatch
+  # Negative control: atrain open walks first by name and shows the row.
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -cS '[.sources[].next[]] | map({(.harness): .id}) | add' <<<"$output")" '{"atrain":"tr-one","gotrain":null}'
+  # atrain's source shut, as agy's 5h window was on 2026-12-05: the floor skips it, and so does the readout.
+  src_shut nim 'nim: its 5h window at 76%'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -cS '[.sources[].next[]] | map({(.harness): .id}) | add' <<<"$output")" '{"atrain":null,"gotrain":"tr-one"}'
+  assert_equal "$(jq -r '.sources[].next[] | select(.harness == "atrain") | .why' <<<"$output")" 'atrain: nim: its 5h window at 76%'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool
+  assert_line '  atrain next: none, atrain: nim: its 5h window at 76%'
+}
+
+@test "trainee floor: a harness one of whose trainee routes the upstream refuses is shut, and trainee-pool shows its source shut with that why (ar-7867)" {
+  trainee_ready
+  export DISPATCH_TARGET_AWAY=6 DISPATCH_RED_FLOOR=0 DISPATCH_LOW_WATER=0 DISPATCH_LANE_RUNS="$SANDBOX/runs.jsonl"
+  fleet_state 8
+  : > "$DISPATCH_LANE_RUNS"
+  row game agent tr-go "- [ ] fix(menu): the pause menu title is wrong #pts/1 #high $T <!-- id:tr-go -->"
+  verdict game agent tr-go dispatch
+  # Negative control: both routes admit a start, so go is open and gotrain takes the row.
+  TRAINEE_CONF=$TRAINEE_LANE run ladder_open_why gotrain
+  assert_success
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .next[0].id]' <<<"$output")" '[true,"tr-go"]'
+  # Go's monthly limit spent, as on 2026-12-06: the source row still has room, its kimi route does not.
+  route_spent 'go (kimi)' 'go: the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h'
+  TRAINEE_CONF=$TRAINEE_LANE run ladder_open_why gotrain
+  assert_failure; assert_output 'gotrain: go: the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h'
+  assert_called 'claude-acct room --source go --model go (kimi)'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .why, .next[0].from]' <<<"$output")" \
+    '[false,"the upstream refuses go (kimi): its monthly usage limit is spent, resets in 11d 11h",null]'
+  # A source shut for its own reason keeps that why; the route's shows only on a source with room.
+  srcs go:max_live:0.1 codex:ok:5
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" trainee-pool --json
+  assert_success
+  assert_equal "$(jq -c '.sources[] | select(.name == "go") | [.room, .why]' <<<"$output")" '[false,"inside its max_live"]'
 }

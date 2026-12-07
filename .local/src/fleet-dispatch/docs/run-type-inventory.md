@@ -26,7 +26,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | File | Function | Kind | What it decides | Field | Phase |
 |---|---|---|---|---|---|
 | `.local/src/fleet-dispatch/canary-return.sh` | `canary_return` | branch | sends a canary item its pinned source holds back to its lane | item_match | ar-3981 |
-| `.local/src/fleet-dispatch/canary-return.sh` | `source_held_why` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
+| `.local/src/fleet-dispatch/canary-return.sh` | `route_held_why` | branch | a claude-cloud launcher has no route to ask, so its source is never held by a route | harnesses | keep |
 | `.local/src/fleet-dispatch/fleet-dispatch` | `(top)` | name | conf keys, state paths and jq defs that name a run type: CANARY_JQ and its share defs, the Codex, opencode and agy record paths, TRAINEE_DIR, the worker-verb list, and the DISPATCH_CONF_KEYS trainee and canary tuning keys | item_match | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `cmd_adopt_prs` | branch | a tier-3 land owner item for an adopted PR is set to agent claude | default | keep |
 | `.local/src/fleet-dispatch/lib/adopt.sh` | `own_parked_pr` | branch | reads the item's trainee field; a tier-3 land owner item is reset to agent claude | default | keep |
@@ -37,13 +37,15 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/core.sh` | `main` | name | the verbs trainee-pool, trainee-review, trainee-reject, trainee-patch, canary-close | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `cmd_kit` | branch | a worker's kit is claude, codex, opencode, agy and srt | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_prep` | branch | agy prepares its srt settings, the others a lane sandbox | harnesses | keep |
-| `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `harness_ready_why` | branch | a worker runs a run type with a ready_probe (its tools, command, timeout and messages are the profile's: codex login, agy usage and its model list), or a sandboxed opencode harness with a config_dir (read from the map) | ready_probe | done |
+| `.local/src/fleet-dispatch/lib/hosts.sh` | `here_harness_why` | branch | claude spends an account, not a source, so only another harness's source pins it to the host its login is on (claude-acct source-host) | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_agent` | branch | a cloud-ok or trainee-batch item has no agent pin; a trainee pass places on TRAINEE_HARNESS | harnesses | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_runs` | branch | a worker takes a launcher in its kit, and a non-claude harness by assignment | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_start_why` | branch | a worker runs an item only when its launcher is in the kit | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_takers` | branch | classes a host takes: canary and trainee | item_match | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `host_why` | name | the sentence lists the kit: claude, codex | host_tool | keep |
 | `.local/src/fleet-dispatch/lib/hosts.sh` | `stuck_on` | branch | a stuck run is a claude one with a session | liveness | keep |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_idle` | name | reads the canary top-up's idle stamp, `$DIR/canary-idle` | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `canary_top_up` | owner | tops the queue up with canary items for the lanes that have room | item_match | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_backfill_end` | branch | backfills end_reason on done items, leaving out the run types fleet-bench judges (judged_by) | end_reason | done |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `cmd_canary_close` | owner | closes a canary item by fleet-bench's verdict, or requeues an end its profile lists in outside_ends | judged_by | done |
@@ -58,6 +60,7 @@ The scan covers `.local/src/fleet-dispatch/fleet-dispatch`, `lib/*.sh` and the `
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_back` | branch | a ladder run sent back goes to claude | default | ar-3981 |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_counts` | branch | counts a harness's trainee and direct runs | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_open_why` | branch | a ladder opens only when lanes.yaml lists trainee candidates | item_match | keep |
+| `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_route_why` | branch | a harness is shut while a route of one of its lanes.yaml trainee models is refused | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `ladder_row_why` | branch | a canary, verify, validate or review item never takes a ladder run | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `live_canaries` | branch | selects the live items whose from is canary | item_match | keep |
 | `.local/src/fleet-dispatch/lib/ladder.sh` | `provider_hold_scan` | branch | a trainee or direct run that ended on the provider holds its harness | end_reason | ar-3981 |

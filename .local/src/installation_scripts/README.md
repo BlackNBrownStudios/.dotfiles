@@ -60,7 +60,7 @@ Every step of an installer's `install_all` belongs to a module (`step <module> <
 ./install.sh --without printing,mail    # full install minus these
 ```
 
-Opt-in modules (`INSTALL_OPTIONAL_MODULES` in `packages.conf`: music, streaming, avd, fingerprint, llm, fleet) only run when named. An unknown module name stops the install before anything runs. Running an OS script directly takes the same choices as env vars: `INSTALL_ONLY=music ./linux/install_arch.sh` (also `INSTALL_WITH`, `INSTALL_WITHOUT`, `INSTALL_MODE=list|dry-run`).
+Opt-in modules (`INSTALL_OPTIONAL_MODULES` in `packages.conf`: music, streaming, avd, fingerprint, llm, fleet, vm) only run when named. An unknown module name stops the install before anything runs. Running an OS script directly takes the same choices as env vars: `INSTALL_ONLY=music ./linux/install_arch.sh` (also `INSTALL_WITH`, `INSTALL_WITHOUT`, `INSTALL_MODE=list|dry-run`).
 
 New optional thing? Put its packages in `packages.conf` as `PACKAGES_<NAME>[_<OS>]`, write an `install_<name>` function in the OS installer, add `step <name> install_<name>` to `install_all`, and add the name to `INSTALL_OPTIONAL_MODULES` if it should be opt-in.
 
@@ -69,7 +69,7 @@ New optional thing? Put its packages in `packages.conf` as `PACKAGES_<NAME>[_<OS
 A machine that runs agent sessions is set up by one command, `fleet-node`, the one node definition:
 
 ```bash
-fleet-node install      # install.sh --yes --only base,fleet,dotfiles: claude, codex, opencode, pnpm and uv, the patched tmux, agent-panel, agent-web, the stowed dotfiles
+fleet-node install      # install.sh --yes --only base,fleet,dotfiles: claude, codex, opencode, pnpm and uv, the patched tmux, agent-panel, agent-web, the headless Firefox agent-web-shot drives, the stowed dotfiles
 fleet-node signin       # what only you can do here, one line each (a setup token per Claude account, gh, the private overlay, codex where the roster runs it)
 fleet-node ready        # can this peer hold the fleet lease: one line per need it lacks (each signin line, a dotfiles checkout behind origin/main or one that is shallow or fetches only some branches, a store remote it cannot reach, a home-k3s call the singleton lanes make that its kubeconfig may not, agent-web), nothing and exit 0 when none
 fleet-node ready claude # exit 0 once every Claude account has a token here; `fleet-dispatch kit` runs it, and a node that fails it drops claude from its kit and takes only the harnesses it still has

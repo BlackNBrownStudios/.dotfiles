@@ -675,16 +675,16 @@ ROWS
 
 @test "settings promote of a registry default opens the fixture's PR and then the registry's, and only the last ends the override" {
   promote_split
-  run "$ST" set queue.cap 40
+  run "$ST" set land.REVIEW_SHARE 20
   assert_success
-  run "$ST" promote queue.cap --dry-run
+  run "$ST" promote land.REVIEW_SHARE --dry-run
   assert_success
-  assert_line "tests/fixtures/settings/settings.json: queue.cap default 30 -> 40"
-  assert_line ".config/agentctl/settings.json: queue.cap default 30 -> 40"
-  run "$ST" promote queue.cap
+  assert_line "tests/fixtures/settings/settings.json: land.REVIEW_SHARE default 10 -> 20"
+  assert_line ".config/agentctl/settings.json: land.REVIEW_SHARE default 10 -> 20"
+  run "$ST" promote land.REVIEW_SHARE
   assert_success
   assert_output --partial "in 2 PR(s), https://example.test/pr/1 https://example.test/pr/2;"
-  pub="$SANDBOX/wts/pub-promote-queue-cap" priv="$SANDBOX/wts/priv-promote-queue-cap"
+  pub="$SANDBOX/wts/pub-promote-land-review-share" priv="$SANDBOX/wts/priv-promote-land-review-share"
   assert_equal "$(head -1 "$SANDBOX/gh/1")" "$pub"
   assert_equal "$(head -1 "$SANDBOX/gh/2")" "$priv"
   for wt in "$pub" "$priv"; do
@@ -692,19 +692,19 @@ ROWS
   done
   # the two halves stay byte for byte the same, with the new default
   cmp "$pub/tests/fixtures/settings/settings.json" "$priv/.config/agentctl/settings.json"
-  assert_equal "$(jq '.settings[] | select(.key == "queue.cap") | .default' "$priv/.config/agentctl/settings.json")" 40
-  grep -q "branch settings-promote-queue-cap of priv" "$SANDBOX/gh/1"
+  assert_equal "$(jq '.settings[] | select(.key == "land.REVIEW_SHARE") | .default' "$priv/.config/agentctl/settings.json")" 20
+  grep -q "branch settings-promote-land-review-share of priv" "$SANDBOX/gh/1"
   run grep -c "After deploy" "$SANDBOX/gh/1"
   assert_output 0
-  grep -qx "After deploy: settings end queue.cap" "$SANDBOX/gh/2"
+  grep -qx "After deploy: settings end land.REVIEW_SHARE" "$SANDBOX/gh/2"
   grep -q "It lands after https://example.test/pr/1" "$SANDBOX/gh/2"
 }
 
 @test "settings promote refuses a fixture that has drifted from the registry, before anything is cut" {
   promote_split
-  run "$ST" set queue.cap 40
+  run "$ST" set land.REVIEW_SHARE 20
   echo >> "$SANDBOX/pub/tests/fixtures/settings/settings.json"
-  run "$ST" promote queue.cap
+  run "$ST" promote land.REVIEW_SHARE
   assert_failure 1
   assert_output --partial "is not $SETTINGS_REGISTRY byte for byte"
   [ ! -e "$SANDBOX/wts" ]

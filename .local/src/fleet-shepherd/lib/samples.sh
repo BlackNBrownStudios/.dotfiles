@@ -146,7 +146,7 @@ takeover_sample() {
         n="$(awk -F'\t' -v b="$branch" '$1 == "close" && $2 == b { n++ } END { print n + 0 }' "$TAKEOVERS")"
         printf 'close\t%s\t%s\t%s\n' "$branch" "$now" "$sid" >> "$TAKEOVERS"
         cmd_log "takeover: $target: closed its window, quiet ${idle}m past its nudge; item $item takes branch $branch over (try $((n + 1)) of $FLEET_SHEPHERD_TAKEOVER_TRIES)" >/dev/null
-        acted=1
+        acted=$EPOCHSECONDS
         continue
       fi
       why="closing its window failed (exit $rc)"
@@ -161,7 +161,7 @@ takeover_sample() {
     | [.session_id, .target, .pane, ((.fact // "-") | tostring | gsub("[\t\n]"; " ")), ((.idle_min // 0) | floor),
        (.branch // "-"), (.cwd // "-"), (.dirty // "x"), (.item.slug // "-")]
     | map(tostring | if . == "" then "-" else gsub("[\t\n]"; " ") end) | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # close_items_sample: the only-item step's named step, done. A row whose only blocker is its own queue
@@ -171,7 +171,10 @@ takeover_sample() {
 # and never closed). Not manual (its verdict is keep, as is a fresh stay), not a worker's row (its queue is on its machine),
 # AGENT_QUEUE_START=0 (the shepherd starts nothing; the close still queues the rows after its item, pull_after). agent-queue refuses an item with a partial landing or
 # an open PR: that refusal is logged and left to the nudge and escalation, and tried again after FLEET_IDLE_CLOSE_MIN
-# (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it.
+# (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
+# item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
+# (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
+# item once the watch reads OK (ar-7901).
 close_items_sample() {
   local sid target slug out rc acted="" failed="$LEDGER/.item-close-failed"
   mkdir -p "$failed" 2>/dev/null
@@ -182,8 +185,14 @@ close_items_sample() {
     [ -z "$(find "$failed/$sid.$slug" -mmin "-$FLEET_IDLE_CLOSE_MIN" 2>/dev/null)" ] || continue
     rc=0; out="$(AGENT_QUEUE_START=0 agent-queue move "$slug" done --status ok --if running 2>&1)" || rc=$?
     case "$rc" in
-      0) acted=1; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
+      0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
+      6) rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
+         case "$rc" in
+           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, its watch still trips; reap closes it once the watch reads OK" >/dev/null ;;
+           3) ;;   # the item left running meanwhile: nothing to park
+           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug waits on its watch and could not be parked in review; the nudge carries it" >/dev/null ;;
+         esac ;;
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
     esac
@@ -192,7 +201,7 @@ close_items_sample() {
         and ((if .bucket == "PARKED" then (.idle_min // 0) else ([.idle_min // 0, .age_min // 0] | min) end) >= $idle)
         and all(.session_id, .target; type == "string" and . != "" and (test("[\t\n]") | not)))
     | . as $r | $r.close.items[] | [$r.session_id, $r.target, .] | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # close_page <sid> <target> <fact>: the page for a window close that failed. Once per session: nothing
@@ -282,7 +291,7 @@ close_sample() {
       wdc=("$wd"); [ "$host" = - ] || wdc=(sh -c 'exec "$HOME/.local/src/tmux/wind-down.sh" "$@"' wind-down)
       rc=0; pane_run "$host" "${wdc[@]}" close --server "$server" --pane "$pane" --sid "$sid" >/dev/null 2>&1 || rc=$?
       if [ "$rc" = 0 ]; then
-        acted=1
+        acted=$EPOCHSECONDS
         cmd_log "close: $target: closed its window, $how ($fact)" >/dev/null
       elif [ "$host" != - ] && [ "$rc" = 255 ]; then
         # ssh's own failure, not the close's: the next check tries again.
@@ -301,13 +310,13 @@ close_sample() {
     # into; nothing was typed, so the claim goes back and the next check types it.
     rc=0; pane_run "$host" agent-panel send --wait 0 --pane "$server/$pane" "$cmd" >/dev/null 2>&1 || rc=$?
     case "$rc" in
-      0) acted=1; cmd_log "close: $target $close: typed $cmd ($fact)" >/dev/null ;;
-      3) acted=1; cmd_log "close: $target $close: typed $cmd, but its Enter was not taken; the window close, ${FLEET_IDLE_CLOSE_MIN}m on if it is still due, carries it" >/dev/null ;;
-      "$EX_TEMPFAIL") fleet-sessions mark --release "$sid" && acted=1
+      0) acted=$EPOCHSECONDS; cmd_log "close: $target $close: typed $cmd ($fact)" >/dev/null ;;
+      3) acted=$EPOCHSECONDS; cmd_log "close: $target $close: typed $cmd, but its Enter was not taken; the window close, ${FLEET_IDLE_CLOSE_MIN}m on if it is still due, carries it" >/dev/null ;;
+      "$EX_TEMPFAIL") fleet-sessions mark --release "$sid" && acted=$EPOCHSECONDS
           cmd_log "close: $target $close: another send held its pane; the next check types it" >/dev/null ;;
       # ssh failed (255). A link dropped after the keys landed would see them typed twice, but by
       # then the pane is busy or gone, and the next check types only into an idle, empty prompt.
-      255) fleet-sessions mark --release "$sid" && acted=1
+      255) fleet-sessions mark --release "$sid" && acted=$EPOCHSECONDS
           cmd_log "close: $target $close: its machine did not answer over ssh; the next check types it" >/dev/null ;;
       *) cmd_log "close: $target $close: marked, but typing $cmd failed ($rc); the window close, ${FLEET_IDLE_CLOSE_MIN}m on if it is still due, carries it" >/dev/null ;;
     esac
@@ -318,7 +327,7 @@ close_sample() {
        ([(.blockers // [])[] | strings | capture("^open ask (?<id>[A-Za-z0-9_-]+)$").id] | join(",") | if . == "" then "-" else . end),
        ((.asks // 0) | floor)]
     | @tsv' "$STATE_FILE" 2>/dev/null)
-  [ -z "$acted" ] || fleet-sessions --write >/dev/null || true
+  [ -z "$acted" ] || state_refresh "$STATE_FILE" "$((acted + 1))" || true
 }
 
 # reopen_own_asks <sid> <ids|-> <asks>: set each of the session's open asks (comma separated) to
@@ -474,7 +483,7 @@ shared_quarantine() {
 
 # shared_owners <test>: what owns it, from the items in $active and the entries in $quarantine.
 shared_owners() {
-  jq -rn --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg t "${1%%(*}" --arg full "$1" --argjson q "${quarantine:-[]}" "$SHARED_OWNER_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_class <test>: the class a test method is in, parameters off; empty unless the name is
@@ -487,7 +496,7 @@ shared_class() {
 
 # shared_class_owners <class>: the live items that own a red in that class (SHARED_CLASS_JQ).
 shared_class_owners() {
-  jq -rn --arg c "$1" "$SHARED_CLASS_JQ" <<<"$active" 2>/dev/null
+  jq -rn --arg proj "$FLEET_SHARED_RED_PROJECT" --arg c "$1" "$SHARED_CLASS_JQ" <<<"$active" 2>/dev/null
 }
 
 # shared_sibling_owners <class> [<fact>]: the owners on record for the other live episodes of that
@@ -639,7 +648,7 @@ shared_sample() {
       fi
       out="$(agent-queue add --priority high --from shepherd --project "$FLEET_SHARED_RED_PROJECT" --tags '#size/s' \
         --slug "shared-red-$cm" --repeat --title "fix(test): $cm red on several branches at once" \
-        "$reason. One test red on several branches at once is a shared cause, not any one branch's work, and every branch gates again into it until it is owned. You own it: reproduce $test on a clean origin/main first. If it fails there, land a quarantine line for it in scripts/test/quarantine.txt (an expiry and this item's board row, docs/operations/ci.md rule 5) through a normal gate, then fix the cause and remove the line. If it passes on main, it is the branches' shared base (a pin, an asset): name it on the agent board and close this item." 2>&1)"
+        "$reason. One test red on several branches at once is a shared cause, not any one branch's work, and every branch gates again into it until it is owned. You own it: reproduce $test on a clean origin/main first. If it fails there, land a quarantine line for it in config/ci/quarantine.txt (an expiry and this item's board row, docs/operations/ci.md rule 5) through a normal gate, then fix the cause and remove the line. If it passes on main, it is the branches' shared base (a pin, an asset): name it on the agent board and close this item." 2>&1)"
       # A queued add prints `<state> <slug> -> <item file>`; a board-only one (agent-queue overflow_row)
       # `held <slug> -> <board>:<id>`, and that row owns the test until dispatch starts it. An `inboxed <slug>
       # -> inbox` add filed its row to the outbox and queued nothing, so it owns nothing: read as an item, it

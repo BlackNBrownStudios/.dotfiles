@@ -449,6 +449,29 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
   assert_equal "$(field a '.class|tojson')" '{"size":"m","kind":"fix"}'
 }
 
+@test "system: the area of the item's roadmap row goes on its session's row; a row with no area, a row off the roadmap and no item leave it null, and a re-observation keeps it" {
+  # NEGATIVE CONTROL: only a row with a well-formed `type(area):` prefix scopes a session; the rest
+  # read null (fleet-bench's _unscoped), never a role guessed from the item's type.
+  queue_stub
+  export SO_ROADMAP=roadmap-stub
+  printf '#!/usr/bin/env bash\n[ "$*" = "proj --json" ] || exit 9\necho %s\n' \
+    "'[{\"rows\":[{\"id\":\"r1\",\"size\":\"m\",\"kind\":\"fix\",\"area\":\"ci\"},{\"id\":\"r2\",\"size\":\"s\",\"kind\":\"untyped\",\"area\":\"\"}]}]'" > "$SANDBOX/bin/roadmap-stub"
+  chmod +x "$SANDBOX/bin/roadmap-stub"
+  {
+    jq -cn '{slug: "scoped", row: "proj:r1", type: "feat", sessions: "sess-a"}'
+    jq -cn '{slug: "bare", row: "proj:r2", type: "fix", sessions: "sess-b"}'
+  } > "$SANDBOX/items.jsonl"
+  run "$SUBJECT" run
+  assert_success
+  assert_equal "$(field a '.system|tojson')" '"ci"'
+  assert_equal "$(field b '.system|tojson')" 'null'
+  assert_equal "$(field c '.system|tojson')" 'null'
+  : > "$SANDBOX/items.jsonl"
+  run "$SUBJECT" run --all
+  assert_success
+  assert_equal "$(field a '.system|tojson')" '"ci"'
+}
+
 @test "projects: a session's queue items' projects count, so worst --project reaches a project that shares the checkout" {
   queue_stub
   # two items on one session (one in its own project, one empty, one absent) and a second sibling
@@ -725,29 +748,6 @@ langfuse: batch 3: 1 of 1 event(s) rejected (HTTP 200), first: e5 400 Invalid re
     so_forgejo_auth git.example.test/o/r; echo "rc=$? $SO_FORGEJO_ERR"' _ "$SANDBOX/bin/rbw-none"
   assert_output --partial 'rc=1 no token: FORGEJO_TOKEN unset'
   assert_output --partial 'rbw forgejo_repo_admin unread, git.example.test/o/r unread'
-}
-
-@test "so_forgejo_git_env: a worker's git answers a listed Forgejo host with the bot token, and never stores it" {
-  unset FORGEJO_TOKEN GIT_CONFIG_COUNT
-  # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
-  printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
-  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
-  fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
-  # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
-  run bash -c '. "$SO_LIB_DIR/session-outcomes.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'
-  assert_output n=unset
-  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
-  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=kept
-  . "$SO_LIB_DIR/session-outcomes.sh"
-  SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env
-  run fill git.example.test
-  assert_success
-  assert_line password=worker-tok
-  run fill other.example.test # a host not listed never gets it
-  assert_failure
-  printf 'protocol=https\nhost=git.example.test\nusername=token\npassword=worker-tok\n\n' | git credential approve
-  [ ! -e "$SANDBOX/creds" ] || fail "the token was saved to the store"
-  assert_equal "$(git config user.name)" kept
 }
 
 @test "pruned transcript writes prs null and prs_merged null, not [] and 0; queue landed PR still counts" {

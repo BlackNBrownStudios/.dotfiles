@@ -306,11 +306,25 @@ declare_game_in_hub() {
   make_repo
   mkdir -p "$HOME/.local/state/wt"
   ln -s "$$" "$HOME/.local/state/wt/new-repo.lock"
-  run "$WT" new -c "$MAIN"
+  WT_LOCK_WAIT=0 run "$WT" new -c "$MAIN"
   assert_failure
   assert_output --partial 'already preparing a worktree for repo'
   [ ! -d "$WT_ROOT/repo-agent-1" ] || fail "cut a worktree while another new held the lock"
   [ -L "$HOME/.local/state/wt/new-repo.lock" ] || fail "removed a lock it did not own"
+}
+
+@test "new waits for a live holder of this repo's lock and cuts its worktree once that holder exits (ar-1282)" {
+  # Dispatch starts items in parallel, so two starts in one repo meet this lock; the second used to die.
+  # The holder is a child that exits by itself well inside the wait, so the outcome does not depend on timing.
+  make_repo
+  mkdir -p "$HOME/.local/state/wt"
+  sleep 2 &
+  local holder=$!
+  ln -s "$holder" "$HOME/.local/state/wt/new-repo.lock"
+  WT_LOCK_WAIT=60 run "$WT" new -c "$MAIN"
+  assert_success
+  assert_equal "${lines[-1]}" repo-agent-1
+  ! kill -0 "$holder" 2>/dev/null || fail "new went ahead while the holder was still alive"
 }
 
 @test "new takes over a lock whose holder is dead, and releases its own on exit" {

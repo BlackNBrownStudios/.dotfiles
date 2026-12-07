@@ -24,9 +24,7 @@
 #                   The one parser: fleet-bench, lib/watch-item.sh, fleet-dispatch and fleet-shepherd
 #                   read a red's watch through it.
 #
-# Readers: fleet-bench; agentctl-inbox-triage, whose plain --backlog pass leaves these rows
-# alone, since a rewritten prefix is a row fleet-bench can neither refresh nor close (ar-2482: 54
-# rows lost theirs on 2026-11-15); and fleet-dispatch, whose skip exits leave a keyed row's lane to
+# Readers: fleet-bench; and fleet-dispatch, whose skip exits leave a keyed row's lane to
 # fleet-triage triage's route (ar-6265). A new key shape in fleet-bench is added here;
 # tests/unit/fleet_bench/fleet_bench_triage_rows.bats checks each shape's key. The ERE is POSIX for bash =~ and also valid
 # for jq's test().

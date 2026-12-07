@@ -61,7 +61,7 @@ test("the table draws the server's rows, chips and dropdowns with no day heading
   assert.match(h, /data-tsort="when"/, "every column header sorts");
   assert.match(h, /value="actor:shepherd"/, "the query sits in the search box");
   assert.match(h, /data-fv="notify" value="actor:shepherd actor:notify"> <span>notify<\/span> <span class="n">1 \(50%\)<\/span>/, "the actors are a checklist, a tick adding to the pick");
-  assert.match(h, /data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">1</, "the state tiles carry the server's counts");
+  assert.match(h, /data-ts="failed"><span class="tl">failed<\/span><span class="tv">1</, "the state tiles carry the server's counts");
   assert.match(h, /<b>failed<\/b><\/td><td>high<\/td>/);
   assert.match(h, /title="2026-[^"]*Z"/, "the exact time is on the cell");
   assert.match(h, /agent-1 &lt;stalled&gt;/, "a row's text is escaped");
@@ -179,7 +179,8 @@ test("a failed read says so over the rows it could not replace", () => {
   fresh();
   ast.err = "502";
   run("ast.render()");
-  assert.match(box.innerHTML, /card err">502/);
+  assert.match(box.innerHTML, /<div id="actions-stale"><div class="kb-card err">Last read kept, not read again: 502<\/div><\/div>/);
+  assert.equal(box.innerHTML.match(/502/g).length, 1, "said once, above the rows, never again in the head");
   assert.match(box.innerHTML, /agent-1/);
 });
 
@@ -196,4 +197,26 @@ test("a triaged trip reads trigger -> triage -> fix, linking its item and PR", (
   assert.match(h, /<a class="tl" href="#flow\/ar-1">item<\/a>/, "the item opens its queue record");
   assert.match(h, /<a class="tl" href="https:\/\/github.com\/o\/r\/pull\/7" target="_blank" rel="noopener">PR<\/a>/);
   assert.match(h, /gate is red<\/td>/, "a trip the server did not join shows no triage line");
+});
+
+// actbar.js AB.bars holds one entry per bar ever drawn (a due line, an opened item), so a page left
+// open for days grows it. A page switch drops an idle bar no longer on the page, on the second
+// switch that finds it gone: a bar drawn into a paint not yet applied (a held paint) survives one.
+test("a page switch drops an idle action bar that is neither drawn nor in a held paint, and keeps a live, drawn or held one", () => {
+  const was = doc.querySelectorAll;
+  doc.querySelectorAll = (sel) => (sel === "[data-abar]" ? [{ dataset: { abar: "drawn" } }] : []);
+  try {
+    run(`AB.rows = [{ name: "x", label: "X", describe: "x", params: [{ name: "why", required: true }], confirm: "yes" }];
+      AB.bars = {}; AB.armed = {}; AB.vals = {}; AB.busy = {}; AB.msg = {};
+      ["gone", "armed", "typed", "drawn", "held"].forEach((k) => actBar(k, ["x"]));
+      AB.armed.armed = { name: "x", twice: false }; AB.vals.typed = { why: "a" };
+      PAINT_HELD.set({}, { html: '<div>' + actBar("held", ["x"]) + '</div>', open: null })`);
+    run("const rows = AB.rows; AB.rows = null; setTab('log', 'actions'); AB.rows = rows");
+    assert.ok(run("'gone' in AB.bars"), "before the rows are read nothing is dropped: a drawn part may hold no bar yet");
+    run("setTab('log', 'actions')");
+    assert.equal(run("Object.keys(AB.bars).sort().join()"), "armed,drawn,held,typed", "a switch drops the idle one");
+    // A bar a select is holding the paint of is shown when the select lets go, however many switches later.
+    run("setTab('log', 'actions'); setTab('log', 'actions')");
+    assert.ok(run("'held' in AB.bars"), "a held paint's bar keeps its entry");
+  } finally { doc.querySelectorAll = was; run("PAINT_HELD.clear(); AB.rows = null; AB.bars = {}; AB.armed = {}; AB.vals = {}"); }
 });

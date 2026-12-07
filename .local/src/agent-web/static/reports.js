@@ -11,7 +11,7 @@
 const REPORTS_REFRESH_MS = 60e3;
 const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/;
 // What an empty section says; a folded one with nothing in it is not drawn.
-const REPORTS_EMPTY = { needs: "Nothing needs you.", stream: "No reports today." };
+const REPORTS_EMPTY = { needs: "Nothing needs you.", stream: "No reports." };
 // data: the view; open: each fold's state; sel: the open report's id; body: the open report's body
 // html (or its read error) by id; marked: the ids a read was sent for; marks: bumped by each
 // mark-read, so a re-read sent before it never lands over the answer it gave.
@@ -24,7 +24,7 @@ const allReports = (d) => [...d.sections.flatMap((s) => s.rows), ...d.archive.fl
 
 function reportBody(r) {
   const b = rps.body[r.id];
-  const inner = !b ? `<div class="empty">reading</div>` : b.err ? readPanel(b.err) : `<div class="md">${b.html}</div>`;
+  const inner = !b ? `<div class="empty">reading</div>` : b.err ? errPanel(`Report ${NOT_READ}: ${b.err}`, { card: true }) : `<div class="md">${b.html}</div>`;
   return `<tr class="wdet"><td colspan="4">${inner}</td></tr>`;
 }
 
@@ -39,7 +39,7 @@ function reportRow(r) {
 
 // The head names each column's phone role, so table.js's tblStamp lays a row out as lead and glance.
 const REPORTS_HEAD = `<tr><th data-role="lead">report</th><th>from</th><th data-role="glance">state</th><th class="n" data-role="glance">when</th></tr>`;
-const reportTable = (rows) => `<table class="tbl rrep">${REPORTS_HEAD}${rows.map(reportRow).join("")}</table>`;
+const reportTable = (rows) => tblTable(REPORTS_HEAD, rows.map(reportRow), "rrep");
 
 // A section of Today: its head, its rows; Digests and Your notes start folded, and any fold stays
 // as the reader leaves it.
@@ -55,7 +55,7 @@ function reportSection(s) {
 // Today: the tiles and the moved line over Needs you, then each section in Today's group.
 function reportsToday(d) {
   const hue = (t) => (t.level === "warn" && t.n ? "var(--b-needs)" : "var(--c-other)");
-  const tiles = `<div class="tiles">${d.tiles.map((t) => tile(esc(t.label.toUpperCase()), t.n, hue(t))).join("")}</div>`;
+  const tiles = `<div class="kb-tiles">${d.tiles.map((t) => tile(esc(t.label), t.n, hue(t))).join("")}</div>`;
   const moved = d.moved ? `<div class="muted">${esc(d.moved)}</div>` : "";
   const sec = (id) => { const s = d.sections.find((x) => x.id === id); return s ? reportSection(s) : ""; };
   return innerWrap("reports", "needs", tiles + moved + sec("needs")) + innerWrap("reports", "stream", sec("stream")) +
@@ -75,16 +75,16 @@ function reportsArchive(d) {
 
 function renderReports() {
   const el = $("reports"), d = rps.data;
-  if (!d) { paint(el, innerStrip("reports") + readPanel(rps.err, "reading the reports"), rps.open); return; }
-  const needs = d.sections.find((s) => s.id === "needs");
-  paint(el, innerStrip("reports", [], { today: needs ? needs.rows.length : 0 }) + (rps.err ? readPanel(rps.err) : "") +
+  const head = pageHead("", "Reports");
+  if (!d) { paint(el, innerStrip("reports") + head + readPanel(rps.err, "reading the reports"), rps.open); return; }
+  paint(el, innerStrip("reports") + head + (rps.err ? readPanel(rps.err) : "") +
     reportsToday(d) + innerWrap("reports", "archive", reportsArchive(d)), rps.open);
   seekSection();
 }
 
 function reportsBadge() {
   const n = rps.data ? rps.data.unread : 0;
-  $("reports-badge").innerHTML = n ? `<span class="badge">${n}</span>` : "";
+  $("reports-badge").innerHTML = n ? `<span class="kb-badge">${n}</span>` : "";
 }
 
 // The URL is acted on when the tab is shown and when the first view arrives, never on a re-read,
@@ -97,6 +97,7 @@ const refreshReports = coalesce(async () => {
 });
 
 // A report's body, read once per open: the note's sections as the Daily tab's reader splits them.
+// A failed read is kept only to say why; the next open reads it again.
 async function readBody(r) {
   try {
     const v = await api("/api/focus?t=" + encodeURIComponent(r.target));
@@ -133,7 +134,7 @@ function openArg() {
   st.section = "r-" + r.id;
   const day = d.archive.find((x) => x.rows.some((y) => y.id === r.id));
   if (day) { rps.open["day:" + day.date] = true; innerGo("reports", "archive"); }
-  if (!rps.body[r.id]) readBody(r);
+  if (!rps.body[r.id] || rps.body[r.id].err) readBody(r);
   markRead(r);
 }
 

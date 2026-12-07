@@ -155,6 +155,8 @@ struct Rig {
     runs: std::sync::atomic::AtomicUsize,
     fail: std::sync::atomic::AtomicBool,
     with_memo: bool,
+    /// Offer itself as `Runner::shared`, so the memo reads its two lists on two threads.
+    shared: bool,
 }
 
 impl Rig {
@@ -182,6 +184,7 @@ impl Rig {
             runs: Default::default(),
             fail: Default::default(),
             with_memo,
+            shared: false,
         }
     }
 
@@ -213,21 +216,52 @@ impl Drop for Rig {
 const ONE: &str = r#"{"slug":"q","project":"dotfiles","state":"queued","task":"t"}"#;
 const STATS: &str = r#"{"since":"2026-11-21"}"#;
 
+/// What the rig's agent-queue prints for `argv`, its done items' task `task`.
+fn rig_answer(root: &Path, argv: &[String], task: &str) -> Result<String, String> {
+    match argv.get(1).map(String::as_str) {
+        // A done list: one item finished two days ago and one today, each under its day.
+        Some("list") if argv.iter().any(|a| a == "done") => Ok([(2, "old"), (0, "new")]
+            .map(|(n, slug)| {
+                let file = root.join(format!("queue/done/{}/{slug}.md", days_ago(n)));
+                serde_json::json!({"slug": slug, "state": "done", "task": task, "file": file})
+                    .to_string()
+            })
+            .join("\n")),
+        Some("list") => Ok(format!("{ONE}\n")),
+        Some("stats") => Ok(STATS.into()),
+        _ => Ok(String::new()),
+    }
+}
+
+/// The memo's background runner over a rig's store: its done items' task reads `again`, so a
+/// list shows which read it holds.
+struct Again {
+    root: PathBuf,
+    runs: std::sync::atomic::AtomicUsize,
+}
+
+impl Runner for Again {
+    fn run(&self, argv: &[String]) -> Result<String, String> {
+        self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        rig_answer(&self.root, argv, "again")
+    }
+}
+
 impl Runner for Rig {
     fn run(&self, argv: &[String]) -> Result<String, String> {
         self.runs.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
             return Err("agent-queue: store unreadable".into());
         }
-        match argv.get(1).map(String::as_str) {
-            Some("list") => Ok(format!("{ONE}\n")),
-            Some("stats") => Ok(STATS.into()),
-            _ => Ok(String::new()),
-        }
+        rig_answer(&self.root, argv, "t")
     }
 
     fn memo(&self) -> Option<&Memo> {
         self.with_memo.then_some(&self.memo)
+    }
+
+    fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+        self.shared.then_some(self as &(dyn Runner + Sync))
     }
 }
 

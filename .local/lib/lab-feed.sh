@@ -27,7 +27,6 @@
 #
 # Public API:
 #   lab_feed_fields <path>   one TSV line, 8 fields (below)
-#   lab_feed_gist   <path>   the joined one-line summary a project row carries
 #   lab_front_page <dir>     the file a project declares its stage on, from notes
 #   lab_head_tag <page> <vocab...>   the first head hashtag in a vocabulary
 #   lab_stages                the maturity ladder, from notes projects --stages
@@ -193,46 +192,6 @@ lab_feed_fields() {
 
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n' \
     "$tag" "${ship:-0}" "${tick:-0}" "${prs:-0}" "$next" "$status" "${date:-}" "${sdate:-}"
-}
-
-# lab_feed_gist <path> -> "shipped v1.10.0, 6 to ship, 18 open, 1 PR"
-#
-# Counted, not quoted, because this is one row: how many commits are waiting to ship,
-# how many tickets are in development, how many PRs are open. The detail is one
-# `enter` away.
-#
-# Silent for a project with no feed. The bridge used to put the STATUS block on this
-# row instead: prose an LLM writes and nothing refreshes. On the live board that read
-# `v1.8.15 live (2026-06-30)` for three weeks while the project shipped v1.10.0 and
-# opened v1.10.1 — a row that was not merely unhelpful but actively wrong.
-lab_feed_gist() {
-  local f tag ship tick prs plural="" out=""
-  f="$(_lf_feed_file "${1:-}")"
-  [ -n "$f" ] || return 0
-  # \037, not \t — see the field table. A project with no next-up item has two adjacent
-  # tabs, and IFS-whitespace would eat them both.
-  IFS=$'\037' read -r tag ship tick prs _ _ _ _ < <(lab_feed_fields "$1" | tr '\t' '\037')
-
-  # The plural is its own statement and never lives inside the assignment. Written as
-  # `${prs} PR$([ "$prs" -gt 1 ] && printf s)` it is a landmine that arms itself at
-  # exactly ONE open PR: the substitution exits 1, an assignment carries the status of
-  # its last substitution, and a caller running `set -e` then dies — printing NOTHING,
-  # so the row reads as "this project has no feed" rather than as an error.
-  #
-  # The three lines below are the same `A && B` shape and are safe, which is what makes
-  # this hard to see: -e is ignored for every command of an AND list EXCEPT the last, so
-  # a failing `[` short-circuits harmlessly while a failing ASSIGNMENT does not.
-  #
-  # Latent here only because its first caller never ran `set -e`. The identical idiom in
-  # the private regen-project-index.sh, which does, stalled agentctl@project-index for
-  # four days (2026-08-06..09) the moment a project reached exactly one open PR.
-  [ "${prs:-0}" -gt 1 ] && plural=s
-
-  [ -n "$tag" ] && out="shipped ${tag}"
-  [ "${ship:-0}" -gt 0 ] && out="${out:+$out, }${ship} to ship"
-  [ "${tick:-0}" -gt 0 ] && out="${out:+$out, }${tick} open"
-  [ "${prs:-0}" -gt 0 ] && out="${out:+$out, }${prs} PR${plural}"
-  printf '%s' "$out"
 }
 
 # lab_front_page <project-dir> -> the file the project declares ITSELF on.

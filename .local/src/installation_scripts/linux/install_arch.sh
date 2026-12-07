@@ -544,6 +544,76 @@ setup_fingerprint() {
     log_info "Fingerprint setup complete — see .config/fprintd/README.md"
 }
 
+# Host side of a Windows 11 VM (libvirt + virt-manager, swtpm for the TPM 2.0
+# Windows 11 requires, virtio-win drivers). Opt-in: --with vm. The Windows ISO,
+# the install and the license need a human, so they are a log_warn.
+VM_IMAGE_DIR=/var/lib/libvirt/images
+# On btrfs, copy-on-write fragments a qcow2 image under VM writes. +C only
+# applies to files created after it is set, so it goes on the empty dir.
+vm_image_dir_nodatacow() {
+    $SUDO mkdir -p "$VM_IMAGE_DIR"
+    if [[ "$(stat -f -c %T "$VM_IMAGE_DIR")" != btrfs ]]; then
+        log_info "$VM_IMAGE_DIR is not on btrfs; nodatacow not needed"
+    elif lsattr -d "$VM_IMAGE_DIR" 2>/dev/null | awk '{print $1}' | grep -q C; then
+        log_info "$VM_IMAGE_DIR already nodatacow"
+    elif [[ -n "$($SUDO ls -A "$VM_IMAGE_DIR")" ]]; then
+        log_warn "$VM_IMAGE_DIR has images already; +C would not cover them, leaving it"
+    else
+        $SUDO chattr +C "$VM_IMAGE_DIR"
+    fi
+}
+
+setup_windows_vm() {
+    log_section "Setting up a Windows VM host (libvirt + virt-manager)"
+
+    local pkg
+    for pkg in qemu-full edk2-ovmf libvirt virt-manager virt-install swtpm dnsmasq; do
+        install_pacman_package "$pkg"
+    done
+    install_aur_package "virtio-win"
+    # The install helpers only warn on failure (a qemu-full conflict with
+    # qemu-desktop, say), so stop here rather than report a host with no hypervisor.
+    local missing=()
+    for pkg in qemu-full edk2-ovmf libvirt swtpm virtio-win; do
+        pacman -Q "$pkg" &>/dev/null || missing+=("$pkg")
+    done
+    if (( ${#missing[@]} )); then
+        log_warn "Windows VM host not set up, missing: ${missing[*]}"
+        return 1
+    fi
+
+    $SUDO systemctl enable --now libvirtd.socket
+
+    # /etc/group, not this session's groups, so a re-run before re-login is a no-op.
+    if getent group libvirt | cut -d: -f4 | tr , '\n' | grep -qx "$USER"; then
+        log_info "$USER already in the libvirt group"
+    else
+        $SUDO usermod -aG libvirt "$USER"
+        log_warn "Added $USER to libvirt; log out and back in for virt-manager to use it without sudo"
+    fi
+
+    # The default NAT network ships defined but not autostarted.
+    if $SUDO virsh -c qemu:///system net-info default 2>/dev/null | grep -q '^Autostart: *yes'; then
+        log_info "libvirt default network already autostarts"
+    else
+        if $SUDO virsh -c qemu:///system net-autostart default; then
+            $SUDO virsh -c qemu:///system net-start default 2>/dev/null || true
+        else
+            log_warn "libvirt default network missing; see Troubleshooting in docs/operations/windows-vm.md"
+        fi
+    fi
+
+    vm_image_dir_nodatacow
+
+    if $SUDO virsh -c qemu:///system dominfo win11 &>/dev/null; then
+        log_info "win11 VM already defined"
+    else
+        log_warn "No win11 VM yet: download the Windows 11 ISO and run the virt-install command in docs/operations/windows-vm.md"
+    fi
+
+    log_info "Windows VM host ready - see docs/operations/windows-vm.md"
+}
+
 # Install Tailscale VPN
 install_tailscale() {
     log_section "Installing Tailscale VPN"
@@ -826,6 +896,17 @@ PY
     log_info "trader checks ready - see .config/trader-checks/README.md"
 }
 
+# Opt-in modules for one machine's hardware or work apps (packages.conf
+# INSTALL_OPTIONAL_MODULES); none runs unless named with --with or --only.
+workstation_steps() {
+    # Local models: Qwen on the NVIDIA card, d1 on the CPU
+    step llm         setup_local_llm
+    # Remote desktop (Azure Virtual Desktop via FreeRDP webview)
+    step avd         setup_freerdp_avd
+    step fingerprint setup_fingerprint
+    step vm          setup_windows_vm
+}
+
 install_all() {
     step base        create_directories
     # Before update_system: its -Syu may upgrade the running kernel
@@ -859,16 +940,11 @@ install_all() {
 
     step streaming   install_moonlight
 
-    # Local models: Qwen on the NVIDIA card, d1 on the CPU (opt-in: --with llm)
-    step llm         setup_local_llm
-
-    # Remote desktop (Azure Virtual Desktop via FreeRDP webview)
-    step avd         setup_freerdp_avd
+    workstation_steps
 
     step keyd        setup_keyd
     step powerkey    setup_power_key
     step journal     setup_journal
-    step fingerprint setup_fingerprint
     step tailscale   install_tailscale
 
     step desktop     install_gui

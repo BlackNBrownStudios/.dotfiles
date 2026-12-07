@@ -2,9 +2,12 @@
 //! (`~/.agent/holds`, `AGENT_HOLD_DIR`), for Alerts (one red row each) and Home's Needs you (the
 //! ones the human set). A standing hold is a resource hold, or any hold `by: human`, set
 //! `STANDING_SECS` ago or longer; a load hold (the shepherd lifts it) and a claim (it ends with its
-//! skill) never stand, and nor does a hold with an `until:` (every hold by: human has one since
-//! ar-6059): it ends on its own, so it never waits on the human. The rule is `agent-hold aged`'s, whose `hold-age` watch pages the same holds
+//! skill) never stand, and nor does a hold with an `until:`: it ends on its own, so it never waits
+//! on the human. A hold by: human with no until is one they set until released (ar-7723), so it
+//! stands only after `HUMAN_STANDING_SECS`, the week the plan names as its reminder. The rule is `agent-hold aged`'s, whose `hold-age` watch pages the same holds
 //! (ar-4645). A hold forgotten for days kept its resource from every session and nobody saw it.
+//! A chore hold (`by: agent-ask`, set for a physical action) never stands while its sheet row is
+//! open: the row is the chore's record (`chore_open`, agent-hold's `chore_row_open`, ar-4665).
 
 use std::path::{Path, PathBuf};
 
@@ -12,6 +15,10 @@ use serde_json::{json, Value};
 
 /// How long a hold stands before it is red: `agent-hold aged`'s default, one day.
 pub const STANDING_SECS: i64 = 86400;
+
+/// How long a hold the human set until released stands before it is red: `agent-hold aged`'s
+/// `HUMAN_RELEASED_AGE_DAYS`, seven days.
+pub const HUMAN_STANDING_SECS: i64 = 7 * 86400; // mechanism: agent-hold aged's HUMAN_RELEASED_AGE_DAYS, mirrored so Home reds what the watch pages
 
 /// The `by:` a hold the human set carries.
 pub const HUMAN: &str = "human";
@@ -32,6 +39,8 @@ pub struct Hold {
     /// The `until:` as an epoch, none when it has none or does not read.
     pub until: Option<i64>,
     pub reason: String,
+    /// Set by agent-ask and its sheet row is still open (`chore_open`), so it waits on the chore.
+    pub chore_open: bool,
 }
 
 impl Hold {
@@ -57,6 +66,7 @@ impl Hold {
             ends: !field("until").is_empty(),
             until: crate::fleet::ts(&field("until")),
             reason: field("reason"),
+            chore_open: false,
         }
     }
 
@@ -72,11 +82,16 @@ impl Hold {
     }
 
     /// True when only the human ends it, it has no until, and it has stood `STANDING_SECS` since
-    /// it was set. A since that does not read stands: it is as old as anything, as `agent-hold
+    /// it was set (`HUMAN_STANDING_SECS` for one by: human). A since that does not read stands: it is as old as anything, as `agent-hold
     /// aged` reads it.
     pub fn standing(&self, now: i64) -> bool {
         let theirs = self.kind == "resource" || (self.kind != "claim" && self.human());
-        theirs && !self.ends && self.since.is_none_or(|t| now - t >= STANDING_SECS)
+        let after = if self.human() {
+            HUMAN_STANDING_SECS
+        } else {
+            STANDING_SECS
+        };
+        theirs && !self.ends && !self.chore_open && self.since.is_none_or(|t| now - t >= after)
     }
 
     /// Whole days since it was set, none when its since does not read.
@@ -110,10 +125,46 @@ impl Hold {
 
 /// The hold directory this process's environment names.
 pub fn dir() -> PathBuf {
-    match std::env::var_os("AGENT_HOLD_DIR").filter(|v| !v.is_empty()) {
-        Some(d) => PathBuf::from(d),
-        None => PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/holds"),
+    agent_core::store::env_dir("AGENT_HOLD_DIR", "holds")
+}
+
+/// The `by:` of a hold agent-ask set for a physical action, with a sheet row the human closes.
+pub const CHORE_SETTER: &str = "agent-ask";
+
+/// True while a row not ticked `[x]` carries `agent-hold release <resource>)` on a lab sheet (a
+/// `README.md` under `<notes>/lab`) or in `<notes>/outbox.md`, where a row waits for inbox-triage.
+/// Only those files: a doc quoting the row is no record of it. agent-hold's `chore_row_open` is the
+/// same test for the `hold-age` watch.
+pub fn chore_open(notes: &Path, resource: &str) -> bool {
+    let needle = format!("agent-hold release {resource})");
+    let open_row = |text: &str| {
+        text.lines().any(|l| {
+            let t = l.trim_start();
+            t.contains(&needle)
+                && t.strip_prefix("- [")
+                    .and_then(|r| r.chars().next().zip(r.chars().nth(1)))
+                    .is_some_and(|(c, close)| close == ']' && !matches!(c, 'x' | 'X'))
+        })
+    };
+    let read = |p: &Path| std::fs::read_to_string(p).is_ok_and(|t| open_row(&t));
+    if read(&notes.join("outbox.md")) {
+        return true;
     }
+    let mut stack = vec![notes.join("lab")];
+    while let Some(d) = stack.pop() {
+        let Ok(rd) = std::fs::read_dir(&d) else {
+            continue;
+        };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.is_dir() {
+                stack.push(p);
+            } else if e.file_name() == "README.md" && read(&p) {
+                return true;
+            }
+        }
+    }
+    false
 }
 
 /// Every hold in `dir`, by resource. No directory is no hold (`agent-hold` makes it on the first
@@ -134,7 +185,12 @@ pub fn read(dir: &Path) -> Result<Vec<Hold>, String> {
         }
         let text = std::fs::read_to_string(e.path())
             .map_err(|err| format!("{}: {err}", e.path().display()))?;
-        out.push(Hold::parse(&name, &text));
+        let mut h = Hold::parse(&name, &text);
+        if h.by == CHORE_SETTER {
+            let home = PathBuf::from(std::env::var_os("HOME").unwrap_or_default());
+            h.chore_open = chore_open(&home.join(".notes"), &h.resource);
+        }
+        out.push(h);
     }
     out.sort_by(|a, b| a.resource.cmp(&b.resource));
     Ok(out)
@@ -162,6 +218,7 @@ mod tests {
             ends: false,
             until: None,
             reason: "why".into(),
+            chore_open: false,
         }
     }
 
@@ -170,11 +227,11 @@ mod tests {
         // The human's 4-day-old lockdown with an until: it ends by itself, so it waits on nobody.
         let ends = Hold {
             ends: true,
-            ..hold("resource", HUMAN, 4 * 86400)
+            ..hold("resource", HUMAN, 8 * 86400)
         };
         assert!(!ends.standing(NOW));
         // Negative control: the same hold with no until stands.
-        assert!(hold("resource", HUMAN, 4 * 86400).standing(NOW));
+        assert!(hold("resource", HUMAN, 8 * 86400).standing(NOW));
         let parse = |t: &str| {
             Hold::parse(
                 "critical",
@@ -189,10 +246,13 @@ mod tests {
     }
 
     #[test]
-    fn a_resource_or_human_hold_stands_after_a_day_and_a_load_hold_or_claim_never_does() {
+    fn a_resource_hold_stands_after_a_day_one_the_human_set_until_released_after_a_week() {
         assert!(hold("resource", "fleet-dispatch", 2 * 86400).standing(NOW));
-        assert!(hold("load", HUMAN, 86400).standing(NOW));
-        assert!(!hold("resource", HUMAN, 86399).standing(NOW));
+        assert!(!hold("resource", "fleet-dispatch", 86399).standing(NOW));
+        // By: human with no until is set until released (ar-7723): its reminder is the week.
+        assert!(hold("load", HUMAN, 7 * 86400).standing(NOW));
+        assert!(!hold("resource", HUMAN, 2 * 86400).standing(NOW));
+        assert!(!hold("resource", HUMAN, 7 * 86400 - 1).standing(NOW));
         // Negative controls: the shepherd lifts a load hold, and a claim ends with its skill.
         assert!(!hold("load", "fleet-pace", 9 * 86400).standing(NOW));
         assert!(!hold("claim", HUMAN, 9 * 86400).standing(NOW));
@@ -203,6 +263,38 @@ mod tests {
         };
         assert!(unread.standing(NOW));
         assert_eq!(unread.held(NOW), "held since an unreadable time by x");
+    }
+
+    #[test]
+    fn a_chore_hold_never_stands_while_its_sheet_row_is_open() {
+        let n = std::env::temp_dir().join(format!("hub-chore-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&n);
+        let sheet = n.join("lab/projects/current/demo");
+        std::fs::create_dir_all(&sheet).unwrap();
+        let row = |mark: &str| {
+            format!("- [{mark}] chore(demo): plug in the drive? (agent-ask Ab12; when done: agent-hold release human-Ab12) <!-- id:dm-1 -->\n")
+        };
+        std::fs::write(sheet.join("README.md"), row(" ")).unwrap();
+        assert!(chore_open(&n, "human-Ab12"));
+        std::fs::write(sheet.join("README.md"), row("/")).unwrap();
+        assert!(chore_open(&n, "human-Ab12"));
+        // Negative controls: a ticked row is work over, another hold's row is not this one's, and
+        // a doc quoting the open row is no record of it.
+        std::fs::write(sheet.join("README.md"), row("x")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
+        assert!(!chore_open(&n, "human-Ab1"));
+        std::fs::write(sheet.join("improvements.md"), row(" ")).unwrap();
+        assert!(!chore_open(&n, "human-Ab12"));
+        // A row still in the outbox is open.
+        std::fs::write(n.join("outbox.md"), row(" ")).unwrap();
+        assert!(chore_open(&n, "human-Ab12"));
+        std::fs::remove_dir_all(&n).unwrap();
+        let chore = Hold {
+            chore_open: true,
+            ..hold("resource", CHORE_SETTER, 4 * 86400)
+        };
+        assert!(!chore.standing(NOW));
+        assert!(hold("resource", CHORE_SETTER, 4 * 86400).standing(NOW));
     }
 
     #[test]

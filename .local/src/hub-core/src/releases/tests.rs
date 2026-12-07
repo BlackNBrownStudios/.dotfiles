@@ -417,7 +417,10 @@ fn the_gap_line_names_each_cause_once_biggest_first() {
     let r = shipped();
     assert_eq!(
         r.gaps,
-        "4 channels not read: no rbw entry (2), steam 403 (2)"
+        format!(
+            "4 channels not read: {} (2), steam 403 (2)",
+            crate::reading::NO_CREDENTIAL
+        )
     );
     let none = read(&snapshot(vec![row("a", "a", "ok")]));
     assert_eq!(none.gaps, "");

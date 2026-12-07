@@ -5,7 +5,7 @@
 //!
 //! | part    | series                                                                          |
 //! |---------|---------------------------------------------------------------------------------|
-//! | history | `cc:pool_{busy,waiting}{pool}`: its own jobs running and the jobs waiting; the local gates (`gates`, once `unity-local`) count `cc:host_local_gate` and have no waiting series, as `machines::pools` counts them |
+//! | history | `cc:pool_{busy,waiting}{pool}`: its own jobs running and the jobs waiting, the local gates (`gates`) included |
 
 use agent_core::fmt::counted;
 use serde::Serialize;
@@ -194,12 +194,8 @@ fn parts(infra: &Infra, p: &Pool, waiting: &[Queued]) -> Vec<Part> {
     out
 }
 
-/// The running and waiting queries for `pool`: its `cc:pool_*` series, or the local gates
-/// counted from the gate series, with no waiting query: no series counts a waiting gate.
+/// The running and waiting queries for `pool`: its `cc:pool_*` series.
 fn queries(pool: &str) -> Result<(String, Option<String>), String> {
-    if pool == LOCAL_POOL {
-        return Ok(("count(cc:host_local_gate) or vector(0)".into(), None));
-    }
     if !host_history::valid_host(pool) {
         return Err(format!("{pool:?} is not a pool name"));
     }
@@ -408,8 +404,11 @@ mod tests {
             Some(r#"max(cc:pool_waiting{pool="unity"})"#)
         );
         let (running, waiting) = queries(LOCAL_POOL).unwrap();
-        assert_eq!(running, "count(cc:host_local_gate) or vector(0)");
-        assert_eq!(waiting, None, "no series counts a waiting gate");
+        assert_eq!(running, r#"max(cc:pool_busy{pool="gates"})"#);
+        assert_eq!(
+            waiting.as_deref(),
+            Some(r#"max(cc:pool_waiting{pool="gates"})"#)
+        );
     }
 
     fn range(points: &[(u64, f64)]) -> Series {

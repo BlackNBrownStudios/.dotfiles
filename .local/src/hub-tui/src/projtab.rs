@@ -32,15 +32,18 @@ use sprint::*;
 mod overview;
 use overview::*;
 
-/// One read of the cards' input that is not the board feed: `notes projects --stats --json`.
+/// One read of the cards' input that is not the board feed: `notes projects --stats --json`,
+/// and the 7-day board flow from the day-log, read here once so a draw never reads it.
 #[derive(Debug)]
 pub struct Loaded {
     pub stats: Result<Vec<Stats>, String>,
+    pub flows: hub_core::board_flow::Flows,
 }
 
-pub fn load(runner: &dyn Runner) -> Loaded {
+pub fn load(runner: &dyn Runner, daylog: &std::path::Path) -> Loaded {
     Loaded {
         stats: projects::stats(runner),
+        flows: projects::board_flow(daylog),
     }
 }
 
@@ -602,7 +605,7 @@ pub fn top_strip(
     w: usize,
 ) -> Line<'static> {
     let total = |i: &layout::Inner| match i.id {
-        ALL => feed.and_then(|f| f.totals).map(|t| t.agent),
+        ALL => feed.and_then(|f| f.totals.as_ref()).map(|t| t.agent),
         SPRINTS => feed.map(|f| {
             f.sprint_rows(None, chrono::Local::now().naive_local())
                 .len()

@@ -44,6 +44,25 @@ repo_prs() {
   return "$rc"
 }
 
+# prs_prefetch: the pass's PR reads in one: `prs all --checks --by-repo` reads the run ledger and the job archive once for
+# every repo, then each repo's rows land in the file repo_prs reads ($CACHE/prsraw_<key>, rc 0), where a `prs --checks` per
+# repo read both files again (11.8 of the 12.2 s of a per-repo `all`, now 1.1 s, ar-7952). A repo the answer lacks (stale, or not listed) is
+# left for repo_prs's own read, which names its rc, and so is every repo of a close --self pass: its store_refresh asks the
+# store to catch up before the read, which a prefetch ahead of it would skip.
+prs_prefetch() {
+  [ -z "${CLOSE_SELF:-}" ] || return 0
+  local f="$CACHE/prsall" name rows
+  "$SCHEDULES_SYNC" prs all --checks --by-repo > "$f" 2>/dev/null || [ -s "$f" ] || { rm -f "$f"; return 0; }
+  # A file, not a pipe: read buffers a file, and takes a pipe a byte at a time (rows are megabytes).
+  jq -r 'select(type == "object") | to_entries[] | .key, (.value | tojson)' "$f" > "$f.lines" 2>/dev/null || { rm -f "$f" "$f.lines"; return 0; }
+  while IFS= read -r name && IFS= read -r rows; do
+    name="${name//\//_}"
+    printf '%s\n' "$rows" > "$CACHE/prsraw_${name,,}"
+    printf '0\n' > "$CACHE/prsraw_${name,,}.rc"
+  done < "$f.lines"
+  rm -f "$f" "$f.lines"
+}
+
 # PRs for one repo, cached per pass: "branch \t number \t state \t ci \t head_oid \t red job ids", newest first,
 # from the PR store (`schedules-sync prs --checks`, unreadable once 30 minutes stale): ci is the run ledger's
 # reading of the head commit, red the job archive's failed job ids (- for none it has yet). The repo is
@@ -526,17 +545,28 @@ refused_wait() {
   awk -F'\t' -v p="$2" '$1 == p { h = $2 } END { if (h != "") print h }' "$key.refused"
 }
 
+# open_pr_owner <owner/repo#n, lowercased> <state regex> <fields, space list> <own slugs, comma list|-> <sid> <me>
+# <queue lines: q_row> -> the slug of the first item whose state matches, that is not one of the own slugs, not this
+# session's own (pr_owner's <sid> and <server:tmux session>; empty for none) unless it is queued, and whose <fields>
+# (pr, open_pr) list the PR, else nothing. The one lookup pr_owner (ar-5184) and base_red_owner (ar-1513) share.
+open_pr_owner() {
+  jq -rn --arg ref "$1" --arg keep "$2" --arg fields "$3" --arg own ",$4," --arg sid "$5" --arg me "$6" 'first(inputs
+    | select(.state // "" | tostring | test($keep))
+    | select(.slug as $s | $own | contains("," + $s + ",") | not)
+    | select((.state == "queued") or ((((.session // "") == $me and $me != "")
+        or (((.session // "") | . == "" or . == ($me | sub("^[^@:]*@"; ""))) and $sid != "" and ((.sessions // "") | split(" ") | any(. == $sid)))) | not))
+    | select([.[$fields | split(" ")[]]] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$7" 2>/dev/null
+}
+
 # base_red_owner <dir> <pr> <queue lines: q_row> <the row's item slugs, comma list|-> -> the slug of an item that is not done, is not
 # one of the row's own, and records PR #<pr> of <dir>'s repo in its pr: or open_pr: list (owner/repo#N, forge names case-blind),
-# else nothing. That is how an item that fixes a red base claims the PRs the red holds (fix-ci step 3): the PR is red only until
-# that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
+# else nothing. An item lists only a PR whose body names it (agent-queue check_pr_claim, bk-306), so this reads a PR that is
+# that item's work too: its red is the base's until that item lands, so its session waits on the item and is not STALLED CI red. Why: platform#1493 sat red behind develop's
 # Android E2E red while fix-ci-android-mobile-e2e-red-on-develop worked it, and its session was nudged once per head (ar-1513).
 base_red_owner() {
   local repo
   [[ "$2" =~ ^[0-9]+$ ]] && repo="$(origin_repo "$1" 2>/dev/null)" && [ -n "$repo" ] || return 0
-  jq -rn --arg ref "${repo,,}#$2" --arg own ",${4:--}," 'first(inputs
-    | select(.state != "done" and (.slug as $s | $own | contains("," + $s + ",") | not))
-    | select([.pr, .open_pr] | map(. // "" | tostring | ascii_downcase | split(" ")[]) | any(. == $ref)) | .slug) // empty' <<<"$3" 2>/dev/null
+  open_pr_owner "${repo,,}#$2" '^(?!done$)' 'pr open_pr' "${4:--}" '' '' "$3"
 }
 
 # pr_not_here <host> <state> <queue lines: q_row> <item slugs, comma list|-> <pr_made_here's arguments...> -> true when the row's branch

@@ -6,7 +6,9 @@
 # credit-backfill, session-outcomes.sh, fleet-bench, fleet-dispatch and tmux/worktree.sh. Pinned by
 # tests/unit/origin_repo.bats.
 # And the one test of which forge is a checkout's canonical one (fleet-dispatch, fleet-bench),
-# and the one way a headless runner reaches a GitHub origin (github_over_https), and the remote a
+# and the one way a headless runner reaches a GitHub origin (github_over_https) or a worker a Forgejo
+# one with its bot token (so_forgejo_git_env: wt, agentctl-wave-roll), both at once for one command
+# (host_creds: wt, dotfiles-autopull), and the remote a
 # checkout lands on, so_forge_remote (agent-land, project-map, fleet-dispatch, project-stage-check).
 # And the one reader of a checkout's place in its repo: main_checkout (its main checkout, the same
 # from a linked worktree) and is_linked_checkout (whether it is a linked worktree). tmux/worktree.sh
@@ -103,8 +105,23 @@ origin_store_name() {
 }
 
 # forge_marked <checkout> -- exit 0 when the checkout commits the mirror workflow, the marker that
-# says Forgejo is the repo's canonical forge (home-config), whether or not failover is on.
-forge_marked() { [ -n "$1" ] && { [ -f "$1/.forgejo/workflows/mirror-to-github.yaml" ] || [ -f "$1/.forgejo/workflows/mirror-to-github.yml" ]; }; }
+# says Forgejo is the repo's canonical forge (home-config), whether or not failover is on: in its
+# working tree, or on a fetched default branch of a non-GitHub remote, since a branch cut from a
+# GitHub copy the mirror has not reached lacks it (gungan-speak#16, hc-1694). forge-guard.py's
+# canonical() is the same rule.
+forge_marked() {
+  local markers=(.forgejo/workflows/mirror-to-github.yaml .forgejo/workflows/mirror-to-github.yml) rn ref
+  [ -n "$1" ] || return 1
+  [ -f "$1/${markers[0]}" ] || [ -f "$1/${markers[1]}" ] && return 0
+  [ -d "$1" ] || return 1
+  for rn in $(git -C "$1" remote 2>/dev/null); do
+    host_is_github "$(url_host "$(git -C "$1" remote get-url --push "$rn" 2>/dev/null)")" && continue
+    for ref in $(git -C "$1" for-each-ref --format='%(refname)' "refs/remotes/$rn/HEAD" "refs/remotes/$rn/main" "refs/remotes/$rn/master" 2>/dev/null); do
+      [ -n "$(git -C "$1" ls-tree --name-only "$ref" -- "${markers[@]}" 2>/dev/null)" ] && return 0
+    done
+  done
+  return 1
+}
 
 # forge_repo_name <checkout> -> the repo's name on its GitHub mirror (the key of its failover state):
 # the last path part of the first remote on github.com, else the name of the main checkout's directory,
@@ -187,6 +204,48 @@ github_over_https() {
   local n=${GIT_CONFIG_COUNT:-0} from
   for from in git@github.com: ssh://git@github.com/ ssh://git@github.com:22/; do
     export "GIT_CONFIG_KEY_$n=url.https://github.com/.insteadOf" "GIT_CONFIG_VALUE_$n=$from"
+    n=$((n + 1))
+  done
+  export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0
+}
+
+# gh_has_token -- true when gh holds a GitHub token here, so git can go over HTTPS with it.
+gh_has_token() { command -v gh >/dev/null 2>&1 && gh auth token >/dev/null 2>&1; }
+
+# host_creds <command> [args...] -- run one git command over the credentials this host holds, in a
+# subshell so nothing after it inherits them. A headless caller has no ssh-agent key loaded: dispatch
+# starts wt over ssh on a worker (and on the workstation from the lease holder), and a fetch or
+# submodule clone over git@github.com failed with "Permission denied (publickey)" and the session was
+# cut off a stale local trunk (ar-3218). dotfiles-autopull's fetch failed the same way outside
+# agent-land, so a merge was not made live (ar-7632). GitHub goes over HTTPS with gh's token
+# (github_over_https) where gh holds one (hp-victus has none, and its ssh stays as it was); a listed
+# Forgejo host gets the worker's bot token (so_forgejo_git_env). Every network git call in wt goes
+# through this, and so does every checkout (switch, worktree add, restore): in a partial clone
+# (unity-core-playground on the workstation is blob:none) a checkout fetches the blobs it lacks from
+# the promisor remote, and over ssh with no agent the recycle failed (ar-3218, 2026-12-02).
+host_creds() { (! gh_has_token || github_over_https; so_forgejo_git_env; "$@"); }
+
+# so_forgejo_git_env - on a fleet worker, have this process's git answer each so_forgejo_hosts host
+# with the worker's bot token (forgejo-token), for the clones and fetches a checkout's own config
+# never reaches: a submodule clone reads only the global config, so the repo-local helper home-config
+# role fleet-worker sets on its clones does not answer there. On razer-laptop every
+# unity-core-playground recycle failed on External/asset-library, "could not read Username"
+# (2026-11-29, ar-3218). The empty value first drops the global `store` helper, so the token is never
+# saved to ~/.git-credentials, the role's own reason. Nothing without the worker's token file: the
+# workstation's store answers, and forgejo-token's rbw fallback is no source for a headless git, so
+# the helper turns it off. Appends to GIT_CONFIG_COUNT, as github_over_https does. Forgejo takes the
+# token whatever the username.
+so_forgejo_git_env() {
+  [ -s "${FORGEJO_TOKEN_FILE:-$HOME/.config/forgejo/token}" ] || return 0
+  local n=${GIT_CONFIG_COUNT:-0} host helper bin # mechanism: git's env-config index, appended to
+  bin="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../bin/forgejo-token"
+  bin="'${bin//\'/\'\\\'\'}'"   # git runs the helper under sh: single quotes, never bash's $'..'
+  helper="!f() { [ \"\$1\" = get ] || return 0; t=\$(FORGEJO_TOKEN_RBW=false $bin) || return 1;"
+  helper+=" printf 'username=token\\npassword=%s\\n' \"\$t\"; }; f"
+  for host in $(so_forgejo_hosts); do
+    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n="
+    n=$((n + 1))
+    export "GIT_CONFIG_KEY_$n=credential.https://$host.helper" "GIT_CONFIG_VALUE_$n=$helper"
     n=$((n + 1))
   done
   export GIT_CONFIG_COUNT=$n GIT_TERMINAL_PROMPT=0

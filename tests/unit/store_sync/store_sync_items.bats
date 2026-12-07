@@ -164,6 +164,62 @@ empty_object() {
   refute_line 'status: failed'
 }
 
+# two_closes <status on a> <status on b> <machine that syncs first> <the other> <status kept>: both
+# machines close x from one base with different statuses; the higher of ok > cancelled > failed wins
+# whole, the merge logs which, and no lost file is left (ar-3439).
+two_closes() {
+  peer a; peer b
+  close_item a "$1"
+  close_item b "$2"
+  on "$3" --now
+  run on "$4" --now
+  assert_success
+  assert_output --partial COMPLETE
+  run show "$ORIGIN" queue/done/2026-11-20/x.md
+  assert_line "status: $5"
+  refute_line "status: $([ "$5" = "$1" ] && echo "$2" || echo "$1")"
+  run ls -A "$SANDBOX/$4/.sync/lost"
+  refute_output --partial x.md
+  # Logged by each driver run: the in-memory merge-tree pass and the real merge.
+  run grep -q "merge-item: queue/done/2026-11-20/x.md closed .*; kept the $5 close whole" "$SANDBOX/$4/.sync/sync.log"
+  assert_success
+  run "$REPO_ROOT/.local/bin/store-sync-age" "$SANDBOX/$4/.sync/sync.log"
+  assert_success
+}
+
+@test "a close ok on one machine and cancelled from a stale copy on another keeps the ok when the ok syncs first (ar-3439)" {
+  two_closes ok cancelled a b ok
+}
+
+@test "a close ok on one machine and cancelled from a stale copy on another keeps the ok when the cancel syncs first (ar-3439)" {
+  two_closes ok cancelled b a ok
+}
+
+@test "a close ok on one machine and failed by a stale reaper on another keeps the ok when the failed syncs first (ar-3439)" {
+  two_closes ok failed b a ok
+}
+
+@test "a close cancelled on one machine and failed by a stale reaper on another keeps the cancel when the failed syncs first (ar-3439)" {
+  two_closes cancelled failed b a cancelled
+}
+
+@test "a re-close of an item already closed ok is not ranked: the side that changed status: keeps it beside the other's edit (ar-3439)" {
+  peer a
+  close_item a ok
+  on a --now >/dev/null
+  peer b
+  sed -i -e 's/^status: ok$/status: cancelled/' -e 's/^note: .*/note: cancelled on a/' "$SANDBOX/a/queue/done/2026-11-20/x.md"
+  sed -i 's/^note: .*/note: edited on b/' "$SANDBOX/b/queue/done/2026-11-20/x.md"
+  on a --now
+  run on b --now
+  assert_success
+  run show "$ORIGIN" queue/done/2026-11-20/x.md
+  assert_line 'status: cancelled'
+  assert_line 'note: cancelled on a'
+  run ls -A "$SANDBOX/b/.sync/lost"
+  refute_output --partial x.md
+}
+
 @test "an item a worker closed while another machine moved it to running keeps the close, whichever syncs first (ar-3439)" {
   peer a; queue_item a; peer b
   move_item a done/2026-11-21 'status: ok'
@@ -747,6 +803,73 @@ pace.W|5|1000|1100|hand'
   assert_output --partial 'merge-item %O %A %B %P'
 }
 
+# hold <machine> <since> <by> <reason> [granted] [until]: what agent-hold set (and grant) writes to holds/promote there.
+hold() {
+  mkdir -p "$SANDBOX/$1/holds"
+  { printf 'resource: promote\nkind: resource\nsince: %s\nby: %s\nroster: \ngranted: %s\n' "$2" "$3" "${5:-}"
+    [ -z "${6:-}" ] || printf 'until: %s\n' "$6"
+    printf 'reason: %s\n' "$4"; } > "$SANDBOX/$1/holds/promote"
+}
+
+# ar-7832: the workstation and razer-laptop both set holds/promote at 14:12 on 2026-12-06, the text merge stopped the
+# lease holder's sync, and dispatch refused every worker for 20 minutes.
+@test "one hold set on two machines merges clean, the earlier since winning with both reasons and grants kept, from either side (ar-7832)" {
+  for pair in "a b" "b a"; do
+    set -- $pair
+    peer "e$1$2"; peer "l$1$2"
+    hold "e$1$2" 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands' s1
+    hold "l$1$2" 2026-12-06T14:12:40-0800 razer-coord 'ask-judge took drop' s2
+    if [ "$1" = a ]; then on "e$1$2" >/dev/null; run on "l$1$2"; else on "l$1$2" >/dev/null; run on "e$1$2"; fi
+    assert_success
+    [ ! -f "$SANDBOX/e$1$2/.sync/conflict" ] && [ ! -f "$SANDBOX/l$1$2/.sync/conflict" ] || fail "a merge conflict was recorded ($pair)"
+    run show "$ORIGIN" holds/promote
+    assert_line 'since: 2026-12-06T14:12:11-0800'
+    assert_line 'by: ws-session'
+    assert_line 'reason: off until P9b lands; also set by razer-coord since 2026-12-06T14:12:40-0800: ask-judge took drop'
+    assert_line 'granted: s1,s2'
+    refute_output --partial '<<<<<<<'
+  done
+  run cat "$SANDBOX/eab/.git/info/attributes"
+  assert_line 'holds/* merge=hold'
+  # The human's hold wins over an agent's earlier one (agent-hold refuses an agent's re-set of it) and keeps its own
+  # until and grants: the agent's open-ended hold does not lift its end, and its grant does not pass it.
+  peer h; peer g
+  hold g 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands' s1
+  hold h 2026-12-06T14:12:40-0800 human 'the human paused promote' '' 2026-12-07T10:00:00-0800
+  on h >/dev/null
+  run on g
+  assert_success
+  run show "$ORIGIN" holds/promote
+  assert_line 'by: human'
+  assert_line 'since: 2026-12-06T14:12:40-0800'
+  assert_line 'until: 2026-12-07T10:00:00-0800'
+  assert_line 'granted: '
+  refute_output --partial 's1'
+}
+
+@test "a hold that merges clean still leaves a real conflict beside it stopping the sync, and a hold no date reads conflicts (ar-7832)" {
+  peer a; peer b
+  hold a 2026-12-06T14:12:11-0800 ws-session 'off until P9b lands'
+  hold b 2026-12-06T14:12:40-0800 razer-coord 'ask-judge took drop'
+  echo 'state: a' > "$SANDBOX/a/queue/item.md"
+  echo 'state: b' > "$SANDBOX/b/queue/item.md"
+  on a >/dev/null
+  run on b
+  assert_failure
+  assert_output --partial "conflicts in queue/item.md"
+  refute_output --partial "holds/promote"
+  assert_equal "$(show "$ORIGIN" queue/item.md)" "state: a"
+  # Negative control: a side the driver cannot read as a hold is a conflict, as a text merge was. Both clones hold
+  # a's hold from origin, and each rewrites it.
+  peer c; peer d
+  hold c 2026-12-06T14:12:11-0800 ws-session 'still off until P9b lands'
+  hold d 'not a time' razer-coord 'ask-judge took drop'
+  on c >/dev/null
+  run on d
+  assert_failure
+  assert_output --partial "conflicts in holds/promote"
+}
+
 @test "a HEAD whose tree an unclean shutdown lost is refetched from the remote that took it, and the write lands (ar-3439)" {
   peer a
   echo 'state: running' > "$SANDBOX/a/queue/item.md"
@@ -879,6 +1002,42 @@ pace.W|5|1000|1100|hand'
   run on a
   assert_success
   [ -s "$FLEET_DISPATCH_DIR/.wake" ] || fail "the lease holder's pull of a closed (moved) item wrote no wake"
+}
+
+# ar-7518: the chain record is each machine's own, so a coordinator on the workstation slept five hours
+# through a close made on razer-laptop. The pull feed is what every peer learns of another's item moves.
+@test "a pull that brings an item into a new state writes one chain-shaped line to the pull feed; the clone's own writes and an edit in place write none (ar-7518)" {
+  peer a; peer b
+  local feed_a="$SANDBOX/a/.sync/pulled.jsonl" feed_b="$SANDBOX/b/.sync/pulled.jsonl"
+  mkdir -p "$SANDBOX/b/queue/running"
+  printf 'slug: x-p2\nproject: p\ntitle: the second phase\nrow: p:ar-90\npr: \n---\nbody\n' > "$SANDBOX/b/queue/running/x-p2.md"
+  run on b
+  assert_success
+  [ ! -e "$feed_b" ] || fail "the clone that wrote the item fed its own write: $(cat "$feed_b")"
+  run on a
+  assert_success
+  run jq -c '[.action, .id, .item, .to, .from, .text, .by, (.why | test("^new -> running, pulled by store-sync from "))]' "$feed_a"
+  assert_output '["item-added","ar-90","x-p2","running","p","the second phase","store-sync",true]'
+  # The close: b moves it to done with its PR and status, as agent-queue writes it.
+  mkdir -p "$SANDBOX/b/queue/done/2026-12-03"
+  # The close rewrites the body past git's rename similarity, so the move comes as a delete plus an add.
+  { sed 's/^pr: $/pr: o\/r#5/; s/^---$/status: ok\n---/; /^body$/d' "$SANDBOX/b/queue/running/x-p2.md"; seq -f 'outcome line %g' 40; } \
+    > "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"
+  rm "$SANDBOX/b/queue/running/x-p2.md"
+  run on b
+  run on a
+  assert_success
+  run jq -c 'select(.action == "item-moved") | [.id, .to, .pr, (.why | sub(" from .*"; ""))]' "$feed_a"
+  assert_output '["ar-90","done","o/r#5","running -> done (ok), pulled by store-sync"]'
+  [ "$(jq -r .ts "$feed_a" | grep -cE '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9:]{8}\.[0-9]{9}[+-][0-9]{2}:[0-9]{2}$')" = 2 ] ||
+    fail "a ts is not the record's local form: $(jq -r .ts "$feed_a")"
+  # Negative control: an edit in place (no state change) and a path that is not an item feed nothing.
+  printf 'cost_usd: 1\n' >> "$SANDBOX/b/queue/done/2026-12-03/x-p2.md"
+  echo '{"n":1}' >> "$SANDBOX/b/queue/events.jsonl"
+  run on b
+  run on a
+  assert_success
+  assert_equal "$(wc -l < "$feed_a")" 2
 }
 
 @test "a sync keeps the machine-local dispatch files out of the shared store (dispatch-event-wake)" {

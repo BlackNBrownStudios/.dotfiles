@@ -8,6 +8,14 @@
 # sessions on it, wt opens them there, fleet-sessions reads them back. It holds every lease peer,
 # the workstation too, so whichever machine holds the fleet lease places on all the others: each
 # machine skips only itself (fleet_peer_rows), and its own room is its pace, not its roster row.
+#
+# Bash only: sourced into zsh (Claude's Bash tool on the workstation) BASH_SOURCE is empty, so the
+# project map never loaded and the roster read as empty with no word (ar-7882). Another shell runs
+# fleet-host-run, or bash -c.
+[ -n "${BASH_VERSION:-}" ] || {
+  echo "fleet-hosts.sh: a bash library, sourced from another shell; run fleet-host-run <worker> <cmd>, or bash -c '. fleet-hosts.sh; ...'" >&2
+  return 1
+}
 
 _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 : "${FLEET_HOST:=${HOSTNAME%%.*}}"   # this machine's short name
@@ -17,10 +25,16 @@ _fh_lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")"
 : "${FLEET_ROSTER_MAX_SECS:=900}"   # a roster last fetched longer ago is fetched before it is read: fleet-dispatch's pass cadence
 : "${FLEET_ROSTER_RETRY_SECS:=60}"   # after a failed fetch, seconds before a read tries again
 
-# fleet_inventory_repo -> home-config's checkout, from the project map.
+# fleet_inventory_repo -> home-config's checkout, from the project map. A machine whose map names
+# no home-config checkout has no fleet and says nothing; a project-name.sh that does not load, or
+# loads without project_repo_path, is a fault, said on stderr.
 fleet_inventory_repo() {
-  declare -F project_repo_path >/dev/null ||
-    . "${PROJECT_NAME_LIB:-$_fh_lib/../../.config/shared-hooks/project-name.sh}" 2>/dev/null || return 1
+  local pn="${PROJECT_NAME_LIB:-$_fh_lib/../../.config/shared-hooks/project-name.sh}"
+  declare -F project_repo_path >/dev/null || . "$pn" 2>/dev/null
+  declare -F project_repo_path >/dev/null || {
+    echo "fleet-hosts: cannot load project_repo_path from $pn, so the fleet roster reads as empty" >&2
+    return 1
+  }
   local hc; hc=$(project_repo_path home-config 2>/dev/null) && [ -n "$hc" ] || return 1
   printf '%s' "$hc"
 }
@@ -209,6 +223,20 @@ fleet_cap_hosts() {
   FLEET_HOSTS_GROUP=all _fh_parse "$inv" | jq -c 'select(.agent_cpus != "")'
 }
 
+# fleet_tools_host -> the machine that holds the tools lease: nothing for this machine, else the other
+# machine's name; rc 1 when no holder is known. Only a machine `fleet-node tools` passes (rbw, the admin
+# cluster contexts, the mounts) takes that lease, so it is where the cluster login and the vault are;
+# both reads are local, no network. The fleet lease, which runs dispatch, is no witness: razer-laptop
+# holds it first (lease-homes, 2026-12-02) with no rbw and only the fleet-read kubeconfig (ar-7584, ar-7769).
+# fleet-dispatch places a needs:cluster item there (cluster_login_why), agent-queue reads an rbw gate there (rbw_listing).
+fleet_tools_host() {
+  local h
+  fleet-lease held --lease tools >/dev/null 2>&1 && return 0
+  # A holder named for this machine is its own lapsed record (`held` refused it): no holder is known.
+  h=$(fleet-lease holder --lease tools 2>/dev/null) && [ -n "$h" ] && [ "$h" != "${FLEET_HOST:-}" ] || return 1
+  printf '%s' "$h"
+}
+
 # fleet_host <name> -> that host's roster line; rc 1 when the roster does not list it.
 fleet_host() { fleet_hosts | jq -c --arg n "$1" 'select(.name == $n)' 2>/dev/null | grep -m1 .; }
 
@@ -230,10 +258,23 @@ fleet_host_run() {
   _fh_ssh "$dest" -p "$port" -- "$@"
 }
 
+# fleet_put <name> <path> [<stale path>...] -- stdin: a document the lease holder publishes; written on the
+# worker as <path> under its ${XDG_STATE_HOME:-~/.local/state}, renamed into place so no reader there sees
+# half of it, then each <stale path> (same root) removed. An empty stdin writes nothing and leaves the
+# worker's last copy. The one write path for a document pushed to a peer: fleet-sessions' state.json
+# (worker_state_push) and fleet-bench's pipeline.json (pipeline_push). Rc is fleet_host_run's.
+fleet_put() {
+  local h="$1"; shift
+  # shellcheck disable=SC2016 # the worker's shell expands these
+  FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'r=${XDG_STATE_HOME:-$HOME/.local/state}; f=$r/$1; shift
+    mkdir -p "${f%/*}" && cat > "$f.tmp" && [ -s "$f.tmp" ] && mv -f "$f.tmp" "$f" || { rm -f "$f.tmp"; exit 1; }
+    for s; do rm -f "$r/$s"; done' fleet-put "$@"
+}
+
 # fleet_host_panel <name> -> that worker's `agent-panel list --json` rows, each with the worker in
 # `host`, its target as <host>@<server>/<session>:<window>, which names no tmux server here, so
 # nothing aimed at the row lands on a local session that shares its name, and `git`, its checkout's
-# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, and fleet-worker-panel.sh, sent as text). The one reader of a
+# facts read on the worker in the same ssh call (origin-repo.sh, for main_checkout, agent-merge-proof.sh, for merge_proof_ref, and fleet-worker-panel.sh, sent as text, with this machine's FLEET_GATE_LOGS). The one reader of a
 # worker's sessions: fleet-sessions (which publishes what it read, fleet_panel_publish) and the walk of
 # the peers when no snapshot is fresh (fleet_panel_row) go through it.
 # Rc is the call's: 255 the host did not answer, 3 a read with a gap (its rows still print), any
@@ -242,7 +283,7 @@ fleet_host_run() {
 _FH_PANEL_SECS=45
 fleet_host_panel() {
   local out rc=0
-  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
+  out=$(fleet_host_run "$1" timeout "$_FH_PANEL_SECS" bash -c "$(<"$_fh_lib/origin-repo.sh")"$'\n'"$(<"$_fh_lib/agent-merge-proof.sh")"$'\n'"$(<"$_fh_lib/fleet-worker-panel.sh")"$'\n'"${FLEET_GATE_LOGS:+$(printf 'FLEET_GATE_LOGS=%q' "$FLEET_GATE_LOGS")}"$'\nwp_main' fleet-worker-panel 2>/dev/null) || rc=$?
   [ "$rc" -eq 0 ] || [ "$rc" -eq 3 ] || return "$rc"
   jq -c --arg h "$1" 'select(type == "object") | . + {host: $h, target: ($h + "@" + (.target // ""))}' <<<"$out" 2>/dev/null
   return "$rc"
@@ -266,12 +307,12 @@ fleet_panel_file() {
 # fleet_panel_publish <ttl secs> [<silent worker>...] -- stdin: the worker rows (fleet_host_panel's
 # lines) the minute record just read; the workers named did not answer it, so their rows are missing
 # and not gone. Writes {at, ttl, rows, silent} to fleet_panel_file, atomically, so a reader never sees
-# half a file. The writer owns the ttl: how long a reader may trust these rows without asking.
+# half a file. A row's `wait` (its worker's processes) stays out: only fleet-sessions reads it, in the pass itself. The writer owns the ttl: how long a reader may trust these rows without asking.
 fleet_panel_publish() {
   local f ttl="$1"; f=$(fleet_panel_file)
   shift
   mkdir -p "${f%/*}" || return 1
-  jq -cs --argjson ttl "$ttl" '{at: (now | floor), ttl: $ttl, rows: ., silent: $ARGS.positional}' --args "$@" > "$f.tmp.$$" &&
+  jq -cs --argjson ttl "$ttl" '{at: (now | floor), ttl: $ttl, rows: map(if type == "object" then del(.wait) else . end), silent: $ARGS.positional}' --args "$@" > "$f.tmp.$$" &&
     mv -f "$f.tmp.$$" "$f" || { rm -f "$f.tmp.$$"; return 1; }
 }
 

@@ -510,7 +510,7 @@ load 'run'
   assert_success
   assert_equal "$(grep -c 'pass steps: ' <<<"$output")" 1
   line=$(grep 'pass steps: ' <<<"$output")
-  for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap landed' 'reap sessions' 'reap replays' 'reap orphans' \
+  for step in 'reap wait' 'reap rows' 'reap jobs' 'reap settle-after' 'reap ask-held' 'reap landed' 'reap sessions' 'reap replays' 'reap orphans' \
       'reap held rows' 'reap answered gates' 'reap moved gates' 'reap plans' 'reap epics' scan gates triage \
       exits beside pace room asks preempt top-ups floors fill 'rest (1 started)' judge; do
     [[ "$line" == *"$step "[0-9]*s* ]] || fail "no $step step in: $line"
@@ -524,4 +524,15 @@ load 'run'
   total=$(sed -E 's/.*; ([0-9]+)s in all$/\1/' <<<"$line")
   # The marks telescope, so total - sum is only the process start before the pass: bounding it would time the runner.
   [ "$sum" -le "$total" ] || fail "the steps add to ${sum}s of ${total}s: $line"
+}
+
+# 2026-12-06: the skip exits ran before the starts and held every start of the 13:31 pass for 17 minutes.
+@test "a pass takes its skip exits after its starts: the route step follows the starts' rest in its pass steps" {
+  two_items
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  local steps; steps=$(grep -o 'pass steps: .*' <<<"$output") || fail "no pass steps line: $output"
+  # exits_pass marks `exits` itself, so the mark proves it ran, and ran after the starts
+  [[ $steps == *"rest ("*", exits "*", route "* ]] || fail "the exits did not run after the starts: $steps"
+  # NEGATIVE CONTROL: no exits step ahead of the starts
+  [[ $steps != *"exits "*"rest ("* ]] || fail "the exits ran before the starts: $steps"
 }

@@ -5,9 +5,9 @@ use crate::agent_sheet::Lane;
 use crate::project_tasks::Pick;
 use crate::{
     archive, backfill, backlog, board, clickup, comms, config, daily, doctor, find, focus,
-    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting,
-    migrate_rows, outbox, phone, playtest, project_space, project_tasks, projects, propose, report,
-    shipped, show, standing, steps, tags, zettel,
+    focus_move, focus_sweep, improve, inbox, index, ingest, lab_refresh, logging, meeting, outbox,
+    phone, project_space, project_tasks, projects, propose, report, shipped, show, standing, steps,
+    tags, zettel,
 };
 use crate::{
     ptask_add, ptask_close, ptask_move, ptask_tag, read_stdin, summarize_nightly, ClickupCmd, Cmd,
@@ -55,13 +55,6 @@ pub fn cmd_dispatch(prof: &Prof, log: &Log, cmd: Cmd) -> Result<i32> {
             0
         }
         Cmd::Focus { all, sub } => cmd_focus(prof, log, all, sub)?,
-        Cmd::Ptask {
-            name,
-            playtest: true,
-            exact,
-            sub,
-            ..
-        } => cmd_ptask_playtest(prof, log, &name, exact, sub)?,
         Cmd::Ptask {
             name,
             agent,
@@ -236,26 +229,6 @@ fn cmd_focus(prof: &Prof, log: &Log, all: bool, sub: Option<FocusCmd>) -> Result
     }
 }
 
-/// `notes ptask <name> --playtest [verb]`.
-fn cmd_ptask_playtest(
-    prof: &Prof,
-    log: &Log,
-    name: &str,
-    exact: bool,
-    sub: Option<PtaskCmd>,
-) -> Result<i32> {
-    let name = project_map::canonical(name);
-    let op = crate::playtest_op(sub, exact)?;
-    let _lock = match op {
-        playtest::Op::List => None,
-        _ => Some(project_tasks::lock(prof)?),
-    };
-    if let playtest::Op::Done { pick, .. } | playtest::Op::Drop { pick, .. } = &op {
-        pick.sole_in(&playtest::path(&projects::project_dir(prof, &name)?))?;
-    }
-    playtest::run(prof, log, &name, op)
-}
-
 /// `notes ptask <name> [--agent] [verb]`: the sheet's verbs, writers under the ptask lock.
 fn cmd_ptask(
     prof: &Prof,
@@ -289,7 +262,7 @@ fn cmd_ptask(
         ) => None,
         Some(_) => Some(project_tasks::lock(prof)?),
     };
-    let writer = project_tasks::Writer::from_env(None, Vec::new());
+    let writer = project_tasks::Writer::from_env(None);
     let Some(sub) = sub else {
         return project_tasks::list(prof, &name, None, false, lane);
     };
@@ -305,6 +278,14 @@ fn cmd_ptask(
     match sub {
         PtaskCmd::File { .. } => cmd_ptask_file(&ctx, sub),
         PtaskCmd::Edit { .. } => cmd_ptask_edit(&ctx, sub),
+        PtaskCmd::Lane { to, details, id } => {
+            let to = if to == "agent" {
+                Lane::Agent
+            } else {
+                Lane::Human
+            };
+            project_tasks::move_lane(prof, log, &name, &id, to, &details)
+        }
         _ => cmd_ptask_verb(&ctx, sub),
     }
 }
@@ -324,10 +305,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::List { version, all } => {
             project_tasks::list(prof, name, version.as_deref(), all, lane)
         }
-        PtaskCmd::Epics if matches!(lane, Lane::Agent) => {
-            bail!("epics live on the human sheet only: drop --agent")
-        }
-        PtaskCmd::Epics => project_tasks::list_epics(prof, name),
+        PtaskCmd::Epics => project_tasks::list_epics(prof, name, lane),
         add @ PtaskCmd::Add { .. } => ptask_add(prof, log, name, lane, add),
         PtaskCmd::Move {
             to,
@@ -352,13 +330,16 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
             project_tasks::redate(prof, log, name, &id, &on, dry_run, lane)
         }
         PtaskCmd::Reopen { why, id } => project_tasks::reopen(prof, log, name, &id, &why, lane),
+        PtaskCmd::Unfile { why, query } => {
+            project_tasks::unfile(prof, log, name, &pick(&query)?, &why, lane)
+        }
         PtaskCmd::Start { query } => project_tasks::start(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Run { query } => project_tasks::run(prof, log, name, &pick(&query)?, lane),
         PtaskCmd::Unstart { query } => {
             project_tasks::unstart(prof, log, name, &pick(&query)?, lane)
         }
         PtaskCmd::Inbox { json } => project_tasks::inbox(prof, name, json, lane),
-        PtaskCmd::Split => project_tasks::inbox_split(prof, name, lane),
+        PtaskCmd::Split(a) => project_tasks::split(prof, log, name, &a, lane),
         PtaskCmd::Propose { text } => {
             println!("{}", propose::proposed_row(&text.join(" "), name));
             Ok(0)
@@ -375,7 +356,7 @@ fn cmd_ptask_verb(ctx: &PtaskCtx, sub: PtaskCmd) -> Result<i32> {
         PtaskCmd::Archive { dry_run, rehome } => {
             project_tasks::archive_verb(prof, log, name, dry_run, rehome, lane)
         }
-        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } => {
+        PtaskCmd::File { .. } | PtaskCmd::Edit { .. } | PtaskCmd::Lane { .. } => {
             unreachable!("routed by cmd_ptask")
         }
     }
@@ -595,13 +576,6 @@ fn kick_if(changed: bool) {
 /// code when one ran, None when none was given.
 fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<i32>> {
     let set = a.set.as_deref();
-    // A whole-vault sweep, so it is handled before the name-keyed match of the lifecycle flags:
-    // an empty NAME means "every project" and must not fall through as a lookup.
-    if let Some(n) = &a.retire_ai_tag {
-        let which = if n.is_empty() { None } else { Some(n.as_str()) };
-        projects::retire_ai_tag(prof, log, which, a.dry_run)?;
-        return Ok(Some(0));
-    }
     if let Some(n) = &a.backfill {
         kick_if(backfill::backfill(prof, log, n, &a.repo, a.dry_run)?);
         return Ok(Some(0));
@@ -611,11 +585,6 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         let rc = project_tasks::sweep_all(log, a.dry_run)?;
         kick_if(!a.dry_run);
         return Ok(Some(rc));
-    }
-    if a.migrate_rows {
-        migrate_rows::run(log, a.dry_run)?;
-        kick_if(!a.dry_run);
-        return Ok(Some(0));
     }
     // Handled before the lifecycle match because these take a VALUE (`--set`), which its
     // name-keyed tuple has no room for.
@@ -671,7 +640,7 @@ fn cmd_projects_flag(prof: &Prof, log: &Log, a: &ProjectsArgs) -> Result<Option<
         return Ok(Some(0));
     }
     if let Some(n) = &a.commit {
-        let w = project_tasks::Writer::from_env(None, Vec::new());
+        let w = project_tasks::Writer::from_env(None);
         projects::commit_window(prof, log, n, (a.hours, a.slots), a.queue.as_deref(), &w)?;
         return Ok(Some(0));
     }

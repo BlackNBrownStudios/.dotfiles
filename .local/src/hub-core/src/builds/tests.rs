@@ -183,6 +183,40 @@ fn store(d: &Path) -> PathBuf {
 }
 
 #[test]
+fn the_streamed_ledger_reads_as_its_whole_text_does() {
+    let d = std::env::temp_dir().join(format!("hub-builds-stream-{}", std::process::id()));
+    std::fs::create_dir_all(&d).unwrap();
+    let f = d.join("runs.jsonl");
+    let first = line(7, "in_progress", None, 600, "x");
+    let text = [
+        first.clone(),
+        String::new(),
+        "not json".into(),
+        line(7, "completed", Some("success"), 600, "x") + "\r",
+        line(8, "completed", Some("failure"), 60, "y"),
+    ]
+    .join("\n");
+    std::fs::write(&f, &text).unwrap();
+    let (streamed, bad) = read_ledger(&f, NOW).unwrap();
+    let (whole, whole_bad) = parse(&text, NOW);
+    assert_eq!((bad, whole_bad), (1, 1));
+    let keys = |rows: &[Run]| -> Vec<_> { rows.iter().map(|r| (r.id, r.state.clone())).collect() };
+    assert_eq!(keys(&streamed), keys(&whole));
+    assert_eq!(streamed.len(), 2, "a run's last line wins");
+    let mut bytes = text.clone().into_bytes();
+    bytes.splice(0..0, *b"\xff\n");
+    std::fs::write(&f, bytes).unwrap();
+    let (rows, bad) = read_ledger(&f, NOW).unwrap();
+    assert_eq!(
+        (keys(&rows), bad),
+        (keys(&whole), 2),
+        "a line that is not UTF-8 is one bad line, and the runs after it still read"
+    );
+    std::fs::remove_dir_all(&d).unwrap();
+    assert!(read_ledger(&f, NOW).unwrap_err().contains("runs.jsonl"));
+}
+
+#[test]
 fn a_missing_ledger_is_an_error_and_the_rest_still_reads() {
     let d = std::env::temp_dir().join(format!("hub-builds-{}", std::process::id()));
     std::fs::create_dir_all(&d).unwrap();
@@ -753,6 +787,21 @@ fn a_hosts_pass_is_its_slots_last_jobs_before_the_cut_counted_by_verdict() {
 }
 
 #[test]
+fn a_bracket_drops_the_runs_arguments_and_keeps_a_workflows_own_items() {
+    let args = "Tests (affected, only P.ShapeCityPlayTests P.HubPlayTests, all red, frame 250 ms)";
+    assert_eq!(timed_as(args, "x"), "Tests (affected)");
+    let delta = "Tests (delta of 42614501160, only P.Yard)";
+    assert_eq!(timed_as(delta, "x"), "Tests (delta)");
+    assert_eq!(
+        timed_as("Tests (affected, frame 250 ms)", "x"),
+        "Tests (affected)"
+    );
+    // the controls: items with no argument shape, and a comma outside a bracket, stay
+    assert_eq!(timed_as("Deploy (eu, us)", "x"), "Deploy (eu, us)");
+    assert_eq!(timed_as("Lint, then build", "x"), "Lint, then build");
+}
+
+#[test]
 fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
     assert_eq!(
         timed_as("Tests (delta of 42614501160)", "x"),
@@ -791,7 +840,11 @@ fn a_run_id_in_the_name_and_dependabots_updates_pool_under_one_name() {
         timed(2, "Tests (delta of 42718497697)", "success", 120),
         timed(3, "Tests (delta of 42862038016)", "failure", 180),
     ];
-    let (_, times) = timed_rows(&lines);
+    let (rows, times) = timed_rows(&lines);
+    assert!(
+        rows.iter().all(|r| r.name == "Tests (delta)"),
+        "each row is named as it pools"
+    );
     assert_eq!(times.len(), 1);
     assert_eq!(
         (times[0].workflow.as_str(), times[0].runs),

@@ -15,6 +15,10 @@ path = "src/bin/hub-cases.rs"
 name = "agent-action"
 path = "src/bin/agent-action.rs"
 
+[features]
+# The site list fixture (`sites::TEST_LIST`), for a dependent crate's tests.
+fixtures = []
+
 [dependencies]
 agent-core = { path = "../agent-core" }
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }

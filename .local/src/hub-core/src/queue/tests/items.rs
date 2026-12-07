@@ -170,7 +170,7 @@ fn list_types_each_item_and_skips_a_line_that_is_not_one() {
     let items = list(&fake, "all").unwrap();
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --points --state all"
+        "agent-queue list --json --state all"
     );
     let slugs: Vec<&str> = items.iter().map(|i| i.slug.as_str()).collect();
     assert_eq!(slugs, ["w", "q", "d"], "no state is not an item");
@@ -234,6 +234,7 @@ fn an_item_links_its_session_project_row_and_each_prs_page_and_ci_runs() {
         start: None,
         session: Seen::NotRead,
         stuck: None,
+        today: false,
     };
     use crate::table::Row;
     assert_eq!(
@@ -350,9 +351,25 @@ fn list_since_passes_a_date_and_refuses_anything_else() {
     assert_eq!(list_since(&fake, "all", "2026-10-30").unwrap().len(), 3);
     assert_eq!(
         fake.calls.borrow()[0],
-        "agent-queue list --json --points --state all --since 2026-10-30"
+        "agent-queue list --json --state all --since 2026-10-30"
     );
     assert!(list_since(&fake, "all", "--state").is_err());
+    // Points are joined only in a process that draws them (join_points, ar-7707).
+    assert_eq!(
+        list_argv(true, &["--state", "all"]),
+        [
+            "agent-queue",
+            "list",
+            "--json",
+            "--points",
+            "--state",
+            "all"
+        ]
+    );
+    assert_eq!(
+        list_argv(false, &["--state", "all"]),
+        ["agent-queue", "list", "--json", "--state", "all"]
+    );
     assert_eq!(days_ago(0).len(), 10);
 }
 
@@ -394,10 +411,7 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
     assert_eq!(s.to_pr_minutes_median, Some(95));
     assert_eq!(s.run_minutes_median, None);
     assert_eq!(s.by_project["game"].prs, 2);
-    assert_eq!(
-        s.line(),
-        "3 done since 2026-10-27, wait median 12m, to PR median 1h35m"
-    );
+    assert_eq!(s.wait_minutes_median, Some(12));
 
     let q = Queue::read(&Fake::default());
     assert!(q.items.is_empty() && q.stats.is_none());
@@ -405,17 +419,13 @@ fn read_keeps_what_it_could_and_says_what_it_could_not() {
 }
 
 #[test]
-fn cancel_and_bump_are_agent_queue_argv_and_refuse_an_option() {
+fn bump_is_agent_queue_argv_and_refuses_an_option() {
     let fake = Fake::default();
-    cancel(&fake, "w").unwrap();
     bump(&fake, "q", "urgent").unwrap();
-    assert!(cancel(&fake, "--all").is_err());
-    assert!(cancel(&fake, "a b").is_err());
+    assert!(bump(&fake, "--all", "high").is_err());
+    assert!(bump(&fake, "a b", "high").is_err());
     assert!(bump(&fake, "q", "now").is_err());
-    assert_eq!(
-        *fake.calls.borrow(),
-        ["agent-queue cancel w", "agent-queue bump q urgent"]
-    );
+    assert_eq!(*fake.calls.borrow(), ["agent-queue bump q urgent"]);
 }
 
 #[test]
@@ -615,7 +625,7 @@ fn the_candidates_table_searches_every_row_and_facets_each_reason() {
     assert_eq!(values, [("judge: skip", 1), ("size/l: too big", 1)]);
     assert_eq!(
         s.states.iter().map(|c| (c.name, c.n)).collect::<Vec<_>>(),
-        [("all", 91), ("clear", 90), ("blocked", 1)]
+        [("agent", 91), ("clear", 90), ("blocked", 1), ("all", 91)]
     );
     assert_eq!(s.links[90]["project"], "#projects/trader");
 }
@@ -634,6 +644,33 @@ fn candidates_count_every_row_and_list_the_first_shown() {
         [("tier 3: past the ceiling".to_string(), CANDIDATES_SHOWN + 8)]
     );
     assert_eq!(c.urgent_blocked, 0, "a row with no prio is not urgent");
+}
+
+#[test]
+fn the_backlog_leads_and_is_what_the_heading_the_fold_and_the_table_count() {
+    let row = |k: &str, lane: &str| format!(r#"{{"key":"{k}","lane":"{lane}"}}"#);
+    let mut lines = vec![row("h-1", "human")];
+    lines.extend((0..CANDIDATES_SHOWN + 2).map(|i| row(&format!("a-{i}"), "agent")));
+    lines.push(row("h-2", "human"));
+    let c = parse_candidates(&lines.join("\n"));
+    assert_eq!(c.backlog(), CANDIDATES_SHOWN + 2);
+    assert_eq!(
+        (c.rows[0].key.as_str(), c.rows[0].rank),
+        ("a-0", 2),
+        "rank is still its line"
+    );
+    assert!(c.shown().iter().all(Candidate::in_backlog));
+    assert_eq!(
+        c.shown().len() + c.more(),
+        c.backlog(),
+        "the fold never counts h-1 or h-2"
+    );
+    let (_, s) = crate::table::View::new::<Candidate>("", "", "", "").summary(&c.rows);
+    let n = |name: &str| s.states.iter().find(|x| x.name == name).map(|x| x.n);
+    assert_eq!(
+        (n("agent"), n("all")),
+        (Some(c.backlog()), Some(c.rows.len()))
+    );
 }
 
 #[test]
@@ -660,6 +697,23 @@ fn a_candidate_starts_through_the_boards_start() {
         human.last().map(String::as_str),
         Some("- [ ] backtest report")
     );
+}
+
+/// The repo a hold scopes: the first ref that names one, its forge name as written.
+#[test]
+fn an_items_repo_is_its_first_refs_forge_name() {
+    let pr = |p: &str| Item {
+        pr: Some(p.into()),
+        ..Default::default()
+    };
+    assert_eq!(pr("Kblack0610/.dotfiles#1225").repo(), Some(".dotfiles"));
+    assert_eq!(pr("o/home-config#3 o/game#4").repo(), Some("home-config"));
+    assert_eq!(
+        pr("7 https://forge.example/o/game/pulls/12").repo(),
+        Some("game")
+    );
+    // Negative control: an older item's bare number names no repo.
+    assert_eq!(pr("1796").repo(), None);
 }
 
 #[test]

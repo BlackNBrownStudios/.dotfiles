@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
-# printer.sh: the waybar 3D printer chip. What these pin: the module is gated and in group/status
-# after custom/ci; a print reads N and its percent with the slicer's time left (Moonraker metadata,
+# printer.sh: the waybar 3D printer chip. What these pin: the module is gated, in the bars
+# after group/status; a print reads N and its percent with the slicer's time left (Moonraker metadata,
 # not file progress); a print still at 0s reads heat; a done print reads a check; an idle or silent
 # printer is off the bar but on the hover; Klipper not ready is amber; the A1 reads B while its port
 # accepts and nothing when not; with no address set the chip is hidden; in every state the text fits
@@ -43,12 +43,14 @@ neptune() {
 
 chip() { run "$W/printer.sh"; assert_success; TEXT="$(jq -r .text <<< "$output")"; TIP="$(jq -r .tooltip <<< "$output")"; CLASS="$(jq -r .class <<< "$output")"; }
 
-@test "the module is gated, on signal 10, in group/status after custom/ci, and in the registry" {
+@test "the module is gated, on signal 10, after group/status on both bars, and in the registry" {
   run grep -A8 '"custom/printer": {' "$W/config.base"
   assert_line --partial '"exec": "$HOME/.config/waybar/modules.sh gate custom/printer $HOME/.config/waybar/printer.sh",'
   assert_line --partial '"signal": 10,'
-  run grep -A1 '"custom/ci",$' "$W/config.base"
-  assert_line --partial '"custom/printer"'
+  for bar in desktop laptop; do
+    run grep -A1 '"group/status",$' "$W/config.$bar"
+    assert_line --partial '"custom/printer"'
+  done
   run grep -x 'printer|3D printers|custom/printer' "$W/modules.registry"
   assert_success
 }

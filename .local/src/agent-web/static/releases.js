@@ -4,7 +4,7 @@
 // and sorts by the view in the URL. A row opens the app's page, `#releases/apps/<name>`
 // (links::Kind::App), in place of the table: its status (Gatus checks, uptime, incidents), its
 // headline env's channels, the other envs in a
-// fold under them, its releases, builds and changelog. A new snapshot pushes the `releases` event.
+// fold under them, its releases, builds and changelog, and its flags. A new snapshot pushes the `releases` event.
 // The page is the layout's inner tabs (hub_core::layout, app.js INNER_TABS): Apps (the head, the
 // table or an app's page) and Flow (swimlanes, hub_core::lanes), the strip above them. Release runs
 // are Infra's Runs with the release facet: the Apps footer counts them and links there.
@@ -37,9 +37,9 @@ const relst = tblTab({
   draw: (html) => paint($("releases"), relDetail() ? innerStrip("releases", relFlagged()) + innerWrap("releases", "detail", relVersion() ? versionPage() : relVer() ? releasePage() : appPage(relst.data)) : html, REL_OPEN),
   head: (t) => innerStrip("releases", relFlagged()) + innerWrap("releases", "table", releasesHead(t.data)),
   lead: () => innerStrip("releases", relFlagged()),
-  body: (t) => releasesBody(t.data), tiles: (t) => releasesTiles(t.data),
-  wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data)),
-  tail: () => innerWrap("releases", "swimlanes", relFlowBlock()),
+  body: (t) => releasesBody(t.data),
+  wrap: (html) => innerWrap("releases", "table", html + relRunsLine(relst.data) + relReadLine(relst.data)),
+  tail: () => innerWrap("releases", "swimlanes", relFlowBlock()) + innerWrap("releases", "flags", relFlagsBlock()),
 });
 // The apps table's footer: the Release runs count, served (Releases::release_runs, hub_core::builds
 // release_line) and linking to Infra's Runs with the release facet, which owns the runs. A failed
@@ -84,23 +84,23 @@ function channelRow(r) {
 }
 
 const CH_HEAD = '<tr><th data-role="lead">channel</th><th>id</th><th data-role="glance" data-named>deployed</th><th>pinned</th><th data-role="glance">status</th><th data-role="glance">where</th></tr>';
-const chTable = (rows) => `<div class="scroll"><table class="tbl">${CH_HEAD}${rows.map(channelRow).join("")}</table></div>`;
+const chTable = (rows) => `<div class="kb-scroll">${tblTable(CH_HEAD, rows.map(channelRow))}</div>`;
 
 // An app's page: its header with the way back to the table and to its Projects card, its status
 // (appStatus), then its headline env's channels, the other envs in a fold that starts open, its release history, its
-// builds and what the picked tag shipped. An app the snapshot does not have says so.
+// builds and what the picked tag shipped, then its flags (appFlags). An app the snapshot does not have says so.
 function appPage(d) {
   const name = relApp(), view = st.views.releases;
   const back = `<a class="btn sm" href="${withQuery(hrefTo("section", "releases/" + ENTITY_PAGES.releases.apps), view)}">All apps</a>`;
-  const errs = [relst.err, ...(d?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
-  // A read asked for another app (or none) is still the old page's: wait for this one's.
-  if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">reading...</div>`;
+  // A read asked for another app (or none) is still the old page's: wait for this one's, or say why
+  // it failed. Only this app's own read is "the last read" a failure keeps.
+  if (d?.asked !== name) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>` + (relst.err ? errPanels([relst.err]) : `<div class="empty">reading...</div>`);
+  const down = stalePanel(relst.err) + errPanels(d.errors);
   const a = d.app;
   if (!a) return `<div class="bhead"><span>Releases / ${esc(name)}</span>${back}</div>${down}<div class="empty">No such app: ${esc(name)}.</div>`;
   const project = d.app_links?.project ? ` <a class="btn sm" href="${esc(d.app_links.project)}">Project page</a>` : "";
   return `<div class="bhead"><span>Releases / <b>${esc(a.project)}</b> <span class="${levelClass(a.level)}">${esc(a.status_text)}</span></span><span>${back}${project}</span></div>` +
-    `${down}${appStatus()}${secHead("", "Channels")}<div class="panel">${appDetail(a)}</div>`;
+    `${down}${appStatus()}${secHead("", "Channels")}<div class="panel">${appDetail(a)}</div>${appFlags()}`;
 }
 
 function appDetail(a) {
@@ -127,7 +127,7 @@ function releaseHistory(a) {
     `<td><a href="${esc(s.href)}" title="this release as a pipeline">${esc(s.tag)}</a></td><td class="n">${esc(s.at_text)}</td><td class="muted">${esc(s.prev_text)}</td>` +
     `<td class="wrap${s.reached.length ? "" : " muted"}">${esc(s.reached_text)}</td>` +
     `<td class="wrap${s.prs.length ? "" : " muted"}">${esc(s.prs_text)}</td><td class="wrap${s.rows.length ? "" : " muted"}">${esc(s.rows_text)}</td></tr>`).join("");
-  const body = `<div class="scroll"><table class="tbl"><tr><th data-role="lead">release</th><th class="n" data-role="glance" data-named>released</th><th>prev</th><th data-role="glance">reached</th><th>prs</th><th>rows</th></tr>${rows}</table></div>`;
+  const body = `<div class="kb-scroll">${tblTable(`<tr><th data-role="lead">release</th><th class="n" data-role="glance" data-named>released</th><th>prev</th><th data-role="glance">reached</th><th>prs</th><th>rows</th></tr>`, rows)}</div>`;
   return cfold(`rel-hist:${a.project}`, `<b>Releases</b> <span class="muted">${h.length} ${esc(LINE_SAYS[a.line] || "tags")}</span>`, body, REL_OPEN, true);
 }
 
@@ -140,7 +140,7 @@ function appBuilds(a) {
     `<td class="n">${esc(x.started_text)}</td><td class="n${x.live ? " muted" : ""}">${esc(x.ended_text)}</td>` +
     `<td>${/^https:/.test(x.url || "") ? `<a href="${esc(x.url)}" target="_blank" rel="noopener">run</a>` : ""}</td></tr>`).join("");
   const live = b.filter((x) => x.live).length;
-  const body = `<div class="scroll"><table class="tbl"><tr><th data-role="lead">tag</th><th>workflow</th><th data-role="glance">state</th><th class="n" data-role="glance">started</th><th class="n">finished</th><th>link</th></tr>${rows}</table></div>`;
+  const body = `<div class="kb-scroll">${tblTable(`<tr><th data-role="lead">tag</th><th>workflow</th><th data-role="glance">state</th><th class="n" data-role="glance">started</th><th class="n">finished</th><th>link</th></tr>`, rows)}</div>`;
   return cfold(`rel-builds:${a.project}`, `<b>Builds</b> <span class="muted">${b.length} run${b.length === 1 ? "" : "s"}${live ? `, ${live} in progress` : ""}</span>`, body, REL_OPEN, true);
 }
 
@@ -206,24 +206,22 @@ function releaseDetail(r) {
 function releasesBody(d) {
   const t = d.table, rows = d.rows || [];
   const cover = d.coverage ? cfold("rel-coverage", "Coverage", `<div class="cline">${esc(d.coverage)}</div>`, REL_OPEN) : "";
-  if (rows.length) return `<div class="panel scroll"><table class="tbl">${tblHead(t, REL_COLS)}${rows.map(releaseRow).join("")}</table></div>${cover}`;
+  if (rows.length) return tblPanel(tblHead(t, REL_COLS), rows.map(releaseRow)) + cover;
   return `<div class="panel">${t && t.total ? "No apps match." : "No apps."}</div>${cover}`;
 }
 
 // A snapshot older than the collector's cadence is stale (hub-core `Releases::state`).
 const relStale = (d) => d.reading?.state === "stale";
-// When the snapshot was taken, after the apps' state tiles; amber once it is stale.
-const releasesTiles = (d) =>
-  tile("REFRESHED", d.at ? clock(d.at * 1e3) : "-", relStale(d) ? "var(--b-stalled)" : "var(--c-other)", d.at ? `${ago(d.at)} ago` : "no snapshot read");
+// When the snapshot was taken, at the apps table's foot.
+const relReadLine = (d) => (d ? readLine(d.at, d.at ? `${ago(d.at)} ago` : "no snapshot read") : "");
 
 function releasesHead(d) {
   const t = d.table;
   let html = pageHead("releases", "Releases", t && tblCount(t), dialogButton(REL_DLG, "Queue build"), d.gaps || relStale(d) ? "warn" : "");
   if (relBuild.done) html += `<div class="cline muted">${esc(relBuild.done)}</div>`;
   if (d.gaps) html += `<div class="cline warn">${esc(d.gaps)}</div>`;
-  if (relst.err) html += `<div class="panel down">${esc(relst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  if (relStale(d) && d.at) html += `<div class="cline warn">Snapshot taken ${ago(d.at)} ago, older than the collector's cadence.</div>`;
+  return html + errPanels(d.errors);
 }
 
 // Queue build: one `mode: job` queue item that runs the `game-build` runner with no model session
@@ -367,10 +365,94 @@ function relFlowBlock() {
   const days = `<span class="muted">or</span> <input type="date" class="tdate" data-flow-from value="${esc(from)}"${lim} title="from day" aria-label="from day"> <span class="muted">to</span> <input type="date" class="tdate" data-flow-to value="${esc(to)}"${lim} title="to day" aria-label="to day">`;
   const wins = `<div class="seg fseg"><span class="muted">window</span>` + d.windows.map((w) => `<button class="${w === d.window ? "on" : ""}" data-flow-win="${esc(w)}">${esc(w)}</button>`).join("") + days + `</div>`;
   let h = `<div class="cline">${pick} ${wins} ${legend(d.keys.map(([k, l]) => [l, relFlowColor(k)]))}</div>`;
-  const errs = [d.clipped, relFlow.err && `refresh failed, showing the last read: ${relFlow.err}`, ...d.errors].filter(Boolean);
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += stalePanel(relFlow.err) + errPanels([d.clipped, ...d.errors]);
   const part = (title, lanes, empty) => secHead("", title, lanes.length || null) + (lanes.length ? `<div class="panel">${relFlowLanes(d, lanes)}</div>` : `<div class="panel muted">${esc(empty)}</div>`);
   return h + part("CI", d.ci, d.ci_empty) + part("Release", d.release, d.release_empty);
+}
+// Flags: the flags of home-config's apps on Forgejo master (/api/settings/apps), which was Settings'
+// Apps until the sites split put it beside the apps' releases. A flip is a commit that Flux rolls
+// out, so its row says pending until the cluster holds the value; a flag that guards auth or
+// compliance asks to be confirmed first. PMP's own in-app flags are a link. Forgejo and the cluster
+// are slow, so the read runs only while the Flags inner tab shows.
+const REL_FLAGS_REFRESH_MS = 300e3;
+const flst = { data: null, err: null, msg: {}, busy: "" };
+const relFlagsOn = () => st.tab === "releases" && !relDetail() && innerOf("releases", st.arg)[0] === "flags";
+const FLAGS_ROLLOUT = { ok: "ok", warn: "warn", muted: "" };
+
+function flagsFlag(a, f) {
+  const key = `${a.app}/${f.name}`, busy = flst.busy === key;
+  const flip = f.on === null ? `<span class="muted">change it by a PR</span>`
+    : `<button class="btn${f.confirm ? " danger" : ""}" data-flip="${esc(key)}" data-to="${f.on ? "false" : "true"}"${busy || flst.busy ? " disabled" : ""}>${busy ? "Committing..." : f.on ? "Turn off" : "Turn on"}</button>`;
+  return `<tr><td class="n" data-role="lead">${esc(f.name)}</td><td><b>${esc(f.value)}</b></td><td class="wrap">${esc(shownFull(f.gates))}</td><td>${flip}</td></tr>` +
+    (flst.msg[key] ? `<tr><td colspan="4">${errPanel(flst.msg[key])}</td></tr>` : "");
+}
+
+function flagsApp(a) {
+  const sum = `<span class="sname">${esc(a.app)}</span> ${statePill(shownFull(a.rollout_text), FLAGS_ROLLOUT[a.level])} <span class="muted">${esc(a.commit_text)}</span>`;
+  const inner = kvLine("File", `<code>${esc(a.path)}</code> on master: ${esc(shownFull(a.commit_what))}`) +
+    tblPanel(`<tr><th data-role="lead">flag</th><th data-role="glance" data-named>value</th><th>gates</th><th></th></tr>`, a.items.map((f) => flagsFlag(a, f)));
+  return cfold("flags:" + a.app, sum, `<div class="sdet">${inner}</div>`, REL_OPEN);
+}
+
+// A read's flags: how a flip lands, each flag file's fold and the in-app flag screens. Releases >
+// Flags draws every app's, an app's page its own.
+function flagsBody(d) {
+  const links = d.links.map((l) => `<div class="cline"><a href="${esc(l.url)}" target="_blank" rel="noopener">${esc(l.label)}</a> <span class="muted">${esc(shownFull(l.note))}</span></div>`).join("");
+  return `<div class="panel"><div class="muted fold">A flip commits <code>NAME=value</code> to <code>${esc(d.repo)}</code> ${esc(d.git_ref)}; Flux applies it and the app rolls. Revert the commit to undo it. <code>app-flags</code> on the command line is the same writer.</div>` +
+    `${d.apps.map(flagsApp).join("")}${links}</div>`;
+}
+function relFlagsBlock() {
+  const d = flst.data;
+  if (!d) return readPanel(flst.err, "Reading the app flags...");
+  if (d.error) return secHead("flags", "Flags", 0) + errPanel(d.error, { card: true });
+  return secHead("flags", "Flags", d.apps.length) + stalePanel(flst.err) + flagsBody(d);
+}
+
+const flagsRefresh = coalesce(async () => {
+  try { flst.data = await api("/api/settings/apps"); flst.err = null; } catch (e) { flst.err = e.message; }
+  relst.render();
+});
+
+// A flip: guarded flags ask first, then the commit is made and the page reads again (the row shows pending until Flux applies it).
+async function flagsFlip(key, to) {
+  const [app, name] = key.split("/");
+  const find = (d) => d?.apps.find((a) => a.app === app)?.items.find((f) => f.name === name);
+  const it = find(relPage() ? afst.data : flst.data);
+  if (!it) return;
+  if (it.confirm && !confirm(`${name} guards auth or compliance. Commit ${name}=${to} to ${app}'s flags on master?`)) return;
+  flst.busy = key; flst.msg[key] = "";
+  relst.render();
+  try { await post("/api/settings/apps/set", { app, name, value: to, confirm: !!it.confirm }); }
+  catch (e) { flst.msg[key] = e.message; }
+  flst.busy = "";
+  if (relPage()) refreshAppFlags(); else flagsRefresh();
+}
+const pollFlags = poll("releases", flagsRefresh, REL_FLAGS_REFRESH_MS, relFlagsOn);
+
+// An app's page lists its own flags (/api/settings/apps?app=, hub_core::app_flags::of_app): the
+// flag files its channels are pinned beside, flipped as on Releases > Flags. Read when the page
+// opens and at the Flags tab's cadence while it shows; a read that lands after another page
+// opened is dropped.
+const afst = { page: "", data: null, err: null };
+const appFlagsOn = () => st.tab === "releases" && !!relPage() && !relVer();
+const refreshAppFlags = coalesce(async () => {
+  const app = relApp(), page = st.page;
+  if (!appFlagsOn() || afst.page !== page) return;
+  let data = null, err = null;
+  try { data = await api("/api/settings/apps?app=" + encodeURIComponent(app)); } catch (e) { err = e.message; }
+  if (afst.page !== page) return;
+  if (data) afst.data = data;
+  afst.err = err;
+  if (st.page === page) relst.render();
+});
+const pollAppFlags = poll("releases", refreshAppFlags, REL_FLAGS_REFRESH_MS, appFlagsOn);
+
+function appFlags() {
+  const d = afst.data, all = `<a href="${esc(hrefTo("section", "releases/flags"))}">Releases &gt; Flags</a>`;
+  if (!d) return secHead("", "Flags") + readPanel(afst.err, "Reading the app's flags...");
+  if (d.error) return secHead("", "Flags", 0) + errPanel(d.error, { card: true });
+  if (!d.apps.length && !d.links.length) return secHead("", "Flags", 0) + `<div class="panel muted">No flag file sits beside this app's channels in ${esc(d.repo)}. ${all} lists every app's.</div>`;
+  return secHead("", "Flags", d.apps.length) + stalePanel(afst.err) + flagsBody(d);
 }
 // An app page's status (hub_core::app_status), above its channels: a banner, the checks Gatus runs
 // on it with their uptime, 90 days and latency, and its incidents. Gatus results reach the board
@@ -433,25 +515,25 @@ function relPipeline(p, tag = "h2") {
   const res = (r) => `<td class="${r === "red" ? "bad" : r === "green" ? "" : "muted"}">${esc(r)}</td>`;
   const rows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td><td class="n">${esc(c.at_text)}</td>` +
     `<td class="${levelClass(c.level)}">${esc(c.state)}</td>${c.results.map(res).join("")}<td class="wrap muted">${esc(c.reached_text)}</td><td class="wrap muted">${esc(c.prs_text)}</td></tr>`).join("");
-  const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
-    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>${rows}</table>${((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note))}</div>`;
+  const cuts = secHead("", "Cuts", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th><th class="n" data-role="glance">tagged</th>` +
+    `<th data-role="glance">state</th>${wf}<th>reached</th><th>prs</th></tr>`, rows, "", { tail: ((n) => (n ? `<div class="cline muted">${esc(n)}</div>` : ""))(shownFull(p.note)) });
   // Each cut timed against the next older one: the wall, the runner wait, then each workflow's time and its change.
   const vs = (t = "-") => (t.startsWith("+") ? ` <span class="bad">${esc(t)}</span>` : t === "-" || t === "same" ? "" : ` <span class="muted">${esc(t)}</span>`);
   const cell = (t) => `<td class="n">${esc(t.took_text || "-")}${t.attempts > 1 ? ` <span class="muted">try ${t.attempts}</span>` : ""}${vs(t.vs_text)}</td>`;
   const trows = p.cuts.map((c) => `<tr class="${c.tag === p.tag ? "sel" : ""}"><td><a href="${esc(c.href)}">${esc(c.tag)}</a></td>` +
     `<td class="n">${esc(c.wall_text || "-")}${vs(c.wall_vs_text || "-")}</td><td class="n">${esc(c.wait_text || "-")}</td>${(c.times || []).map(cell).join("")}</tr>`).join("");
-  const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">cut</th>` +
-    `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>${trows}</table></div>`;
+  const timings = secHead("", "Timings against the older cut", p.cuts.length, undefined, tag) + tblPanel(`<tr><th data-role="lead">cut</th>` +
+    `<th class="n" data-role="glance">wall</th><th class="n">runner wait</th>${p.workflows.map((w) => `<th class="n">${esc(w)}</th>`).join("")}</tr>`, trows);
   return pipe + cuts + timings;
 }
 function releasePage() {
   const app = relApp(), ver = relVer(), d = rlst.data, p = d?.page;
   const back = p?.app_href ? `<a class="btn sm" href="${esc(p.app_href)}">${esc(app)}</a>` : "";
   const head = (inner) => `<div class="bhead"><span>Releases / ${esc(app)} / ${inner}</span>${back}</div>`;
-  const errs = [rlst.err, ...(d?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
-  // The server echoes the version it was asked for, so an answer for another page is never drawn.
-  if (!p || d.asked !== ver) return head(esc(ver)) + down + (rlst.err ? "" : `<div class="empty">reading...</div>`);
+  // The server echoes the version it was asked for, so an answer for another page is never drawn,
+  // nor kept as this page's last read.
+  if (!p || d.asked !== ver) return head(esc(ver)) + (rlst.err ? errPanels([rlst.err]) : `<div class="empty">reading...</div>`);
+  const down = stalePanel(rlst.err) + errPanels(d.errors);
   const cut = p.cuts.find((c) => c.tag === p.tag) || {};
   const up = p.version_href ? `<div class="cline"><a href="${esc(p.version_href)}">every app's cut of ${esc(p.version)}, and its rows</a></div>` : "";
   return head(`<b>${esc(p.version)}</b> <span class="${levelClass(cut.level)}">${esc(cut.state || "")}</span>`) + down + up + relPipeline(p);
@@ -475,8 +557,7 @@ const VER_BAR = [["done", "ok"], ["doing", "doing"], ["open", ""], ["dropped", "
 function versionPage() {
   const [project, version] = relVersionOf(), d = vrst.data, p = d?.page;
   const head = (inner) => `<div class="bhead"><span>Releases / ${p?.project_href ? `<a href="${esc(p.project_href)}">${esc(project)}</a>` : esc(project)} / ${inner}</span></div>`;
-  const errs = [vrst.err, ...(d?.errors || []), ...(p?.errors || [])].filter(Boolean);
-  const down = errs.length ? `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+  const down = (p ? stalePanel(vrst.err) : errPanels([vrst.err])) + errPanels([...(d?.errors || []), ...(p?.errors || [])]);
   if (!p) return head(esc(version)) + down + (vrst.err ? "" : `<div class="empty">reading...</div>`);
   const b = p.bar, total = b.done + b.doing + b.open + b.dropped;
   const bar = total ? `<div class="kbar">${VER_BAR.map(([k, c]) => (b[k] ? `<i class="${c}" style="flex:${b[k]}" title="${b[k]} ${k}"></i>` : "")).join("")}</div>` : "";
@@ -486,13 +567,13 @@ function versionPage() {
   const who = (r) => (r.assignee ? `<a href="${esc(r.assignee_href)}">${esc(r.assignee)}</a> <span class="muted">${esc(r.assignee_state)}</span>` : `<span class="muted">-</span>`);
   const rows = p.rows.map((r) => `<tr><td>${r.href ? `<a href="${esc(r.href)}">${esc(r.id)}</a>` : "-"}</td><td class="wrap">${esc(shownFull(r.title))}</td>` +
     `<td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${esc(r.priority)}</td><td>${who(r)}</td><td class="wrap">${r.prs.map(pr).join(", ") || `<span class="muted">-</span>`}</td></tr>`).join("");
-  const table = secHead("", "Rows", p.rows.length) + `<div class="panel scroll">` + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") +
-    (rows ? `<table class="tbl"><tr><th data-role="lead">row</th><th>title</th><th data-role="glance">state</th><th>priority</th><th>assignee</th><th>prs</th></tr>${rows}</table>` : "") + `</div>`;
+  const table = secHead("", "Rows", p.rows.length) + `<div class="panel kb-scroll">` + (p.rows_note ? `<div class="cline muted">${esc(p.rows_note)}</div>` : "") +
+    (rows ? tblTable(`<tr><th data-role="lead">row</th><th>title</th><th data-role="glance">state</th><th>priority</th><th>assignee</th><th>prs</th></tr>`, rows) : "") + `</div>`;
   const app = (a) => `<tr><td>${a.href ? `<a href="${esc(a.href)}">${esc(a.app)}</a>` : esc(a.app)}</td><td>${esc(a.tag || "-")}</td>` +
     `<td class="${levelClass(a.level)}">${esc(a.state)}</td><td class="wrap muted">${esc(a.reached_text || "-")}</td><td>${a.fixing ? esc(a.fixing) : `<span class="muted">-</span>`}</td>` +
     `<td class="n">${a.page ? a.page.cuts.length : 0}</td></tr>`;
-  const apps = secHead("", "Apps", p.apps.length) + `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">app</th><th>cut</th><th data-role="glance">state</th>` +
-    `<th>reached</th><th>fixing</th><th class="n">cuts</th></tr>${p.apps.map(app).join("")}</table></div>`;
+  const apps = secHead("", "Apps", p.apps.length) + tblPanel(`<tr><th data-role="lead">app</th><th>cut</th><th data-role="glance">state</th>` +
+    `<th>reached</th><th>fixing</th><th class="n">cuts</th></tr>`, p.apps.map(app));
   // Each app's cut as its release page draws it: the pipeline, then every cut of the version.
   const pipes = p.apps.filter((a) => a.page).map((a) => secHead("", `${a.app} ${a.tag}`, undefined, a.level) + relPipeline(a.page, "h3")).join("");
   return head(`<b>${esc(p.version)}</b> <span class="${levelClass(p.level)}">${esc(p.status)}</span>`) + down + facts + table + apps + pipes;
@@ -533,9 +614,8 @@ function appCheck(c, now) {
 const LEVEL_COLOR = { ok: "var(--idle)", warn: "var(--busy)", bad: "var(--wait)" };
 function appIncidents(list) {
   if (!list.length) return `<div class="panel muted">No incidents in 7 days.</div>`;
-  return `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">check</th><th data-role="glance">from</th><th data-role="glance">to</th><th>failed</th></tr>` +
-    list.map((i) => `<tr><td>${esc(i.check)}</td><td>${stamp(i.from)}</td><td${i.to ? "" : ' class="bad"'}>${i.to ? stamp(i.to) : "ongoing"}</td><td>${esc(i.fails)}</td></tr>`).join("") +
-    `</table></div>`;
+  return tblPanel(`<tr><th data-role="lead">check</th><th data-role="glance">from</th><th data-role="glance">to</th><th>failed</th></tr>`,
+    list.map((i) => `<tr><td>${esc(i.check)}</td><td>${stamp(i.from)}</td><td${i.to ? "" : ' class="bad"'}>${i.to ? stamp(i.to) : "ongoing"}</td><td>${esc(i.fails)}</td></tr>`));
 }
 // The open app's status section: what its Gatus checks say, each check's card, then its incidents.
 function appStatus() {
@@ -546,8 +626,7 @@ function appStatus() {
     `<div class="panel"><div class="appbanner"><span class="chip" style="--c:${LEVEL_COLOR[d.level]}">${esc(d.banner)}</span> <span class="muted">${esc(checked)}</span>` +
     (d.monitor ? ` <a href="${esc(d.monitor)}" target="_blank" rel="noopener">Gatus</a>` : "") + `</div>` +
     d.context.map(pagePart).join("") + pageRow("Read", clock(d.at * 1e3)) + `</div>`;
-  const errs = apst.err ? [`refresh failed, showing the last read: ${apst.err}`, ...d.errors] : d.errors;
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  h += stalePanel(apst.err) + errPanels(d.errors);
   h += secHead("", "Checks", d.checks.length || null);
   if (d.checks.length && d.unchecked.length) h += `<div class="cline muted">No Gatus check yet: ${esc(d.unchecked.join(", "))}</div>`;
   h += d.checks.length ? d.checks.map((c) => appCheck(c, d.at)).join("") : `<div class="panel muted">No check reports for ${esc(d.groups.join(" or "))} yet.</div>`;
@@ -556,6 +635,8 @@ function appStatus() {
 
 $("releases").addEventListener("click", (e) => {
   const t = e.target;
+  const flip = t.closest("[data-flip]");
+  if (flip) { flagsFlip(flip.dataset.flip, flip.dataset.to); return; }
   const win = t.closest("[data-flow-win]");
   if (win) { relFlow.window = win.dataset.flowWin; relFlow.from = relFlow.to = ""; relFlowRefresh(); return; }
   if (t.closest("a") || t.closest("button") || t.closest("summary") || t.closest("select") || t.closest("tr.rcd")) return;
@@ -598,11 +679,14 @@ TABS.releases = {
   show() {
     const page = relDetail() ? st.page : "";
     if (page !== apst.page) Object.assign(apst, { page, data: null, err: null });
+    if (page !== afst.page) Object.assign(afst, { page, data: null, err: null });
     if (page !== rlst.page) { Object.assign(rlst, { page, data: null, err: null }); if (relVer()) refreshRelease(); }
     if (page !== vrst.page) { Object.assign(vrst, { page, data: null, err: null }); if (relVersion()) refreshVersion(); }
     relFeed.show(true); ageReleases(); pollAppPage();
     if (relFlowOn()) relFlowFeed.show(!relFlow.data);
+    if (relFlagsOn()) pollFlags();
+    if (appFlagsOn()) pollAppFlags();
   },
-  inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); },
+  inner(id) { if (id === "flow") relFlowFeed.show(!relFlow.data); if (id === "flags") pollFlags(); },
   onEvent(ev) { relFeed.onEvent(ev); relFlowFeed.onEvent(ev); },
 };

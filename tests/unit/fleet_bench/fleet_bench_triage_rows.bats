@@ -30,11 +30,33 @@ load 'common'
 @test "triage: a watch under a quarantine files no row until the quarantine ends" {
   triage_setup
   watch spend TRIP -25200 urgent
-  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$TRIAGE_WATCH_STATE/spend.quarantine"
+  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$SENTINEL_QUARANTINE/spend.quarantine"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
-  printf '%s ar-1 %s waits on the provider\n' $((T0 - 60)) "$T0" > "$TRIAGE_WATCH_STATE/spend.quarantine"
+  printf '%s ar-1 %s waits on the provider\n' $((T0 - 60)) "$T0" > "$SENTINEL_QUARANTINE/spend.quarantine"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): spend tripped since '
+}
+
+# 2026-12-05 (ar-7628): chain-landed_unverified's quarantine sat in the workstation's state dir while
+# razer-laptop held the lease, so triage there re-queued ar-6520. The quarantine is one record in the
+# store every machine clones; a copy in this machine's state dir holds nothing.
+@test "triage: a quarantine is read from the store, not this machine's watch state, and an emptied one has ended" {
+  triage_setup
+  watch spend TRIP -25200 urgent
+  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$SENTINEL_QUARANTINE/spend.quarantine"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'check(watch): spend'
+  # NEGATIVE CONTROL: the same line left only in the state dir, as a lease handover found it
+  mv "$SENTINEL_QUARANTINE/spend.quarantine" "$TRIAGE_WATCH_STATE/spend.quarantine"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line --regexp '^check\(watch\): spend tripped since '
+  # an ended quarantine is an empty file (the loop truncates it): the red files a row
+  : > "$SENTINEL_QUARANTINE/spend.quarantine"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): spend tripped since '
@@ -43,9 +65,9 @@ load 'common'
 @test "triage: a quarantine covers only the reds it was taken on; a new one files a row naming it and the owner (ar-3916)" {
   triage_setup
   watch spend TRIP -25200 urgent
-  q=$TRIAGE_WATCH_STATE/spend
-  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$q.quarantine"
-  printf 'TRIP exit 1\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$q.quarantine.covers"
+  q=$TRIAGE_WATCH_STATE/spend qq=$SENTINEL_QUARANTINE/spend
+  printf '%s ar-1 %s waits on the provider\n' $(( $(date +%s) + 3600 )) "$T0" > "$qq.quarantine"
+  printf 'TRIP exit 1\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$qq.quarantine.covers"
   # the same red at a new time and share: covered, no row
   printf 'TRIP exit 1\nRED lazer over budget at 2026-11-21T08:13 (97%%)\n' > "$q.out"
   run "$SUBJECT_TRIAGE" triage --dry-run
@@ -58,25 +80,25 @@ load 'common'
   assert_line --regexp '^check\(watch\): spend tripped since .*why: RED main over budget at N-N-NTN:N \(N%\) \(not covered by the quarantine ar-1 holds\)'
   [ "$(grep -c '^check(watch): spend' <<<"$output")" -eq 1 ]
   # taken on both, the pair reordered with new times and shares: covered, no row
-  printf 'RED main over budget at 2026-11-20T10:00 (90%%)\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$q.quarantine.covers"
+  printf 'RED main over budget at 2026-11-20T10:00 (90%%)\nRED lazer over budget at 2026-11-20T10:00 (91%%)\n' > "$qq.quarantine.covers"
   printf 'RED lazer over budget at 2026-11-22T01:02 (98%%)\nRED main over budget at 2026-11-22T01:02 (99%%)\n' > "$q.out"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
   # the same shape on another unit is another red: covered only by its own name
-  printf 'RED unit a.service failed\n' > "$q.quarantine.covers"
+  printf 'RED unit a.service failed\n' > "$qq.quarantine.covers"
   printf 'RED unit b.service failed\n' > "$q.out"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line --regexp '^check\(watch\): spend tripped since .*why: RED unit b.service failed \(not covered by the quarantine ar-1 holds\)'
   # covers that name no red (taken on no evidence) cover whatever is red, as a quarantine from
   # before covers files does
-  : > "$q.quarantine.covers"
+  : > "$qq.quarantine.covers"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
   printf 'RED disk full on /dev/sda1\n' > "$q.out"
-  rm "$q.quarantine.covers"
+  rm "$qq.quarantine.covers"
   run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_output --partial 'check(watch): spend'
@@ -190,12 +212,29 @@ load 'common'
   assert_output NOOP
 }
 
+# lease_stub: a fleet-lease whose `tenure --lane <lane>` answers from the lane's conf, as the real one
+# does: an every-node lane is held, a singleton exits $LEASE_RC_<its LEASE=, fleet when unset> (0) and,
+# held, prints $LEASE_TENURE, the epoch this machine's tenure began.
+lease_stub() {
+  cat > "$SANDBOX/bin/fleet-lease" <<'EOF'
+#!/usr/bin/env bash
+[ "$1 $2" = "tenure --lane" ] || exit 3
+c="$AGENTCTL_CONF_DIR/$3.conf"
+grep -q '^SCOPE=every-node' "$c" && exit 0
+l=$(sed -n 's/^LEASE=//p' "$c"); v="LEASE_RC_${l:-fleet}"
+[ "${!v:-0}" != 0 ] || [ -z "${LEASE_TENURE:-}" ] || echo "$LEASE_TENURE"
+exit "${!v:-0}"
+EOF
+  chmod +x "$SANDBOX/bin/fleet-lease"
+}
+
 @test "triage: off the lease holder a singleton runner's stale verdict files no row, an every-node one does (ar-6922)" {
   triage_setup
+  lease_stub
   printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
   printf "NAME=beta\nSCHEDULE='*-*-* 04:00'\nSCOPE=every-node\n" > "$LEDGER_CONF_DIR/beta.conf"
   for n in alpha beta; do mkdir -p "$AGENTCTL_STATE_DIR/$n"; printf STALLED > "$AGENTCTL_STATE_DIR/$n/last-outcome"; done
-  FLEET_LEASE_STUB_RC=1 run "$SUBJECT_TRIAGE" triage --dry-run
+  LEASE_RC_fleet=1 run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   refute_line --partial 'fix(runner): alpha'
   assert_line 'fix(runner): beta is STALLED: no detail #low'
@@ -204,9 +243,49 @@ load 'common'
   assert_success
   assert_line 'fix(runner): alpha is STALLED: no detail #low'
   # an unknown holder counts every runner: an unreadable lease never hides a fault
-  FLEET_LEASE_STUB_RC=2 run "$SUBJECT_TRIAGE" triage --dry-run
+  LEASE_RC_fleet=2 run "$SUBJECT_TRIAGE" triage --dry-run
   assert_success
   assert_line 'fix(runner): alpha is STALLED: no detail #low'
+}
+
+@test "triage: a singleton is scoped to its own lease: off the tools holder a tools runner files no row while this machine holds fleet (ar-6922)" {
+  triage_setup
+  lease_stub
+  printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
+  printf "NAME=comms\nSCHEDULE='*-*-* *:00,30:00'\nSCOPE=singleton\nLEASE=tools\n" > "$LEDGER_CONF_DIR/comms.conf"
+  for n in alpha comms; do mkdir -p "$AGENTCTL_STATE_DIR/$n"; printf STALLED > "$AGENTCTL_STATE_DIR/$n/last-outcome"; done
+  LEASE_RC_tools=1 run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_line --partial 'fix(runner): comms'
+  assert_line 'fix(runner): alpha is STALLED: no detail #low'
+  # negative control: holding tools and not fleet flips both
+  LEASE_RC_fleet=1 run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): comms is STALLED: no detail #low'
+  refute_line --partial 'fix(runner): alpha'
+}
+
+@test "triage: on the holder a singleton verdict from before this machine's lease tenure files no row (ar-4272)" {
+  triage_setup
+  lease_stub
+  printf "NAME=alpha\nSCHEDULE='*-*-* 03:00'\n" > "$LEDGER_CONF_DIR/alpha.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/alpha"
+  printf FAILED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  touch -d '3 days ago' "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  # the 2026-12-05 shape: this machine took the lease back an hour ago, its verdict is 3 days old
+  LEASE_TENURE=$(date -d '1 hour ago' +%s) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'fix(runner): alpha'
+  # negative control: a verdict written in this tenure is a row
+  touch "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  LEASE_TENURE=$(date -d '1 hour ago' +%s) run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is FAILED: no detail #high'
+  # no tenure on record counts the old verdict: an unread record never hides a fault
+  touch -d '3 days ago' "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'fix(runner): alpha is FAILED: no detail #high'
 }
 
 @test "triage: a gone unit whose reset-failed fails is still filed" {
@@ -299,6 +378,25 @@ load 'common'
   assert_output 2
   run outcome
   assert_output WORKED
+}
+
+# 2026-12-04: the rows and the retire each read the queue, the holds and the runner logs, about 12s a pass twice over (ar-7459).
+@test "triage: one pass reads the queue once for its hold rows and its retire, and still retires a recovered row" {
+  triage_setup
+  export TRIAGE_ITEMS_CMD=items-stub; ITEMS="$SANDBOX/items.jsonl"; : > "$ITEMS"
+  printf '#!/usr/bin/env bash\necho "$*" >> %q.calls\ncat %q\n' "$ITEMS" "$ITEMS" > "$SANDBOX/bin/items-stub"; chmod +x "$SANDBOX/bin/items-stub"
+  watch drift OK -90000 normal
+  board_row ' ' 'check(watch): drift tripped since 2026-11-01, expected: drift is healthy.'
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  assert_line 'retire: check(watch): drift tripped since'
+  run grep -c . "$ITEMS.calls"
+  assert_output 1
+  # NEGATIVE CONTROL: an unreadable queue retires nothing, as before.
+  printf '#!/usr/bin/env bash\nexit 1\n' > "$SANDBOX/bin/items-stub"
+  run "$SUBJECT_TRIAGE" triage --dry-run
+  assert_success
+  refute_output --partial 'retire:'
 }
 
 @test "triage: a started watch row no live item holds closes on recovery; one a live item holds stays" {

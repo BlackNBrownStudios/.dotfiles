@@ -549,7 +549,7 @@ pub(crate) mod tests {
         let t = text(&l);
         assert!(t.iter().all(|s| crate::fit::len(s) <= 80), "{t:#?}");
         assert!(
-            t[0].starts_with("Coverage  2 products  1 red  |  1 amber  |  7 off"),
+            t[0].starts_with("Coverage  2 products  1 red cell  |  1 amber cell  |  7 off cells"),
             "{t:#?}"
         );
         assert_eq!(l[0].spans[0].style, p.bad(), "a red cell reddens the head");

@@ -29,6 +29,7 @@ here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=../lib/machine-mode.sh
 . "$here/../lib/machine-mode.sh"
 
+[ -n "$MACHINE_MODE_STATE" ] || MACHINE_MODE_STATE="$(store_dir machine-mode.env)" || exit 2
 STATE="$MACHINE_MODE_STATE"
 # The state before the last hand switch (PREV: lines) and what that switch wrote (NOW: lines).
 UNDO="$STATE.undo"

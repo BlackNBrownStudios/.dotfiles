@@ -31,7 +31,8 @@ function gridOf(html) {
     classList: { add: (c) => { cls.add(c); log.push(c); }, remove: (c) => cls.delete(c), contains: (c) => cls.has(c) } };
 }
 let grid = null;
-const box = Object.assign(el(), { id: "home", scrollTop: 0, querySelectorAll: () => [], querySelector: (s) => (s === ".kgrid" ? grid : null) });
+const box = Object.assign(el(), { id: "home", scrollTop: 0, querySelector: (s) => (s === ".kgrid" ? grid : null),
+  querySelectorAll: (s) => (!grid ? [] : s === ".kgrid" ? [grid] : s === ".kgrid .kcard" ? grid.cards : []) });
 Object.defineProperty(box, "innerHTML", { get: () => "", set: (h) => { grid = gridOf(h); } });
 const dataset = new Proxy({}, { set: (t, k, v) => { if (k === "drawn") log.push("drawn"); t[k] = v; return true; } });
 const main = Object.assign(el(), { dataset });

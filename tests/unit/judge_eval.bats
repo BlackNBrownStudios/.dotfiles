@@ -43,10 +43,10 @@ setup() {
   : > "$INGEST"
 }
 
-# ago <date -d offset>: that time as the ingest record writes it
+# ago <date -d offset>: that time as the chain event log writes it
 ago() { date -d "$1" +%Y-%m-%dT%H:%M:%S.123456789%:z; }
 
-# ev <action> <id> <at> [key=value]...: one ingest record line, by the triager unless a pair says
+# ev <action> <id> <at> [key=value]...: one chain event log line, by the triager unless a pair says
 ev() {
   local a="$1" id="$2" at="$3" kv; shift 3
   { printf '{"action":"%s","id":"%s","ts":"%s","from":"demo","by":"","text":"row %s"}' "$a" "$id" "$at" "$id"
@@ -526,9 +526,6 @@ cell() {
   run jq -c '.agents[0] | [.total | .verdicts, .tp, .fp, .pending, .scored, .precision], (.misses | map([.id, .answer]) | sort)' <<<"$output"
   assert_line '[20,10,8,2,18,55.6]'
   assert_line '[["t-edited","edited by ab12cd34"],["t-mixed","tagged by inbox-size"],["t-moved","rehomed"],["t-resized","tagged by human"],["t-retitled","edited by inbox-triage"],["t-skip-person","dropped by fleet-dispatch"],["t-whyed-human","tagged by human"],["t-whyswap","tagged by ab12cd34"]]'
-  # the whys above are the ones fleet-dispatch writes on a skip move (skip_exits and the aged-skip drop): a reworded one scores its moves as misses again
-  run grep -cE '(why=|echo )"dispatch (skipped|never starts) it' "$REPO_ROOT/.local/src/fleet-dispatch/lib/verdicts.sh"
-  assert_output 5
 }
 
 @test "inbox-priority: a priority the pass set is right when nobody else changes it for 48h; a later pass supersedes; triage ignores it" {

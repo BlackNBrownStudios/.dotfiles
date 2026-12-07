@@ -1,9 +1,13 @@
 //! One reading state for every source, card and cell a dashboard shows (dashboards.md rule 6:
 //! absence is never a verdict). A source that is off, has never reported, could not be read or
 //! stopped reporting says which in these words; only `Live` may show its value as a verdict, so an
-//! empty list, a blank cell or a zero never stands in for "we do not know".
+//! empty list, a blank cell or a zero never stands in for "we do not know". A read that failed
+//! says why in a person's words (`failure`): no local path, remote URL or secret's name.
+
+use std::sync::LazyLock;
 
 use chrono::{Local, TimeZone};
+use regex::Regex;
 use serde::Serialize;
 
 use crate::vocab::Level;
@@ -159,6 +163,93 @@ impl JobState {
     }
 }
 
+/// What a line about a missing credential says instead: what is wrong and where, never the
+/// secret's name or the places that were tried.
+pub const NO_CREDENTIAL: &str =
+    "no credential on this machine (its vault is locked, or the key is not set up here)";
+
+/// A credential cue, in the words the tools fail with: `no token`, `no key`, an rbw failure, a
+/// locked vault, or a secret's environment name said to be unset (`FORGEJO_TOKEN unset`). A
+/// line that only mentions a key (`duplicate PRIMARY_KEY`, `rbw_helper.py`) is not one.
+static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?i:\bno (?:token|key)\b|\brbw\b|vault is locked)|\b[A-Z0-9]+_(?:TOKEN|KEY|SECRET|PASSWORD) (?:unset|not set|is empty|missing)\b",
+    )
+    .expect("credential cue")
+});
+/// A CI job's workspace, `/__w/<repo>/<repo>/` in a container job, `/home/runner/work/...` on a
+/// hosted runner: what follows it is the path inside the repo.
+static WORKSPACE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:/__w|/home/runner/work)/[^/\s]+/[^/\s]+/").expect("workspace")
+});
+/// The `user:token@` part of a web address, which may carry a secret.
+static USERINFO: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(https?://)[^\s/@]+@").expect("userinfo"));
+/// A git remote: `git@host:owner/repo` (or `:/srv/git/repo`), `ssh://host/owner/repo`, or an
+/// http one ending in `.git` (a web link to a page is not a remote, and stays).
+static REMOTE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?:git@[\w.-]+:|ssh://[^\s/]+/)/?([\w./-]+)|https?://[^\s/]+/([\w./-]+?\.git)\b")
+        .expect("remote")
+});
+/// A local path: `~/...`, or one under a root a machine's files live in (`/home`, `/tmp`, ...),
+/// after a start, a space, a quote, a bracket, `=` or `,`. An API route (`/api/v1/runs`) is not
+/// one.
+static LOCAL_PATH: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r#"(^|[\s'"`(\[=,])((?:~|/(?:home|Users|root|tmp|var|run|etc|opt|srv|mnt|media|usr|nix|private))/[^\s'"`()\[\],;]+)"#)
+        .expect("local path")
+});
+
+/// A tool's failure as a surface shows it (its stderr, or an error line a snapshot kept): no
+/// local path, remote URL or secret's name reaches a page, and what went wrong still does. Line
+/// by line: a line with a credential cue becomes `NO_CREDENTIAL`, after the tool's `name:`
+/// prefix when it has one; a CI workspace path is the path inside its repo; a web address loses
+/// its `user:token@`; a git remote is its `owner/repo`; any other local path is its file name.
+/// The hub TUI shows the same words (dashboards.md rule 8); the full line is the tool's own,
+/// for whoever runs it at a shell.
+pub fn failure(raw: &str) -> String {
+    raw.lines().map(failure_line).collect::<Vec<_>>().join("\n")
+}
+
+fn failure_line(line: &str) -> String {
+    if CREDENTIAL.is_match(line) {
+        let tool = line.split_once(": ").map(|(t, _)| t).filter(|t| {
+            !t.is_empty() && !t.contains(char::is_whitespace) && !CREDENTIAL.is_match(t)
+        });
+        return tool.map_or_else(
+            || NO_CREDENTIAL.to_string(),
+            |t| format!("{t}: {NO_CREDENTIAL}"),
+        );
+    }
+    let line = in_repo(line);
+    let line = USERINFO.replace_all(&line, "$1");
+    let line = REMOTE.replace_all(&line, |c: &regex::Captures| {
+        let r = c.get(1).or_else(|| c.get(2)).map_or("", |m| m.as_str());
+        let body = r.trim_end_matches(['.', '/']);
+        let repo = body.strip_suffix(".git").unwrap_or(body);
+        let owner_repo = repo.rsplitn(3, '/').take(2).collect::<Vec<_>>();
+        let tail = &r[body.len()..];
+        format!(
+            "{}{tail}",
+            owner_repo.into_iter().rev().collect::<Vec<_>>().join("/")
+        )
+    });
+    LOCAL_PATH
+        .replace_all(&line, |c: &regex::Captures| {
+            let path = &c[2];
+            let body = path.trim_end_matches([':', '.']);
+            let name = body.rsplit('/').find(|s| !s.is_empty()).unwrap_or(body);
+            format!("{}{name}{}", &c[1], &path[body.len()..])
+        })
+        .into_owned()
+}
+
+/// `s` with each CI workspace prefix dropped, so a test file reads as its path inside the repo
+/// (`/__w/.dotfiles/.dotfiles/tests/unit/x.bats` is `tests/unit/x.bats`). bats names a suite by
+/// the path it was given, so inside a CI container a suite's name carries that prefix.
+pub fn in_repo(s: &str) -> String {
+    WORKSPACE.replace_all(s, "").into_owned()
+}
+
 /// A reading's time as the dashboards print one: `11-12 13:05`, local.
 pub fn hm(t: i64) -> String {
     Local
@@ -192,6 +283,54 @@ mod tests {
             .starts_with("Monitor stopped reporting at "));
         assert_eq!(State::Off.level(), Level::Ok);
         assert_eq!(State::NotRead("x.".into()).sentence("any"), "Not read: x.");
+    }
+
+    #[test]
+    fn a_failure_reads_without_paths_remotes_or_secret_names() {
+        // the P1 shots' words, each as the tool printed it
+        let flags = "app-flags: no token: FORGEJO_TOKEN unset, /home/u/.config/forgejo/token missing or empty, rbw forgejo_repo_admin unread";
+        assert_eq!(failure(flags), format!("app-flags: {NO_CREDENTIAL}"));
+        assert_eq!(
+            failure("agent-usage langfuse --since: exit 1, langfuse: rbw: FileNotFoundError"),
+            NO_CREDENTIAL
+        );
+        assert_eq!(failure("rbw: vault is locked"), NO_CREDENTIAL);
+        assert_eq!(
+            failure("fatal: could not read from git@github.com:Org/yard.git and ssh://git@forge.lan/Org/home.git"),
+            "fatal: could not read from Org/yard and Org/home"
+        );
+        assert_eq!(
+            failure("clone https://forge.lan/Org/yard.git failed"),
+            "clone Org/yard failed"
+        );
+        assert_eq!(
+            failure("clone https://deploy:t0k@forge.lan/Org/yard failed, git@forge.lan:/srv/git/home.git."),
+            "clone https://forge.lan/Org/yard failed, git/home."
+        );
+        assert_eq!(
+            failure("jq: error: /tmp/x/state.json: no such file\nread ~/.agent/anchors/orbit.md: gone (exit 2)"),
+            "jq: error: state.json: no such file\nread orbit.md: gone (exit 2)"
+        );
+        assert_eq!(
+            failure("/__w/.dotfiles/.dotfiles/tests/unit/x.bats failed"),
+            "tests/unit/x.bats failed"
+        );
+        // a web link, a repo name, a key that is no secret and a plain exit are left as they are
+        for kept in [
+            "failing run https://github.com/Org/yard/actions/runs/12",
+            "Org/yard: exit 1",
+            "sort_key is not a column",
+            "release-state show: exit 2",
+            "error: duplicate PRIMARY_KEY in table x",
+            "  File \"rbw_helper.py\", line 3",
+            "request failed for /api/v1/runs/12: 404",
+        ] {
+            assert_eq!(failure(kept), kept);
+        }
+        assert_eq!(
+            in_repo("/home/runner/work/yard/yard/Assets/T.cs"),
+            "Assets/T.cs"
+        );
     }
 
     #[test]

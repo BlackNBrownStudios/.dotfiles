@@ -190,9 +190,6 @@ impl Row for SessionRow {
     ];
     const LEAD: &'static str = "task";
     const GLANCE: &'static [&'static str] = &["bucket", "project", "idle"];
-    /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does too.
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[("needs you", crate::vocab::Level::Bad)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -234,6 +231,19 @@ impl Row for SessionRow {
             "stalled" => self.bucket == "STALLED",
             "ended today" => self.done,
             _ => false,
+        }
+    }
+
+    /// The Sessions palette paints a NEEDS badge red (agent-web `bucketColor`), so its tile does
+    /// too; a stalled row is amber and an ended one green, each on the chip `in_state` puts it
+    /// under. A running row has no hue.
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+        use crate::vocab::Level;
+        match self.bucket.as_str() {
+            "NEEDS" => Some(("needs you", Level::Bad)),
+            "STALLED" => Some(("stalled", Level::Warn)),
+            _ if self.done => Some(("ended today", Level::Ok)),
+            _ => None,
         }
     }
 }
@@ -322,41 +332,57 @@ pub fn silent_hosts(doc: &Value) -> Vec<String> {
 
 /// The session registry's root, `~/.agent/sessions`.
 pub fn registry() -> PathBuf {
-    PathBuf::from(std::env::var("HOME").unwrap_or_default()).join(".agent/sessions")
+    agent_core::store::path("sessions")
 }
 
-/// Every row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, oldest first
-/// within a project.
-fn registry_rows(root: &Path) -> impl Iterator<Item = Value> {
-    std::fs::read_dir(root)
+/// Each row of `<root>/<project>/sessions.jsonl`, which the Stop hook appends to, through `f`,
+/// oldest first within a project; the count of lines skipped as not UTF-8 or not JSON. Each file
+/// streams a row at a time: they total 20 MB, and holding each whole with all its rows parsed
+/// cost agent-web 7 MB a project on every Sessions refresh (agent-web-bug-bash-1207).
+fn each_registry_row(root: &Path, mut f: impl FnMut(Value)) -> usize {
+    let files = std::fs::read_dir(root)
         .into_iter()
         .flatten()
         .flatten()
-        .filter_map(|d| std::fs::read_to_string(d.path().join("sessions.jsonl")).ok())
-        .flat_map(|text| {
-            text.lines()
-                .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-                .collect::<Vec<_>>()
-        })
+        .filter_map(|d| std::fs::File::open(d.path().join("sessions.jsonl")).ok());
+    let mut skipped = 0;
+    for file in files {
+        for line in crate::jsonl::lines(std::io::BufReader::new(file)).map_while(Result::ok) {
+            if line.as_deref().is_some_and(|l| l.trim().is_empty()) {
+                continue;
+            }
+            match line.and_then(|l| serde_json::from_str::<Value>(&l).ok()) {
+                Some(v) => f(v),
+                None => skipped += 1,
+            }
+        }
+    }
+    skipped
 }
 
-/// Each session's cost; a later row for a session replaces an earlier one.
-pub fn costs(root: &Path) -> HashMap<String, f64> {
+/// Each session's cost, a later row for a session replacing an earlier one, and the count of
+/// registry lines skipped.
+pub fn costs(root: &Path) -> (HashMap<String, f64>, usize) {
     let mut out = HashMap::new();
-    for v in registry_rows(root) {
+    let skipped = each_registry_row(root, |v| {
         if let (Some(id), Some(c)) = (v["session_id"].as_str(), v["cost_usd"].as_f64()) {
             out.insert(id.to_string(), c);
         }
-    }
-    out
+    });
+    (out, skipped)
 }
 
 /// The transcript the registry names for a session: once a session has ended no other store does.
 pub fn transcript(root: &Path, session_id: &str) -> Option<PathBuf> {
-    registry_rows(root)
-        .filter(|v| v["session_id"] == session_id)
-        .filter_map(|v| v["transcript"].as_str().map(PathBuf::from))
-        .last()
+    let mut last = None;
+    each_registry_row(root, |v| {
+        if v["session_id"] == session_id {
+            if let Some(t) = v["transcript"].as_str() {
+                last = Some(PathBuf::from(t));
+            }
+        }
+    });
+    last
 }
 
 fn ended_argv() -> Vec<String> {
@@ -373,28 +399,55 @@ fn ended_since(out: &str, since: i64) -> Vec<Ended> {
         .collect()
 }
 
-/// Read the feed. A source that fails leaves its part empty and says so in `errors`.
+/// Read the feed: the queue and `ended` side by side on a runner that allows it (`Runner::shared`),
+/// as agent-web reads them. A source that fails leaves its part empty and says so in `errors`.
 pub fn feed(runner: &dyn Runner, registry: &Path) -> Feed {
-    feed_with(runner, registry, queue::list(runner, "all"))
+    let (items, ended) = match runner.shared() {
+        Some(r) => std::thread::scope(|s| {
+            let ended = s.spawn(|| ended(r));
+            let items = queue::list(r, "all");
+            let ended = ended
+                .join()
+                .unwrap_or_else(|_| Err("agentctl-session-outcomes ended: panicked".into()));
+            (items, ended)
+        }),
+        None => (queue::list(runner, "all"), ended(runner)),
+    };
+    feed_from(registry, items, ended)
 }
 
-/// `feed` over the queue read the caller already holds (agent-web keeps it), so no
-/// `agent-queue list` runs. `items` is that read as `queue::list(runner, "all")` returns it.
-pub fn feed_with(runner: &dyn Runner, registry: &Path, items: Result<Vec<Item>, String>) -> Feed {
+/// The sessions that ended since local midnight (`agentctl-session-outcomes ended`), a read
+/// of its own so a caller that holds the queue read already runs it beside its other reads.
+pub fn ended(runner: &dyn Runner) -> Result<Vec<Ended>, String> {
+    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
+    runner.run(&ended_argv()).map(|o| ended_since(&o, since))
+}
+
+/// The feed from reads the caller already holds (agent-web keeps the queue read and runs
+/// `ended` beside it), so no `agent-queue list` runs. `items` is that read as
+/// `queue::list(runner, "all")` returns it, `ended` as [`ended`] does.
+pub fn feed_from(
+    registry: &Path,
+    items: Result<Vec<Item>, String>,
+    ended: Result<Vec<Ended>, String>,
+) -> Feed {
     let mut errors = vec![];
     let items = items
         .map_err(|e| errors.push(format!("agent-queue: {e}")))
         .unwrap_or_default();
-    let since = crate::text::local_day_start(chrono::Local::now().timestamp());
-    let ended = runner
-        .run(&ended_argv())
-        .map(|o| ended_since(&o, since))
+    let ended = ended
         .map_err(|e| errors.push(format!("session outcomes: {e}")))
         .unwrap_or_default();
+    let (cost, skipped) = costs(registry);
+    if skipped > 0 {
+        errors.push(format!(
+            "sessions.jsonl: {skipped} unreadable line(s) skipped"
+        ));
+    }
     Feed {
         items,
         ended,
-        cost: costs(registry),
+        cost,
         errors,
     }
 }
@@ -1016,11 +1069,16 @@ mod tests {
             ]
         );
         let tone = |name| v.states(&r).iter().find(|c| c.name == name).map(|c| c.tone);
+        // The chip reads its rows' tone, with no override on the table.
+        assert!(<SessionRow as Row>::TONES.is_empty());
         assert_eq!(
             tone("needs you"),
             Some(Some(crate::vocab::Level::Bad)),
             "red like its NEEDS badge"
         );
+        assert_eq!(tone("ended today"), Some(Some(crate::vocab::Level::Ok)));
+        // live and all group rows and name no row's state, so they stay plain over a red one.
+        assert_eq!((tone("live"), tone("all")), (Some(None), Some(None)));
         let v = View::new::<SessionRow>("", "Needs You", "", "");
         assert_eq!(v.apply(&r).len(), 1);
     }
@@ -1119,12 +1177,16 @@ mod tests {
         std::fs::create_dir_all(dir.join("p")).unwrap();
         std::fs::write(
             dir.join("p/sessions.jsonl"),
-            "{\"session_id\":\"a\",\"cost_usd\":1.0}\nnot json\n{\"session_id\":\"a\",\"cost_usd\":2.5}\n{\"session_id\":\"b\"}\n",
+            b"{\"session_id\":\"a\",\"cost_usd\":1.0}\nnot json\n\xff\n\n{\"session_id\":\"a\",\"cost_usd\":2.5}\n{\"session_id\":\"b\"}\n",
         )
         .unwrap();
         let c = costs(&dir);
         std::fs::remove_dir_all(&dir).unwrap();
-        assert_eq!(c, HashMap::from([("a".to_string(), 2.5)]));
+        assert_eq!(
+            c,
+            (HashMap::from([("a".to_string(), 2.5)]), 2),
+            "a line not JSON or not UTF-8 is skipped and counted, and the rows after it still read"
+        );
     }
 
     #[test]
@@ -1144,7 +1206,8 @@ mod tests {
 
     #[test]
     fn outcomes_that_fail_leave_the_queue_rows_and_say_why() {
-        struct R;
+        /// Offering itself as `Runner::shared` when `.0`, so `feed` reads both on two threads.
+        struct R(bool);
         impl Runner for R {
             fn run(&self, argv: &[String]) -> Result<String, String> {
                 if argv[0] == "agent-queue" {
@@ -1153,10 +1216,15 @@ mod tests {
                     Err("exit 1".into())
                 }
             }
+            fn shared(&self) -> Option<&(dyn Runner + Sync)> {
+                self.0.then_some(self as &(dyn Runner + Sync))
+            }
         }
-        let f = super::feed(&R, Path::new("/nonexistent"));
-        assert_eq!(rows(&[], &vocab(), &f, &[]).len(), 1);
-        assert_eq!(f.errors, ["session outcomes: exit 1"]);
+        for shared in [false, true] {
+            let f = super::feed(&R(shared), Path::new("/nonexistent"));
+            assert_eq!(rows(&[], &vocab(), &f, &[]).len(), 1, "shared: {shared}");
+            assert_eq!(f.errors, ["session outcomes: exit 1"], "shared: {shared}");
+        }
     }
 
     #[test]

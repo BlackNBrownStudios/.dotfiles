@@ -156,8 +156,8 @@ pub struct Inputs {
     /// Queue items finished since the start of yesterday: the priority and type each landed PR
     /// is ranked by.
     pub landed_items: Option<Vec<Item>>,
-    /// Each project's drill-down, ready to append to its Projects line: its lab summary when it
-    /// has one, else its anchor (`drill_links`).
+    /// Each project's drill-down, ready to append to its Projects line: its lab summary, for a
+    /// project that has one (`drill_links`).
     pub drill: BTreeMap<String, String>,
     /// `release-state show --json`: what is deployed where, and what deployed.
     pub releases: Option<Vec<Release>>,
@@ -175,7 +175,7 @@ pub struct Inputs {
 }
 
 /// The local date `days` before the one holding `t`, `YYYY-MM-DD`.
-fn date_before(t: i64, days: i64) -> String {
+pub fn date_before(t: i64, days: i64) -> String {
     Local
         .timestamp_opt(t - days * 86_400, 0)
         .single()
@@ -1255,17 +1255,11 @@ fn env_dir(k: &str, home: &Path, d: &str) -> PathBuf {
         .unwrap_or_else(|| home.join(d))
 }
 
-/// Could not read lines for the money sources that were not read.
-fn unread(sources: &[crate::money::Source]) -> impl Iterator<Item = String> + '_ {
-    sources
-        .iter()
-        .filter_map(|s| s.error.as_ref().map(|e| format!("{}: {e}", s.name)))
-}
-
 /// Each project's drill-down as the Projects line ends it: a wiki link to its lab summary
-/// (`lab-status`), else a pointer to its anchor (`project-index`, outside the vault, so a plain
-/// path). A summary in both lab roots is the personal one: the roots are tried in that order
-/// and the first link kept. Read from the directories' listings.
+/// (`lab-status`). A project with none ends its line with no link: its anchor is the agents'
+/// front door, and its path means nothing on the Daily page. A summary in both lab roots is the
+/// personal one: the roots are tried in that order and the first link kept. Read from the
+/// directories' listings.
 fn drill_links(home: &Path) -> BTreeMap<String, String> {
     let list = |dir: PathBuf| -> Vec<String> {
         std::fs::read_dir(dir)
@@ -1277,15 +1271,9 @@ fn drill_links(home: &Path) -> BTreeMap<String, String> {
     };
     let notes = home.join(".notes");
     let mut out = BTreeMap::new();
-    for name in list(home.join(".agent/anchors")) {
-        if let Some(p) = agent_core::paths::strip_suffix(&name, agent_core::paths::MD) {
-            out.insert(p.to_string(), format!("(anchor: ~/.agent/anchors/{name})"));
-        }
-    }
-    let mut linked = std::collections::BTreeSet::new();
     for root in ["lab/projects/current", "lab/bnb/projects/current"] {
         for p in list(notes.join(root)) {
-            if notes.join(root).join(&p).join("summary.md").is_file() && linked.insert(p.clone()) {
+            if !out.contains_key(&p) && notes.join(root).join(&p).join("summary.md").is_file() {
                 out.insert(p.clone(), format!("[[{root}/{p}/summary]]"));
             }
         }
@@ -1297,13 +1285,10 @@ fn drill_links(home: &Path) -> BTreeMap<String, String> {
 pub fn gather(since: i64, now: i64) -> Inputs {
     // Only the briefing reads the stores (Home's "Since last night" renders no Money section),
     // beside the other reads so their network waits overlap.
-    let day = date_before(now, 1);
-    let trader = {
-        let day = day.clone();
-        std::thread::spawn(move || crate::money::trader_from_prom(&day))
+    let money = {
+        let day = date_before(now, 1);
+        std::thread::spawn(move || crate::money::read(&day))
     };
-    let sales =
-        std::thread::spawn(move || crate::money::apps(&crate::session_actions::System, &day));
     let mut i = gather_from(since, now, || {
         let (state, queue, board, infra) = home::gather(true);
         let home = home::build(
@@ -1315,22 +1300,13 @@ pub fn gather(since: i64, now: i64) -> Inputs {
         );
         (state, queue, home)
     });
-    match sales
-        .join()
-        .unwrap_or_else(|_| Err("store-sales: panicked".into()))
-    {
-        Ok(sources) => {
-            i.errors.extend(unread(&sources));
-            i.sales = Some(sources);
+    match money.join() {
+        Ok(m) => {
+            i.errors.extend(m.unread());
+            i.sales = m.sales.ok();
+            i.trader = Some(m.trader);
         }
-        Err(e) => i.errors.push(e),
-    }
-    match trader.join() {
-        Ok(sources) => {
-            i.errors.extend(unread(&sources));
-            i.trader = Some(sources);
-        }
-        Err(_) => i.errors.push("trader: panicked".into()),
+        Err(_) => i.errors.push("money: panicked".into()),
     }
     i
 }

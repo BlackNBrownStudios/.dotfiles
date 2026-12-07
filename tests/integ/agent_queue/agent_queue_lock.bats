@@ -49,9 +49,7 @@ load 'common'
   # A read already in holds .lock shared; a writer arrives and waits on it.
   exec 7> "$AGENT_QUEUE_DIR/.lock"
   flock -s 7
-  # Admission off: a capped add first reads the held items, taking .gate for a moment, and the sample below
-  # could catch that read in place of the writer's wait.
-  AGENT_QUEUE_CAP=0 "$AQ" add --project game "two item" >/dev/null 2>&1 &
+  "$AQ" add --project game "two item" >/dev/null 2>&1 &
   WRITER=$!   # teardown frees it if an assert fails first
   # No event says another process took a flock, so sample it: one bounded loop, 50ms cadence.
   local i
@@ -136,23 +134,6 @@ load 'common'
   assert_output --partial "agent-queue show x from hub, held by 13 agent-queue add --plan p ("
 }
 
-# ar-7107: a capped add reads the held items before its lock. On a busy queue that read times out and the add
-# stops there, so one add logs one miss. NEGATIVE CONTROL: with the timeout swallowed, it waited again and logged two.
-@test "a capped add on a busy queue times out once, in its held-items read" {
-  export AGENT_QUEUE_CAP=5
-  "$AQ" add --project game "one item" >/dev/null
-  mkfifo "$BATS_TEST_TMPDIR/hold"
-  flock "$AGENT_QUEUE_DIR/.lock" cat "$BATS_TEST_TMPDIR/hold" &
-  holder=$!
-  exec 7> "$BATS_TEST_TMPDIR/hold"
-  AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" add --project game "two item" 7>&-
-  exec 7>&-
-  wait "$holder"
-  assert_failure 75
-  run jq -r .mode "$AGENT_QUEUE_DIR/lock-miss.jsonl"
-  assert_output shared
-}
-
 # ar-3025: a timeout names who held the lock. NEGATIVE CONTROL: before it, nothing was written and
 # 108 dispatch starts failed with no holder on record.
 @test "a lock timeout appends one lock-miss line naming the holder, the taker and its mode" {
@@ -164,9 +145,7 @@ load 'common'
   flock "$AGENT_QUEUE_DIR/.lock" cat "$BATS_TEST_TMPDIR/hold" &
   holder=$!
   exec 7> "$BATS_TEST_TMPDIR/hold"
-  # Admission off, so the add's one wait is its exclusive lock: with the cap on, its held-items read before
-  # the lock times out first, in shared mode, and the add stops there with one line.
-  AGENT_QUEUE_CAP=0 AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" add --project game "two item" 7>&-
+  AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" add --project game "two item" 7>&-
   assert_failure 75
   assert_output --partial "lock-miss.jsonl"
   AGENT_QUEUE_LOCK_WAIT=1 run "$AQ" show one-item --json 7>&-
@@ -229,10 +208,11 @@ load 'common'
 @test "a listing that reads done/ lets the shared lock go before it reads the done index, so a writer is not held off by done/'s size (ar-5532)" {
   "$AQ" add --project game --slug live "one item"
   # A done file that is a fifo: the index (queue_index done) blocks at it until this test writes, so the test knows
-  # where the reader is and never sleeps. --date lists one other day's done file, which makes the listing read the index.
+  # where the reader is and never sleeps. --date lists one other day's done file, which waits on old, so the listing reads
+  # old's header from the index (it reads only the done items a listed item waits on, ar-7521).
   d="$AGENT_QUEUE_DIR/done/2026-11-07"
   mkdir -p "$d" "$AGENT_QUEUE_DIR/done/2026-11-05"
-  printf 'slug: shown\nstatus: ok\nfinished: 2026-11-05T00:00:00\n---\nshown\n' > "$AGENT_QUEUE_DIR/done/2026-11-05/20261105-000000-shown.md"
+  printf 'slug: shown\nafter: old\nstatus: ok\nfinished: 2026-11-05T00:00:00\n---\nshown\n' > "$AGENT_QUEUE_DIR/done/2026-11-05/20261105-000000-shown.md"
   mkfifo "$d/20261107-000000-old.md"
   "$AQ" list --json --state all --date 2026-11-05 > "$SANDBOX/all.json" &
   lister=$!
@@ -267,10 +247,13 @@ load 'common'
   grep -q '^stamped [0-9]* of 1 done items since' "$SANDBOX/bf.out"
 }
 
-@test "a writer gets in within LOCK_WAIT under 16 overlapping shared readers, each stalled in its sizes read (ar-5532)" {
+@test "a writer gets in within LOCK_WAIT under 16 overlapping shared readers, each stalled in a board read (ar-5532)" {
   "$AQ" add --project game --slug one "one item" >/dev/null
   "$AQ" add --project game --slug two "two item" >/dev/null
-  # Every reader stalls in `notes board` (sizing_join, the --points join hub and agent-web read), so all 16
+  # A listing reads only the rows its items work (board_ids, ar-7521), so each item works one.
+  sed -i '1a row: game:gm-1' "$(item queued one)" "$(item queued two)"
+  # Every reader stalls in `notes board`: a show in its sizes read (sizing_join, the --points join hub and agent-web
+  # read), a list first in its row priorities (row_prios), so all 16
   # overlap: the stub says it is in on a fifo the test holds open read-write (the open never blocks), then
   # waits on go.lock, which the test holds until the writer is done. Events, not timing; the stub's flock -w
   # is a guard, so a reader the test never releases cannot outlive the run.

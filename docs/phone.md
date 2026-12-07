@@ -1,0 +1,44 @@
+# phone: Termux on the Android phone
+
+The phone is a thin client: Termux, ssh over the tailnet into the workstation's tmux. Stow never runs on the phone, so the repo's scripts are not on its PATH: run them from the clone by full path, `~/.dotfiles/.local/bin/<name>`. Onboarding itself drops a few helpers (`notes-bootstrap`, `notes-termux-bootstrap`) in `~/.local/bin`, which is why some names resolve and `termux-style` does not.
+
+## Set up a phone from nothing
+
+Install Termux, Termux:Boot and Termux:Widget from one source (F-Droid or the Termux GitHub releases; they must share a signing key), and connect Tailscale. Then in Termux:
+
+```
+pkg install -y git
+git clone --depth 1 https://github.com/Kblack0610/.dotfiles ~/.dotfiles
+~/.dotfiles/.local/bin/termux-fleet-onboard
+```
+
+`termux-fleet-onboard` first runs `pkg upgrade` and enrolls the fleet heartbeat, which is not optional: have the fleet board URL (or set `FLEET_GATUS`), a kebab-case phone name matching the gatus-fleet config, and the shared fleet token ready, or it stops. Then it asks y/N for each of: sshd on port 8022 (paste the workstation's `~/.ssh/id_ed25519.pub` when asked), notes on the phone (`notes-phone-setup`, troubleshooting in `.local/src/git/NOTES_SYNC_SETUP.md`), and the terminal profile (`termux-style`).
+
+## Update the phone
+
+```
+git -C ~/.dotfiles pull
+~/.dotfiles/.local/bin/termux-style
+pkg upgrade
+```
+
+`termux-style` copies `.termux/termux.properties` and `colors.properties` into `~/.termux` and reloads Termux. It copies because Termux 0.119 and later ignores a `termux.properties` that is a symlink, so after every `git pull` re-run `termux-style`; a file there that is not the copy it last installed (a hand-rolled file, an edit in place, someone else's link) is kept as `<name>.bak.<stamp>`. <!-- skill-drift: ignore -->
+
+## The extra-keys row
+
+The keys and what each sends are in `.termux/termux.properties`, with a comment per custom key. A key with a second action takes it on a swipe up: press the key, slide the finger up, let go; the second label (`NXT` on SES, `C-u` on UP, `C-d` on DOWN) shows only while sliding. CPY opens tmux copy mode, where those two swipes scroll half a page. NTS opens today's daily note on the workstation's hub (Prefix+C-n); the notes icon on the home screen resumes the hub as you left it. There is no `-` or `/` key; type them on the soft keyboard. Volume-Up + Q hides the row when a hardware keyboard is attached.
+
+## Reach the phone from the workstation
+
+`ssh -p 8022 <phone tailnet IP>` (`tailscale status` lists it). The phone must run `sshd` (Termux:Boot starts it at boot through `~/.termux/boot/start-sshd.sh`) and hold the workstation key in `~/.ssh/authorized_keys`. <!-- skill-drift: ignore -->
+
+## Troubleshooting
+
+| Symptom | Cause | Fix |
+|---|---|---|
+| `termux-style: command not found`, `pkg` cannot find it | It is a script in this repo that stow never puts on the phone PATH | Clone the repo, then run `~/.dotfiles/.local/bin/termux-style` |
+| The row still shows HOME, END, PGUP, PGDN | Stock Termux keys: `termux-style` never ran on this install | Run the update steps above |
+| No SES or CPY key, nothing on swipe up | Same: the repo row is not loaded | Run the update steps above |
+| `termux-style` ran but the row is stock; `ls -l ~/.termux` shows `termux.properties ->` a link | Termux 0.119 and later reads `termux.properties` only as a regular file and silently ignores a symlink; `termux-style` linked it before ar-7771 | Pull, then run `~/.dotfiles/.local/bin/termux-style`: it replaces the link with a copy <!-- skill-drift: ignore --> |
+| ssh to port 8022 refused | `sshd` not running (Termux killed, or Termux:Boot missing) | `sshd` on the phone; install Termux:Boot from the same source as Termux |
+| ssh says `Permission denied (publickey...)` | The workstation key is not in `~/.ssh/authorized_keys`, usually after a reinstall (Tailscale then lists the phone again with a `-1` suffix and the old name goes offline) | On the phone, add only the workstation key, once: `mkdir -p ~/.ssh && ssh <workstation> cat .ssh/id_ed25519.pub >> ~/.ssh/authorized_keys && chmod 600 ~/.ssh/authorized_keys` (the same ssh you use to reach tmux) |

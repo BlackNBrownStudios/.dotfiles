@@ -93,8 +93,11 @@ defaults:
 # go hosted; unset, every shard runs where &job-pod says. A hosted shard has no job container and
 # loads the test image from the Actions cache, as a fork does.
 jobs:
-  # The PR budget is a p90 of 5 minutes (~/.local/src/docs/ci.md); each job's timeout-minutes is
-  # its hang guard (fast's is 2x the budget), never a lever. tests/pick.sh lists the files, and
+  # The PR budget is a p90 of 9.5 minutes of gate work (~/.local/src/docs/ci.md), re-set from 5 on
+  # 2026-12-06 UTC to the measured p90, 9.2 over the last 50 PR runs (ar-7538): every 50-run window since
+  # 12-02 read 7.5 to 9.2, the critical chain was fast, lint, notes, rust or ui, each p90 4.6 to 6.8 min,
+  # so no one cut reaches 5, and a run beside 4 or more others on the pool reads p90 9.0 against 7.5.
+  # Each job's timeout-minutes is its hang guard, above that job's own p99, never a lever. tests/pick.sh lists the files, and
   # tests/shard.sh splits them across runners, balanced by the seconds in the table main's gate job saves
   # to the Actions cache from its JUnit. A shard is bounded below by its heaviest file, so no file may weigh much past a shard's
   # share of a picked run: unit/fleet_dispatch/*.bats, 40% of unit, is ten files for that. With
@@ -508,6 +511,10 @@ jobs:
         tmux: ${{ fromJSON((github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && '["3.4", "3.5a", "3.6a", "3.7b", "3.8"]' || '["3.8"]') }}
     steps:
       - uses: actions/checkout@v4
+      # tests/ui/muxpoon_pins.bats loads the plugin at the commit this repo pins; checkout fetches
+      # no submodule, and the container has no network to fetch it.
+      - name: Check out the muxpoon submodule for the ui tier
+        run: git submodule update --init --depth 1 .local/src/muxpoon
       # The test-image step pulls the image from the registry (a pull that fails fails the job; a
       # runner with no registry restores or builds it); bats-vendor puts
       # bats on the host, where docker.sh finds it, then the tier runs inside the container. Runners have no tty; that is fine -- new-session -d, send-keys
@@ -783,7 +790,7 @@ jobs:
   # Its own job, because they need only the restored notes-cli build and not the Rust gate's output:
   # behind the gate they added 42 s to the rust job, the critical path of most pull requests
   # (274-296 s of a 5.0-6.0 min run, 2026-11-19), and here they run beside it.
-  # Budget: p90 under 5 minutes, so a runner 2x slower still ends inside the 10-minute guard, which
+  # This job's own target (not the gate's budget): p90 under 5 minutes, so a runner 2x slower still ends inside the 10-minute guard, which
   # stays a hang guard and never a lever. Before ar-5836, 64 green jobs (2026-11-25/26) read p50
   # 285 s, p90 420 s, max 537 s, and slow runners cut it at 616 s: Restore cargo (the shared 921 MB
   # cache, p50 113 s, p90 175 s) and Build notes (p50 13 s, p90 54 s) were most of what was not a
@@ -791,18 +798,35 @@ jobs:
   # pod, ar-7074; the gate reads the skip as passed because weights names it idle), and the built
   # binary has a cache of its own keyed on the sources it is built from: a run whose notes-cli,
   # agent-core and project-map match main's restores that one file and skips the shared restore and the build.
+  # Since only a run that is not a pull request saves (with no push trigger, ar-7177: the daily schedule
+  # or a manual run) and those crates change several times a day,
+  # it hit 5 of 135 jobs (2026-12-02); the misses pay Restore cargo (p50 26 s) and Build notes (p50 19 s).
   # The shared key stays the rust job's (ci_gate.bats).
   # It runs in the rust stage as its job container on the job-pod pool, as fast and lint do in theirs,
   # because on a dind pod every step's `docker run` waited on the node's disk before its command
   # started: 247, 83 and 21 s for the first three, with 24 shards on the pool and the image already
   # pulled (run 46513903818, cut at the guard in its second test step), 11 and 1 s on a quiet node
-  # (ar-6999). With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
+  # (ar-6999). After it, 135 PR jobs (2026-12-02 01:48-15:42 UTC) reached the first bats step in
+  # p50 64 s, p90 103 s, max 180 s, where a dind job on 2026-11-26 spent 3m48 in test-image and 2m05
+  # starting the build's container (ar-7345). As one pod, green jobs read p50 290 s, p90 393 s, over
+  # budget on test time, not setup: mostly the inbox files (p50 170 s, p90 252 s), serial because the
+  # runner books 750m (home-config apps/actions-runner-controller/repo-scale-sets.yaml, CI_CPU_MILLI)
+  # and cpus.sh gives --jobs 1. It was cut at the guard by that step (run 46810584959 at 442 s after
+  # 66 s of setup; PR #4856's runs 47877499285 and 47882059011 under load). So it runs as two pods,
+  # each with its own setup and guard: `plan` the inbox session and planner files and the board join,
+  # `triage` the inbox sweep and outbox files and the rest. Each step's FILES stays literal, because
+  # pick.sh reads them from this job, and ci_gate.bats checks each test step runs on one part.
+  # With no rust-image (hosted, a fork, ci-front) it runs on the runner and docker.sh starts
   # a container per step as before. NOTES_BIN is repo-relative: /work exists only in a docker run,
   # and tests/Makefile resolves it against the checkout.
   notes:
-    name: notes bats (real notes binary)
+    name: notes bats (real notes binary, ${{ matrix.part }})
     needs: [image, weights]
     if: ${{ !cancelled() && needs.image.result == 'success' && needs.weights.outputs.notes == 'true' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [triage, plan]
     runs-on: *job-pod
     container:
       image: ${{ needs.image.outputs.rust-image }}
@@ -823,13 +847,14 @@ jobs:
           registry: ${{ vars.CI_REGISTRY }}
           registry-password: ${{ secrets.CI_REGISTRY_PASSWORD }}
       # The binary alone, keyed on the image and the crates it is built from (notes-cli and its path
-      # dependencies; ci_gate.bats checks that list against Cargo.toml). Only main saves it.
+      # dependencies; ci_gate.bats checks that list against Cargo.toml), plus the store registry
+      # agent-core builds in (agent_core::store). Only main saves it.
       - name: Restore the notes binary
         id: bin
         uses: actions/cache/restore@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
-          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '!.local/src/*/target/**') }}
+          key: notes-bin-${{ runner.os }}-${{ hashFiles('tests/rust-toolchain', 'tests/Dockerfile') }}-${{ hashFiles('.local/src/agent-core/**', '.local/src/notes-cli/**', '.local/src/project-map/**', '.config/agent-stores/stores.json', '!.local/src/*/target/**') }}
       # The rust job's key: main saves one cache, and this job only restores it.
       - name: Restore cargo
         if: steps.bin.outputs.cache-hit != 'true'
@@ -848,24 +873,33 @@ jobs:
         run: tests/docker.sh --run cargo build --locked --manifest-path .local/src/notes-cli/Cargo.toml --features fixtures
       # Right after the build, so a red test still leaves the next run a binary.
       - name: Save the notes binary
-        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
+        if: steps.bin.outputs.cache-hit != 'true' && github.event_name != 'pull_request' && matrix.part == 'plan'
         uses: actions/cache/save@v4
         with:
           path: .local/src/notes-cli/target/debug/notes
           key: ${{ steps.bin.outputs.cache-primary-key }}
       - name: Board to queue join, on the real notes
+        if: matrix.part == 'plan'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/agent_land/agent_land_plan_rows.bats unit/fleet_dispatch/fleet_dispatch_reap.bats integ/research_pick.bats integ/agent_queue/agent_queue_story_row.bats" BATS_FLAGS="--print-output-on-failure --filter 'end to end'"
-      - name: Inbox triager and planner, on the real notes
-        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Inbox triager sweep and outbox, on the real notes
+        if: matrix.part == 'triage'
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_sweep.bats integ/inbox_triage/inbox_triage_outbox.bats" BATS_FLAGS="--print-output-on-failure"
+      - name: Inbox triager session and planner, on the real notes
+        if: matrix.part == 'plan'
+        run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/inbox_triage/inbox_triage_session.bats integ/inbox_plan.bats" BATS_FLAGS="--print-output-on-failure"
       # The pre-push hook's negative control needs the pinned toolchain, which the fast tier's lean
       # image lacks (it skips there), so it runs here, in the rust image.
       - name: Pre-push hook, rust fmt and clippy refusals
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files FILES="unit/prepush_hook.bats" BATS_FLAGS="--print-output-on-failure --filter 'clippy sort_by'"
       - name: Brief backfill, on the real notes
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/agent_queue/agent_queue_backfill.bats" BATS_FLAGS="--print-output-on-failure"
       - name: Credit propose, on the real notes
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="integ/credit_backfill.bats" BATS_FLAGS="--print-output-on-failure --filter 'FAIL criteria'"
       - name: Day-log board flow, on the real notes weigh
+        if: matrix.part == 'triage'
         run: tests/docker.sh test-files NOTES_BIN=.local/src/notes-cli/target/debug/notes FILES="unit/day_log.bats" BATS_FLAGS="--print-output-on-failure --filter 'board:'"
 
   skills:

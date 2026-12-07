@@ -17,7 +17,7 @@ setup() {
   say() { :; }
   notes() {
     printf '%s\n' "$*" >>"$LOG/notes"
-    case "$1 $2" in "board --json") cat "$LOG/board.json" ;; "row types") echo "fix feat" ;; esac
+    case "$1 ${2:-}" in "board --json") cat "$LOG/board.json" ;; "row types") echo "fix feat" ;; "config ") printf 'state  %s\n' "$LOG" ;; esac
   }
   plan_row() { jq -r .id <<<"$1" >>"$LOG/picked"; PLANNED=$((PLANNED + 1)); }
 }
@@ -34,4 +34,16 @@ row() { printf '{"id":"%s","project":"scratch","lane":"agent","state":"open","un
   : >"$LOG/picked"
   main --backfill --dry-run --max 1 || fail "main exited $?"
   assert_equal "$(cat "$LOG/picked")" 'sc-3'
+}
+
+@test "a refusal record past the 128 KiB one-argument limit still picks rows and skips the refused one (ar-7449)" {
+  for i in $(seq 4000); do
+    printf '{"action":"refused","from":"scratch","why":"backfill: needs info: pad %s (details 0/0)","text":"fix(a): pad-%s"}\n' "$i" "$i"
+  done >"$LOG/ingest.jsonl"
+  printf '{"action":"refused","from":"scratch","why":"backfill: needs info (details 0/0)","text":"fix(a): sc-1"}\n' >>"$LOG/ingest.jsonl"
+  [ "$(BACKFILL=1 RECORD="$LOG/ingest.jsonl" seen | wc -c)" -gt 131072 ]
+  printf '{"rows":[%s,%s]}' "$(row sc-1 2026-11-01)" "$(row sc-2 2026-11-02)" >"$LOG/board.json"
+  run main --backfill --dry-run
+  refute_output --partial 'Argument list too long'
+  assert_equal "$(cat "$LOG/picked")" 'sc-2'
 }

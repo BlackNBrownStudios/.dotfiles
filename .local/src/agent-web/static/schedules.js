@@ -11,10 +11,8 @@ const SCHEDULE_RUNS_OPEN = 2;
 const schst = tblTab({
   tab: "schedules", id: "sched", el: "schedules", api: "/api/schedules", hint: "search, or kind:ci state:failing -name:dream",
   head: (t) => schedulesHead(t.data), body: (t) => schedulesBody(t.data),
-  tiles: (t) => schedulesTiles(t.data),
+  tail: (t) => readLine(t.data?.at),
 });
-// When the schedules were read, after the state tiles.
-const schedulesTiles = (d) => tile("READ", d.at ? clock(d.at * 1e3) : "-", "var(--c-other)");
 
 const schedKey = (r) => `${r.kind}|${r.name}`;
 
@@ -64,16 +62,14 @@ function scheduleDetail(r) {
 function schedulesBody(d) {
   const t = d.table, rows = d.rows || [];
   return rows.length
-    ? `<div class="panel scroll sched"><table class="tbl">${tblHead(t, SCHED_COLS)}${rows.map(scheduleRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, SCHED_COLS), rows.map(scheduleRow), "sched")
     : `<div class="panel">${t.total ? "No schedules match." : "Nothing is scheduled."}</div>`;
 }
 
 function schedulesHead(d) {
   const t = d.table;
   let html = pageHead("schedules", "Schedules", tblCount(t));
-  if (schst.err) html += `<div class="panel down">${esc(schst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 $("schedules").addEventListener("click", (e) => {

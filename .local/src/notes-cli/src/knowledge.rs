@@ -964,7 +964,7 @@ fn settle(
             GateKind::Todo => {
                 let mut added = 0;
                 for block in &item.tasks {
-                    if dry_run || outbox::append(p, log, block)? {
+                    if dry_run || outbox::append(p, log, block)? == outbox::Appended::Written {
                         added += 1;
                     }
                 }

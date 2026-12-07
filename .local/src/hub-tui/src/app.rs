@@ -87,6 +87,7 @@ pub enum Opened {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tab {
+    Overview,
     Home,
     Daily,
     Reports,
@@ -104,44 +105,51 @@ pub enum Tab {
 }
 
 impl Tab {
+    /// Home and the Overview draw the headline cards, so both keep the cards' reads fresh.
+    pub fn cards(self) -> bool {
+        matches!(self, Tab::Home | Tab::Overview)
+    }
     /// hub-core's layout order, every page the TUI can show (`tabs_are_the_layout` checks).
-    pub const ALL: [Tab; 14] = [
+    pub const ALL: [Tab; 15] = [
+        Tab::Overview,
         Tab::Home,
         // The daily note; `o` shows the outbox under it (`hub --tab outbox` opens it there).
         Tab::Daily,
         Tab::Reports,
-        Tab::Log,
+        Tab::Projects,
         Tab::Flow,
         Tab::Sessions,
-        Tab::Projects,
-        Tab::Releases,
-        Tab::Alerts,
-        Tab::Infra,
-        Tab::Schedules,
+        Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Alerts,
+        Tab::Infra,
+        Tab::Releases,
+        Tab::Schedules,
     ];
     /// The tabs on the bar, in `ALL`'s order; digit N opens `SHOWN[N - 1]` and 0 the tenth, past
     /// which a tab has no digit and Tab reaches it (`hub_core::layout::bar_digit`). Daily is left
     /// off (asked 2026-11-06): agent-web keeps it, and `hub --tab daily` still opens it.
-    pub const SHOWN: [Tab; 13] = [
+    pub const SHOWN: [Tab; 14] = [
+        Tab::Overview,
         Tab::Home,
         Tab::Reports,
-        Tab::Log,
+        Tab::Projects,
         Tab::Flow,
         Tab::Sessions,
-        Tab::Projects,
-        Tab::Releases,
-        Tab::Alerts,
-        Tab::Infra,
-        Tab::Schedules,
+        Tab::Log,
         Tab::Costs,
         Tab::Stack,
         Tab::Settings,
+        Tab::Alerts,
+        Tab::Infra,
+        Tab::Releases,
+        Tab::Schedules,
     ];
     pub fn title(self) -> &'static str {
         match self {
+            Tab::Overview => "Overview",
             Tab::Home => "Home",
             Tab::Daily => "Daily",
             Tab::Reports => "Reports",
@@ -190,7 +198,7 @@ impl Tab {
         match self {
             Tab::Home => Some("kb-command-center"),
             Tab::Infra => Some("kb-ci-runners"),
-            Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
+            Tab::Overview | Tab::Flow | Tab::Costs => Some(hub_core::costs::DASHBOARD),
             Tab::Daily
             | Tab::Reports
             | Tab::Projects
@@ -409,6 +417,8 @@ pub enum Msg {
     Tab(Tab, Option<String>),
     Boards(Box<Boards>),
     Infra(Box<Infra>),
+    /// provider-status's answer (`hub_core::providers`), read beside each Infra read.
+    Providers(Box<hub_core::providers::Providers>),
     Jobs(Box<Jobs>),
     Schedules(Box<Schedules>),
     Releases(Box<Releases>),
@@ -494,8 +504,12 @@ pub enum Msg {
     /// An item file under the queue dir was written, moved or removed.
     QueueFiles,
     Queue(Box<Queue>),
-    /// A queue cancel, bump or promote ended: its output, or why it failed.
+    /// A Flow write (a bump, a promote, a menu's run) ended: its output, or why it failed.
     QueueActed(Result<String, String>),
+    /// The Flow tab's inbox read (`hub_core::intake_review`).
+    Inbox(Box<hub_core::intake_review::Review>),
+    /// The Flow tab's intake panel read (`flowgates::read`).
+    Gates(Box<crate::flowgates::Gates>),
     /// fleet-dispatch's Candidates snapshot (hub_core::queue::candidates), or why it failed.
     Candidates(Result<Candidates, String>),
     /// `notes board --json`, or why it failed.
@@ -510,14 +524,14 @@ pub enum Msg {
 
 /// One background read: never two at once, and a request during one runs once after it.
 #[derive(Default)]
-struct Read {
+pub(crate) struct Read {
     busy: bool,
     again: bool,
 }
 
 impl Read {
     /// True when the caller should start a read now.
-    fn want(&mut self) -> bool {
+    pub(crate) fn want(&mut self) -> bool {
         if self.busy {
             self.again = true;
             false
@@ -527,10 +541,19 @@ impl Read {
         }
     }
     /// A read finished; true when another was asked for meanwhile.
-    fn done(&mut self) -> bool {
+    pub(crate) fn done(&mut self) -> bool {
         self.busy = false;
         std::mem::take(&mut self.again)
     }
+}
+
+/// The polled reads: the Stack tab's (`STACK_REFRESH`) and the Settings tab's (`SETTINGS_REFRESH`);
+/// and Infra's Providers, read beside each Infra read.
+#[derive(Default)]
+pub struct Polls {
+    pub stack: Polled<hub_core::stack::Stack>,
+    pub settings: Polled<crate::settingstab::Read>,
+    pub providers: Polled<hub_core::providers::Providers>,
 }
 
 /// A tab's read when no file feeds it: the last result, the read in flight and when it finished,
@@ -618,14 +641,13 @@ pub struct App {
     pub coverage: Option<hub_core::departments::Coverage>,
     /// The Projects tab's Deliverables section; None until the first read.
     pub deliverables: Option<Result<hub_core::deliverables::Deliverables, String>>,
-    /// The Costs tab's read; None until the first.
+    /// The Costs tab's read, None until the first; `--once` and `hub cards` hold only the card's sources here
+    /// (`costs::read_card`), which no tab renders.
     pub costs: Option<hub_core::costs::Costs>,
     /// The Costs tab's cut, window, query and sort.
     pub cv: crate::coststab::CostsView,
-    /// The Stack tab's read, polled by `STACK_REFRESH`.
-    pub stack: Polled<hub_core::stack::Stack>,
-    /// The Settings tab's read, polled by `SETTINGS_REFRESH`.
-    pub settings: Polled<crate::settingstab::Read>,
+    /// The reads no file feeds: Stack and Settings.
+    pub polls: Polls,
     /// The Stack tab's inner tab, its four tables' views and its pane.
     pub stv: StackView,
     pub fleet: Option<hub_core::fleet::Fleet>,
@@ -796,6 +818,8 @@ const DETAIL: &str = "detail";
 
 mod read;
 
+mod acts;
+
 mod handle;
 
 mod keys;
@@ -821,7 +845,7 @@ impl Default for InnerOn {
 }
 
 impl App {
-    /// The Flow tab's pipeline line over the queue `q` at `now`.
+    /// The Flow tab's rail over the queue `q` at `now`.
     pub fn rail(&self, q: &hub_core::queue::Queue, now: i64) -> hub_core::flow::Rail {
         let l = &self.line;
         hub_core::flow::Rail::build(Some(q), l.pipeline.as_ref(), &l.stages, now)
@@ -860,8 +884,7 @@ impl App {
             ladder: None,
             coverage: None,
             costs: None,
-            stack: Polled::default(),
-            settings: Polled::default(),
+            polls: Polls::default(),
             stv: StackView::default(),
             cv: crate::coststab::CostsView::default(),
             fleet: None,
@@ -884,7 +907,7 @@ impl App {
             queue: None,
             qv: QueueView::default(),
             candidates: None,
-            queue_dir: queue_dir(),
+            queue_dir: hub_core::queue::store_dir(),
             tasks: None,
             proposals: None,
             night: None,
@@ -1035,16 +1058,6 @@ fn cands_of(c: &Option<Result<Candidates, String>>) -> &[Candidate] {
         Some(Ok(c)) => c.shown(),
         _ => &[],
     }
-}
-
-/// agent-queue's store, as agent-queue finds it.
-fn queue_dir() -> PathBuf {
-    std::env::var_os("AGENT_QUEUE_DIR")
-        .filter(|d| !d.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/queue")
-        })
 }
 
 /// Whether a changed path is a queue item: agent-queue writes `<state>/<slug>.md` and

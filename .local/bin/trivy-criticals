@@ -10,6 +10,10 @@
 # old revision kept for rollback) still has a report but runs nothing, so it is left out. The sentinel `home-k3s-trivy-criticals`
 # watch runs this with --max as a ratchet bound: it only goes down, as bumps land.
 #
+# lease: tools - it lists every workload kind cluster-wide, which the fleet lanes' scoped kubeconfig
+# cannot (Forbidden on statefulsets and daemonsets), so a Sentinel probe of it runs on the tools holder
+# (sentinel-manifest reads this line; ar-7612).
+#
 # A workload whose scan failed has no report and would count 0, so the total would read low
 # (frigate 0.18.3's scan failed on 2026-11-23 and the count read 236, not 262). Every container of
 # a live workload (a ReplicaSet with replicas, a StatefulSet with replicas, a DaemonSet with pods,
@@ -19,8 +23,9 @@
 #
 # Lowering the bound by hand from one reading is how it went wrong: a report expires every 24h and
 # is rescanned two at a time, so for minutes at a stretch an image counts 0, and on 2026-11-29 a
-# bound of 173 was set from a 169 read through a grep that hid frigate's unreadable line (the full
-# count was 204). --ratchet <manifest> is the only way down: it reads the bound from the watch's
+# bound of 173 was set from a 169 read through a grep that hid frigate's unreadable line. Its reset
+# to 204 was short too: five workloads still had no report, and with them the count read 333 on
+# 2026-12-05 (ar-7580). --ratchet <manifest> is the only way down: it reads the bound from the watch's
 # expect_cmd, and writes the new count there only from a complete reading at or under it.
 #
 # Usage:
@@ -85,6 +90,9 @@ if ! reports="$(k vulnerabilityreports -A)" \
         | {repo: (if ($r.reg | test("^(index\\.)?docker\\.io$")) and ($c.repo | contains("/") | not)
                   then "library/" + $c.repo else $c.repo end),
            tag: ($c.tag // (if ($d | length) > 1 then null else "latest" end))};
+      # the tag of a report: a digest-pinned image gets one of <repo>:<tag>, so it is what follows the
+      # last colon; matching and counting both read it here, so one image is never two names
+      def tagof: .artifact.tag // "" | split(":") | last // "";
       nslist("OPERATOR_EXCLUDE_NAMESPACES"; true) as $skip | nslist("OPERATOR_TARGET_NAMESPACES"; false) as $only
       | [$w[0].items[] | select(.kind == "ReplicaSet" and (.spec.replicas // 0) == 0)
          | .metadata.namespace + "/" + .metadata.name] as $idle
@@ -102,8 +110,7 @@ if ! reports="$(k vulnerabilityreports -A)" \
         ] as $want
       | (reduce (.items[] | (.metadata.labels // {}) as $l
            | {key: "\($l["trivy-operator.resource.kind"])/\($l["trivy-operator.resource.namespace"])/\($l["trivy-operator.resource.name"])/\($l["trivy-operator.container.name"])",
-              # a digest-pinned image gets a tag of <repo>:<tag>, so the tag is what follows the last colon
-              repo: .report.artifact.repository, tag: (.report.artifact.tag // "" | split(":") | last // "")}) as $x
+              repo: .report.artifact.repository, tag: (.report | tagof)}) as $x
           ({}; .[$x.key] += [$x])) as $have
       | ([ $want[] | (.image | ref) as $i
           | select(any(($have[.key] // [])[]; .repo == $i.repo and ($i.tag == null or .tag == $i.tag)) | not)
@@ -117,9 +124,10 @@ if ! reports="$(k vulnerabilityreports -A)" \
         | select($l["trivy-operator.resource.kind"] != "ReplicaSet"
                  or ($idle | index($l["trivy-operator.resource.namespace"] + "/" + $l["trivy-operator.resource.name"]) | not))
         | .report as $r
+        | ($r | tagof) as $tag
         | ( (($r.registry.server // "") | if . == "" then "" else . + "/" end)
             + $r.artifact.repository
-            + (if ($r.artifact.tag // "") != "" then ":" + $r.artifact.tag else "@" + ($r.artifact.digest // "") end)
+            + (if $tag != "" then ":" + $tag else "@" + ($r.artifact.digest // "") end)
           ) as $img
         | $r.vulnerabilities[]? | select(.severity == "CRITICAL")
         | {img: $img, id: .vulnerabilityID, fix: ((.fixedVersion // "") != "")} ]

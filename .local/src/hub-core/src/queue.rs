@@ -10,11 +10,12 @@
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use agent_core::account::GATEWAY;
-use agent_core::fmt::{dur_min, usd};
+use agent_core::fmt::usd;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -38,6 +39,11 @@ pub use write::*;
 mod candidates;
 pub use candidates::*;
 pub use sessions::{sessions, Health};
+
+/// agent-queue's store, as agent-queue finds it: `AGENT_QUEUE_DIR`, else the `queue` store.
+pub fn store_dir() -> PathBuf {
+    agent_core::store::env_dir("AGENT_QUEUE_DIR", "queue")
+}
 
 /// The harness of an item, or a session, that names none.
 pub const HARNESS_DEFAULT: &str = "claude";
@@ -72,120 +78,29 @@ pub enum State {
     Done,
 }
 
-/// The old section ids (`#queue/running`, `hub --tab "queue running"`) and the state chip each
-/// one opens the table on, so a link made before the table still lands on that view.
-pub const SECTION_ALIASES: [(&str, &str); 5] = [
+/// The old section ids whose state chip only the TUI's table still lists (agent-web sends them to
+/// Home's Needs you and to Log): what waited on the human and what finished. The rest of the old
+/// ids are layout's `MOVED_CHIPS`, the one table both surfaces read.
+pub const SECTION_ALIASES: [(&str, &str); 3] = [
     ("waiting", "needs you"),
-    ("running", "running"),
-    ("review", "on a PR"),
-    ("queued", "ready"),
+    ("needs", "needs you"),
     ("done", "done"),
 ];
 
-/// The state chip an old section id opens, or None for any other word.
+/// The state chip an old section id opens (`#queue/running`, `hub --tab "queue running"`, the
+/// Flow tab's `next`), so a link made before the one table still lands on that view; None for any
+/// other word.
 pub fn section_chip(section: &str) -> Option<&'static str> {
     let s = section.trim().to_ascii_lowercase();
-    SECTION_ALIASES
-        .iter()
-        .find(|(old, _)| *old == s)
-        .map(|(_, chip)| *chip)
-}
-
-/// The Queue tab's sections on agent-web, worst first (`hub_core::layout`'s `queue/<id>` page
-/// sizes): what waits on the human, what is stuck, then the states as the work moves. Finished
-/// work is not one: Log owns it, and the tab shows only its count.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Section {
-    Needs,
-    Stuck,
-    Running,
-    Pr,
-    Next,
-}
-
-impl Section {
-    pub const ALL: [Section; 5] = [
-        Section::Needs,
-        Section::Stuck,
-        Section::Running,
-        Section::Pr,
-        Section::Next,
-    ];
-
-    /// The section id: the `#queue/<id>` word and the `layout` section.
-    pub fn id(self) -> &'static str {
-        match self {
-            Section::Needs => "needs",
-            Section::Stuck => "stuck",
-            Section::Running => "running",
-            Section::Pr => "pr",
-            Section::Next => "next",
-        }
-    }
-
-    /// The prefix of the section's view keys (`nxsort`, `nxdir`, `nxpg`) in the page URL and the
-    /// API: the shared `q` and `s` stay bare, each section sorts and pages on its own.
-    pub fn pre(self) -> &'static str {
-        match self {
-            Section::Needs => "nd",
-            Section::Stuck => "sk",
-            Section::Running => "rn",
-            Section::Pr => "pr",
-            Section::Next => "nx",
-        }
-    }
-
-    /// The section's title: its state's label in `flow.json`, first letter up (`Waiting`, `Up next`),
-    /// so a renamed state is renamed here by its one registry edit; the words below only stand when
-    /// the registry cannot be read. Stuck is no state: a word within running and on a PR.
-    pub fn title(self) -> String {
-        let (state, said) = match self {
-            Section::Needs => ("waiting", "Waiting"),
-            Section::Stuck => return "Stuck".into(),
-            Section::Running => ("running", "Running"),
-            Section::Pr => ("review", "On a PR"),
-            Section::Next => ("queued", "Up next"),
-        };
-        let label = crate::stage_switch::registry()
-            .map_or(said.to_string(), |r| r.label(state).to_string());
-        let mut c = label.chars();
-        c.next()
-            .map_or(label.clone(), |f| f.to_uppercase().chain(c).collect())
-    }
-
-    /// The state chip the hub TUI's one table opens on for this section; Stuck has none (it is a
-    /// state word within running and on a PR), so it opens the page as it is.
-    pub fn chip(self) -> Option<&'static str> {
-        match self {
-            Section::Needs => Some("needs you"),
-            Section::Stuck => None,
-            Section::Running => Some("running"),
-            Section::Pr => Some("on a PR"),
-            Section::Next => Some("ready"),
-        }
-    }
-
-    /// The section a table state chip (`QueueRow::STATES`, a flow chip's target) lands on.
-    pub fn of_chip(chip: &str) -> Option<Section> {
-        match chip.trim().to_ascii_lowercase().as_str() {
-            "needs you" => Some(Section::Needs),
-            "running" => Some(Section::Running),
-            "on a pr" => Some(Section::Pr),
-            "ready" => Some(Section::Next),
-            _ => None,
-        }
-    }
-
-    /// The section a word names: its id, an old section id (`waiting`, `review`, `queued`) or a
-    /// state chip.
-    pub fn of_word(word: &str) -> Option<Section> {
-        let w = word.trim().to_ascii_lowercase();
-        Section::ALL
-            .into_iter()
-            .find(|s| s.id() == w)
-            .or_else(|| section_chip(&w).and_then(Section::of_chip))
-            .or_else(|| Section::of_chip(&w))
-    }
+    crate::layout::moved_chip("flow", &s)
+        .filter(|(table, _)| *table == crate::flow::STATE_TABLE)
+        .map(|(_, chip)| chip)
+        .or_else(|| {
+            SECTION_ALIASES
+                .iter()
+                .find(|(old, _)| *old == s)
+                .map(|(_, chip)| *chip)
+        })
 }
 
 /// One item: its header keys as agent-queue prints them, plus `state` and `task`. A key this
@@ -274,11 +189,12 @@ pub struct Item {
     /// The model alias it ran on, written at start.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
-    /// `s`, `m` or `l`: the task's `#size/` tag, which `fleet-dispatch start` writes as `size:`.
-    /// None for an item added by hand or started before it did.
+    /// `s`, `m` or `l`: the task's `#size/` tag, which `fleet-dispatch start` writes as `size:`, or
+    /// its board row's band now in a process that joins points ([`join_points`]). None for an item
+    /// added by hand or started before it did.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub size: Option<String>,
-    /// The effort points of the board row the item works (`#pts/<n>`), which `agent-queue list` joins in; None when the row is unscored or the item has no row.
+    /// The effort points of the board row the item works (`#pts/<n>`), which `agent-queue list` joins in only in a process that called [`join_points`]; None there when the row is unscored or the item has no row, and always None elsewhere.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub points: Option<u32>,
     /// `heavy` or `light`: the run units it holds; agent-queue derives one when the item has none.
@@ -519,6 +435,11 @@ impl Item {
         Some((now - from).num_minutes().max(0))
     }
 
+    /// The slugs its `after:` names, split on spaces or commas as `--after` takes them.
+    pub fn after_slugs(&self) -> impl Iterator<Item = &str> {
+        words(self.after.as_deref())
+    }
+
     /// The words of its `pr:` field, each a PR ref (`owner/repo#N`, `#N` or `N`), split on
     /// spaces or commas.
     pub fn pr_refs(&self) -> impl Iterator<Item = &str> {
@@ -620,6 +541,21 @@ impl Item {
             .into_iter()
             .flatten()
             .find(|c| *c > 0.0)
+    }
+
+    /// The forge repo of the item's first PR that names one (`repo` of `owner/repo#N` or of a PR
+    /// page), the name a repo hold scopes (`agent-hold set --scope`); None for a bare number.
+    pub fn repo(&self) -> Option<&str> {
+        self.pr_refs().find_map(|r| {
+            let r = r.trim_start_matches("pr:");
+            let path = if r.starts_with("https://") || r.starts_with("http://") {
+                &r[..r.find("/pull")?]
+            } else {
+                r.split_once('#')?.0
+            };
+            let (_, name) = path.rsplit_once('/')?;
+            (!name.is_empty()).then_some(name)
+        })
     }
 
     /// The PR as `agent-land` records it (`owner/repo#N`; older items carry a bare number or a
@@ -883,20 +819,6 @@ pub struct Recent {
     pub checks_today: u64,
 }
 
-impl Stats {
-    /// The window as one line, what the Pipeline head carries: how many finished since it began
-    /// and the typical wait and time to a PR.
-    pub fn line(&self) -> String {
-        let done: u64 = self.done.values().sum();
-        format!(
-            "{done} done since {}, wait median {}, to PR median {}",
-            self.since,
-            dur_min(self.wait_minutes_median),
-            dur_min(self.to_pr_minutes_median)
-        )
-    }
-}
-
 /// One day's finished items: how many, how many failed, and the dollars of those priced.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct DayTotal {
@@ -1082,7 +1004,7 @@ pub fn pr_link_of(pr: &str) -> Option<(String, Option<String>)> {
     }
 }
 
-/// `agent-queue list --json --points` prints one object per line (`points` and the board row's `size` joined in); a line that does not parse is skipped.
+/// `agent-queue list --json` prints one object per line (with `--points`, the board row's `points` and `size` joined in); a line that does not parse is skipped.
 /// Each item's `title` becomes the one every view shows: a plan item's phase words, with its
 /// plan and phase in `plan_label` ([`crate::plans::split_title`]; an item with no `title:`
 /// header is worded by its task, as `title()` words it), else `title()`.
@@ -1163,10 +1085,33 @@ pub fn list_since(runner: &dyn Runner, state: &str, since: &str) -> Result<Vec<I
     run_list(runner, &["--state", state, "--since", since])
 }
 
-/// `agent-queue list --json --points` with `args`, typed. The only run of it.
-fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
-    let mut a = vec![CLI, "list", "--json", "--points"];
+/// Whether this process's lists join each item's board row ([`join_points`]).
+static POINTS: AtomicBool = AtomicBool::new(false);
+
+/// From now on every list this process runs joins each item's board row (`agent-queue list
+/// --points`: its `points` and current `size`). Only a process that draws them calls it, first
+/// thing: the hub TUI and agent-web, whose queue table has a `pts` column. The join is a board
+/// read on every list, 1.7 CPU-s on the week's (5.5 against 3.8, 2026-12-05), and `hub bar`, `phone`, `cards` and
+/// `projects` ran it on every call for nothing (ar-7707). The memo keeps what its reads joined, so
+/// a call after the first read takes effect only once that read lapses.
+pub fn join_points() {
+    POINTS.store(true, Ordering::Relaxed);
+}
+
+/// The argv of `agent-queue list --json` with `args`, `--points` when `points`.
+fn list_argv<'a>(points: bool, args: &[&'a str]) -> Vec<&'a str> {
+    let mut a = vec![CLI, "list", "--json"];
+    if points {
+        a.push("--points");
+    }
     a.extend_from_slice(args);
+    a
+}
+
+/// `agent-queue list --json` with `args`, typed, joining points when the process asked
+/// ([`join_points`]). The only run of it.
+fn run_list(runner: &dyn Runner, args: &[&str]) -> Result<Vec<Item>, String> {
+    let a = list_argv(POINTS.load(Ordering::Relaxed), args);
     runner.run(&argv(&a)).map(|out| parse(&out))
 }
 

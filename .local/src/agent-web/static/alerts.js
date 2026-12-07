@@ -26,7 +26,7 @@ const WATCH_PRE = "w", HIST_PRE = "h", FIX_PRE = "f";
 const alst = tblTab({
   tab: "alerts", id: "al", el: "alerts", api: "/api/alerts", hint: "search, or project:dotfiles system:fleet source:sentinel state:no owner",
   open: () => alertsOpen,
-  lead: () => innerStrip("alerts"),
+  lead: () => innerStrip("alerts") + pageHead("", "Alerts"),
   params: (p) => { for (const pre of [WATCH_PRE, HIST_PRE, FIX_PRE]) for (const [k, v] of tblParams(st.views.alerts, pre)) p.set(k, v); },
   head: (t) => alertsHead(t.data), wrap: (html) => innerWrap("alerts", "firing", alertsFold("firing", "Firing", alst.data?.counts?.firing, toneClass(alst.data?.tone), html)),
   body: (t) => alertsBody(t.data), tail: (t) => alertsFixes(t.data),
@@ -60,19 +60,19 @@ function alertsFold(k, title, n, level, inner) {
   return fold("sec-d", secHead("", title, n, level), inner, { k, id: `sec-${k}`, open: on });
 }
 
-// The tab's tone as its head words it, and a health chip's as Home's strip words it.
-const ALERT_SAYS = { bad: "FIRING", warn: "WARN", ok: "NONE FIRING", neutral: NO_DATA.toUpperCase() };
-const HEALTH_WORD = { bad: "RED", warn: "WARN", ok: "OK", neutral: NO_DATA.toUpperCase() };
+// The tab's tone as its head words it, hub_core::alerts::head_word by tone in lower case, written
+// by agent-web's `the_mirrored_declarations_are_what_hub_core_writes`; a health chip says
+// hub_core's word for its tone (TONE_WORD).
+const ALERT_WORD = { "ok": "none firing", "warn": "warn", "bad": "firing", "neutral": NO_DATA };
 // Source, what and where: one Alertmanager rule fires once per place, under one summary.
 const alertKey = (a) => `${a.source}|${shownFull(a.what)}|${a.place}`;
 
-// The inner tabs, the tab's level, then each source it could not read. When it was read is a fact
-// in Health's box.
+// The inner tabs, the tab's level, then each source it could not read, the action table included
+// (every Recheck, Resolve and Flush button needs it). When it was read is a fact in Health's box.
 function alertsHead(d) {
   const tone = d.tone || "neutral";
-  let html = innerStrip("alerts", [], d.strip) + `<div class="bhead"><span>${cchip(toneClass(tone), ALERT_SAYS[tone])}</span></div>`;
-  if (alst.err) html += `<div class="panel down">${esc(alst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  let html = innerStrip("alerts", [], d.strip) + pageHead("", "Alerts", null, cchip(toneClass(tone), ALERT_WORD[tone]), tone);
+  html += abErr() + errPanels(d.errors);
   const chips = d.health || [];
   const worst = chips.some((c) => c.tone === "bad") ? "bad" : chips.some((c) => c.tone !== "ok") ? "warn" : "";
   return html + innerWrap("alerts", "health", alertsFold("health", "Health", chips.length || null, worst, alertsHealthChips(d)));
@@ -84,7 +84,7 @@ function alertsHealthChips(d) {
   const chips = d.health || [], read = `<div class="cline"><b>read</b> ${d.at ? clock(d.at * 1e3) : "-"}</div>`;
   if (!chips.length) return `<div class="panel muted">No health: Prometheus did not answer.${read}</div>`;
   const rank = { bad: 0, warn: 1, neutral: 2, ok: 3 };
-  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${HEALTH_WORD[c.tone]}`)).join(" ");
+  const line = [...chips].sort((a, b) => rank[a.tone] - rank[b.tone]).map((c) => cchip(toneClass(c.tone), `${esc(c.name)} ${TONE_WORD[c.tone]}`)).join(" ");
   return `<div class="panel"><div class="cline">${line}</div>${read}</div>`;
 }
 
@@ -135,7 +135,7 @@ async function releaseHold(btn, key) {
 function alertsBody(d) {
   const t = d.table, rows = d.rows || [];
   return rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, ALERT_COLS)}${rows.map(alertRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, ALERT_COLS), rows.map(alertRow))
     : `<div class="panel">${t.total ? "No firing row matches." : "Nothing is firing."}</div>`;
 }
 
@@ -146,7 +146,7 @@ function alertPages(a) {
   const rows = a.pages.map((p) => `<tr><td class="${levelClass(p.sev_level)}">${esc(p.sev)}</td><td class="wrap">${esc(shownFull(p.what))}${own(p)}</td>` +
     `<td class="wrap muted">${esc(p.place || "-")}</td><td class="n">${p.since ? ago(p.since) : "-"}</td></tr>`).join("");
   return `<tr class="wdet"><td colspan="8"><div class="sdet">` + kvLine("What it checks", esc(a.about)) + kvLine("What to do", esc(a.action)) +
-    `<table class="tbl"><tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>${rows}</table></div></td></tr>`;
+    tblTable(`<tr><th data-role="glance">sev</th><th data-role="lead">alert</th><th>where</th><th class="n" data-role="glance">since</th></tr>`, rows) + `</div></td></tr>`;
 }
 
 // Fixes: each red the triage queued as a fix in the window, open worst first; the settled fold to a count.
@@ -166,7 +166,7 @@ function alertsFixes(d) {
   const r = d.fixes, failed = (d.errors || []).some((e) => e.startsWith("fleet-bench reds:"));
   const open = r.open.length ? `<div class="panel">${r.open.map(alertsFixRow).join("")}</div><div data-tbl="${FIX_PRE}">${tblPager(d.fixes_table)}</div>` : "";
   const settled = r.settled.length ? fold("sec-d", `+${r.settled.length} settled`, `<div class="panel">${r.settled.map(alertsFixRow).join("")}</div>`, { k: "fixes-settled", open: alertsOpen["fixes-settled"], sum: ' class="muted fold"' }) : "";
-  const empty = failed ? `<div class="panel down">${NOT_READ}: the fixes.</div>` : open || settled ? "" : `<div class="panel muted">No red was queued as a fix this week.</div>`;
+  const empty = failed ? errPanel(`${NOT_READ}: the fixes.`, { card: true }) : open || settled ? "" : `<div class="panel muted">No red was queued as a fix this week.</div>`;
   return innerWrap("alerts", "fixes", alertsFold("fixes", "Fixes", failed ? null : d.counts.fixes_open, failed ? "bad" : "", open + settled + empty));
 }
 
@@ -176,8 +176,8 @@ const HIST_COLS = { when: ["when", "n"], verb: ["verb"], text: ["text"] };
 function historyBody(d) {
   const t = d.history_table, rows = d.history || [], older = d.counts.history_older;
   const more = older ? `<div class="muted more">+${older} older on <a href="${hrefTo("section", "log/actions")}">Log</a></div>` : "";
-  return (rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, HIST_COLS)}${rows.map((a) =>
-    `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(a.text)}</td></tr>`).join("")}</table></div>`
+  return (rows.length ? tblPanel(tblHead(t, HIST_COLS), rows.map((a) =>
+    `<tr><td class="n">${stamp(a.at)}</td><td class="muted">${esc(a.verb)}</td><td class="wrap">${esc(a.text)}</td></tr>`))
     : `<div class="panel muted">${t.total ? "No page matches." : "No alert paged this week."}</div>`) + more;
 }
 const alertsHistory = (d, html) => innerWrap("alerts", "history",
@@ -189,7 +189,7 @@ function alertsPending(p) {
   if (!p.length) return alActMsg("flush", "");
   const rows = p.map((x) => `<tr><td class="n">${esc(x.at)}</td><td class="muted">${esc(x.priority)}</td><td class="wrap">${esc(shownFull(x.title))}</td></tr>`).join("");
   return `<div class="panel"><div class="set-row"><span class="warn">${p.length} page${p.length === 1 ? "" : "s"} waiting for ntfy</span> ${alActButton("flush", "")}</div>${alActMsg("flush", "")}` +
-    `<table class="tbl"><tr><th class="n" data-role="glance">raised</th><th data-role="glance">priority</th><th data-role="lead">page</th></tr>${rows}</table></div>`;
+    tblTable(`<tr><th class="n" data-role="glance">raised</th><th data-role="glance">priority</th><th data-role="lead">page</th></tr>`, rows) + `</div>`;
 }
 
 // Watches: every one, tripped and failing first (the reader's order). The state tiles say how many
@@ -197,14 +197,16 @@ function alertsPending(p) {
 const WATCH_COLS = { name: ["watch"], state: ["state"], severity: ["severity"], project: ["project"], system: ["system"], since: ["since", "n"], lastrun: ["last run", "n"], place: ["where"] };
 function watchesBody(d) {
   const t = d.watches_table, rows = d.watches || [];
-  return rows.length ? `<div class="panel scroll"><table class="tbl">${tblHead(t, WATCH_COLS)}` +
+  return rows.length ? tblPanel(tblHead(t, WATCH_COLS),
     rows.map((w) => `<tr><td>${esc(w.name)}${alWatchActs(w.name, "", true)}</td><td class="${levelClass(w.level)}">${esc(w.state)}</td><td class="muted">${esc(w.severity || "-")}</td><td class="muted">${esc(w.project || "-")}</td><td class="muted">${esc(w.system || "-")}</td>` +
-      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)).join("") + `</table></div>`
+      `<td class="n">${when(w.since)}</td><td class="n">${when(w.lastrun)}</td><td class="wrap muted">${esc(w.place || "-")}</td></tr>` + alWatchForm(w.name)))
     : `<div class="panel muted">${t.total ? "No watch matches." : "No watch defined."}</div>`;
 }
 function alertsWatches(d, html) {
-  const c = d.counts;
-  return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
+  const c = d.counts, look = d.strip?.watches || 0;
+  // The head counts every watch; the tab's badge counts the ones that need a look (the strip's count).
+  const said = look ? `<div class="muted">${look} of ${c.watches} need a look: tripped, failing or new (the tab's badge)</div>` : "";
+  return innerWrap("alerts", "watches", alertsFold("watches", "Watches", c.watches, c.watches_tripped || c.watches_error ? "warn" : "", said + alertsSentinel() + `<div data-tbl="${WATCH_PRE}">${html}</div>`));
 }
 
 // ---- Sentinel's and the pager's controls: hub_core::action_table rows, each the CLI the human would run ----
@@ -218,7 +220,7 @@ const prRef = (url) => { const m = /\/([^/]+\/[^/]+)\/pulls?\/(\d+)/.exec(url ||
 
 // A row's button, or while it is being asked, the ask with a way out. Nothing until the table is read.
 function alActButton(name, target, label = "") {
-  const d = actionDef(name), key = alActKey(name, target);
+  const d = abRow(name), key = alActKey(name, target);
   if (!d) return "";
   const a = ` data-act="${esc(name)}" data-at="${esc(target || "")}"`;
   if (alAct.ask === key) {
@@ -238,9 +240,9 @@ function alActMsg(name, target) {
 // Recheck and Resolve on one watch; Resolve opens its PR form (alWatchForm, or inline in a firing row).
 // The open form is keyed by where it opened ("f:" a firing row, "w:" Watches), so one form is drawn.
 function alWatchActs(name, pr, inTable = false) {
-  if (!actionDef("recheck")) return "";
+  if (!abRow("recheck")) return "";
   const at = `${inTable ? "w" : "f"}:${name}`, open = alAct.open === at;
-  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(actionDef("resolve")?.label || "Resolve")}</button>`;
+  const resolve = open && !inTable ? alResolveForm(name) : open ? "" : `<button class="btn sm" data-al-open="${esc(at)}" data-pr="${esc(pr)}">${esc(abRow("resolve")?.label || "Resolve")}</button>`;
   const msgs = inTable ? "" : alActMsg("recheck", name) + alActMsg("resolve", name);
   return ` <span class="set-row">${alActButton("recheck", name)} ${resolve}</span>${msgs}`;
 }
@@ -257,7 +259,7 @@ function alWatchForm(name) {
 
 // Sentinel as a whole, over the Watches table.
 function alertsSentinel() {
-  if (!actionDef("sentinel-run")) return "";
+  if (!abRow("sentinel-run")) return "";
   return `<div class="panel"><div class="set-row"><b>Sentinel</b> ${alActButton("recheck", "", "Recheck tripped")} ${alActButton("sentinel-run", "")}</div>` +
     alActMsg("recheck", "") + alActMsg("sentinel-run", "") +
     `<div class="muted fold">The same verbs as <code>watch-companion-loop recheck</code>, <code>resolve NAME --pr OWNER/REPO#N</code> and <code>run</code>. Only the machine holding the fleet lease runs Sentinel. Quarantine is on Settings, beside each watch's pause.</div></div>`;
@@ -270,8 +272,8 @@ async function alActRun(name, target) {
   alst.render();
   try {
     // The page asked already (alActButton), so a row that asks posts its confirm.
-    const r = await actRun(name, ACTION_ASKS[actionDef(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
-    alAct.msg[key] = { ok: true, text: r?.output || `${actionDef(name)?.label || name}: done.` };
+    const r = await actRun(name, ACTION_ASKS[abRow(name)?.confirm] > 0 ? { ...params, confirm: true } : params);
+    alAct.msg[key] = { ok: true, text: r?.output || `${abRow(name)?.label || name}: done.` };
     if (name === "resolve") { alAct.open = ""; alAct.pr = ""; }
   } catch (e) { alAct.msg[key] = { ok: false, text: e.message }; }
   alAct.busy = "";
@@ -288,7 +290,13 @@ function alActClick(b) {
     return;
   }
   const name = b.dataset.act, target = b.dataset.at || "", key = alActKey(name, target);
-  const want = ACTION_ASKS[actionDef(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
+  // Resolve needs its PR (the table refuses a blank one): say so in place, before any ask.
+  if (name === "resolve" && !alAct.pr.trim()) {
+    alAct.ask = ""; alAct.asks = 0; alAct.msg[key] = { ok: false, text: "Give the merged fix PR as owner/repo#N." };
+    alst.render();
+    return;
+  }
+  const want = ACTION_ASKS[abRow(name)?.confirm] ?? 1, had = alAct.ask === key ? alAct.asks : 0;
   if (had < want) { alAct.ask = key; alAct.asks = had + 1; alst.render(); return; }
   alActRun(name, target);
 }
@@ -313,6 +321,6 @@ $("alerts").addEventListener("click", (e) => {
 const pollAlerts = poll("alerts", alst.refresh, ALERTS_REFRESH_MS);
 const ALERTS_KINDS = ["alerts", "actions", "queue", "resync"];
 TABS.alerts = {
-  show() { alst.render(); pollAlerts(); actionTable().then(() => alst.render(), () => {}); },
+  show() { alst.render(); pollAlerts(); abLoad().then(() => alst.render()); },
   onEvent(ev) { if (ALERTS_KINDS.includes(ev.kind) && st.tab === "alerts") alst.refresh(); },
 };

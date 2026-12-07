@@ -16,7 +16,7 @@ setup() {
   agent_conf_seed
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   TRIAGE="$REPO_ROOT/.local/bin/agentctl-inbox-triage"
   PROJ="$HOME/.notes/lab/projects/current"
   SHEET="$PROJ/scratch/README.md"
@@ -28,7 +28,7 @@ setup() {
   export PROJECT_MAP_FILE="$SANDBOX/map.json" NOTES_CONFIG="$HOME/.config/notes/config.toml" NOTES_NO_LAB_REFRESH=1
   unset NOTES_PROFILE
   echo '{"trackers": {"scratch": {"code": "sc"}, "other": {"code": "ot"}}}' >"$PROJECT_MAP_FILE"
-  export INBOX_TRIAGE_CMD=model-stub INBOX_BACKLOG_CMD=model-stub
+  export INBOX_TRIAGE_CMD=model-stub
   # Call k keeps its prompt in prompt.<k>.txt as well as prompt.txt, and replies model.out.<k>
   # when a test gave one (answer_call), else model.out.
   cat >"$SANDBOX/bin/model-stub" <<'STUB'
@@ -72,8 +72,15 @@ STUB
 # sheet <inbox lines> <task lines>: scratch's sheet.
 sheet() { printf '# scratch\n\nVersion: v0.1.0\n\n## Inbox\n%b\n## Tasks\n%b\n' "$1" "$2" >"$SHEET"; }
 
-# answer <json line>...: what the model replies.
-answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@"; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
+# answer <json line>...: what the model replies, each file answer briefed.
+answer() { { echo INBOX-TRIAGE-START; printf '%s\n' "$@" | briefed; echo INBOX-TRIAGE-END; } >"$NOTES_FIXTURE/model.out"; }
+# briefed: the route model briefs each line it files (route.md "goal and check"), so a file answer
+# that names no goal gets one; a test of a line the model cannot brief gives `"goal": ""`.
+briefed() {
+  jq -rR '. as $l | (try fromjson catch null) as $o
+    | if ($o | type) == "object" and $o.action == "file" and ($o | has("goal") | not)
+      then $o + {goal: "the line is done as it asks", check: "a test shows it"} | tojson else $l end'
+}
 
 outbox() { printf '# Outbox\n\n## Outbox\n%b' "$1" >"$HOME/.notes/outbox.md"; }
 

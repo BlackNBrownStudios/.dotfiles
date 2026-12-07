@@ -50,9 +50,15 @@ test("lists nest by indent, ordered lists keep their start, task boxes render", 
   assert.equal(md("- a\n  wrapped"), "<ul><li>a\nwrapped</li></ul>");
 });
 
+test("a task with a wrapped line, or with no text, is still a task (Daily's Urgent, P13)", () => {
+  assert.equal(md("- [ ] Find animations\n    Longer knockout time"), '<ul><li class="task"><input type="checkbox" disabled> Find animations\nLonger knockout time</li></ul>');
+  assert.equal(md("- [ ]"), '<ul><li class="task"><input type="checkbox" disabled> </li></ul>');
+  assert.equal(md("- [ ]x"), "<ul><li>[ ]x</li></ul>", "a box glued to its word is not a task");
+});
+
 test("a pipe table with alignment; an escaped pipe stays in its cell, as in GFM", () => {
   assert.equal(md("| a | b |\n|---|--:|\n| 1 | `x\\|y` |"),
-    '<div class="md-table"><table><thead><tr><th>a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td>1</td><td style="text-align:right"><code>x|y</code></td></tr></tbody></table></div>');
+    '<div class="md-table kb-scroll"><table><thead><tr><th>a</th><th style="text-align:right">b</th></tr></thead><tbody><tr><td>1</td><td style="text-align:right"><code>x|y</code></td></tr></tbody></table></div>');
 });
 
 test("empty and null input render nothing", () => {

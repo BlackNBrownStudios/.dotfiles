@@ -46,11 +46,11 @@ load 'run'
   assert_output --partial 'queued game: gm-1'
   assert_output --partial 'started game-agent-1'
   assert_called 'ptask game --exact start -- - [ ] fix crash on load'
-  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.human" || fail "row not started"
+  grep -qF -- '- [/] fix crash on load' "$NOTES_FIXTURE/rows.game.agent" || fail "row not started"
   f=$(qitem running gm-1)
   [ -n "$f" ] || fail "the promoted item is not running"
   assert_equal "$(qfield "$f" from)" 'board:game:gm-1'
-  assert_equal "$(qfield "$f" priority) $(qfield "$f" lane) $(qfield "$f" profile) $(qfield "$f" area)" 'high human bnb fix crash on load'
+  assert_equal "$(qfield "$f" priority) $(qfield "$f" lane) $(qfield "$f" profile) $(qfield "$f" area)" 'high agent bnb fix crash on load'
   assert_equal "$(qfield "$f" session) $(qfield "$f" origin) $(qfield "$f" model)" 'lab:game-agent-1 run opus'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   # The session lands through agent-land, which closes the item and its row: the brief names no ptask.
@@ -73,6 +73,23 @@ load 'run'
   printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
   run live_runs
   assert_output 'game/fix crash on load light'
+}
+
+# 2026-12-05: a tmux server born of a start keeps every descriptor it inherited; a pass holds .lock and the start lock.
+@test "run's wt new, which may start the tmux server, inherits neither the pass lock nor the start lock" {
+  game_ready
+  stub wt 'for f in /proc/$$/fd/*; do readlink "$f"; done > "$NOTES_FIXTURE/wt.fds"; echo game-agent-1'
+  # Negative control: the probe sees a pass lock its caller passes down.
+  mkdir -p "$FLEET_DISPATCH_DIR"; exec 9>"$FLEET_DISPATCH_DIR/.lock"
+  wt >/dev/null; exec 9>&-
+  grep -q '/\.lock$' "$NOTES_FIXTURE/wt.fds" || fail "the fd probe missed an inherited lock: $(cat "$NOTES_FIXTURE/wt.fds")"
+  rm "$NOTES_FIXTURE/wt.fds"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
+  [ -s "$NOTES_FIXTURE/wt.fds" ] || fail "wt new never ran: $output"
+  run grep -E '/\.(start\.lock|lock|beside)$' "$NOTES_FIXTURE/wt.fds"
+  assert_failure
 }
 
 @test "run starts nothing while dispatch is held" {
@@ -288,24 +305,12 @@ load 'run'
   [ -n "$(qitem queued gm-1)" ] || fail "under the floor the cleanup row was not promoted"
 }
 
-# 2026-12-01: a finding kept rows on the board while the fleet ran under its pace target (the human: block none).
-@test "a held queue item whose board row a finding holds too: the row is queued, nothing starts, and the pass is BLOCKED" {
-  held_game_app_row
-  findings "$(finding starved host)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  refute_output --partial 'every board row it holds waits'
-  assert_output --partial 'queued app: '
-  assert_not_called 'wt new'
-  assert_equal "$(outcome)" BLOCKED
-}
-
 @test "run starts up to DISPATCH_PER_PASS queue items a pass, past the held ones" {
   two_items
   agent-queue add --project app --slug fix-app-2 "fix the app again"
   agent-queue add --project app --slug fix-app-3 "fix the app once more"
-  export DISPATCH_PER_PASS=2 DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  export DISPATCH_PER_PASS=2
+  cluster_red game
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_equal "$(grep -c 'started queue item fix-app' <<<"$output")" 2
@@ -377,7 +382,7 @@ load 'run'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'could not start queue item bad-launch (exit 1): command too long'
-  assert_output --partial 'finding firing for game: fix-game (landing queue game 16 PRs over 15), no item waits on run units or machine pace'
+  assert_output --partial 'cluster for game: fix-game (infra: k3s nodes red'
   assert_output --partial 'queued app: '
   assert_output --partial 'started app-agent-1: app: '
   assert_equal "$(outcome)" WORKED

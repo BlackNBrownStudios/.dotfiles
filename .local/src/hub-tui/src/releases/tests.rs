@@ -629,6 +629,15 @@ fn the_pane_lists_the_history_and_its_runs_and_says_a_failed_read() {
         "{}",
         text(&failed)
     );
+    let flags = detail(&s.apps[at], false, p, AT, 200, None, None)
+        .into_iter()
+        .map(|l| text(&l))
+        .find(|l| l.contains("Flags"))
+        .unwrap();
+    assert!(
+        flags.contains(&format!("#releases/apps/{}", s.apps[at].project)),
+        "{flags}"
+    );
     s.apps[at].channels[0].deploys = Deploys {
         source: "o/r".into(),
         error: Some("gh api failed".into()),

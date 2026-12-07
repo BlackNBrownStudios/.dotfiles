@@ -23,7 +23,9 @@ pub const GATE_WHY: &str = "notes-gate-why";
 pub const GATE_SPLIT: &str = "notes-gate-split";
 /// The evidence gate: a verify pass's gap under its epic.
 pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
-/// The evidence gate: a hand session's own tool, a plan's phases or agent-queue's story row.
+/// The evidence gate: fleet-dispatch's verify row of a landed epic, under that epic.
+pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
+/// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
 /// The daily cap: the person's `--want` on a human channel.
 pub const CAP_WANT: &str = "notes-cap-want";
@@ -33,14 +35,15 @@ pub const CAP_PERSON: &str = "notes-cap-person";
 pub const CAP_STORY: &str = "notes-cap-story";
 /// The daily cap: a plan's phase row, whose plan came in through a row the cap counted.
 pub const CAP_PLAN: &str = "notes-cap-plan";
+/// The daily cap and the intake hold: a row whose `#why/` is a reason at level urgent, a fault
+/// happening now. A `#why/` at high still waits.
+pub const CAP_URGENT: &str = "notes-cap-urgent";
+/// The daily cap and the intake hold: the rows `ptask split` writes in place of a board row.
+pub const CAP_SPLIT: &str = "notes-cap-split";
 /// The cap's count: an epic is no new agent row.
 pub const CAP_EPIC: &str = "notes-cap-epic";
 /// The cap's count: a `--dup` joins an open row.
 pub const CAP_DUP: &str = "notes-cap-dup";
-/// The similar-row and title checks: a person at a terminal.
-pub const SIMILAR_PERSON: &str = "notes-similar-person";
-/// The similar-row and title checks: a hand session's own tool, a plan's phases or agent-queue's story row.
-pub const SIMILAR_HAND_TOOL: &str = "notes-similar-hand-tool";
 /// Ingest itself: fleet-bench's own red for a watch on `ingest_bypass`, which files past the outbox and the cap.
 pub const INBOX_BYPASS: &str = "notes-inbox-bypass";
 
@@ -155,15 +158,16 @@ mod tests {
             GATE_WHY,
             GATE_SPLIT,
             GATE_VERIFY_GAP,
+            GATE_VERIFY_CHECK,
             GATE_HAND_TOOL,
             CAP_WANT,
             CAP_PERSON,
             CAP_STORY,
             CAP_PLAN,
+            CAP_URGENT,
+            CAP_SPLIT,
             CAP_EPIC,
             CAP_DUP,
-            SIMILAR_PERSON,
-            SIMILAR_HAND_TOOL,
             INBOX_BYPASS,
         ] {
             assert!(t.on(id), "{id} is no active row of the fixture");

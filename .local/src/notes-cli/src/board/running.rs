@@ -12,15 +12,11 @@ impl FeedRow {
 }
 
 impl Totals {
-    /// Fill `running` and `queued` over the rows `doing` counts (a task on the human, agent or
-    /// playtest sheet, never an epic), and `agent_running` and `agent_queued` over the agent
+    /// Fill `running` and `queued` over the rows `doing` counts (a task on the human or agent
+    /// sheet, never an epic), and `agent_running` and `agent_queued` over the agent
     /// board, whose other rows are open and wait.
     pub(super) fn count_running(&mut self, rows: &[FeedRow]) {
-        let doing = |r: &&FeedRow| {
-            r.state == "doing"
-                && r.r#type.as_deref() != Some("epic")
-                && matches!(r.lane, "human" | "agent" | "playtest")
-        };
+        let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
         self.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
         self.queued = self.doing - self.running;
         let board = || {
@@ -29,6 +25,19 @@ impl Totals {
         };
         self.agent_running = board().filter(|r| r.is_running()).count();
         self.agent_queued = board().count() - self.agent_running;
+        self.backlog =
+            (self.agent.saturating_sub(self.agent_running)).saturating_sub(self.agent_queued);
+    }
+}
+
+#[cfg(test)]
+impl Totals {
+    /// The totals with the per-profile split dropped, for a test that pins only the counts.
+    pub(super) fn without_profiles(self) -> Totals {
+        Totals {
+            profiles: vec![],
+            ..self
+        }
     }
 }
 
@@ -36,6 +45,26 @@ impl Totals {
 mod tests {
     use super::super::tests::{sheet, write_agent_sheet};
     use super::super::*;
+
+    // The per-org split counts by the totals' own rules, so its rows add up to `agent` and `human`.
+    #[test]
+    fn the_totals_split_agent_and_human_rows_per_profile() {
+        let dir = sheet(
+            "feed-profiles",
+            "# demo\nVersion: v0.3.0\n\n## Tasks\n- [ ] one\n- [x] closed\n",
+        );
+        write_agent_sheet(&dir, "# demo - agent board\nVersion: v0.3.0\n\n## Tasks\n- [ ] fix(fleet): a row <!-- id:dm-8 -->\n");
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 11, 4).unwrap();
+        let (proj, rows) = feed_for_dir("bnb", "demo", &dir, today);
+        let t = Totals::of(&rows, std::slice::from_ref(&proj));
+        let want = ProfileTotal {
+            profile: "bnb".into(),
+            agent: 1,
+            human: 1,
+        };
+        assert_eq!((t.agent, t.human, t.profiles), (1, 1, vec![want]));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     // A `doing` row is running only with `run:` in its marker; without it a queue item holds the
     // row and nothing works it. The totals split `doing` that way, and the agent board's split

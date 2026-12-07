@@ -23,6 +23,8 @@
   LINEREF    -> point at the line the code moved to, or drop the line number
   WORDS      -> a retired word: say the word the finding names. An entry point that does not exist: fix
                 the Words entry (ARCHITECTURE.md), or restore the code it names. Code spans are exempt
+                A retired name (.config/skill-drift/retired) in code: use what replaced it, or put
+                `skill-drift: ignore` on a line that must quote it as history
   NOHEADING  -> say what the skill covers and when under `## Scope and triggers`
                 (`--write-lint-baseline` freezes debt in these two, it does not make
                 the rule optional, and `--ratchet` refuses a line added to it)

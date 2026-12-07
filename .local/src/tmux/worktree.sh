@@ -100,6 +100,8 @@ SELF="$(realpath "${BASH_SOURCE[0]}")"
 . "${SELF%/*}/../../lib/agent-units.sh" || exit 1         # AGENT_PANE_SCOPES, for wt_closed_pane_scopes
 # shellcheck source=../../lib/main-state.sh
 . "${SELF%/*}/../../lib/main-state.sh" || exit 1          # pr_store, for wt_merged_pr_heads
+# shellcheck source=../../lib/agent-store.sh
+. "${SELF%/*}/../../lib/agent-store.sh" || exit 1         # store_dir: WT_LOG, WT_QUEUE_DIR, the archive and spin-down stores
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-${SELF%/*}/../../../.config/shared-hooks/project-name.sh}" || exit 1
 
@@ -125,14 +127,14 @@ WT_PROJECT_MAP="${WT_PROJECT_MAP:-$(project_map_file)}"
 # Where the DEFERRED reap reports to. `done` kills the terminal that asked for it, so the
 # outcome has nowhere to be printed; a refusal that nobody can read is the same as a silent
 # one. Mirrors wind-down's fire.log, for the same reason.
-WT_LOG="${WT_LOG:-$HOME/.agent/wt/done.log}"
+WT_LOG="${WT_LOG:-$(store_dir wt)/done.log}" || exit 2
 # Where `new` takes its per-repo lock. Prefix+F runs in the background now, so nothing
 # serializes two presses any more; without the lock both pick the same slot.
 WT_LOCK_DIR="${WT_LOCK_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/wt}"
 # Where a new pane's command waits for the pane to read it (wt_pane_cmd).
 WT_CMD_DIR="$WT_LOCK_DIR/cmd"
 # agent-queue's store (its AQ_DIR): an active item there that names a tree's session owns it.
-WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$HOME/.agent/queue}"
+WT_QUEUE_DIR="${AGENT_QUEUE_DIR:-$(store_dir queue)}" || exit 2
 # Git prints this beside its own hint to unlock, so it is what the reader of a refusal acts on.
 WT_HOLD_REASON='held by wt: wt done or wt reap frees it and refuses a live session; do not unlock it or use -f -f'
 

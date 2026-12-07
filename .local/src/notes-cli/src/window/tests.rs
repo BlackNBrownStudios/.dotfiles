@@ -140,24 +140,27 @@ fn a_window_commits_only_what_fits() {
     let _ = fs::remove_dir_all(&dir);
 }
 
-/// The board pins every `#requested` row, but a window commits only the asks its capacity
-/// (here the board floor) holds, ahead of the rest, so a pile of asks never inflates a sprint.
+/// The board pins every `#requested` row, but a window commits only the asks and faults its
+/// capacity (here the board floor) holds, ahead of the rest, in sheet order, so a pile of asks
+/// never inflates a sprint. A fault (`fix(area):`) takes a slot as an ask does (hc-1703).
 #[test]
-fn a_window_commits_only_the_requested_rows_that_fit() {
-    let board = "- [ ] fix(a): plain <!-- id:db-40 -->\n\
-                     - [ ] fix(a): one #requested <!-- id:db-41 -->\n\
-                     - [ ] fix(a): two #requested <!-- id:db-42 -->\n\
-                     - [ ] fix(a): three #requested <!-- id:db-43 -->\n\
-                     - [ ] fix(a): four #requested <!-- id:db-44 -->\n\
-                     - [ ] fix(a): hot #urgent <!-- id:db-46 -->\n";
+fn a_window_commits_only_the_requested_and_fault_rows_that_fit() {
+    let board = "- [ ] feat(a): plain <!-- id:db-45 -->\n\
+                     - [ ] fix(a): fault <!-- id:db-40 -->\n\
+                     - [ ] feat(a): one #requested <!-- id:db-41 -->\n\
+                     - [ ] feat(a): two #requested <!-- id:db-42 -->\n\
+                     - [ ] feat(a): three #requested <!-- id:db-43 -->\n\
+                     - [ ] feat(a): four #requested <!-- id:db-44 -->\n\
+                     - [ ] feat(a): hot #urgent <!-- id:db-46 -->\n";
     let dir = project("asks", "", "", board);
     let ix = Index::of(&dir, Some((0, 2, 0)));
     let n = record(&dir, "demo", (0, 2, 0), day("2026-11-19"), None, &ix).unwrap();
-    // NEGATIVE CONTROL: with the board's pin all four asks and the floor's row were committed.
+    // NEGATIVE CONTROL: with the board's pin all four asks and the floor's row were committed;
+    // with asks alone ahead, db-43 took the slot the fault db-40 holds.
     assert_eq!(n, Some(4));
     let mut keys: Vec<String> = read(&dir, (0, 2, 0)).unwrap().keys.into_iter().collect();
     keys.sort();
-    assert_eq!(keys, ["db-41", "db-42", "db-43", "db-46"]);
+    assert_eq!(keys, ["db-40", "db-41", "db-42", "db-46"]);
     let _ = fs::remove_dir_all(&dir);
 }
 

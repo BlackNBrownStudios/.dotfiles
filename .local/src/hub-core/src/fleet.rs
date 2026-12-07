@@ -59,7 +59,7 @@ pub struct Paths {
     pub calls: PathBuf,
     /// The judge scorer; `JUDGE_EVAL` overrides it (tests, a checkout).
     pub judge_eval: String,
-    /// The notes CLI's state dir, which holds the ingest record (`ingest.jsonl`).
+    /// The notes CLI's state dir, which holds the chain event log (`ingest.jsonl`).
     pub notes_state: PathBuf,
     /// fleet-sessions' `state.json`: the live sessions a lead row counts.
     pub state: PathBuf,
@@ -289,10 +289,6 @@ pub struct Verdict {
     /// `agent` or `human`: whose board lane the row sat in, so a held human-lane skip reads as one.
     #[serde(default)]
     pub lane: String,
-    /// Where the row went after the verdict: `hold`, `plan`, `sheet`, `after/<item>`, `pr/<n>`; empty
-    /// until the next pass writes it.
-    #[serde(default)]
-    pub exit: String,
     pub tier: Option<f64>,
     pub clear: Option<bool>,
     /// RFC 3339 as written; `ts` is it in unix seconds.

@@ -1,14 +1,21 @@
 use super::*;
 
 #[test]
-fn each_group_is_one_run_of_the_tabs() {
+fn every_tab_is_on_one_site_and_each_site_is_one_run_of_the_tabs() {
     let mut seen: Vec<&str> = Vec::new();
     for t in &TABS {
-        if seen.last() != Some(&t.group) {
-            assert!(!seen.contains(&t.group), "{} splits {}", t.id, t.group);
-            seen.push(t.group);
+        assert!(site(t.site).is_some(), "{} is on no site: {}", t.id, t.site);
+        if seen.last() != Some(&t.site) {
+            assert!(!seen.contains(&t.site), "{} splits {}", t.id, t.site);
+            seen.push(t.site);
         }
     }
+    // The runs are the sites, in SITES' order, and none is empty.
+    assert_eq!(seen, SITES.iter().map(|s| s.id).collect::<Vec<_>>());
+    assert_eq!(
+        site_tabs("ops").map(|t| t.id).collect::<Vec<_>>(),
+        ["alerts", "infra", "releases", "schedules"]
+    );
 }
 
 #[test]
@@ -26,7 +33,11 @@ fn ids_are_unique_and_a_retired_name_is_never_a_live_id() {
 #[test]
 fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(resolve("waiting").map(|t| t.id), Some("home"));
-    assert_eq!(resolve("Overview").map(|t| t.id), Some("home"));
+    assert_eq!(
+        resolve("Overview").map(|t| t.id),
+        Some("kblab"),
+        "the word names the live Overview, no longer Home"
+    );
     assert_eq!(resolve("numbers").map(|t| t.id), Some("home"));
     assert_eq!(
         resolve("QUEUE").map(|t| t.id),
@@ -37,7 +48,7 @@ fn a_retired_name_or_a_title_resolves_to_its_tab() {
     assert_eq!(resolve("focus").map(|t| t.id), Some("daily"));
     assert_eq!(resolve("Outbox").map(|t| t.id), Some("daily"));
     assert_eq!(resolve("Daily").map(|t| t.id), Some("daily"));
-    assert_eq!(TABS[0].id, "home", "the landing page leads");
+    assert_eq!(TABS[0].id, "kblab", "the Overview leads");
     assert_eq!(resolve("board").map(|t| t.id), Some("projects"));
     assert_eq!(resolve("forecast").map(|t| t.id), Some("log"));
     assert_eq!(resolve("Watch").map(|t| t.id), Some("sessions"));
@@ -113,9 +124,10 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
     assert_eq!(moved("infra", "machines"), None, "machines stayed");
     assert_eq!(
         moved("home", "running").map(|(t, s)| (t.id, s)),
-        Some(("flow", "running")),
-        "Home's Running list is the Flow tab's Running section"
+        Some(("flow", "state")),
+        "Home's Running list is the Flow tab's table"
     );
+    assert_eq!(moved_chip("home", "running"), Some(("state", "running")));
     for old in ["governor", "cloud"] {
         assert_eq!(
             moved("infra", old).map(|(t, s)| (t.id, s)),
@@ -130,8 +142,17 @@ fn a_moved_section_lands_on_its_new_tab_and_is_gone_from_the_old() {
     assert_eq!(moved_chip("infra", "machines"), None);
     for (_, old, table, chip) in MOVED_CHIPS {
         assert!(MOVED.iter().any(|m| m.1 == *old && m.3 == *table), "{old}");
-        assert!(<crate::machines::Machine as crate::table::Row>::STATES.contains(chip));
+        let states = match *table {
+            "machines" => <crate::machines::Machine as crate::table::Row>::STATES,
+            "state" => <crate::queue::QueueRow as crate::table::Row>::STATES,
+            t => panic!("{old}: no table {t}"),
+        };
+        assert!(states.contains(chip), "{old}: {chip}");
     }
+}
+
+#[test]
+fn fleet_and_releases_old_links_open_their_inner_tabs() {
     // Fleet is Sessions now: `#fleet` and `hub --tab fleet` open Runners, its `fleet` section.
     let sessions = resolve("fleet").unwrap();
     assert_eq!(sessions.id, "sessions");
@@ -193,6 +214,7 @@ fn every_old_hash_opens_its_new_home() {
 fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
     let at = |id: &str| TABS.iter().position(|t| t.id == id).unwrap();
     assert_eq!(at("alerts") + 1, at("infra"));
+    assert_eq!(TABS[at("alerts") - 1].site, "agents", "Alerts opens ops");
     let alerts = resolve("alerts").unwrap();
     assert_eq!(
         alerts.sections,
@@ -205,56 +227,53 @@ fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
     assert_eq!(at(Some("watches")), Some("watches"));
     assert_eq!(at(Some("history")), Some("history"));
     assert_eq!(section("fixes"), None, "a new section is no retired name");
-    // The tenth tab on the number row is 0.
-    assert_eq!(bar_digit("infra"), Some(9));
-    assert_eq!(bar_digit("schedules"), Some(0));
-    assert_eq!(bar_digit("alerts"), Some(8));
+    // The tenth tab on the number row is 0; ops, the last site, is past it.
+    assert_eq!(bar_digit("settings"), Some(0));
+    assert_eq!(bar_digit("stack"), Some(9));
     assert_eq!(
-        bar_digit("costs"),
+        bar_digit("alerts"),
         None,
         "the eleventh bar tab has no digit"
     );
 }
 
 #[test]
-fn the_groups_are_today_agents_projects_system_one_subject_each() {
-    // One subject per group (P3 of can-we-fix-trader-logical-goblet.md): the day's tabs, the
-    // agent tabs, the project tabs, and the system's, Alerts leading it.
-    let groups: Vec<(&str, Vec<&str>)> = TABS.iter().fold(vec![], |mut g, t| {
-        match g.last_mut() {
-            Some((name, ids)) if *name == t.group => ids.push(t.id),
-            _ => g.push((t.group, vec![t.id])),
-        }
-        g
-    });
+fn the_sites_are_overview_work_agents_ops_one_subject_each() {
+    // One subject per site (P1 of i-want-to-fully-distributed-anchor.md): the overview of
+    // everything, the human's own work, the agents, and ops, Alerts leading it.
+    let sites: Vec<(&str, Vec<&str>)> = SITES
+        .iter()
+        .map(|s| (s.id, site_tabs(s.id).map(|t| t.id).collect()))
+        .collect();
     assert_eq!(
-        groups,
+        sites,
         [
-            ("Today", vec!["home", "daily", "reports", "log"]),
-            ("Agents", vec!["flow", "sessions"]),
-            ("Projects", vec!["projects", "releases"]),
+            ("kblab", vec!["kblab"]),
+            ("work", vec!["home", "daily", "reports", "projects"]),
             (
-                "System",
-                vec!["alerts", "infra", "schedules", "costs", "stack", "settings"]
+                "agents",
+                vec!["flow", "sessions", "log", "costs", "stack", "settings"]
             ),
+            ("ops", vec!["alerts", "infra", "releases", "schedules"]),
         ]
     );
-    // The number row: Home 1, Reports 2, Log 3, Flow 4, Sessions 5, Projects 6, Releases 7,
-    // Alerts 8, Infra 9, Schedules 0 (Fleet, 5 until 2026-11-12, is Sessions' Runners); Costs,
-    // Stack and Settings are past the tenth, so Tab reaches them.
+    // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,
+    // Costs 8, Stack 9, Settings 0 (Daily is off the bar); ops is past the tenth, so Tab reaches it.
     let ids = [
+        "kblab",
         "home",
         "reports",
-        "log",
+        "projects",
         "flow",
         "sessions",
-        "projects",
-        "releases",
-        "alerts",
-        "infra",
-        "schedules",
+        "log",
         "costs",
         "stack",
+        "settings",
+        "alerts",
+        "infra",
+        "releases",
+        "schedules",
     ];
     let digits: Vec<Option<usize>> = ids.iter().map(|id| bar_digit(id)).collect();
     assert_eq!(
@@ -271,6 +290,8 @@ fn the_groups_are_today_agents_projects_system_one_subject_each() {
             Some(9),
             Some(0),
             None,
+            None,
+            None,
             None
         ]
     );
@@ -278,10 +299,10 @@ fn the_groups_are_today_agents_projects_system_one_subject_each() {
 
 #[test]
 fn a_bar_label_is_the_digit_and_title_or_the_title_alone() {
-    assert_eq!(bar_label("sessions"), "5 Sessions");
-    assert_eq!(bar_label("alerts"), "8 Alerts");
-    assert_eq!(bar_label("schedules"), "0 Schedules", "the tenth is 0");
-    assert_eq!(bar_label("costs"), "Costs", "past the tenth");
+    assert_eq!(bar_label("sessions"), "6 Sessions");
+    assert_eq!(bar_label("costs"), "8 Costs");
+    assert_eq!(bar_label("settings"), "0 Settings", "the tenth is 0");
+    assert_eq!(bar_label("alerts"), "Alerts", "past the tenth");
     assert_eq!(bar_label("daily"), "Daily", "off the bar");
 }
 
@@ -294,7 +315,12 @@ fn a_retired_name_that_became_a_section_opens_that_section() {
     assert_eq!(section("history"), Some("history"));
     assert_eq!(section("actions"), Some("actions"));
     assert_eq!(section("forecast"), Some("forecast"));
-    assert_eq!(section("today"), None, "the day view is Log's top");
+    assert_eq!(
+        section("today"),
+        Some("day"),
+        "the TUI's Today is Log's Day, not its first inner tab"
+    );
+    assert_eq!(moved("log", ""), None, "a bare tab moved nowhere");
     assert_eq!(section("outbox"), Some("outbox"));
     assert_eq!(
         section("board"),
@@ -313,7 +339,7 @@ fn every_section_is_in_exactly_one_inner_tab() {
         assert_eq!(groups_check(t), Ok(()), "{}", t.id);
     }
     assert_eq!(resolve("costs").unwrap().inner.len(), 4);
-    assert_eq!(resolve("infra").unwrap().inner.len(), 6);
+    assert_eq!(resolve("infra").unwrap().inner.len(), 7);
 }
 
 #[test]
@@ -328,10 +354,20 @@ fn a_section_with_its_own_page_size_names_it_and_every_other_pages_at_fold_rows(
         assert_ne!(*n, FOLD_ROWS, "{s} restates the default page size");
         assert_eq!(page_rows(s), *n);
     }
-    assert_eq!(page_rows("actions"), FOLD_ROWS);
-    // Costs has a `table` and a `sessions` section too; Queue's and Sessions' sizes are theirs.
-    assert_eq!(page_rows("table"), FOLD_ROWS);
-    assert_eq!(page_rows("sessions"), FOLD_ROWS);
+    // A shared table scrolls its rows in its panel, so none pages short to fit the screen.
+    for s in [
+        "actions",
+        "table",
+        "sessions",
+        "work",
+        "intake",
+        "board",
+        "rules",
+        "flow/state",
+    ] {
+        assert_eq!(page_rows(s), FOLD_ROWS, "{s} pages short");
+    }
+    assert_eq!(page_rows("jobs"), 200);
     assert_eq!(
         page_rows("candidates"),
         crate::queue::CANDIDATES_SHOWN,
@@ -487,10 +523,19 @@ fn infra_old_links_open_their_inner_tab() {
     assert_eq!(at(Some("tests")), Some("tests"));
     assert_eq!(at(Some("quarantine")), Some("tests"));
     assert_eq!(at(Some("jobs")), Some("jobs"));
+    assert_eq!(at(Some("providers")), Some("providers"));
     let titles: Vec<&str> = infra.inner.iter().map(|i| i.title).collect();
     assert_eq!(
         titles,
-        ["Machines", "Runners", "Runs", "Pipelines", "Tests", "Jobs"]
+        [
+            "Machines",
+            "Runners",
+            "Runs",
+            "Pipelines",
+            "Tests",
+            "Jobs",
+            "Providers"
+        ]
     );
     // a retired tab name that became a section lands on the inner tab holding it
     assert_eq!(at(section("ci")), Some("runners"));
@@ -548,8 +593,8 @@ fn an_unknown_section_in_a_group_fails_the_check() {
             sections: &["totals", "sessions", "spend", "table", "sections"],
         },
         Inner {
-            id: "models",
-            title: "Models",
+            id: "tokens",
+            title: "Tokens",
             sections: &["tokens", "langfuse"],
         },
         Inner {
@@ -570,7 +615,7 @@ fn the_inner_tab_a_word_opens() {
     let costs = resolve("costs").unwrap();
     let at = |w: Option<&str>| inner_tab(costs, w).map(|i| i.id);
     // the URL's inner tab opens
-    assert_eq!(at(Some("models")), Some("models"));
+    assert_eq!(at(Some("tokens")), Some("tokens"));
     assert_eq!(at(Some(" Spend ")), Some("spend"));
     // a missing or unknown word falls to the first, Spend
     assert_eq!(at(None), Some("spend"));
@@ -580,27 +625,46 @@ fn the_inner_tab_a_word_opens() {
     assert_eq!(at(Some("sessions")), Some("spend"));
     // an old section link opens the inner tab now holding it
     assert_eq!(at(Some("burn")), Some("limits"));
-    assert_eq!(at(Some("langfuse")), Some("models"));
+    assert_eq!(at(Some("langfuse")), Some("tokens"));
     assert_eq!(at(Some("table")), Some("spend"));
-    // a moved section still lands: fleet/tokens is costs/tokens, which Models holds
+    // a moved section still lands: fleet/tokens is costs/tokens, which Tokens holds, and the
+    // inner tab's old name, costs/models, lands there too
     let (tab, sec) = moved("fleet", "tokens").unwrap();
-    assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("models"));
+    assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("tokens"));
+    let (tab, sec) = moved("costs", "models").unwrap();
+    assert_eq!(inner_tab(tab, Some(sec)).map(|i| i.id), Some("tokens"));
     // a tab with no inner tabs has none
-    assert_eq!(inner_tab(resolve("flow").unwrap(), Some("needs")), None);
-    // the Queue's old table and state ids still land on a section
-    for (old, tab, sec) in [
-        ("table", "flow", "needs"),
-        ("waiting", "flow", "needs"),
-        ("review", "flow", "pr"),
-        ("queued", "flow", "next"),
-        ("done", "log", "work"),
+    assert_eq!(inner_tab(resolve("flow").unwrap(), Some("state")), None);
+}
+
+#[test]
+fn the_queue_and_flow_old_ids_land_on_the_one_table_or_home() {
+    // the Queue's old table and state ids, and the Flow tab's sections per state, still land:
+    // a state on the one table under its chip, what waits on the human on Home
+    for (tab0, old, tab, sec, chip) in [
+        ("queue", "table", "flow", "state", None),
+        ("queue", "waiting", "home", "needs", None),
+        ("queue", "review", "flow", "state", Some("on a PR")),
+        ("queue", "queued", "flow", "state", Some("ready")),
+        ("queue", "done", "log", "work", None),
+        ("flow", "needs", "home", "needs", None),
+        ("flow", "stuck", "flow", "state", Some("stuck")),
+        ("flow", "running", "flow", "state", Some("running")),
+        ("flow", "pr", "flow", "state", Some("on a PR")),
+        ("flow", "next", "flow", "state", Some("ready")),
     ] {
         assert_eq!(
-            moved("queue", old).map(|(t, s)| (t.id, s)),
+            moved(tab0, old).map(|(t, s)| (t.id, s)),
             Some((tab, sec)),
             "{old}"
         );
+        assert_eq!(moved_chip(tab0, old).map(|m| m.1), chip, "{old}");
     }
+}
+
+#[test]
+fn releases_and_costs_inner_tabs_and_home_has_no_spend() {
+    let costs = resolve("costs").unwrap();
     // Releases: the apps and an opened one, then Flow; its old Release runs tab is Infra's.
     let rel = resolve("releases").unwrap();
     let at = |w: Option<&str>| inner_tab(rel, w).map(|i| i.id);
@@ -613,16 +677,56 @@ fn the_inner_tab_a_word_opens() {
     );
     assert_eq!(at(Some("swimlanes")), Some("flow"));
     assert_eq!(at(Some("project:binks")), Some("apps"));
-    let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
-    assert_eq!(titles, ["Apps", "Flow"]);
     // Costs' Sections is on Spend, beside the spend it cuts, and Home has no spend or health.
     assert_eq!(
         inner_tab(costs, Some("sections")).map(|i| i.id),
         Some("spend")
     );
     let home = resolve("home").unwrap();
-    for gone in ["spend", "health"] {
+    for gone in ["spend", "health", "vitals"] {
         assert!(!home.sections.contains(&gone), "{gone}");
+    }
+}
+
+#[test]
+fn vitals_are_the_overviews_and_apps_are_releases_flags() {
+    let rel = resolve("releases").unwrap();
+    let titles: Vec<&str> = rel.inner.iter().map(|i| i.title).collect();
+    assert_eq!(titles, ["Apps", "Flow", "Flags"]);
+    assert_eq!(inner_tab(rel, Some("flags")).map(|i| i.id), Some("flags"));
+    // The old words land there.
+    assert_eq!(
+        resolve("kblab").unwrap().sections,
+        ["work", "agents", "vitals", "ops", "directory"]
+    );
+    for (tab, old) in [
+        ("home", "vitals"),
+        ("settings", "set-apps"),
+        ("settings", "apps"),
+    ] {
+        let (to, sec) = moved(tab, old).unwrap();
+        assert!(to.sections.contains(&sec), "{tab}/{old}");
+    }
+    assert_eq!(
+        moved("settings", "settings-apps").map(|(t, s)| (t.id, s)),
+        Some(("releases", "flags"))
+    );
+}
+
+#[test]
+fn intakes_gates_are_flows_and_settings_has_no_intake() {
+    // The human, 2026-12-07: "dont need anything in settings for this LESS NOISE".
+    let set = resolve("settings").unwrap();
+    let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
+    assert!(!ids.contains(&"intake"), "{ids:?}");
+    assert!(!set.sections.contains(&"set-intake"), "{:?}", set.sections);
+    assert!(resolve("flow").unwrap().sections.contains(&"gates"));
+    for old in ["settings-intake", "set-intake", "intake"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("flow", "gates")),
+            "{old}"
+        );
     }
 }
 
@@ -633,6 +737,6 @@ fn a_count_shows_only_for_flagged_sections_of_that_inner_tab() {
     assert_eq!(n("limits", &[]), 0);
     assert_eq!(n("limits", &["burn"]), 1);
     assert_eq!(n("limits", &["burn", "consumers"]), 2);
-    assert_eq!(n("models", &["tokens", "langfuse", "burn"]), 2);
+    assert_eq!(n("tokens", &["tokens", "langfuse", "burn"]), 2);
     assert_eq!(n("spend", &["burn"]), 0);
 }

@@ -32,7 +32,9 @@
 
 set -uo pipefail
 
-PLANS_ROOT="$HOME/.agent/plans"
+# shellcheck source=../../../.local/lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.local/lib/agent-store.sh" || exit 0
+PLANS_ROOT="$(store_dir plans --write)" || exit 0
 SRC_DIR="$PLANS_ROOT/_live"
 [ -d "$SRC_DIR" ] || exit 0
 

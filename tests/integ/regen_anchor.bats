@@ -359,10 +359,10 @@ EOF2
 @test "87-regen-anchor: refreshes the anchor for the session's project" {
   seed_anchor
   touch "$HOME/.agent/outcomes/proj/2026-08.jsonl"
-  # The DEPLOYED path, which is what the hook reads. ~/.claude/skills stays flat
+  # The DEPLOYED path, a stow link as on a real machine, which is what the hook reads. ~/.claude/skills stays flat
   # however the repo is organised, and that stability is the point of it.
   mkdir -p "$HOME/.claude/skills/project-index"
-  cp "$REGEN" "$HOME/.claude/skills/project-index/"
+  ln -s "$REGEN" "$HOME/.claude/skills/project-index/"
   mkdir -p "$HOME/proj"
 
   cat > "$MAP" <<EOF
@@ -379,7 +379,7 @@ EOF
   # A Stop hook that mints project files for every directory anyone opens is how
   # ~/.agent filled with namespaces nobody reads.
   mkdir -p "$HOME/.claude/skills/project-index" "$HOME/stranger"
-  cp "$REGEN" "$HOME/.claude/skills/project-index/"
+  ln -s "$REGEN" "$HOME/.claude/skills/project-index/"
 
   CLAUDE_PROJECT_DIR="$HOME/stranger" run bash "$HOOK" </dev/null
   assert_success

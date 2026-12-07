@@ -42,7 +42,7 @@ const askHtml = (a, agents = [], row = {}) => run("st.agents = input.agents; ask
 
 test("a session card leads with its kind, project and wait, then what the session is", () => {
   const html = sessionHtml(agent());
-  assert.match(html, /^<div class="card need k-perm" data-t="lab:w-1" data-kind="tool">/);
+  assert.match(html, /^<div class="kb-card need k-perm" data-t="lab:w-1" data-kind="tool" data-dlg="tool:[0-9a-z]+">/);
   assert.match(html, /<div class="nband"><span class="nkind">Permission<\/span><span>p<\/span><span>5m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle" title="lab:w-1">Wire the join<\/div>/);
   assert.match(html, /<button class="btn sm" data-open>Open session<\/button>/);
@@ -68,7 +68,7 @@ test("a session card with no summary is titled by its plan, then its target; its
 
 test("an ask card: first sentence as title, age, who filed it, then the rest of the question", () => {
   const html = askHtml(ask());
-  assert.match(html, /^<div class="card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h00m<\/span><\/div>/);
+  assert.match(html, /^<div class="kb-card need k-ask" data-id="a1"><div class="nband"><span class="nkind">Question<\/span><span>p<\/span><span>from shepherd<\/span><span>3h00m<\/span><\/div>/);
   assert.match(html, /<div class="ntitle">Ship it\?<\/div>/);
   assert.match(html, /<div class="q md">.*CI is green\..*<\/div>/s);
   assert.doesNotMatch(html, /<div class="q md">[^<]*<p>Ship it/, "the title sentence is not repeated");
@@ -159,7 +159,7 @@ test("a re-render keeps the reply being typed into a card", () => {
   doc.querySelectorAll = () => [again];
   let drawn = false;
   ctx.draw = () => { drawn = true; };
-  vm.runInContext(`keepTyping("#asks .card", draw)`, ctx);
+  vm.runInContext(`keepTyping("#asks .kb-card", draw)`, ctx);
   doc.activeElement = undefined;
   doc.querySelectorAll = () => [];
   assert.ok(drawn);
@@ -171,9 +171,9 @@ test("a card mid-send draws locked, saying what it sent, and a redraw keeps it s
   run('askst.sending["ask:a1"] = \'"yes"\'', {});
   const html = askHtml(ask());
   run('delete askst.sending["ask:a1"]', {});
-  assert.match(html, /^<div class="card need k-ask sending" data-id="a1">/);
+  assert.match(html, /^<div class="kb-card need k-ask sending" data-id="a1">/);
   assert.match(html, /<div class="cstat" role="status"><span class="spin"><\/span>Sending &quot;yes&quot;\.\.\.<\/div>/);
-  assert.match(askHtml(ask()), /^<div class="card need k-ask" data-id="a1">.*<div class="cstat" role="status"><\/div><div class="err"><\/div><\/div>$/s);
+  assert.match(askHtml(ask()), /^<div class="kb-card need k-ask" data-id="a1">.*<div class="cstat" role="status"><\/div><div class="err"><\/div><\/div>$/s);
 });
 
 test("answering an ask locks its card until the server replies, takes no second click, and a failure unlocks it with why", async () => {
@@ -219,13 +219,20 @@ test("answering an ask locks its card until the server replies, takes no second 
   }
 });
 
-test("a sent plan approval draws its button busy, and a failed one shows why beside it", () => {
+test("a plan's Approve is the approve-plan row on the action bar, one bar per session on every surface, and it asks first", () => {
   const a = agent({ actions: ["approve-plan"] });
-  run('askst.sending["ses:lab:w-1"] = "the plan approval"', {});
-  assert.match(run("approveButtons(input)", a), /^<button class="btn sm primary" disabled><span class="spin"><\/span>Approving\.\.\.<\/button>$/);
-  run('delete askst.sending["ses:lab:w-1"]; st.approveErr["lab:w-1"] = "Could not send"', {});
-  assert.match(run("approveButtons(input)", a), /^<span class="err">Could not send<\/span><button class="btn sm primary" data-approve="lab:w-1">Approve plan<\/button>$/);
-  run('delete st.approveErr["lab:w-1"]', {});
+  ctx.__rows0 = run("AB.rows", {});
+  ctx.CSS = { escape: (x) => x };
+  run(`AB.rows = [{ name: "approve-plan", label: "Approve plan", describe: "accept the plan", danger: false, confirm: "once", on: "session", params: [{ name: "target", kind: "target", required: true }] }]`, {});
+  try {
+    const html = run("approveButtons(input)", a);
+    assert.equal(html, '<span class="abar" data-abar="approve:lab:w-1"><button class="btn sm" data-abn="approve-plan" title="accept the plan" >Approve plan</button></span>');
+    assert.equal(run("approveButtons(input)", a), html, "the Waiting card and the Queue row draw the same bar, so they share its confirm and result");
+    run(`abPress("approve:lab:w-1", { abn: "approve-plan" })`, {});
+    assert.match(run("approveButtons(input)", a), /Approve plan\? This will accept the plan\..*data-abgo/s, "a press arms the confirm; nothing is sent yet");
+    // NEGATIVE CONTROL: a session with no plan dialog offers no Approve.
+    assert.equal(run("approveButtons(input)", agent({ actions: [] })), "");
+  } finally { run(`delete AB.armed["approve:lab:w-1"]; AB.rows = __rows0`, {}); delete ctx.__rows0; delete ctx.CSS; }
 });
 
 test("the page's scripts share one global scope with no top-level name declared twice", () => {
@@ -244,12 +251,12 @@ test("the badge is the server's count, `?` when the read failed, and blank only 
   doc.getElementById = (id) => spots[id] || getById(id);
   try {
     const badge = (w) => { run("st.waiting = input.w; renderBadge()", { w }); return spots["ask-badge"].innerHTML; };
-    assert.equal(badge({ count: 2, href: "#home" }), '<span class="badge">2</span>');
-    assert.equal(spots["menu-badge"].innerHTML, '<span class="badge">2</span>', "the menu badge says the same");
-    assert.equal(badge({ count: 5, sessions: 3, href: "#home" }), '<span class="badge">5</span>');
-    assert.equal(spots["wait-badge"].innerHTML, '<span class="badge">3</span>', "Sessions' tab shows Waiting.sessions, not a count of its own");
+    assert.equal(badge({ count: 2, href: "#home" }), '<span class="kb-badge">2</span>');
+    assert.equal(spots["menu-badge"].innerHTML, '<span class="kb-badge">2</span>', "the menu badge says the same");
+    assert.equal(badge({ count: 5, sessions: 3, href: "#home" }), '<span class="kb-badge">5</span>');
+    assert.equal(spots["wait-badge"].innerHTML, '<span class="kb-badge">3</span>', "Sessions' tab shows Waiting.sessions, not a count of its own");
     assert.equal(badge({ count: 0, href: "#home" }), "");
-    assert.match(badge(null), /^<span class="badge" title="[^"]+">\?<\/span>$/, "a failed read is never drawn as 0");
+    assert.match(badge(null), /^<span class="kb-badge" title="[^"]+">\?<\/span>$/, "a failed read is never drawn as 0");
   } finally {
     doc.getElementById = getById;
   }
@@ -267,4 +274,94 @@ test("a failed count read shows `?`, and the next good read shows the count", as
   } finally {
     ctx.fetch = fetch0;
   }
+});
+
+test("a failed reply's closed dialog is forgotten once a key answers or another dialog is drawn, so the next reply closes it first", async () => {
+  const input = { value: "first", readOnly: false }, err = { textContent: "" };
+  const card = { dataset: { t: "lab:w-1", kind: "tool", dlg: "tool:abc" }, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [input],
+    querySelector: (q) => (q === "[data-free]" ? input : q === ".err" ? err : q === ".cstat" ? { innerHTML: "" } : null) };
+  const reply = { target: { dataset: { reply: "" }, closest: () => null } }, key = { target: { dataset: { k: "1" }, closest: () => null } };
+  const sent = [];
+  let failText = true;
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (path, o) => {
+    const b = JSON.parse(o.body);
+    sent.push(b.key || b.text);
+    if (b.text && failText) return { ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "tmux: no pane" };
+    return { ok: true, status: 204, headers: { get: () => "" } };
+  };
+  doc.querySelectorAll = () => [card];
+  Object.assign(ctx, { card, reply, key });
+  try {
+    // A key answers the dialog the failed reply's Escape left open since.
+    await vm.runInContext("answerCard(card, reply)", ctx);
+    assert.deepEqual(sent, ["Escape", "first"]);
+    failText = false;
+    await vm.runInContext("answerCard(card, key)", ctx);
+    input.value = "after the key";
+    await vm.runInContext("answerCard(card, reply)", ctx);
+    assert.deepEqual(sent.slice(2), ["1", "Escape", "after the key"], "the next dialog is closed first, not typed into");
+    // A redraw for another dialog drops the flag too.
+    failText = true; input.value = "second";
+    await vm.runInContext("answerCard(card, reply)", ctx);
+    assert.equal(vm.runInContext(`askst.escaped["lab:w-1"]`, ctx), "tool:abc");
+    vm.runInContext(`sessionCard({ target: "lab:w-1", question: { kind: "tool", text: "Run the other thing?" }, need: { kind: "perm", label: "" } })`, ctx);
+    assert.equal(vm.runInContext(`askst.escaped["lab:w-1"]`, ctx), undefined, "another dialog on the card: the closed one is forgotten");
+    // NEGATIVE CONTROL: a redraw of the same dialog keeps it, so its retry sends no second Escape.
+    vm.runInContext(`askst.escaped["lab:w-1"] = dialogId({ kind: "tool", text: "Run it?" })`, ctx);
+    vm.runInContext(`sessionCard({ target: "lab:w-1", question: { kind: "tool", text: "Run it?" }, need: { kind: "perm", label: "" } })`, ctx);
+    assert.equal(vm.runInContext(`askst.escaped["lab:w-1"]`, ctx), vm.runInContext(`dialogId({ kind: "tool", text: "Run it?" })`, ctx));
+  } finally {
+    vm.runInContext(`delete askst.escaped["lab:w-1"]`, ctx);
+    doc.querySelectorAll = () => [];
+    ctx.fetch = fetch0;
+  }
+});
+
+test("a reply to a dialog whose Escape went out but whose text failed says so, and the retry sends no second Escape", async () => {
+  const input = { value: "use the other branch", readOnly: false }, err = { textContent: "" };
+  const card = { dataset: { t: "lab:w-1", kind: "tool", dlg: "tool:abc" }, classList: { toggle() {} }, setAttribute() {}, querySelectorAll: () => [input],
+    querySelector: (q) => (q === "[data-free]" ? input : q === ".err" ? err : q === ".cstat" ? { innerHTML: "" } : null) };
+  const click = { target: { dataset: { reply: "" }, closest: () => null } };
+  const sent = [];
+  let failText = true;
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (path, o) => {
+    const b = JSON.parse(o.body);
+    sent.push(b.key || b.text);
+    if (b.text && failText) return { ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "tmux: no pane" };
+    return { ok: true, status: 204, headers: { get: () => "" } };
+  };
+  doc.querySelectorAll = () => [card];
+  ctx.card = card; ctx.click = click;
+  try {
+    await vm.runInContext("answerCard(card, click)", ctx);
+    assert.deepEqual(sent, ["Escape", "use the other branch"]);
+    assert.match(err.textContent, /dialog was closed.*reply did not go.*tmux: no pane/s);
+    assert.equal(input.value, "use the other branch", "the reply stays typed");
+    failText = false;
+    await vm.runInContext("answerCard(card, click)", ctx);
+    assert.deepEqual(sent.slice(2), ["use the other branch"], "the retry sends only the text: a second Escape would interrupt the turn");
+    assert.equal(input.value, "");
+    // NEGATIVE CONTROL: once sent, the next reply to a dialog closes it first again.
+    input.value = "next";
+    await vm.runInContext("answerCard(card, click)", ctx);
+    assert.deepEqual(sent.slice(3), ["Escape", "next"]);
+  } finally {
+    doc.querySelectorAll = () => [];
+    ctx.fetch = fetch0;
+  }
+});
+
+test("a failed read of the parked asks says so in the Parked fold, never an empty list; a good read takes it off", async () => {
+  const fetch0 = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/asks/parked")
+    ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "boom" } : fetch0(url, o));
+  try {
+    vm.runInContext("st.parked = []", ctx);
+    await vm.runInContext("refreshAsks()", ctx);
+    assert.match(vm.runInContext("parkedSection()", ctx), /Parked asks not read: Could not read asks \(HTTP 500\): boom\./);
+  } finally { ctx.fetch = fetch0; }
+  await vm.runInContext("refreshAsks()", ctx);
+  assert.equal(vm.runInContext("parkedSection()", ctx), "", "read, and none parked");
 });

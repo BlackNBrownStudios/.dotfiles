@@ -10,7 +10,7 @@
 # The item questions, in jq (every def reads one queue item):
 #   human_from      `from` is the human, which is also the default of an item with none
 #   human_ask       the item came from a #requested row whose words are the human's: dispatch copies the tag
-#                   onto it and stamps `asker:` at promote from notes' ingest record (asker_map). An
+#                   onto it and stamps `asker:` at promote from notes' chain event log (asker_map). An
 #                   `asker: agent` item's #requested came from an agent: a session's `--want human` follow-up,
 #                   the outbox, an ask sweep. notes puts #requested on every `--want`, so on 2026-11-23 the 75%
 #                   fleet share passed its 30% cap on a session's leftovers (plan fleet-product-work-first P3).

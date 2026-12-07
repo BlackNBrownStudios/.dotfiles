@@ -8,7 +8,7 @@
 # the notes feed wherever it sits (`notes board --json --id`: any version, open or closed); a row
 # closed as a dup (`dup:<id>`) hands its entries to the row it was folded into, followed up to
 # DUP_HOPS deep. A row dropped as moved to named rows (`dropped: moved: agent rows ucp-4061`) hands
-# them to the first open row its `moved:` reason names (ar-4494). A row fleet-dispatch's skip_exits dropped to
+# them to the first open row its `moved:` reason names (ar-4494). A row fleet-dispatch's retired skip exits dropped to
 # the human sheet hands them to the open human row whose text says "(agent row <id>)", the link
 # follow_moved_gates follows (ar-5590). A closed or missing owner cannot take a note, so it is
 # listed: its entries have no open owner. It never touches the quarantine. The Sentinel
@@ -73,8 +73,8 @@ for ((hop = 0; hop <= DUP_HOPS && ${#want[@]}; hop++)); do
   mapfile -t want < <(jq -r --argjson asked "$asked" "$FWD"' [.[] | select(.state == "done") | (.dup // empty), (select(.dup == null) | fwd[])
       | select(. as $d | $asked | index([$d]) | not)] | unique[]' <<<"$found")
 done
-# moved[<id>]: the open human row skip_exits sent a closed owner to (no dup, and no row its drop
-# names is on a sheet). skip_exits drops the agent row and files its copy on the same project's
+# moved[<id>]: the open human row the retired skip exits sent a closed owner to (no dup, and no row its drop
+# names is on a sheet). They dropped the agent row and filed its copy on the same project's
 # sheet as "<text> (agent row <id>)"; the first such row in board order when two carry the link.
 # One board read, only when a row needs it, and an
 # unreadable board is exit 2 as the lookups are. Its quarantine entries still name the old id, so

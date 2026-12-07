@@ -85,10 +85,10 @@ row() { # <pane> <target> [status] [idle_since]
 }
 
 
-@test "a send held at the queue cap says its words wait on a board row and starts nothing" {
-  stub agent-queue 'cat > /dev/null; echo "agent-queue: held by admission" >&2; exit 5'
+@test "a send the board takes instead says its words wait on a board row and starts nothing" {
+  stub agent-queue 'cat > /dev/null; echo "agent-queue: only the board fills the queue" >&2; exit 5'
   run -4 "$AV" send --to new:dotfiles "x"
-  assert_output --partial 'the queue is at its cap'
+  assert_output --partial 'your words are on a board row for dotfiles'
   assert_not_called fleet-dispatch
 }
 

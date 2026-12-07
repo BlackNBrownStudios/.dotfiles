@@ -64,7 +64,7 @@ load 'common'
   assert_line --regexp '^queued	.*	menus	.*	-$'
 }
 
-@test "add files the story row with no #size/: the nightly --backlog --size pass scores it" {
+@test "add files the story row with no #size/: it carries no size tag at filing" {
   story_notes
   run "$AQ" add --project game --epic lv-3 --slug light --weight light "feat(menu): a light one"
   assert_success
@@ -296,6 +296,29 @@ notes --profile work ptask level run lv-8'
   "$AQ" set plain row=level:lv-8 lane=agent profile=bnb >/dev/null
   run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
+}
+
+@test "link --free (route) refuses a row another active item works; plain link (agent-land's Task: line) still takes it; no profile argument links (ar-6518)" {
+  story_notes
+  "$AQ" add --project level --from canary --tags canary --running --slug holder "check(canary): holder" >/dev/null
+  "$AQ" link holder level:lv-2 profile=bnb >/dev/null
+  "$AQ" add --project level --from canary --tags canary --running --slug late "check(canary): late" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" link late level:lv-2 profile=bnb --free
+  assert_failure
+  assert_output --partial 'row level:lv-2 is worked by active item holder, not linked to late'
+  [ -z "$(field "$(item running late)" row)" ]
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # A PR's Task: line names its row on purpose, so agent-land's plain link takes it as before.
+  "$AQ" add --project level --from canary --tags canary --running --slug lander "check(canary): lander" >/dev/null
+  run "$AQ" link lander level:lv-2 profile=bnb
+  assert_success
+  [ "$(field "$(item running lander)" row)" = level:lv-2 ]
+  # A row of the default profile: route passes no profile= at all, never an empty one.
+  run "$AQ" link late level:lv-7 --free
+  assert_success
+  [ "$(field "$(item running late)" row)" = level:lv-7 ]
 }
 
 @test "an item closed ok with no PR closes its row on the item; one with a PR leaves it to agent-land" {
@@ -1080,51 +1103,25 @@ OUT
   rc=0; out=$("$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up" 2>"$SANDBOX/err") || rc=$?
   assert_equal "$rc" 5
   assert_equal "$out" "inboxed nudge -> inbox"
-  grep -qF "in the outbox" "$SANDBOX/err"
+  grep -qF "notes sent it to the outbox" "$SANDBOX/err"
   run grep -c ' ptask level --agent start ' "$NOTES_FIXTURE/calls.log"
   assert_output 0
 }
 
-# ar-3684: notes shows a hand session's add the similar open rows and exits 5. The item has no row
-# then, and the shortlist reaches the session so it can join one or file with --checked.
-@test "a held follow-up that notes answers with a shortlist (exit 5) has no row and prints the shortlist" {
+# ar-7422: a hand session's own story row takes notes' one intake path, so while inbox-triage reads the
+# outbox it waits there (exit 4) and the item is recorded with no row; no flag files it past intake.
+@test "a hand session's --running add whose story row notes sends to the outbox is recorded with no row; --checked is gone" {
   story_notes
   unset AGENT_CALLER_FAKE
-  echo 5 > "$NOTES_FIXTURE/story.rc"
-  printf 'dm-4\t62\tagent\tfix(menu): the follow-up already filed\n' > "$NOTES_FIXTURE/story.out"
-  : > "$NOTES_FIXTURE/calls.log"
-  "$AQ" add --project level --from shepherd --slug nudge "fix(menu): a filer's follow-up" 2>"$SANDBOX/err" || true
-  grep -qF "similar open rows" "$SANDBOX/err"
-  grep -qF "dm-4" "$SANDBOX/err"
-  # ar-7240: the start it names reaches the row: the board and its notes profile, as promote reads them
-  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
-  run grep -c ' ptask level --agent start ' "$NOTES_FIXTURE/calls.log"
-  assert_output 0
-}
-
-# ar-4657: the item's own story row refused with a shortlist (exit 5) queues nothing: a rowless item lands a
-# PR no board row records (release-links). The session joins a row, or reruns with --checked, which notes takes.
-@test "an add whose own story row notes answers with a shortlist (exit 5) queues nothing; --checked files it" {
-  story_notes
-  unset AGENT_CALLER_FAKE
-  echo 5 > "$NOTES_FIXTURE/story.rc"
-  printf 'dm-4\t62\tagent\tfix(menu): the work already filed\n' > "$NOTES_FIXTURE/story.out"
-  rc=0; "$AQ" add --project level --running --want human --slug mine "fix(menu): the session's own work" 2>"$SANDBOX/err" || rc=$?
-  assert_equal "$rc" 7
-  grep -qF "dm-4" "$SANDBOX/err"
-  grep -qF "mine is not queued" "$SANDBOX/err"
-  grep -qF -- "--checked" "$SANDBOX/err"
-  grep -qF "fleet-dispatch promote --project level --profile bnb --agent --row <id>" "$SANDBOX/err"
-  run "$AQ" show mine
+  echo 4 > "$NOTES_FIXTURE/story.rc"
+  echo 'inboxed: - [ ] #p:level fix(menu): the session'"'"'s own work' > "$NOTES_FIXTURE/story.out"
+  run "$AQ" add --project level --running --slug mine "fix(menu): the session's own work"
+  assert_success
+  assert_output --partial "goes to the outbox for triage"
+  [ -z "$(field "$(item running mine)" row)" ] || fail "the item has a row"
+  run "$AQ" add --project level --running --checked dm-4 --slug other "fix(menu): more"
   assert_failure
-  rm "$NOTES_FIXTURE/story.rc"
-  : > "$NOTES_FIXTURE/calls.log"
-  run "$AQ" add --project level --running --want human --checked dm-4 --slug mine "fix(menu): the session's own work"
-  assert_success
-  run grep -F -- "--agent add" "$NOTES_FIXTURE/calls.log"
-  assert_output --partial " --checked=dm-4 -- "
-  run grep -x 'row: level:lv-9' "$(item running mine)"
-  assert_success
+  assert_output --partial "unknown option: --checked"
 }
 
 @test "a story row for work already on the ledger and a plan's rows name their origin, new work and a want name none" {

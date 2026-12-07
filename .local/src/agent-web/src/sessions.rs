@@ -43,6 +43,9 @@ pub(crate) struct Read {
     state: Vec<Value>,
     buckets: Vec<String>,
     errors: Vec<String>,
+    /// The machines that did not answer the pass (`session_table::silent`): the table shows them
+    /// after `errors`, and Home's card names them.
+    pub(crate) silent: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -50,7 +53,7 @@ struct Shown<'a> {
     rows: Vec<&'a SessionRow>,
     /// The state document's bucket order, for the page's colours and lanes.
     buckets: &'a [String],
-    errors: &'a [String],
+    errors: Vec<&'a String>,
     table: Summary,
 }
 
@@ -86,7 +89,7 @@ fn render(r: &Read, q: &TableQuery) -> String {
     let out = Shown {
         rows,
         buckets: &r.buckets,
-        errors: &r.errors,
+        errors: r.errors.iter().chain(&r.silent).collect(),
         table,
     };
     serde_json::to_string(&out).unwrap_or_else(|e| failed(&["rows"], e.to_string()))
@@ -99,11 +102,14 @@ impl Cache {
         // Fetched inside the kept read, so a table that is fresh touches neither source.
         let s = s.clone();
         let read = async move {
-            let (live, queue) = tokio::join!(
+            // `ended` (seconds on a loaded machine) runs beside the other two, not after them.
+            let (live, queue, ended) = tokio::join!(
                 s.live.get((), session_table::Live::read),
-                s.queue.feed_items()
+                s.queue.feed_items(),
+                off(|| session_table::ended(&System))
             );
             let live = live?;
+            let ended = ended.and_then(|e| e);
             off(move || {
                 let (state, vocab, silent) = session_table::read_state(&boards::fleet_state());
                 let active = queue
@@ -116,14 +122,15 @@ impl Cache {
                     .map(|r| r.agent.clone())
                     .zip(live.joined(&active))
                     .collect();
-                let feed = session_table::feed_with(&System, &session_table::registry(), queue);
+                let feed = session_table::feed_from(&session_table::registry(), queue, ended);
                 let mut rows = session_table::rows(&state, &vocab, &feed, &agents);
                 session_table::join_agents(&live.sidebar(&active), &mut rows);
                 Read {
                     rows,
                     state,
                     buckets: vocab.buckets().to_vec(),
-                    errors: feed.errors.into_iter().chain(silent).collect(),
+                    errors: feed.errors,
+                    silent,
                 }
             })
             .await

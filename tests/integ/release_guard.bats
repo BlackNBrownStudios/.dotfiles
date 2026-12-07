@@ -55,6 +55,7 @@ allowed() { assert_success; assert_output ''; }
 @test "a cut by workflow or script, and the untested override, are denied" {
   local c
   for c in 'gh workflow run cut.yml -f version=0.5.5 -f sha=abc' 'gh workflow run .github/workflows/cut.yml' \
+           'gh workflow run cut-binks.yml -R o/platform --ref develop -f version=1.13.2' \
            'scripts/release/ship.sh all' './scripts/release/ship.sh v0.5.5' 'bash scripts/release/ship.sh all' \
            'scripts/release/release.sh v0.5.5 linux' 'scripts/release/publish.sh 0.5.5' 'scripts/release.sh v0.5.5 linux' 'scripts/publish.sh 0.5.5' 'infra/scripts/release.sh someapp 1.0.0' \
            'cd scripts/release && ./ship.sh all' \
@@ -73,7 +74,8 @@ allowed() { assert_success; assert_output ''; }
   # a cut has no allowed form, whatever spelling of the file GitHub may resolve
   for c in 'gh api -X POST repos/o/r/actions/workflows/cut.yml/dispatches -f ref=main' \
            'gh api -X POST repos/o/r/actions/workflows/CUT.yml/dispatches -f ref=main' \
-           'gh api -X POST repos/o/r/actions/workflows/cut%2Eyml/dispatches -f ref=main'; do
+           'gh api -X POST repos/o/r/actions/workflows/cut%2Eyml/dispatches -f ref=main' \
+           'gh api -X POST repos/o/r/actions/workflows/cut-binks.yml/dispatches -f ref=develop'; do
     run at "$T/game" "$c"
     denied
     assert_output --partial 'cut a release'

@@ -320,14 +320,16 @@ propose() {
 @test "session lines: each pass a plan phase split into files its own row on a gated board; an exact twin still joins, and polish from the phase or a fault from no plan row is still kept" {
   sed -i '1i intake_gated = ["scratch"]' "$HOME/.config/notes/config.toml"
   mkdir -p "$HOME/.local/state/notes"
-  printf '%s\n' '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"feat(notes): P3 focus passes","id":"sc-9","by":"agent-queue","stage":"backlog","origin":"plan"}' \
-    '{"ts":"2026-11-25T01:00:00-08:00","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
+  # an hour ago, inside KEEP_DAYS: a dated fixture ages out of the record on the first append
+  ts=$(date -d '-1 hour' --iso-8601=seconds)
+  printf '%s\n' '{"ts":"'"$ts"'","action":"added","from":"scratch","to":"","lane":"agent","text":"feat(notes): P3 focus passes","id":"sc-9","by":"agent-queue","stage":"backlog","origin":"plan"}' \
+    '{"ts":"'"$ts"'","action":"added","from":"scratch","to":"","lane":"agent","text":"fix(ui): the lobby","id":"sc-7","by":"agent-queue","stage":"backlog","origin":"agent-queue"}' \
     >"$HOME/.local/state/notes/ingest.jsonl"
   sheet '- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views and the rest: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): the notes focus pass once more #agent #from/sc-9\n- [ ] chore(ui): a nicer empty state for the lobby #agent #from/sc-9\n- [ ] fix(ui): the lobby list is slow #agent #from/sc-7\n' ''
-  answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
-    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
-    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/fault #size/l"], "lane": "agent"}' \
-    '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/l"], "lane": "agent"}' \
+  answer '{"n": 1, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
+    '{"n": 2, "action": "file", "rows": ["fix(ci): focus pass over the 65 CI rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
+    '{"n": 3, "action": "file", "rows": ["fix(views): focus pass over the 43 views rows, reds first #normal #why/fault #size/m"], "lane": "agent"}' \
+    '{"n": 4, "action": "file", "rows": ["fix(notes): focus pass over the 32 notes rows, reds first #high #why/runtime-fault #size/m"], "lane": "agent"}' \
     '{"n": 5, "action": "file", "rows": ["chore(ui): a nicer empty state for the lobby #low #why/upkeep #size/s"], "lane": "agent"}' \
     '{"n": 6, "action": "file", "rows": ["fix(ui): the lobby list is slow #normal #why/fault #size/s"], "lane": "agent"}'
   run "$TRIAGE"
@@ -355,7 +357,7 @@ propose() {
 
 # The model's own dup verdict between two lines of one item is turned into a filing in code: the
 # prompt's word alone did not hold at 02:23 (ar-5824). The same words from the same item stay a dup.
-@test "session lines: a model dup of a sibling row or line of the same item files the line as its own row; a dup in the same words or from another item still joins" {
+@test "session lines: a model dup of a sibling row or line of the same item is not joined to it but left for the planner, having no brief; a dup in the same words or from another item still joins" {
   agent_board '- [ ] fix(notes): focus pass over the 32 notes rows, reds first #high <!-- id:sc-5 -->\n  was: fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n'
   sheet '- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9\n- [ ] fix(rest): focus pass, views: 43 rows, reds first #agent #from/sc-9\n- [ ] fix(notes): focus pass, notes: 32 rows, reds first #agent #from/sc-9\n- [ ] fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-1\n' ''
   answer '{"n": 1, "action": "dup", "id": "sc-5", "why": "same focus pass"}' \
@@ -367,14 +369,18 @@ propose() {
   assert_output --partial 'line 1 and sc-5 are two lines of sc-9: filed as its own row, not as a dup'
   assert_output --partial 'line 2 and line 1 are two lines of sc-9: filed as its own row, not as a dup'
   agent="$PROJ/scratch/agent/README.md"
-  [ "$(grep -c '<!-- id:' "$agent")" = 3 ] || fail "not one row per pass: $(cat "$agent")"
-  grep -qE '^- \[ \] fix\(ci\): focus pass, CI: 65 rows' "$agent" || fail "the CI line was joined: $(cat "$agent")"
-  grep -qE '^- \[ \] fix\(rest\): focus pass, views: 43 rows' "$agent" || fail "the rest line was joined: $(cat "$agent")"
+  # A dup answer carries no brief, so the board's door leaves each line for the planner, unjoined.
+  [ "$(grep -c '<!-- id:' "$agent")" = 1 ] || fail "a line the door refuses was filed: $(cat "$agent")"
+  ! grep -q 'was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-9' "$agent" || fail "the CI line was joined: $(cat "$agent")"
+  ! grep -q 'was: fix(rest)' "$agent" || fail "the rest line was joined: $(cat "$agent")"
+  [ "$(jq -r 'select(.action == "left") | .why' "$HOME/.local/state/notes/ingest.jsonl" | grep -c '^plan: lane agent; the door: ')" = 2 ] \
+    || fail "not left for the planner: $(cat "$HOME/.local/state/notes/ingest.jsonl")"
   # NEGATIVE CONTROLS: line 3 (sc-5's own words) and line 4 (another item) join sc-5.
   [ "$(jq -r 'select(.action == "dup") | .id' "$HOME/.local/state/notes/ingest.jsonl" | uniq -c | tr -s ' ')" = ' 2 sc-5' ] || fail "$(cat "$HOME/.local/state/notes/ingest.jsonl")"
   grep -q '  was: fix(ci): focus pass, CI: 65 rows, reds first #agent #from/sc-1' "$agent" || fail "the other item's line did not join: $(cat "$agent")"
   run inbox
-  refute_output --partial 'focus pass'
+  refute_output --partial 'notes: 32 rows'
+  refute_output --partial '#from/sc-1'
 }
 
 @test "session line: on a gated board a new epic whose rows the gate refuses is dropped again, never left with none" {
@@ -466,29 +472,37 @@ propose() {
   grep -qE '\[sc-4\] \(keeps #high: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
   refute grep -qE 'keeps #high: ([a-z-]+, )*(fault|upkeep|feature)[,)]' "$NOTES_FIXTURE/prompt.1.txt"
   grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
-  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said
+  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said and written with its own level's closest reason
   grep -qE '^1\. \[sc-6\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
   refute grep -q 'save is slow' "$NOTES_FIXTURE/prompt.2.txt"
   assert_output --partial 'sc-6 would go #high -> #low (#why/upkeep)'
 
   run tasks
   assert_output --regexp 'the save is slow .*#why/runtime-fault.*id:sc-4|the save is slow .*#high.*#why/runtime-fault.*id:sc-4'
-  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7).
-  assert_output --regexp '\[/\] the plan phase in flight #high <!-- id:sc-6 -->'
+  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7), and sc-6 gains its own level's closest reason.
+  assert_output --regexp '\[/\] the plan phase in flight .*#high.*#why/blocks-work.*id:sc-6|\[/\] the plan phase in flight .*#why/blocks-work.*#high.*id:sc-6'
+  refute_output --regexp 'the plan phase in flight [^<]*#low'
   assert_output --regexp 'the jump is floaty .*#normal.*#why/fault.*id:sc-7|the jump is floaty .*#why/fault.*#normal.*id:sc-7'
   assert_output --regexp '\[/\] the logo is off <!-- id:sc-8 -->'
 }
 
-@test "--priority --reasons asks a row answered at another level once more, then says it and writes nothing" {
+@test "--priority --reasons asks a row answered at another level once more, then writes its own level's closest reason and leaves it unasked" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
   assert_success
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
-  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority'
+  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority, written #high #why/runtime-fault'
   run tasks
-  assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
+  assert_output --regexp 'the menu flickers .*#high.*#why/runtime-fault.*id:sc-5|the menu flickers .*#why/runtime-fault.*#high.*id:sc-5'
+  refute_output --regexp 'the menu flickers [^<]*#normal'
+  # Subsequent nightly passes leave the row unasked.
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "re-asked on subsequent pass: $(wc -l < "$NOTES_FIXTURE/model.log") calls"
 }
 
 @test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
@@ -543,8 +557,8 @@ propose() {
   assert_output --partial 'lowering a person'"'"'s row needs the person'
   run tasks
   assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
-  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too.
-  assert_output --regexp 'the save is slow #normal <!-- id:sc-4 -->'
+  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too; it keeps #normal with that level's closest reason (ar-7896).
+  assert_output --regexp 'the save is slow #why/fault #normal <!-- id:sc-4 -->'
 }
 
 @test "--reasons without --priority is refused and asks no model" {

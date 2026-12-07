@@ -37,15 +37,17 @@
 # apps/litellm/README.md; room --model refuses a route the gateway sheds on a 429, route_shed). rpd=1800 refuses a start before that: beam-free took
 # 1,967 requests in the 24h to 2026-11-26 (litellm_proxy_total_requests_metric_total), and 200 under the limit leaves the runs already live room to finish. Those providers may train on prompts, so its harness takes public projects only (harnesses.json `projects`).
 # go, nim and ocfree max_live, ocfree rpd, nim run_rpm and go run_usd: provisional, low confidence, revisit on a 429 or a provider hold (rules.jsonl).
-# host=<hostname,...>: the row exists only on those hosts (CLAUDE_ACCT_HOST overrides the name). Codex runs on the
-# workstation only (the human, 2026-11-19), so its two rows are not razer's: a host with no codex row has no Codex source to read.
+# host=<hostname,...>: the hosts that read the row (CLAUDE_ACCT_HOST overrides the name), for a source whose login is
+# on them only; any other host asks the first of them over ssh (claude-acct read_remote), so the fleet lease holder,
+# wherever it runs, paces the runs fleet-dispatch places on that host and starts none of them itself (here_harness_why).
+# Codex runs on the workstation only (the human, 2026-11-19), so its two rows name it.
 # `agy` is the Google AI Pro login the agy harness runs on; ref gemini is the "Gemini Models" group (Neon, Hydrogen,
 # 3.8 Flash), whose weekly and 5h buckets are gemini-weekly and gemini-5h. `agy-3p` is the "Claude and GPT models"
 # group (Claude Opus and Sonnet), buckets 3p-weekly and 3p-5h, the source of the agy-claude harness (ar-3990): a
 # run of a Claude model through agy spends that group, so it is gated on its own week, never on gemini's. The
 # gemini-argon-wtu group (Argon, weekly only) is not read until a lane runs a model in it. The human uses agy
 # by hand too, so each keeps 30% back like codex; max_live=2 and alert=off while they are a trial (provisional, low
-# confidence, revisit when the first agy canaries show a run's window use). Logged in on the workstation only.
+# confidence, revisit when the first agy canaries show a run's window use). Logged in on the workstation only, so host= names it.
 # The Claude accounts are in `accounts`; each source is in exactly one of the two. harnesses.json
 # ties a harness to its source with `source`. Each cap token (reserve, max_live, rpm, rpd, run_usd, alert, priority) is
 # the setting source.<name>.<opt>: the token here is its default, a `settings set` override wins over it

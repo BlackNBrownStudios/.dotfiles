@@ -39,13 +39,50 @@ fn key_opens(t: Option<&str>, key: Option<&str>) -> bool {
     t.zip(key).is_some_and(|(t, key)| auth::matches(t, key))
 }
 
-/// Why a request with no session was refused, for the log line the README's troubleshooting
-/// row greps.
-fn refusal(t: Option<&str>, key: Option<&str>) -> &'static str {
-    match (t, key) {
-        (None, _) => "no key in the URL",
-        (Some(_), None) => "no key set on the server",
-        (Some(_), Some(_)) => "key does not match",
+/// Why a request was refused: [`Refusal::log`] is the log line the README's troubleshooting row
+/// greps, [`Refusal::message`] what the widget app shows.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Refusal {
+    NoKeySent,
+    NoKeyOnServer,
+    WrongKey,
+}
+
+impl Refusal {
+    fn of(t: Option<&str>, key: Option<&str>) -> Self {
+        match (t, key) {
+            (None, _) => Self::NoKeySent,
+            (Some(_), None) => Self::NoKeyOnServer,
+            (Some(_), Some(_)) => Self::WrongKey,
+        }
+    }
+
+    fn log(self) -> &'static str {
+        match self {
+            Self::NoKeySent => "no key in the URL",
+            Self::NoKeyOnServer => "no key set on the server",
+            Self::WrongKey => "key does not match",
+        }
+    }
+
+    fn message(self) -> &'static str {
+        match self {
+            Self::NoKeySent => "No widget key sent",
+            Self::NoKeyOnServer => "Server has no widget key",
+            Self::WrongKey => "Widget key refused",
+        }
+    }
+
+    fn body(self, base: &str) -> serde_json::Value {
+        let url = format!("{base}{}", crate::setup::PATH);
+        serde_json::json!({"error": {"message": self.message(), "url": url}})
+    }
+
+    /// The 401, with a body the widget app shows and a link its tap opens (tilecast
+    /// `docs/format.md`, "Refusals").
+    fn response(self, s: &Shared) -> Response {
+        let body = Json(self.body(s.oauth.base()));
+        (StatusCode::UNAUTHORIZED, [NO_STORE], body).into_response()
     }
 }
 
@@ -94,29 +131,36 @@ pub(crate) fn given_key<'a>(t: Option<&'a str>, headers: &'a HeaderMap) -> Optio
     })
 }
 
-/// Whether the request opens the widget: Some(true) by the current widget key, Some(false) for a
-/// signed-in browser, None when refused, its reason logged.
-pub(crate) fn opens(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> Option<bool> {
+/// Whether the request opens the widget: true by the current widget key, false for a signed-in
+/// browser, else why it is refused, logged.
+fn opens(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> Result<bool, Refusal> {
     let key = auth::widget_token();
     let given = given_key(t, headers);
     if key_opens(given, key.as_deref()) {
-        return Some(true);
+        return Ok(true);
     }
     if crate::signed_in(s, headers).is_some() {
-        return Some(false);
+        return Ok(false);
     }
     // reqlog says nothing of a 401, so a widget app holding an old key would look the same as one
     // that never reaches the server.
-    let why = refusal(given, key.as_deref());
+    let why = Refusal::of(given, key.as_deref());
     eprintln!(
-        "agent-web: widget refused: {why}: ua={:?}",
+        "agent-web: widget refused: {}: ua={:?}",
+        why.log(),
         user_agent(headers)
     );
-    None
+    Err(why)
 }
 
-pub(crate) fn refused() -> Response {
-    (StatusCode::UNAUTHORIZED, "unauthorized").into_response()
+/// The 401 for a push route the widget key did not open, None when it did: a signed-in browser
+/// does not open those.
+pub(crate) fn key_refused(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> Option<Response> {
+    match opens(s, headers, t) {
+        Ok(true) => None,
+        Ok(false) => Some(Refusal::NoKeySent.response(s)),
+        Err(why) => Some(why.response(s)),
+    }
 }
 
 /// The cards `names` lists, in its order (None: every card, in Home's order), the names no card
@@ -166,8 +210,9 @@ pub async fn doc(
     headers: HeaderMap,
     Query(q): Query<WidgetQuery>,
 ) -> Response {
-    let Some(by_key) = opens(&s, &headers, q.t.as_deref()) else {
-        return refused();
+    let by_key = match opens(&s, &headers, q.t.as_deref()) {
+        Ok(by_key) => by_key,
+        Err(why) => return why.response(&s),
     };
     let (shown, missing, now) = read(&s, listed(q.cards.as_deref()).as_deref()).await;
     let base = std::env::var("AGENT_WEB_BASE_URL").ok();
@@ -294,10 +339,25 @@ mod tests {
     #[test]
     fn a_refusal_names_which_side_lacks_the_key() {
         // The README's troubleshooting row greps these words.
-        assert_eq!(refusal(None, Some("k3y")), "no key in the URL");
-        assert_eq!(refusal(None, None), "no key in the URL");
-        assert_eq!(refusal(Some("k3y"), None), "no key set on the server");
-        assert_eq!(refusal(Some("old"), Some("k3y")), "key does not match");
+        let log = |t, key| Refusal::of(t, key).log();
+        assert_eq!(log(None, Some("k3y")), "no key in the URL");
+        assert_eq!(log(None, None), "no key in the URL");
+        assert_eq!(log(Some("k3y"), None), "no key set on the server");
+        assert_eq!(log(Some("old"), Some("k3y")), "key does not match");
+    }
+
+    #[test]
+    fn a_refusal_body_says_which_side_to_fix_and_links_the_setup_page() {
+        for (why, message) in [
+            (Refusal::NoKeySent, "No widget key sent"),
+            (Refusal::NoKeyOnServer, "Server has no widget key"),
+            (Refusal::WrongKey, "Widget key refused"),
+        ] {
+            assert_eq!(
+                why.body("https://agents.example"),
+                serde_json::json!({"error": {"message": message, "url": "https://agents.example/widget/setup"}})
+            );
+        }
     }
 
     #[test]

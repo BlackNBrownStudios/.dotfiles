@@ -21,7 +21,6 @@
 #   ptask.added                 what `notes ptask <name> add` prints (the row, with its id); ptask.add.rc its exit
 #   ptask.agent.added           what `notes ptask <name> --agent add` prints
 #   ptask.agent.add.rc          the code `notes ptask <name> --agent add` exits (0 with none)
-#   playtest.<profile>.<project> what `notes ptask <name> --playtest list` prints; with none it fails
 #   stats.fail                  makes `projects --stats` fail
 #   roll.window                 the `window ...` lines `projects --release` prints after the freeze
 #   log.jsonl                   what `notes log ... --json` prints, every event whatever the filter; log.fail makes it fail
@@ -121,11 +120,6 @@ case "${1:-}" in
     proj="$(printf '%s' "${2:-}" | tr '[:upper:]' '[:lower:]')"
     case "${3:-}" in
       list|"") emit "ptask.${profile:-personal}.${proj}" ;;
-      # `notes ptask <name> --playtest list`: no fixture fails, as an unreadable sheet does;
-      # any other --playtest verb is recorded only
-      --playtest) [ "${4:-}" = list ] || exit 0
-                  [ -f "$FIX/playtest.${profile:-personal}.${proj}" ] || exit 1
-                  emit "playtest.${profile:-personal}.${proj}" ;;
       add) emit ptask.added; exit "$(cat "$FIX/ptask.add.rc" 2>/dev/null || echo 0)" ;;  # the row the real verb prints; recorded too
       # `notes ptask <name> --agent add`: the agent row it prints, from ptask.agent.added
       --agent) [ "${4:-}" != add ] || { emit ptask.agent.added; exit "$(cat "$FIX/ptask.agent.add.rc" 2>/dev/null || echo 0)"; } ;;

@@ -176,7 +176,7 @@ no_held() {
   [ -z "$held" ] || fail "queued items that hold: $held"
 }
 
-# --- admission: the cap on runnable items (ar-2918) ---------------------------------------
+# --- stacked holds and row items -----------------------------------------------------------
 
 # ar-3852: an after: on an item that is live with an open PR is stacked, not held.
 stack_gh() {

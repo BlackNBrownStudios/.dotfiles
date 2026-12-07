@@ -6,7 +6,7 @@
 // session starts on its conversation; its Details page (sessions.js) is read only when asked for.
 const KEYS = [["1","1"],["2","2"],["3","3"],["Enter","Enter"],["Esc","Escape"],["Up","Up"],["Down","Down"],["Tab","Tab"],["S-Tab","BTab"]];
 
-const st = { agents: [], sel: null, view: "transcript", start: null, end: null, tab: "home", page: "", parked: [], views: {} };
+const st = { agents: [], sel: null, view: "transcript", start: null, end: null, tab: "kblab", page: "", parked: [], views: {} };
 // The board tabs (static/*.js) register here: { show(), onEvent(ev) }, and `inner(id)` for a tab whose
 // inner tabs read their own data (innerGo).
 const TABS = {};
@@ -31,106 +31,39 @@ const refreshAgents = coalesce(async () => {
   }
 });
 
-// Approve a session's open plan dialog (session action approve-plan) from a Waiting card or a
-// Queue row: the first click arms an in-place confirm, the second sends it.
-st.approving = null;
+// Approve a session's open plan dialog from a Waiting card or a Queue row: the action table's
+// approve-plan on the shared action bar, which asks once. The bar is keyed by the session, so every
+// surface that draws it (Home, the pinned card, a Queue item) shows the same confirm, run and result.
 function approveButtons(a) {
   if (!a || !(a.actions || []).includes("approve-plan")) return "";
-  const t = esc(a.target), err = st.approveErr[a.target] ? errPanel(st.approveErr[a.target], { tag: "span" }) : "";
-  // A sent approval draws busy on every surface (Home, the pinned card, a Queue item) until the
-  // session list says the dialog is gone, so a slow approve never reads as a dead click.
-  if (askst.sending[`ses:${a.target}`]) return `<button class="btn sm primary" disabled><span class="spin"></span>Approving...</button>`;
-  return err + (st.approving === a.target
-    ? `<button class="btn sm primary" data-approve-go="${t}">Yes, approve the plan</button><button class="btn sm" data-approve-no>Cancel</button>`
-    : `<button class="btn sm primary" data-approve="${t}">Approve plan</button>`);
+  return actBar(`approve:${a.target}`, ["approve-plan"], { target: a.target }, refreshAgents);
 }
-function rerenderApprove() {
-  sst.render();
-  if (st.tab === "home") renderHome();
-  if (st.tab === "flow") qst.render();
-}
-document.addEventListener("click", async (e) => {
-  const b = e.target.closest("[data-approve],[data-approve-go],[data-approve-no]");
-  if (!b) return;
-  e.stopPropagation();
-  if (b.dataset.approve) { st.approving = b.dataset.approve; rerenderApprove(); return; }
-  const t = b.dataset.approveGo;
-  st.approving = null;
-  if (!t) { rerenderApprove(); return; }
-  const key = `ses:${t}`;
-  if (askst.sending[key]) return;
-  delete st.approveErr[t];
-  askst.sending[key] = "the plan approval";
-  rerenderApprove();
-  try { await post(`/api/session/${encodeURIComponent(t)}/approve-plan`, {}); await refreshAgents(); }
-  catch (x) { st.approveErr[t] = x.message; }
-  delete askst.sending[key];
-  rerenderApprove();
-}, true);
 
-// Session actions (hub-core session_actions on the server). A button only arms a confirm
-// here in the page; the confirm's own button sends it. Parked rows offer only unpark.
-// The words and the dangers come from the server (hub-core session_actions::options): one place names each action.
-const actOpt = (n) => st.opts.actions.find((o) => o.name === n) || { name: n, label: n, describe: "", danger: false };
-const actLabel = (n) => actOpt(n).label;
-st.act = { confirm: null, busy: false, msg: "", err: false };
-// Why the last Approve plan failed, by session target, shown beside its button.
-st.approveErr = {};
-st.opts = { actions: [], accounts: [] };
-api("/api/session-options").then((o) => { st.opts = o; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
+// The accounts a move can pick (hub-core session_actions::options).
+st.accounts = [];
+api("/api/session-options").then((o) => { st.accounts = o.accounts || []; if (st.sel) renderActs(); }).catch((e) => console.warn(e));
 
 // A fold opened on a phone stays open across redraws. Only then: a wide screen has them all open.
 document.addEventListener("toggle", (e) => { if (e.target.matches?.("details.pfold") && isPhone()) PFOLD[e.target.dataset.pf] = e.target.open; }, true);
 if (typeof matchMedia === "function") matchMedia(PHONE_WIDTH).addEventListener("change", pfoldFit);
 
+// The open session's actions: its rows of hub-core's action table on the shared action bar
+// (actbar.js), which asks as each row's confirm says and posts /api/action/<name> with only the
+// params the row declares. The server lists the rows that apply now (a parked session offers
+// only unpark); a nudge needs the shepherd's state row, and the command says so when there is none.
+// Move is offered only when there is another account to move to. The buttons fold on a phone; an
+// armed confirm or a result is drawn outside the fold, so a redraw never folds it away, and the bar
+// draws through here (opts.draw) so a press or the rows' first read redraws the whole part.
 function renderActs() {
   const a = st.sel, box = $("acts");
   if (!a) { box.hidden = true; return; }
-  box.hidden = false;
-  const c = st.act.confirm && st.act.confirm.target === a.target ? st.act.confirm : null;
-  let html = "";
-  if (c) {
-    const others = st.opts.accounts.filter((n) => n !== a.account);
-    const pick = c.action === "move"
-      ? `<select id="act-acct">${others.map((n) => `<option>${esc(n)}</option>`).join("")}</select>` : "";
-    const danger = actOpt(c.action).danger ? " danger" : "";
-    html += `<span class="q">${esc(actLabel(c.action))}? This will ${esc(actOpt(c.action).describe)}.${a.attached ? " You are attached to it." : ""} (${esc(a.target)})</span>${pick}`
-      + (c.action === "approve-plan" && a.question && a.question.kind === "plan"
-        ? `<div class="planpeek md">${md(a.question.text.split("\n").filter((l) => l.trim()).slice(0, 6).join("\n"))}</div>` : "")
-      + `<button class="btn primary${danger}" data-go ${st.act.busy || (c.action === "move" && !others.length) ? "disabled" : ""}>Yes, ${esc(actLabel(c.action).toLowerCase())}</button>`
-      + `<button class="btn" data-no ${st.act.busy ? "disabled" : ""}>Cancel</button>`;
-  } else {
-    const btns = (a.actions || []).map((n) => `<button class="btn${actOpt(n).danger ? " danger" : ""}" data-act="${esc(n)}" ${st.act.busy ? "disabled" : ""}>${esc(actLabel(n))}</button>`).join("");
-    // A nudge needs the shepherd's state row for the session; the command says so when there is none.
-    const say = a.parked ? "" : actBar(`say:${a.target}`, ["shepherd-say"], { target: a.target }, refreshAgents);
-    if (btns || say) html += pfold("acts", "Actions", `<div class="actrow">${btns} ${say}</div>`);
-  }
-  if (st.act.msg) html += (st.act.err ? errPanel(st.act.msg, { cls: "msg" }) : `<div class="msg">${esc(st.act.msg)}</div>`);
-  abKeep(() => { box.innerHTML = html; });
+  const key = `session:${a.target}`, others = st.accounts.filter((n) => n !== a.account);
+  const names = (a.actions || []).filter((n) => n !== "move" || others.length).concat(a.parked ? [] : ["shepherd-say"]);
+  const bar = actBar(key, names, { target: a.target }, refreshAgents, { pick: { account: others }, draw: renderActs });
+  const shown = abInner(key) !== "", row = `<div class="actrow">${bar}</div>`;
+  box.hidden = !shown;
+  abKeep(() => { box.innerHTML = !shown ? "" : AB.armed[key] || AB.msg[key] ? row : pfold("acts", "Actions", row); });
 }
-
-$("acts").addEventListener("click", async (e) => {
-  const a = st.sel;
-  if (!a || st.act.busy) return;
-  const b = e.target.closest("button");
-  if (!b) return;
-  if (b.dataset.act) { st.act.confirm = { action: b.dataset.act, target: a.target }; st.act.msg = ""; renderActs(); return; }
-  if (b.dataset.no !== undefined) { st.act.confirm = null; renderActs(); return; }
-  if (b.dataset.go === undefined || !st.act.confirm) return;
-  const { action, target } = st.act.confirm;
-  const account = action === "move" && $("act-acct") ? $("act-acct").value : "";
-  st.act = { confirm: null, busy: true, msg: `${actLabel(action)}: running... (${target})`, err: false };
-  renderActs();
-  try {
-    const r = await post(`/api/session/${encodeURIComponent(target)}/${encodeURIComponent(action)}`, { account });
-    st.act.msg = `${actLabel(action)}: done (${target})${r && r.output ? "\n" + r.output : ""}`;
-  } catch (err) {
-    st.act.msg = `${actLabel(action)} failed (${target}). ${err.message}`; st.act.err = true;
-  }
-  st.act.busy = false;
-  refreshAgents();
-  renderActs();
-});
 
 function renderHead() {
   $("v-seg").hidden = $("d-dot").hidden = false;
@@ -158,11 +91,10 @@ function renderPin() {
   el.dataset.key = key;
   el.innerHTML = sessionCard(a, true);
 }
-$("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".card"); if (c) answerCard(c, e); });
+$("ask-pin").addEventListener("click", (e) => { const c = e.target.closest(".kb-card"); if (c) answerCard(c, e); });
 $("ask-pin").addEventListener("keydown", (e) => answerOnEnter(e));
 
 function select(a) {
-  if (!st.sel || st.sel.target !== a.target) st.act = { confirm: null, busy: st.act.busy, msg: "", err: false };
   if (st.sel) markSeen(st.sel.session);
   st.sel = a; st.start = null; st.end = null;
   markSeen(a.session);
@@ -182,12 +114,11 @@ function overview() {
   if (st.sel) markSeen(st.sel.session);
   st.sel = null; st.start = null; st.end = null;
   $("d-dot").hidden = $("v-seg").hidden = true;
-  $("d-name").textContent = "Sessions";
   $("acts").hidden = true;
   $("compose").hidden = true;
   renderPin();
   $("main").classList.remove("open");
-  $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}` +
+  $("scroll").innerHTML = `<div id="sessions">${innerStrip("sessions")}${pageHead("", "Sessions")}` +
     innerWrap("sessions", "sessions", `<div id="ov-sessions"></div>`) +
     innerWrap("sessions", "fleet", `<div id="sec-fleet" data-tbl="${RUNNERS_PRE}"><div id="ov-runners"></div></div>`) +
     innerWrap("sessions", "shepherd", `<div id="sec-shepherd"><div id="ov-shepherd"></div></div>`) + `</div>`;
@@ -203,7 +134,7 @@ async function load() {
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
   try { page = await api(`/api/transcript?t=${encodeURIComponent(a.target)}`); }
-  catch (e) { if (still()) $("scroll").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
   if (!still()) return;
   st.start = page.start; st.end = page.end;
   convoReset();
@@ -319,11 +250,13 @@ $("text").addEventListener("keydown", (e) => { if (e.key === "Enter" && (e.ctrlK
 
 // hub_core::layout's tabs, in its order (its `TABS`), written here by agent-web's
 // the_mirrored_declarations test (`AGENT_WEB_REGEN=1`), which fails when this drifts. RETIRED_TABS is layout::RETIRED: an old `#name` still lands.
-const TAB_NAMES = ["home", "daily", "reports", "log", "flow", "sessions", "projects", "releases", "alerts", "infra", "schedules", "costs", "stack", "settings"];
+const TAB_NAMES = ["kblab", "home", "daily", "reports", "projects", "flow", "sessions", "log", "costs", "stack", "settings", "alerts", "infra", "releases", "schedules"];
+const TAB_SITE = { "kblab": "kblab", "home": "work", "daily": "work", "reports": "work", "projects": "work", "flow": "agents", "sessions": "agents", "log": "agents", "costs": "agents", "stack": "agents", "settings": "agents", "alerts": "ops", "infra": "ops", "releases": "ops", "schedules": "ops" };
 const RETIRED_TABS = { "waiting": "home", "asks": "home", "numbers": "home", "watch": "sessions", "shepherd": "sessions", "fleet": "sessions", "queue": "flow", "jobs": "infra", "ci": "infra", "machines": "infra", "today": "log", "history": "log", "actions": "log", "outbox": "daily", "focus": "daily", "board": "projects" };
 // layout::MOVED: a section that left its tab (`#fleet/tokens`) opens on its new tab at that section,
 // and a third field is the view it opens with (`#infra/cloud` is Machines under its cloud chip).
 const MOVED = {
+  "today/": ["log", "day"],
   "fleet/accounts": ["costs", "burn"],
   "fleet/tokens": ["costs", "tokens"],
   "fleet/langfuse": ["costs", "langfuse"],
@@ -338,20 +271,32 @@ const MOVED = {
   "releases/tests": ["infra", "tests"],
   "releases/runs": ["infra", "runs", "bq=release:*"],
   "costs/models/sections": ["costs", "sections"],
+  "costs/models": ["costs", "tokens"],
   "costs/pace": ["settings", "settings"],
-  "settings/settings-intake": ["settings", "set-intake"],
+  "settings/settings-intake": ["flow", "gates"],
+  "settings/set-intake": ["flow", "gates"],
+  "settings/intake": ["flow", "gates"],
   "settings/settings-projects": ["settings", "set-projects"],
-  "settings/settings-apps": ["settings", "set-apps"],
-  "home/running": ["flow", "running"],
-  "queue/table": ["flow", "needs"],
-  "queue/waiting": ["flow", "needs"],
-  "queue/review": ["flow", "pr"],
-  "queue/queued": ["flow", "next"],
+  "settings/settings-apps": ["releases", "flags"],
+  "home/running": ["flow", "state", "s=running"],
+  "queue/table": ["flow", "state"],
+  "queue/waiting": ["home", "needs"],
+  "queue/review": ["flow", "state", "s=on%20a%20PR"],
+  "queue/queued": ["flow", "state", "s=ready"],
   "queue/done": ["log", "work"],
+  "flow/needs": ["home", "needs"],
+  "flow/stuck": ["flow", "state", "s=stuck"],
+  "flow/running": ["flow", "state", "s=running"],
+  "flow/pr": ["flow", "state", "s=on%20a%20PR"],
+  "flow/next": ["flow", "state", "s=ready"],
+  "home/vitals": ["kblab", "vitals"],
+  "settings/apps": ["releases", "flags"],
+  "settings/set-apps": ["releases", "flags"],
+  "daily/outbox-intake": ["flow", "inbox"],
 };
 // hub_core::layout's inner tabs: a strip of sub-views inside one tab, each a group of its sections.
 // assets.rs `inner_tabs_are_the_layout` fails when this line drifts.
-const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["models","Models",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["intake","Intake",["set-intake"]],["projects","Projects",["set-projects"]],["apps","Apps",["set-apps"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
+const INNER_TABS = {"reports":{"tabs":[["today","Today",["needs","stream","digests","captures"]],["archive","Archive",["archive"]]]},"log":{"tabs":[["work","Work",["work"]],["day","Day",["day","history"]],["actions","Actions",["actions"]],["changes","Changes",["changes"]],["intake","Intake",["intake"]],["rundowns","Rundowns",["rundowns"]],["judges","Judges",["verdicts"]],["ranked","Ranked",["ranked","forecast"]]]},"sessions":{"tabs":[["sessions","Sessions",["sessions","detail"]],["runners","Runners",["fleet"]],["shepherd","Shepherd",["shepherd"]]]},"projects":{"tabs":[["list","Projects",["cards"]],["all","Board",["board"]],["sprints","Sprints",["sprints"]],["deliverables","Deliverables",["deliverables"]],["coverage","Coverage",["coverage"]],["ladder","Ladder",["stages","requirements"]]]},"releases":{"tabs":[["apps","Apps",["table","detail"]],["flow","Flow",["swimlanes"]],["flags","Flags",["flags"]]]},"alerts":{"tabs":[["firing","Firing",["health","firing"]],["fixes","Fixes",["fixes"]],["watches","Watches",["watches"]],["history","History",["history"]]]},"infra":{"tabs":[["machines","Machines",["machines","pools"]],["runners","Runners",["ci","waiting","local"]],["runs","Runs",["runs"]],["pipelines","Pipelines",["pipelines"]],["tests","Tests",["tests","quarantine"]],["jobs","Jobs",["jobs"]],["providers","Providers",["providers"]]]},"costs":{"tabs":[["spend","Spend",["totals","sessions","spend","table","sections"]],["limits","Limits",["burn","allowance","consumers"]],["tokens","Tokens",["tokens","langfuse"]],["budget","Budget",["budget"]]]},"stack":{"tabs":[["flows","Flows",["flows"]],["skills","Skills",["skills"]],["agents","Agents",["agents"]],["hooks","Hooks",["hooks"]],["rules","Rules",["rules"]]]},"settings":{"tabs":[["fleet","Fleet",["settings"]],["projects","Projects",["set-projects"]],["switches","Switches",["switches"]],["watches","Watches",["watches"]]]}};
 // hub_core::layout::PROJECT_PAGE: an opened project's inner tabs (`#projects/<profile>/<name>/<id>`),
 // Overview first. assets.rs `project_page_is_the_layout` fails when this line drifts.
 const PROJECT_PAGE = [["overview","Overview",["p-needs","p-flight","p-systems"]],["sprint","Sprint",["p-sprint","p-sprint-queued","p-sprint-past"]],["rows","Board",["p-rows"]],["deliverables","Deliverables",["p-build"]],["releases","Releases",["p-versions","p-apps","p-legacy"]],["stage","Stage",["p-stage"]],["activity","Activity",["p-shipped","p-timeline","p-note"]],["knowledge","Knowledge",["p-space-head","p-space-docs","p-space-repo","p-space-adrs","p-space-changelog","p-space-plans","p-space-lessons","p-space-sessions","p-space-outcomes","p-space-notes","p-space-work"]],["departments","Departments",["p-departments"]]];
@@ -394,7 +339,7 @@ const RECORD_ARGS = ["projects", "reports"];
 // A record page an older link named with no word (`#sessions/<id>`, before a session's page sat
 // under `sessions/` so an id named like an inner tab still opens): any other arg is its id.
 const BARE_PAGES = { sessions: "sessions" };
-// A route's inner tab: `#costs/models` keeps its arg; a section (an old link, or a moved one) becomes
+// A route's inner tab: `#costs/tokens` keeps its arg; a section (an old link, or a moved one) becomes
 // its inner tab's arg with the section left to scroll to; anything else is the first inner tab.
 function innerRoute(r) {
   const g = INNER_TABS[r.tab];
@@ -413,7 +358,28 @@ function innerRoute(r) {
   if (bare) return { ...r, arg: pages[bare], page: bare + "/" + r.arg };
   return { ...r, arg: RECORD_ARGS.includes(r.tab) ? r.arg : "" };
 }
-const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || TAB_NAMES[0]);
+// The host's site (the page's `kb-site` meta, assets.rs `index_for`): `site` is its id, `origins`
+// every site's origin. None when there is no site list, and every tab then shows on this host.
+const SITE = (() => {
+  try { return JSON.parse(document.querySelector('meta[name="kb-site"]')?.content || "null"); } catch (e) { return null; }
+})();
+// The site's name as the server wrote it in <title> (assets.rs `page`), read before setTab
+// prefixes the open tab's.
+const SITE_NAME = (document.title || "").trim();
+// The tab a bare address opens: the first of this site's tabs.
+const HOME_TAB = (SITE && TAB_NAMES.find((n) => TAB_SITE[n] === SITE.site)) || TAB_NAMES[0];
+const tabOf = (name) => (TAB_NAMES.includes(name) ? name : RETIRED_TABS[name] || HOME_TAB);
+// Another site's tab goes to the host that has it, the address as typed (that host's own router
+// resolves a retired name or a moved section). Returns false when this host serves the tab, or the
+// other site's origin is unknown, so a tab never has nowhere to open. A tab whose origin is this
+// page's own is served here too: leaving for it would reload this page forever (ar-7550).
+function leaveFor(tab, replace, hash = location.hash) {
+  const to = SITE && SITE.origins && SITE.origins[TAB_SITE[tab]];
+  if (!to || TAB_SITE[tab] === SITE.site || to === location.origin) return false;
+  const url = to + "/" + hash;
+  if (replace) location.replace(url); else location.assign(url);
+  return true;
+}
 // The open tab's section anchors. Ids repeat across boards (Queue and Costs both have
 // sec-table) and a hidden board keeps its HTML, so a lookup stays on the board that shows.
 const tabAnchors = () => [...($(st.tab)?.querySelectorAll('[id^="sec-"]') || [])];
@@ -459,6 +425,12 @@ function seekSection() {
 // (`#daily/status/inbox`) or the project a `#p:` link opens (`#projects/notes-cockpit`).
 // The retired `#outbox` is Daily's outbox (`#daily/outbox`); `#focus/<note>` is `#daily/<note>`.
 // After a `?` is the tab's own view state, so a view can be linked (`#sessions/runners?rs=failed`).
+// The link's own query, then each `key=value` of the moved name's view whose key it lacks.
+function movedQuery(query, view = "") {
+  const has = new URLSearchParams(query);
+  const add = view.split("&").filter((kv) => kv && !has.has(kv.split("=")[0]));
+  return [query, ...add].filter(Boolean).join("&");
+}
 function route(hash) {
   const [h, q = ""] = String(hash || "").replace(/^#/, "").split(/\?(.*)/s);
   let query = q;
@@ -468,9 +440,10 @@ function route(hash) {
   try { arg = decodeURIComponent(arg); } catch (e) { /* keep it as typed */ }
   if (name === "outbox" && !arg) arg = "outbox";
   // A section that left its tab keeps the query as written: it is that section's view, not the
-  // retired tab's table (`#fleet/tokens?q=x` is Costs' q).
+  // retired tab's table (`#fleet/tokens?q=x` is Costs' q). Its chip or search is added under any
+  // key the link does not set (`#flow/pr?q=x` is on a PR, searched).
   const moved = MOVED[name + "/" + arg.toLowerCase()];
-  if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: query || moved[2] || "", section: moved[1] });
+  if (moved) return innerRoute({ name, tab: moved[0], arg: "", query: movedQuery(query, moved[2]), section: moved[1] });
   const old = Object.hasOwn(RETIRED_TAB_PAGES, name) ? RETIRED_TAB_PAGES[name] : null;
   if (old && query) {
     // The retired tab's table keeps its view under the prefix it has on its new tab.
@@ -510,11 +483,11 @@ const innerStrip = (tab, flagged, counts) => stripHtml(INNER_TABS[tab].tabs, inn
 // A strip's html: `tabs` are [id, title, sections] (an INNER_TABS or PROJECT_PAGE list), `on` the
 // open id, `attr` the data- key its buttons carry (itab, or ptab on a project's page, pdept for
 // its department chips). A count comes from `flagged` (section ids) or from `counts` by id, and
-// shows only above zero.
+// shows only above zero, and its button's title says what it counts.
 function stripHtml(tabs, on, attr, flagged, counts) {
-  return `<div class="seg fseg istrip" role="tablist">` + tabs.map(([id, title, secs]) => {
+  return `<div class="seg fseg istrip kb-scroll" role="tablist">` + tabs.map(([id, title, secs]) => {
     const n = (counts && counts[id]) || secs.filter((s) => (flagged || []).includes(s)).length;
-    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}">${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
+    return `<button role="tab" data-${attr}="${id}" class="${id === on ? "on" : ""}" aria-selected="${id === on}" tabindex="${id === on ? 0 : -1}"${n ? ` title="${n} ${n === 1 ? "needs" : "need"} a look"` : ""}>${title}${n ? ` <span class="pill warn">${n}</span>` : ""}</button>`;
   }).join("") + `</div>`;
 }
 // Mark strip button `id` open among the `attr` buttons inside `root`, for a strip that flips in place.
@@ -572,25 +545,35 @@ function setTab(t, arg, query, page) {
   // A record open on it (a session's id) brings back the inner tab holding it.
   if (INNER_TABS[t]) lastInner[t] = !st.arg || INNER_TABS[t].tabs.some((x) => x[0] === st.arg) ? st.arg : innerOf(t, st.arg)[0];
   st.views[t] = query ?? st.views[t] ?? "";
+  // A button or link that opens another site's tab without a hash change goes to that host.
+  if (leaveFor(t, false, urlFrag())) return;
   // The open tab carries aria-current; web-kit's <kb-shell> marks it and names it on the bar.
   for (const n of TAB_NAMES) {
     if (t === n) $("tab-" + n).setAttribute("aria-current", "page");
     else $("tab-" + n).removeAttribute("aria-current");
     if (n !== "sessions") $(n).hidden = t !== n;
   }
+  // The browser tab reads "<Tab> - <Site>": the button's name as <kb-shell> reads it. A blank
+  // part is left out, so an empty site title never leaves a dangling " - ".
+  const b = $("tab-" + t), name = b && (b.dataset.title || b.firstChild?.textContent || "").trim();
+  document.title = [name, SITE_NAME].filter(Boolean).join(" - ");
   $("detail").hidden = t !== "sessions";
+  abPrune();
   drawnReset();
   if (TABS[t]) TABS[t].show();
   drawnCheck();
   showUrl();
 }
-function showUrl() {
+function urlFrag() {
   const t = st.tab, q = st.views[t];
   // A page's id is one segment whatever it holds: `#infra/machines/<id>`.
   const at = st.page ? st.page.indexOf("/") : -1;
   const segs = st.page ? [st.page.slice(0, at), st.page.slice(at + 1)] : st.arg ? st.arg.split("/") : [];
-  const frag = (segs.length ? "#" + t + "/" + segs.map(encodeURIComponent).join("/") : "#" + t) + (q ? "?" + q : "");
-  try { history.replaceState(null, "", t === TAB_NAMES[0] && !st.arg && !q ? location.pathname : frag); } catch (e) { /* not fatal */ }
+  return (segs.length ? "#" + t + "/" + segs.map(encodeURIComponent).join("/") : "#" + t) + (q ? "?" + q : "");
+}
+function showUrl() {
+  const t = st.tab, q = st.views[t];
+  try { history.replaceState(null, "", t === HOME_TAB && !st.arg && !q ? location.pathname : urlFrag()); } catch (e) { /* not fatal */ }
 }
 // The open tab's view state changed: the URL follows it without a history entry.
 function setQuery(q) {
@@ -601,8 +584,9 @@ for (const n of TAB_NAMES) $("tab-" + n).onclick = () => setTab(n);
 
 // The live line beside the dot, the worst of: the event stream is down (since when, and a Retry),
 // the page is catching up after a drop or a hidden spell, or the server could not watch some
-// paths (the user's inotify limit, usually; it retries). Nothing to say hides it.
-const conn = { open: false, down: 0, catching: false, retrying: false, off: [], html: "" };
+// paths (the user's inotify limit, usually; it retries). Nothing to say hides it. `lost` is why the
+// last frame was not read, said while the page catches up from it.
+const conn = { open: false, down: 0, catching: false, retrying: false, off: [], html: "", lost: "" };
 function showConn() {
   const off = conn.off, el = $("live-off");
   $("conn").classList.toggle("live", conn.open && !conn.down);
@@ -612,7 +596,7 @@ function showConn() {
   el.hidden = !conn.down && !conn.catching && !off.length;
   el.title = conn.down ? "" : off.join("\n");
   const html = conn.down ? `offline since ${clock(conn.down)} <button class="btn sm" id="live-retry"${conn.retrying ? " disabled>Retrying" : ">Retry"}</button>`
-    : conn.catching ? "catching up"
+    : conn.catching ? (conn.lost ? `update not read (${esc(conn.lost)}), catching up` : "catching up")
     : off.length ? "live updates off, reload to refresh" : "";
   // Only a change redraws, so an event landing mid-click never swaps the Retry button out.
   if (html !== conn.html) el.innerHTML = conn.html = html;
@@ -625,7 +609,7 @@ function showLive(ev) {
 function catchUp(read) {
   conn.catching = true;
   showConn();
-  Promise.resolve(read).then(() => { conn.catching = false; showConn(); });
+  Promise.resolve(read).then(() => { conn.catching = false; conn.lost = ""; showConn(); });
 }
 
 // Returns the sessions read the event started, if any, which a catch-up waits on.
@@ -685,10 +669,15 @@ function connect() {
     drawnCheck();
   };
   es.onerror = () => { Object.assign(conn, { down: conn.down || Date.now(), retrying: false }); showConn(); };
+  // A frame that does not parse is an event lost: the line says so and the page reads everything
+  // again, as after a drop, rather than throw and miss it without a word.
   es.onmessage = (m) => {
-    const ev = JSON.parse(m.data);
+    let ev;
+    try { ev = JSON.parse(m.data); } catch (e) { ev = { lost: e.message }; }
     if (ev.kind === "live") { showLive(ev); return; }
     if (document.hidden) { behind = true; return; }
+    // A frame that did not parse: say so, and read everything again in place of what it carried.
+    if (ev.lost) { conn.lost = ev.lost; catchUp(dispatch({ kind: "resync" })); return; }
     dispatch(ev);
   };
 }
@@ -696,6 +685,7 @@ function connect() {
 // Back and Forward, and every in-app link, change the fragment; show what it names.
 window.addEventListener("hashchange", () => {
   const r = route(location.hash);
+  if (leaveFor(r.tab, false)) return;
   if (r.section) st.section = r.section;
   if (r.tab !== st.tab || r.arg !== st.arg || (r.page || "") !== st.page || r.query !== (st.views[r.tab] ?? "")) setTab(r.tab, r.arg, r.query, r.page);
 });
@@ -703,6 +693,7 @@ window.addEventListener("hashchange", () => {
 // Every script has run by now (they sit at the end of <body>), so every tab is registered.
 document.addEventListener("DOMContentLoaded", () => {
   const r = route(location.hash);
+  if (leaveFor(r.tab, true)) return;
   if (RETIRED_TABS[r.name]) st.section = r.name;
   if (r.section) st.section = r.section;
   setTab(r.tab, r.arg, r.query, r.page);

@@ -46,8 +46,9 @@ exit 0
 EOF
   chmod +x "$SANDBOX/bin/getent"
 
-  # This host holds the fleet lease unless a test says otherwise (FLEET_LEASE_RC).
-  printf '#!/usr/bin/env bash\n[ "$1" = held ] && exit "${FLEET_LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"
+  # This host holds the fleet lease unless a test says otherwise (FLEET_LEASE_RC), and Sentinel's
+  # (FLEET_LEASE_SENTINEL_RC).
+  printf '#!/usr/bin/env bash\n[ "$1 $2 $3" = "held --lane sentinel" ] && exit "${FLEET_LEASE_SENTINEL_RC:-0}"\n[ "$1" = held ] && exit "${FLEET_LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"
   chmod +x "$SANDBOX/bin/fleet-lease"
 
   # Stubbed so the host's own hub never reads the host's Prometheus into a test.
@@ -63,10 +64,10 @@ EOF
   printf '1789000000' > "$WATCH_STATE_DIR/skill-drift.since"
 }
 
-# The hub stub answers `hub bar --json` from $NOTES_FIXTURE/bar.json (none: it fails); every other call,
-# `hub phone --json` here, runs the body a test gives.
+# The hub stub answers `hub bar --json` and `hub projects --json` from $NOTES_FIXTURE/<verb>.json (none: it
+# fails), logging each run to <verb>.runs; every other call, `hub phone --json` here, runs the body a test gives.
 overview_stub() {
-  printf '#!/usr/bin/env bash\nif [ "$1" = bar ]; then echo x >> "$NOTES_FIXTURE/bar.runs"; cat "$NOTES_FIXTURE/bar.json" 2>/dev/null; exit; fi\n%s\n' "$1" > "$SANDBOX/bin/hub"
+  printf '#!/usr/bin/env bash\ncase "$1" in bar|projects) echo x >> "$NOTES_FIXTURE/$1.runs"; cat "$NOTES_FIXTURE/$1.json" 2>/dev/null; exit ;; esac\n%s\n' "$1" > "$SANDBOX/bin/hub"
   chmod +x "$SANDBOX/bin/hub"
 }
 
@@ -93,6 +94,14 @@ STUB
 }
 
 payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:-$PUBLOG}" | tail -1; }
+
+# age_reads <id> <when>: summary/<id>'s last read, its reader's last start and its last send, each dated <when>.
+age_reads() {
+  local f
+  for f in "read/agents%testhost%summary%$1" "read/agents%testhost%summary%$1.lock" "sent/agents%testhost%summary%$1"; do
+    if [ -e "$HOME/.local/state/agent-mqtt/$f" ]; then touch -d "$2" "$HOME/.local/state/agent-mqtt/$f"; fi
+  done
+}
 
 @test "unconfigured: no broker host means no output and no broker call" {
   unset AGENT_MQTT_HOST
@@ -170,6 +179,39 @@ payload() { awk -F'\t' -v t="$1" '$1 == t { sub(/^[^\t]*\t/, ""); print }' "${2:
   assert_equal "$(jq -c '[.state, .runnable_urgent]' <<< "$p")" '[3,1]'
   c="$(payload homeassistant/sensor/agent_testhost_summary_dispatch/config)"
   assert_equal "$(jq -r .name <<< "$c")" 'Dispatch queue'
+}
+
+# A machine Sentinel left keeps the watch states it last wrote; republished, they read as live reds
+# (razer-laptop, 2026-12-02). Off Sentinel's lease none are sent, and the ones sent before are retracted.
+@test "a machine that does not hold Sentinel's lease sends no watches and retracts the ones it sent" {
+  "$PUB" --quiet
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/watch/skill_drift)")" TRIP
+  : > "$PUBLOG"
+  FLEET_LEASE_SENTINEL_RC=1 run "$PUB" --quiet
+  assert_success
+  grep -qxF "agents/testhost/watch/skill_drift"$'\t' "$PUBLOG"
+  grep -qxF "homeassistant/sensor/agent_testhost_watch_skill_drift/config"$'\t' "$PUBLOG"
+  # The runners still go out: only the watch states follow Sentinel.
+  : > "$PUBLOG"
+  FLEET_LEASE_SENTINEL_RC=1 run "$PUB" --full --quiet
+  run grep -q "/watch/" "$PUBLOG"
+  assert_failure
+  grep -q "^agents/testhost/runner/alpha"$'\t' "$PUBLOG"
+}
+
+# A machine with no lease record yet (rc 2), or whose fleet-lease is missing or broken (127), cannot
+# tell whether it runs Sentinel, so it keeps the watch states it sent instead of clearing every watch
+# entity until its next renew.
+@test "a machine that knows no holder of Sentinel's lease keeps the watches it sent" {
+  "$PUB" --quiet
+  for rc in 2 127; do
+    : > "$PUBLOG"
+    FLEET_LEASE_SENTINEL_RC=$rc run "$PUB" --quiet
+    assert_success
+    run grep -q "watch" "$PUBLOG"
+    assert_failure
+    [ -f "$HOME/.local/state/agent-mqtt/sent/agents%testhost%watch%skill_drift" ]
+  done
 }
 
 # ar-4306: a peer that does not hold the lease (its store clone may be days stale) sends no
@@ -458,6 +500,55 @@ sessions_figures() {
   [ "$(cat "$NOTES_FIXTURE/getent.calls")" = 3 ]
 }
 
+# --runner is agentctl's report after a skipped start: the whole snapshot cost about 9s of CPU on every
+# lease-skipped tick of every singleton (ar-7541), and a skip changes one runner's status.
+@test "--runner sends that runner's entity alone: no summary reader runs and nothing is deleted (ar-7541)" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  seed_runner beta
+  seed_status beta idle '' '' 1789700200
+  rm "$AGENTCTL_CONF_DIR/alpha.conf"
+  overview_stub 'echo x >> "$NOTES_FIXTURE/phone.runs"; exit 1'
+  run "$PUB" --quiet --runner beta
+  assert_success
+  assert_equal "$(wc -l < "$PUBLOG")" 2
+  assert_equal "$(jq -r .state <<< "$(payload agents/testhost/runner/beta)")" idle
+  run grep -c '^agents/testhost/runner/alpha'$'\t' "$PUBLOG"
+  assert_output 0
+  [ ! -e "$NOTES_FIXTURE/phone.runs" ]
+  # Negative control: the whole run does read the summaries and delete the runner whose conf went. The first
+  # run's failed hub phone counts as a read inside READER_TTL (ar-7869), so it is dated past that.
+  age_reads overview "2 minutes ago"
+  run "$PUB" --quiet
+  assert_success
+  [ -e "$NOTES_FIXTURE/phone.runs" ]
+  grep -qxF "agents/testhost/runner/alpha"$'\t' "$PUBLOG"
+}
+
+@test "--runner: a runner with no conf sends nothing; a name that is not one is refused" {
+  "$PUB" --quiet
+  : > "$PUBLOG"
+  run "$PUB" --quiet --runner ghost
+  assert_success
+  [ ! -s "$PUBLOG" ]
+  run "$PUB" --quiet --runner '../alpha'
+  assert_failure 2
+  run "$PUB" --quiet --runner
+  assert_failure 2
+  run "$PUB" --quiet --full --runner alpha
+  assert_failure 2
+}
+
+@test "--runner still sends the feed line, so a lease skip on a former holder turns its lease_holder false" {
+  "$PUB" --quiet
+  assert_equal "$(payload agents/testhost/summary/feed)" '{"lease_holder":true}'
+  : > "$PUBLOG"
+  FLEET_LEASE_RC=1 run "$PUB" --quiet --runner alpha
+  assert_success
+  assert_equal "$(wc -l < "$PUBLOG")" 1
+  assert_equal "$(payload agents/testhost/summary/feed)" '{"lease_holder":false}'
+}
+
 @test "dry-run prints the snapshot and never calls the broker" {
   run "$PUB" --dry-run
   assert_success
@@ -546,16 +637,22 @@ sessions_figures() {
 # true only while UNTIL is ahead and the watch is still red, so a lapsed or OK one never hides.
 @test "a watch is quarantined only while its quarantine is in force and it is still red" {
   now=$(date +%s)
-  printf '%s ar-1 %s waits on the provider\n' $(( now + 3600 )) "$now" > "$WATCH_STATE_DIR/skill-drift.quarantine"
+  # the store's quarantine dir, the one record every lease holder reads (ar-7628)
+  export SENTINEL_QUARANTINE="$SANDBOX/quarantine"; mkdir -p "$SENTINEL_QUARANTINE"
+  printf '%s ar-1 %s waits on the provider\n' $(( now + 3600 )) "$now" > "$SENTINEL_QUARANTINE/skill-drift.quarantine"
   seed_watch lapsed TRIP
-  printf '%s ar-1 %s gone\n' $(( now - 60 )) "$now" > "$WATCH_STATE_DIR/lapsed.quarantine"
+  printf '%s ar-1 %s gone\n' $(( now - 60 )) "$now" > "$SENTINEL_QUARANTINE/lapsed.quarantine"
   seed_watch green OK
-  printf '%s ar-1 %s fine\n' $(( now + 3600 )) "$now" > "$WATCH_STATE_DIR/green.quarantine"
+  printf '%s ar-1 %s fine\n' $(( now + 3600 )) "$now" > "$SENTINEL_QUARANTINE/green.quarantine"
+  # a copy left in this machine's watch state is not the record
+  seed_watch local-only TRIP
+  printf '%s ar-1 %s stale\n' $(( now + 3600 )) "$now" > "$WATCH_STATE_DIR/local-only.quarantine"
   run "$PUB" --quiet
   assert_success
   assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/skill_drift)")" true
   assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/lapsed)")" false
   assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/green)")" false
+  assert_equal "$(jq -c .quarantined <<< "$(payload agents/testhost/watch/local_only)")" false
 }
 @test "a scheduled runner whose last run STALLED, or any runner whose state is error, is failed" {
   seed_runner beta
@@ -650,6 +747,7 @@ sessions_figures() {
   assert_success
   [ -z "$(payload agents/testhost/summary/cards)" ]
   cards_stub '{"state": "ok", "rows": []}'
+  age_reads cards "2 minutes ago"   # past READER_TTL, so this run reads the new document
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/cards)" ]
@@ -661,6 +759,7 @@ sessions_figures() {
   assert_success
   [ -z "$(payload agents/testhost/summary/overview)" ]
   overview_stub 'echo "{\"state\": \"ok\"}"'
+  age_reads overview "2 minutes ago"   # past READER_TTL, so this run reads the new document
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/overview)" ]
@@ -675,9 +774,59 @@ sessions_figures() {
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
   assert_equal "$(grep -c '^agents/testhost/summary/overview' "$PUBLOG")" 2
-  touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%overview"
+  age_reads overview "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(jq -r .rows[0] <<< "$(payload agents/testhost/summary/overview)")" h2
+}
+
+# ar-7869: the TTL rode the sent file, which a diff run rewrites only on a change, so an unchanged
+# document was read again by every hook once its first send aged past READER_TTL.
+@test "a reader whose document did not change is not read again inside the TTL (ar-7869)" {
+  overview_stub 'echo x >> "$NOTES_FIXTURE/renders"; echo "{\"state\": \"ok\", \"rows\": [1]}"'
+  "$PUB" --quiet
+  age_reads overview "2 minutes ago"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 2
+  # The second read sent nothing (same payload), so the sent file is still two minutes old.
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 2
+}
+
+# ar-7869: agentctl cuts its publish at 5s with timeout, which kills the process group; a reader
+# killed mid-read was started again by the next hook. The reader now runs in its own session.
+@test "a publish cut off mid-read leaves its reader to land; the next run starts none and takes that read (ar-7869)" {
+  mkfifo "$NOTES_FIXTURE/gate"
+  overview_stub 'echo x >> "$NOTES_FIXTURE/renders"; timeout 20 bash -c '"'"'read -r _ < "$1"'"'"' _ "$NOTES_FIXTURE/gate" || exit 1; echo "{\"state\": \"ok\", \"rows\": [\"late\"]}"'
+  run timeout 3 "$PUB" --quiet
+  assert_failure 124
+  # In flight: a diff run starts no second reader and publishes the rest now.
+  run timeout 10 "$PUB" --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
+  [ -n "$(payload agents/testhost/runner/alpha)" ]
+  [ -z "$(payload agents/testhost/summary/overview)" ]
+  timeout 10 bash -c 'echo go > "$1"' _ "$NOTES_FIXTURE/gate"
+  # A --full run awaits the reader in flight (or finds its read landed) and sends that read.
+  run timeout 15 "$PUB" --full --quiet
+  assert_success
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
+  assert_equal "$(jq -r .rows[0] <<< "$(payload agents/testhost/summary/overview)")" late
+}
+
+# A diff try that died with its unit's cgroup holds later diff runs off for READER_TTL, never the --full
+# run: a held-off --full kept the projects chip on one document for 30m (2026-12-06).
+@test "a start that landed nothing holds diff runs off inside the TTL, not the --full run (ar-7869)" {
+  overview_stub 'echo x >> "$NOTES_FIXTURE/renders"; echo "{\"state\": \"ok\", \"rows\": [1]}"'
+  mkdir -p "$HOME/.local/state/agent-mqtt/read"
+  touch "$HOME/.local/state/agent-mqtt/read/agents%testhost%summary%overview.lock"
+  "$PUB" --quiet
+  [ ! -e "$NOTES_FIXTURE/renders" ]
+  "$PUB" --full --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 1
+  # NEGATIVE CONTROL: a start older than the TTL holds nothing off.
+  age_reads overview "2 minutes ago"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/renders")" 2
 }
 
 # ar-2310: every hook re-ran fleet-dispatch stats (21s at load 6) under the lock, so the --full
@@ -690,7 +839,7 @@ sessions_figures() {
   assert_equal "$(wc -l < "$NOTES_FIXTURE/stats")" 1
   assert_equal "$(grep -c '^agents/testhost/summary/dispatch' "$PUBLOG")" 2
   assert_equal "$(jq -r .runnable <<< "$(payload agents/testhost/summary/dispatch)")" 1
-  touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%dispatch"
+  age_reads dispatch "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(jq -r .runnable <<< "$(payload agents/testhost/summary/dispatch)")" 2
 }
@@ -735,6 +884,7 @@ seed_bar() {
   assert_success
   [ -z "$(payload agents/testhost/summary/bar)" ]
   echo '{"as_of":1}' > "$NOTES_FIXTURE/bar.json"
+  age_reads bar "2 minutes ago"   # past READER_TTL, so this run reads the new document
   run "$PUB" --quiet
   assert_success
   [ -z "$(payload agents/testhost/summary/bar)" ]
@@ -751,7 +901,7 @@ seed_bar() {
   chmod +x "$SANDBOX/bin/hub" "$SANDBOX/bin/fleet-dispatch"
   AGENT_MQTT_READER_TIMEOUT=1 run timeout 15 "$PUB" --full --quiet
   assert_success
-  for t in dispatch overview bar cards; do
+  for t in dispatch overview bar projects cards; do
     assert_equal "$(payload "agents/testhost/summary/$t")" ''
   done
   [ -n "$(payload agents/testhost/runner/alpha)" ]
@@ -764,12 +914,12 @@ seed_bar() {
   sent="$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%overview"
   [ -f "$sent" ]
   overview_stub 'sleep 30 & wait'
-  touch -d "2 minutes ago" "$sent"
+  age_reads overview "2 minutes ago"
   : > "$PUBLOG"
   AGENT_MQTT_READER_TIMEOUT=1 run timeout 15 "$PUB" --full --quiet
   assert_success
   assert_equal "$(jq -r .state <<< "$(payload agents/testhost/summary/overview)")" ok
-  touch -d "20 minutes ago" "$sent"
+  age_reads overview "20 minutes ago"
   : > "$PUBLOG"
   AGENT_MQTT_READER_TIMEOUT=1 run timeout 15 "$PUB" --full --quiet
   assert_success
@@ -784,9 +934,76 @@ seed_bar() {
   "$PUB" --full --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 1
   assert_equal "$(grep -c '^agents/testhost/summary/bar' "$PUBLOG")" 2
-  touch -d "2 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%bar"
+  age_reads bar "2 minutes ago"
   "$PUB" --quiet
   assert_equal "$(wc -l < "$NOTES_FIXTURE/bar.runs")" 2
+}
+
+# ar-7707: `hub projects --json` rides retained on summary/projects, from the lease holder only, read by
+# its --full run alone; each waybar host ran it every minute before.
+seed_projects() {
+  printf '%s\n' '{"cards":[{"name":"web"}],"board_open":12,"errors":[]}' > "$NOTES_FIXTURE/projects.json"
+}
+
+@test "projects: the lease holder sends hub projects' document stamped with as_of on summary/projects, with no HA entity; a peer sends none" {
+  seed_projects
+  run "$PUB" --full --quiet
+  assert_success
+  p="$(payload agents/testhost/summary/projects)"
+  assert_equal "$(jq -r '.cards[0].name, .board_open' <<< "$p" | paste -sd' ')" 'web 12'
+  now="$(date +%s)"
+  (( $(jq -r .as_of <<< "$p") >= now - 60 && $(jq -r .as_of <<< "$p") <= now ))
+  [ -z "$(payload homeassistant/sensor/agent_testhost_summary_projects/config)" ]
+  # NEGATIVE CONTROL: a machine off the lease reads no hub and retracts what it sent.
+  rm -f "$NOTES_FIXTURE/projects.runs"
+  : > "$PUBLOG"
+  FLEET_LEASE_RC=1 run "$PUB" --full --quiet
+  assert_success
+  [ ! -e "$NOTES_FIXTURE/projects.runs" ]
+  grep -qxF "agents/testhost/summary/projects"$'\t' "$PUBLOG"
+}
+
+@test "projects: a failed hub or a document with no cards publishes no topic" {
+  run "$PUB" --full --quiet
+  assert_success
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+  echo '{"board_open":1}' > "$NOTES_FIXTURE/projects.json"
+  run "$PUB" --full --quiet
+  assert_success
+  [ -z "$(payload agents/testhost/summary/projects)" ]
+}
+
+@test "projects: a diff run never reads hub and repeats the last send with its as_of; each --full run reads hub" {
+  seed_projects
+  "$PUB" --full --quiet
+  sent="$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%projects"
+  as_of="$(jq -r .as_of "$sent")"
+  touch -d "5 minutes ago" "$sent"
+  : > "$PUBLOG"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  [ -z "$(grep "^agents/testhost/summary/projects"$'\t' "$PUBLOG")" ]
+  "$PUB" --full --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 2
+  # Every --full run reads hub, even one right after the last; a diff run between them does not hold it off
+  # (2026-12-06: diff runs cut at agentctl's 5s budget stamped a try that held every --full run off hub for 30m).
+  "$PUB" --quiet
+  "$PUB" --full --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 3
+  [ "$(jq -r .as_of <<< "$(payload agents/testhost/summary/projects)")" -ge "$as_of" ]
+}
+
+@test "projects: a diff run retracts a sent document older than EXPIRE_AFTER instead of reading hub" {
+  seed_projects
+  "$PUB" --full --quiet
+  touch -d "20 minutes ago" "$HOME/.local/state/agent-mqtt/sent/agents%testhost%summary%projects"
+  : > "$PUBLOG"
+  "$PUB" --quiet
+  assert_equal "$(wc -l < "$NOTES_FIXTURE/projects.runs")" 1
+  grep -qxF "agents/testhost/summary/projects"$'\t' "$PUBLOG"
+  # NEGATIVE CONTROL: the next --full run reads hub and sends the document again.
+  "$PUB" --full --quiet
+  assert_equal "$(jq -r '.cards[0].name' <<< "$(payload agents/testhost/summary/projects)")" web
 }
 
 # ar-3920: summary/feed says whether this host holds the fleet lease, so home-config's AgentFeedFrozen

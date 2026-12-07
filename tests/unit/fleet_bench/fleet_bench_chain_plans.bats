@@ -95,15 +95,6 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r '.routes_unresolved["7d"]' <<<"$output")" 1
 }
 
-@test "chain: admission_held is the queue's held automated adds over 7 days, ? when admission cannot be read" {
-  chain_fixture
-  BENCH_ADMISSION_CMD="echo {\"held_7d\":4}" run "$SUBJECT" chain --json
-  assert_success
-  assert_equal "$(jq -r '.admission_held["7d"]' <<<"$output")" 4
-  BENCH_ADMISSION_CMD=false run "$SUBJECT" chain --json
-  assert_equal "$(jq -r '.admission_held["7d"]' <<<"$output")" null
-}
-
 @test "chain: plans_unqueued counts an approved plan with open phases and no session or item; unreadable sessions read ?" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
@@ -152,7 +143,7 @@ bats_require_minimum_version 1.5.0
   assert_equal "$(jq -r '.plans_unqueued["7d"]' <<<"$output")" null
 }
 
-@test "chain: plans_unqueued past its bound names reconcile_plans switched off in the dispatch conf, and only then (ar-6523)" {
+@test "chain: plans_unqueued leaves out every plan while reconcile_plans is switched off, and the table names them (ar-6523)" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf"
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
@@ -163,26 +154,55 @@ bats_require_minimum_version 1.5.0
   chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
   printf '# off while intake is held\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
   run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_failure 1
-  assert_line --partial 'plans_unqueued 1 (max 0)'
-  assert_line "plans_unqueued: reconcile_plans is off (DISPATCH_PLAN_RECONCILE=0 in fleet-dispatch.conf), so nothing files these plans; turning it back on is the human's call"
+  assert_success
   run "$SUBJECT" chain
-  assert_line --partial 'plans_unqueued: reconcile_plans is off'
-  # NEGATIVE CONTROL: with reconcile_plans on, the trip is a link that broke and names no switch; the first
-  # line of a repeated key is the one dispatch runs with (dispatch_conf_load), so a later 0 is not read
-  printf 'DISPATCH_PLAN_RECONCILE=1\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_failure 1
-  refute_output --partial 'reconcile_plans is off'
+  assert_line "plans_unqueued: leaves out 1 plans while reconcile_plans is off (DISPATCH_PLAN_RECONCILE=0 in fleet-dispatch.conf); turning it back on is the human's call: open.md"
   # reconcile_plans runs only on 1, so any other value is off
   printf "DISPATCH_PLAN_RECONCILE='no'\n" > "$BENCH_DISPATCH_CONF"
-  run "$SUBJECT" chain --check --kpi plans_unqueued
-  assert_line --partial 'reconcile_plans is off (DISPATCH_PLAN_RECONCILE=no in fleet-dispatch.conf)'
-  # nothing past, nothing said, the switch off or not (the counts are a cached snapshot; the bound is graded live)
-  printf '%s\n' plans_unqueued_max=1 >> "$KPI_THRESHOLDS"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
   run "$SUBJECT" chain --check --kpi plans_unqueued
   assert_success
-  refute_output --partial 'reconcile_plans is off'
+  # NEGATIVE CONTROL: with reconcile_plans on, a plan it did not file is a link that broke: counted, no plan left out;
+  # the first line of a repeated key is the one dispatch runs with (dispatch_conf_load), so a later 0 is not read
+  printf 'DISPATCH_PLAN_RECONCILE=1\nDISPATCH_PLAN_RECONCILE=0\n' > "$BENCH_DISPATCH_CONF"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  assert_output 'plans_unqueued 1 (max 0)'
+  run "$SUBJECT" chain
+  refute_output --partial 'leaves out'
+}
+
+@test "chain: plans_unqueued leaves out a plan reconcile_plans left for another day, and names it; a record older than yesterday holds nothing (ar-6523)" {
+  chain_fixture
+  export PLAN_LEDGER="$SANDBOX/approved.jsonl" BENCH_DISPATCH_CONF="$SANDBOX/fleet-dispatch.conf" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
+  printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"
+  printf 'DISPATCH_PLAN_RECONCILE=1\n' > "$BENCH_DISPATCH_CONF"
+  for p in waits huge; do
+    printf '## Phases\n\n- [ ] one\n- [ ] two\n' > "$SANDBOX/$p.md"
+    jq -nc --arg p "$SANDBOX/$p.md" --argjson e "$(date +%s)" '{epoch: $e, plan: $p, project: "game", session: "gone"}' >> "$PLAN_LEDGER"
+  done
+  printf '#!/usr/bin/env bash\necho some-other-session\n' > "$SANDBOX/bin/agent-ask"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$SANDBOX/bin/agent-queue"
+  chmod +x "$SANDBOX/bin/agent-ask" "$SANDBOX/bin/agent-queue"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+  printf '%s\t%s\tday\n%s\t%s\tbig\n' "$HOME/.claude/plans/waits.md" "$(date +%F)" "$SANDBOX/huge.md" "$(date +%F)" > "$FLEET_DISPATCH_DIR/plans-held"
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_success
+  run "$SUBJECT" chain
+  assert_line "plans_unqueued: leaves out 1 plans reconcile_plans left for another day (DISPATCH_PLAN_RECONCILE_DAY): waits.md"
+  assert_line "plans_unqueued: leaves out 1 plans with more open phases than a whole DISPATCH_PLAN_RECONCILE_DAY, which file only by hand (agent-queue add --plan): huge.md"
+  # yesterday's record holds until the new day's first pass rewrites it, so midnight trips nothing
+  sed -i "s/\t$(date +%F)\t/\t$(date -d yesterday +%F)\t/" "$FLEET_DISPATCH_DIR/plans-held"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_success
+  # NEGATIVE CONTROL: an older record holds nothing, so both count
+  sed -i "s/\t$(date -d yesterday +%F)\t/\t2000-01-01\t/" "$FLEET_DISPATCH_DIR/plans-held"
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  run "$SUBJECT" chain --check --kpi plans_unqueued
+  assert_failure 1
+  assert_output 'plans_unqueued 2 (max 0)'
 }
 
 @test "chain: plans_unqueued counts every orphaned plan, since no daily cap holds a plan's phases" {
@@ -208,7 +228,7 @@ bats_require_minimum_version 1.5.0
 }
 
 # loose_fixture -- chain_fixture plus a ledger plan with one phase still open (a plan whose phases all landed claims no row of its epic, ar-6541), with epic ar-9, a board feed of two open rows
-# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty ingest record
+# (an #of/ar-9 leaf nothing takes, and one the plan's phase takes) and a readable, empty chain event log
 loose_fixture() {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl"
@@ -288,7 +308,7 @@ loose_from_item_fixture() {
   refute [ -n "$(grep -F gone.md <<<"$stderr")" ]
 }
 
-@test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the ingest record cannot be read (P3)" {
+@test "chain: plan_rows_loose counts a row the plan's item filed, and reads ? when the chain event log cannot be read (P3)" {
   loose_fixture
   sed -i '/^epic:/d' "$SANDBOX/done.md"
   printf '#!/usr/bin/env bash\n[ "$1" != list ] || echo %q\nexit 0\n' '{"slug":"item-a","plan":"/x/done.md","row":"ar-90"}' > "$SANDBOX/bin/agent-queue"

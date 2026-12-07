@@ -35,10 +35,13 @@ import sys
 import tomllib
 import unicodedata
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "lib"))
+from agent_store import store_dir  # noqa: E402
+
 CONFIG = os.path.expanduser(os.environ.get("COMMS_CHANNELS", "~/.config/comms-lint/channels.toml"))
 PROSE_CHECK = os.path.expanduser(
     os.environ.get("COMMS_PROSE_CHECK", "~/.claude/skills/de-ai-writing/scripts/check.py"))
-SNAPSHOT_DIR = os.path.expanduser(os.environ.get("COMMS_SNAPSHOT_DIR", "~/.agent/comms"))
+SNAPSHOT_DIR = os.path.expanduser(os.environ.get("COMMS_SNAPSHOT_DIR") or store_dir("comms", write=True))
 SNAPSHOT_MAX_AGE_H = float(os.environ.get("COMMS_SNAPSHOT_MAX_AGE_H", "48"))
 # The buzz target is a KPI threshold, so it has one home: fleet-bench's thresholds file.
 KPI_THRESHOLDS = os.path.expanduser(os.environ.get("KPI_THRESHOLDS", "~/.config/agentctl/kpi-thresholds"))

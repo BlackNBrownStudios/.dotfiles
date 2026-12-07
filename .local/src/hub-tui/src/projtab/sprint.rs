@@ -102,17 +102,10 @@ pub(super) fn sprint(
     let from = out.len();
     out.extend(
         Table {
-            header: vec![
-                "VERSION",
-                "OPENED",
-                "CUT",
-                "COMMITTED",
-                "DELIVERED",
-                "CARRIED",
-                "DROPPED",
-                "INTERRUPTED",
-                "TIMING",
-            ],
+            header: hub_core::project_sprints::PAST_HEADS
+                .iter()
+                .map(|(_, h)| *h)
+                .collect(),
             rows: cells,
             keep: vec![0, 4, 8, 3, 5, 6, 7, 2, 1],
             right: vec![3, 4, 5, 6, 7],
@@ -160,7 +153,7 @@ pub(super) fn across_lines(a: &sprint_page::Across, p: Palette, w: usize) -> Vec
         return out;
     }
     let n = a.heads.len();
-    let head: Vec<Cell> = std::iter::once("AREA")
+    let head: Vec<Cell> = std::iter::once(sprint_page::GROUP_HEAD)
         .chain(a.heads.iter().map(|h| h.version.as_str()))
         .map(|h| cell(h, p.head()))
         .collect();
@@ -252,9 +245,7 @@ pub(super) fn sprint_open(so: &SprintOpen, p: Palette, w: usize) -> OpenLines {
     let seen: Vec<&&SprintRow> = shown.iter().skip(top).take(SPRINT_ROWS).collect();
     let dash = opt_dash;
     let mut t = Table {
-        header: vec![
-            "ID", "TYPE", "SCOPE", "GROUP", "TITLE", "PTS", "OUTCOME", "STATE", "INT",
-        ],
+        header: sprint_page::ROW_HEADS.iter().map(|(_, h)| *h).collect(),
         rows: seen
             .iter()
             .map(|r| {

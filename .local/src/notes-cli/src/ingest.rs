@@ -1,4 +1,4 @@
-//! The ingest record: one JSONL event per line an intake step moved, filed or left, and per
+//! The chain event log: one JSONL event per line an intake step moved, filed or left, and per
 //! row a CLI verb wrote, at `<state_dir>/ingest.jsonl`. It is the one source for "what happened
 //! to this row": `notes log` and the inbox status page read it, and the triager's eval scores
 //! against it. Hand edits never pass through here; vault git history holds those. Runtime
@@ -31,6 +31,12 @@ pub struct Event {
     pub lane: String,
     /// The line's words.
     pub text: String,
+    /// The join key of an intake or row-write event ([`Event::is_intake`]): the line's words folded
+    /// ([`agent_core::lines::fold_line`]), stamped once on write ([`append`]), so a capture, its
+    /// move and its filing join by one field before the line has a row id. Chain steps join by row
+    /// id or item and carry none. [`Event::line_key`] reads it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
     /// The row id it was filed as, or the open row it joined.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub id: Option<String>,
@@ -48,21 +54,22 @@ pub struct Event {
     pub by: String,
     /// Which step of the chain from intake to landed the write is about: `intake` (a line
     /// moved or filed), `backlog` (a verb's write to a row), `queue` (an agent-queue item),
-    /// `dispatch` (fleet-dispatch starting, reaping or settling) or `land` (a merge).
+    /// `dispatch` (fleet-dispatch starting, reaping or settling, or `skipped`: a dispatch gate held a
+    /// row or item back, `why` is `gate=<id>[ judge_call=<hex>]`) or `land` (a merge).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage: Option<String>,
     /// The channel a human's want entered by (`--want`), on the write that stamped `#requested`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub want: Option<String>,
-    /// For a row a hand session filed after its self-check (`why: self-check`): the shortlist ids it
-    /// was shown and named in `--checked` as other work.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub checked: Vec<String>,
     /// For an `added` agent row: its writer, `ptask add --origin`, else the agentctl runner.
     /// [`ORIGIN_STORY`] is a story row, the board's copy of a queue item added already started,
     /// which `notes log --steps` leaves out of the backlog.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub origin: Option<String>,
+    /// For an `added` row: the live agent-queue item whose row it overlaps (`project_tasks::overlap`),
+    /// which the add holds a queued item after or flags on a running one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlaps: Option<String>,
     /// The agent-queue item the write belongs to or names.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub item: Option<String>,
@@ -145,6 +152,15 @@ impl Event {
         self
     }
 
+    /// The words a reader joins this event's line by: the stamped [`Event::key`], else the text
+    /// folded. The fold fallback reads events written before the key (2026-12-07); drop it once
+    /// [`KEEP_DAYS`] have passed, on or after 2026-12-15.
+    pub fn line_key(&self) -> String {
+        self.key
+            .clone()
+            .unwrap_or_else(|| agent_core::lines::fold_line(&self.text))
+    }
+
     /// Whether the inbox page and the board channel read it: intake and row writes, not the
     /// chain steps (promote, queue, dispatch, land) that `notes ingest record --stage` writes.
     pub fn is_intake(&self) -> bool {
@@ -219,40 +235,61 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
     }
 }
 
+/// Append `ev` to the JSONL file `path` as one line, making its directory, and return the file's size
+/// after. One write, so two sessions appending at once cannot interleave within a line. An intake or
+/// row-write event with no [`Event::key`] has it stamped here, so every writer's events carry it.
+pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
+    let keyed;
+    let ev = if ev.key.is_none() && ev.is_intake() {
+        keyed = Event {
+            key: Some(agent_core::lines::fold_line(&ev.text)),
+            ..ev.clone()
+        };
+        &keyed
+    } else {
+        ev
+    };
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut f = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(path)?;
+    let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
+    f.write_all(format!("{line}\n").as_bytes())?;
+    Ok(f.metadata()?.len())
+}
+
 pub fn record(p: &Profile, ev: &Event) {
     let path = path(p);
     let res = (|| -> std::io::Result<()> {
-        if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir)?;
-        }
-        let mut f = fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(&path)?;
-        let line = serde_json::to_string(ev).map_err(std::io::Error::other)?;
-        // One write, so two sessions appending at once cannot interleave within a line.
-        f.write_all(format!("{line}\n").as_bytes())?;
-        if f.metadata()?.len() > MAX_BYTES {
+        let _one_writer = lock(&path)?;
+        if append(&path, ev)? > MAX_BYTES || outlived(&path) {
             prune(&path, PRUNE_TO_BYTES)?;
         }
         Ok(())
     })();
+    // The daily cap counts the fleet's new agent rows from every host's ledger, not this record.
+    crate::gate::ledger_note(p, ev);
     if let Err(e) = res {
         eprintln!("ingest record not written ({}): {e}", path.display());
     }
 }
 
-/// The lines of a fleet worker's record (`input`) this record should take: those of a queue item
-/// that `have` does not hold word for word, and the instant the next read starts from (two hours
-/// before the newest any line of `input` carries).
-/// A line that does not read as an event is skipped; one with no item is the worker's own
-/// intake or board write, which its own notes sync carries.
+/// The lines of a fleet worker's record (`input`) this record should take: every event `have`
+/// does not hold word for word, and the instant the next read starts from (two hours before the
+/// newest any line of `input` carries). A line that does not read as an event is skipped.
+/// A row write with no item counts too: notes sync carries the worker's sheets, never its
+/// record, so fleet-bench dated a row reopened on a worker by its first add (tr-550, ar-6525).
 fn lines_to_import<'a>(
     have: &std::collections::HashSet<&str>,
     input: &'a str,
 ) -> (Vec<&'a str>, Option<String>) {
     let mut newest: Option<(chrono::DateTime<chrono::FixedOffset>, String)> = None;
     let mut take: Vec<&str> = vec![];
+    // A worker's first read, with no cursor, is its whole record: tens of thousands of lines.
+    let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
     for l in input.lines() {
         let Ok(e) = serde_json::from_str::<Event>(l) else {
             continue;
@@ -262,10 +299,7 @@ fn lines_to_import<'a>(
                 newest = Some((at, e.ts.clone()));
             }
         }
-        if e.item.as_deref().is_some_and(|i| !i.is_empty())
-            && !have.contains(l)
-            && !take.contains(&l)
-        {
+        if !have.contains(l) && seen.insert(l) {
             take.push(l);
         }
     }
@@ -278,12 +312,13 @@ fn lines_to_import<'a>(
     (take, cursor)
 }
 
-/// Append the queue-item events of a fleet worker's record that this one lacks: a worker keeps
-/// its own `ingest.jsonl`, so what its sessions did to an item (moved it to done, merged it)
-/// never reached the record the pipeline reads. Returns how many lines it took and the instant the
+/// Append the events of a fleet worker's record that this one lacks: a worker keeps its own
+/// `ingest.jsonl`, so what its sessions did to an item (moved it to done, merged it) or to a
+/// row (added, reopened, moved it) never reached the record the pipeline and fleet-bench read. Returns how many lines it took and the instant the
 /// next read starts from, which the caller hands back to the worker's reader.
 pub fn import(p: &Profile, input: &str) -> std::io::Result<(usize, Option<String>)> {
     let path = path(p);
+    let _one_writer = lock(&path)?;
     let have_text = fs::read_to_string(&path).unwrap_or_default();
     let have: std::collections::HashSet<&str> = have_text.lines().collect();
     let (take, newest) = lines_to_import(&have, input);
@@ -334,6 +369,31 @@ fn prune(path: &std::path::Path, keep_bytes: usize) -> std::io::Result<()> {
         .map(|(_, l)| format!("{l}\n"))
         .collect();
     crate::md::write_atomic(path, &kept).map_err(std::io::Error::other)
+}
+
+/// The lock every writer of the record holds: `record` and `import` around each append, and a prune
+/// around its read and rename, so a line appended between the two is never lost. The age prune
+/// ([`outlived`]) runs that rewrite daily on every machine, where the size one ran rarely (ar-7910).
+fn lock(path: &std::path::Path) -> std::io::Result<crate::md::FileLock> {
+    crate::md::lock_file(&path.with_extension("lock")).map_err(std::io::Error::other)
+}
+
+/// Whether the record's first line is more than a day past [`KEEP_DAYS`], so a prune runs about once
+/// a day on age as well as on size. A worker's own appends never reach [`MAX_BYTES`], so its record
+/// kept every day it ever wrote; once it took the fleet lease, the closes of its worker-era items,
+/// written on the old holder and pruned there, were never in it, and fleet-bench read each as chain
+/// drift for good: 27 on razer-laptop, from 11-18 on 2026-12-07 (ar-7910). After a prune the first
+/// line is the oldest, so it is the one to read.
+fn outlived(path: &std::path::Path) -> bool {
+    use std::io::BufRead;
+    let mut first = String::new();
+    fs::File::open(path)
+        .and_then(|f| std::io::BufReader::new(f).read_line(&mut first))
+        .is_ok_and(|_| {
+            stamp(&first).is_some_and(|t| {
+                t < chrono::Local::now().fixed_offset() - chrono::Duration::days(KEEP_DAYS + 1)
+            })
+        })
 }
 
 /// The `ts` a record line opens with (`{"ts":"<RFC 3339>",...`), any zone.
@@ -490,6 +550,76 @@ pub fn log_line(e: &Event) -> String {
     format!("{at} {}{id} {place}{lane}{by}: {words}{why}", e.action)
 }
 
+/// The events `notes log` prints: this machine's record of `day` or the last `days`, plus the
+/// agent rows other hosts added or filed then ([`crate::gate::ledger_elsewhere`]), oldest first.
+pub(crate) fn log_events(
+    p: &Profile,
+    day: Option<&str>,
+    days: Option<i64>,
+) -> (Vec<Event>, Vec<Reject>) {
+    let today = chrono::Local::now().date_naive();
+    let (mut events, rejects, span) = match day {
+        Some(d) => {
+            let (e, r) = read_day(p, d);
+            let on = chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").ok();
+            (e, r, on.map(|d| (d, d)))
+        }
+        None => {
+            // `--days 0` or less reads nothing, as it always has.
+            let n = days.unwrap_or(1);
+            let (e, r) = read_since(p, n);
+            let span = (n >= 1).then(|| (today - chrono::Duration::days(n - 1), today));
+            (e, r, span)
+        }
+    };
+    if let Some((from, to)) = span {
+        let more = crate::gate::ledger_elsewhere(p, from, to);
+        if !more.is_empty() {
+            // `import` copies a worker's record into this one word for word, and its ledger line
+            // is that same line, so a row import already delivered is held and not added again.
+            // Only the span's lines are hashed: the record keeps a week.
+            let (lo, hi) = (from.to_string(), to.to_string());
+            let text = fs::read_to_string(path(p)).unwrap_or_default();
+            let held: std::collections::HashSet<&str> = text
+                .lines()
+                .filter(|l| l.get(7..17).is_some_and(|d| d >= &lo[..] && d <= &hi[..]))
+                .collect();
+            let before = events.len();
+            events.extend(
+                more.into_iter()
+                    .filter(|(l, _)| !held.contains(l.as_str()))
+                    .map(|(_, e)| e),
+            );
+            if events.len() > before {
+                by_time(&mut events);
+            }
+        }
+    }
+    (events, rejects)
+}
+
+/// Every intake record of `day` the fleet holds: this machine's, plus the agent rows other hosts
+/// added or filed ([`log_events`]). The daily note's Intake reads it, so it agrees with `notes log`.
+pub fn fleet_day(p: &Profile, day: &str) -> Vec<Event> {
+    log_events(p, Some(day), None).0
+}
+
+/// Oldest first, stable: a stamp that does not read takes the one before it, so a malformed line
+/// stays beside its neighbours instead of jumping to the top.
+fn by_time(events: &mut Vec<Event>) {
+    let mut last = None;
+    let mut keyed: Vec<_> = std::mem::take(events)
+        .into_iter()
+        .map(|e| {
+            let at = chrono::DateTime::parse_from_rfc3339(&e.ts).ok().or(last);
+            last = at;
+            (at, e)
+        })
+        .collect();
+    keyed.sort_by_key(|(at, _)| *at);
+    events.extend(keyed.into_iter().map(|(_, e)| e));
+}
+
 /// `notes log`: the events of `day`, or of the last `days`, today when neither is given.
 pub fn log(
     p: &Profile,
@@ -498,11 +628,7 @@ pub fn log(
     filter: &Filter,
     json: bool,
 ) -> anyhow::Result<i32> {
-    let (events, rejects) = match (day, days) {
-        (Some(d), _) => read_day(p, d),
-        (None, Some(n)) => read_since(p, n),
-        (None, None) => read_since(p, 1),
-    };
+    let (events, rejects) = log_events(p, day, days);
     print(events.iter().filter(|e| filter.hits(e)), json)?;
     // A line that does not read has no fields to filter on, so only the unfiltered log has it.
     if json && filter.is_empty() {
@@ -596,7 +722,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn an_import_takes_only_the_item_lines_it_lacks_and_reports_the_newest_instant() {
+    fn an_import_takes_every_line_it_lacks_row_writes_too_and_reports_the_newest_instant() {
         let line = |ts: &str, item: Option<&str>| {
             serde_json::to_string(&Event {
                 ts: ts.to_string(),
@@ -607,17 +733,19 @@ mod tests {
         };
         let held = line("2026-11-23T12:00:00-08:00", Some("a"));
         let new = line("2026-11-23T12:05:00-08:00", Some("a"));
+        // A row write (a reopen, no item) is taken too: the worker's sync carries its sheet, not
+        // this record (tr-550, ar-6525).
         let itemless = line("2026-11-23T12:09:00-08:00", None);
         let input = format!("{held}\n{new}\n{itemless}\nnot json\n");
         let have = std::collections::HashSet::from([held.as_str()]);
         let (take, newest) = lines_to_import(&have, &input);
-        assert_eq!(take, vec![new.as_str()]);
+        assert_eq!(take, vec![new.as_str(), itemless.as_str()]);
         assert_eq!(
             newest.as_deref(),
             Some("2026-11-23T10:09:00.000000000-08:00")
         );
         let (again, _) = lines_to_import(
-            &std::collections::HashSet::from([held.as_str(), new.as_str()]),
+            &std::collections::HashSet::from([held.as_str(), new.as_str(), itemless.as_str()]),
             &input,
         );
         assert!(again.is_empty());
@@ -774,6 +902,7 @@ mod tests {
             got,
             vec![Event {
                 text: "the gun sound is late".into(),
+                key: Some("the gun sound is late".into()),
                 ..ev
             }]
         );
@@ -812,6 +941,45 @@ mod tests {
             fs::read_to_string(path(&p)).unwrap(),
             after,
             "under the target, nothing goes"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_record_a_day_past_keep_days_is_pruned_on_its_next_append_however_small() {
+        let dir = std::env::temp_dir().join(format!("ingest-prune-age-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        fs::create_dir_all(path(&p).parent().unwrap()).unwrap();
+        let line = |days: i64, t: &str| {
+            let mut e = Event::new("item-moved", "ar", "review", t);
+            e.ts = (chrono::Local::now().fixed_offset() - chrono::Duration::hours(days * 24))
+                .to_rfc3339_opts(chrono::SecondsFormat::Secs, false);
+            serde_json::to_string(&e).unwrap() + "\n"
+        };
+        // NEGATIVE CONTROL: a first line inside KEEP_DAYS and a day leaves a small record whole.
+        let young = line(KEEP_DAYS, "edge") + &line(1, "kept");
+        fs::write(path(&p), &young).unwrap();
+        assert!(!outlived(&path(&p)));
+        // A worker's record far under MAX_BYTES whose first line is 12 days old: a worker-era move
+        // whose close only the old lease holder wrote (ar-7910).
+        let old = line(12, "worker-era") + &line(1, "kept");
+        fs::write(path(&p), &old).unwrap();
+        assert!(outlived(&path(&p)));
+        record(&p, &Event::new("filed", "outbox", "nc", "new"));
+        let texts: Vec<String> = fs::read_to_string(path(&p))
+            .unwrap()
+            .lines()
+            .map(|l| serde_json::from_str::<Event>(l).unwrap().text)
+            .collect();
+        assert_eq!(
+            texts,
+            ["kept", "new"],
+            "the days past KEEP_DAYS go, the rest stays"
+        );
+        assert!(
+            !outlived(&path(&p)),
+            "a pruned record waits a day for the next"
         );
         let _ = fs::remove_dir_all(&dir);
     }
@@ -921,6 +1089,61 @@ mod tests {
         );
         assert!(read_day(&p, day).1.len() == 1, "the day read keeps it too");
         assert_eq!(all(&p).len(), 1, "callers that want events see only events");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_capture_its_move_its_filing_and_a_row_write_share_one_key_and_a_chain_step_has_none() {
+        let dir = std::env::temp_dir().join(format!("ingest-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let p = crate::config::test_profile(dir.to_str().unwrap());
+        record(
+            &p,
+            &Event::new("added", "outbox", "", "#agent Fix the flaky test #p:ar"),
+        );
+        record(
+            &p,
+            &Event::new("moved", "outbox", "ar", "Fix the flaky test #p:ar"),
+        );
+        record(
+            &p,
+            &Event {
+                id: Some("ar-1".into()),
+                ..Event::new("filed", "ar", "ar", "fix the flaky test")
+            },
+        );
+        record(
+            &p,
+            &Event {
+                id: Some("ar-1".into()),
+                stage: Some("backlog".into()),
+                ..Event::new("refused", "ar", "", "Fix the flaky test")
+            },
+        );
+        record(
+            &p,
+            &Event {
+                stage: Some("queue".into()),
+                ..Event::new("item-added", "ar", "running", "fix the flaky test")
+            },
+        );
+        let evs = all(&p);
+        let keys: Vec<Option<&str>> = evs.iter().map(|e| e.key.as_deref()).collect();
+        assert_eq!(
+            keys,
+            [
+                Some("fix the flaky test"),
+                Some("fix the flaky test"),
+                Some("fix the flaky test"),
+                Some("fix the flaky test"),
+                None
+            ]
+        );
+        assert_eq!(
+            evs[4].line_key(),
+            "fix the flaky test",
+            "an unkeyed event folds its text"
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }

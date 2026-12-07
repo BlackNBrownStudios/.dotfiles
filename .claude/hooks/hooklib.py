@@ -33,6 +33,23 @@ def deny(reason):
 
 
 _STORE = {}
+_WARNED = []
+
+
+def _settings_store(name, write=False):
+    """<settings store>/<name> through agent_store, or None when the helper or its registry cannot be
+    read: the overrides then read as none and a report line is dropped, as for any unreadable file."""
+    lib = os.path.join(os.path.dirname(os.path.realpath(__file__)), "..", "..", ".local", "lib")
+    if lib not in sys.path:
+        sys.path.append(lib)
+    try:
+        import agent_store
+        return os.path.join(agent_store.store_dir("settings", write=write), name)
+    except Exception as e:  # ImportError, or agent_store.StoreError for a registry it cannot read
+        if not _WARNED:
+            _WARNED.append(1)
+            print(f"hooklib: no settings store ({e})", file=sys.stderr)
+        return None
 
 
 def _store():
@@ -40,18 +57,18 @@ def _store():
     if not _STORE:
         home = os.path.expanduser("~")
         reg = os.environ.get("SETTINGS_REGISTRY") or os.path.join(home, ".config/agentctl/settings.json")
-        ov = os.environ.get("SETTINGS_OVERRIDES") or os.path.join(home, ".agent/settings/overrides")
+        ov = os.environ.get("SETTINGS_OVERRIDES") or _settings_store("overrides")
         try:
             with open(reg) as f:
                 rows = {r.get("key"): r for r in json.load(f).get("settings", [])}
         except (OSError, ValueError, AttributeError):
             rows = {}
         try:
-            with open(ov) as f:
+            with open(ov or "") as f:
                 lines = [ln.rstrip("\n").split("|") for ln in f]
         except OSError:
             lines = []
-        _STORE.update(rows=rows, lines=lines, overrides=ov)
+        _STORE.update(rows=rows, lines=lines)
     return _STORE
 
 
@@ -101,7 +118,11 @@ def hook_mode(name):
 def log_would_deny(name, text):
     """One line in hook-report.jsonl beside the overrides: what hook `name` would have denied in report
     mode, kept under its name (a deny is counted from the transcript, which a report never reaches)."""
-    path = os.environ.get("SETTINGS_HOOK_REPORT") or os.path.join(os.path.dirname(_store()["overrides"]), "hook-report.jsonl")
+    ov = os.environ.get("SETTINGS_OVERRIDES")
+    path = (os.environ.get("SETTINGS_HOOK_REPORT") or (ov and os.path.join(os.path.dirname(ov), "hook-report.jsonl"))
+            or _settings_store("hook-report.jsonl", write=True))
+    if not path:
+        return
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         with open(path, "a") as f:

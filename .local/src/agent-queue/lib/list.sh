@@ -11,7 +11,7 @@ cmd_mix() {
   local json='' cfg q s out
   case "${1:-}" in --json) json=1 ;; '') ;; *) die "unknown option: $1" ;; esac
   cfg="$(class_cfg --mix)" || die "$AQ_CLASSES has no class list, a window_days or starve_days that is not whole days inside the window, a lag_places that is not a number of 0 or more, or a class min_live that is not a whole number of 0 or more"
-  q="$(snap_json "$CLASS_JQ $cfg"' as $cfg | [.[] | select(.hold == null) | class_of($cfg.classes)]
+  q="$(snap_json "$CLASS_JQ $cfg"' as $cfg | class_index($cfg.classes) as $ix | [.[] | select(.hold == null) | class_of($ix)]
     | group_by(.) | map({(.[0]): length}) | add // {}' queued)" || die "the queue could not be read"
   s="$(class_started "$cfg")" || die "the started items could not be read"
   out="$(jq -nc --argjson cfg "$cfg" --argjson q "$q" --argjson s "$s" '([$s.window[]] | add // 0) as $total
@@ -47,11 +47,17 @@ cmd_list() {
     queued | running | waiting | review | done) states="$state" ;;
     *) die "--state is queued, running, waiting, review, done, active or all" ;;
   esac
-  # shellcheck disable=SC2086
-  # A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
-  # missing (plans_orphaned) would read every item as gone.
-  local items; items="$(collect $states ${date:+--date "$date"} ${since:+--since "$since"})" || die "could not read the queue"
+  # shellcheck disable=SC2206 # states is a word list
+  local sel=($states ${date:+--date "$date"} ${since:+--since "$since"}) items
   [ -n "$points" ] || [ -n "$json" ] || points=1
+  # A queue that cannot be read is a failure, never an empty list: a reader that acts on what is
+  # missing (plans_orphaned) would read every item as gone. --json alone prints from the listing's own
+  # jq, one item a line: a second jq over a 6-day listing's 7 MB cost 0.2 s (ar-7706).
+  if [ -z "$points" ]; then
+    snap_json "$(order_filter "${sel[@]}") | .[]" "${sel[@]}" || die "could not read the queue"
+    return 0
+  fi
+  items="$(collect "${sel[@]}")" || die "could not read the queue"
   [ -z "$points" ] || items="$(sizing_join "$items")"
   if [ -n "$json" ]; then
     jq -c '.[]' <<<"$items"

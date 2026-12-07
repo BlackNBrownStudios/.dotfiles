@@ -2,7 +2,7 @@
 # This file is SOURCED, never executed.
 #
 # stop-hook-context.sh - where a .claude/hooks/stop-post.d hook gets PROJECT_DIR, PROJECT_NAME and
-# SID, so no hook computes them inline.
+# SID, so no hook computes them inline, and store_dir (agent-store.sh) for the ~/.agent stores.
 #
 #   hook_context <payload>   sets PROJECT_DIR (CLAUDE_PROJECT_DIR, else the cwd) and SID (the
 #                            payload's session_id, empty when there is none or no jq)
@@ -12,6 +12,9 @@
 # The name is its own call because most hooks never use it and resolving it reads the project map.
 # project-name.sh is sourced only when readable: under stow --no-folding a hook can run from a
 # commit that lands before the symlink does, and the basename keeps the hook working until it does.
+
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
 
 hook_context() {
   PROJECT_DIR="${CLAUDE_PROJECT_DIR:-${PWD:-.}}"

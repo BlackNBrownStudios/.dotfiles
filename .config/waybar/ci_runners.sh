@@ -32,22 +32,21 @@ set -u
 here="$(dirname "$(realpath "${BASH_SOURCE[0]}")")"
 # shellcheck source=pango.sh
 . "$here/pango.sh"
-HUB="${HUB:-$HOME/.local/bin/hub}"
 # Under the module's 60s interval, so a hung read is prom down before the next tick.
 HUB_TIMEOUT=30
 
-fail() { emit "$(paint "$C_RED" 'CI: prom down')" "CI runners: $(pango_esc "$1")" critical; exit 0; }
+prom_down() { emit "$(paint "$C_RED" 'CI: prom down')" "CI runners: $(pango_esc "$1")" critical; exit 0; }
 
 err="$(mktemp)"
 trap 'rm -f "$err"' EXIT
 # stderr apart, so a warning cannot break the JSON and the reason is hub's own last line.
 raw="$(timeout "$HUB_TIMEOUT" "$HUB" ci --json 2>"$err")" || {
   rc=$?
-  [ "$rc" = 124 ] && fail "hub ci: no answer in ${HUB_TIMEOUT}s"
+  [ "$rc" = 124 ] && prom_down "hub ci: no answer in ${HUB_TIMEOUT}s"
   why="$(tail -n 1 "$err")"
-  fail "${why:-hub ci failed}"
+  prom_down "${why:-hub ci failed}"
 }
-jq -e '.glance' <<< "$raw" >/dev/null 2>&1 || fail "hub ci: no glance in its output"
+jq -e '.glance' <<< "$raw" >/dev/null 2>&1 || prom_down "hub ci: no glance in its output"
 
 jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM" --arg lc "$(label_colour)" --argjson hot "$HOT_RATIO" '
   def esc: tostring | gsub("&"; "&amp;") | gsub("<"; "&lt;") | gsub(">"; "&gt;");
@@ -202,4 +201,4 @@ jq -c --arg grn "$C_GRN" --arg yel "$C_YEL" --arg red "$C_RED" --arg dim "$C_DIM
         + "<tt>\($body | join("\n"))</tt>"),
       class: "ok"
     }
-' <<< "$raw" || fail "hub ci: unreadable glance"
+' <<< "$raw" || prom_down "hub ci: unreadable glance"

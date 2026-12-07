@@ -220,29 +220,53 @@ load 'fleet_dispatch_run_harness'
   refute_output --partial 'unplaceable: game'
 }
 
-# ar-5198: on 2026-11-24 razer-laptop sat idle while the workstation ran about 100 sessions, because a pass
-# placed a start here first and sent it to a worker only when this machine's own gate refused it.
-@test "with room here and on the worker, a tie stays here, and the worker takes the start once it has more free room" {
+# ar-5198, ar-7338: on 2026-12-02 razer-laptop read 0 of 15 while the workstation ran 57, because a pass kept
+# a start here whenever this machine had room and a worker's free share did not beat it. Workers fill first.
+@test "workers first: with room here and on the worker, the worker takes the start, whoever has more free room" {
   game_ready
-  WORKER_MAX_LIVE=4 worker '0.5 16 1 90'
-  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
-  # Here: 25 of 25 units free, memory 90% free. The worker: 4 of 4 units, memory 90%. Both are 87 (memory above the floor), so it stays here.
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
-  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
-  assert_not_called 'wt new --host'
-  assert_equal "$(qfield "$(qitem running fix-menu)" host)" ''
-}
-
-@test "with this machine's memory down to 40% free, the worker with more free room takes the start" {
-  game_ready
-  WORKER_MAX_LIVE=4 worker '0.5 16 1 90'
-  printf 'MemTotal: 1000 kB\nMemAvailable: 400 kB\n' > "$DISPATCH_PROC_MEMINFO"
+  # The worker's share is 37 (memory 50% free, 30 of the 80 above the floor), under this machine's 100: it still takes the start.
+  WORKER_MAX_LIVE=4 worker '0.5 16 1 50'
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'started queue item fix-menu on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game"
+  # NEGATIVE CONTROL: the worker full (its one fleet_max_live unit held), the same item starts here.
+  rm "$(qitem running fix-menu)"
+  agent-queue add --project game --slug fix-menu2 --priority high "Fix the menu sides again" >/dev/null
+  WORKER_MAX_LIVE=1 worker '0.5 16 1 50'
+  remote_item busy
+  printf 'game-agent-1\n' > "$NOTES_FIXTURE/tmux.sessions.lab"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started queue item'
+  refute_output --partial 'on razer-laptop'
+}
+
+# The work only this machine can do never reaches a worker, however idle: host_agent names no harness for it,
+# so host_takers lists none, and the item starts here. A needs:cluster item reaches only the tools lease holder.
+@test "workers first: a red, a needs:cluster item and a stacked one stay here; a plain item has a harness for a worker" {
+  run host_agent '{"slug":"fix-menu","project":"game"}'
+  assert_output claude
+  run host_agent '{"slug":"fix-red","project":"game","tags":"red"}'
+  assert_output ''
+  run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
+  assert_output ''
+  # Unless another machine holds the tools lease, the cluster login's (ar-7584).
+  FLEET_LEASE_TOOLS_HOLDER=razer-laptop run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
+  assert_output claude
+  FLEET_LEASE_TOOLS_HOLDER=none run host_agent '{"slug":"fix-cl","project":"game","tags":"needs:cluster"}'
+  assert_output ''
+  # A red that needs that login goes there too: here it could never start (ar-7312, ar-4554).
+  FLEET_LEASE_TOOLS_HOLDER=razer-laptop run host_agent '{"slug":"fix-rcl","project":"game","tags":"red needs:cluster"}'
+  assert_output claude
+  FLEET_LEASE_TOOLS_HOLDER=razer-laptop run host_agent '{"slug":"fix-red","project":"game","tags":"red"}'
+  assert_output ''
+  # With no FLEET_LEASE_TOOLS_HOLDER the sandbox's fleet-lease stub says this machine holds the tools lease: the red stays here.
+  run host_agent '{"slug":"fix-rcl","project":"game","tags":"red needs:cluster"}'
+  assert_output ''
+  run host_agent '{"slug":"fix-st","project":"game","stacked_on":"p1=o/r#7"}'
+  assert_output ''
 }
 
 @test "with room here and no roster, a pass starts here and asks no worker" {
@@ -253,16 +277,6 @@ load 'fleet_dispatch_run_harness'
   assert_called "wt new --server lab --detach -c $SANDBOX/repos/game"
   assert_not_called 'wt new --host'
   assert_not_called 'ssh'
-}
-
-@test "local_share reads the pass's real free units (LOCAL_FREE), never the UNITS_FREE a floor's start overrides" {
-  TARGET=25 LOCAL_FREE=25 UNITS_FREE=2 run local_share
-  full=$output
-  TARGET=25 LOCAL_FREE=25 UNITS_FREE=25 run local_share
-  assert_output "$full"
-  # NEGATIVE CONTROL: spent units lower it.
-  TARGET=25 LOCAL_FREE=5 UNITS_FREE=25 run local_share
-  [ "$output" -lt "$full" ] || fail "5 of 25 free units read $output, not under $full"
 }
 
 @test "room_share is the least of free units, CPU headroom and memory above the floor; an unread memory does not count" {
@@ -276,9 +290,6 @@ load 'fleet_dispatch_run_harness'
   # Memory at the floor leaves none, however many units are free.
   run room_share 8 8 0 16 20
   assert_output 0
-  # Pending load from recent starts counts against the CPU headroom: 2.8 + 5.6 is 8.4.
-  run room_share 8 8 2.8 16 90 5.6
-  assert_output 25
   run room_share 8 8 0 16 -1
   assert_output 100
 }
@@ -407,7 +418,7 @@ load 'fleet_dispatch_run_harness'
   [ ! -e "$snap" ] || fail "a dry pass wrote the hosts snapshot"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
-  assert_equal "$(jq -c '[.[] | {name, max_live}]' "$snap")" '[{"name":"razer-laptop","max_live":1}]'
+  assert_equal "$(jq -c '[.[] | select(.holder | not) | {name, max_live}]' "$snap")" '[{"name":"razer-laptop","max_live":1}]'
   jq -e '.[0].free | type == "number"' "$snap" >/dev/null || fail "the worker's free slots are not a number: $(cat "$snap")"
   # The same rows `hosts --json` prints, so a reader of the file and of the verb agree.
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts --json
@@ -454,22 +465,78 @@ done_on() {
   assert_equal "$(jq -c '.[0].boot' "$snap")" null
 }
 
+# ar-7611: the lease holder is in the roster but no worker, so its bar line read live 24 with no cap, free slots or note.
+@test "the hosts snapshot carries the lease holder's own row: its pace target, free run units, held reason, boot and rate since its tenure" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  export FLEET_HOST=state
+  # The tenure began two days ago: a hostless (holder's own) session started before it ran under the last holder.
+  mkdir -p "$HOME/.agent/.sync"
+  local ten; ten=$(date -u -d '2 days ago' +%s)
+  echo "$ten" > "$HOME/.agent/.sync/since-fleet"
+  local s d="$AGENT_QUEUE_DIR/done/$(date -u +%F)"
+  # h3 names the holder as its host (settle reads that as none) and starts with fractional seconds: both count.
+  done_on h1 '' failed; done_on h2 '' landed; done_on h3 state failed; done_on h0 '' failed; done_on w1 razer-laptop failed
+  for s in h1 h2; do printf 'started: %s\n' "$(date -u -d '1 day ago' +%FT%TZ)" >> "$d/20261202-000000-$s.md"; done
+  printf 'started: %s\n' "$(date -u -d "@$ten" +%FT%T).250Z" >> "$d/20261202-000000-h3.md"
+  printf 'started: %s\n' "$(date -u -d '3 days ago' +%FT%TZ)" >> "$d/20261202-000000-h0.md"
+  snap="$HOME/.local/state/agentctl/dispatch/hosts.json"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  [ -e "$snap" ] || fail "a real pass wrote no hosts snapshot: $output"
+  local hr="$FLEET_DISPATCH_DIR/headroom.json"
+  assert_equal "$(jq -c '[.[] | .name]' "$snap")" '["razer-laptop","state"]'
+  assert_equal "$(jq -c '.[1] | [.holder, .max_live, .free, .why]' "$snap")" "$(jq -c '[true, .max_live, ([.slots_free, 0] | max), (.held // "")]' "$hr")"
+  jq -e '.[1].boot | type == "number"' "$snap" >/dev/null || fail "the holder's boot is not a number: $(cat "$snap")"
+  assert_equal "$(jq -c '.[1].fails' "$snap")" "{\"failed\":2,\"total\":3,\"since\":$ten}"
+  assert_equal "$(jq -c '.[0].fails' "$snap")" '{"failed":1,"total":1}'
+  # No tenure on record: the holder's rate is null, never the whole window guessed as its own.
+  rm "$HOME/.agent/.sync/since-fleet"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_equal "$(jq -c '.[1].fails' "$snap")" null
+}
+
+# ar-7914: while machine_why holds local starts and a worker is open, machine_here_why drops it while
+# remote_open, so headroom held is empty; the holder's row must still name that hold instead of showing none.
+@test "the lease holder's row names its machine hold when headroom held none and machine_why holds local starts" {
+  route_ready
+  acct main:ok
+  worker '2.0 16 1 50'
+  headroom_last() { echo '{"max_live": 50, "slots_free": 34}'; }
+  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  remote_open() { return 0; }
+  local row; row=$(holder_row '{}')
+  assert_equal "$(jq -r .why <<<"$row")" "starts here held: load 28.28 on 28 cores is over the 0.99 pace; workers take them"
+  assert_equal "$(jq -r .holder <<<"$row")" true
+  # With no worker open the row names the hold and never says workers take the starts.
+  remote_open() { return 1; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'starts here held: load 28.28 on 28 cores is over the 0.99 pace'
+  # Negative control: with machine_why empty the why is as before, empty; a gate that held the pass wins over machine_why.
+  machine_why() { :; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" ''
+  headroom_last() { echo '{"max_live": 50, "slots_free": 0, "held": "slots full"}'; }
+  machine_why() { echo "load 28.28 on 28 cores is over the 0.99 pace"; }
+  assert_equal "$(holder_row '{}' | jq -r .why)" 'slots full'
+}
+
 # ar-7271: 2026-12-01 09:58-17:33 this machine's store sat in a merge conflict while passes placed on razer-laptop,
 # whose clone never held those items: 24 read running with no session and 6 slugs got a second active file.
 @test "a worker takes no start while this machine's store has not reached origin, by a pass or by hand; the item stays queued" {
+  # The line names the dispatcher's store, not the worker's (ar-7832).
+  export FLEET_HOST=disp
   project game beta "$SANDBOX/repos/game"
   worker '2.0 16 1 50'
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
   stub store-sync-age 'echo "store sync stuck: a merge conflict with origin has stopped every sync since 2026-12-01 09:58"; exit 1'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" hosts
-  assert_output --partial "razer-laptop: this machine's store has not reached origin (store sync stuck: a merge conflict with origin"
+  assert_output --partial "razer-laptop: the dispatcher disp's store has not reached origin (store sync stuck: a merge conflict with origin"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "an item started on a worker while this store was split: $output"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-menu --host razer-laptop
   assert_failure
-  assert_output --partial "start: razer-laptop: this machine's store has not reached origin"
+  assert_output --partial "start: razer-laptop: the dispatcher disp's store has not reached origin"
   assert_output --partial 'fix-menu stays queued'
   assert_not_called 'wt new'
   [ -n "$(qitem queued fix-menu)" ] || fail "the refused hand start moved the item: $output"
@@ -480,4 +547,46 @@ done_on() {
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_output --partial 'started queue item fix-menu on razer-laptop'
   assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: "
+}
+
+# ar-4554: 2026-12-03 razer-laptop held the lease with no unity-core clone; the workstation took the item,
+# and every start failed on the lease holder's missing checkout for 10h.
+@test "a placed start cuts its worktree on the worker when this machine has no clone of the repo" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  rm -rf "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'no repo to cut a worktree from'
+  assert_output --partial 'started queue item fix-menu on razer-laptop'
+  assert_called "wt new --host razer-laptop --server lab --detach -c $SANDBOX/repos/game :: AGENT_QUEUE_ITEM=fix-menu $LAUNCH_ENV"
+  # Negative control: a local start still needs the checkout here.
+  agent-queue add --project game --slug fix-hud --priority high "Fix the hud" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" start --item fix-hud
+  assert_failure
+  assert_output --partial 'start: no repo to cut a worktree from for game (--cwd)'
+}
+
+# ar-7614: on 2026-12-03 and 12-04 no worker took a unity-core item, so each pass started it on the lease holder
+# (razer-laptop, no unity-core clone), and 60 starts FAILED there.
+@test "an item no worker takes waits when this machine has no checkout of its repo" {
+  project game beta "$SANDBOX/repos/game"
+  worker '2.0 16 1 50'
+  echo "$SANDBOX/repos/game" > "$NOTES_FIXTURE/ssh.missing"
+  rm -rf "$SANDBOX/repos/game"
+  agent-queue add --project game --slug fix-menu --priority high "Fix the menu sides" >/dev/null
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  refute_output --partial 'no repo to cut a worktree from'
+  assert_output --partial "this machine has no checkout of $SANDBOX/repos/game, and no fleet worker with one takes it now"
+  # A hold by design, like a full share: NOOP, never the BLOCKED fleet-liveness reads as a stall.
+  assert_output --partial 'no checkout here for game: '
+  assert_equal "$(outcome)" NOOP
+  assert_not_called 'wt new'
+  [ -n "$(qitem queued fix-menu)" ] || fail "the item left the queue: $output"
+  # Negative control: with the checkout here, the same pass starts it here.
+  mkdir -p "$SANDBOX/repos/game"
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_output --partial 'started queue item fix-menu'
+  assert_called "wt new --server lab --detach -c $SANDBOX/repos/game :: "
 }

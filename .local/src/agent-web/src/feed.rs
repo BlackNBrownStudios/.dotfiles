@@ -21,7 +21,7 @@ const HOURS_DEFAULT: i64 = 24;
 /// A week: the shepherd log's busiest days hold about 1000 entries.
 const HOURS_MAX: i64 = 168;
 /// The event kinds that mean a ledger this section reads was written (`outbox` is also the
-/// ingest record's).
+/// chain event log's).
 const KINDS: [&str; 4] = ["actions", "fleet", "queue", "outbox"];
 /// The backstop for a read no event outdated, should the watcher be down.
 const READ_FOR_SECS: u64 = 15;
@@ -56,8 +56,9 @@ fn shown(g: &Gathered, q: &Q) -> Value {
     json!({ "actions": rows, "counts": g.counts, "errors": g.errors, "table": table })
 }
 
-/// `actions::gather` over the kept queue list (`queue::Cache::items`), so only the ledgers are
-/// read, each Sentinel trip triaged against `reds` (the Alerts tab's cached read).
+/// `actions::window` over the kept queue list (`queue::Cache::items`), so only the ledgers are
+/// read, each Sentinel trip triaged against `reds` (the Alerts tab's cached read). The whole
+/// window, not `gather`'s first `MAX_ACTIONS`: `shown` pages it, so the pager reaches its end.
 fn read(
     span: i64,
     (items, err): (Vec<hub_core::queue::Item>, Option<String>),
@@ -66,7 +67,7 @@ fn read(
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_secs() as i64);
-    let mut g = actions::gather(&actions::Paths::from_env(), now - span, &items);
+    let mut g = actions::window(&actions::Paths::from_env(), now - span, &items);
     g.errors.extend(err);
     actions::triaged(&mut g, Some(reds), &items);
     g

@@ -78,7 +78,8 @@ fn text_with(q: &Queue, v: &QueueView, c: Option<&Result<Candidates, String>>, w
     .join("\n")
 }
 
-/// Three ranked rows: an auto one with a verdict, a held auto one, a human-lane manual one.
+/// Three ranked rows: an auto one with a verdict, a held auto one, a human-lane manual one. The
+/// heading and the fold hold the two agent rows, the agent backlog (`Candidates::backlog`).
 pub fn cands() -> Candidates {
     hub_core::queue::parse_candidates(concat!(
         r##"{"profile":"bnb","project":"shape-city","lane":"agent","key":"bar-17","text":"- [ ] fix the jump arc #high <!-- id:bar-17 -->","why":"due today, #high, beta","auto":true,"verdict":"dispatch","held":false}"##,
@@ -166,7 +167,7 @@ fn the_table_opens_exceptions_first_with_every_column() {
     assert!(done.contains("ok") && done.contains("#812"), "{done}");
     assert!(
             s.contains(
-                "active 4  needs you 1  running 1  on a PR 0  ready 2  done 1  cancelled 0  all 5    5 of 5"
+                "active 4  needs you 1  running 1  on a PR 0  ready 2  stuck 0  done 1  cancelled 0  all 5    5 of 5"
             ),
             "{s}"
         );
@@ -181,12 +182,40 @@ fn the_table_opens_exceptions_first_with_every_column() {
         !open.contains("Landed") && open.contains("Sweep"),
         "it opens on active work, done one chip away\n{open}"
     );
-    assert!(
-        s.contains("4 done since") && s.contains("to PR median 1h35m"),
-        "{s}"
-    );
     let empty = text(&Queue::default(), &QueueView::default(), 120);
     assert!(empty.contains("Nothing in the queue."), "{empty}");
+}
+
+#[test]
+fn each_median_sits_on_the_rail_state_it_measures_not_the_heading() {
+    let q = fixture();
+    let s = text(&q, &all(), 160);
+    assert!(
+        !s.contains("done since") && !s.contains("to PR median"),
+        "{s}"
+    );
+    let rail = Rail::build(Some(&q), None, &stages(), now());
+    let facts = |k: &str| {
+        rail.nodes
+            .iter()
+            .find(|n| n.key == k)
+            .unwrap()
+            .facts
+            .iter()
+            .map(ToString::to_string)
+            .collect::<Vec<_>>()
+            .join("|")
+    };
+    assert!(
+        facts("running").contains("To PR median: 1h35m"),
+        "{}",
+        facts("running")
+    );
+    assert!(
+        facts("queued").contains("Wait median: 12m"),
+        "{}",
+        facts("queued")
+    );
 }
 
 #[test]
@@ -273,11 +302,12 @@ fn f_cycles_the_state_chip_and_the_sort_keys_reorder() {
     press(&mut v, &q, &[], 'j');
     press(&mut v, &q, &[], 'j');
     assert_eq!(v.table.sel, 2);
-    let want: [(&str, &[&str]); 8] = [
+    let want: [(&str, &[&str]); 9] = [
         ("needs you", &["pick-sides"]),
         ("running", &["fix-menu"]),
         ("on a PR", &[]),
         ("ready", &["next-up", "night-sweep"]),
+        ("stuck", &[]),
         ("done", &["landed"]),
         ("cancelled", &[]),
         (
@@ -374,7 +404,7 @@ fn a_done_row_is_selectable_but_cancel_and_priority_refuse_it() {
             "{ch}: {:?}",
             v.said
         );
-        assert!(v.confirm.is_none());
+        assert!(v.menu.is_none());
     }
     // NEGATIVE CONTROL: the same key on an active row acts.
     press(&mut v, &q, &[], 'k');
@@ -454,17 +484,23 @@ fn an_old_section_id_opens_the_table_on_its_chip_and_other_words_search() {
         v.table.view.state, "all",
         "a new request starts from the table's own view, over every row"
     );
-    // agent-web's section ids open their chip; Stuck has none and shows the page as it is.
-    for (id, chip) in [("needs", "needs you"), ("pr", "on a PR"), ("next", "ready")] {
+    // agent-web's old section ids and the one table's chips open that chip.
+    for (id, chip) in [
+        ("needs", "needs you"),
+        ("pr", "on a PR"),
+        ("next", "ready"),
+        ("stuck", "stuck"),
+        ("On a PR", "on a PR"),
+    ] {
         v.open(id);
         assert_eq!(v.table.view.state, chip, "{id}");
     }
-    v.open("stuck");
-    assert!(v.table.is_default());
     v.open("candidates");
     assert!(v.cands_open && v.table.is_default());
-    v.open("table");
-    assert!(v.table.is_default());
+    for page in ["table", "state", "flow"] {
+        v.open(page);
+        assert!(v.table.is_default(), "{page}");
+    }
     v.open("  ");
     assert!(v.table.is_default());
 }
@@ -608,10 +644,8 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
     assert_eq!(v.shown(&q, now()).len(), n);
     let s = text(&q, &v, 120);
     assert!(!s.contains("older"), "{s}");
-    assert!(
-        s.contains(&format!("{n} of {n}")) && s.contains(&format!("done {n}")),
-        "{s}"
-    );
+    // The done chip counts only today's, which hangs on the zone the test runs in.
+    assert!(s.contains(&format!("{n} of {n}")), "{s}");
     let frame = |v: &QueueView, win| {
         page(
             &q,
@@ -651,21 +685,40 @@ fn every_row_the_view_keeps_is_drawn_and_a_frame_formats_one_screen() {
 }
 
 #[test]
-fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
+fn c_asks_for_the_cancel_menu_which_waits_on_y_twice() {
     let q = fixture();
     let mut v = all();
     assert_eq!(v.selected(&q, now()).unwrap().slug, "pick-sides");
-    assert_eq!(press(&mut v, &q, &[], 'c'), Ask::Done);
-    assert_eq!(v.confirm.as_deref(), Some("pick-sides"));
-    assert!(text(&q, &v, 200).contains("Cancel pick-sides?"));
-    assert_eq!(press(&mut v, &q, &[], 'n'), Ask::Done, "n drops it");
-    assert!(v.confirm.is_none());
-    press(&mut v, &q, &[], 'c');
+    assert_eq!(press(&mut v, &q, &[], 'c'), Ask::Menu(Some("item-cancel")));
+    let i = v.selected(&q, now()).unwrap();
+    v.menu = Some(acts::cancel(i, &[]).unwrap());
+    assert!(text(&q, &v, 200).contains("Cancel? This will close this item cancelled"));
+    assert_eq!(press(&mut v, &q, &[], 'y'), Ask::Done, "Cancel asks twice");
+    assert!(text(&q, &v, 200).contains("Sure? Cancel?"));
     assert_eq!(
-        press(&mut v, &q, &[], 'y'),
-        Ask::Cancel("pick-sides".into())
+        press(&mut v, &q, &[], 'n'),
+        Ask::Done,
+        "n goes back to the list"
     );
+    assert_eq!(press(&mut v, &q, &[], 'q'), Ask::Done, "q closes it");
+    assert!(v.menu.is_none());
+    v.menu = Some(acts::cancel(i, &[]).unwrap());
+    press(&mut v, &q, &[], 'y');
+    let Ask::Run(label, crate::actmenu::Run::Table { name, args }) = press(&mut v, &q, &[], 'y')
+    else {
+        panic!("the second y runs it")
+    };
+    assert_eq!(
+        (label.as_str(), name, args["target"].as_str()),
+        ("cancel pick-sides", "item-cancel", "pick-sides")
+    );
+    assert!(v.menu.is_none(), "a run closes the menu");
+}
 
+#[test]
+fn bump_steps_the_selected_item_and_no_action_starts_while_one_runs() {
+    let q = fixture();
+    let mut v = all();
     assert_eq!(
         press(&mut v, &q, &[], '+'),
         Ask::Bump("pick-sides".into(), "urgent")
@@ -700,8 +753,13 @@ fn cancel_waits_on_y_and_bump_steps_the_selected_item() {
     );
 
     v.running = Some("cancel x".into());
-    press(&mut v, &q, &[], 'c');
-    assert!(v.confirm.is_none(), "no second action while one runs");
+    for ch in ['a', 'c', 'H'] {
+        assert_eq!(
+            press(&mut v, &q, &[], ch),
+            Ask::Done,
+            "no second action while one runs"
+        );
+    }
     assert_eq!(press(&mut v, &q, &[], 'o'), Ask::Pass);
     for _ in 0..10 {
         press(&mut v, &q, &[], 'j');
@@ -763,7 +821,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
         ..QueueView::default()
     };
     let s = text_with(&q, &shut, Some(&c), 200);
-    assert!(s.contains("+ CANDIDATES (3, 2 auto)  C opens"), "{s}");
+    assert!(s.contains("+ CANDIDATES (2, 2 auto)  C opens"), "{s}");
     assert!(
         s.find("Sweep").unwrap() < s.find("CANDIDATES").unwrap(),
         "below the queue\n{s}"
@@ -781,7 +839,7 @@ fn candidates_start_open_and_c_folds_them_to_their_counts_below_the_queue() {
     stamped.written = Some(today.and_local_timezone(chrono::Local).unwrap().into());
     let s = text_with(&q, &shut, Some(&Ok(stamped)), 200);
     assert!(
-        s.contains("+ CANDIDATES (3, 2 auto)  as of 08:07  C opens"),
+        s.contains("+ CANDIDATES (2, 2 auto)  as of 08:07  C opens"),
         "{s}"
     );
 }
@@ -793,10 +851,14 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
     let v = QueueView::default();
     let s = text_with(&q, &v, Some(&c), 200);
     assert!(
-        s.contains("- CANDIDATES (3, 2 auto)  C folds, p promotes"),
+        s.contains("- CANDIDATES (2, 2 auto)  C folds, p promotes"),
         "{s}"
     );
-    let (a, b, m) = (line(&s, "bar-17"), line(&s, "ucp-408"), line(&s, "tr-41"));
+    let (a, b) = (line(&s, "bar-17"), line(&s, "ucp-408"));
+    assert!(
+        !s.contains("tr-41"),
+        "the human's own row is not on the agent backlog:\n{s}"
+    );
     assert!(
         a.trim_start().starts_with("1 ") && b.trim_start().starts_with("2 "),
         "{s}"
@@ -810,10 +872,9 @@ fn open_candidates_list_ranked_rows_with_auto_or_man_and_held() {
         "{a}"
     );
     assert!(b.contains("auto held") && !b.contains("unjudged"), "{b}");
-    assert!(m.contains("man ") && !m.contains("held"), "{m}");
 
     let many: Vec<String> = (0..hub_core::queue::CANDIDATES_SHOWN + 5)
-        .map(|i| format!(r#"{{"key":"k-{i}"}}"#))
+        .map(|i| format!(r#"{{"key":"k-{i}","lane":"agent"}}"#))
         .collect();
     let many = hub_core::queue::parse_candidates(&many.join("\n"));
     let s = text_with(&q, &v, Some(&Ok(many)), 200);
@@ -878,7 +939,7 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
     assert!(argv.contains(&"trader".to_string()), "{argv:?}");
     assert!(!argv.contains(&"--agent".to_string()), "{argv:?}");
     assert_eq!(press(&mut v, &q, &c, 'c'), Ask::Done);
-    assert!(v.confirm.is_none(), "c does not cancel a candidate");
+    assert!(v.menu.is_none(), "c does not cancel a candidate");
 
     press(&mut v, &q, &c, 'C');
     assert_eq!(
@@ -892,4 +953,66 @@ fn p_promotes_the_selected_candidate_through_the_boards_start() {
         Ask::Done,
         "no second action while one runs"
     );
+}
+
+#[test]
+fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
+    let mut r = hub_core::flow::Rail {
+        nodes: ["queued", "running", "review", "backlog", "done", "waiting"]
+            .iter()
+            .map(|k| hub_core::flow::Node {
+                key: k.to_string(),
+                label: k.to_string(),
+                count: None,
+                subs: vec![],
+                hot: false,
+                stopped: false,
+                to: None,
+                table: match *k {
+                    "queued" => Some(("flow", "ready", "state")),
+                    "running" => Some(("flow", "running", "state")),
+                    "review" => Some(("flow", "on a PR", "state")),
+                    "backlog" => Some(("flow", "", "candidates")),
+                    "done" => Some(("flow", "done", "state")),
+                    _ => Some(("flow", "running", "state")),
+                }
+                .map(|(tab, state, section)| hub_core::flow::Target {
+                    tab,
+                    state,
+                    section,
+                    only: if *k == "waiting" { "waiting" } else { "" },
+                }),
+                stop: None,
+                question: None,
+                facts: vec![],
+                problems_n: 0,
+                problems: vec![],
+                moves: vec![],
+                said: vec![],
+            })
+            .collect(),
+        ..hub_core::flow::Rail::default()
+    };
+    let mut v = QueueView {
+        cands_open: false,
+        ..QueueView::default()
+    };
+    for (n, chip) in [(1, "running"), (2, "on a PR"), (0, "ready")] {
+        (v.table.sel, v.table.top) = (5, 3);
+        v.follow(hub_core::flow::Pick::Node(&r.nodes[n]));
+        assert_eq!(v.table.view.state, chip);
+        assert_eq!((v.table.sel, v.table.top), (0, 0), "{chip}: at the top");
+    }
+    assert!(!v.cands_open);
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[3]));
+    assert!(v.cands_open, "the backlog opens the candidates");
+    // Done today is the table's own done chip, where Reopen is.
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[4]));
+    assert_eq!(v.table.view.state, "done");
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[5]));
+    assert_eq!(v.table.view.state, "needs you", "waiting is a chip");
+    // NEGATIVE CONTROL: a node with no view on this table leaves its state as it is.
+    r.nodes[0].table = None;
+    v.follow(hub_core::flow::Pick::Node(&r.nodes[0]));
+    assert_eq!(v.table.view.state, "needs you");
 }

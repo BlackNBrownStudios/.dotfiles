@@ -400,6 +400,16 @@ chips_sim() {
   assert_line --index 0 'panel=custom/ci'
 }
 
+@test "a config reload with a dropdown open does not leave every chip's dropdown dead" {
+  # Noctalia drops the destroyed panel's onClose, so its open state outlived it (2026-12-05).
+  run chips_sim 'chip custom/ci' 'chip custom/fleet' 'click custom/ci' settle reload 'hover custom/fleet on' settle show
+  assert_success
+  assert_line --index 0 'panel=custom/fleet'
+  run chips_sim 'chip custom/ci' 'hover custom/ci on' settle reload 'hover custom/ci off' 'hover custom/ci on' settle show
+  assert_success
+  assert_line --index 0 'panel=custom/ci'
+}
+
 @test "a chip with dropdown = false keeps its plain tooltip and opens nothing on hover" {
   run chips_sim 'chip custom/mic nodrop' 'hover custom/mic on' settle show
   assert_success
@@ -442,6 +452,22 @@ print(*bad, sep="\n")
 sys.exit(1 if bad else 0)
 ' "$REPO_ROOT/.config/noctalia/config.toml"
   assert_success
+}
+
+@test "noctalia's work pod is waybar's group/status: the heart, Providers, Needs, then the chain in flow order" {
+  # The two bars show one cluster (plan jsut-vectorized-crown P3); a chain chip added to one
+  # and not the other, or out of the flow.json order hub-core's chain.rs emits, shows here.
+  waybar_ids="$(sed -n '/"group\/status": {/,/\]/p' "$REPO_ROOT/.config/waybar/config.base" | grep -o '"custom/[^"]*"' | tr -d '"')"
+  chain="custom/health custom/providers custom/needs custom/chain-inbox custom/projects custom/chain-queued custom/chain-running custom/ci custom/chain-done"
+  run python3 -c '
+import sys, tomllib
+c = tomllib.load(open(sys.argv[1], "rb"))
+work = next(g for g in c["bar"]["default"]["capsule_group"] if g["id"] == "work")
+print(*(c["widget"][w]["module"] for w in work["members"]))
+' "$REPO_ROOT/.config/noctalia/config.toml"
+  assert_success
+  assert_equal "$output" "$chain"
+  assert_equal "$(echo $waybar_ids)" "$chain"
 }
 
 @test "notify show sends the replace hint and keeps the server id; drop closes it once" {

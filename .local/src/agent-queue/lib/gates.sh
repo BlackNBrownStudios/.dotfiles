@@ -48,8 +48,8 @@ hold_reason() {
 
 # after_status <slug> -> sets AST to what an `after:` waits on: empty while the slug has a live item
 # (queued, running or waiting), else its latest done status. A re-queued slug is work again, whatever
-# done/ holds. A listing answers from its index (index_load, which picks the latest done item as
-# latest_done does); a lone check asks the store.
+# done/ holds. A listing answers from its index (index_load, and done_side for the latest done item, picked as
+# latest_done picks it); a lone check asks the store.
 after_status() {
   AST=""
   if [ -n "${LIST_MEMO_ON-}" ]; then
@@ -112,6 +112,25 @@ add_stacks() {
   if [ -n "${AQ_ITEM_PLAN:-}" ] || [[ " $2 " == *" validate "* ]] || plan_phase_task "$1"; then echo 1; fi
 }
 
+# review_stack <item file> <tags> <after> -> sets HOLD_STACK to "<author>=<PR>" when the item is a validate item whose review_pr:
+# (cmd_validate's add --pr) is open and whose one after: slug, its author, is live or closed ok; else leaves it.
+# It sets rather than prints: hold_for asks it of every item a listing holds, and a fork each cost 1-2 ms (ar-7868).
+# hold_for stacks it there, not on the author's own PRs (stack_pr), which miss it once the author closed on
+# another PR, or name another repo's open PR first. Why: validate-ar-7557-ff81bbf1, on unity-core-playground#3750
+# after ar-7557 closed on home-config#2045, was cut in dotfiles, its project's repo (ar-7583).
+review_stack() {
+  local ref MEMO_V AST
+  local -a a
+  read -ra a <<<"$3"
+  [ -n "$1" ] && [[ " $2 " == *" validate "* ]] && [ "${#a[@]}" -eq 1 ] || return 0
+  ref="$(fm_get "$1" review_pr)"
+  [ -n "$ref" ] || return 0
+  after_status "${a[0]}"
+  case "$AST" in ok | "") ;; *) return 0 ;; esac
+  memo "pr:$ref" pr_state "$ref"
+  [ "$MEMO_V" != OPEN ] || HOLD_STACK="${a[0]}=$ref"
+}
+
 # hold_for <after> <tags> [<file>] [<item file>] -> sets HOLD to hold_reason's answer for these
 # header values, HOLD_DEAD to 1 when that hold can never release (cmd_gate reads it), and
 # HOLD_STACK to "<slug>=<PR>" for each after: slug that is live with an open PR, when the item waiting
@@ -119,12 +138,12 @@ add_stacks() {
 # work in a dead hold; <item file> names it for the stack check alone.
 # gate: aq-hold-for
 hold_for() {
-  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" gnames
+  local after="$1" tags="$2" dep="${4:-${3-}}" tag now stamp nday MEMO_V AST s live="" hold_why
   local -a afters
-  HOLD="" HOLD_DEAD="" HOLD_STACK=""
+  HOLD="" HOLD_DEAD="" HOLD_STACK=""; review_stack "$dep" "$tags" "$after"
   # Every slug in after: must have closed ok. The hold names the slugs still live; a dead one wins,
-  # since it never releases.
-  read -ra afters <<<"$after"
+  # since it never releases. A validate item stacked on the PR it reviews (review_stack) waits on none.
+  read -ra afters <<<"$after"; [ -z "$HOLD_STACK" ] || afters=()
   for s in "${afters[@]}"; do
     after_status "$s"
     case "$AST" in
@@ -175,15 +194,9 @@ hold_for() {
         memo "$tag" ask_pending "${tag#ask:}"
         [ -z "$MEMO_V" ] || { ! ask_dead "$MEMO_V" || HOLD_DEAD=1; HOLD="$tag ($MEMO_V)${HOLD_DEAD:+, dead: that ask is closed and never releases it; settle-after --all sends it back to its row}"; return; } ;;
       hold:?*)
-        memo "$tag" hold_pending "${tag#hold:}"
-        # Held, an item still passes on a grant to its row, epic or plan (item_grant_names): the
-        # hold stands for the rest, so no desk turn is taken either.
-        if [ -n "$MEMO_V" ] && [ -n "${3:-${4-}}" ]; then
-          gnames="$(item_grant_names "${3:-${4-}}")"
-          memo "$tag@$gnames" hold_pending "${tag#hold:}" "$gnames"
-          [ -n "$MEMO_V" ] || continue
-        fi
-        [ -z "$MEMO_V" ] || { HOLD="$tag ($MEMO_V)"; return; }
+        # An item that passes on a grant takes no desk turn either: the hold stands for the rest.
+        hold_tag "$tag" "${3:-${4-}}" || continue
+        [ -z "$hold_why" ] || { HOLD="$tag ($hold_why)"; return; }
         [ -n "${DESK_SCAN-}" ] || desk_wait "${tag#hold:}" "$tags" "${3-}"
         [ -z "$HOLD" ] || return 0 ;;
       # The board form of a gate (at/..., rbw/...) is read by nothing on an item: it holds with the wrong shape of rbw:
@@ -200,7 +213,7 @@ hold_for() {
 }
 
 # gate_queue_tag <board tag> -> sets GQ to the queue tags that gate means (space-separated); returns 1
-# when it is no gate. after/ has none: cmd_gate reads the board for it. An ask/<id> naming no option,
+# when it is no gate. after/ and outbox/ have none: cmd_gate reads the board for them. An ask/<id> naming no option,
 # on an ask that offers some, names them all (check_tags wants them named): any answer releases it.
 # A new kind also goes in notes-cli's GATE_KINDS (project_tasks/filing.rs), or `ptask edit --text` drops it.
 gate_queue_tag() {
@@ -318,10 +331,8 @@ rows_state() {
 
 # A marker reads dropped by the token notes writes (md::is_dropped): `dropped:`.
 rows_state_read() {
-  local -a args=()
   local i st feed lines
-  for i in "$@"; do args+=(--id "$i"); done
-  feed="$(notes board --json "${args[@]}" 2>/dev/null)" && [ -n "$feed" ] || return 1
+  feed="$(board_ids "$@" 2>/dev/null)" && [ -n "$feed" ] || return 1
   lines="$(jq -r '[.rows[]? | select(.id != null)] | group_by(.id)[]
     | map(if .state == "open" or .state == "doing" then "open"
           elif ((.marker // "") | test("(^| )dropped:")) then "dropped"
@@ -332,7 +343,8 @@ rows_state_read() {
 }
 
 # gate [--json] (--all | <tag>...) -- each board gate tag clear, pending (why, in hold_for's words) or
-# dead (it can never clear: take it off the row, or settle what it names), and any other tag none.
+# dead (it can never clear: take it off the row, or settle what it names), and any other tag none. after/ and
+# outbox/<slug> (pending while a follow-up from that item waits in the outbox or an inbox, outbox_gate) are read by cmd_gate itself.
 # after/<row-id> is clear once that row closed done, dead once it was dropped or when no row has that
 # id, pending while it is open or the board cannot be read; a dup-closed row reads as the row it was
 # folded into. One `notes board --json --id` read (rows_state) and one rbw list serve every tag; --all
@@ -404,8 +416,8 @@ cmd_gate() {
       esac
     elif gate_queue_tag "$t"; then
       q="$GQ"
-      # A tag check_tags refuses (a bad time, an ask that can never release) is dead; the rest hold_for answers.
-      if why="$( (check_tags "$q") 2>&1 >/dev/null)"; then
+      # A tag check_tags refuses (a bad time, an ask that can never release) is dead, as a board gate (AQ_BOARD_GATE); the rest hold_for answers.
+      if why="$( (AQ_BOARD_GATE=1 check_tags "$q") 2>&1 >/dev/null)"; then
         hold_for "" "$q"
         why="${HOLD/:/ }"
         if [ -z "$HOLD" ]; then st=clear
@@ -416,14 +428,58 @@ cmd_gate() {
         why="${why#agent-queue: }" st=dead
       fi
     else
-      [ -z "$all" ] || continue
-      st=none
+      outbox_gate "$t" || { [ -z "$all" ] || continue; st=none; }
     fi
     case "$st" in pending | dead) rc=3 ;; esac
     [[ "$t" != hold/?* || "$st" != pending ]] || held+=("$t")
     gate_line "$t" "$st" "$why" "$q" "$stack" ""
   done
   [ -z "$all" ] || [ "${#held[@]}" -eq 0 ] || gate_grants "$board" "${held[@]}"
+  return "$rc"
+}
+
+# outbox_writers <board json> -> the `#from/<writer>` of every line waiting in the outbox or a project's `## Inbox`
+# (the board's `.inbox.lines`, the one count of what waits untriaged), lower-cased, one a line: the writer is the
+# queue item a session's follow-up came from. The state of an #outbox/<slug> gate.
+outbox_writers() {
+  jq -r '.inbox.lines[]? | .raw // "" | [scan("(?i)(?:^|[[:space:]])#from/([A-Za-z0-9._-]+)")[]] | .[] | sub("[.-]+$"; "") | ascii_downcase' <<<"$1" | sort -u
+}
+
+# outbox_gate <tag> -> for an #outbox/<slug> gate, sets st and why (cmd_gate's locals, as is board, read here when not yet)
+# and returns 0: pending while a follow-up from <slug> waits, dead once none does. Returns 1 for any other tag.
+outbox_gate() {
+  local slug="${1#outbox/}"
+  [[ "$1" == outbox/?* ]] || return 1
+  if [ -z "$board" ]; then board="$(notes board --json 2>/dev/null)" || board=""; fi
+  if [ -z "$board" ]; then st=pending why="outbox $slug (notes board --json failed)"
+  elif grep -qxF -- "${slug,,}" < <(outbox_writers "$board"); then st=pending why="outbox $slug (a follow-up from $slug waits in the outbox or an inbox for triage)"
+  else st=dead why="outbox $slug: no line from $slug waits any more; triage filed it and rewrites this gate to #after/<its row> (agent-queue outbox-filed), or it was dropped with no row; take the tag off the row"; fi
+}
+
+# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
+# open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
+# #after/<id> in its place (beside it while another line from <slug> still waits), so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
+cmd_outbox_filed() {
+  local usage="usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]"
+  local slug="${1:?$usage}" ref="${2:?$usage}" prof="" a rc=0 p l i rp
+  shift 2
+  for a in "$@"; do case "$a" in profile=?*) prof="${a#profile=}" ;; *) die "$usage" ;; esac; done
+  [[ "$ref" == ?*:?* && "$slug" =~ ^[A-Za-z0-9._-]+$ ]] || die "$usage"
+  command -v notes >/dev/null || die "outbox-filed: no notes on PATH"
+  local board; board="$(notes ${prof:+--profile "$prof"} board --json 2>/dev/null)" && [ -n "$board" ] || die "outbox-filed: notes board --json failed"
+  # A line from <slug> that still waits keeps the gate: the row waits on it too, and on every row triage files from them.
+  local last=1; ! grep -qxF -- "${slug,,}" < <(outbox_writers "$board") || last=""
+  while IFS=$'\t' read -r p l i rp; do
+    [ -n "$i" ] && [ "$i" != "${ref#*:}" ] || continue
+    local fl=(); [ "$l" = agent ] && fl=(--agent)
+    if notes ${rp:+--profile "$rp"} ptask "$p" "${fl[@]}" tag --add "after/${ref#*:}" ${last:+--remove "outbox/$slug"} "$i" >/dev/null 2>&1; then
+      printf '%s:%s after/%s\n' "$p" "$i" "${ref#*:}"
+    else
+      echo "agent-queue: row $i on $p did not take #after/${ref#*:} for #outbox/$slug: notes ${rp:+--profile $rp }ptask $p ${fl[*]} tag --add after/${ref#*:} ${last:+--remove outbox/$slug }$i" >&2; rc=1
+    fi
+  done < <(jq -r --arg g "outbox/${slug,,}" "$ROW_TAGS_JQ"'.rows[]? | select((.state == "open" or .state == "doing") and .id != null)
+    | select(row_tags | map(ascii_downcase) | index($g)) | "\(.project)\t\(.lane)\t\(.id)\t\(.profile // "")"' <<<"$board")
   return "$rc"
 }
 
@@ -558,23 +614,67 @@ hold_pending() {
   printf '%s\n' "${out#held: "$1" }"
 }
 
+# hold_tag <hold:resource tag> [<item file>] -> sets the caller's hold_why to why agent-hold holds that
+# resource, empty when it is free; returns 1 when it holds but the item passes on a grant to its row,
+# epic or plan (item_grant_names). A hold that grants no name passes none, so its items read no names
+# and ask no check of their own: under a hold on 20 queued items those two forks each cost a listing a
+# second (ar-7706). memo sets the caller's MEMO_V, as in hold_for.
+hold_tag() {
+  local gnames
+  memo "$1" hold_pending "${1#hold:}"
+  hold_why="$MEMO_V"
+  [ -n "$hold_why" ] && [ -n "${2-}" ] || return 0
+  memo "grants:${1#hold:}" hold_grants "${1#hold:}"
+  [ -n "$MEMO_V" ] || return 0
+  gnames="$(item_grant_names "$2")"
+  memo "$1@$gnames" hold_pending "${1#hold:}" "$gnames"
+  hold_why="$MEMO_V"
+  [ -n "$hold_why" ]
+}
+
+# hold_grants <resource> -> the names that agent-hold resource's hold grants (agent-hold grants), or `?`
+# when agent-hold cannot say, so hold_for asks the item's own check as it would for a grant.
+hold_grants() { "$AQ_HOLD" grants "$1" 2>/dev/null || echo "?"; }
+
 # rbw_pending <folder>/<name> <rbw_listing output> -> why that Bitwarden entry still holds an item, or
 # nothing once rbw lists it (folder up to the first /). rbw_listing reads the list: read-only, so it never prompts and never reads a secret: only
 # `rbw unlocked` and `rbw list --fields folder,name`, never get, unlock or sync (Auth-State Safety);
 # rbw-agent's own sync brings a new entry in. Locked, missing or slow rbw (AQ_RBW_TIMEOUT_S, so a hung
-# rbw-agent cannot stall a listing or a dispatch pass) holds, and the list says so. The item that deploys a key
+# rbw-agent cannot stall a listing or a dispatch pass), a tools lease holder that does not answer, or no
+# known holder holds, and the list says so. The item that deploys a key
 # is filed with the ask to add it: keys added to rbw for trader on 2026-11-12 sat undeployed until asked.
 rbw_pending() {
   case "$2" in listed | listed$'\n'*) ;; *) echo "$2"; return ;; esac
   grep -qxF -- "${1%%/*}"$'\t'"${1#*/}" <<<"${2#listed}" || echo "not in rbw yet"
 }
 
-# rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (rbw_pending).
+# rbw_listing -> "listed" then rbw's folder/name list, or why it could not be read (rbw_pending). It reads
+# where the vault is, the tools lease holder (fleet_tools_host): here when this machine holds that lease,
+# else over the one ssh path to it (fleet_host_run), one call for both reads. The fleet lease holder that
+# runs dispatch may have no rbw at all: razer-laptop read every rbw gate as locked, so none could clear (ar-7769).
 rbw_listing() {
-  local out
-  timeout "$AQ_RBW_TIMEOUT_S" "$AQ_RBW" unlocked </dev/null >/dev/null 2>&1 || { echo "rbw locked or missing"; return; }
-  out="$(timeout "$AQ_RBW_TIMEOUT_S" "$AQ_RBW" list --fields folder,name </dev/null 2>/dev/null)" || { echo "rbw list failed"; return; }
-  printf 'listed\n%s\n' "$out"
+  local host out rc=0 at="" script
+  # shellcheck disable=SC2016 # $1 (the rbw) and $2 (the timeout) are the script's own arguments, wherever it runs
+  script='timeout "$2" "$1" unlocked </dev/null >/dev/null 2>&1 || exit 3
+timeout "$2" "$1" list --fields folder,name </dev/null 2>/dev/null || exit 4'
+  # shellcheck source=../lib/fleet-hosts.sh
+  declare -F fleet_tools_host >/dev/null || . "${FLEET_HOSTS_LIB:-$AQ_BIN/../lib/fleet-hosts.sh}"
+  host=$(fleet_tools_host) || { echo "rbw not read: no machine is known to hold the tools lease, where rbw is (fleet-lease status --lease tools)"; return; }
+  if [ -z "$host" ]; then
+    out=$(sh -c "$script" rbw-list "$AQ_RBW" "$AQ_RBW_TIMEOUT_S") || rc=$?
+  else
+    at=" on $host"
+    # The holder's own rbw, from its PATH: AGENT_QUEUE_RBW names a binary on this machine.
+    fleet_host "$host" >/dev/null || { echo "rbw not read: $host, the tools lease holder, is not in the fleet roster ($FLEET_HOSTS_GROUP)"; return; }
+    out=$(fleet_host_run "$host" sh -c "$script" rbw-list rbw "$AQ_RBW_TIMEOUT_S" 2>/dev/null) || rc=$?
+  fi
+  case "$rc" in
+    0) printf 'listed\n%s\n' "$out" ;;
+    3) echo "rbw locked or missing$at" ;;
+    4) echo "rbw list failed$at" ;;
+    255) echo "rbw not read: $host, the tools lease holder, did not answer (ssh exit 255)" ;;
+    *) echo "rbw not read$at (exit $rc)" ;;
+  esac
 }
 
 # ask_pending <id>[=<option>[+<option>]] -> why that agent-ask still holds an item, or nothing once
@@ -584,11 +684,11 @@ rbw_listing() {
 # human's decision (live money, a vendor) is queued behind its ask instead of held by an open
 # session: on 2026-11-06 trader-real-money-plan sat 6h+ refusing to queue phases that would have
 # started on their own. Pending, cancelled, no such ask, an empty answer, an answer naming another
-# option or several, and any other answer to an ask that lists no options all hold. 2026-11-12: three
-# Shape City items failed on free-text answers to e76omL, xTxBqv and zIi8Xc.
+# option or several, any other answer to an ask that lists no options, and free text to a want the ask does not
+# offer all hold. 2026-11-12: three Shape City items failed on free-text answers to e76omL, xTxBqv and zIi8Xc.
 # gate: aq-ask-pending
 ask_pending() {
-  local id="${1%%=*}" want="" f st ans names
+  local id="${1%%=*}" want="" f st ans names o
   [[ "$1" == *=* ]] && want="${1#*=}"
   [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || { echo "not an ask id"; return; }
   # No asks root at all (a host whose asks are not synced) says nothing about this ask: never "no such ask", which is dead.
@@ -602,11 +702,24 @@ ask_pending() {
   # gate does not ask again. 2026-11-23: routine retry and drop asks held 40+ rows on the human.
   [ -n "$want" ] || return 0
   ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
+  # A decision sheet's line or project gate (check_tags, AQ_BOARD_GATE) is no option, so no answer picks it, an answer
+  # opening "project ..." or "line ..." included: answered, it reads dead and fleet-dispatch settle_sheet_line settles it.
+  # Only on an ask whose options leave the word out, as a sheet's do: one that offers it, or offers none, matches as any want.
+  case "${want,,}" in line | project)
+    o="$(ask_options "$id" | awk '{ o = tolower($1); sub(/[.,;:!]$/, "", o); print o }')"
+    [ -z "$o" ] || grep -qxF -- "${want,,}" <<<"$o" || { echo "answered ${ans:-nothing}, not $want"; return; } ;;
+  esac
   case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac
   if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
     # A failed read is no answer naming another option (ask_dead): it holds, and says so.
     names="$(AGENT_ASK_ROOT="$AQ_ASKS" "$AQ_ASK" answer-names "$id" 2>/dev/null)" || { echo "answered $ans, its option unreadable"; return; }
-    [ -n "$names" ] || return 0
+    # Free text releases only a want the ask offers. A want it does not offer (a decision sheet's line, which
+    # fleet-dispatch settle_sheet_line reads line by line) holds for every answer, so it reads dead and is settled.
+    if [ -z "$names" ]; then
+      while IFS= read -r o; do
+        o="${o%% *}"; case "+${want,,}+" in *"+${o%[.,;:!]}+"*) return 0 ;; esac
+      done < <(ask_options "$id" | tr '[:upper:]' '[:lower:]')
+    fi
     case "$names" in *$'\n'*) ;; *) case "+${want,,}+" in *"+${names,,}+"*) return 0 ;; esac ;; esac
   fi
   echo "answered ${ans:-nothing}, not $want"
@@ -815,6 +928,11 @@ check_tags() {
         # With no option named, every answer releases the item, a "stop" among them.
         # A name the ask does not offer can never match an answer, so the item would wait for good.
         # An answer matches on its first word (ask_pending), and a slug may itself contain a +.
+        # A board gate (AQ_BOARD_GATE, gate) names one on purpose: a decision sheet's #ask/<sheet>/line or
+        # /project (fleet-dispatch sheet_open) is the human's while the sheet is pending and reads dead once
+        # answered (ask_pending), when settle_sheet_line settles it. Read here as dead, every row on a pending
+        # sheet was unowned (plan mighty-dawn P14). Any other word on a board gate is still a typo.
+        case "${AQ_BOARD_GATE:-}:${tag##*=}" in 1:line|1:project) continue ;; esac
         opts="$(ask_options "${tag#ask:}")"
         [ -n "$opts" ] || continue
         if [[ "$tag" != *=* ]]; then

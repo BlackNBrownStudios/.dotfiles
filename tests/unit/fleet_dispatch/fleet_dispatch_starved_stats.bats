@@ -121,36 +121,21 @@ load 'main'
   assert_success
 }
 
-# 2026-11-22: an urgent item sat 100 min behind "starved pool:unity" while the probe's last pass named
-# another item's run-floor start, so the gate holding it showed nowhere the watch reads (ar-3172).
-@test "starved names the firing finding that holds each waiting item, an urgent one too, never a starved pool, and unreadable findings" {
+# 2026-12-03: no finding holds a start (ar-7493), so the probe names none, firing or unreadable.
+@test "starved names no finding: a firing finding or unreadable findings hold no item" {
   local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
   queued_item stuck high "$old"
-  queued_item rush urgent "$old"
   acct main:pace
-  # Negative control: no finding fires, so no item carries a gate.
-  findings
-  run cmd_starved
-  assert_failure
-  assert_output --partial "stuck (high, queued $old)"
-  refute_output --partial 'held by finding'
   findings "$(finding starved host)"
   run cmd_starved
   assert_failure
-  assert_output --partial "stuck (high, queued $old, held by finding starved host)"
-  # 2026-12-01: no urgent pass any more (the human: block none): a finding that holds, holds an urgent item too.
-  assert_output --partial "rush (urgent, queued $old, held by finding starved host)"
-  # A starved CI pool holds nothing, scoped to this repo or naming none.
-  findings "$(finding starved pool:unity)" "$(finding starved pool:unity '["game"]' capacity)"
-  run cmd_starved
-  assert_failure
   assert_output --partial "stuck (high, queued $old)"
   refute_output --partial 'held by finding'
-  # Unreadable findings hold every item in a pass, and the probe says so.
   stub fleet-bench 'exit 1'
   run cmd_starved
   assert_failure
-  assert_output --partial "stuck (high, queued $old, findings unreadable, which hold it)"
+  assert_output --partial "stuck (high, queued $old)"
+  refute_output --partial 'findings unreadable'
 }
 
 # 2026-11-10: the same four sat 4h, 2h of it under a dispatch hold that read as "nothing is starved" (ar-1432).
@@ -186,6 +171,47 @@ load 'main'
   assert_output --partial "held by load (load 30.00 on"
   assert_output --partial "the human's urgent items wait on it"
   assert_output --partial 'mine (urgent from the human'
+}
+
+# ar-7870: an urgent row the project share cap holds, while passes start others, reads as a deliberate
+# hold, like agent-hold, so queue-starved stays quiet on it instead of paging the human's own cap.
+@test "starved: an urgent row the project share cap holds is a deliberate hold, not starved" {
+  local old; old=$(date -u -d '-2 hours' +%Y-%m-%dT%H:%M:%SZ)
+  project game beta "$SANDBOX/repos/game"
+  project app beta "$SANDBOX/repos/app"
+  # one started item on each side in the window: game 1 of 2 = 50% against its 30% cap, full
+  agent-queue add --project game --slug h-game-1 "done game" >/dev/null
+  agent-queue move h-game-1 running >/dev/null
+  agent-queue move h-game-1 done --status ok >/dev/null
+  agent-queue add --project app --slug h-app-1 "done app" >/dev/null
+  agent-queue move h-app-1 running >/dev/null
+  agent-queue move h-app-1 done --status ok >/dev/null
+  export DISPATCH_PROJECT_SHARE=game:30
+  # an urgent board row of the capped project, queued past the starved limit
+  queued_item stuck-urgent urgent "$old"
+  sed -i 's/^from: human/from: board:game:stuck-urgent/' "$AGENT_QUEUE_DIR/queued/20261103-100000-stuck-urgent.md"
+  # No run start in the window: the cap's let-go should have started it, so it starves.
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-urgent (urgent'
+  # A pass started another item in the window: the cap holds it on purpose.
+  printf -- '- %s started app-agent-1 on lab (run) for app: queue item other\n' "$(date -d '-10 minutes' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
+  run cmd_starved
+  assert_success
+  assert_output --partial 'held by the project share cap, a deliberate hold, not starved: stuck-urgent (game)'
+  refute_output --partial 'runnable over'
+  # Beside an uncapped project's urgent row, that one still starves and the held one is not listed with it.
+  queued_item app-urgent urgent "$old"
+  sed -i 's/^from: human/from: board:app:app-urgent/; s/^project: game/project: app/' "$AGENT_QUEUE_DIR/queued/20261103-100000-app-urgent.md"
+  run cmd_starved
+  assert_failure
+  assert_output --partial 'app-urgent (urgent'
+  refute_output --partial 'stuck-urgent (urgent'
+  rm "$AGENT_QUEUE_DIR/queued/20261103-100000-app-urgent.md"
+  # Negative control: the cap off, the same urgent row starves.
+  DISPATCH_PROJECT_SHARE='' run cmd_starved
+  assert_failure
+  assert_output --partial 'stuck-urgent (urgent'
 }
 
 @test "starved: a high item behind a fleet at its pace target is held, not starved, whatever gate is closed; one under it, a stale count, an urgent item or a standing hold starves" {
@@ -270,23 +296,22 @@ load 'main'
 @test "held_short and pass_gate: a lead naming projects keeps them in the Stopped line, the gate tally drops them" {
   local why='cluster for home-config: hc-1 (infra: k3s nodes red, and this is cluster work), no item waits on run units or machine pace'
   assert_equal "$(held_short "$why")" 'cluster for home-config: hc-1'
-  assert_equal "$(held_short 'finding firing for game: fix-game (starved pool:unity), 3 other items wait on run units or machine pace')" 'finding firing for game: fix-game'
-  assert_equal "$(held_short 'finding firing for game: fix-game (x), no item waits on run units or machine pace')" 'finding firing for game: fix-game'
-  assert_equal "$(held_short 'finding firing for game: fix-game (x), 1 other item waits on run units or machine pace')" 'finding firing for game: fix-game'
+  assert_equal "$(held_short 'cluster for game: fix-game (infra: k3s nodes red), 3 other items wait on run units or machine pace')" 'cluster for game: fix-game'
+  assert_equal "$(held_short 'cluster for game: fix-game (x), 1 other item waits on run units or machine pace')" 'cluster for game: fix-game'
   assert_equal "$(pass_gate "$why")" 'cluster'
   # More than three projects are cut to three and a count.
-  local c; c=$(printf 'finding\tstarved pool:x\ta\nfinding\tstarved pool:x\tb\nfinding\tstarved pool:x\tc\nfinding\tstarved pool:x\td\nfinding\tstarved pool:x\te\n')
-  [[ "$(held_pass_why 0 5 0 0 0 0 "$c" 'x')" == "finding firing for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 0 "$c" x)"
+  local c; c=$(printf 'cluster\tinfra red\ta\ncluster\tinfra red\tb\ncluster\tinfra red\tc\ncluster\tinfra red\td\ncluster\tinfra red\te\n')
+  [[ "$(held_pass_why 0 5 0 0 0 "$c" 'x')" == "cluster for a, b, c, 2 more: x" ]] || fail "the lead read: $(held_pass_why 0 5 0 0 0 "$c" x)"
   assert_equal "$(held_waits 'every queue item waits' "$c")" 'no item waits on run units or machine pace'
   assert_equal "$(held_waits 'every queue item waits' "$(printf 'units\trun units\tx\n')")" 'every queue item waits'
-  assert_equal "$(pass_gate 'finding firing for game, app: fix-game (x), every queue item waits')" 'finding firing'
+  assert_equal "$(pass_gate 'cluster for game, app: fix-game (x), every queue item waits')" 'cluster'
 }
 
-@test "stopped: a finding names its items without their pools, a long reason is cut at a clause, --json carries the line and the whole reason" {
-  hold_for 90 'finding firing: dbs-7-boss (starved pool:other), house-sleep-dinner (starved pool:other), 5 more, every queue item waits'
+@test "stopped: a hold names its items without their causes, a long reason is cut at a clause, --json carries the line and the whole reason" {
+  hold_for 90 'cluster: hc-7 (infra: k3s nodes red), hc-8 (infra: k3s nodes red), 5 more, every queue item waits'
   run cmd_stopped
   assert_failure
-  assert_output 'Dispatch stopped 1h30m: finding firing: dbs-7-boss, house-sleep-dinner, 5 more. Clears when its finding stops firing.'
+  assert_output 'Dispatch stopped 1h30m: cluster: hc-7, hc-8, 5 more. Clears when fleet-shepherd infra reads the k3s cluster green.'
   hold_for 3000 'no account has room; bnb is the closest, 98% of its week used, inside the last 15% kept for the human, and a great many more words that will not fit, runs out Fri 10:35 at this rate, queue item x waits'
   run cmd_stopped
   assert_failure
@@ -408,11 +433,6 @@ load 'main'
   assert_output --partial '1 board row(s) a pass would pick'
   DISPATCH_LOW_WATER=0 run cmd_starved
   assert_success
-  # A water over the queue cap is held to the cap: a queue full at its cap is not short (2026-12-01: 500 under 30).
-  agent-queue add --project game --slug held-one "held one" >/dev/null
-  AGENT_QUEUE_CAP=1 DISPATCH_LOW_WATER=500 run cmd_starved
-  refute_output --partial 'under the low water'
-  agent-queue cancel held-one >/dev/null 2>&1 || rm -f "$AGENT_QUEUE_DIR"/queued/held-one*
   # A run start 90 minutes ago: past the item limit but inside twice it, so the top-up is turning.
   mkdir -p "$FLEET_DISPATCH_DIR"
   printf -- '- %s started game-agent-1 on lab (run) for game: queue item x\n' "$(date -d '-90 min' '+%Y-%m-%d %H:%M')" > "$FLEET_DISPATCH_DIR/log.md"
@@ -435,10 +455,9 @@ load 'main'
   assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":3,"under_low_water":1}'
   DISPATCH_LOW_WATER=1 run dispatch_stats
   assert_equal "$(jq -c '.under_low_water' <<<"$output")" 0
-  # A water over the queue cap reads as the cap, since admission holds every add past it (2026-12-01: 500 under 30).
-  export AGENT_QUEUE_CAP=1
+  # The water is DISPATCH_LOW_WATER as set, with no cap under it (2026-12-06).
   DISPATCH_LOW_WATER=500 run dispatch_stats
-  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":1,"under_low_water":0}'
+  assert_equal "$(jq -c '{low_water, under_low_water}' <<<"$output")" '{"low_water":500,"under_low_water":1}'
 }
 
 @test "stats: moves that follow a session, a start or the session's own park are not a flap; reap making one move twice is" {

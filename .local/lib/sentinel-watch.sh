@@ -6,6 +6,9 @@
 #
 # The writer is watch-companion-loop (private overlay): it stores the verdict in
 # ~/.local/state/watch-companion/<name>.state and the poll time in <name>.lastrun.
+# Only the fleet lease holder polls; it pushes the whole dir to every peer after
+# each pass (a `.holder` file names it there), so a reader on any machine reads
+# this same path and gets the holder's verdicts.
 # A dead sentinel leaves every .state frozen at its last value, so a reader that
 # trusts .state alone shows an unpolled OK as green. Every reader that shows a
 # watch (fleet.sh, fleet-triage triage and health, agent-mqtt-publish ->
@@ -93,13 +96,28 @@ watch_red_key() {
   sed -E 's/^\[[^]]*\][[:space:]]*//; s/[0-9]+/N/g; s/[[:space:]]+/ /g; s/ $//'
 }
 
-# watch_uncovered <state dir> <name> -> each red line of <name>.out whose key (watch_red_key) no red
-# line of <name>.quarantine.covers (the evidence `watch-companion-loop quarantine` was taken on) has,
+# A quarantine is one record for the whole fleet, in the store every machine clones (`~/.agent`,
+# store-sync), never beside a machine's watch state: Sentinel runs on whichever machine holds the
+# fleet lease, and a copy kept on the old holder was lost at each handover (ar-7628).
+# <name>.quarantine is one line `UNTIL OWNER AT WHY...` (UNTIL and AT epochs), <name>.quarantine.covers
+# the evidence it was taken on; an empty file is no quarantine (an end truncates it, since a delete on
+# one machine against a renewal on another stops the store's merge). watch-companion-loop writes them
+# and reads SENTINEL_QUARANTINE the same way.
+# watch_quarantine_dir -> that directory.
+# shellcheck source=agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/agent-store.sh"
+watch_quarantine_dir() { local d; d="${SENTINEL_QUARANTINE:-$(store_dir quarantine)}" || return 2; printf '%s' "$d"; }
+# watch_dir -> the watch manifests' directory, <name>.yaml (.yaml.paused while paused): $WATCH_DIR, else the watches store.
+watch_dir() { local d; d="${WATCH_DIR:-$(store_dir watches)}" || return 2; printf '%s' "$d"; }
+
+# watch_uncovered <state dir> <name> -> each red line of the watch's evidence (<state dir>/<name>.out,
+# this machine's probe output) whose key (watch_red_key) no red line of <name>.quarantine.covers has,
 # so a reordered line or a new timestamp is still covered. Nothing for a quarantine with no covers, or
 # covers that name no red (one taken before them, or on no evidence): it covers whatever is red.
 watch_uncovered() {
-  local keys l
-  keys=$(watch_red_lines "$1/$2.quarantine.covers" | watch_red_key)
+  local keys l q
+  q="$(watch_quarantine_dir)" || return 0
+  keys=$(watch_red_lines "$q/$2.quarantine.covers" | watch_red_key)
   [ -n "$keys" ] || return 0
   watch_red_lines "$1/$2.out" | while IFS= read -r l; do
     grep -qxF -- "$(watch_red_key <<<"$l")" <<<"$keys" || printf '%s\n' "$l"
@@ -107,17 +125,20 @@ watch_uncovered() {
   return 0
 }
 
-# watch_quarantine_open <state dir> <name> [now] -> exit 0 while <name>.quarantine's first field
-# (UNTIL, epoch, written by `watch-companion-loop quarantine`) is ahead of now, whatever it covers.
+# watch_quarantine_open <name> [now] -> exit 0 while <name>.quarantine's first field (UNTIL, epoch,
+# written by `watch-companion-loop quarantine`) is ahead of now, whatever it covers.
 watch_quarantine_open() {
-  local until="" now="${3:-$(date +%s)}"
-  [ -r "$1/$2.quarantine" ] && read -r until _ < "$1/$2.quarantine"
+  local until="" now="${2:-$(date +%s)}" f
+  f="$(watch_quarantine_dir)" || return 1
+  f="$f/$1.quarantine"
+  [ -r "$f" ] && read -r until _ < "$f"
   [[ "$until" =~ ^[0-9]+$ ]] && (( 10#$until > 10#$now ))
 }
 
 # watch_quarantined <state dir> <name> [now] -> exit 0 while a quarantine holds: it is open and every
-# red line the watch names now is one it covers (ar-3916). A quarantined red counts as a warning, not
-# red; past UNTIL, or once it names a red the quarantine was not taken on, it reads red again.
+# red line the watch names now (<state dir>/<name>.out) is one it covers (ar-3916). A quarantined red
+# counts as a warning, not red; past UNTIL, or once it names a red the quarantine was not taken on, it
+# reads red again.
 watch_quarantined() {
-  watch_quarantine_open "$@" && [ -z "$(watch_uncovered "$1" "$2")" ]
+  watch_quarantine_open "$2" "${3:-}" && [ -z "$(watch_uncovered "$1" "$2")" ]
 }

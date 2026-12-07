@@ -6,7 +6,8 @@
 # landing that needs a second agent (validate_gate: critical, gate-change or a tier-3 sample). It files
 # validate_item_slug's name (pr-slug.sh), a second agent's review of that head, whose session posts its verdict as
 # the `review` commit status by agent-land --verdict, which lands the PR on a pass. It is `after:` the author
-# item, live with that open PR, so its worktree is cut from the PR's head (stack_base). From
+# item and records that PR (--pr, its review_pr:), so while the PR is open its worktree is cut from the PR's head
+# in the PR's repo (hold_for, stack_base), even once the author closed on another PR. From
 # auto:validate, so admission never holds it. One already filed for the head is left as it is.
 cmd_validate() {
   local slug="${1:?validate: needs a slug}" ref='' head='' why='' fj='' vslug it out rc=0
@@ -28,7 +29,7 @@ cmd_validate() {
   # A live one is filed already; one closed with no verdict (its session died) is filed again.
   [[ ! "$(item_state "$vslug")" =~ ^(queued|running|waiting|review)$ ]] || { say "validate: $vslug is filed already"; return 0; }
   out=$(validate_task "$vslug" "$slug" "$ref" "$head" "$why" "$fj" | AGENT_QUEUE_START=0 agent-queue add \
-    --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --priority high --tags validate --from auto:validate \
+    --project "$(jq -r .project <<<"$it")" --slug "$vslug" --after "$slug" --pr "$ref" --priority high --tags validate --from auto:validate \
     --title "check(validate): $slug, ${ref##*/}" 2>&1) || rc=$?
   [ "$rc" -eq 0 ] || { say "validate: could not queue $vslug: ${out##*$'\n'}"; return 1; }
   logline "queued $vslug: $ref needs a second agent ($why)"
@@ -37,7 +38,7 @@ cmd_validate() {
 
 # infra_rerun <slug> <item json> <head> <red runs> -- own_parked_pr's one rerun of a head whose red the
 # runners caused (INFRA): `gh run rerun --failed` on each red run, stamped `rerun_tries: 1 <head>` first, so
-# a failed write never reruns twice. It takes no session and no admission slot. Returns 1, rerunning
+# a failed write never reruns twice. It takes no session. Returns 1, rerunning
 # nothing, when this head was rerun already or no run is named; a rerun gh refuses is logged and returns 1
 # too. Either way the red goes the FAIL way.
 infra_rerun() {
@@ -45,7 +46,7 @@ infra_rerun() {
   [ "${4:--}" != - ] && [ "$(jq -r '.rerun_tries // "" | split(" ")[1] // ""' <<<"$2")" != "$3" ] || return 1
   IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$2")
   agent-queue set "$1" "rerun_tries=1 $3" >/dev/null || return 1
-  [[ "$pr" == */*#* ]] || dir=$(repo_dir "$project") || return 1
+  [[ "$pr" == */*#* ]] || dir=$(project_repo_path "$project") || return 1
   for r in ${4//,/ }; do
     if [[ "$pr" == */*#* ]]; then gh run rerun "$r" --failed -R "${pr%#*}" >/dev/null 2>&1
     else (cd "$dir" && gh run rerun "$r" --failed >/dev/null 2>&1); fi && { ran+=" $r"; continue; }
@@ -76,7 +77,7 @@ regate_wait() {
   if [ "$h" != "$3" ] || [ "$j" != "$4" ]; then
     IFS=$'\x1f' read -r pr project < <(jq -r '[(.pr // "" | split(" ")[0]), .project // ""] | join("\u001f")' <<<"$2")
     if [[ "$pr" == */*#* ]]; then pr_ci_regate "${pr%#*}" "$4"
-    elif dir=$(repo_dir "$project"); then (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4")
+    elif dir=$(project_repo_path "$project"); then (cd "$dir" && pr_ci_regate '{owner}/{repo}' "$4")
     else (exit 2); fi
     rc=$?
     # A read that failed (gh, or no checkout to read from) is no verdict: nothing is stamped, and this
@@ -137,6 +138,21 @@ human_merges_pr() {
     { [ "$2" = land ] && jq -e '(" " + (.tags // "") + " ") | contains(" legal-pr ")' <<<"$1" >/dev/null; }
 }
 
+# stack_held <slug> <item json> <color> -- own_parked_pr's lander waits: the item is after: a live item
+# (queued, running, waiting, review), and agent-land's stack_gate exits 4 until that item closes ok, so a
+# lander now spends a try for nothing. Its session wound down on that exit 4; the first pass after the
+# after: item closes ok starts the lander. Says it once on the item's note. Fails when no after: item is live.
+stack_held() {
+  local a on='' note
+  for a in $(jq -r '.after // ""' <<<"$2"); do
+    [[ ! "$(item_state "$a")" =~ ^(queued|running|waiting|review)$ ]] || { on=$a; break; }
+  done
+  [ -n "$on" ] || return 1
+  note="PR $(jq -r '.pr // ""' <<<"$2") $3, stacked: its lander starts once $on closes ok"
+  [ "$(jq -r '.note // ""' <<<"$2")" = "$note" ] || { agent-queue set "$1" "note=$note" >/dev/null; logline "queue item $1: $note"; }
+  return 0
+}
+
 # own_parked_pr <slug> <session> <item json> <head oid> <ci> [mergeable] [red runs] [red jobs] -- a review item whose session is gone
 # gets an owner once its PR checks finish, since nothing else restarts a parked PR. Red (ci FAIL): a
 # fix-ci session (16 of 20 parked PRs were red on 2026-11-09). Green (ci PASS): a lander that lands
@@ -147,8 +163,7 @@ human_merges_pr() {
 # (ar-3741: a stalled session's window closes onto its PR). It goes back to
 # queued/ (--if review) as a oneshot stamped `<fix|land>_tries: <n> <head>[ conflict]` and `pr_owner`, which
 # item_brief reads, and the next pass starts it behind every gate a queued item waits on (agent-hold,
-# the weekly pace, load, the run gate); while the agent-queue cap holds adds it waits in
-# review/. DISPATCH_FIX_TRIES tries of each, then one agent row tagged
+# the weekly pace, load, the run gate). DISPATCH_FIX_TRIES tries of each, then one agent row tagged
 # #red #escalate (file_row agent: fix-red's root-cause pass, not a third try of the same brief; no
 # human-sheet row and no page since ar-4765, and fleet-triage triage queues one final item if that does not
 # hold, and asks the human only for a step that item names as theirs), stamped `fix_human: <head> <owner>...` (the name kept: hub-core reads it); a head that
@@ -157,9 +172,11 @@ human_merges_pr() {
 # and the reverse (#2182 sat in review green with nobody on it). A lander that asks the human is held
 # on its ask by settle_item before this runs. A session reap cannot witness (`unrecorded`, a cloud run)
 # is never read as gone here. A red that is only the merge gate's re-gate waits on the gate (regate_wait),
-# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner.
+# and an item that another live item outranks on the same PR (pr_twin_owner) gets no owner. A green or
+# conflicting PR whose item is after: a live item gets no lander until that item closes ok (ar-5878: a
+# stacked chain's sessions waited in place on agent-land's exit 4 for 13h, since winding down spent a land try).
 own_parked_pr() {
-  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note trn held where twin why='' clear=()
+  local slug=$1 it=$3 head=$4 owner verb color cause tries human howners esc pr project note where twin why='' clear=()
   # INFRA (PR_STATE_JQ): the runners' red, not the code's. fix-ci may not rerun a timeout (its log names no
   # fault) and finds nothing to fix, so two tries were spent and the item sat escalated until a push that
   # never came (2026-11-25: #3516, #3538 and #3576, every job cancelled at ~617s). Its failed jobs are rerun
@@ -183,9 +200,9 @@ own_parked_pr() {
   # A green critical PR waiting on its validate item has a lander: that item's session (agent-land validate_gate).
   [ "$color" != green ] || [ -z "$(jq -r '.validate // ""' <<<"$it")" ] ||
     ! [[ "$(item_state "$(jq -r .validate <<<"$it")")" =~ ^(queued|running|waiting|review)$ ]] || return 0
-  [ -n "$head" ] && [ "$2" != unrecorded ] || return 0
+  [ -n "$head" ] && [ "$2" != unrecorded ] && { [ "$owner" != land ] || ! stack_held "$slug" "$it" "$color"; } || return 0
   [ "$cause" != fix-ci ] || ! regate_wait "$slug" "$it" "$head" "${8:--}" || return 0
-  IFS=$'\x1f' read -r tries human pr project note trn < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // "", .trainee // ""] | join("\u001f")' <<<"$it")
+  IFS=$'\x1f' read -r tries human pr project note < <(jq -r --arg f "${owner}_tries" '[.[$f] // "", .fix_human // "", .pr, .project // "", .note // ""] | join("\u001f")' <<<"$it")
   tries=${tries%% *}
   [[ "$tries" =~ ^[0-9]+$ ]] || tries=0
   # Owners printed: the stamp is for this head, whether or not it names $owner; none: no stamp, or another head's.
@@ -206,14 +223,6 @@ own_parked_pr() {
     return 0
   fi
   if [ "$tries" -lt "$DISPATCH_FIX_TRIES" ]; then
-    held="PR $pr $color at ${head:0:12}; $verb held by admission"
-    # A trainee's PR goes past the cap, as a trainee add does (QUEUE.md): no trainee run counts until its
-    # PR lands, and the trainee floor starts its owners one trainee review at a time (trainee_land_start).
-    if [ -z "$trn" ] && ! jq -e .admits >/dev/null 2>&1 < <(agent-queue admission --json 2>/dev/null); then
-      # Said once, on the item and in the log, not on every pass of the hold.
-      [ "$note" = "$held" ] || { agent-queue set "$slug" "note=$held" >/dev/null; logline "queue item $slug: $held"; }
-      return 0
-    fi
     # A tier-3 lander runs on claude: the Review line agent-land asks for comes from /code-review high,
     # which a headless harness cannot run (the reason its first run was --pr-only).
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || clear+=(agent=claude)
@@ -258,12 +267,11 @@ adopt_task() {
 # so item_brief hands its session land_brief (green, or in conflict with its base) or fix_ci_brief (red),
 # and once that session parks it in review/, own_parked_pr's tries and escalation carry it. On 2026-11-28
 # 34 of the 43 stranded PRs had no item, and only a red session working the whole pile by hand ever
-# owned one, so the pile grew back after each (ar-4011). Each add goes in under the queue cap, the one
-# bound on adds: one the cap holds ends the run, and the next probe tries again. GitHub PRs only, since
+# owned one, so the pile grew back after each (ar-4011). GitHub PRs only, since
 # both briefs read and land through gh. A PR whose item (pr-<owner>-<repo>-<N>) exists in any state has had
 # its owner: it stays on the watch for a red session, never adopted twice.
 cmd_adopt_prs() {
-  local dry='' room prs ref url checks mergeable title repo project slug owner why head it out rc as=()
+  local dry='' prs ref url checks mergeable title repo project slug owner why head it out rc as=()
   case "$*" in
   '') ;;
   --dry-run) dry=1 ;;
@@ -271,7 +279,6 @@ cmd_adopt_prs() {
   esac
   # Before the read, so a read that fails waits for the next probe too, never every pass.
   [ -n "$dry" ] || { mkdir -p "$DIR" && touch "$DIR/adopt-prs"; }
-  [ -z "$dry" ] || room=$(queue_headroom)
   prs=$(fleet-bench prs --json 2>/dev/null | jq -r '.prs[] | select(.class == "stranded" and .owner == null)
       | [.ref, .url // "", .checks // "", .mergeable // "", (.title // "" | gsub("[\r\n\u001f]+"; " "))] | join("\u001f")') ||
     { say "adopt-prs: fleet-bench prs could not be read, so no PR was adopted"; return 1; }
@@ -287,34 +294,27 @@ cmd_adopt_prs() {
     *) continue ;;   # checks still running or none: nothing to own yet
     esac
     repo=${ref%#*}
-    project=$(PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
+    project=$(project_of_repos_json "${repo#*/}" 2>/dev/null | jq -r '.[]' 2>/dev/null)
     # The resolver hands back the bare name when no project claims it: a project with no checkout here has no session to own it.
-    [ -n "$project" ] && [ -n "$(repo_dir "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
+    [ -n "$project" ] && [ -n "$(project_repo_path "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but no project here maps its repo"; continue; }
     # An off project gets no session from a probe either: its PR waits for the human or the project's return.
     [ -z "$(off_project "$project")" ] || { logline "adopt-prs: PR $ref is stranded, but $(off_project "$project")"; continue; }
     slug=$(pr_item_slug "$repo" "${ref##*#}"); [ -z "$(item_state "$slug")" ] || continue
     if [ -n "$dry" ]; then
-      [ "$room" -gt 0 ] || { echo "would stop at $ref: the queue is at its cap"; break; }
-      room=$((room - 1)); echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
+      echo "would adopt $ref as $slug (${owner/fix/fix-ci}$why)"; continue
     fi
-    # Room first: an add the cap holds is filed as a plain board row (add_cap_hold), which carries no pr:,
-    # so it would never own the PR and the next probe would adopt it again. An add that takes the last
-    # place between this read and adopt's own add still can; agent-queue has no add that holds without a row.
-    [ "$(queue_headroom)" -gt 0 ] || { logline "adopt-prs: the queue is at its cap, so $ref and the PRs after it wait for the next probe"; break; }
     head=$(gh pr view "${ref##*#}" -R "$repo" --json headRefOid -q .headRefOid 2>/dev/null) && [ -n "$head" ] ||
       { logline "adopt-prs: PR $ref is stranded, but gh did not read its head; the next probe tries again"; continue; }
     rc=0
     out=$(adopt_task "$ref" "$title" | AGENT_QUEUE_START=0 agent-queue add \
       --project "$project" --slug "$slug" --tags adopt --from auto:adopt 2>&1) || rc=$?
-    # admit's own line, since its exits are not the cap's alone: 5 is also a similar-rows shortlist, 6 any
-    # board refusal. Only a full queue stops the pass; any other refusal is this PR's.
-    if [ "$rc" -ne 0 ] && grep -q 'held by admission' <<<"$out"; then logline "adopt-prs: the queue cap held $slug ($ref); the next probe tries again"; break; fi
+    # A refusal (5 a board-only add, 6 a board refusal) is this PR's alone: the next PR is still tried.
     [ "$rc" -eq 0 ] || { say "adopt-prs: could not queue $slug for $ref: ${out##*$'\n'}"; continue; }
     it=$(agent-queue show "$slug" --json 2>/dev/null) || it='{}'
     # A tier-3 lander runs on claude, as own_parked_pr's does: agent-land asks it for /code-review high.
     as=()
     [ "$owner" != land ] || [ "$(item_tier "$it")" != 3 ] || as=(agent=claude)
-    agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
+    AQ_PR_PROVEN=1 agent-queue set "$slug" "pr=$ref" "pr_owner=$owner" "${owner}_tries=1 $head$why" mode=oneshot "${as[@]}" \
       "note=PR $ref stranded with no item; ${owner/fix/fix-ci} try 1 of $DISPATCH_FIX_TRIES" >/dev/null ||
       { say "adopt-prs: queued $slug but could not stamp its PR $ref, so it is cancelled"
         agent-queue move "$slug" done --status cancelled --why "adopt-prs could not stamp its PR $ref" >/dev/null; continue; }

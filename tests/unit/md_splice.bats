@@ -183,3 +183,30 @@ EOF
   run cmp -s "$snapshot" "$FILE"
   assert_success
 }
+
+@test "md_splice: a change keeps the mode, follows a link, and leaves no temp beside the file" {
+  # The write goes to a sibling and is renamed, so an unclean shutdown cannot leave the file at
+  # 0 bytes (ar-2940). The mode check catches mktemp's 0600; the link must stay a link.
+  seed
+  chmod 644 "$FILE"
+  ln -s "$FILE" "$BATS_TEST_TMPDIR/link.md"
+  md_splice "$BATS_TEST_TMPDIR/link.md" 'AUTO:START' 'AUTO:END' emit_v2
+  assert_equal "$MD_SPLICE_CHANGED" 1
+  run grep -c 'new generated content' "$FILE"
+  assert_output '1'
+  assert_equal "$(stat -c %a "$FILE")" 644
+  [ -L "$BATS_TEST_TMPDIR/link.md" ]
+  run find "$(dirname "$FILE")" -maxdepth 1 -name ".$(basename "$FILE").*"
+  assert_output ''
+}
+
+@test "md_splice: a failing generator returns 1 and leaves the file as it was" {
+  seed
+  snapshot="$BATS_TEST_TMPDIR/snapshot"
+  cp "$FILE" "$snapshot"
+  emit_fail() { echo 'half a block'; return 1; }
+  run md_splice "$FILE" 'AUTO:START' 'AUTO:END' emit_fail
+  assert_equal "$status" 1
+  run cmp -s "$snapshot" "$FILE"
+  assert_success
+}

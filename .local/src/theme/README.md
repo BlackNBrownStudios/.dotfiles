@@ -237,4 +237,4 @@ So a full switch (the day/night timers, a plain `theme-switch <name>`) leaves it
 alone: rendering it there dirtied the tree twice a day. `theme-switch <name>
 --only termux` writes it for the theme named, to commit; the phone reads
 whatever was last committed. On the phone itself (where
-`termux-reload-settings` exists) a full switch writes it too.
+`termux-reload-settings` exists) a full switch writes it too and runs `termux-style`, which copies it into `~/.termux` and reloads Termux.

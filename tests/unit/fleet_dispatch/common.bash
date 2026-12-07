@@ -101,6 +101,7 @@ setup() {
   export DISPATCH_POLICY="$SANDBOX/policy.md"
   export DISPATCH_WORKERS="$SANDBOX/workers.json"
   export DISPATCH_KINDS="$REPO_ROOT/.config/fleet-dispatch/kinds.json"
+  export DISPATCH_GATES="$REPO_ROOT/.config/fleet-dispatch/gates.tsv"
   # The tier-3 regexes the repo ships, held in the environment so a case that points DISPATCH_CLASSES at its own file keeps them.
   DISPATCH_T3_SKIP=$(jq -r .tier3.skip "$REPO_ROOT/.config/fleet-dispatch/classes.json")
   DISPATCH_T3_OBSERVER=$(jq -r .tier3.observer "$REPO_ROOT/.config/fleet-dispatch/classes.json")
@@ -114,10 +115,8 @@ setup() {
   # runner's own /proc/stat would otherwise decide the load cases.
   export DISPATCH_CPU_SAMPLES="$SANDBOX/cpu.samples" DISPATCH_PROC_STAT="$SANDBOX/stat"
   echo 'cpu  0 0 0 0 0 0 0 0 0 0' > "$DISPATCH_PROC_STAT"
-  # This machine's MemAvailable for its free share (local_share): 90% free unless a test is about it.
-  export DISPATCH_PROC_MEMINFO="$SANDBOX/meminfo"
-  printf 'MemTotal: 1000 kB\nMemAvailable: 900 kB\n' > "$DISPATCH_PROC_MEMINFO"
   export DISPATCH_CANARY_KEEP=0   # off unless a test is about it ("canary top-up:"), so no pass asks fleet-bench for canaries
+  export DISPATCH_CANARY_IDLE_MIN=0   # every pass asks unless a test is about canary_idle, so one run's stamp holds no later run
   export DISPATCH_FEED_TTL=0 DISPATCH_FEED_CACHE="$SANDBOX/promote-feed.json"   # promote reads the board every time unless a test is about promote_feed
   export DISPATCH_START_LOAD=0   # a start adds no pending load unless a test is about it, whatever the runner's cores
   export DISPATCH_PER_PASS=1   # one start a pass unless a test is about it; the shipped default, 0, is no cap
@@ -205,6 +204,7 @@ started_item() {
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
 # `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
+# `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
 #!/usr/bin/env bash
@@ -215,18 +215,15 @@ while [ $# -gt 0 ]; do
 done
 case "${args[0]}" in
   log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
-  improve)   # exit 3 is the real notes' refusal of health work, when $F/improve.health exists
-    [ ! -f "$F/improve.health" ] || { echo "health work, not an improvement" >&2; exit 3; } ;;
-  outbox)   # outbox add <line>: logged; $F/outbox.fail refuses it
-    [ ! -f "$F/outbox.fail" ] || exit 1
-    echo "${args[2]}" >> "$F/outbox.log" ;;
-  projects)
+  projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
+    [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
       *" --stats "*) [ -f "$F/stats.json" ] && cat "$F/stats.json" || echo '[]' ;;
       # `--front-page <dir>`: the sheet cases of projects/versions.rs::sheet_path, else summary.md, as the shared stub answers
-      *" --front-page "*) d="${args[2]%/}"
-        if grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
+      *" --front-page "*) d="${args[2]%/}"   # $F/front-page.fail fails it, as a lock or timeout would
+        if [ -f "$F/front-page.fail" ]; then exit 1
+        elif grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
         elif [ -f "$d/tasks.md" ]; then echo "$d/tasks.md"
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
@@ -255,12 +252,18 @@ case "${args[0]}" in
             tags: [.[1] | split("<!--")[0] | scan("(?:^|\\s)#([A-Za-z0-9_./-]+)") | .[0] | ascii_downcase],
             since: ((.[1] | capture("since:(?<d>[0-9]{4}-[0-9]{2}-[0-9]{2})") | .d) // null),
             marker: ((.[1] | capture("<!-- (?<m>.*) -->") | .m) // ""),
+            # the row a dup close folded it into, as notes reads `dup:<id>` from the marker
+            dup: ((.[1] | capture("<!--.* dup:(?<d>[^ ]+)") | .d) // null),
             state: (if (.[1] | startswith("- [/]")) then "doing" elif (.[1] | startswith("- [x]")) then "done" else "open" end)}' < "$f"
       done | jq -sc "{rows: map(select(.state != \"done\")), done: map(select(.state == \"done\")), $of}" |
         # $F/later.version names a release past the open one (v2.0.0): its open rows answer only --id, as the real feed lists the open release alone
         if [[ " ${args[*]} " == *" --id "* ]] || [ ! -f "$F/later.version" ]; then cat
         else jq -c --arg later "$(cat "$F/later.version")" '.rows |= map(select(.tags | index($later) | not))'; fi
     fi; } | if [ -f "$F/board.no_open_of" ]; then jq -c 'del(.open_of)'; else cat; fi | if [ -f "$F/board.sprints" ]; then jq -c --slurpfile s "$F/board.sprints" '. + {sprints: $s[0]}'; else jq -c '. + {sprints: (.sprints // [])}'; fi |
+    # `projects`: each project with an $F/inbox.<project> file, its profile ($F/profile.<project>, else none) and its Inbox count
+    jq -c --argjson pj "$(for i in "$F"/inbox.*; do [ -f "$i" ] || continue; q=${i#"$F/inbox."}
+        jq -n --arg p "$q" --arg pf "$(cat "$F/profile.$q" 2>/dev/null)" --argjson n "$(grep -c . "$i")" '{project: $p, profile: $pf, inbox: $n}'
+      done | jq -sc .)" '. + {projects: $pj}' |
     # --id <ID>...: `{today, rows}` of every row, open or closed, with one of those ids, as the real lookup.
     if [[ " ${args[*]} " == *" --id "* ]]; then
       ids=(); for ((i = 1; i < ${#args[@]}; i++)); do [ "${args[i]}" != --id ] || ids+=("${args[i+1]}"); done
@@ -268,8 +271,12 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"   # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the daily cap)
-    [ -f "$f" ] || exit 0
+    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
+    # and, on its second line, the reason notes says on stderr
+    [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
+    # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`
+    [ "${args[2]}" != inbox ] || { jq -Rnc '[inputs | select(length > 0) | sub("^- (\\[.\\] )?"; "") | {text: ., raw: ., details: []}]' "$F/inbox.$p" 2>/dev/null || echo '[]'; exit 0; }
+    [ -f "$f" ] || [ "${args[2]}" = lane ] || exit 0
     case "${args[2]}" in
       # $F/later.version (v2.0.0) aims a row tagged with it past the open release: `list` leaves it out, as notes does,
       # and --all lists it, each row with notes' fifth column, its version (v1.0.0 the open one)
@@ -304,12 +311,27 @@ case "${args[0]}" in
         Q="${args[3]}" W="${args[5]:-}" awk -F'\t' -v OFS='\t' '
           !hit && $2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[[ \/]\]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+      unfile)   # unfile --why <why> <id>: the open row to $F/inbox.<project> as `(was <id>)`, then dropped `moved: inbox (<why>)`, as notes does; $F/unfile.fail refuses
+        [ ! -f "$F/unfile.fail" ] || { echo "unfile refused" >&2; exit 1; }
+        Q="${args[5]}" W="moved: inbox (${args[4]}); reopen ${args[5]} to take it back" awk -F'\t' -v OFS='\t' -v inbox="$F/inbox.$p" '
+          !hit && $2 ~ /^- \[ \]/ && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; l = $2; sub(/ *<!--.*/, "", l); print l " (was " ENVIRON["Q"] ")" >> inbox
+            sub(/^- \[ \]/, "- [x]", $2); sub(/ -->/, " dropped: " ENVIRON["W"] " -->", $2) }
+          { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
       reopen)   # reopen --why <why> <id>: the closed row back to open, its drop stamp off; the real CLI refuses it with no --why
         [ "${args[3]:-}" = --why ] || { echo "error: the following required arguments were not provided: --why <WHY>" >&2; exit 2; }
         Q="${args[5]}" awk -F'\t' -v OFS='\t' '
           !hit && index($2, "id:" ENVIRON["Q"] " ") { hit = 1; sub(/^- \[x\]/, "- [ ]", $2); sub(/ dropped: [^>]*-->/, " -->", $2) }
           { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
-      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker
+      lane)   # lane <agent|human> [--detail LINE]... <id>: the open row moves to the other lane's rows, id kept (calls.log has the details)
+        to="${args[3]}"; Q="${args[-1]}"; src="$F/rows.$p.$([ "$to" = agent ] && echo human || echo agent)"
+        hit=$(Q="$Q" awk -F'\t' '$2 ~ /^- \[[ \/]\]/ && index($2, "id:" ENVIRON["Q"] " ")' "$src" 2>/dev/null | head -n 1)
+        [ -n "$hit" ] || { echo "no open task $Q" >&2; exit 1; }
+        printf '%s\n' "$hit" >> "$F/rows.$p.$to"
+        Q="$Q" awk -F'\t' '!(index($2, "id:" ENVIRON["Q"] " "))' "$src" > "$src.new" && mv "$src.new" "$src"
+        # as notes does (rehome_items), an active queue item on the row follows it to the new lane
+        agent-queue rehome "$Q" --from "$p" --board "$p" --lane "$to" >/dev/null 2>&1 || true ;;
+      tag)   # tag (--add|--remove <tag>)... <id>: an added tag goes in ahead of the row's marker; $F/tag.fail.<id> refuses that row
+        [ ! -f "$F/tag.fail.${args[-1]}" ] || { echo "tag refused" >&2; exit 1; }
         for ((k = 3; k + 1 < ${#args[@]}; k += 2)); do
           Q="${args[-1]}" OP="${args[k]}" T="${args[k + 1]}" awk -F'\t' -v OFS='\t' '
             !done && index($2, "id:" ENVIRON["Q"] " ") { done = 1
@@ -350,6 +372,45 @@ trainee_repo() {
   export DISPATCH_TRAINEE_REPOS="$1"
 }
 
+# sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
+# prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
+# ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
+# closes it; answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
+# the human's answer alone. Every call but show, answer-names and decision is logged.
+sheet_asks() {
+  mkdir -p "$HOME/.agent/asks/game"
+  stub agent-ask "$(cat <<'STUB'
+d="$HOME/.agent/asks/game" L="$NOTES_FIXTURE/calls.log"
+case $1 in
+show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
+list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
+answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
+decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
+    grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
+      echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
+  done; exit 0 ;;
+cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
+line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
+  grep -qx 'status: pending' "$f" 2>/dev/null || exit 1
+  T="$*" awk '/^context: / { $0 = $0 " - " ENVIRON["T"] } { print }' "$f" > "$f.new" && mv "$f.new" "$f" ;;
+post) printf "agent-ask" >> "$L"; printf " %q" "$@" >> "$L"; echo >> "$L"
+  shift; q='' ctx='' kind=question opts=''
+  while [ $# -gt 0 ]; do
+    case $1 in --) shift; q="$*"; break ;; --context) ctx=$2 ;; --kind) kind=$2 ;; --options) opts=$2 ;; --*) ;; *) q="$*"; break ;; esac
+    shift 2
+  done
+  pre=rep; [[ $q != "Decision sheet:"* ]] || pre=sheet
+  n=$(( $(cat "$NOTES_FIXTURE/posts.$pre" 2>/dev/null || echo 0) + 1 )); echo "$n" > "$NOTES_FIXTURE/posts.$pre"
+  printf 'id: %s\nstatus: pending\nkind: %s\nquestion: %s\ncontext: %s\n' "$pre$n" "$kind" "$q" "$ctx" > "$d/$pre$n.md"
+  [ -z "$opts" ] || printf 'options: %s\n' "$(tr '|' '\n' <<<"$opts" | sed 's/=.*//' | paste -sd'|')" >> "$d/$pre$n.md"
+  echo "$pre$n" ;;
+esac
+STUB
+)"
+}
+# sheet_answer <id> <answer> -- the human answers that ask
+sheet_answer() { sed -i "s/^status: .*/status: answered/; \$a answer: $2\nanswered_by: human" "$HOME/.agent/asks/game/$1.md"; }
+
 # board_row <project> <lane> <id> <tags json> <details json> [rank] -- that fixture row as `notes board
 # --json` gives it (its raw line from rows.<project>.<lane>), with tags, details and its feed rank (null by default)
 board_row() {
@@ -386,7 +447,7 @@ verdict() {
   mkdir -p "$FLEET_DISPATCH_DIR"
   jq -cn --arg p "$1" --arg l "$2" --arg k "$3" --arg v "$4" --arg s "${5:-S}" --argjson t "${6:-1}" \
     --arg sig "$(policy_sig)" --arg line "$(line_of "$1" "$2" "$3")" --arg a "${7-$3}" \
-    '{project: $p, lane: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true,
+    '{project: $p, lane: $l, key: $k, verdict: $v, size: $s, tier: $t, area: $a, clear: true, agent_only: true, capability: "",
       rule: "fits", reason: "r", policy: $sig, line: $line}' >> "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
@@ -408,7 +469,7 @@ plan_fixture() {
   rule agent ga-1 unclear; rule agent ga-2 design; rule agent ga-3 unclear; rule agent ga-5 unclear
   rule agent ga-7 bundle; rule human gh-1 unclear
   # ga-2 is a design skip the judge says needs a person, so it keeps the human exit
-  jq -c 'if .key == "ga-2" then .agent_only = false else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  jq -c 'if .key == "ga-2" then .agent_only = false | .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   verdict game agent ga-4 dispatch
   # ga-5 was edited after its verdict
   sed -i 's/row ga-5/row ga-5 now longer/' "$NOTES_FIXTURE/rows.game.agent"
@@ -439,7 +500,7 @@ kinds_match() {
   [ "$types" = "$keys" ] || { echo "kinds.json keys differ from ROW_TYPES:"; diff <(echo "$types") <(echo "$keys"); return 1; }
   jq -e 'to_entries | all(.value | (.rank | type) == "number" and (.entry | type) == "string"
     and (.rung | IN("build", "propose", "human")) and (.exit | type) == "string"
-    and (.enabled | type) == "boolean" and (.human_only // false | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
+    and (.enabled | type) == "boolean" and (.human_only // false | type) == "boolean" and (.trainee // false | type) == "boolean")' "$1" >/dev/null || { echo "an entry lacks a field"; return 1; }
   # The project's stage decides where a row dispatches (dispatchable), so no kind repeats it.
   jq -e 'to_entries | all(.value | has("stages") or has("off") | not)' "$1" >/dev/null || { echo "an entry has stages or off: the stage is dispatchable's"; return 1; }
 }
@@ -490,26 +551,21 @@ two_items() {
   agent-queue add --project app --slug fix-app --priority low "fix the app"
 }
 
-# landing_rows <project> <depth>...: one session row of <project> waiting its landing turn per depth, each
-# carrying that landing_queue, as fleet-sessions writes them; the deepest is the repo's.
-landing_rows() {
-  local p="$1"; shift
-  fleet_state 0
-  jq -c --arg p "$p" --argjson d "$(printf '%s\n' "$@" | jq -cs .)" \
-    '.sessions += [$d | to_entries[] | {target: "lab/q:\(.key)", bucket: "WORKING", project: $p, open_job: "queue", landing_queue: .value}]' \
-    "$FLEET_STATE_FILE" > "$FLEET_STATE_FILE.tmp" && mv "$FLEET_STATE_FILE.tmp" "$FLEET_STATE_FILE"
+# cluster_red <projects>: those projects are cluster work and the k3s cluster reads red, so their items wait
+# (the hold scoped to a project).
+cluster_red() {
+  export DISPATCH_CLUSTER_PROJECTS="$1"
+  stub fleet-shepherd 'echo "infra: k3s nodes red"'
 }
 
-# held_game_app_row: a game queue item the game repo's deep landing queue holds (the one hold scoped to a
-# repo), and an app board row it does not
+# held_game_app_row: a game queue item a red cluster holds, and an app board row it does not
 held_game_app_row() {
   project game beta "$SANDBOX/repos/game"
   project app beta "$SANDBOX/repos/app"
   agent-queue add --project game --slug fix-game --priority high "fix the game"
   row app human 'fix app crash' "- [ ] fix app crash #high $T"
   verdict app human 'fix app crash' dispatch
-  export DISPATCH_LANDING_QUEUE_MAX=15
-  landing_rows game 16
+  cluster_red game
 }
 
 # fleet_state <live sessions> [<age in minutes>] -- the fleet state document fleet-sessions writes,
@@ -636,7 +692,7 @@ qitem() { ls "$AGENT_QUEUE_DIR"/"$1"/*-"$2".md 2>/dev/null; }
 # pr_item <state> -- a board item on a gone session, its PR o/game#12 in <state> per the gh stub,
 # its row started, and the project's checkout a real clone whose origin/main holds one commit (OID).
 pr_item() {
-  # Named o/game.git: pr_repo_dir trusts a checkout only when a remote has the ref's repo name.
+  # Named o/game.git: so_pr_dir trusts a checkout only when a remote has the ref's repo name.
   git init -q --bare "$SANDBOX/o/game.git"
   git -c init.defaultBranch=main init -q "$SANDBOX/repos/game"
   git -C "$SANDBOX/repos/game" -c user.name=t -c user.email=t@t commit -q --allow-empty -m "fix crash (#12)"
@@ -991,6 +1047,7 @@ case "$1" in log) echo run-9 ;; trainee) printf "%s\n" "${TRAINEE_LANE:-}" ;; cl
 # ssh.rc, when present, is ssh's own exit (255: the worker did not answer).
 # first is its fleet_first, a YAML list such as "[canary]"; harnesses its fleet_harnesses, such as "[ocfree]";
 # kit its `fleet-dispatch kit` line, default every launcher and srt ("" is an older worker with no kit verb).
+# WORKER_LOCAL=1 makes it the workstation (ansible_connection: local), a worker while this machine holds the lease.
 # A test writes the dirs the worker has no checkout of, one a line, to $NOTES_FIXTURE/ssh.missing: the probe's "missing" section.
 worker() {
   export FLEET_INVENTORY="$SANDBOX/inventory.yml"
@@ -1005,6 +1062,7 @@ all:
         razer-laptop:
           ansible_host: 192.0.2.26
           ansible_user: kb
+          ${WORKER_LOCAL:+ansible_connection: local}
     fleet_workers:
       vars:
         fleet_max_live: ${WORKER_MAX_LIVE:-1}
@@ -1077,3 +1135,9 @@ trainee_ready() {
 
 # gateway_up -- the gateway's /health/readiness answers healthy, as LiteLLM does with its db connected.
 gateway_up() { stub curl 'echo "curl $*" >> "$NOTES_FIXTURE/calls.log"; echo "{\"status\":\"healthy\",\"db\":\"connected\"}"'; }
+
+# kpi_bar <n> -- the kpi-thresholds file row-state reads its bar from (and so row_state_write, which starved reads), with board_unowned_rows_max=<n>.
+kpi_bar() {
+  export KPI_THRESHOLDS="$SANDBOX/kpi-thresholds"
+  printf 'board_unowned_rows_max=%s\n' "$1" > "$KPI_THRESHOLDS"
+}

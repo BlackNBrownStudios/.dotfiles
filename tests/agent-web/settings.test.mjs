@@ -1,4 +1,5 @@
-// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js), run by `node --test`
+// Unit tests for the Settings tab (.local/src/agent-web/static/settings.js and settings-live.js) and
+// Flow's intake panel drawn from the same read (flow-intake.js), run by `node --test`
 // from tests/unit/agent_web_queue.bats. The page's real scripts load into one vm context; only the
 // DOM is a stub. What a key's value, source and schedule are is hub_core::settings_page, tested in
 // Rust; this checks the page draws the page it is sent, edits by the key's type, and posts what the
@@ -17,15 +18,15 @@ const el = () => new Proxy({}, {
 const on = {};
 const part = () => Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll: () => [] });
 const box = Object.assign(part(), { addEventListener: (ev, f) => { (on[ev] ||= []).push(f); } });
+const gates = part();
 const fire = (ev, e) => (on[ev] || []).forEach((f) => f(e));
-const doc = { getElementById: (id) => (id === "settings" ? box : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
+const doc = { getElementById: (id) => (id === "settings" ? box : id === "q-gates" ? gates : el()), addEventListener() {}, querySelector: el, querySelectorAll: () => [], createElement: el, body: el(), activeElement: null };
 let asked = [];
 const done = { ok: true, status: 204, headers: { get: () => "" } };
 // Every write is followed by a read of the page, which answers with the page as it stands.
 let now = null;
 let nowLive = null;
-let appsNow = null;
-const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/live" ? json(nowLive) : url === "/api/settings/apps" ? json(appsNow) : write(url, init));
+const reply = (url, init, write = () => done) => (url === "/api/settings" ? json(now) : url === "/api/settings/live" ? json(nowLive) : write(url, init));
 let prompts = [], yes = true;
 let answer = () => done;
 const ctx = vm.createContext({
@@ -42,7 +43,7 @@ const ctx = vm.createContext({
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, init) => { asked.push([url, init?.body]); return reply(url, init, answer); },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings-live.js", "settings.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "settings-live.js", "settings.js", "flow-intake.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const tick = () => new Promise((r) => setImmediate(r));
 const json = (v) => ({ ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => v });
@@ -243,15 +244,15 @@ test("an unreadable registry draws the error and no editor, and the tab refreshe
 });
 
 test("each inner tab draws and reads only its own source, and each poll runs only while its tab shows", async () => {
-  nowLive = live(); appsNow = apps([flag()]);
+  nowLive = live();
   show(page([item()]));
   const reads = () => asked.map(([u]) => u).filter((u) => u.startsWith("/api/settings")).sort();
   asked = [];
   run("TABS.settings.show()");
   await tick(); await tick();
   assert.deepEqual(reads(), ["/api/settings"], "Fleet reads the registry alone");
-  assert.doesNotMatch(box.innerHTML, /data-in="switches"|data-in="apps"/, "Fleet draws no other part");
-  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"], ["apps", "/api/settings/apps", "set-apps"], ["intake", "/api/settings", "set-intake"], ["projects", "/api/settings", "set-projects"]]) {
+  assert.doesNotMatch(box.innerHTML, /data-in="switches"/, "Fleet draws no other part");
+  for (const [id, url, sec] of [["switches", "/api/settings/live", "settings-switches"], ["watches", "/api/settings/live", "settings-watches"], ["projects", "/api/settings", "set-projects"]]) {
     asked = [];
     run(`innerGo("settings", "${id}")`);
     await tick(); await tick();
@@ -275,7 +276,7 @@ test("the Projects tab draws each project's switches: dispatch is one button tha
   assert.match(h, /<button class="btn sm" data-pp="personal\/demo" data-pf="dispatch" data-pv="off" title="dispatch on: click for off">on<\/button>/);
   assert.match(h, /data-pp="personal\/held" data-pf="dispatch" data-pv="on" title="dispatch off: click for on"><span class="warn">off<\/span><\/button>/, "a state off its default is marked");
   assert.match(h, /<option value="33" selected>33%<\/option>/, "a share the pick does not list stays shown");
-  assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on the Intake tab");
+  assert.doesNotMatch(h, /data-pf="intake"|data-pf="inbox"/, "intake and inbox are on Flow's intake link");
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "the Fleet groups are not drawn here");
   asked = [];
   click({ pp: "personal/demo", pf: "dispatch", pv: "off" });
@@ -294,22 +295,8 @@ test("the Projects tab draws each project's switches: dispatch is one button tha
 
 const holdRow = (o) => ({ resource: "dispatch", kind: "resource", by: "human", since: "Mon 08:00", until: "Mon 12:00", reason: shown("deploy window"), can_release: true, level: "ok", ...o });
 const watchRow = (o) => ({ name: "disk", state: "OK", level: "ok", severity: "high", system: "fleet", what: shown("The disk is under 90 percent"), paused: false, quarantine: null, can_quarantine: false, ...o });
-// hub_core::stage_switch::Stages: the public registry's four stages, none held.
-const stageRow = (stage, to, path, o) => ({ stage, to, path, hold: stage, held: null, ...o });
-const stages = (held = {}) => ({
-  error: null,
-  states: [],
-  rows: [
-    stageRow("intake", "backlog", "want -> agent backlog"),
-    stageRow("promote", "queued", "agent backlog -> up next"),
-    stageRow("dispatch", "running", "up next -> running"),
-    stageRow("land", "done", "on a PR -> done today"),
-  ].map((r) => ({ ...r, held: held[r.stage] || null })),
-});
 const live = (o = {}) => ({
-  stages: stages(),
-  holds: { error: null, hours: [1, 4, 12, 24], rows: [] },
-  pause: { error: null, paused: false, since: "", reason: shown(""), level: "" },
+  holds: { error: null, hours: [1, 4, 12, 24], rows: [], on_flow: [] },
   mode: { error: null, mode: "full", level: "high", by: "clock", part: "day", window: "08:00-22:00", clock_mode: "full", off_clock: false, modes: [{ name: "full", level: "high" }, { name: "quiet", level: "low" }] },
   watches: { error: null, tripped: 0, paused: 0, quarantined: 0, hours: [4, 24, 72, 168], rows: [watchRow()] },
   ...o,
@@ -318,7 +305,7 @@ const showLive = (l, arg = "switches") => {
   nowLive = l; now = page([item()]);
   run(`st.tab = 'settings'; st.arg = '${arg}'`);
   Object.assign(run("sset"), { data: now, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {} });
-  Object.assign(run("slive"), { data: l, err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", pauseReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
+  Object.assign(run("slive"), { data: l, err: null, msg: {}, ask: "", busy: "", draft: { hours: "4", holdReason: "", qHours: "24", qWhy: "" }, qopen: "", toast: null, lease: { busy: false, out: "", err: "" } });
   run("settingsRender()");
   asked = [];
   answer = () => done;
@@ -327,45 +314,30 @@ const showLive = (l, arg = "switches") => {
 const lclick = (lk, la = "", yes = false) => click({ lk, la, ...(yes ? { yes: "" } : {}) });
 const posted = () => asked.filter(([u, b]) => b !== undefined);
 
-test("the strip has the six inner tabs, and Switches and Watches each draw in their own group", () => {
+test("the strip has the four inner tabs, none of them Intake, and Switches and Watches each draw in their own group", () => {
   const h = showLive(live());
-  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "intake", "projects", "apps", "switches", "watches"]);
+  assert.deepEqual([...h.matchAll(/data-itab="(\w+)"/g)].map((m) => m[1]), ["fleet", "projects", "switches", "watches"]);
   assert.match(h, /<div data-in="switches"[^>]*><h2 class="sec" id="sec-settings-switches">Switches/);
+  assert.doesNotMatch(h, /Fleet pause|agentctl pause/, "the runners hold is the stop, shown under Holds");
   assert.match(showLive(live(), "watches"), /<div data-in="watches"[^>]*><h2 class="sec" id="sec-settings-watches">Watches <span class="n">1<\/span>/);
 });
 
-test("a running fleet offers Pause, which asks a second click and posts its reason", async () => {
-  let h = showLive(live());
-  assert.match(h, /<span class="ok">Running<\/span>/);
-  assert.doesNotMatch(h, /Sure\?/);
-  fire("input", { target: { dataset: { lf: "pauseReason" }, value: "  rebooting " } });
-  lclick("pause");
-  assert.deepEqual(posted(), [], "the first click only asks");
-  assert.match(box.innerHTML, /Sure\? <button class="btn sm primary" data-lk="pause" data-la="" data-yes>Yes/);
-  click({ keep: "" });
-  assert.doesNotMatch(box.innerHTML, /Sure\?/, "Keep it drops the ask");
-  lclick("pause"); lclick("pause", "", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
-  assert.ok(asked.some(([u]) => u === "/api/settings/live"), "the switches are read again");
-});
+// The Hold form names its resource: a stage's hold is its switch on Flow, so none is the default.
+const holdOn = (v) => fire("input", { target: { dataset: { lf: "holdResource" }, value: v } });
 
-test("a paused fleet says since when and why, and Resume posts at once", async () => {
-  const h = showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
-  assert.match(h, /Paused since Mon 07:00: rebooting/);
-  lclick("resume");
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/settings/resume", "{}"]);
-});
-
-test("a hold asks for a span and posts the action table's hold-set, dispatch unless another resource is named; a held dispatch offers Release, which asks first", async () => {
+test("a hold asks for a span and posts the action table's hold-set on the resource named, none unnamed; a held one offers Release, which asks first", async () => {
   let h = showLive(live());
   assert.match(h, /Nothing is held\./);
   fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
   fire("input", { target: { dataset: { lf: "holdReason" }, value: "deploy" } });
   lclick("hold");
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "dispatch", hours: "12", reason: "deploy", confirm: true })]);
+  assert.deepEqual(posted(), [], "NEGATIVE CONTROL: no resource named posts nothing");
+  assert.match(box.innerHTML, /id="live-msg-hold">Name the resource to hold\. A stage&#39;s switch is on its connector in Flow\./);
+  holdOn("unity");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "unity", hours: "12", reason: "deploy", confirm: true })]);
   fire("input", { target: { dataset: { lf: "holdResource" }, value: " mac-desktop " } });
   lclick("hold");
   await tick(); await tick(); await tick();
@@ -381,36 +353,15 @@ test("a hold asks for a span and posts the action table's hold-set, dispatch unl
   assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
 });
 
-test("Switches draws a row per registry stage, held or running; Hold and Release ask twice and write the stage's own resource", async () => {
-  let h = showLive(live());
-  assert.match(h, /id="sec-settings-stages">Stages <span class="n">4<\/span>/);
-  assert.deepEqual([...h.matchAll(/<td data-label="stage" class="n">(\w+)<\/td>/g)].map((m) => m[1]), ["intake", "promote", "dispatch", "land"]);
-  assert.match(h, /<td data-label="from -> to" class="muted">agent backlog -&gt; up next<\/td><td data-label="state">running<\/td>/);
-  assert.equal(h.match(/data-lk="stage-hold"/g).length, 4, "every running stage offers Hold");
-  fire("change", { target: { dataset: { lf: "hours" }, value: "12" } });
-  fire("input", { target: { dataset: { lf: "holdReason" }, value: " verify " } });
-  lclick("stage-hold", "promote");
-  assert.deepEqual(posted(), [], "holding a stage stops work, so the first click only asks");
-  lclick("stage-hold", "promote", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-set", JSON.stringify({ target: "promote", hours: "12", reason: "verify", confirm: true })]);
-  h = showLive(live({ stages: stages({ promote: holdRow({ resource: "promote", reason: shown("verify") }), dispatch: holdRow({ kind: "claim", by: "agent-3", can_release: false }) }) }));
-  assert.match(h, /<td data-label="stage" class="n">promote<\/td><td[^>]*>[^<]*<\/td><td data-label="state"><span class="warn">held<\/span><\/td><td data-label="by" class="muted">human<\/td>/);
-  assert.equal(h.match(/data-lk="stage-release"/g).length, 1, "a claim on a stage has no Release");
-  assert.equal(h.match(/data-lk="stage-hold"/g).length, 2);
-  assert.match(h, /class="sec warn" id="sec-settings-switches"/, "a held stage warns the group");
-  lclick("stage-release", "promote"); lclick("stage-release", "promote", true);
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[0], ["/api/action/hold-release", JSON.stringify({ target: "promote", confirm: true })]);
-  // NEGATIVE CONTROL: holds that cannot be read leave every stage unknown, with no button.
-  h = showLive(live({ stages: { ...stages(), error: "holds: permission denied" } }));
-  assert.equal((h.match(/<span class="bad">unknown<\/span>/g) || []).length, 4);
-  assert.doesNotMatch(h, /data-lk="stage-/);
-  assert.match(h, /holds: permission denied: every stage reads as stopped/);
-  // A registry that cannot be read draws no row and says so.
-  h = showLive(live({ stages: { error: "the stage registry /x/flow.json is unreadable: gone", states: [], rows: [] } }));
-  assert.match(h, /not read: the stage registry: the stage registry \/x\/flow.json is unreadable: gone/);
-  assert.match(h, /class="sec bad" id="sec-settings-switches"/);
+test("Switches' Stages is one line to Flow, where each stage's switch and hold are; a held stage is named there, not under Holds (ar-7723)", () => {
+  const h = showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity" })], on_flow: ["promote"] } }));
+  assert.match(h, /id="sec-settings-stages">Stages<\/h3>/);
+  assert.match(h, /Each stage's switch and its hold are on its connector in <a href="#flow">Flow<\/a>\. Held now: promote\./);
+  // NEGATIVE CONTROL: no stage row and no stage button is left here, and the held stage is no Holds row.
+  assert.doesNotMatch(h, /data-label="stage"|data-lk="stage-/);
+  assert.doesNotMatch(h, /<td data-label="resource" class="n">promote<\/td>/);
+  assert.match(h, /<td data-label="resource" class="n">unity<\/td>/);
+  assert.doesNotMatch(showLive(live()), /Held now/, "no stage held says none");
 });
 
 test("the machine mode picks post at once, auto is lit while the clock rules, and a hand switch says so", async () => {
@@ -443,6 +394,7 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.match(box.innerHTML, /class="toast"/);
   assert.doesNotMatch(box.innerHTML, /data-undo/);
   // A newer write drops the toast of the older one.
+  holdOn("unity");
   lclick("hold");
   assert.doesNotMatch(box.innerHTML, /Machine mode quiet/);
   // Auto from a hand mode says so; the same pick twice, and auto while the clock rules, change nothing and say nothing.
@@ -459,22 +411,15 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   lclick("mode", "auto");
   await tick(); await tick(); await tick();
   assert.doesNotMatch(box.innerHTML, /class="toast"/);
-  // A hold: Undo releases dispatch.
+  // A hold: Undo releases it.
   showLive(live());
+  holdOn("unity");
   lclick("hold");
   await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /Dispatch held for 4 hours \(was running\)\./);
+  assert.match(box.innerHTML, /unity held for 4 hours \(was free\)\./);
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
   await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[1], ["/api/action/hold-release", JSON.stringify({ target: "dispatch", confirm: true })]);
-  // Resume: Undo pauses again with the reason it had.
-  showLive(live({ pause: { error: null, paused: true, since: "Mon 07:00", reason: shown("rebooting"), level: "warn" } }));
-  lclick("resume");
-  await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /Fleet resumed \(was paused since Mon 07:00: rebooting\)\./);
-  fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { undo: "" } } : null) } });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(posted()[1], ["/api/settings/pause", JSON.stringify({ reason: "rebooting" })]);
+  assert.deepEqual(posted()[1], ["/api/action/hold-release", JSON.stringify({ target: "unity", confirm: true })]);
   // A refused write shows no toast; Dismiss drops one.
   showLive(live());
   answer = () => refuse("no mode 'quiet'");
@@ -487,6 +432,28 @@ test("a mode, hold or Resume click toasts what it was and what it is, and Undo p
   assert.match(box.innerHTML, /class="toast"/);
   fire("click", { target: { closest: (sel) => (sel === "button" ? { dataset: { toastX: "" } } : null) } });
   assert.doesNotMatch(box.innerHTML, /class="toast"/);
+});
+
+// A hold over one already in force replaces it (agent-hold set keeps one file per resource), so the
+// toast says what it was, and offers no Undo: a release would drop the earlier hold as well.
+test("a hold on a resource already held toasts the hold it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, rows: [holdRow({ resource: "unity", by: "ucp-3442", until: "Tue 09:00" })] } }));
+  holdOn("unity");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /unity held for 4 hours \(was held by ucp-3442 until Tue 09:00\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
+});
+
+test("a hold on a stage already held from Flow names it replaced and offers no Undo", async () => {
+  showLive(live({ holds: { ...live().holds, on_flow: ["promote"] } }));
+  holdOn("promote");
+  lclick("hold");
+  await tick(); await tick(); await tick();
+  assert.doesNotMatch(box.innerHTML, /was free/);
+  assert.match(box.innerHTML, /promote held for 4 hours \(replaced its hold on the Flow tab\)\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
 });
 
 test("the machine mode row links Infra and CI", () => {
@@ -537,10 +504,11 @@ test("a red watch takes a quarantine with a span and a reason, and a quarantined
   // Negative control: a refusal stays under the watches, and the form stays open with its words.
   showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
   click({ qopen: "disk" });
-  answer = () => refuse("say what the red waits on");
+  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "flaky" } });
+  answer = () => refuse("no watch named disk");
   lclick("quarantine", "disk");
   await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /say what the red waits on/);
+  assert.match(box.innerHTML, /no watch named disk/);
   assert.equal(run("slive.qopen"), "disk");
 });
 
@@ -560,98 +528,80 @@ test("a project's focus is a pick on the Projects tab's own route: normal clears
 test("a refused write shows the server's words under its section, and a section that cannot be read says so", async () => {
   showLive(live());
   answer = () => refuse("agent-hold: dispatch is not held");
+  holdOn("dispatch");
   lclick("hold");
   await tick(); await tick(); await tick();
   assert.match(box.innerHTML, /id="live-msg-hold">Could not send to action \(HTTP 400\): agent-hold: dispatch is not held/);
-  const h = showLive(live({ pause: { error: "agentctl/PAUSED: permission denied", paused: false, since: "", reason: shown(""), level: "" }, holds: { error: "holds: permission denied", hours: [], rows: [] } }));
-  assert.match(h, /not read: the pause flag: agentctl\/PAUSED: permission denied/);
+  const h = showLive(live({ mode: { error: "machine-mode: no state file" }, holds: { error: "holds: permission denied", hours: [], rows: [] } }));
+  assert.match(h, /not read: the machine mode: machine-mode: no state file/);
   assert.match(h, /not read: the holds: holds: permission denied/);
   assert.doesNotMatch(h, /Nothing is held/, "an unread store is never shown as free");
-});
-
-const flag = (o) => ({ name: "X_ENABLED", value: "true", on: true, gates: shown("Tool calls in chat."), confirm: false, ...o });
-const apps = (flags, o = {}) => ({
-  error: null, repo: "o/home-config", git_ref: "master",
-  apps: [{ app: "a", path: "apps/a/flags.properties", rollout: "pending", rollout_text: shown("committed, not yet in the cluster"), level: "warn", commit_text: "abc123def, me, 2026-11-30", commit_what: shown("flags: first"), items: flags }],
-  links: [{ app: "pmp", label: "PMP in-app flags", url: "https://pmp.test/admin/flags", note: shown("In its own admin screen.") }], ...o,
-});
-const showApps = (a) => { appsNow = a; show(page([item()]), "apps"); Object.assign(run("sapps"), { data: a, err: null, msg: {}, busy: "" }); run("settingsRender()"); return box.innerHTML; };
-
-test("Apps lists each app's flags with its rollout and commit, a switch per bool flag, and the PMP link", () => {
-  const h = showApps(apps([flag(), flag({ name: "MODE", value: "fast", on: null })]));
-  assert.match(h, /id="sec-set-apps">Apps <span class="n">1<\/span>/);
-  assert.match(h, /<span class="sname">a<\/span>.*Committed, not yet in the cluster.*abc123def, me, 2026-11-30/s);
-  assert.match(h, /X_ENABLED<\/td><td><b>true<\/b><\/td><td class="wrap">Tool calls in chat\.<\/td><td><button class="btn" data-flip="a\/X_ENABLED" data-to="false">Turn off<\/button>/);
-  assert.match(h, /MODE<\/td><td><b>fast<\/b><\/td>.*change it by a PR/s, "a flag that is not true or false has no switch");
-  assert.match(h, /<a href="https:\/\/pmp\.test\/admin\/flags"[^>]*>PMP in-app flags<\/a>/);
-});
-
-test("an Apps read that failed says so, and one not yet answered says it is reading", () => {
-  const h = showApps(apps([], { error: "no token: FORGEJO_TOKEN unset" }));
-  assert.match(h, /no token: FORGEJO_TOKEN unset/);
-  assert.doesNotMatch(h, /id="sec-settings-pace"/, "the registry groups are on Fleet");
-  assert.match(showApps(null), /Reading the app flags\.\.\./);
-});
-
-test("Turn off commits the flip, and a guarded flag asks first: declined, nothing is posted", async () => {
-  showApps(apps([flag(), flag({ name: "AUTH_DISABLED", value: "false", on: false, confirm: true })]));
-  answer = () => done;
-  asked = []; prompts = []; yes = true;
-  click({ flip: "a/X_ENABLED", to: "false" });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(asked[0], ["/api/settings/apps/set", JSON.stringify({ app: "a", name: "X_ENABLED", value: "false", confirm: false })]);
-  assert.equal(prompts.length, 0, "an ordinary flag is not asked about");
-  assert.ok(asked.some(([u]) => u === "/api/settings/apps"), "the page reads the flags again");
-  asked = []; yes = false;
-  click({ flip: "a/AUTH_DISABLED", to: "true" });
-  await tick(); await tick();
-  assert.equal(prompts.length, 1);
-  assert.match(prompts[0], /AUTH_DISABLED guards auth or compliance/);
-  assert.equal(asked.filter(([u]) => u === "/api/settings/apps/set").length, 0, "declined, so nothing is committed");
-  yes = true;
-  click({ flip: "a/AUTH_DISABLED", to: "true" });
-  await tick(); await tick(); await tick();
-  assert.deepEqual(asked.find(([u]) => u === "/api/settings/apps/set"), ["/api/settings/apps/set", JSON.stringify({ app: "a", name: "AUTH_DISABLED", value: "true", confirm: true })]);
-});
-
-test("a refused flip shows the server's words on its row", async () => {
-  showApps(apps([flag()]));
-  answer = (u) => (u === "/api/settings/apps/set" ? refuse("a/X_ENABLED guards nothing") : done);
-  click({ flip: "a/X_ENABLED", to: "false" });
-  await tick(); await tick(); await tick();
-  assert.match(box.innerHTML, /a\/X_ENABLED guards nothing/);
-  answer = () => done;
 });
 
 const intakePage = (o = {}) => page([item()], {
   groups: [
     { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
     { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
-    { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.cap", label: "Queue cap", kind: "int", value_text: "30", source: "default", source_text: "default", overridden: false })] },
+    { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
-  intake: { error: null, date: "2026-11-30", admitted: 14, refused: 42, rows: [{ project: "demo", admitted: 14, refused: 42 }] },
   ...o,
 });
 
-test("the Intake tab draws both caps with today's counts, each project's intake and inbox with its own counts, and names the intake hold as the fleet switch", () => {
-  const h = show(intakePage(), "intake");
-  assert.match(h, /id="sec-set-intake">Intake <span class="n">2<\/span>/);
-  assert.match(h, /Every board at once: the intake hold, <code>agent-hold set intake<\/code>/);
+const hoursRead = (hours) => ({ errors: [], hours: hours.map(([at, came_in, admitted, refused, started, done]) => ({ at, came_in, admitted, refused, started, done })) });
+// Flow's intake link picked: its panel is drawn from the settings read and the hours.
+const showGates = (p, hours = hoursRead([])) => {
+  now = p;
+  run("st.tab = 'flow'");
+  Object.assign(run("sset"), { data: p, err: null, open: {}, draft: {}, msg: {}, busy: "", hist: {}, said: {} });
+  Object.assign(run("fin"), { hours, err: null });
+  run("settingsRender()");
+  run("st.tab = 'settings'");
+  return gates.innerHTML;
+};
+
+test("Flow's intake panel draws the daily cap, the admission window, and each project's intake and inbox, and leaves today's counts to the intake link's lines", () => {
+  const h = showGates(intakePage());
+  assert.match(h, /<h3 class="sec">Gates <span class="n">2 boards<\/span><\/h3>/);
   assert.doesNotMatch(h, /data-intake=|Fleet intake/, "no settings switch for intake: the hold is the one switch");
-  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake is on Fleet");
-  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.cap"/, "the queue cap sits under Intake, not under a Fleet heading of its own");
-  assert.match(h, /data-k="set:queue\.cap"/);
-  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
-  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
-  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
+  assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside intake stays on Settings' Fleet");
+  assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.AQ_HELD_DAYS"|data-k="set:intake\.daily_cap"/, "Settings draws no intake group");
+  assert.match(h, /data-k="set:queue\.AQ_HELD_DAYS"/);
+  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span>/);
+  assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>/s);
+  assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>/s);
+  assert.doesNotMatch(h, /admitted<\/th><th title="new agent rows its cap|today \d+ admitted/, "today's counts are the intake link's lines, not a second copy here");
 });
 
-test("a counts read that failed is not zero", () => {
-  const h = show(intakePage({ intake: { error: "notes: boom", date: "", admitted: 0, refused: 0, rows: [] } }), "intake");
-  assert.match(h, /not read: today's counts: notes: boom/);
-  assert.doesNotMatch(h, /0 admitted, 0 refused/);
+test("Flow's intake panel says per hour what came in, what the gate did, and what started and finished, newest first", () => {
+  const h = showGates(intakePage(), hoursRead([[7200, 3, 2, 1, 1, 0], [3600, 0, 0, 0, 0, 2]]));
+  assert.match(h, /<h3 class="sec warn">Last 2 hours <span class="n">3 in, 2 done<\/span><\/h3>/, "a refused line hues the head");
+  const rows = [...h.matchAll(/<tr><td class="n">(\d\d):00<\/td>((?:<td[^>]*>\d+<\/td>){5})<\/tr>/g)].map((m) => [...m[2].matchAll(/>(\d+)</g)].map((n) => Number(n[1])));
+  assert.deepEqual(rows, [[3, 2, 1, 1, 0], [0, 0, 0, 0, 2]]);
+  assert.match(h, /<td class="n warn">1<\/td>/, "a refused count is amber");
+  assert.match(h, /href="#log\/intake"/, "every line is Log's Intake");
 });
+
+test("a failed hours read says so and still draws the gates", () => {
+  const h = showGates(intakePage(), null);
+  assert.match(h, /Reading the intake record/);
+  run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
+  assert.match(gates.innerHTML, /notes log: boom/);
+  assert.match(gates.innerHTML, /data-k="set:intake\.daily_cap"/);
+  run("fin.err = null");
+});
+
+test("a failed hours re-read keeps the last hours under a stale panel, and the record's own errors are card panels", () => {
+  const read = { ...hoursRead([[3600, 1, 1, 0, 0, 0]]), errors: ["intake.jsonl line 4: bad json"] };
+  showGates(intakePage(), read);
+  run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
+  const h = gates.innerHTML;
+  assert.match(h, /kb-card err">Last read kept, not read again: notes log: boom/);
+  assert.match(h, /Last 1 hours/, "the hours read before stay drawn");
+  assert.match(h, /kb-card err">intake\.jsonl line 4: bad json/);
+  run("fin.err = null");
+});
+
 
 test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
   show(page([item()]));
@@ -680,4 +630,35 @@ test("Renew lease asks, runs the action table's renew and shows what fleet-lease
   assert.deepEqual(posted()[0], ["/api/action/renew", JSON.stringify({ confirm: true })]);
   assert.match(box.innerHTML, /held by this machine<br>until 05:10/);
   answer = () => done;
+});
+
+test("a quarantine with no reason typed posts nothing and says so under the watches, the form open", async () => {
+  const red = watchRow({ name: "disk", state: "TRIP", level: "bad", can_quarantine: true });
+  showLive(live({ watches: { error: null, tripped: 1, paused: 0, quarantined: 0, hours: [4, 24], rows: [red] } }), "watches");
+  click({ qopen: "disk" });
+  fire("input", { type: "input", target: { dataset: { lf: "qWhy" }, value: "   " } });
+  lclick("quarantine", "disk");
+  await tick(); await tick(); await tick();
+  assert.deepEqual(posted(), [], "a blank reason is not sent");
+  assert.match(box.innerHTML, /id="live-msg-watch">Say what the red waits on\./);
+  assert.equal(run("slive.qopen"), "disk", "the form stays open");
+});
+
+test("a failed re-read of the switches keeps them and says above them that they were not read", () => {
+  showLive(live());
+  run(`slive.err = "Could not read settings (HTTP 502)."; settingsRender()`);
+  const h = box.innerHTML;
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read settings \(HTTP 502\)\.<\/div>/);
+  assert.ok(h.indexOf("Last read kept") < h.indexOf("Machine mode"), "above the switches it kept");
+  run("slive.err = null");
+});
+
+test("a mode write whose re-read fails toasts with no Undo and says why", async () => {
+  showLive(live({ mode: { ...live().mode, undo_at: "1764" } }));
+  const real = ctx.fetch;
+  ctx.fetch = async (url, init) => (url === "/api/settings/live"
+    ? { ok: false, status: 502, statusText: "", headers: { get: () => "text/plain" }, text: async () => "gone" } : real(url, init));
+  try { lclick("mode", "quiet"); await tick(); await tick(); await tick(); } finally { ctx.fetch = real; }
+  assert.match(box.innerHTML, /Machine mode quiet \(was full, set by the clock\)\. No Undo: the mode was not read again: Could not read settings \(HTTP 502\): gone\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
 });

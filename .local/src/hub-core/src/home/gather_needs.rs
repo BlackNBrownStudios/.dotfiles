@@ -8,19 +8,21 @@ use serde_json::Value;
 
 use super::{
     ask_need, day_start, decided, has_decision, held_item, item_row, machine_can_answer,
-    needs_the_human, pr_item_failed, short, str_of, target_in, tmux_name, waits_alone, worked_rows,
-    Kind, Need, NeedKind, Score, NIGHT_WINDOW_SECS,
+    needs_the_human, pr_item_failed, short, str_of, target_in, tmux_name, waits_alone,
+    waits_on_parked, worked_rows, Kind, Need, NeedKind, Score, NIGHT_WINDOW_SECS,
 };
 use crate::boards;
 use crate::fleet::ts;
 use crate::infra::Infra;
-use crate::queue::{Item, State};
+use crate::queue::{Item, State, Wait};
 use crate::tasks::Feed;
 
-/// What `needs` reads once: the state's clock, its session rows, plan progress and live queue items.
+/// What `needs` reads once: the state's clock, its session rows (and whether it had any to read),
+/// plan progress and live queue items.
 pub(super) struct Ctx<'a> {
     now: Option<i64>,
     sessions: Vec<&'a Value>,
+    sessions_read: bool,
     phases: HashMap<String, boards::Phases>,
     items: Vec<&'a Item>,
 }
@@ -60,6 +62,7 @@ impl<'a> Ctx<'a> {
                 .as_array()
                 .map(|a| a.iter().collect())
                 .unwrap_or_default(),
+            sessions_read: state["sessions"].is_array(),
             phases: boards::phases(state),
             items,
         }
@@ -96,14 +99,38 @@ impl<'a> Ctx<'a> {
         slug.map_or(0, |slug| {
             self.items
                 .iter()
-                .filter(|i| {
-                    i.state == State::Queued
-                        && i.after
-                            .as_deref()
-                            .is_some_and(|a| a.split_whitespace().any(|s| s == slug))
-                })
+                .filter(|i| i.state == State::Queued && i.after_slugs().any(|s| s == slug))
                 .count() as u64
         })
+    }
+
+    /// Whether waiting item `i` waits on an `after:` item that has not finished: agent-queue's
+    /// `hold_for` holds while an after: slug is a live item, and every live item is in `items`.
+    fn after_held(&self, i: &Item) -> bool {
+        i.after_slugs().any(|a| {
+            self.items
+                .iter()
+                .any(|o| o.slug == a && o.state != State::Done)
+        })
+    }
+
+    /// Whether waiting item `i` is stranded: its session is no live row and it has no report for
+    /// the human to read. Called once no ask stands for it, so nothing the human does moves it;
+    /// fleet-dispatch's `settle_waiting_noask` requeues or parks such an item (waiting/ is the
+    /// human's only through a pending ask). Never when the state had no session rows to read.
+    fn stranded(&self, i: &Item) -> bool {
+        let live = |s: &str| {
+            self.sessions
+                .iter()
+                .any(|r| tmux_name(str_of(r, "target")) == tmux_name(s))
+        };
+        self.sessions_read
+            && i.waits_on() != Some(Wait::Report)
+            && !i
+                .session
+                .as_deref()
+                .filter(|s| !s.is_empty())
+                .is_some_and(live)
     }
 }
 
@@ -111,6 +138,7 @@ impl<'a> Ctx<'a> {
 pub(super) fn stopped_needs(state: &Value) -> Vec<Need> {
     let rows = state["stopped"].as_array().into_iter().flatten();
     rows.map(|st| Need {
+        item: None,
         kind: Kind::Stopped,
         need: NeedKind::Stopped,
         rank: 0,
@@ -179,13 +207,14 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     for s in &ctx.sessions {
         let target = str_of(s, "target");
         let name = tmux_name(target);
-        if str_of(s, "bucket") != "NEEDS" || claimed.shown.contains(name) {
+        if str_of(s, "bucket") != "NEEDS" || waits_on_parked(s) || claimed.shown.contains(name) {
             continue;
         }
         claimed.shown.insert(name.to_string());
         let item = ctx.item_of(name);
         let since = ctx.now.zip(s["idle_min"].as_i64()).map(|(g, m)| g - m * 60);
         out.push(Need {
+            item: item.map(|i| i.slug.clone()),
             kind: Kind::Session,
             need: NeedKind::of_dialog(str_of(s, "dialog")),
             rank: 0,
@@ -208,12 +237,12 @@ pub(super) fn session_needs(ctx: &Ctx, claimed: &mut Claimed) -> Vec<Need> {
     out
 }
 
-/// The rows of the waiting queue items nothing shown stands for.
+/// The rows of the waiting queue items nothing shown stands for and that wait on the human: not on
+/// an unfinished `after:` item (`after_held`), and not stranded with nothing to move them (`stranded`).
 pub(super) fn queue_needs(ctx: &Ctx, claimed: &Claimed) -> Vec<Need> {
-    let waits = ctx
-        .items
-        .iter()
-        .filter(|i| waits_alone(i, &claimed.asked, &claimed.shown));
+    let waits = ctx.items.iter().filter(|i| {
+        waits_alone(i, &claimed.asked, &claimed.shown) && !ctx.after_held(i) && !ctx.stranded(i)
+    });
     waits
         .map(|i| {
             let target = i
@@ -222,6 +251,7 @@ pub(super) fn queue_needs(ctx: &Ctx, claimed: &Claimed) -> Vec<Need> {
                 .and_then(|s| target_in(&ctx.sessions, tmux_name(s)));
             let since = i.waiting.as_deref().or(i.started.as_deref()).and_then(ts);
             Need {
+                item: Some(i.slug.clone()),
                 kind: Kind::Queue,
                 need: NeedKind::Blocked,
                 rank: 0,
@@ -260,6 +290,7 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
         let mut score = Score::new(true, false, 0, 0, ctx.age_min(since));
         score.priority = Some(r.priority.clone());
         out.push(Need {
+            item: None,
             kind: Kind::Sheet,
             need: NeedKind::Todo,
             rank: 0,
@@ -279,6 +310,7 @@ pub(super) fn sheet_needs(ctx: &Ctx, board: Option<&Feed>, claimed: &Claimed) ->
 /// A condition row of `kind`: no project, no score, `text` kept short.
 fn condition(kind: Kind, id: String, text: String, since: Option<i64>) -> Need {
     Need {
+        item: None,
         kind,
         need: NeedKind::of_condition(kind),
         rank: 0,
@@ -322,6 +354,7 @@ pub(super) fn night_needs(ctx: &Ctx) -> Vec<Need> {
     let failed = ctx.items.iter().filter(|i| pr_item_failed(i) && recent(i));
     failed
         .map(|i| Need {
+            item: None,
             project: i.project.clone(),
             ..condition(
                 Kind::Night,
@@ -362,6 +395,7 @@ pub(super) fn janitor_needs(state: &Value) -> Vec<Need> {
 pub(super) fn main_needs(state: &Value) -> Vec<Need> {
     let rows = state["main"].as_array().into_iter().flatten();
     rows.map(|m| Need {
+        item: None,
         kind: Kind::Nightly,
         need: NeedKind::Red,
         rank: 0,
@@ -392,6 +426,7 @@ pub(super) fn red_needs(infra: Option<&Infra>) -> Vec<Need> {
     red.dedup();
     red.into_iter()
         .map(|r| Need {
+            item: None,
             kind: Kind::Red,
             need: NeedKind::Red,
             rank: 0,

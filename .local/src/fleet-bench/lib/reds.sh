@@ -114,14 +114,15 @@ triage_rows() {
     [ -e "$f" ] || continue
     n=$(basename "$f" .state)
     since=$(watch_tripped_since "$n" "$t") || continue
-    # A quarantine (`watch-companion-loop quarantine`, a line `UNTIL OWNER AT WHY`) names the red's
-    # owner and expiry, so it files no row until UNTIL; then it is filed like any other red. It covers
-    # only the reds it was taken on: one the probe names since is filed now, as the why (ar-3916).
+    # A quarantine (`watch-companion-loop quarantine`, a line `UNTIL OWNER AT WHY` in the store's
+    # watch_quarantine_dir, one record whichever machine holds the lease) names the red's owner and
+    # expiry, so it files no row until UNTIL; then it is filed like any other red. It covers only the
+    # reds it was taken on: one the probe names since is filed now, as the why (ar-3916).
     unc=
-    if watch_quarantine_open "$TRIAGE_WATCH_STATE" "$n" "$t"; then
+    if watch_quarantine_open "$n" "$t"; then
       unc=$(watch_uncovered "$TRIAGE_WATCH_STATE" "$n" | awk 'NR == 1')
       [ -n "$unc" ] || continue
-      read -r _ qowner _ < "$TRIAGE_WATCH_STATE/$n.quarantine"
+      read -r _ qowner _ < "$(watch_quarantine_dir)/$n.quarantine"
     fi
     sev=$(watch_sev "$n")
     # The aggregate Alertmanager watch files one row a firing alert instead of its own.
@@ -144,9 +145,15 @@ triage_rows() {
 # log_lines -> each readable run of the last TRIAGE_LOG_HOURS, oldest first, as "<name> TAB <err
 # start>", then one "<name> TAB <err start> TAB <normalized> TAB <line>" per error line it logged.
 # Each run's bytes come from its runs.jsonl err range; a range past the end of the log was rotated
-# away and is no run. rc 1 when runs.jsonl cannot be read.
+# away and is no run. rc 1 when runs.jsonl cannot be read. In a triage pass (TRIAGE_LOG_READ set) it
+# answers from the one read triage_snap kept, which triage_log_rows and log_recent then share.
 log_lines() {
   local sd name a b f
+  if [ -n "${TRIAGE_LOG_READ:-}" ]; then
+    [ "$TRIAGE_LOG_READ" = 1 ] || return 1
+    [ -z "$TRIAGE_LOG_LINES" ] || printf '%s\n' "$TRIAGE_LOG_LINES"
+    return 0
+  fi
   proof_lib && sd=$(proof_state_dir)
   [ -n "$sd" ] && [ -r "$sd/runs.jsonl" ] || return 1
   jq -rs --argjson s $(($(now) - TRIAGE_LOG_HOURS * 3600)) \
@@ -210,16 +217,6 @@ triage_red_rows() {
   done
 }
 
-# triage_line <text>: the first TRIAGE_ROUTES line whose ERE matches, into the caller's re, route,
-# skill, fix and tags. Status 1 when none does.
-triage_line() {
-  [ -r "$TRIAGE_ROUTES" ] || return 1
-  while IFS=$'\t' read -r re route skill fix tags; do
-    [[ -n "$re" && "$re" != \#* && -n "$fix" ]] || continue
-    [[ "$1" =~ $re ]] && return 0
-  done < "$TRIAGE_ROUTES"
-  return 1
-}
 
 # reds_spent -> the count of TRIAGE_SPENT_FILE, ? when no triage pass wrote it in TRIAGE_SPENT_STALE_MIN
 reds_spent() {
@@ -483,7 +480,7 @@ routed_titles() {
 # names. The taken epoch is the quarantine's AT field, so a fix that merged after it still counts.
 quarantined_watches() {
   local f n at
-  for f in "$TRIAGE_WATCH_STATE"/*.quarantine; do
+  for f in "$(watch_quarantine_dir)"/*.quarantine; do
     [ -e "$f" ] || continue
     n=${f##*/} n=${n%.quarantine}
     watch_quarantined "$TRIAGE_WATCH_STATE" "$n" "$1" || continue

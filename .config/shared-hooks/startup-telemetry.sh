@@ -1,7 +1,8 @@
 # shellcheck shell=bash
 # startup-telemetry.sh (sourced) - how long a Claude Code start took, one jsonl row per start.
 # The hook calls startup_mark <phase> after each part of its work and startup_record once at
-# the end; `fleet-bench startup` reads CLAUDE_STARTUP_LOG (the KPI and the claude-startup watch).
+# the end; `fleet-bench startup` reads the log (the KPI and the claude-startup watch): claude-startup.jsonl
+# in the telemetry store (store_dir, which the hook sources first), or CLAUDE_STARTUP_LOG.
 #   process_ms  claude process start -> this hook's process start (the harness boot)
 #   hook_ms     the hook's own wall time; it is the only SessionStart hook, so also the chain's
 #   ready_ms    claude process start -> startup_record: the turn-1 context is ready (the TUI's
@@ -13,8 +14,6 @@
 # Builtins only until the one jq that writes the row: this runs on the path it measures.
 # Every failure is quiet: a telemetry row must never cost the session its preflight.
 # Claude Code starts only: under Codex or OpenCode, which run the same hook, it writes nothing.
-
-: "${CLAUDE_STARTUP_LOG:=$HOME/.agent/telemetry/claude-startup.jsonl}"
 
 _ST_LAST=${EPOCHREALTIME:-} _ST_PHASES='' _ST_TCK=100
 _ST_LAST=${_ST_LAST/[.,]/}
@@ -81,11 +80,13 @@ _st_mcp() {
        | {name: .key, spawn_ms: ([$k[] | select(.cmd | contains($tok)) | .ms] | min)}]' "$cfg" 2>/dev/null || echo '[]'
 }
 
-# startup_record <hook> <session id> <source> <project> -> one row appended to CLAUDE_STARTUP_LOG
+# startup_record <hook> <session id> <source> <project> -> one row appended to the log
 startup_record() {
   command -v jq >/dev/null 2>&1 || return 0
   local hook_age claude claude_age mcp='[]' hook_ms phases="{$_ST_PHASES}" exe=${CLAUDE_CODE_EXECPATH:-}
-  local dir=${CLAUDE_STARTUP_LOG%/*} rc=0
+  local log=${CLAUDE_STARTUP_LOG:-} rc=0 dir
+  [ -n "$log" ] || log="$(store_dir telemetry --write 2>/dev/null)/claude-startup.jsonl" || return 0
+  dir=${log%/*}
   claude=$(_st_claude_pid) || rc=$?
   [ "$rc" != 2 ] || return 0   # under Codex or OpenCode: no row, the log and its watch are Claude Code's
   _ST_TCK=$(getconf CLK_TCK 2>/dev/null) && [ "${_ST_TCK:-0}" -gt 0 ] 2>/dev/null || _ST_TCK=100
@@ -110,5 +111,5 @@ startup_record() {
      process_ms: (if $c != null and $h != null then $c - $h else null end),
      hook_ms: $hook_ms, ready_ms: $c,
      hooks: [{name: $hook, ms: $hook_ms, phases: $phases}], mcp: $mcp}' \
-    2>/dev/null >>"$CLAUDE_STARTUP_LOG" || true   # 2> first: a failed open is quiet too
+    2>/dev/null >>"$log" || true   # 2> first: a failed open is quiet too
 }

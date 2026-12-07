@@ -54,13 +54,15 @@ set -uo pipefail
 
 SCRIPT_DIR="$(dirname "$(readlink -f "$0")")"
 HISTORY_DIR="${WIND_DOWN_HISTORY_DIR:-$HOME/.local/share/tmux-history}"
-SPIN_DIR="$HOME/.agent/spin-down"
 
 # Canonical project name (matches the Stop-hook's resolution).
 # shellcheck source=../../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../../.config/shared-hooks/project-name.sh}"
 # shellcheck source=../../lib/ask-store.sh
 . "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/ask-store.sh"   # reopen_asks
+# shellcheck source=../../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/agent-store.sh"   # store_dir: spin-down, sessions
+SPIN_DIR="$(store_dir spin-down --write)" || exit 2
 
 cmd_arm() {
   local scope="window"
@@ -426,7 +428,8 @@ reopen_asks() {
 cmd_note() {
   local draft="${1:-}" dir note
   [ -s "$draft" ] || { echo "wind-down.sh note: name the drafted wrap-up file; it is appended to today's note" >&2; return 2; }
-  dir="$HOME/.agent/sessions/$(resolve_project "${CLAUDE_PROJECT_DIR:-$PWD}")"
+  dir="$(store_dir sessions --write)" || return 2
+  dir="$dir/$(resolve_project "${CLAUDE_PROJECT_DIR:-$PWD}")"
   mkdir -p "$dir"
   note="$dir/$(date +%Y-%m-%d)-wind-down.md"
   # Two sessions winding down at once each add a whole block, never interleaved lines.

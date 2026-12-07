@@ -56,7 +56,7 @@ impl Lane {
         }
     }
 
-    /// `human` or `agent`, the word `--lane` takes and the ingest record writes.
+    /// `human` or `agent`, the word `--lane` takes and the chain event log writes.
     pub(crate) fn name(self) -> &'static str {
         match self {
             Lane::Human => "human",
@@ -68,8 +68,8 @@ impl Lane {
 /// The body a fresh agent sheet starts with: title, a link home, and the empty sections. No
 /// `Version:` line: the board follows its sheet, whose `Version:` an untagged row belongs to.
 ///
-/// Deliberately the same skeleton `projects::sheet_body` writes for the human, because every
-/// reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
+/// Deliberately the skeleton `projects::sheet_body` writes for the human, less its typing slot,
+/// because every reader downstream (`sheet::open_rows`, `current_rows_for_dir`, the board, `ptask`) is the
 /// human sheet's reader. A different skeleton here would mean a second parser, and a second
 /// parser is a second set of bugs.
 fn body(project: &str, home: &str) -> String {
@@ -80,7 +80,7 @@ fn body(project: &str, home: &str) -> String {
     };
     format!(
         "# {project} - agent board\n{link}\n{}",
-        crate::sheet::skeleton()
+        crate::sheet::board_skeleton()
     )
 }
 
@@ -182,8 +182,8 @@ pub struct RepoDocs {
     /// `(label, wikilink target)`; a `None` target is a doc not on the default branch, which a
     /// fixed list shows as `<label>: none yet`.
     pub items: Vec<(String, Option<String>)>,
-    /// A game's list: every standard slot always shows, so the lab's own slots (playtest,
-    /// ideas, status) show `none yet` too and every game sheet reads the same.
+    /// A game's list: every standard slot always shows, so the lab's own slots (ideas,
+    /// status) show `none yet` too and every game sheet reads the same.
     pub fixed: bool,
 }
 
@@ -208,7 +208,8 @@ const DEFAULT_REFS: [&str; 4] = [
 const REPO_SLOTS: [(&str, &str); 3] = [("design", ""), ("story", "-story"), ("look", "-look")];
 
 /// Every slot [`docs_list`] can write as `<slot>: none yet`, so only those filler items are
-/// the list's own and a human bullet of the same shape stays.
+/// the list's own and a human bullet of the same shape stays. `playtest` is a retired slot
+/// (the lane went 2026-12-01): still filler, so a rewrite drops a sheet's old one.
 const SLOT_NAMES: [&str; 7] = [
     "idea", "design", "story", "look", "playtest", "ideas", "status",
 ];
@@ -303,6 +304,36 @@ pub fn repo_docs(reg: &project_map::Registry, project: &str, vault: &Path) -> Op
         }
         _ => None,
     }
+}
+
+/// Whether `target`, a `.repos/<checkout>/<path>` link, opens a doc (`<path>.md` or `<path>`)
+/// once the projects whose checkout carries that name re-export ([`repo_docs`], offline: as fresh
+/// as the clone's last fetch). A hub synced from a machine that fetched later can link a doc this
+/// machine's export predates; the refresh puts it on disk, so `gf` opens it too. False for any
+/// other target, a `..` segment, a checkout no project maps to a clone here, or a doc the default
+/// branch lacks or no export covers.
+pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: &str) -> bool {
+    let Some((name, path)) = target
+        .strip_prefix(EXPORT_DIR)
+        .and_then(|r| r.strip_prefix('/'))
+        .and_then(|r| r.split_once('/'))
+    else {
+        return false;
+    };
+    if name.is_empty() || path.split('/').any(|s| s.is_empty() || s == "..") {
+        return false;
+    }
+    let mut found = false;
+    for (project, _) in reg.trackers() {
+        if project_checkout(reg, project).is_some_and(|(_, n)| n == name) {
+            repo_docs(reg, project, vault);
+            found = true;
+        }
+    }
+    found
+        && [vault.join(format!("{target}.md")), vault.join(target)]
+            .iter()
+            .any(|f| f.is_file())
 }
 
 /// Export one repo path (a file or a directory) of the default branch ([`DEFAULT_REFS`]) to
@@ -457,7 +488,7 @@ fn doc_entries(docs: &Path, skip: &[&str]) -> Vec<(String, PathBuf)> {
 }
 
 /// The `Docs:` list a human sheet carries, in a fixed order: the pitch (`docs/idea.md`), a
-/// project's repo docs ([`repo_docs`]), `playtest.md`, `ideas.md`, `improvements.md` (when it
+/// project's repo docs ([`repo_docs`]), `ideas.md`, `improvements.md` (when it
 /// exists), `summary.md` as status,
 /// then every other `docs/*.md` and `docs/*/README.md` by name, less [`is_report`] ones: the
 /// place for any doc outside the standard set.
@@ -483,7 +514,6 @@ pub fn docs_list(vault: &Path, dir: &Path, repo: Option<&RepoDocs>) -> String {
     for (label, target) in repo.map_or(&[][..], |r| &r.items) {
         parts.extend(slot(label, target.clone()));
     }
-    parts.extend(slot("playtest", lab(&dir.join("playtest.md"))));
     parts.extend(slot("ideas", lab(&dir.join("ideas.md"))));
     // The agents' own nice-to-haves (`notes improve`): shown once there are any, never a
     // `none yet` filler, since no project is expected to have one.
@@ -630,7 +660,7 @@ mod tests {
     }
 
     #[test]
-    fn a_fresh_sheet_is_the_same_skeleton_the_human_gets() {
+    fn a_fresh_board_is_the_human_skeleton_less_its_slot() {
         let b = body("notes-cockpit", "lab/projects/current/notes-cockpit/README");
         assert!(
             b.starts_with("# notes-cockpit - agent board\nHuman sheet: "),
@@ -640,7 +670,11 @@ mod tests {
             !b.contains("Version:"),
             "the board follows its sheet's version:\n{b}"
         );
-        assert!(b.ends_with(&crate::sheet::skeleton()), "{b}");
+        assert!(b.ends_with(&crate::sheet::board_skeleton()), "{b}");
+        assert!(
+            !b.lines().any(crate::md::is_empty_unchecked),
+            "no slot on a board:\n{b}"
+        );
         // The human's reader must find the section, or nothing downstream sees this file.
         assert!(crate::sheet::has_tasks(&b), "{b}");
     }
@@ -732,7 +766,6 @@ mod tests {
                 "lab/p/demo/ideas.md",
                 "lab/p/demo/improvements.md",
                 "lab/p/demo/summary.md",
-                "lab/p/demo/playtest.md",
                 "lab/p/demo/docs/idea.md",
                 "lab/p/demo/docs/zeta.md",
                 "lab/p/demo/docs/marketing/README.md",
@@ -745,7 +778,6 @@ mod tests {
             line,
             "Docs:\n\
              - [[lab/p/demo/docs/idea|idea]]\n\
-             - [[lab/p/demo/playtest|playtest]]\n\
              - [[lab/p/demo/ideas|ideas]]\n\
              - [[lab/p/demo/improvements|improvements]]\n\
              - [[lab/p/demo/summary|status]]\n\
@@ -786,7 +818,6 @@ mod tests {
              - [[.repos/r/docs/games/g|design]]\n\
              - story: none yet\n\
              - [[.repos/r/docs/games/g-look|look]]\n\
-             - playtest: none yet\n\
              - [[lab/p/g/ideas|ideas]]\n\
              - status: none yet\n\
              - [[lab/p/g/docs/notes|notes]]"

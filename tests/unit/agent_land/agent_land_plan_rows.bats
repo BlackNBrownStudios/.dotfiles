@@ -286,18 +286,34 @@ EOF2
   assert_output 'agent-runtime:ar-4306'
 }
 
-@test "an item with no row whose Task: names no open row lands with nothing linked (ar-4231)" {
+@test "an item with no row whose Task: names no row on any board lands with nothing linked (ar-4231)" {
   item tidy-loader
   printf 'The change.\nTask: ar-77\n' >"$NOTES_FIXTURE/body"
   jq -n '{rows: [{profile: "personal", project: "dotfiles", lane: "agent", id: "ar-1", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   run "$LAND" 42 --item tidy-loader
   assert_success
-  assert_line 'item-row: Task: ar-77 is not one open row on any board, left unlinked'
+  assert_line 'item-row: Task: ar-77 is not one open row, nor one done or dropped row, on any board, left unlinked'
   assert_line 'landed #42'
   run board_calls
   refute_output --partial ' done '
   run jq -r '.row // ""' <<<"$(agent-queue show tidy-loader --json)"
   assert_output ''
+}
+
+@test "an item with no row whose Task: names a row closed before it landed records that row and leaves it closed (ar-5591)" {
+  item pr-o-r-42
+  printf 'The change.\nTask: ucp-1925\n' >"$NOTES_FIXTURE/body"
+  jq -n '{rows: [], done: [{profile: "bnb", project: "unity-core-playground", lane: "agent", id: "ucp-1925", state: "done"}]}' >"$NOTES_FIXTURE/board.json"
+  run "$LAND" 42 --item pr-o-r-42
+  assert_success
+  assert_line 'item-row: recorded unity-core-playground:ucp-1925 from the body'"'"'s Task: line, a row already closed'
+  assert_line 'landed #42'
+  run jq -r '"\(.row) \(.lane) \(.profile)"' <<<"$(agent-queue show pr-o-r-42 --json)"
+  assert_output 'unity-core-playground:ucp-1925 agent bnb'
+  # set, never link: the closed row is not marked run, nor reopened
+  run board_calls
+  refute_output --partial ' run ucp-1925'
+  refute_output --partial 'reopen'
 }
 
 @test "a done item with no row links no Task: row on its second PR, since its board step leaves rows to the closing PR (ar-4231)" {
@@ -385,8 +401,8 @@ EOF2
   refute_output --partial 'row:'
   run board_calls
   assert_output 'notes --profile bnb ptask db --agent done db-13 --proof pr:o/r#42 commit:fedcba987654'
-  # A row on a lane with no ptask flag of its own (playtest) is not followed: the recorded board answers.
-  jq -n '{rows: [{profile: "bnb", project: "db", lane: "playtest", id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
+  # A row on a lane with no ptask flag of its own (focus) is not followed: the recorded board answers.
+  jq -n '{rows: [{profile: "bnb", project: "db", lane: "focus", id: "db-15", state: "open"}]}' >"$NOTES_FIXTURE/board.json"
   item stock human agent bnb
   agent-queue set stock row=db:db-15
   : >"$LOG"
@@ -444,7 +460,7 @@ EOF2
 @test "end to end: a promoted row closes by id after its text was edited" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   sheet="$HOME/.notes/lab/projects/current/game/README.md"
   mkdir -p "${sheet%/*}" "$HOME/.config/notes"
   : >"${sheet%/*}/summary.md"
@@ -492,7 +508,7 @@ EOF2
 
 @test "end to end: --row links a filed row, files no second one, and agent-land closes it" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   run agent-queue add --running --project game --row gm-2 --slug back "work the filed row"
   assert_success
   grep -qE -- '^- \[/\] fix\(menu\): the back button .*id:gm-2' "$dir/agent/README.md" ||
@@ -516,7 +532,7 @@ EOF2
 
 @test "end to end: a title naming a filed row works it, and the plan's rows: close with the last phase" {
   real_notes_board; export AGENT_CALLER_FAKE='{"kind":"human"}' # a person's own rows are filed, a runner's go to the outbox
-  notes --profile personal ptask game --agent add -- 'fix(menu): the back button #size/s' >/dev/null
+  notes --profile personal ptask game --agent add --detail 'goal: the menu returns to the screen before it' --detail 'check: the menu test passes' -- 'fix(menu): the back button #size/s' >/dev/null
   printf '%s\n' '- [ ] feat(menu): a settings page the human asked for #size/s <!-- id:gm-9 -->' >>"$dir/README.md"
   run agent-queue add --running --project game --slug back "gm-2: fix the back button"
   assert_success
@@ -646,15 +662,18 @@ EOF2
   assert_line --index -1 'landed #42'
 }
 
-@test "board step on a row no board lists as done on its project, or one dropped, still fails (ar-4189)" {
+@test "board step on a row no board lists as done on its project, or one dropped, lands as a line and still ticks --plan (ar-4189)" {
   item fix 'board:game:gm-1' human
   jq -n '{rows: [], done: [{project: "other", lane: "human", id: "gm-1", state: "done", marker: "id:gm-1 done:2026-11-01"},
     {project: "game", lane: "human", id: "gm-1", state: "done", marker: "id:gm-1 dropped:2026-11-02"}]}' >"$NOTES_FIXTURE/board.json"
   mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
   printf '#!/usr/bin/env bash\ncase " $* " in *" done "*) echo "no open task matches '\''gm-1'\'' in game" >&2; exit 1 ;; esac\nexec "%s" "$@"\n' "$SANDBOX/notes.ok" >"$SANDBOX/bin/notes"
   chmod +x "$SANDBOX/bin/notes"
-  run "$LAND" 42 --item fix
+  run "$LAND" 42 --item fix --plan "$PLAN" --phase "6. agent-land"
   mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
-  assert_failure
-  assert_output --partial "agent-land: board failed: no open task matches 'gm-1' in game"
+  assert_success
+  assert_line 'board: "gm-1" is neither open nor done on game (no open task matches '\''gm-1'\'' in game), left as is'
+  refute_output --partial 'was already closed'
+  assert_line 'plan: ticked "6. agent-land"'
+  assert_line --index -1 'landed #42'
 }

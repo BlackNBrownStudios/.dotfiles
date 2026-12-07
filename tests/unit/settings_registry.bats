@@ -62,9 +62,9 @@ setup() {
 }
 
 # The dispatch group: its conf is the stowed fleet-dispatch.conf (private), whose test copy is the fixture the sandbox
-# points DISPATCH_CONF at; the private repo's CI checks the real one. The four space-separated word lists have no
+# points DISPATCH_CONF at; the private repo's CI checks the real one. The five space-separated word lists have no
 # registry type, so they stay conf lines with no row.
-DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
+DISPATCH_CONF_ONLY='DISPATCH_CLEANUP_PROJECTS DISPATCH_HOLDER_MAX_LIVE DISPATCH_PROFILES DISPATCH_ROLLUP_BOARD DISPATCH_ROLLUP_TAGS'
 
 dispatch_lines() { grep -oE '^DISPATCH_[A-Z0-9_]+' "$1" | grep -vxF -f <(tr ' ' '\n' <<<"$DISPATCH_CONF_ONLY") | sed 's/^DISPATCH_/dispatch./' | sort -u; }
 

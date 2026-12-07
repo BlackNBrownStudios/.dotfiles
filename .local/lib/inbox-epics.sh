@@ -60,7 +60,7 @@ epic_new() {
   text="$(untagged "$2")"
   [[ "$text" =~ ^epic\(([a-z][a-z0-9-]*)\):\ .+ ]] || { EPIC_WHY="not epic(<system>): <outcome>"; return 1; }
   if [ "${DRY:-0}" = 1 ]; then printf 'would run: notes ptask %q add -- %q\n' "$p" "$text #new" >&2; return 2; fi
-  # The add names inbox-triage, so from an ingest runner's unit (inbox-triage or inbox-plan) `notes`
+  # The add names inbox-triage, so from an intake runner's unit (inbox-triage or inbox-plan) `notes`
   # checks the system against `project-stage-check <p> --list` and files the epic directly; from
   # any other caller it goes to the outbox (exit 4), and the rows file without it.
   out="$(AGENTCTL_NAME=inbox-triage notes ptask "$p" add -- "$text #new" 2>&1)" || rc=$?
@@ -126,20 +126,26 @@ own_parent() {
 # child, sized by the session that split it; the model drops both (ar-5551). A line the model splits
 # further leaves each row its own size. An empty row stays empty, and an `epic(` row keeps its own parent.
 row_checked() {
-  local r of t
-  local -a words
+  local r of
   r="$(epic_checked "$1" "$2" "$3")"
   of="$(own_parent "$4" "$2" "$5")" && [ -n "$(no_parent "$r")" ] && [[ "$r" != epic\(* ]] \
     && r="$(no_parent "$r") #of/$of"
-  if [ -n "$r" ]; then
-    read -r -d '' -a words <<<"$4" || true
-    for t in "${words[@]}"; do
-      case "$t" in
-        '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
-        '#pts/'?*) [ "${6:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
-      esac
-    done
-  fi
+  [ -z "$r" ] || r="$(line_words "$r" "$4" "${6:-1}")"
+  printf '%s\n' "$r"
+}
+
+# line_words <row> <line> [<rows>]: <row> with the line's #after/ gates, and its #pts/ in place of the
+# row's own when the line files as <rows> 1 (the default): a model writing the row drops both.
+line_words() {
+  local r="$1" t
+  local -a words
+  read -r -d '' -a words <<<"$2" || true
+  for t in "${words[@]}"; do
+    case "$t" in
+      '#after/'?*) [[ " $r " == *" $t "* ]] || r="$r $t" ;;
+      '#pts/'?*) [ "${3:-1}" = 1 ] && r="$(sed -E 's/(^|[[:space:]])#pts\/[^[:space:]]*//g' <<<"$r") $t" ;;
+    esac
+  done
   printf '%s\n' "$r"
 }
 

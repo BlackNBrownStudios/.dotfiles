@@ -100,7 +100,7 @@ wt_archive_tree() {
     git -C "$main" update-ref "$ref" "$snap" ||
     { panel_fail "kept $name: could not commit its uncommitted work"; return 2; }
 
-  dir="${WT_ARCHIVE_DIR:-$HOME/.agent/archive/worktrees}"
+  dir="${WT_ARCHIVE_DIR:-$(store_dir archive --write)/worktrees}" || { panel_fail "kept $name: no archive store"; return 2; }
   mkdir -p "$dir/$repo" && chmod 700 "$dir" || { panel_fail "kept $name: cannot create $dir/$repo"; return 2; }
   file="$dir/$repo/$name@$(date -u +%Y%m%dT%H%M%SZ).bundle"
   out=$(git -C "$main" bundle create "$file" "$ref" --not --remotes 2>&1) &&
@@ -204,15 +204,15 @@ wt_revive_bundle() {
     panel_die "$file holds no archive commit"
   mkdir -p "$WT_ROOT" || panel_die "cannot create $WT_ROOT"
   if [ -z "$branch" ]; then
-    git -C "$main" worktree add --quiet --detach "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet --detach "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
   elif git -C "$main" show-ref --verify --quiet "refs/heads/$branch"; then
     [ "$(git -C "$main" rev-parse "refs/heads/$branch")" = "$base" ] ||
       panel_die "branch $branch exists here at another commit; revive it by hand from $file"
-    git -C "$main" worktree add --quiet "$path" "$branch" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet "$path" "$branch" >&2 || panel_die "git worktree add failed: $path"
   else
-    git -C "$main" worktree add --quiet -b "$branch" "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
+    host_creds git -C "$main" worktree add --quiet -b "$branch" "$path" "$base" >&2 || panel_die "git worktree add failed: $path"
   fi
-  git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
+  host_creds git -C "$path" restore --source="$snap" --worktree -- . || panel_warn "could not put back the uncommitted work; it is commit $snap"
   touch -- "$file"
   wt_heal_submodule_urls "$path"
   wt_hold "$path"

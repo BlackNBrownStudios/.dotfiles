@@ -80,6 +80,24 @@ SH
   [ "$(tip "$ORIGIN")" = "$(git -C "$SANDBOX/a" rev-parse HEAD)" ]
 }
 
+@test "a fresh-clone join keeps the machine's no-lease marker, so the new peer never takes the lease" {
+  # As the fleet-agent entrypoint leaves a container's store: no clone, only the marker.
+  mkdir -p "$SANDBOX/a/.sync" && touch "$SANDBOX/a/.sync/no-lease"
+  run on a join
+  assert_success
+  assert_output --partial "fresh peer clone"
+  [ -f "$SANDBOX/a/.sync/peer" ]
+  [ -f "$SANDBOX/a/.sync/no-lease" ]
+}
+
+@test "a fresh-clone join of a store with no marker writes none" {
+  mkdir -p "$SANDBOX/a/queue"
+  run on a join
+  assert_success
+  [ -f "$SANDBOX/a/.sync/peer" ]
+  [ ! -e "$SANDBOX/a/.sync/no-lease" ]
+}
+
 @test "a machine with no store joins by a fresh clone" {
   run on new join
   assert_success
@@ -214,6 +232,9 @@ SH
   for m in a b; do
     printf 'due %s\n' $m > "$SANDBOX/$m/shepherd/.due"; printf '{"could_start":"%s"}\n' $m > "$SANDBOX/$m/dispatch/headroom.json"
     printf '%s\n' $m > "$SANDBOX/$m/bench/findings.last"; printf 'id: %s\n' $m > "$SANDBOX/$m/shepherd/0bb7fbc0"
+    printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.0.counts"
+    printf '1\nk=%s\n' $m > "$SANDBOX/$m/bench/chain.1796.counts"
+    printf '1\np:%s-1\t1\n' $m > "$SANDBOX/$m/bench/chain.orphans.tsv"
   done
   run on a
   assert_success
@@ -232,6 +253,9 @@ SH
   assert_equal "$(show "$ORIGIN" shepherd/.due)" 'due a'
   assert_equal "$(show "$ORIGIN" dispatch/headroom.json)" '{"could_start":"a"}'
   assert_equal "$(show "$ORIGIN" bench/findings.last)" a
+  assert_equal "$(show "$ORIGIN" bench/chain.0.counts)" $'1\nk=a'
+  assert_equal "$(show "$ORIGIN" bench/chain.1796.counts)" $'1\nk=a'
+  assert_equal "$(show "$ORIGIN" bench/chain.orphans.tsv)" $'1\np:a-1\t1'
   assert_equal "$(show "$ORIGIN" shepherd/0bb7fbc0)" 'id: a'
   run git -C "$SANDBOX/b" status --porcelain
   assert_output ''
@@ -257,6 +281,59 @@ SH
   run show "$ORIGIN" shepherd/log.md
   assert_line 'pass a'
   assert_line 'pass b'
+}
+
+# ar-7628: a quarantine is one record in the store that every machine reads. A session on a worker renews
+# it while the lease holder's Sentinel pass ends it (emptied, never deleted, so an edit never meets a delete).
+@test "a quarantine renewed on a worker while the lease holder ended it merges, the holder's end winning (ar-7628)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/quarantine"
+  printf '100 ar-1 50 waits\n' > "$SANDBOX/a/quarantine/w.quarantine"
+  run on a --now
+  assert_success
+  assert_equal "$(show "$ORIGIN" quarantine/w.quarantine)" '100 ar-1 50 waits'
+  LEASE_RC=1 on b >/dev/null
+  printf '200 ar-1 50 waits\n' > "$SANDBOX/b/quarantine/w.quarantine"
+  : > "$SANDBOX/a/quarantine/w.quarantine"
+  LEASE_RC=1 on b --now >/dev/null
+  run on a --now
+  assert_success
+  [ ! -e "$SANDBOX/a/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" quarantine/w.quarantine)" ''
+}
+
+# ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
+# `sync-prs` rewrote one, and the tracked `derived` line kept the worker's copy whole, so release-links read the
+# holder's 25 fresh repos as 45 minutes unsynced (2026-12-06). The holder's copy now wins, on both machines.
+@test "a worker's one-repo PR store write does not drop the lease holder's pass (ar-5591)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/prs"
+  echo 'prs/sync.json merge=derived' >> "$SANDBOX/a/.gitattributes"
+  printf '{"repos":{"o/x":"t0","o/y":"t0"}}\n' > "$SANDBOX/a/prs/sync.json"
+  on a >/dev/null
+  LEASE_RC=1 on b >/dev/null
+  printf '{"repos":{"o/x":"t1","o/y":"t1"}}\n' > "$SANDBOX/a/prs/sync.json"
+  printf '{"repos":{"o/x":"t0","o/y":"t2"}}\n' > "$SANDBOX/b/prs/sync.json"
+  on a >/dev/null
+  # Negative control: under the tracked `derived` line alone the worker keeps its own copy whole.
+  git -C "$SANDBOX/b" commit -qam "b sync-prs"
+  git -C "$SANDBOX/b" fetch -q origin
+  git -C "$SANDBOX/b" config --unset-all merge.lease.driver || :
+  git -C "$SANDBOX/b" config merge.derived.driver true
+  sed -i '/^prs\/sync.json /d' "$SANDBOX/b/.git/info/attributes"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: derived"
+  run git -C "$SANDBOX/b" merge-tree --write-tree HEAD origin/master
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/b" show "${lines[0]}:prs/sync.json")" '{"repos":{"o/x":"t0","o/y":"t2"}}'
+  # With the lease driver the worker takes the holder's pass, and so does the store.
+  LEASE_RC=1 run on b
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: lease"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" prs/sync.json)" '{"repos":{"o/x":"t1","o/y":"t1"}}'
+  assert_equal "$(cat "$SANDBOX/b/prs/sync.json")" '{"repos":{"o/x":"t1","o/y":"t1"}}'
 }
 
 @test "a derived anchor keeps the other machine's hand edits, even beside the auto block both rewrote" {
@@ -488,23 +565,25 @@ EOF
 }
 
 @test "agent-queue and agent-ask start the write hook only for the store's own state" {
+  # agent-queue arms it for a write verb alone (a read verb starts none: agent_queue_read_sync.bats), so its
+  # calls here are a set of an item that does not exist: it dies, and the hook still runs as it exits.
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$0 $*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
   export AGENT_STORE_DIR="$HOME/.agent"
   mkdir -p "$HOME/.agent/queue"
-  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" list >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
   run cat "$SANDBOX/hook.log"
   assert_equal "${#lines[@]}" 2
   assert_line --index 0 --partial "store-sync --now --bg"
   : > "$SANDBOX/hook.log"
   mkdir -p "$SANDBOX/elsewhere/queue"
-  AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" list >/dev/null 2>&1 || true
+  AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
   AGENT_ASK_ROOT="$SANDBOX/elsewhere/asks" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
   # Run under the hook's own sync (AGENT_STORE_HOOK), neither starts another one (ar-4050).
-  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" list >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" set nosuch note=x >/dev/null 2>&1 || true
   AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-ask" list >/dev/null 2>&1 || true
   assert_equal "$(cat "$SANDBOX/hook.log")" ""
 }
@@ -558,12 +637,16 @@ EOF
   cat > "$SANDBOX/bin/store-sync" <<EOF
 #!/usr/bin/env bash
 echo "\$*" >> "$SANDBOX/hook.log"
-[ "\$(wc -l < "$SANDBOX/hook.log")" -ge 5 ] || "\$WRITER" list >/dev/null 2>&1
+[ "\$(wc -l < "$SANDBOX/hook.log")" -ge 5 ] || "\$WRITER" \$WRITE_ARGS >/dev/null 2>&1
 EOF
   chmod +x "$SANDBOX/bin/store-sync"
+  # Each writer by a verb that arms its hook: agent-queue's list no longer does (agent_queue_read_sync.bats).
   for w in agent-queue agent-ask; do
     : > "$SANDBOX/hook.log"
-    WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" list >/dev/null 2>&1 || true
+    if [ "$w" = agent-queue ]; then WRITE_ARGS="set nosuch note=x"; else WRITE_ARGS=list; fi
+    export WRITE_ARGS
+    # shellcheck disable=SC2086 # WRITE_ARGS is a word list
+    WRITER="$REPO_ROOT/.local/bin/$w" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/$w" $WRITE_ARGS >/dev/null 2>&1 || true
     run cat "$SANDBOX/hook.log"
     assert_equal "$w ${#lines[@]}" "$w 1"
     assert_line --index 0 "--now --bg"
@@ -607,6 +690,86 @@ EOF
   assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: done'
   run flock -n "$SANDBOX/a/.sync/now-wait" true
   assert_success
+}
+
+@test "a full sync pushes its write though a --now one waits, so a caller that needs origin to hold it gets it (ar-3439)" {
+  # fleet-dispatch's worker start pushes this way before the worker pulls: its --now push returned at
+  # once behind a waiter, the worker pulled a stale queued copy, and its session's move conflicted.
+  peer a
+  echo 'state: running' > "$SANDBOX/a/queue/item.md"
+  mkdir -p "$SANDBOX/a/.sync"
+  local before; before=$(tip "$ORIGIN")
+  exec 6>"$SANDBOX/a/.sync/now-wait"
+  flock 6
+  # Negative control: the --now push the start used returns with origin unchanged.
+  run on a --now
+  assert_success
+  assert_equal "$(tip "$ORIGIN")" "$before"
+  run on a
+  exec 6>&-
+  assert_success
+  assert_equal "$(show "$ORIGIN" queue/item.md)" 'state: running'
+}
+
+@test "fresh pulls an item origin moved before a transition, and costs a fetch when origin left it alone (ar-3439)" {
+  # The dispatcher started an item on one host; a worker still holding the queued copy claimed it 12s
+  # after origin had the start, and that second start went to lost/ (2026-12-03).
+  peer a
+  peer b
+  mkdir -p "$SANDBOX/a/queue/queued"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261203-103536-x.md"
+  printf 'slug: p1-x\n---\ntask\n' > "$SANDBOX/a/queue/queued/20261203-103536-p1-x.md"
+  on a
+  on b
+  mkdir -p "$SANDBOX/a/queue/running"
+  mv "$SANDBOX/a/queue/queued/20261203-103536-x.md" "$SANDBOX/a/queue/running/"
+  on a
+  # Negative control: another item (its slug ending in this one's) leaves b's copy as it was, merging nothing.
+  local head; head=$(git -C "$SANDBOX/b" rev-parse HEAD)
+  run on b fresh p1-x
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/b" rev-parse HEAD)" "$head"
+  assert [ -f "$SANDBOX/b/queue/queued/20261203-103536-x.md" ]
+  run on b fresh x
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/running/20261203-103536-x.md" ]
+  assert [ ! -e "$SANDBOX/b/queue/queued/20261203-103536-x.md" ]
+  # Already current: nothing to merge, so no sync runs.
+  local n; n=$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")
+  run on b fresh x
+  assert_success
+  assert_equal "$(grep -c COMPLETE "$SANDBOX/b/.sync/sync.log")" "$n"
+  # A second finish on one day is named <stamp>-<slug>-2.md: its slug: header, not its name, says whose it is.
+  mkdir -p "$SANDBOX/a/queue/done/2026-12-03"
+  printf 'slug: x\n---\ntask\n' > "$SANDBOX/a/queue/done/2026-12-03/20261203-103536-x-2.md"
+  on a
+  run on b fresh x
+  assert_success
+  assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
+}
+
+@test "agent-queue reads origin before a transition of the store's own items, never before a read (ar-3439)" {
+  mkdir -p "$SANDBOX/bin"
+  printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
+  chmod +x "$SANDBOX/bin/store-sync"
+  export AGENT_STORE_DIR="$HOME/.agent"
+  mkdir -p "$HOME/.agent/queue"
+  local v
+  for v in claim cancel return move requeue handoff start reopen; do
+    PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" "$v" some-item >/dev/null 2>&1 || true
+    run grep -cx "fresh some-item" "$SANDBOX/hook.log"
+    assert_output 1
+    : > "$SANDBOX/hook.log"
+  done
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" show some-item >/dev/null 2>&1 || true
+  PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move --help >/dev/null 2>&1 || true
+  run grep -c fresh "$SANDBOX/hook.log"
+  assert_output 0
+  mkdir -p "$SANDBOX/elsewhere/queue"
+  AGENT_QUEUE_DIR="$SANDBOX/elsewhere/queue" PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move some-item running >/dev/null 2>&1 || true
+  AGENT_STORE_HOOK=1 PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move some-item running >/dev/null 2>&1 || true
+  run grep -c fresh "$SANDBOX/hook.log"
+  assert_output 0
 }
 
 @test "the deploy key goes to ssh as one word, even from a path with a space" {

@@ -11,15 +11,12 @@ fn the_projects_tab_lists_cards_then_opens_one_projects_rows_under_its_card() {
         Some(Tab::Projects),
         "`a` opens it there"
     );
-    // Projects is the sixth tab on the bar, so 6 opens it.
-    a.handle(key('6'));
+    // Projects is the fourth tab on the bar, so 4 opens it.
+    a.handle(key('4'));
     assert_eq!(a.tab, Tab::Projects);
     let s = screen(&mut a, 140, 30);
     let bar = s.lines().next().unwrap();
-    assert!(
-        bar.contains("5 Sessions  6 Projects") && !bar.contains("Fleet"),
-        "{s}"
-    );
+    assert!(bar.contains("4 Projects") && !bar.contains("Fleet"), "{s}");
     assert!(s.contains("Reading notes projects..."), "{s}");
     settle(&mut a, &rx);
     assert!(screen(&mut a, 140, 30).contains("notes projects --stats --json"));
@@ -184,7 +181,7 @@ fn a_session_asked_for_before_the_feed_has_it_stays_wanted_until_the_page_moves_
     ));
     a.handle(Msg::SessionFeed(Box::default()));
     assert!(!a.controls.open && a.session_want.is_some());
-    a.handle(key('1'));
+    a.handle(key(Tab::Home.digit()));
     a.controls.set(crate::controls::tests::fixture());
     a.handle(Msg::SessionFeed(Box::default()));
     assert!(!a.controls.open && a.session_want.is_none());
@@ -193,13 +190,13 @@ fn a_session_asked_for_before_the_feed_has_it_stays_wanted_until_the_page_moves_
 #[test]
 fn home_says_nothing_about_proposals_before_the_read_answers() {
     let mut a = app(Tab::Home);
-    let s = screen(&mut a, 120, 40);
+    let s = screen(&mut a, 120, 44);
     assert!(
         s.contains("PROPOSALS  reading") && !s.contains("nothing proposed"),
         "{s}"
     );
     a.proposals = Some(Ok(vec![]));
-    assert!(screen(&mut a, 120, 40).contains("nothing proposed"));
+    assert!(screen(&mut a, 120, 44).contains("nothing proposed"));
 }
 
 #[test]
@@ -338,26 +335,25 @@ fn home_draws_what_needs_you_and_green_collapses() {
     let s = screen(&mut a, 120, 40);
     let first = s.lines().next().unwrap();
     assert!(
-        first.contains("1 Home") && first.contains(" 9 ") && first.contains(" RED"),
+        first.contains("2 Home") && first.contains(" 9 ") && first.contains(" RED"),
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // The Health card counts the machines from the same read.
+    // Home draws the work site's cards only; Health is the Overview's (`cards::home`).
+    assert!(!s.contains("HEALTH"), "{s}");
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
-    assert!(at("HEALTH") < at("NEEDS YOU"), "the cards lead: {s}");
-    assert!(
-        !s.contains("ci NODATA"),
-        "the health chips are Alerts': {s}"
-    );
+    assert!(at("BOARD") < at("NEEDS YOU"), "the cards lead: {s}");
+    let chip = format!("ci {}", hub_core::home::Level::Nodata.word());
+    assert!(!s.contains(&chip), "the health chips are Alerts': {s}");
     assert!(!s.contains("MACHINES"), "the machinery is Infra's: {s}");
     assert!(s.lines().last().unwrap().contains("r refresh"));
 }
 
 #[test]
 fn a_retired_tab_name_opens_its_new_home() {
-    assert_eq!(Tab::parse("overview"), Some(Tab::Home));
+    assert_eq!(Tab::parse("overview"), Some(Tab::Overview));
     assert_eq!(Tab::parse("waiting"), Some(Tab::Home));
     assert_eq!(Tab::parse("ci"), Some(Tab::Infra));
     assert_eq!(Tab::parse("machines"), Some(Tab::Infra));
@@ -388,31 +384,37 @@ fn the_tabs_are_the_layout_and_each_digit_its_place() {
         .collect();
     assert_eq!(shown, bar);
     for (i, t) in Tab::SHOWN.iter().enumerate() {
-        let id = t.title().to_lowercase();
+        let id = hub_core::layout::TABS
+            .iter()
+            .find(|l| l.title == t.title())
+            .unwrap()
+            .id;
         if i >= 10 {
-            assert_eq!((t.digit(), hub_core::layout::bar_digit(&id)), (' ', None));
+            assert_eq!((t.digit(), hub_core::layout::bar_digit(id)), (' ', None));
             continue;
         }
         let d = char::from_digit((i as u32 + 1) % 10, 10).unwrap();
         assert_eq!((t.digit(), Tab::by_digit(d)), (d, Some(*t)));
         assert_eq!(
-            hub_core::layout::bar_digit(&id),
+            hub_core::layout::bar_digit(id),
             d.to_digit(10).map(|n| n as usize),
             "the badges name this digit"
         );
     }
-    assert_eq!((Tab::Alerts.digit(), Tab::Infra.digit()), ('8', '9'));
+    // The ops site's tabs come last and are past the tenth: Tab reaches them.
+    assert_eq!((Tab::Overview.digit(), Tab::Stack.digit()), ('1', '9'));
     assert_eq!(
         (
+            Tab::Settings.digit(),
+            Tab::Alerts.digit(),
             Tab::Schedules.digit(),
-            Tab::Costs.digit(),
             Tab::by_digit('0')
         ),
-        ('0', ' ', Some(Tab::Schedules))
+        ('0', ' ', ' ', Some(Tab::Settings))
     );
     assert_eq!(Tab::Daily.digit(), ' ');
-    assert_eq!(Tab::by_digit('2'), Some(Tab::Reports));
-    assert_eq!(Tab::by_digit('3'), Some(Tab::Log));
+    assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
+    assert_eq!(Tab::by_digit('7'), Some(Tab::Log));
 }
 
 #[test]
@@ -449,8 +451,8 @@ fn the_reports_tab_reads_on_entering_and_left_right_switch_today_and_archive() {
     assert_eq!(a.on.reports, "archive");
     let (t, q) = crate::tabreq::parse("reports archive").unwrap();
     assert_eq!((t, q.as_deref()), (Tab::Reports, Some("archive")));
-    // The tab has no digit of its own to hide: it is the bar's second.
-    assert_eq!(Tab::by_digit('2'), Some(Tab::Reports));
+    // The tab has no digit of its own to hide: it is the bar's third.
+    assert_eq!(Tab::by_digit('3'), Some(Tab::Reports));
 }
 
 #[test]
@@ -463,20 +465,20 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "intake");
-    assert!(strip(&mut a).contains("[Intake]"));
+    assert_eq!(a.on.settings, "projects", "Intake moved to Flow");
+    assert!(strip(&mut a).contains("[Projects]"));
     a.handle(key(KeyCode::Left));
     a.handle(key(KeyCode::Left));
     assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");
     // A request names the inner tab; a word naming none leaves it as it is.
-    a.handle(Msg::Tab(Tab::Settings, Some("projects".into())));
-    assert_eq!(a.on.settings, "projects");
+    a.handle(Msg::Tab(Tab::Settings, Some("switches".into())));
+    assert_eq!(a.on.settings, "switches");
     a.handle(Msg::Tab(Tab::Settings, Some("nope".into())));
-    assert_eq!(a.on.settings, "projects");
+    assert_eq!(a.on.settings, "switches");
     // negative control: the keys are Settings' only on Settings
     a.handle(Msg::Tab(Tab::Reports, None));
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "projects");
+    assert_eq!(a.on.settings, "switches");
 }
 
 #[test]
@@ -690,7 +692,7 @@ fn fleet_lands_on_sessions_runners_and_a_moved_section_opens_on_costs() {
     a.handle(Msg::Fleet(Box::new(fleettab::tests::fixture())));
     let s = screen(&mut a, 160, 40);
     let bar = s.lines().next().unwrap();
-    assert!(bar.contains("5 Sessions") && !bar.contains("Fleet"), "{s}");
+    assert!(bar.contains("6 Sessions") && !bar.contains("Fleet"), "{s}");
     assert!(s.contains("RUNNERS  3 of 3 rows"), "{s}");
     assert!(
         !s.contains("WHERE THE TOKENS GO"),
@@ -932,7 +934,10 @@ fn left_and_right_walk_releases_inner_tabs_and_hub_tab_names_one() {
     let mut a = builds_app();
     assert_eq!(a.rv.on(), "apps");
     press(&mut a, KeyCode::Left);
-    assert_eq!(a.rv.on(), "flow", "Left wraps before the first");
+    assert_eq!(a.rv.on(), "flags", "Left wraps before the first");
+    press(&mut a, KeyCode::Left);
+    assert_eq!(a.rv.on(), "flow");
+    press(&mut a, KeyCode::Right);
     press(&mut a, KeyCode::Right);
     assert_eq!(a.rv.on(), "apps", "Right wraps past the last");
     // An open app pane belongs to Apps: another inner tab closes it.
@@ -1299,4 +1304,42 @@ fn a_query_that_moves_the_selection_to_another_project_rereads_too() {
         a.rv.cl.read.as_ref().unwrap().as_ref().unwrap().project,
         "beta"
     );
+}
+
+#[test]
+fn a_day_log_record_carrying_points_puts_growing_on_the_home_projects_card() {
+    let growing = |a: &App| {
+        let cards = a.widget_cards();
+        let card = cards.iter().find(|c| c.tab == "projects").unwrap();
+        card.parts
+            .iter()
+            .find(|p| p.label == "Growing")
+            .map(|p| p.value.clone())
+    };
+    // A day-log record of today where demo filed more points than it closed, read through the
+    // same `projects::board_flow` `projtab::load` calls on the App's `files.daylog`.
+    let dir = std::env::temp_dir().join(format!("hub-tui-growing-{}", std::process::id()));
+    std::fs::remove_dir_all(&dir).ok();
+    std::fs::create_dir_all(&dir).unwrap();
+    let today = chrono::Local::now().date_naive();
+    std::fs::write(
+        dir.join(format!("{today}.json")),
+        serde_json::json!({"work": {"board": {
+            "opened_pts": 9, "done_pts": 2, "dropped_pts": 0,
+            "by_project": [{"project": "demo", "opened_pts": 9, "done_pts": 2, "dropped_pts": 0}],
+        }}})
+        .to_string(),
+    )
+    .unwrap();
+    let flows = hub_core::projects::board_flow(&dir);
+    std::fs::remove_dir_all(&dir).ok();
+    let mut a = app(Tab::Home);
+    a.handle(Msg::Projects(Box::new(projtab::Loaded {
+        flows,
+        ..loaded()
+    })));
+    assert_eq!(growing(&a).as_deref(), Some("1"));
+    // NEGATIVE CONTROL: with no day-log reading the part is left out, never a 0.
+    a.handle(Msg::Projects(Box::new(loaded())));
+    assert_eq!(growing(&a), None);
 }

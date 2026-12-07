@@ -1,7 +1,9 @@
-//! A hand session on the agent board: the shortlist it is shown, the rows it files, a game on its parent's version and a focus that ends.
+//! A claude session the human opened, on the agent board: its row takes the one intake path as any
+//! session's does (ar-7422), waiting in the outbox while inbox-triage reads it and filed under
+//! triage's checks while it is off; and a game on its parent's version and a focus that ends.
 
 use super::caller::as_writer;
-use super::{add_as, add_from, add_human, agent, ids, ok, outbox, Home, HAND, SYSTEMS};
+use super::{add_as, add_from, add_human, agent, ids, ok, outbox, Home, HAND, SYSTEMS, TRIAGE_OFF};
 use std::fs;
 use std::path::PathBuf;
 
@@ -9,59 +11,52 @@ fn ingest(h: &Home) -> String {
     fs::read_to_string(h.0.join(".local/state/notes/ingest.jsonl")).unwrap_or_default()
 }
 
+fn stderr(o: &std::process::Output) -> String {
+    String::from_utf8_lossy(&o.stderr).into_owned()
+}
+
 #[test]
-fn a_hand_session_is_shown_the_similar_rows_then_files_once_it_names_them() {
-    let h = Home::new("hand-shortlist");
+fn a_hand_sessions_row_waits_for_triage_and_files_itself_while_triage_is_off() {
+    let h = Home::new("hand-one-path");
     ok(&agent(
         &h,
         &["add", "fix(ui): the pause menu flickers #low #size/s"],
     ));
     let text = "fix(ui): the pause menu drops input on resume #low #size/s";
     let o = add_as(&h, &[HAND], &[], text);
-    assert_eq!(
-        o.status.code(),
-        Some(5),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
-    let shown = String::from_utf8_lossy(&o.stdout);
-    assert!(shown.starts_with("dm-1\t"), "{shown}");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("--checked dm-1"));
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    assert!(outbox(&h).contains("drops input"), "{}", outbox(&h));
     assert_eq!(ids(&h.board()), ["dm-1"], "nothing filed yet");
-    // An id that is not one shown is not a review of the shortlist.
-    let o = add_as(&h, &[HAND], &["--checked", "dm-7"], text);
-    assert_eq!(o.status.code(), Some(5));
-    ok(&add_as(&h, &[HAND], &["--checked", "dm-1"], text));
+    // No flag names a review that lets a session past intake: `--checked` is gone.
+    let o = add_as(&h, &[HAND], &["--checked", "dm-1"], text);
+    assert_eq!(o.status.code(), Some(2), "{}", stderr(&o));
+    // With triage off the session files its own row at once: no shortlist, no exit 5.
+    let text = "fix(ui): the pause menu loses focus on resume #low #size/s";
+    ok(&add_as(&h, &[HAND, TRIAGE_OFF], &[], text));
     assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
-    assert!(
-        !outbox(&h).contains("drops input"),
-        "a hand session files directly"
-    );
     let log = ingest(&h);
-    let ev = log.lines().find(|l| l.contains("drops input")).unwrap();
+    let ev = log.lines().find(|l| l.contains("loses focus")).unwrap();
     assert!(
-        ev.contains(r#""why":"self-check""#) && ev.contains(r#""checked":["dm-1"]"#),
+        ev.contains(r#""why":"triage-off""#) && !ev.contains("checked"),
         "{ev}"
     );
-    // A row nothing resembles files on the first try.
-    ok(&add_as(
-        &h,
-        &[HAND],
-        &[],
-        "docs(api): document the export endpoint #low #size/s",
-    ));
 }
 
 #[test]
 fn a_hand_session_files_no_row_without_a_priority_and_no_standing_epic() {
     let h = Home::new("hand-refusals");
     h.systems(Some(SYSTEMS));
-    let o = add_as(&h, &[HAND], &[], "fix(ui): the pause menu flickers #size/s");
+    let o = add_as(
+        &h,
+        &[HAND, TRIAGE_OFF],
+        &[],
+        "fix(ui): the pause menu flickers #size/s",
+    );
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("rules/priority.md"));
-    let o = add_human(&h, &[HAND], "epic(ui): ui to standard");
+    assert!(stderr(&o).contains("rules/priority.md"), "{}", stderr(&o));
+    let o = add_human(&h, &[HAND, TRIAGE_OFF], "epic(ui): ui to standard");
     assert_eq!(o.status.code(), Some(1));
-    assert!(String::from_utf8_lossy(&o.stderr).contains("standing epic"));
+    assert!(stderr(&o).contains("standing epic"), "{}", stderr(&o));
     assert!(ids(&h.board()).is_empty() && ids(&h.sheet()).is_empty());
     // A person's terminal keeps its old freedom: no priority needed.
     ok(&add_as(&h, &[], &[], "fix(ui): typed by a person #size/s"));
@@ -71,13 +66,14 @@ fn a_hand_session_files_no_row_without_a_priority_and_no_standing_epic() {
 fn an_epic_names_a_system_of_its_project_or_is_refused() {
     let h = Home::new("hand-epic-system");
     h.systems(Some(SYSTEMS));
+    let own = [HAND, TRIAGE_OFF];
     for text in [
         "epic(views): no such system",
         "epic(menu): an alias, not the id",
     ] {
-        let o = add_human(&h, &[HAND], text);
+        let o = add_human(&h, &own, text);
         assert_eq!(o.status.code(), Some(1), "{text}");
-        let err = String::from_utf8_lossy(&o.stderr);
+        let err = stderr(&o);
         assert!(
             err.contains("names no system of demo") && err.contains("ui, docs"),
             "{err}"
@@ -85,39 +81,41 @@ fn an_epic_names_a_system_of_its_project_or_is_refused() {
     }
     assert!(ids(&h.sheet()).is_empty(), "{}", h.sheet());
     // An epic takes no priority from a session: it ranks as its most urgent open row.
-    let o = add_human(&h, &[HAND], "epic(docs): every page has an owner #low");
+    let o = add_human(&h, &own, "epic(docs): every page has an owner #low");
     assert_eq!(o.status.code(), Some(1));
     assert!(
-        String::from_utf8_lossy(&o.stderr).contains("ranks as its most urgent open row"),
+        stderr(&o).contains("ranks as its most urgent open row"),
         "{}",
-        String::from_utf8_lossy(&o.stderr)
+        stderr(&o)
     );
-    ok(&add_human(
-        &h,
-        &[HAND],
-        "epic(docs): every page has an owner",
-    ));
+    ok(&add_human(&h, &own, "epic(docs): every page has an owner"));
     assert!(
         h.sheet().contains("epic(docs): every page has an owner"),
         "{}",
         h.sheet()
     );
-    // A queue item's epic waits in the outbox before any system is looked up.
-    let o = add_human(&h, &[("AGENT_QUEUE_ITEM", "ar-9")], "epic(views): proposed");
-    assert_eq!(o.status.code(), Some(4));
+    // While triage reads the outbox, any session's epic waits there before a system is looked up.
+    for env in [&[HAND][..], &[("AGENT_QUEUE_ITEM", "ar-9")][..]] {
+        let o = add_human(&h, env, "epic(views): proposed");
+        assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    }
 }
 
 #[test]
-fn a_hand_sessions_want_stamps_its_row_and_a_plan_phase_still_files() {
+fn a_hand_sessions_want_and_plan_phase_take_the_one_path() {
     let h = Home::new("hand-want");
-    let o = add_as(
-        &h,
+    let want = |env: &[(&str, &str)], text: &str| add_as(&h, env, &["--want", "human"], text);
+    // While triage reads the outbox, the want rides on the line and the row waits.
+    let o = want(
         &[HAND],
-        &["--want", "human"],
-        "fix(ui): asked for by hand #low #size/s",
+        "fix(ui): asked for while triage reads #low #size/s",
     );
-    ok(&o);
-    // The session is the human's own channel, so their want is the row's, as from their terminal.
+    assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    // While it is off, the session files the row itself and the want stamps it.
+    ok(&want(
+        &[HAND, TRIAGE_OFF],
+        "fix(ui): asked for by hand #low #size/s",
+    ));
     assert!(
         h.board()
             .lines()
@@ -125,7 +123,8 @@ fn a_hand_sessions_want_stamps_its_row_and_a_plan_phase_still_files() {
         "{}",
         h.board()
     );
-    // The hand session's `agent-queue add --plan` files its phase directly, with no self-check.
+    // The hand session's `agent-queue add --plan` phase takes the same path as a queue item's:
+    // the outbox while triage reads it, filed at once while it is off. Never exit 5 or 6.
     let phase = |env: &[(&str, &str)], text: &str| {
         let mut env = env.to_vec();
         env.push(("AQ_ITEM_PLAN", "/tmp/plan.md"));
@@ -138,18 +137,14 @@ fn a_hand_sessions_want_stamps_its_row_and_a_plan_phase_still_files() {
             text,
         )
     };
-    ok(&phase(&[HAND], "feat(ui): a plan's phase #size/s"));
-    // NEGATIVE CONTROL: the same phase from a queue item goes to the outbox.
-    let o = phase(
-        &[("AGENT_QUEUE_ITEM", "ar-9")],
-        "feat(ui): an item's phase #size/s",
-    );
-    assert_eq!(
-        o.status.code(),
-        Some(4),
-        "{}",
-        String::from_utf8_lossy(&o.stderr)
-    );
+    for env in [&[HAND][..], &[("AGENT_QUEUE_ITEM", "ar-9")][..]] {
+        let o = phase(env, "feat(ui): a plan's phase #size/s");
+        assert_eq!(o.status.code(), Some(4), "{}", stderr(&o));
+    }
+    ok(&phase(
+        &[HAND, TRIAGE_OFF],
+        "feat(ui): a plan's phase #size/s",
+    ));
     assert_eq!(ids(&h.board()).len(), 2, "{}", h.board());
 }
 

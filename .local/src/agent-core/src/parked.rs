@@ -28,9 +28,7 @@ pub struct Parked {
 
 /// `$CLAUDE_ACCT_PARKED_DIR`, else `~/.agent/parked`, as claude-acct resolves it.
 pub fn root() -> PathBuf {
-    std::env::var_os("CLAUDE_ACCT_PARKED_DIR")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| crate::session::home().join(".agent").join("parked"))
+    crate::store::env_dir("CLAUDE_ACCT_PARKED_DIR", "parked")
 }
 
 fn get<'a>(text: &'a str, key: &str) -> &'a str {

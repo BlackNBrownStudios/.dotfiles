@@ -1,6 +1,6 @@
 //! `hub board --json`: the task feed joined with what only the hub knows, for a view that draws a
 //! sheet as it stands (nvim's virtual text) and writes nothing into it. Per project, one head line
-//! (stage, version, done share, version ETA, playtests waiting); per row, the words beside it (its
+//! (stage, version, done share, version ETA); per row, the words beside it (its
 //! queue state, its forecast day, an epic's leaf rollup). Every number comes from `notes`
 //! (`board --json`, `projects --stats --json`) or `projects::forecast`; this module only says
 //! them, so the sheet and the hub print the same words.
@@ -28,9 +28,9 @@ pub struct Hint {
     pub text: String,
 }
 
-/// `v2.1.0 #alpha  window 21/84 due 11-22  playtest 114 waiting`: the mockup's head, minus the
-/// project name a sheet already shows.
-pub fn head_line(c: &Card, playtest_open: usize) -> String {
+/// `v2.1.0 #alpha  window 21/84 due 11-22`: the mockup's head, minus the project name a sheet
+/// already shows.
+pub fn head_line(c: &Card) -> String {
     let mut s = c.version.clone().unwrap_or_else(|| "no version".into());
     if !c.stage.is_empty() {
         s += &format!(" #{}", c.stage);
@@ -39,9 +39,6 @@ pub fn head_line(c: &Card, playtest_open: usize) -> String {
         Some(_) => format!("  window {}", projects::window_short(c)),
         None => format!("  {}", projects::NO_WINDOW),
     };
-    if playtest_open > 0 {
-        s += &format!("  playtest {playtest_open} waiting");
-    }
     s
 }
 
@@ -120,7 +117,7 @@ pub fn heads(feed: &Feed, cards: &[Card]) -> Vec<Head> {
                 profile: p.profile.clone(),
                 project: p.project.clone(),
                 dir: p.dir.clone(),
-                text: head_line(c, p.playtest_open),
+                text: head_line(c),
             })
         })
         .collect()
@@ -393,15 +390,12 @@ mod tests {
             }),
             ..Card::default()
         };
-        assert_eq!(
-            head_line(&c, 114),
-            "v2.1.0 #alpha  window 21/84 due 11-22  playtest 114 waiting"
-        );
+        assert_eq!(head_line(&c), "v2.1.0 #alpha  window 21/84 due 11-22");
         let none = Card {
             window: None,
             ..c.clone()
         };
-        assert_eq!(head_line(&none, 0), "v2.1.0 #alpha  no window");
+        assert_eq!(head_line(&none), "v2.1.0 #alpha  no window");
         let feed = Feed {
             projects: vec![Project {
                 profile: "personal".into(),

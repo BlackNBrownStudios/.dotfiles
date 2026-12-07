@@ -178,8 +178,8 @@ load 'common'
   watch kept TRIP -90000 normal; watch waits TRIP -90000 normal; watch stuck TRIP -90000 normal
   printf 'TRIP exit 1\nRED soak has no runner\n' > "$TRIAGE_WATCH_STATE/waits.out"
   # taken after the fix merged (T0 - 3600), as the human's Unity pause was
-  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 60)) > "$TRIAGE_WATCH_STATE/waits.quarantine"
-  printf 'TRIP exit 1\nRED soak has no runner\n' > "$TRIAGE_WATCH_STATE/waits.quarantine.covers"
+  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 60)) > "$SENTINEL_QUARANTINE/waits.quarantine"
+  printf 'TRIP exit 1\nRED soak has no runner\n' > "$SENTINEL_QUARANTINE/waits.quarantine.covers"
   # three merged red fixes, each closed ok an hour after it was queued (fleet_bench.bats red_item's shape)
   for w in kept waits stuck; do
     jq -cn --arg w "$w" --arg q "$(date -u -d "@$((T0 - 7200))" +%FT%TZ)" --arg f "$(date -u -d "@$((T0 - 3600))" +%FT%TZ)" \
@@ -194,10 +194,10 @@ load 'common'
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 1
   # a fix that merged after the quarantine was taken and did not hold is no owner's: it counts
-  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 7000)) > "$TRIAGE_WATCH_STATE/waits.quarantine"
+  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 7000)) > "$SENTINEL_QUARANTINE/waits.quarantine"
   run "$SUBJECT" chain --json
   assert_equal "$(jq -r '.reds_unfixed["7d"]' <<<"$output")" 2
-  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 60)) > "$TRIAGE_WATCH_STATE/waits.quarantine"
+  printf '%s ask:a1 %s Unity is off\n' $(( $(date +%s) + 3600 )) $((T0 - 60)) > "$SENTINEL_QUARANTINE/waits.quarantine"
   # NEGATIVE CONTROL: a red line the quarantine was not taken on, and no owned: line, count again
   printf 'TRIP exit 1\nRED soak has no runner\nRED tests failed\n' > "$TRIAGE_WATCH_STATE/waits.out"
   : > "$TRIAGE_ROUTES"

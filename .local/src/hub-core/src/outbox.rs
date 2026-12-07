@@ -1,6 +1,6 @@
 //! The outbox's reader (Daily's outbox view), for both hub surfaces: the outbox as the editor holds it
 //! (`notes outbox show --json`) and what intake did today (`notes log --day <today> --json`, the
-//! ingest record `status/inbox.md` is drawn from). The writer is `notes outbox put --base`, run
+//! chain event log `status/inbox.md` is drawn from). The writer is `notes outbox put --base`, run
 //! by agent-web, which this reader never calls: a read cannot change the file.
 
 use crate::session_actions::Runner;
@@ -33,7 +33,7 @@ pub struct Tag {
     pub does: String,
 }
 
-/// One intake step from the ingest record.
+/// One intake step from the chain event log.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Step {

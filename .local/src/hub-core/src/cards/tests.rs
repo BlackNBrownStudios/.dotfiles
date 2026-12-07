@@ -168,14 +168,14 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
     assert_eq!(g.iter().map(|c| c.tab).collect::<Vec<_>>(), ORDER[2..]);
     // Done answers once the queue is read: the shipped count is its headline, and with no day-log
     // record the PRs merged are a dash, never 0.
-    assert_eq!((g[0].tab, g[0].big.as_str()), ("done", "0"));
-    assert_eq!(g[0].level, Level::Warn);
+    assert_eq!((g[5].tab, g[5].big.as_str()), ("done", "0"));
+    assert_eq!(g[5].level, Level::Warn);
     assert_eq!(
-        g[0].parts.last().map(|p| p.value.as_str()),
+        g[5].parts.last().map(|p| p.value.as_str()),
         Some(crate::reading::NOT_READ)
     );
-    assert_eq!((g[1].big.as_str(), g[1].unit.as_str()), ("-", "reading"));
-    assert_eq!(g[1].level, Level::Nodata);
+    assert_eq!((g[0].big.as_str(), g[0].unit.as_str()), ("-", "reading"));
+    assert_eq!(g[0].level, Level::Nodata);
     assert_eq!(
         (g[7].tab, g[7].big.as_str(), g[7].error.as_deref()),
         ("costs", "NO DATA", Some("prometheus: timeout"))
@@ -185,7 +185,7 @@ fn the_grid_is_a_card_per_tab_reading_until_answered_and_no_data_on_error() {
         .iter()
         .all(|c| c.link.href() == format!("#{}", opens(c.tab))));
     assert_eq!(
-        (g[0].link.href(), g[1].link.href()),
+        (g[5].link.href(), g[0].link.href()),
         ("#flow".to_string(), "#infra".to_string())
     );
 }
@@ -380,17 +380,10 @@ fn queue_names_the_bottleneck_step_and_never_counts_who_waits_on_you() {
         .parts
         .iter()
         .map(|p| (p.label.as_str(), p.value.as_str()))
-        .take(4)
+        .take(2)
         .collect();
-    assert_eq!(
-        parts,
-        [
-            ("Running", "1"),
-            ("On a PR", "1"),
-            ("On deck", "1"),
-            ("Held", "1")
-        ]
-    );
+    // Running and On a PR are the Home head's counts, so the card does not say them twice.
+    assert_eq!(parts, [("On deck", "1"), ("Held", "1")]);
     let bar: Vec<_> = c.bar.iter().map(|s| (s.level, s.n)).collect();
     // A waiting item is Needs you's fact (Blocked), so it is no red segment here: one reader.
     assert_eq!(bar, [(Level::Ok, 3)]);
@@ -600,6 +593,44 @@ fn a_card_with_nothing_counted_is_no_data_never_green() {
 }
 
 #[test]
+fn an_unread_machine_is_named_on_the_sessions_card_and_its_count_is_never_green() {
+    let silent = crate::session_table::silent(&serde_json::json!({
+        "silent": [{"host": "razer-laptop", "why": "did not answer"}]}));
+    let c = with_unread(sessions(&[live("WORKING", "a")]), &silent);
+    assert_eq!((c.big.as_str(), c.level), ("1", Level::Warn));
+    assert_eq!(c.lists[0].head, "Missing machines");
+    assert!(c.lists[0].rows[0].text.contains("razer-laptop"));
+    // The machines that did answer still publish their count.
+    let figs = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(figs.get("sessions_working"), Some(&1));
+    // Red stays red, and with every machine read the card names none.
+    assert_eq!(
+        with_unread(sessions(&[live("NEEDS", "a")]), &silent).level,
+        Level::Red
+    );
+    let all = with_unread(sessions(&[live("WORKING", "a")]), &[]);
+    assert_eq!(all.level, Level::Ok);
+    assert!(all.lists.iter().all(|l| l.head != "Missing machines"));
+}
+
+#[test]
+fn no_live_row_with_a_machine_unread_is_a_dash_through_the_grid_never_0() {
+    let silent = ["not read: razer-laptop did not answer".to_string()];
+    let g = grid(&Reads {
+        sessions: Some(Ok(&[])),
+        silent: &silent,
+        ..Default::default()
+    });
+    let c = g.iter().find(|c| c.tab == "sessions").unwrap();
+    assert_eq!((c.big.as_str(), c.level), ("-", Level::Warn));
+    assert!(c.parts.is_empty(), "no part counts a 0 either");
+    assert_eq!(c.lists[0].rows[0].text, silent[0]);
+    assert!(crate::widget_doc::figures(std::slice::from_ref(c)).is_empty());
+    // Negative control: every machine answered, so none live is a counted 0.
+    assert_eq!(with_unread(sessions(&[]), &[]).big, "0");
+}
+
+#[test]
 fn the_old_infra_id_still_names_its_card_now_health() {
     let picked = pick(grid(&Default::default()), &["infra", "nope", "queue"]);
     assert_eq!(
@@ -623,6 +654,36 @@ fn health_that_did_not_answer_is_no_data_with_why() {
         (c.big.as_str(), c.level, c.error.as_deref()),
         ("NO DATA", Level::Nodata, Some("timeout"))
     );
+}
+
+/// The fleet chip's hover reads the Health card's "N of M machines up" as two figures, since the
+/// big itself is no figure: they are the same N and M the card shows.
+#[test]
+fn health_publishes_the_machines_up_and_total_its_big_shows() {
+    let m = |host: &str, state: &str| crate::machines::Machine {
+        host: host.into(),
+        state: state.into(),
+        ..Default::default()
+    };
+    let i = crate::infra::Infra {
+        ok: true,
+        machines: vec![m("a", "up"), m("b", "up"), m("c", NO_DATA)],
+        ..Default::default()
+    };
+    let c = health(&i);
+    let f = crate::widget_doc::figures(std::slice::from_ref(&c));
+    assert_eq!(
+        (
+            c.big.as_str(),
+            f["health_machines_up"],
+            f["health_machines_total"]
+        ),
+        ("2 of 3", 2, 3)
+    );
+    assert_eq!(f.get("health_headline"), None);
+    // A machine not up is a warn part, never a green one.
+    let up = c.parts.iter().find(|p| p.label == "Machines up").unwrap();
+    assert_eq!(up.level, Level::Warn);
 }
 
 #[test]
@@ -1023,12 +1084,20 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert!(c.bar.is_empty());
     k.fleet_cost.why = None;
     k.budget.needs.clear();
-    k.errors = vec!["ccusage: timed out".into()];
-    assert_eq!(costs(&k).level, Level::Warn);
+    k.card_errors = vec!["Prometheus: timed out".into()];
+    let c = costs(&k);
+    assert_eq!(c.level, Level::Warn);
+    assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
+    // Negative control: an error of a source only the tab draws neither ambers nor names the card.
+    k.card_errors.clear();
+    k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+    let c = costs(&k);
+    assert_eq!((c.level, c.error), (Level::Ok, None));
 }
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
     crate::home::Need {
+        item: None,
         kind,
         need: crate::home::NeedKind::Turn,
         rank: 0,
@@ -1044,7 +1113,7 @@ fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home:
 }
 
 #[test]
-fn needs_counts_home_and_looks_first_at_the_oldest() {
+fn needs_counts_home_and_links_to_it_without_a_copy() {
     use crate::home::{Home, Kind};
     let home = Home {
         needs: vec![
@@ -1057,7 +1126,7 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
         routed: vec![need(Kind::Nightly, "nightly", Some(0))],
         ..Home::default()
     };
-    let c = needs(&home, 10_000);
+    let c = needs(&home);
     assert_eq!((c.big.as_str(), c.level), ("4", Level::Warn));
     assert_eq!(c.big, home.waiting().count.to_string());
     // A bar of one segment would only repeat the big number.
@@ -1068,32 +1137,14 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
         .map(|p| (p.label.as_str(), p.value.as_str()))
         .collect();
     assert_eq!(parts, [("Your turn", "4"), ("Only you", "4")]);
-    let first: Vec<_> = c.lists[0].rows.iter().map(|f| f.text.as_str()).collect();
-    assert_eq!(first, ["old session", "budget", "new ask"]);
-    assert_eq!(c.lists[0].rows[0].sub, "2h dotfiles");
-    // Each count opens Home's list filtered to its kind, as its tile does; a session and a
-    // queue item open their own record, anything else its kind's filtered list.
+    // Home's Needs you is the one list of asks: the card is a count linking to it, no copy.
+    assert!(c.lists.is_empty());
+    assert_eq!(c.link.href(), "#home");
+    // Each count opens Home's list filtered to its kind, as its tile does.
     let to = |l: &Option<Link>| l.as_ref().map(Link::href);
     assert_eq!(
         to(&c.parts[0].link).as_deref(),
         Some("#home?ns=Your%20turn")
-    );
-    let opens: Vec<_> = c.lists[0]
-        .rows
-        .iter()
-        .map(|f| to(&f.link).unwrap())
-        .collect();
-    assert_eq!(
-        opens,
-        [
-            "#sessions/sessions/old%20session",
-            "#home?ns=Your%20turn",
-            "#home/ask/new%20ask"
-        ]
-    );
-    assert_eq!(
-        to(&Some(need(Kind::Queue, "q1", None).link())).as_deref(),
-        Some("#flow/q1")
     );
     // Negative control: a card with no view of its own keeps the plain part, which opens its tab.
     assert_eq!(
@@ -1102,9 +1153,20 @@ fn needs_counts_home_and_looks_first_at_the_oldest() {
     );
     // Negative control: nothing waiting is a green zero, and an unread Home is never green.
     let mut empty = Home::default();
-    assert_eq!(needs(&empty, 0).level, Level::Ok);
+    assert_eq!(needs(&empty).level, Level::Ok);
     empty.errors = vec!["asks: timed out".into()];
-    assert_eq!(needs(&empty, 0).level, Level::Warn);
+    assert_eq!(needs(&empty).level, Level::Warn);
+}
+
+#[test]
+fn a_need_opens_its_own_record_or_its_kinds_list() {
+    use crate::home::Kind;
+    // A session and a queue item open their own record, anything else its kind's filtered list.
+    let to = |k, id| need(k, id, None).link().href();
+    assert_eq!(to(Kind::Session, "s1"), "#sessions/sessions/s1");
+    assert_eq!(to(Kind::Queue, "q1"), "#flow/q1");
+    assert_eq!(to(Kind::Ask, "a1"), "#home/ask/a1");
+    assert_eq!(to(Kind::Budget, "b1"), "#home?ns=Your%20turn");
 }
 
 #[test]
@@ -1290,4 +1352,138 @@ fn the_done_card_is_the_items_shipped_with_prs_and_deploys_as_detail() {
         .parts
         .iter()
         .all(|p| p.label != "Deploys"));
+}
+
+#[test]
+fn every_card_sits_in_exactly_one_overview_section() {
+    // One row per ORDER card, in ORDER, so a section filters the one order.
+    let ids: Vec<&str> = SECTION.iter().map(|(c, _)| *c).collect();
+    assert_eq!(ids, ORDER);
+    for (card, site) in SECTION {
+        let s = crate::layout::site(site).unwrap_or_else(|| panic!("{card}: no site {site}"));
+        assert_ne!(s.id, "kblab", "{card}: the Overview does not hold itself");
+        // A card named for a tab sits in the tab's site.
+        if let Some(t) = crate::layout::resolve(card) {
+            assert_eq!(t.site, *site, "{card} follows its tab");
+        }
+    }
+    assert_eq!(section("infra"), Some("ops"), "an old id finds its card");
+    assert_eq!(section("nope"), None);
+    let all: usize = ["work", "agents", "ops"]
+        .iter()
+        .map(|s| in_section(s).count())
+        .sum();
+    assert_eq!(all, ORDER.len());
+    assert_eq!(in_section("ops").next(), Some("red"));
+}
+
+#[test]
+fn the_overview_is_work_agents_then_ops_red_first() {
+    let mut all = grid(&Default::default());
+    let mut red = Card::new("ci", "CI", "");
+    red.level = Level::Red;
+    all.retain(|c| c.tab != "ci");
+    all.push(red);
+    all.push(Card::new("needs", "Needs you", ""));
+    let s = overview(all);
+    let sites: Vec<&str> = s.iter().map(|x| x.site).collect();
+    assert_eq!(sites, ["work", "agents", "ops"]);
+    assert_eq!((s[0].title, s[1].title), ("Work", "Agents"));
+    let ids = |i: usize| s[i].cards.iter().map(|c| c.tab).collect::<Vec<_>>();
+    assert_eq!(ids(0)[0], "needs", "Needs you leads Work");
+    assert!(
+        ids(0).contains(&"board") && ids(0).contains(&"projects"),
+        "{:?}",
+        ids(0)
+    );
+    assert_eq!(ids(1), ["queue", "sessions", "done", "costs"]);
+    assert_eq!(ids(2)[0], "ci", "the red card leads its section");
+    assert!(
+        !ids(2).contains(&"red"),
+        "a card the read lacks is left out"
+    );
+    assert!(s
+        .iter()
+        .all(|x| x.cards.iter().all(|c| section(c.tab) == Some(x.site))));
+}
+
+#[test]
+fn an_overview_card_opens_a_tab_on_its_own_site() {
+    // The Overview's links leave for the card's host (agent-web app.js leaveFor), so a card that
+    // opened another site's tab would take the click to the wrong subdomain.
+    for (card, site) in SECTION.iter().filter(|(_, s)| OVERVIEW.contains(s)) {
+        let tab = crate::layout::resolve(opens(card)).unwrap_or_else(|| panic!("{card}: no tab"));
+        assert_eq!(
+            tab.site,
+            *site,
+            "{card} opens #{} on {}",
+            opens(card),
+            tab.site
+        );
+    }
+}
+
+#[test]
+fn home_draws_only_its_own_sites_cards() {
+    let mut all = vec![
+        Card::new("needs", "Needs you", ""),
+        Card::new("red", "Main red", ""),
+    ];
+    all.extend(grid(&Default::default()));
+    let ids: Vec<_> = home(all).iter().map(|c| c.tab).collect();
+    assert_eq!(
+        ids,
+        ["needs", "board", "projects"],
+        "work's cards, in ORDER"
+    );
+    let want: Vec<_> = in_section("work").collect();
+    assert_eq!(ids, want, "Home's cards are the Overview's Work section");
+}
+
+// The Board card's Requested and Late rank the rows `totals.open` counts: a parked agent row that
+// was asked for, or an epic past its due day, is in neither part (ar-7922).
+#[test]
+fn the_board_card_ranks_only_the_rows_open_counts() {
+    use crate::tasks::{Feed, Row};
+    let row = |id: &str| Row {
+        profile: "personal".into(),
+        project: Some("db".into()),
+        lane: "agent".into(),
+        state: "open".into(),
+        id: Some(id.into()),
+        title: crate::display::Shown::name(&format!("row {id}")),
+        section: Some("board".into()),
+        ..Default::default()
+    };
+    let mut parked = row("db-2");
+    parked.parked = true;
+    parked.requested = true;
+    let mut epic = row("db-3");
+    epic.section = Some("epics".into());
+    epic.due = Some("2026-11-17".into());
+    let mut asked = row("db-4");
+    asked.requested = true;
+    let f = Feed {
+        today: "2026-11-18".into(),
+        totals: Some(crate::tasks::Totals {
+            open: 2,
+            agent: 2,
+            ..Default::default()
+        }),
+        rows: vec![row("db-1"), parked, epic, asked],
+        ..Default::default()
+    };
+    let parts: Vec<_> = board(&f)
+        .parts
+        .into_iter()
+        .map(|p| (p.label, p.value))
+        .collect();
+    assert_eq!(
+        parts,
+        [
+            ("Doing".to_string(), "0".to_string()),
+            ("Requested".to_string(), "1".to_string()),
+            ("Late".to_string(), "0".to_string()),
+        ]
+    );
 }

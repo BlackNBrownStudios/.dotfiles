@@ -62,14 +62,18 @@ shape-grow --body - 5eedbase5eedbase HEAD
 gh pr checks 42 --watch --fail-fast -i 30
 gh pr checks 42 --json name,bucket,workflow
 git rev-parse HEAD
-gh run list --commit 0123456789abcdef --limit 100 --json status,conclusion,workflowName,attempt
+gh run list --commit 0123456789abcdef --limit 100 --json databaseId,status,conclusion,workflowName,attempt,startedAt
 gh api repos/o/r/rules/branches/main
 gh api repos/o/r/branches/main/protection
 git fetch -q origin
 git rev-list --count HEAD..origin/main
+git log -1 --format=%B HEAD
+git merge-base HEAD origin/main
+git diff --name-only --no-renames 5eedbase5eedbase HEAD
 git rev-parse HEAD
 gh api repos/o/r/pulls/42/files --paginate --jq .[] | .filename, (.previous_filename // empty)
 gh pr view 42 --json labels -q [.labels[].name] | join(" ")
+git rev-list --first-parent --merges origin/main..HEAD
 gh pr merge 42 --squash --match-head-commit 0123456789abcdef
 gh pr view 42 --json state -q .state
 gh pr view 42 --json body -q .body

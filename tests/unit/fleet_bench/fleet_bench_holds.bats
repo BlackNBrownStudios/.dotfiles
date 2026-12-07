@@ -320,7 +320,7 @@ liveness_runner() {
   hold_setup
   # trader-research-sync runs from the private repo; six dotfiles cleanups landed before it failed
   liveness_runner trader-research-sync o/p .local/bin/agentctl-trader-research-sync
-  printf 'fleet: paused for 2d (x), no scheduled runner starts: agentctl resume\n' >> "$TRIAGE_WATCH_STATE/fleet-liveness.out"
+  printf 'fleet: no machine is known to hold the fleet lease: fleet-lease status\n' >> "$TRIAGE_WATCH_STATE/fleet-liveness.out"
   cleanup ledger-coverage -7200 1627 722523a2 .local/bin/day-log
   cleanup board-orphan -7100 1633 bd2d640e .local/bin/agent-queue
   cleanup merged-open-rows -7000 1619 00f8a763 .local/bin/notes-board

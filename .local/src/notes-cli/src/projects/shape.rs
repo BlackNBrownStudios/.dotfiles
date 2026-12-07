@@ -551,6 +551,10 @@ pub(crate) const ROW_TYPES: &[&str] = &[
     "design", "market", "legal", "run", "decide", "check", "epic",
 ];
 
+/// The [`ROW_TYPES`] of new work, never a repair: a `feat`, `chore` or `docs` row that names a
+/// crash or a token is a feature about it, so `notes improve`'s fault class skips it (ar-7912).
+pub(crate) const NEW_WORK_TYPES: &[&str] = &["feat", "chore", "docs"];
+
 /// The channels a human's want enters by (`ptask add|file --want`), and THE list: the writer
 /// stamps `#requested` on a row that names one, and records it as the ingest event's `want`.
 pub(crate) const WANT_CHANNELS: &[&str] = &[
@@ -875,7 +879,8 @@ fn row_count_findings(label: &str, content: &str) -> Vec<String> {
 /// "The brief"): no `goal:` detail line, or no `check:` one. Exempt: an epic, a red row
 /// triage filed (see [`is_triage_red`]), an ask row
 /// (`ask:<id>` marker) and an item's own story row (an `item:` detail, whose brief is the plan
-/// file). A finding, never a write refusal, so `ptask add` still takes a one-line row.
+/// file). A doctor finding for a row already on a board: the door that refuses a new one with no
+/// brief is `project_tasks::unready` (ar-7752).
 pub(crate) fn unbriefed_finding(content: &str) -> Option<String> {
     let lines: Vec<&str> = content.lines().collect();
     let rows: Vec<usize> = lines

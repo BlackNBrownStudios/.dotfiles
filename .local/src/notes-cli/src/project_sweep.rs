@@ -43,7 +43,7 @@ pub(crate) struct Ctx {
     /// `### Epics` follows ([`epic_order`]); empty when the project has none.
     pub systems: Vec<crate::standing::System>,
     /// The agent board, which lays every open row no item is behind under `### Board`. `false`
-    /// on the human sheet.
+    /// on the human sheet. It also drops the empty `- [ ] ` slot the human sheet keeps.
     pub tiered: bool,
     /// The project's targeted version and the rows aimed at it ([`rank::Aim`]): such a row sorts
     /// as if due on the target day. It only orders; [`pinned`] reads the row's own rank.
@@ -116,8 +116,8 @@ fn waiting(rows: &[&str]) -> HashSet<String> {
 }
 
 /// Which of `rows`, in sheet order, a release window commits at `budget` (a weight,
-/// `window::record`): the [`pinned`] rows whatever they weigh, then the `#requested` rows and
-/// then the others, each in sheet order while its weight fits what is left, and at least `floor`
+/// `window::record`): the [`pinned`] rows whatever they weigh, then the `#requested` and fault
+/// rows ([`rank::Rank::called_for`]) and then the others, each in sheet order while its weight fits what is left, and at least `floor`
 /// of those whatever they weigh. A row aimed later than `open` takes no slot.
 pub(crate) fn fit(
     rows: &[&str],
@@ -126,7 +126,7 @@ pub(crate) fn fit(
     today: NaiveDate,
     open: Option<V>,
 ) -> Vec<bool> {
-    let asked = |i: usize| rank::of(rows[i], today).req == 0;
+    let asked = |i: usize| rank::of(rows[i], today).called_for();
     let pins = pins(rows, today);
     let weight = |i: usize| projects::size_weight(rows[i]);
     let pinned_weight: u32 = (0..rows.len()).filter(|&i| pins[i]).map(weight).sum();
@@ -259,7 +259,7 @@ pub(crate) fn sweep_sheet(content: &str, ctx: &Ctx) -> Option<(String, Vec<Strin
     let mut report: Vec<String> = Vec::new();
     let mut body: Vec<String> = Vec::new();
     for l in &lines[span.clone()] {
-        // The generated `- [ ] ` placeholder is scaffold, not content: the rebuild re-emits it.
+        // The `- [ ] ` slot is scaffold, not content: `sections` re-emits it on the human sheet.
         // A blank goes to `task_body`, which keeps one inside a row's brief and drops the rest.
         if l.trim().is_empty() {
             body.push(String::new());
@@ -375,7 +375,10 @@ pub(crate) fn section_of(line: &str, tiered: bool) -> Section {
 }
 
 /// Lay one `## Tasks` body out in its sections. A heading is emitted only over rows, except
-/// `### Done`, which is always there; the empty `- [ ] ` slot closes the open sections.
+/// `### Done`, which is always there. On the human sheet the empty `- [ ] ` slot closes the open
+/// sections, a line to type the next row on; the agent board gets none, since only tools write
+/// it. Why: the slot read as an ownerless open row to every verifier that grepped the board, and
+/// a hand delete came back on the next sweep (hc-1705, hc-1794, hc-1841).
 fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
     let tb = sweep::task_body(body, ctx.rewrite);
     let (mut open, mut done) = (tb.open, tb.done);
@@ -406,7 +409,9 @@ fn sections(body: &[&str], ctx: &Ctx) -> Vec<String> {
         out.push(heading.to_string());
         out.extend(rows.iter().flatten().cloned());
     }
-    out.push(tb.placeholder.unwrap_or_else(|| "- [ ] ".to_string()));
+    if !ctx.tiered {
+        out.push("- [ ] ".to_string());
+    }
     out.push(String::new());
     out.push("---".to_string());
     out.push("### Done".to_string());
@@ -438,7 +443,7 @@ pub(crate) fn old_done(content: &str, ctx: &Ctx) -> Vec<std::ops::Range<usize>> 
 
 /// Which of `rows` (each a closed row's first line) the Done window keeps: dated, not dropped,
 /// closed under `done_days` ago, and among the `done_max` newest (ties keep file order). The one
-/// window rule, for the sheets and `playtest.md` alike.
+/// window rule.
 pub(crate) fn kept_done(
     rows: &[&str],
     today: NaiveDate,
@@ -473,9 +478,8 @@ pub(crate) fn stamp_undated(content: &str, saved: &str, today: NaiveDate) -> Str
     }
 }
 
-/// [`stamp_undated`] over the lines in `span` (0-based), for a file whose rows are not under
-/// `## Tasks` (`playtest.md`).
-pub(crate) fn stamp_undated_in(
+/// [`stamp_undated`] over the lines in `span` (0-based).
+fn stamp_undated_in(
     content: &str,
     saved: &str,
     today: NaiveDate,
@@ -896,17 +900,31 @@ Version: v0.12.1
 ### Next up\n- [/] busy #low\n\n\
 ### Board\n- [ ] a #high #c1001\n- [ ] b #size/l #c1002 <!-- id:d-2 -->\n- [ ] c #low #c1003\n\
 - [ ] later #high #v0.13.0 #c1009\n\
-- [ ] \n\n---\n### Done\n- [x] gone <!-- done:2026-11-08 -->\n"
+\n---\n### Done\n- [x] gone <!-- done:2026-11-08 -->\n"
         );
         assert_eq!(ids(&out), ids(s), "no row leaves the sheet");
         assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
-        // NEGATIVE CONTROL: the human sheet has no Board.
+        // NEGATIVE CONTROL: the human sheet has no Board, and keeps its empty slot to type on.
         let human = sweep(s);
         assert!(!human.contains("### Board"), "{human}");
+        assert!(human.contains("\n- [ ] \n\n---\n"), "{human}");
         assert!(
             pos(&human, "### Backlog") < pos(&human, "- [ ] a "),
             "{human}"
         );
+    }
+
+    // The hc-1841 case: an empty board, fresh or carrying the old slot, settles with no slot.
+    #[test]
+    fn an_empty_board_settles_with_no_slot() {
+        for board in [
+            "# d\n\n## Inbox\n\n## Tasks\n",
+            "# d\n\n## Inbox\n\n## Tasks\n- [ ] \n\n---\n### Done\n",
+        ] {
+            let out = sweep_sheet(board, &agent()).map_or(board.to_string(), |r| r.0);
+            assert!(!out.lines().any(md::is_empty_unchecked), "{out}");
+            assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
+        }
     }
 
     // The migration case: a sheet laid out under the old tier, a `### Backlog` heading of
@@ -922,7 +940,7 @@ Version: v0.12.1
             out,
             "# d\n\n## Tasks\n### Next up\n- [/] busy #low\n\n\
 ### Board\n- [ ] a #high #c1001\n- [ ] b #c1002\n- [ ] c #low #c1003\n\
-- [ ] \n\n---\n### Done\n"
+\n---\n### Done\n"
         );
         assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
         // A `### Board` heading is scaffold on the human sheet too, never read as prose.

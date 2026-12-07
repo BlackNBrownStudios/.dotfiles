@@ -241,7 +241,7 @@ SH
   printf 'x\n' > "$AGENT_DIR/lessons/ghost-project.md"
   run "$DOCTOR" "$MAP"
   assert_failure
-  assert_output --partial 'runtime key "ghost-project" (lessons plans sessions) under ~/.agent'
+  assert_output --partial "runtime key \"ghost-project\" (lessons plans sessions) under $AGENT_DIR"
 }
 
 @test "an ~/.agent key that is another spelling of a project names the key its files belong under" {
@@ -249,7 +249,7 @@ SH
   mkdir -p "$AGENT_DIR/plans/mono"
   run "$DOCTOR" "$MAP"
   assert_failure
-  assert_output --partial 'runtime key "mono" (plans) under ~/.agent is another spelling of mono-canon; readers look under mono-canon'
+  assert_output --partial "runtime key \"mono\" (plans) under $AGENT_DIR is another spelling of mono-canon; readers look under mono-canon"
 }
 
 @test "registered keys, an anchor's decisions log and reserved _ keys pass" {
@@ -262,7 +262,7 @@ SH
   anchors_for mono-canon other-canon alpha   # an anchors dir is checked for completeness too
   run "$DOCTOR" "$MAP"
   assert_success
-  assert_output --partial 'PASS  all 3 runtime keys under ~/.agent are registered projects'
+  assert_output --partial "PASS  all 3 runtime keys under $AGENT_DIR are registered projects"
 }
 
 @test "a worktree-named key fails: worktree names are never keys" {

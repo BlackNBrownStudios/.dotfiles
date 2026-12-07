@@ -979,6 +979,28 @@ gate_ledger() {
   assert_output --partial 'not merged: feat/a x5'
 }
 
+@test "gate_line: a Forgejo-canonical worktree proves on its forgejo remote, not a lagging GitHub origin" {
+  slot_fixture
+  editor_parents
+  gate_rows() { :; }
+  gate_ledger
+  # wt-b's squash is on the forgejo remote only; origin is the GitHub mirror, still at the base.
+  local b="$WORKTREE_ROOT/wt-b" base
+  base="$(git -C "$b" rev-parse origin/main~1)"
+  git -C "$b" remote rename origin forgejo
+  git -C "$b" remote set-url forgejo https://git.example.test/o/r.git
+  git -C "$b" remote add origin https://github.com/o/r.git
+  git -C "$b" update-ref refs/remotes/origin/main "$base"
+  mkdir -p "$b/.forgejo/workflows" && : > "$b/.forgejo/workflows/mirror-to-github.yaml"
+  SO_FORGEJO_HOSTS=git.example.test run gate_line
+  assert_output --partial 'not merged: feat/a x5'
+  refute_output --partial 'feat/b'
+  # the same worktree with no marker and no listed host proves on origin, where feat/b is not merged
+  rm "$b/.forgejo/workflows/mirror-to-github.yaml"
+  SO_FORGEJO_HOSTS= run gate_line
+  assert_output --partial 'feat/b x5'
+}
+
 @test "gate_line: --gate runs it from main, and no seat file prints no gate line" {
   slot_fixture
   editor_parents
@@ -1038,35 +1060,100 @@ gate_ledger() {
 }
 
 @test "cap_line: every unit on the cap is live; systemd's merged spelling equals the inventory's" {
-  run cap_line ws 2-7,8-15,18-31 <<<$'tmux-spawn-a.scope 2-15 18-31\napp-agentctl.slice 2-15 18-31'
+  run cap_line ws 2-7,8-15,18-31 <<<$'tmux-spawn-a.scope 2-15 18-31\napp-agentctl.slice 2-15 18-31\ndropin 2-15,18-31'
   assert_success
   assert_output 'cap: ws 2-7,8-15,18-31 live on 2 of 2 units'
-  run cap_line ws 2-15,18-31 <<<$'tmux-spawn-a.scope 2-14'
+  run cap_line ws 2-15,18-31 <<<$'tmux-spawn-a.scope 2-14\ndropin 2-15,18-31'
   assert_success
   assert_output 'cap: ws 2-15,18-31 live on 1 of 1 units'
 }
 
 @test "cap_line: a unit on every CPU, or with no cpuset at all, is NOT live and fails" {
-  run cap_line razer 1-7,9-15 <<<$'tmux-spawn-a.scope 1-7 9-15\ntmux-spawn-b.scope 0-15\ntmux-spawn-c.scope '
+  run cap_line razer 1-7,9-15 <<<$'tmux-spawn-a.scope 1-7 9-15\ntmux-spawn-b.scope 0-15\ntmux-spawn-c.scope \ndropin 1-7,9-15'
   assert_failure
   assert_output 'cap: razer NOT live: 2 of 3 units outside 1-7,9-15 (tmux-spawn-b.scope on 0-15, tmux-spawn-c.scope on no cpuset)'
 }
 
+@test "cap_line: drop-ins on disk that hold another set than agent_cpus are NOT deployed, even with every unit inside (ar-7902)" {
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\nagent-b.scope 2-15 18-31\ndropin 2-15,18-31'
+  assert_failure
+  assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (1 of 2 units outside)'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\ndropin 2-11,18-27 2-15,18-31'
+  assert_failure
+  assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (0 of 1 units outside)'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\ndropin '
+  assert_failure
+  assert_output 'cap: ws NOT deployed: no 50-agent-cpus.conf drop-in, agent_cpus is 2-11,18-27 (0 of 1 units outside)'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27'
+  assert_failure
+  assert_output 'cap: ws NOT deployed: no 50-agent-cpus.conf drop-in, agent_cpus is 2-11,18-27 (0 of 1 units outside)'
+}
+
+@test "CAP_PROBE: prints each unit's cpuset, then the distinct values of the role's drop-ins on disk (ar-7902)" {
+  local d="$BATS_TEST_TMPDIR/user"
+  mkdir -p "$d/agent-.scope.d" "$d/tmux-spawn-.scope.d" "$d/fleet-.service.d" "$d/other.d"
+  printf '# managed\n[Scope]\nAllowedCPUs=2-11,18-27\n' > "$d/agent-.scope.d/50-agent-cpus.conf"
+  printf '[Scope]\nAllowedCPUs=2-11,18-27\n' > "$d/tmux-spawn-.scope.d/50-agent-cpus.conf"
+  printf '[Service]\nAllowedCPUs=2-15,18-31\n' > "$d/fleet-.service.d/50-agent-cpus.conf"
+  printf '[Service]\nAllowedCPUs=0-31\n' > "$d/other.d/50-AllowedCPUs.conf"
+  cat > "$SANDBOX/bin/systemctl" <<'STUB'
+#!/usr/bin/env bash
+case "$*" in
+  *list-units*) printf 'tmux-spawn-a.scope loaded active running x\nfleet-b.service loaded active running y\n' ;;
+  *tmux-spawn-a.scope*EffectiveCPUs*) echo '2-11 18-27' ;;
+  *fleet-b.service*EffectiveCPUs*) echo '2-15 18-31' ;;
+esac
+STUB
+  chmod +x "$SANDBOX/bin/systemctl"
+  FLEET_CAP_DROPIN_DIR="$d" source "$REPO_ROOT/.local/bin/fleet-assess"
+  run bash -c "$CAP_PROBE"
+  assert_success
+  assert_output $'tmux-spawn-a.scope 2-11 18-27\nfleet-b.service 2-15 18-31\ndropin 2-11,18-27 2-15,18-31'
+  run cap_line ws 2-11,18-27 <<<"$output"
+  assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (1 of 2 units outside)'
+  rm -r "$d"
+  FLEET_CAP_DROPIN_DIR="$d" source "$REPO_ROOT/.local/bin/fleet-assess"
+  run bash -c "$CAP_PROBE"
+  assert_line 'dropin '
+}
+
+@test "cap_line: drop-ins that match agent_cpus in another spelling are deployed; a stray unit is still NOT live" {
+  run cap_line ws 2-7,8-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\ndropin 2-11,18-27'
+  assert_success
+  assert_output 'cap: ws 2-7,8-11,18-27 live on 1 of 1 units'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 0-31\ndropin 2-11,18-27'
+  assert_failure
+  assert_output 'cap: ws NOT live: 1 of 1 units outside 2-11,18-27 (tmux-spawn-a.scope on 0-31)'
+}
+
 @test "cap_line: a host with no agent unit running says so and passes" {
-  run cap_line razer 1-7,9-15 <<<''
+  run cap_line razer 1-7,9-15 <<<'dropin 1-7,9-15'
   assert_success
   assert_output 'cap: razer 1-7,9-15 set, no agent unit running'
+}
+
+@test "cap_units: a host's local flag does not probe it here; only FLEET_HOST is (ar-7455)" {
+  _fh_ssh() { echo "ssh $1"; }
+  bash() { [ "$1" = -c ] && [ "$2" = "$CAP_PROBE" ] && echo here; }
+  FLEET_HOST=razer-laptop
+  run cap_units '{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}'
+  assert_output 'ssh u@ws'
+  run cap_units '{"name":"razer-laptop","dest":"u@lap","port":22,"agent_cpus":"1-7,9-15","local":false}'
+  assert_output 'here'
+  FLEET_HOST=cachyos-x8664-main
+  run cap_units '{"name":"cachyos-x8664-main","dest":"u@ws","port":22,"agent_cpus":"2-11,18-27","local":true}'
+  assert_output 'here'
 }
 
 @test "fleet_lines: one cap line per agent host; a host that does not answer is unconfirmed, not a failure" {
   busy_rows() { echo 'ws 0.4'; }
   fleet_cap_hosts() { echo '{"name":"ws","dest":"ws","port":22,"agent_cpus":"2-15"}'; echo '{"name":"lap","dest":"lap","port":22,"agent_cpus":"1-7"}'; }
-  cap_units() { case "$1" in *'"ws"'*) echo 'tmux-spawn-a.scope 2-15' ;; *) return 255 ;; esac; }
+  cap_units() { case "$1" in *'"ws"'*) printf 'tmux-spawn-a.scope 2-15\ndropin 2-15\n' ;; *) return 255 ;; esac; }
   run fleet_lines
   assert_success
   assert_line 'cap: ws 2-15 live on 1 of 1 units'
   assert_line 'cap: lap 1-7 unconfirmed (did not answer)'
-  cap_units() { echo 'tmux-spawn-a.scope 0-15'; }
+  cap_units() { printf 'tmux-spawn-a.scope 0-15\ndropin 2-15\n'; }
   run fleet_lines
   assert_failure
   assert_line --partial 'cap: ws NOT live'

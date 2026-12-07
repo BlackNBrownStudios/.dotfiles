@@ -26,14 +26,13 @@ pass_gate() {
     *"human is not away"*) echo "the human is here"; return ;;
   esac
   g=$(held_short "$1")
-  sed -E 's/^queue item [^ ]+ waits: //; s/^(finding firing|cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
+  sed -E 's/^queue item [^ ]+ waits: //; s/^(cluster|project share full) for [^:]*:/\1:/; s/;.*//; s/:.*//; s/[0-9]+/N/g' <<<"$g" | cut -c1-60
 }
 
 # settle <outcome> <why>: say what this pass did and publish it for fleet-liveness. agentctl turns
 # a run that publishes nothing into STALLED. A dry run is not a run. A FAILED or BLOCKED pass's
 # words are its reason (proof_outcome).
 settle() {
-  [ "${PLAN_TAGGED:-0}" = 0 ] || set -- "$1" "tagged $PLAN_TAGGED for a plan; $2"
   case "${TRIAGE_FAILED:+x}:$1" in
     x:NOOP | x:BLOCKED) set -- FAILED "triage failed ($TRIAGE_FAILED); $2" ;;
     x:*) set -- "$1" "triage failed ($TRIAGE_FAILED); $2" ;;
@@ -115,15 +114,23 @@ pass_mark() { PASS_TIMES+="${PASS_TIMES:+, }$1 $(( SECONDS - ${PASS_MARK:-0} ))s
 # pass_reset -- the per-pass state a `run` pass and a `kick` start from.
 pass_reset() {
   HUMAN_PASS=0 SPRINT_PASS=0 PLAN_PASS=0 PLAN_STARTED=0 PLANS_STARTED=''
-  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RED_STARTED=0 RED_PASS=0 CHAIN_STARTED=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= PLAN_TAGGED=0 TRIAGE_FAILED= NO_ROOM=
+  QUEUE_HELD='' SHARE_HELD='' SHARE_STATE='' PREEMPTED=0 STARTED=0 RED_STARTED=0 RED_PASS=0 CHAIN_STARTED=0 CHAIN_PASS=0 RUN_GATED=0 FLOOR_GATE='' GATEWAY_READ=0 JUDGE_RC= JUDGE_WHY= TRIAGE_FAILED= NO_ROOM=
   NO_ROUTE=(); unset NEXT_QUEUED   # set once a pass has read the queue (trainee or sprint floor), even to nothing
 }
 
 # pass_room -- how many sessions a pass may start now. Sets the caller's locals live (this machine's
 # run units), gap (the pace target less every live session) and room (the starts that fit, per-pass cap
-# included); also UNITS_FREE and FLOOR_LIVE. Read after pace_target.
+# included); also UNITS_FREE and FLOOR_LIVE. Read after pace_target. Every count in it shares one queue read
+# (ACTIVE_SNAP, active_items) and one answer per worker session (SESSION_SNAP, room_sessions): each count read its
+# own, 6 or 7 queue reads of about 0.85 s and an ssh per worker session per count, 10 to 19 s of every kick round
+# (ar-7539). Both are its locals, so no start reads them; a failed queue read leaves each count to read its own.
 pass_room() {
-  local runs h remote=0; runs=$(live_runs)
+  local ACTIVE_SNAP runs h q key rc remote=0; local -A SESSION_SNAP=()
+  if q=$(agent-queue list --json --state active 2>/dev/null); then
+    ACTIVE_SNAP=$q
+    while read -r key rc; do SESSION_SNAP[$key]=$rc; done < <(room_sessions "$q")
+  fi
+  runs=$(live_runs)
   live=$(units_on '' <<<"$runs")
   FLOOR_LIVE=$(grep -c . <<<"$runs" || true)
   probe_hosts "$runs"
@@ -138,7 +145,6 @@ pass_room() {
   # The target counts every live session, hand starts too. At it no unit is free, so only an urgent item or
   # fresh ask that parks a runner session for itself starts (preempt_pick): the total stays where it is.
   gap=$(( TARGET - TOTAL_LIVE )); [ "$gap" -gt 0 ] || { gap=0; UNITS_FREE=0; }
-  LOCAL_FREE=$UNITS_FREE
   [ "$room" -le "$gap" ] || room=$gap
   # Read once, here: floors and the queue take starts off room before a later start_items, so its own room says nothing about the cap.
   PASS_AT_CAP=0; [ "$PER_PASS" -gt 0 ] && [ "$room" -ge "$PER_PASS" ] && PASS_AT_CAP=1
@@ -150,7 +156,8 @@ pass_room() {
 # The same gates, pace target and start as a pass (load_gates, pass_room, run_queue), over the queue as it
 # stands: no reap, triage, judge, board fill or floor, which the timed `run` keeps. A pass holding the lock
 # covers the event only in its start phase (its starts, held return and PR adoption, which move queue
-# items), so the kick stands down then; before and after it (beside_open) the kick starts alongside it. It publishes no outcome (settle, KICK).
+# items), so the kick stands down then and the pass serves its wake (pass_wake_room, beside_reopen); before and after
+# it (beside_open) the kick starts alongside it. It publishes no outcome (settle, KICK).
 cmd_kick() {
   KICK=1 DRY=0
   mkdir -p "$DIR"
@@ -174,21 +181,23 @@ cmd_kick() {
   # unit is active and does not look again when it stops (PathChanged=, unlike PathExists=, is an edge). So a
   # wake that moved during a round gets one more round, KICK_ROUNDS at most, each capped at KICK_STARTS. With
   # the cap counted over the whole kick, a capped kick broke off unread: on 2026-11-28, 20 closes landed during
-  # one and no kick read them for minutes (ar-6548). A pass waiting on the lock reads the queue next, so it ends
-  # the rounds and the wake is its.
+  # one and no kick read them for minutes (ar-6548). A pass waiting on the lock ends the rounds, so it waits one
+  # round at most. A wake the rounds leave unread (that pass, the last round, a write after the last check) is
+  # the unit's ExecStopPost's: dispatch_rewake starts the next kick once this one stops (ar-7894).
   local rc=0 round rounds=$(( KICK_ROUNDS > 0 ? KICK_ROUNDS : 1 ))
-  PASS_TIMES='' PASS_MARK=$SECONDS
+  PASS_TIMES='' PASS_MARK=$SECONDS GATES_LOADED=''
   for ((round = 0; round < rounds; round++)); do
     KICK_ROUND=""; [ "$round" = 0 ] || { KICK_ROUND="round $((round + 1)): "; kick_wake; }
+    dispatch_wake_note "$DIR" "$KICK_SEEN"   # this round's queue read serves it; the unit's stop rewakes for a later one
     kick_start; start_failed_end $?; rc=$?
     kick_wake_moved || break
     if pass_waiting; then
-      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass reads the queue next"
+      kick_wake; settle "${SETTLED:-NOOP}" "kick: a wake landed during the round and a pass waits on the lock: the pass or the next kick reads it"
       break
     fi
   done
   if [ "$round" -ge "$rounds" ]; then
-    kick_wake; settle "${SETTLED:-NOOP}" "kick: unserved, a wake landed during its last round (KICK_ROUNDS=$rounds); the next wake or the timed pass reads it"
+    kick_wake; settle "${SETTLED:-NOOP}" "kick: rounds used up, a wake landed during its last round (KICK_ROUNDS=$rounds); the next kick reads it"
   fi
   [ "$locked" = 0 ] || rm -f "$DIR/.kick"
   # Each step's seconds, as a pass says its own (main): a slow kick names its slow step.
@@ -199,13 +208,14 @@ cmd_kick() {
 # kick_wake -- the wake this kick's next queue read serves: KICK_SEEN is the wake file's mtime (kick_wake_moved:
 # a later write moves it) and KICK_WAKE its words, `<epoch> <why>` (dispatch_wake), which settle puts on every
 # kick outcome line. A close no kick line names a wake at or after is one no kick read; one a line names and
-# that started nothing says why there (ar-6548).
+# that started nothing says why there (ar-6548). Only a round notes it read (dispatch_wake_note): a stand-down
+# or an exit line names the wake it leaves, and the unit's stop starts the next kick for it (dispatch_rewake).
 kick_wake() {
-  KICK_SEEN=$(stat -c %y "$DIR/.wake" 2>/dev/null)
+  KICK_SEEN=$(dispatch_wake_mtime "$DIR")
   KICK_WAKE=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
 }
 
-kick_wake_moved() { [ "$(stat -c %y "$DIR/.wake" 2>/dev/null)" != "$KICK_SEEN" ]; }
+kick_wake_moved() { [ "$(dispatch_wake_mtime "$DIR")" != "$KICK_SEEN" ]; }
 
 # pass_wait <fd> -- a timed pass waits out a kick's hold of <fd>, KICK_WAIT_S at most, under $DIR/.pass-wait
 # naming its pid, so the kick runs no further round (pass_waiting). rc of the flock.
@@ -236,7 +246,8 @@ pass_waiting() {
 # Outside its starts a pass starts nothing for minutes (reap 280 to 990 s, triage 35 to 45 s, then judge,
 # headroom and snapshots), and passes run back to back, so a kick that stood down there was served by no
 # pass: with the window open only past the starts, 369 of 438 closes on 2026-11-28 got "a pass is
-# running" and no start within 60 s (ar-5069, ar-6547). A killed pass's mark names a dead pid.
+# running" and no start within 60 s (ar-5069, ar-6547). A wake while it is shut the pass serves (pass_wake_room, beside_reopen).
+# A killed pass's mark names a dead pid.
 beside_open() {
   local pid
   pid=$(cat "$DIR/.beside-open" 2>/dev/null) && [[ "$pid" =~ ^[0-9]+$ ]] || return 1
@@ -246,18 +257,58 @@ beside_open() {
 # beside_mark -- open the window (beside_open) for this pass. Writing it needs no .beside: it only lets a kick in.
 beside_mark() { [ "$DRY" = 1 ] || printf '%s\n' "$$" > "$DIR/.beside-open"; }
 
+# beside_reopen -- open the window again past the pass's starts (beside_mark), and start a kick when .wake moved
+# while it was shut: a kick woken then stood down ("a pass is in its start phase") and the pass's room was read
+# before the write, so nothing read that wake until the next writer or pass (ar-7894).
+beside_reopen() {
+  beside_mark || return 1
+  dispatch_wake_unread "$DIR" "${INVOCATION_ID:--}" || return 0   # this pass's own note only
+  dispatch_kick_start "$DIR" "a wake landed while this pass was starting"
+}
+
 # beside_shut -- close the window before the pass's own starts, under .beside: a kick that read the mark
 # finishes its start first, KICK_WAIT_S at most, and none reads it after, so no two starters read the same
 # room. Fails when a kick holds .beside past the wait; the mark stays shut either way. The wait is marked
-# (pass_wait), so a kick beside the pass runs no further round (ar-6548).
+# (pass_wait), so a kick beside the pass runs no further round (ar-6548). The pass's starts read the room
+# next, so a shut that holds .beside notes that read in .wake-read (dispatch_wake_note), which beside_reopen
+# compares. A shut that gave up on a kick still starting notes nothing: the pass starts nothing, and that
+# kick's own note makes its stop rewake for a wake after its last read (code review of ar-7894).
 beside_shut() {
   local fd rc=0
   [ "$DRY" != 1 ] && [ -e "$DIR/.beside-open" ] || return 0
   exec {fd}>"$DIR/.beside"
   flock -n "$fd" || pass_wait "$fd" || rc=1
   rm -f "$DIR/.beside-open"
+  [ "$rc" = 1 ] || dispatch_wake_note "$DIR" "$(dispatch_wake_mtime "$DIR")"
   exec {fd}>&-
   return "$rc"
+}
+
+# pass_wake_room <started> -- a pass's main start loop (start_items under its wake_loop, a local of cmd_run) that
+# has used its room reads it again when .wake moved past the read this pass noted (dispatch_wake_note, at
+# beside_shut), as the kick that stood down would have: the pace target, the sessions started since the fleet
+# state document (its own included) and the run units, at most KICK_STARTS more a wake and DISPATCH_PER_PASS a
+# pass. A re-read that starts one notes it; one that fits nothing leaves the wake to beside_reopen's kick. Not
+# under a gate (RUN_GATED: its floors start past it) and not in a kick, which reads its own wakes. Sets the
+# caller's room to <started> plus what fits now; rc 0 when that is more than <started>. With the room read once
+# at the shut, a close during the starts and fill (33 to 324 s of a pass) waited for the next pass: from
+# 2026-12-02 to 12-07 "a pass is in its start phase" was the most common kick outcome, 498 of 908 kick lines on
+# 12-06 (ar-7893).
+pass_wake_room() {
+  [ "${wake_loop:-}" = 1 ] && [ "${KICK:-}" != 1 ] && [ "$DRY" != 1 ] && [ "${RUN_GATED:-}" != 1 ] && dispatch_wake_unread "$DIR" "${INVOCATION_ID:--}" || return 1
+  (( PER_PASS <= 0 || STARTED < PER_PASS )) || return 1
+  local words live gap seen
+  seen=$(dispatch_wake_mtime "$DIR"); words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
+  pace_target
+  [ -n "$TOTAL_LIVE" ] || return 1
+  fresh_starts
+  pass_room
+  if [ "$KICK_STARTS" -gt 0 ] && [ "$room" -gt "$KICK_STARTS" ]; then room=$KICK_STARTS; fi
+  if (( PER_PASS > 0 && room > PER_PASS - STARTED )); then room=$(( PER_PASS - STARTED )); fi
+  [ "$room" -gt 0 ] || { room=$1; return 1; }
+  dispatch_wake_note "$DIR" "$seen"
+  say "a wake landed during the pass's starts ($words): $room more fit ($TOTAL_LIVE of $TARGET live)"
+  room=$(( $1 + room ))
 }
 
 # fresh_starts -- add to TOTAL_LIVE the sessions started since the fleet state document was written: it is a
@@ -281,7 +332,10 @@ kick_start() {
   # A PR's merge, close or red head is a wake of its own (schedules-sync): its parked session resumes here,
   # within a kick, not at the next timed pass.
   unpark_pr_waits; pass_mark "${KICK_ROUND:-}pr waits"
-  GATES_LOADED=''; load_gates; pass_mark "${KICK_ROUND:-}gates"
+  # The gates (agent-queue gate --all, a board read) once a kick, in its first round (cmd_kick): a later round
+  # starts queue items, which no gate read holds, and a read a round cost 1 to 8 s of each (ar-7539). A failed
+  # read (GATES_FAILED) stays failed for the kick; only board-row paths read it, and a kick starts none.
+  [ -n "${GATES_LOADED:-}" ] || { load_gates; pass_mark gates; }
   pass_reset
   pace_target
   [ -n "$TOTAL_LIVE" ] || { settle NOOP "kick: live sessions unreadable (the fleet state document is missing or stale), the pass reads it"; return 0; }
@@ -350,12 +404,10 @@ cmd_run() {
   # Once a pass, so each subshell of the pass reads the same gates; after the reap, whose returns
   # write gates onto the rows they un-start (agent-queue return_gates).
   GATES_LOADED=''; load_gates; pass_mark gates
-  [ "$DRY" = 1 ] || { pull_closed_after; pass_mark pulled; }
+  [ "$DRY" = 1 ] || { pull_closed_after; take_approved_rows; pass_mark pulled; }
   start_jobs; pass_mark jobs
   pass_reset
   [ "$DRY" = 1 ] || { triage_pass; pass_mark triage; }
-  # Each skip takes the exit its rule names (plan, the human, a gate); a dry run only reads.
-  [ "$DRY" = 1 ] || stage_held promote >/dev/null || { skip_exits; ask_stale_skips; }; pass_mark exits
   beside_shut || { PROOF_HELD_KEEP=1 settle NOOP "a kick is still starting beside this pass"; return 0; }
   # Again: a kick's start beside the reap moved the load and the holds the gates read (ar-6547 /code-review high).
   GATES_LOADED=''; load_gates; pass_mark beside
@@ -372,7 +424,7 @@ cmd_run() {
   local urgent=''; [ "$room" -gt 0 ] || urgent=$(preempt_items)
   # An urgent item or fresh ask that waits on run units alone, with no runner session to park for it, goes on to
   # the red floor: returning there held every red for a day behind three heavy urgent items (11-13).
-  # A start, a park, a finding's hold or an error ends the pass here as before.
+  # A start, a park, a hold or an error ends the pass here as before.
   if [ -n "$urgent" ] && [ -z "$(gate)" ]; then
     local before=${STARTED:-0} sf=${START_FAILED:-} urc; PREEMPT_PARKED=0; start_items "$urgent" 1; urc=$?
     [ "$urc" = 0 ] && [ "${STARTED:-0}" -eq "$before" ] && { [ "${PICK_FULL:-0}" = 1 ] && [ "$PREEMPT_PARKED" = 0 ] || launch_failed_only "$before" "$sf"; } || return "$urc"
@@ -383,7 +435,7 @@ cmd_run() {
   # The side floors start past the target, in this order, before the queue order buries what they hold: each
   # trainee's row and a due batch review (trainee_floor_start, queued or promoted from the board in the same
   # step) and the urgent rows of an open sprint (sprint_floor_start). With room, each start takes one of it,
-  # so the pass starts no more than before; a park, a finding's hold or an error ends the pass here.
+  # so the pass starts no more than before; a park, a hold or an error ends the pass here.
   local floor_fn frc fbefore
   for floor_fn in trainee_floor_start sprint_floor_start; do
     fbefore=${STARTED:-0}; "$floor_fn"; frc=$?
@@ -426,18 +478,18 @@ cmd_run() {
       case "$prc" in 0 | "$FLOOR_SHUT") ;; *) return "$prc" ;; esac
       [ "${STARTED:-0}" -eq "$before" ] || return 0
     fi
-    PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
+    full_skip "$queued" "$gap"; PROOF_HELD_KEEP=1 settle_board NOOP "at $full, starting nothing"; return 0
   fi
-  # The queue comes first; the board tops it up while fewer than low_water items are
-  # runnable, so the next pass has work before this one runs dry. An item a firing finding holds is
-  # not runnable, so the pass goes on to the board and promotes rows, the ones the same finding would hold
-  # included: a finding holds starts, never the queue. On 2026-11-05 held
+  # The queue comes first; the board tops it up while fewer than DISPATCH_LOW_WATER items are
+  # runnable, so the next pass has work before this one runs dry. An item a hold keeps is
+  # not runnable, so the pass goes on to the board and promotes rows, the ones the same hold would keep
+  # included: a hold stops starts, never the queue. On 2026-11-05 held
   # unity items kept every pass off the board for 7h: the rows filed to fix the hold never started,
   # and 220 rows sat unjudged. Above the low water, a floor still reads the board for its own rows
   # only (low_water_floors).
-  local items rc depth want cgap rgap pgaps lw only=''; lw=$(low_water); items=${NEXT_QUEUED-$(next_items --points)}
+  local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' wake_loop=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
+    HELD_FALLS_THROUGH=1 wake_loop=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 wake_loop=''; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
@@ -455,7 +507,7 @@ cmd_run() {
     PROOF_HELD_KEEP=1 settle_board NOOP "$why, starting nothing"
     [ "$DRY" = 1 ] || return 0
   fi
-  room=$(( room - STARTED ))
+  room=$(( room > STARTED ? room - STARTED : 0 ))
   # Promote to the low water, or to the units this pass can start if that is more.
   want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
   if [ -n "$only" ]; then
@@ -464,17 +516,15 @@ cmd_run() {
     [[ " $only " != *" cleanup "* ]] || want=$(( want + cgap ))
     want=$(( want + $(awk '{ n += $1 } END { print n + 0 }' <<<"$pgaps") ))
   fi
-  # The floors and the low water top up under the cap, never past it; committed rows take what it leaves.
-  local qroom; qroom=$(queue_headroom); [ "$want" -le "$qroom" ] || want=$qroom
-
-  fill_day "$want" "$only" "$qroom" || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
+  # Committed rows go too, ahead of the floors' and the low water's picks (fill_day).
+  fill_day "$want" "$only" committed || { settle FAILED "$(judge_failed)"; return 1; }; pass_mark fill
   if [ "$DRY" = 1 ]; then [ "$FILLED" -gt 0 ] || settle_board NOOP "no row qualifies this pass${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; fi
   [ "$room" -gt 0 ] || return 0
   local let_go; let_go=$(share_let_go "$only" "$FILLED") || return 0
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   items=$(next_items --points)
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
-  SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
+  wake_loop=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
 }
 
 # share_let_go <floors> <promoted> -> 1 when the project share cap may let go for the pass's start, 0 when

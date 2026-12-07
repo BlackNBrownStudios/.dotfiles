@@ -14,7 +14,9 @@
 # --dir defaults to $PWD; the repo is its git toplevel, so each worktree has its own draft.
 set -euo pipefail
 
-REQUESTS_ROOT="$HOME/.agent/requests"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
+REQUESTS_ROOT="$(store_dir requests --write)" || exit 2
 # The most source lines quoted under one note; a long selection is cut, not pasted whole.
 QUOTE_MAX=8
 # The registry's own resolver, beside this script in the repo, as fleet-dispatch reads it.
@@ -158,7 +160,7 @@ cmd_send() {
     local rc=0
     out="$(brief | agent-queue add --project "$PROJECT" --from human --want request --title "$(oneline "$title")")" || rc=$?
     [ "$rc" -eq 0 ] || [ "$rc" -eq 5 ] || die "send: agent-queue add failed; the draft is kept"
-    [ "$rc" -ne 5 ] || out="the queue is at its cap: the request waits on a board row, which dispatch starts as slots open"
+    [ "$rc" -ne 5 ] || out="the board took the request: it waits on a board row, which dispatch promotes and starts as slots open"
     archive > /dev/null
     rm -f "$DRAFT"
     echo "$out"

@@ -120,6 +120,22 @@ fleet_state() {
   assert_not_called "ssh "
 }
 
+@test "a worker's shepherd pass is named shepherd on its row, not its session:window" {
+  export FLEET_STATE_FILE="$SANDBOX/state.json"
+  printf '{"generated_epoch":%s,"sessions":[%s,%s]}\n' "$(date +%s)" \
+    '{"target":"razer@hub/hub:3","bucket":"WORKING","idle_min":2,"labels":["manual","shepherd"],"topic":"Fleet-lead shepherd pass"}' \
+    '{"target":"razer@lab/fix-thing:2","bucket":"WORKING","idle_min":5,"labels":[]}' > "$FLEET_STATE_FILE"
+  _fleet_load
+  _remote_rows
+  run cut -f4 <<<"$_ROWS"
+  assert_line --regexp '^  shepherd +WORKING +2m  Fleet-lead shepherd pass$'
+  # A row with no topic keeps its own name: the empty field does not shift the columns.
+  assert_line --regexp '^  fix-thing:2 +WORKING +5m  $'
+  # Enter still hops to the real window.
+  run cut -f1-3 <<<"${_ROWS%$'\n'}"
+  assert_line $'razer@hub\thub\t3'
+}
+
 @test "with no worker in the fleet state the picker adds no row" {
   fleet_state hub/daily:0
   _fleet_load

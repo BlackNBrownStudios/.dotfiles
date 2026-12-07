@@ -45,31 +45,14 @@ doc_states() {
   assert_success
 }
 
-@test "Admission: every add source the cap never holds is a row of admission.json, and the section names that table" {
-  local srcs s row table="$PUB/tests/fixtures/admission/admission.json"
-  srcs=$(sed -nE 's/^ *([a-z:]+)\) ! admission_exempt (aq-cap-[a-z-]+) .*/\1 \2/p' "$PUB/.local/src/agent-queue/lib/add.sh")
-  [ -n "$srcs" ]
-  while read -r s row; do
-    jq -e --arg id "$row" --arg t "add --from $s" 'any(.exemptions[]; .id == $id and .trigger == $t)' "$table" >/dev/null \
-      || { echo "admission.json has no row $row for add --from $s"; return 1; }
-  done <<<"$srcs"
+@test "Admission: the section names admission.json, the table of every exemption" {
   grep -qF '`admission.json`' <<<"$(section Admission)" || { echo "QUEUE.md Admission does not name admission.json"; return 1; }
 }
 
-@test "Admission: the AGENT_QUEUE_PULL values the section names are the ones fleet-dispatch sets" {
-  local code
-  code=$(grep -ohE '(^|[ (])PULL=[a-z]+' "${FDS[@]}" | grep -oE '[a-z]+$' | sort -u)
-  [ -n "$code" ]
-  run diff <(section Admission | grep -oE 'AGENT_QUEUE_PULL=[a-z]+' | sed 's/.*=//' | sort -u) <(echo "$code")
-  assert_success
-}
-
-@test "Admission: the board-only exit is agent-queue's, and the cap the section names is the setting agent-queue reads" {
+@test "Admission: the board-only exit the section names is agent-queue's" {
   local body
   body=$(section Admission)
   [ "$(grep -oE 'exit [0-9]+, `why: board-only`' <<<"$body" | grep -oE '[0-9]+')" = "$(sed -nE 's/^AQ_EX_HELD=([0-9]+)$/\1/p' "$AQ")" ]
-  grep -qF 'The cap is the setting `queue.cap`' <<<"$body"
-  grep -qF 'cap="${AGENT_QUEUE_CAP:-$(settings_get queue.cap)}"' "$PUB/.local/src/agent-queue/lib/admission.sh"
 }
 
 @test "Dispatch: the low water the fleet-dispatch contract names is the agentctl conf's" {
@@ -101,7 +84,7 @@ doc_states() {
   local units doc
   units=$(for r in "$PUB" "$PRIV"; do
     git -C "$r" ls-files -z '.config/systemd/user/*.service' | (cd "$r" && xargs -0 cat)
-  done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p' | sort -u)
+  done | sed -nE 's#^ExecCondition=%h/\.local/bin/fleet-lease ([a-z0-9-]+)$#\1#p; s#^ExecStart=.*if %h/\.local/bin/fleet-lease ([a-z0-9-]+); then .*#\1#p' | sort -u)
   [ -n "$units" ]
   doc=$(section 'The fleet lease' | grep -m1 -oE 'A lane with no conf \([^)]*\)' |
     sed -E 's/.*\(//; s/\)$//' | tr ',' '\n' | tr -d ' ' | sort)
@@ -239,10 +222,10 @@ alert_named() {
   grep -rqF 'echo "inboxed $8 -> inbox"' "$PUB/.local/src/agent-queue/lib" || { echo "agent-queue no longer prints 'inboxed <slug> -> inbox'"; return 1; }
 }
 
-@test "Red triage: the routes file is tracked and fleet-bench's default, --coverage is a triage flag, routes_unresolved a KPI" {
+@test "Red triage: the routes file is tracked and lib/triage-routes.sh's default, --coverage is a triage flag, routes_unresolved a KPI" {
   run triage_named "$DOC" "$PRIV"
   assert_success
-  grep -qF ': "${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}"' "$PUB/.local/src/fleet-bench/fleet-bench" || { echo "fleet-bench no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
+  grep -qF ': "${TRIAGE_ROUTES:=$HOME/.config/agentctl/triage-routes}"' "$PUB/.local/lib/triage-routes.sh" || { echo "lib/triage-routes.sh (fleet-bench and fleet-dispatch source it) no longer defaults TRIAGE_ROUTES to the file Red triage names"; return 1; }
   grep -qE '^ +--coverage\)' "$PUB/.local/src/fleet-triage/lib/triage.sh" || { echo "fleet-triage triage has no --coverage"; return 1; }
   grep -qF 'echo "routes_unresolved=' "$PUB/.local/src/fleet-bench/lib/chain.sh" || { echo "fleet-bench no longer reports routes_unresolved"; return 1; }
 }

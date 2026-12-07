@@ -360,7 +360,7 @@ pass() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
   set -m
-  collect < /dev/null > "$CACHE/rows" &
+  prof collect collect < /dev/null > "$CACHE/rows" &
   PASS_PID=$!
   set +m
   wait "$PASS_PID"
@@ -474,7 +474,8 @@ close_view() {
 
 # close_self <rows>: this session's own verdict, from a fresh collect (CLOSE_SELF names it) and not
 # the document, so a PR that merged a minute ago counts: `<verdict>: <why>`, then its blockers, one a
-# line. Exit 0 only on now. The /wind-down auto check reads it.
+# line. Exit 0 only on now. The /wind-down auto check reads it; the holder runs it once
+# close_self_ticked reads no now.
 close_self() {
   local row
   row="$(awk -F'\t' -v s="$CLOSE_SELF" '$3 == s {print; exit}' <<<"$1")"
@@ -494,12 +495,8 @@ close_report() {
   [ "$(jq -r .close.verdict <<<"$1")" = now ]
 }
 
-# holder_state_file -> where the lease holder's rows for this worker land (worker_state_push), beside the
-# state document.
-holder_state_file() { echo "$(dirname "$STATE_FILE")/holder-state.json"; }
-
 # on_worker: another machine holds the fleet lease (fleet-lease held exit 1) and this one is a fleet
-# worker: the lease holder has pushed it a state file, or the roster lists it. Its own pass reads no PR
+# worker: the lease holder has pushed it the state document (`written_by` set), or the roster lists it. Its own pass reads no PR
 # store and no run ledger, so a row it builds is blind and close --self would never approve. With no
 # holder known (exit 2) it reads its own state: the roster lists every lease peer, and a lapsed lease
 # must not leave the usual holder waiting on a push nobody sends.
@@ -507,12 +504,12 @@ on_worker() {
   local rc=0
   "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || rc=$?
   [ "$rc" -eq 1 ] || return 1
-  [ -e "$(holder_state_file)" ] && return 0
+  jq -e '.written_by // empty' "$STATE_FILE" >/dev/null 2>&1 && return 0
   fleet_hosts 2>/dev/null | jq -e --arg me "$FLEET_HOST" 'select(.name == $me)' >/dev/null 2>&1
 }
 
 # close_self_held: close --self on a worker, answered from the lease holder's row for this session
-# (holder_state_file, pushed each minute) through the one close chain, with this session as self. A
+# (the state document worker_state_push writes here each minute) through the one close chain, with this session as self. A
 # file older than FLEET_STATE_STALE_SECS, or none, or no row for this session yet, is a wait: a stale
 # row is not this session's state. The row can be that old, so what the checkout holds now (dirty
 # files, files off the default branch) is read here, where it is, and added as the blockers the row
@@ -521,7 +518,7 @@ on_worker() {
 # transcript and start for it.
 close_self_held() {
   local f doc age row cwd dirty=0 ahead=0 tx started wake
-  f="$(holder_state_file)"
+  f=$STATE_FILE
   doc="$(jq -c . "$f" 2>/dev/null)" && [ -n "$doc" ] \
     || { echo "after: the lease holder has sent no state to this worker yet ($f); ask again in a minute"; return 1; }
   age=$(( $(date +%s) - $(jq -r '.generated_epoch // 0' <<<"$doc") ))
@@ -536,6 +533,7 @@ close_self_held() {
     ahead="$(unlanded_files "$cwd" "$(wp_base "$cwd")")"
   fi
   row="$(held_pr_now "$row")" || { printf '%s\n' "$row"; return 1; }
+  row="$(held_item_now "$row")"
   IFS=$'\t' read -r tx started < <("${AGENT_PANEL:-agent-panel}" list --json 2>/dev/null | jq -rn --arg s "$CLOSE_SELF" '
     [inputs | select(.session_id == $s)][0] // {} | [(.transcript // "-"), (.started_at // "-" | tostring)] | @tsv')
   wake="$(pending_wakes "${tx:--}" "${started:--}" "$(date +%s)" | wake_phrase)"
@@ -548,58 +546,119 @@ close_self_held() {
     --arg self "$CLOSE_SELF" "$CLOSE_JQ" <<<"$row")"
 }
 
-# held_pr_now <holder row> -> the row with its OPEN PR read again from this worker's own PR store. The holder's
+# close_self_ticked: close --self on the lease holder, answered from this machine's own tick (state.json,
+# under FLEET_STATE_STALE_SECS) through close_self_held's re-reads, but only when that says now: exit 0 with
+# the report. Any other answer prints nothing and exits 1, and the caller runs the fresh collect, about 10 s
+# and a whole queue listing (ar-7707). The row is up to a tick old and errs toward keeping (a phase ticked or
+# a PR merged since reads open there), so only its now is taken: a now from it is the one a worker gets. A
+# tick that could not read a source (`unreadable`) kept its rows' last cells, so it answers nothing.
+close_self_ticked() {
+  local out
+  jq -e '(.unreadable // []) | length == 0' "$STATE_FILE" >/dev/null 2>&1 || return 1
+  out="$(close_self_held 2>/dev/null)" || return 1
+  printf '%s\n' "$out"
+}
+
+# held_pr_now <holder row> -> the row with its PR read again from this worker's own PR store. The holder's
 # store is its own and polled, so a PR agent-land merged here a minute ago still reads "open, CI PENDING" in
-# its row for up to a poll (ar-5947: eleven reports, ar-2786 fixed only the holder's own pass). prs_for asks
-# the store to read the forge first (store_refresh, CLOSE_SELF is set), and the PR is looked up by number in
-# the row's checkout here. MERGED or CLOSED replaces the row's open-PR blocker with what work_blockers says
-# for that state; files after the merge stay held by the "not on the default branch" blocker close_self_held
-# adds. A store that cannot be read is a wait (exit 1, said on stdout), never the holder's stale OPEN; a PR the
-# store here does not list (no origin, an unlisted repo) keeps the holder's row, which keeps the session. The
-# number is looked up in the cwd's repo only: a worker row's PR is always its checkout's (worker_git_facts).
+# its row for up to a poll (ar-5947: eleven reports, ar-2786 fixed only the holder's own pass), or reads no PR
+# at all: a Forgejo PR the holder's store had not listed left "N file(s) not on the default branch, no PR"
+# after the landing (hc-1550: home-config#1996). prs_for asks the store to read the forge first
+# (store_refresh, CLOSE_SELF is set). An OPEN PR is looked up by number in the row's checkout here; a row
+# with a "no PR" blocker by the checkout's branch, newest first (never the default branch), its head in HEAD. MERGED or CLOSED replaces the
+# row's open-PR and no-PR blockers with what work_blockers says for that state; files after the merge stay
+# held by the "not on the default branch" blocker close_self_held adds. A store that cannot be read is a wait
+# (exit 1, said on stdout), never the holder's stale OPEN; a PR the store here does not list (no origin, an
+# unlisted repo), still reads open, or (for a no-PR row) cannot be read keeps the holder's row, which keeps the session. The lookup is in the
+# cwd's repo only: a worker row's PR is always its checkout's (worker_git_facts).
 held_pr_now() {
-  local row="$1" pr state cwd line s ci why
+  local row="$1" pr state cwd branch base line line_pr s ci head why what
   IFS=$'\t' read -r pr state cwd < <(jq -r '[.pr // "-", .pr_state // "-", .cwd // "-"] | @tsv' <<<"$row")
-  [ "$state" = OPEN ] && [[ "$pr" =~ ^[0-9]+$ ]] && [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1 \
-    || { printf '%s\n' "$row"; return 0; }
+  if ! { [ -d "$cwd" ] && git -C "$cwd" rev-parse --git-dir >/dev/null 2>&1; }; then printf '%s\n' "$row"; return 0; fi
+  if [[ "$pr" =~ ^[0-9]+$ ]]; then
+    [ "$state" = OPEN ] || { printf '%s\n' "$row"; return 0; }
+  else
+    # Only a row that says it has no PR, on a branch that is not the default one (an unresolved base reads nothing).
+    pr="" base="$(wp_base "$cwd")" branch="$(git -C "$cwd" branch --show-current 2>/dev/null)"
+    if [ -z "$base" ] || [ -z "$branch" ] || [ "$branch" = "${base#*/}" ] \
+       || ! jq -e '(.blockers // []) | any(test(", no PR$"))' <<<"$row" >/dev/null 2>&1; then
+      printf '%s\n' "$row"; return 0
+    fi
+  fi
   # Its own pass cache (prs_for and store_refresh write under CACHE), local so a caller's pass cache is untouched.
   local CACHE
   CACHE="$(mktemp -d)"
   trap 'rm -rf "$CACHE"; trap - RETURN' RETURN
-  line="$(prs_for "$cwd" | awk -F'\t' -v n="$pr" '$2 == n {print; exit}')"
+  if [ -n "$pr" ]; then what="PR #$pr" line="$(prs_for "$cwd" | awk -F'\t' -v n="$pr" '$2 == n {print; exit}')"
+  else what="branch $branch" line="$(prs_for "$cwd" | awk -F'\t' -v b="$branch" '$1 == b {print; exit}')"; fi
   # Only a failed refresh or PR list read is a wait: a trains or labels parse does not touch the PR's state.
   if grep -q -e '^PR store refresh (' -e '^PR store (' "$CACHE/unreadable" 2>/dev/null; then
-    echo "after: this worker could not read $(sort -u "$CACHE/unreadable" | paste -sd, -) for PR #$pr; ask again once it reads"
+    # A no-PR row the store cannot answer for keeps the holder's row, which keeps the session; only a stale OPEN is a wait.
+    [ -n "$pr" ] || { printf '%s\n' "$row"; return 0; }
+    echo "after: this worker could not read $(sort -u "$CACHE/unreadable" | paste -sd, -) for $what; ask again once it reads"
     return 1
   fi
-  IFS=$'\t' read -r _ _ s ci _ <<<"$line"
+  IFS=$'\t' read -r _ line_pr s ci head _ <<<"$line"
   case "${s:-}" in MERGED|CLOSED) ;; *) printf '%s\n' "$row"; return 0 ;; esac
+  # A branch name can be reused: the PR found by it is this work's only when its head is in HEAD.
+  [ -n "$pr" ] || git -C "$cwd" merge-base --is-ancestor "${head:--}" HEAD 2>/dev/null || { printf '%s\n' "$row"; return 0; }
+  local nopr=false; [ -n "$pr" ] || nopr=true
+  pr="$line_pr"
   why="$(work_blockers '' idle 0 0 0 30 1 0 0 "$pr" "$s" "${ci:--}" 1 - 1/1 -)"
   # A merge settles the plan-less "nothing merged" reason too (work_blockers' merged); a close without one does not.
-  jq -c --arg n "$pr" --arg s "$s" --arg ci "${ci:--}" --arg why "$why" '
-    .pr_state = $s | .ci = (if $ci == "-" then null else $ci end)
-    | .blockers = ([(.blockers // [])[] | select(test("^PR #" + $n + " (open|failed validation)")
+  jq -c --arg n "$pr" --arg s "$s" --arg ci "${ci:--}" --arg why "$why" --argjson nopr "$nopr" '
+    .pr = $n | .pr_state = $s | .ci = (if $ci == "-" then null else $ci end)
+    | .blockers = ([(.blockers // [])[] | select(test("^PR #" + $n + " (open|failed validation)") or ($nopr and test(", no PR$"))
                      or ($s == "MERGED" and test("^(no plan file|plan has no ## Phases checklist) and nothing merged$")) | not)]
                    + ($why | split("; ") | map(select(. != ""))))' <<<"$row"
 }
 
-# worker_state_push <state document>: on the lease holder, each fleet worker with a session in the document gets
-# its own rows (and when the pass started) as holder-state.json beside its state document, over the one ssh
-# path, so close --self there answers from the holder's reads (close_self_held). A worker that does not answer
-# keeps its last file, which ages out.
+# held_item_now <holder row> -> the row without an "its item <slug> is running here" (or "still open with every
+# phase done or queued", or "waits until watch <w> reads OK, ...") blocker whose item this worker's queue already reads closed. agent-land moves the item done
+# here, and the holder reads the queue store only once it has synced, so its row still held the session on the
+# item it had just closed (hc-1550: hc-1547 after home-config#1996). A read that fails, or an item still running,
+# waiting or in review, keeps the blocker.
+held_item_now() {
+  local row="$1" slug st
+  local -a done_slugs=()
+  while IFS= read -r slug; do
+    [ -n "$slug" ] || continue
+    st="$("${AGENT_QUEUE:-agent-queue}" show "$slug" --json 2>/dev/null | jq -r '.state // empty' 2>/dev/null)" || continue
+    [ "$st" = "done" ] && done_slugs+=("$slug")
+  done < <(jq -r '(.blockers // [])[] | capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued)$").s' <<<"$row" 2>/dev/null)
+  [ ${#done_slugs[@]} -gt 0 ] || { printf '%s\n' "$row"; return 0; }
+  jq -c --args '($ARGS.positional) as $d
+    | .blockers = [(.blockers // [])[] | select((capture("^its item (?<s>[^ ]+) (is running here|is still open with every phase done or queued|waits until watch [^ ]+ reads OK, every phase done or queued)$").s // "") as $s
+                     | $s | IN($d[]) | not)]' "${done_slugs[@]}" <<<"$row" 2>/dev/null || printf '%s\n' "$row"
+}
+
+# worker_state_push <state document>: on the lease holder, every fleet worker this pass reached (the roster less
+# `silent`) gets the whole document as its own state.json, over the one ssh path (fleet_put): its rows lose their "<host>@"
+# prefix and host, the holder's rows gain them, `host` names the worker and `written_by` the holder. A worker's
+# own pass is blind (on_worker), so this is how its views (tmx pick, the hub Sessions tab, list_view) and
+# close --self (close_self_held) read the fleet. A worker that does not answer keeps its last file, which ages out.
 worker_state_push() {
   lease_held || return 0
   local h pids=()
-  fleet_hosts >/dev/null 2>&1
   while IFS= read -r h; do
-    [ -n "$h" ] || continue
-    jq -c --arg h "$h" '{generated_epoch, host: $h, sessions: [.sessions[] | select(.host == $h)]}' "$1" \
-      | FLEET_SSH_STDIN=1 fleet_host_run "$h" sh -c 'd=${XDG_STATE_HOME:-$HOME/.local/state}/fleet
-        mkdir -p "$d" && cat > "$d/holder-state.json.tmp" && mv -f "$d/holder-state.json.tmp" "$d/holder-state.json"' >/dev/null 2>&1 &
+    [ -n "$h" ] && [ "$h" != "$FLEET_HOST" ] || continue
+    worker_view "$h" "$1" | fleet_put "$h" fleet/state.json fleet/holder-state.json >/dev/null 2>&1 &
     pids+=("$!")
-  done < <(jq -r '[.sessions[].host // empty] | unique[]' "$1")
-  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}"
+  done < <(fleet_hosts 2>/dev/null | jq -r --slurpfile d "$1" '.name | select(IN($d[0].silent[]?.host) | not)')
+  # A worker that refused or missed the push keeps its last file; the pass goes on either way.
+  [ ${#pids[@]} -eq 0 ] || wait "${pids[@]}" || :
   return 0
+}
+
+# worker_view <worker> <state document> -> the document as that worker reads it (worker_state_push).
+worker_view() {
+  jq -c --arg h "$1" --arg me "${FLEET_HOST:-}" '
+    .written_by = (.host // $me) | .host = $h
+    | .sessions |= map(
+        if .target == null then .
+        elif .host == $h then .host = null | .target |= ltrimstr($h + "@")
+        elif .host == null then .host = $me | .target = ($me + "@" + .target)
+        else . end)' "$2"
 }
 
 # json_rows: collect's rows on stdin -> one JSON object per row (the --json contract), each with
@@ -627,7 +686,7 @@ json_rows() {
       labels: (if .[25] == "-" then [] else .[25] | split(",") end),
       activity: (if .[26] == "-" then null else .[26] end),
       age_min: (if (.[27] // "-") == "-" then null else .[27] | tonumber end),
-      asks: ((.[28] // "0") | tonumber),
+      asks: ((.[28] // "0") | tonumber), parked_asks: ((.[71] // "0") | tonumber? // 0),
       fact: .[29],
       blockers: (if (.[30] // "-") == "-" then [] else .[30] | split("; ") end),
       prs: ((.[31] // "[]") | fromjson),
@@ -850,16 +909,16 @@ sessions_prom() {
 }
 
 # list_view: the bare table (a row per session, grouped by bucket) from the state document, the one
-# every view reads, so it costs no pass. On a worker the document is the lease holder's push, this
-# host's sessions only. Its age is the first line; one older than FLEET_STATE_STALE_SECS, or none, exits 1
+# every view reads, so it costs no pass. On a worker the document is the lease holder's push
+# (worker_state_push). Its age is the first line; one older than FLEET_STATE_STALE_SECS, or none, exits 1
 # naming --fresh (a full pass) and the timer, and never runs a pass of its own.
 list_view() {
   local f=$STATE_FILE where="" epoch age
   local fix="run \`fleet-sessions --fresh\` or check fleet-state.timer"
   if on_worker; then
     # A worker runs no timer, and its own pass is blind (on_worker): only the lease holder's push helps.
-    f="$(holder_state_file)"; where=" (the lease holder's rows for this host only)"
-    fix="the lease holder pushes this host's rows each minute: ask again shortly, or check fleet-state.timer on the lease holder"
+    where=" (pushed by the lease holder)"
+    fix="the lease holder pushes this document each minute: ask again shortly, or check fleet-state.timer on the lease holder"
   fi
   [ -r "$f" ] || { echo "fleet-sessions: no state document at $f: $fix" >&2; return 1; }
   epoch="$(jq -r '.generated_epoch // empty' "$f" 2>/dev/null)"

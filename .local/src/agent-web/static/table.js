@@ -83,16 +83,16 @@ function tblTiles(t, extra = "") {
   const shown = t.states.filter((c, i) => i || c.name !== "all");
   const tiles = shown.map((c) => {
     const on = c === t.states[0] ? !t.state : c.name === t.state;
-    const cls = `tile${on ? " on" : ""}${c.n ? "" : " zero"}${c.tone ? ` t-${c.tone}` : ""}`;
-    return `<button class="${cls}" data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name.toUpperCase())}</span><span class="tv">${c.n}</span></button>`;
+    const cls = `kb-tile${on ? " on" : ""}${c.n ? "" : " zero"}`;
+    return `<button class="${cls}"${c.tone ? ` data-tone="${esc(c.tone)}"` : ""} data-ts="${on || c === t.states[0] ? "" : esc(c.name)}"${c.means ? ` title="${esc(c.means)}"` : ""}><span class="tl">${esc(c.name)}</span><span class="tv">${c.n}</span></button>`;
   }).join("");
-  return tiles || extra ? `<div class="tiles stiles">${tiles}${extra}</div>` : "";
+  return tiles || extra ? `<div class="kb-tiles stiles kb-scroll">${tiles}${extra}</div>` : "";
 }
 
 // A table with no row to show: `none` (text) when it holds none at all, else what filters it out,
 // the chip and the search in force by name, with a button that clears both back to every row
 // (the `all` chip where the table has one), so an empty view is never a dead end.
-function tblEmpty(t, none, cls = "card muted") {
+function tblEmpty(t, none, cls = "kb-card muted") {
   if (!t.total) return `<div class="${cls}">${esc(none)}</div>`;
   const chip = t.state || t.states?.[0]?.name || "", q = (t.q || "").trim();
   const all = t.states?.some((c) => c.name === "all") ? "all" : "";
@@ -147,6 +147,25 @@ function tblHead(t, labels, fixed = false) {
     const mark = c.sort ? (c.sort === "asc" ? " ^" : " v") : "";
     return th(c, aria, (label) => `<button class="thsort" data-tsort="${esc(c.next_sort)}" data-tdir="${c.next_dir}" title="sort by ${esc(label)}">${esc(label)}${mark}</button>`);
   }).join("") + "</tr>" + filters;
+}
+
+// One data table: the `table.tbl`, its header row (tblHead's, or a literal `<tr>` of `<th>`s for a
+// list with no view to change; "" for a key/value table with no header) and its rows, one string or
+// a list of row strings. `cls` adds the
+// table's own class (`rrep`, `rdjobs`), `id` names it. A table outside a panel (in a fold, a cell, a
+// card) is this alone; every data table a page draws comes from here or tblPanel, and
+// tests/agent-web/table.test.mjs fails a hand-written `<table class="tbl"`.
+function tblTable(head, rows, cls = "", id = "") {
+  return `<table class="tbl${cls ? " " + cls : ""}"${id ? ` id="${esc(id)}"` : ""}>${head}${Array.isArray(rows) ? rows.join("") : rows}</table>`;
+}
+
+// The same table in the panel that scrolls a wide one sideways. `cls` adds the panel's own class
+// (`sched`). In `o`: `lead` and `tail` are drawn inside the panel before and after the table (a
+// window line, an error line, the rows a table leaves out), `data` writes the panel's data-*
+// attributes (`{ tbl: "sp" }`), and `table` and `id` are tblTable's `cls` and `id`.
+function tblPanel(head, rows, cls = "", o = {}) {
+  const data = Object.entries(o.data || {}).map(([k, v]) => ` data-${k}="${esc(v)}"`).join("");
+  return `<div class="panel kb-scroll${cls ? " " + cls : ""}"${data}>${o.lead || ""}${tblTable(head, rows, o.table, o.id)}${o.tail || ""}</div>`;
 }
 
 // The pager under a paged body (the summary's `pager`, hub_core::table::page): prev, the first,
@@ -224,14 +243,21 @@ function tblTab(o) {
   const t = Object.assign({ data: null, err: null, sel: null }, o.state), id = o.id, pre = o.pre || "", elId = o.el || id;
   const shown = o.shown || (() => st.tab === o.tab);
   const table = () => (o.table ? o.table(t) : t.data?.table);
-  const part = (k, f) => (f ? `<div id="${id}-${k}">${f(t)}</div>` : "");
+  // The body is .tbl-body: on a desk its panel scrolls its rows under a pinned head (app.css).
+  const part = (k, f) => (f ? `<div id="${id}-${k}"${k === "body" ? ' class="tbl-body"' : ""}>${f(t)}</div>` : "");
   const open = () => o.open && o.open();
   const days = () => (o.days ? tblDays(o.days(t)) : "");
   const extra = () => (o.tiles ? o.tiles(t) : "");
   const tiles = (v) => tblTiles(v, extra());
   const facets = (v) => tblFacets(v) + days();
   const body = o.body && (() => o.body(t) + tblPager(table()));
-  const around = () => { if (o.head) paint($(id + "-head"), o.head(t), open()); if (o.tail) paint($(id + "-tail"), o.tail(t), open()); };
+  // A re-read that failed over a table already drawn: the table stays, and this says so above it.
+  const stale = () => `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
+  const around = () => {
+    if (o.head) paint($(id + "-head"), o.head(t), open());
+    if ($(id + "-stale")) paint($(id + "-stale"), stalePanel(t.err));
+    if (o.tail) paint($(id + "-tail"), o.tail(t), open());
+  };
   t.refresh = o.refresh || coalesce(async () => {
     const p = tblParams(st.views[o.tab], pre);
     if (o.params) o.params(p, t);
@@ -266,7 +292,7 @@ function tblTab(o) {
   // What the table's state words mean (the summary's `legend`, hub_core::vocab), folded shut under
   // it (rule 3): a phone has no hover for a tile's meaning.
   const legend = (v) => (v.legend ? cfold(id + "-legend", "Legend", `<div class="muted">${esc(v.legend)}</div>`, open()) : "");
-  t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + wrap(tblBar(id, v, o.hint, extra(), days()) + rows + legend(v)) + part("tail", o.tail); };
+  t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + stale() + wrap(tblBar(id, v, o.hint, extra(), days()) + rows + legend(v)) + part("tail", o.tail); };
   t.render = o.render || (() => {
     const el = $(elId), m = open();
     if (!el || !shown()) return;
@@ -291,6 +317,8 @@ function tblTab(o) {
     setQuery(tblSet(st.views[o.tab], patch, pre));
     if (o.reset) o.reset(t);
     const read = t.refresh();
+    // A view change (a page, a sort, a filter) is a new list: its panel starts at the first row.
+    Promise.resolve(read).then(() => { const p = $(id + "-body")?.firstElementChild; if (p?.classList?.contains("kb-scroll")) p.scrollTop = 0; });
     if (paged) Promise.resolve(read).then(() => { const b = $(id + "-body"); if (b && b.getBoundingClientRect().top < 0) b.scrollIntoView({ block: "start" }); $(elId)?.querySelector(`[data-tbl="${pre}"] .tpager [aria-current]`)?.focus({ preventScroll: true }); });
   };
   // The bar's, the headers' and the pager's events from this table's own block. A picked
@@ -305,7 +333,7 @@ function tblTab(o) {
   return t;
 }
 
-// A phone row: lead, glance, the rest on a tap. tblHead wrote each column's role on its header; each
+// A phone row: lead, glance (unless it is empty), the rest on a tap. tblHead wrote each column's role on its header; each
 // draw is plain innerHTML, so every table the page gains is stamped from its own headers. A row with
 // another cell count (a detail, a colspan) is left as it is, and a table with no lead keeps its columns.
 const TBL_OPENS = "tr.jr, tr.wr, tr.qr, tr.prop, tr.click, tr[data-open], tr[data-row], tr[data-ch]";
@@ -321,9 +349,14 @@ function tblStamp(table) {
     tr.dataset.phone = "row";
     [...tr.cells].forEach((td, i) => {
       // A control is never hidden: a row's detail need not repeat its buttons.
-      td.dataset.role = heads[i].dataset.role || (td.querySelector("button, select, input") ? "glance" : "rest");
+      const control = td.querySelector("button, select, input");
+      td.dataset.role = heads[i].dataset.role || (control ? "glance" : "rest");
       td.dataset.label = heads[i].dataset.label ?? heads[i].textContent.trim();
       if ("named" in heads[i].dataset) td.dataset.named = "";
+      // A glance with nothing in it ("-") is not drawn: a row of "phase - PRs -" reads the same as every other.
+      // A cell drawn as a picture (a dot, an icon) has no text and is not empty.
+      if (td.dataset.role === "glance" && !control && /^-?$/.test(td.textContent.trim()) && !td.querySelector("img, svg, textarea, :empty")) td.dataset.empty = "";
+      else delete td.dataset.empty;
     });
     if (tblExpanded.has(tr.textContent)) tr.classList.add("tx");
   }

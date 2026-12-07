@@ -12,9 +12,10 @@
 # and the node keeps its ci taint, label and inventory entry, so `on` is all it takes to return. The
 # domain is read from the nodes' own <domain>/ci taint: it stays out of this repo.
 #
-# `apply` is idempotent and needs a login that can patch nodes (the workstation's); anywhere else it
-# says so and exits 0, so ci-node-apply.timer can be armed on every host. The timer is the one sample:
-# a window ends with no write, so no event says a node's setting changed back.
+# `apply` is idempotent and runs only on the machine holding the tools lease (fleet-lease), the one
+# whose admin cluster login `fleet-node tools` checked; any other machine says so and exits 0, so
+# ci-node-apply.timer is armed on every host and a second admin login (rog) never patches nodes. The
+# timer is the one sample: a window ends with no write, so no event says a node's setting changed back.
 # Usage and troubleshooting: .local/src/docs/settings.md, "CI per machine".
 set -euo pipefail
 
@@ -22,6 +23,7 @@ BIN_DIR=$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")
 # shellcheck source=../lib/settings.sh
 . "$BIN_DIR/../lib/settings.sh"
 SETTINGS_BIN="${SETTINGS_BIN:-$BIN_DIR/settings}"
+FLEET_LEASE_BIN="${FLEET_LEASE_BIN:-$BIN_DIR/fleet-lease}"
 CI_NODE_CONTEXT="${CI_NODE_CONTEXT:-home-k3s}"
 
 die() { echo "ci-node: $*" >&2; exit 1; }
@@ -46,16 +48,29 @@ in_force() {
     printf '%s' "$v"
 }
 
-# can_patch -> exit 0 when this login may change nodes; 1, with SKIP_WHY set, when kubectl is missing, this
-# host's kubeconfig holds no context at all (no cluster login: a fleet worker) or the API answers a
-# definite no (the skip: a host that is not the workstation). It dies when the call itself fails (an
-# expired login, an unreachable API, an unreadable kubeconfig, a kubeconfig whose contexts do not include
-# $CI_NODE_CONTEXT), so the workstation's timer goes red rather than skipping for good.
+# holds_tools -> exit 0 when this machine holds the tools lease; 1, with SKIP_WHY set, when another does
+# or none is known (fleet-lease held: a local read, no network; its 1 and 2, which systemd's
+# ExecCondition skips on for every other singleton too). Each node has one writer this way: a machine
+# with a stale store copy never sets a taint back. Its stdout is the reason; its stderr goes to ours.
+holds_tools() {
+    local out rc=0
+    out=$("$FLEET_LEASE_BIN" held --lease tools) || rc=$?
+    out=${out%%$'\n'*}; out=${out#fleet-lease: }
+    case "$rc" in
+        0) return 0 ;;
+        1) SKIP_WHY="this machine does not hold the tools lease ($out); the holder applies within 5 minutes of store-sync" ;;
+        2) SKIP_WHY="no tools-lease holder is known ($out); the setting applies once a machine holds it" ;;
+        *) die "cannot read the tools lease: fleet-lease held exited $rc" ;;
+    esac
+    return 1
+}
+
+# can_patch: the tools holder's login may patch nodes, or it dies. `fleet-node tools` gave that holder
+# the admin context, so any answer but yes (an expired login, an unreachable API, a kubeconfig without
+# $CI_NODE_CONTEXT, a read-only account) is a fault, and the timer goes red rather than skipping.
 can_patch() {
     local out err
-    command -v kubectl >/dev/null 2>&1 || { SKIP_WHY="kubectl is not installed here"; return 1; }
-    out=$(kubectl config get-contexts -o name 2>&1) || die "cannot read this host's kubeconfig: $out"
-    [[ -n "$out" ]] || { SKIP_WHY="this host has no kubeconfig context"; return 1; }
+    command -v kubectl >/dev/null 2>&1 || die "kubectl is not installed, though this machine holds the tools lease"
     # can-i prints its yes or no on stdout (exit 1 for a no); any other failure has no answer there. Stderr
     # is kept apart, for the error text only: kubectl warns on it (a context with a namespace warns that
     # nodes have none), and a warning is never the answer. CAN_I_ERR is global so the EXIT trap sees it.
@@ -65,7 +80,7 @@ can_patch() {
     err=$(tr -s '\n' ' ' <"$CAN_I_ERR"); err=${err% }
     case "$out" in
         yes) return 0 ;;
-        no*) SKIP_WHY="this account cannot patch nodes on $CI_NODE_CONTEXT"; return 1 ;;
+        no*) die "this login cannot patch nodes on $CI_NODE_CONTEXT, though this machine holds the tools lease" ;;
         *) die "cannot ask $CI_NODE_CONTEXT whether this login may patch nodes: ${out:+$out; }${err:-no answer}" ;;
     esac
 }
@@ -97,10 +112,11 @@ lift() {
 
 cmd_apply() {
     local nodejson domain n want have changed=0 bad=0
-    if ! can_patch; then
-        echo "ci-node: skipped, $SKIP_WHY (the workstation applies)"
+    if ! holds_tools; then
+        echo "ci-node: not applied here, $SKIP_WHY"
         return 0
     fi
+    can_patch
     nodejson=$(kube get nodes -o json) || die "cannot read the nodes of $CI_NODE_CONTEXT"
     domain=$(jq -r '[.items[].spec.taints[]?.key | select(endswith("/ci"))][0] // "" | sub("/ci$"; "")' <<<"$nodejson")
     [[ -n "$domain" ]] || die "no node carries a <domain>/ci taint, so there is no CI node to switch"

@@ -25,14 +25,6 @@ setup() {
   assert_equal "$(bind_for S)" 'display-popup -E -w 90% -h 85% "$HOME/.local/src/tmux/pr-viewer.sh"'
 }
 
-@test "prefix+o only goes to the shepherd pass, and O is unbound" {
-  # open never starts or resumes a pass; the key must not reach a verb that does.
-  run bind_for o
-  assert_output --partial 'fleet-shepherd open'
-  refute_output --regexp 'fleet-shepherd (run|start)|fleet-dispatch'
-  assert_equal "$(bind_for O)" ''
-}
-
 @test "hub.conf declares one board window running hub, and none of the old board windows" {
   run awk '$1 == "hub:board" { $1 = ""; $2 = ""; sub(/^[[:space:]]+/, ""); print }' "$HUB_CONF"
   assert_success

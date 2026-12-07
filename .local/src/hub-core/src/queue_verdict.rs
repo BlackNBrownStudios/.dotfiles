@@ -1,7 +1,7 @@
 //! Whether agent work flows: the last dispatch pass's facts turned into exceptions, each with its
 //! level and its Do (the command or skill that shows or fixes its cause). The one home for this
-//! verdict: the Queue card carries it (`cards::queue`), the waybar queue chip lays that card out
-//! from summary/cards, and the hub and web Queue tabs draw the same lines (dashboards.md rule 8).
+//! verdict: the Queue card carries it (`cards::queue`), and the hub and web Queue tabs draw the same
+//! lines (dashboards.md rule 8).
 //!
 //! The facts are the live topics the fleet lease holder's agent-mqtt-publish sends, read back from
 //! Prometheus in one instant query (`QUERY`): summary/dispatch (`fleet-dispatch stats`), the
@@ -105,12 +105,15 @@ fn run(key: &str) -> &'static str {
     }
 }
 
+/// The held work: the Flow tab's one table on up next's chip.
+pub const UP_NEXT: &str = "#flow/state?s=ready";
+
 /// Where each exception's cause shows, for the Queue tab's banner link: the held work, the runner
 /// that failed, the shepherd. Content, like `act`.
 fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved" => {
-            "#flow/next"
+            UP_NEXT
         }
         "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
@@ -413,7 +416,7 @@ impl Verdict {
         if let Some(text) = item.filter(|_| !folded) {
             let level = if starved { Level::Red } else { Level::Warn };
             out.push(Line {
-                to: "#flow/next".into(),
+                to: UP_NEXT.into(),
                 node: "dispatch",
                 ..Line::plain(level, text)
             });
@@ -429,7 +432,7 @@ impl Verdict {
             // A hold, a BLOCKED pass or a starve already said its gate.
             if self.held() == 0 && !self.blocked() && !starved {
                 out.push(Line {
-                    to: "#flow/next".into(),
+                    to: UP_NEXT.into(),
                     node: "dispatch",
                     ..Line::plain(Level::Warn, format!("Paused: {p}"))
                 });

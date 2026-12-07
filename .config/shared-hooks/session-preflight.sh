@@ -7,6 +7,14 @@ set -euo pipefail
 
 PROJECT_DIR="${CLAUDE_PROJECT_DIR:-$PWD}"
 . "$(dirname "$0")/project-name.sh"
+# The ~/.agent stores resolve through agent-store.sh, guarded as the libs below are: without it,
+# said on stderr, no plan, lesson, anchor or hold is read.
+AGENT_STORE_LIB="${AGENT_STORE_LIB:-$(dirname "$(realpath "$0")")/../../.local/lib/agent-store.sh}"
+# shellcheck source=../../.local/lib/agent-store.sh
+. "$AGENT_STORE_LIB" 2>/dev/null || { echo "session-preflight: no $AGENT_STORE_LIB, so no store is read" >&2; store_dir() { return 2; }; }
+# store <name> -> its path, or one that does not exist when it cannot be resolved, so a read finds
+# nothing instead of ending the preflight under set -e
+store() { store_dir "$1" || echo "/nonexistent/agent-store/$1"; }
 
 # The hook payload, read only when piped, so a manual TTY run does not block on a read.
 PAYLOAD=""
@@ -43,7 +51,7 @@ first_prompt_lessons() {
   trap "rm -f '$SHOWN_DIR/$sid'" EXIT
   command -v lessons >/dev/null 2>&1 || return 0
   project=$(resolve_project_name "$PROJECT_DIR")
-  file="$HOME/.agent/lessons/$project.md"
+  file="$(store lessons)/$project.md"
   pick=$(lessons pick -n 3 --matched "$file" "$prompt" 2>/dev/null || true)
   # `lessons log` counts the lines after the header, so the header says how many are left.
   pick=$(awk -v sf="$SHOWN_DIR/$sid" 'BEGIN { while ((getline l < sf) > 0) seen[l] = 1 }
@@ -87,13 +95,13 @@ else
   startup_mark() { :; }; startup_record() { :; }
 fi
 PROJECT_NAME=$(resolve_project_name "$PROJECT_DIR")
-# AGENT_PLANS_DIR overrides where plans live.
-PLAN_DIR="${AGENT_PLANS_DIR:-$HOME/.agent/plans}/$PROJECT_NAME"
-LESSONS_FILE="$HOME/.agent/lessons/${PROJECT_NAME}.md"
-ANCHOR_FILE="$HOME/.agent/anchors/${PROJECT_NAME}.md"
+LESSONS_STORE="$(store lessons)"
+PLAN_DIR="$(store plans)/$PROJECT_NAME"
+LESSONS_FILE="$LESSONS_STORE/${PROJECT_NAME}.md"
+ANCHOR_FILE="$(store anchors)/${PROJECT_NAME}.md"
 # Compaction marker — canonical path is defined in compact-prep.sh (kept in sync here).
 # Read on a `source == compact` SessionStart to surface a "just compacted" banner.
-COMPACT_MARKER="$HOME/.agent/compact/${PROJECT_NAME}.pending"
+COMPACT_MARKER="$(store compact)/${PROJECT_NAME}.pending"
 
 # An APP inside a repo (a tracker entry with `repo` + `path`) is part of that repo. Two
 # things follow: the repo's lessons/plans still apply to it, and its git rows must be
@@ -128,7 +136,7 @@ HEADER=$(
   # resource hold that names no registered project (a workflow pause like dispatch). A hold that
   # names another registered project, and a claim, are one count line; `agent-hold list` is the
   # full view. Holds carry no project field, so the name match is the scope.
-  HOLD_DIR="${AGENT_HOLD_DIR:-$HOME/.agent/holds}"
+  HOLD_DIR="${AGENT_HOLD_DIR:-$(store holds)}"
   if compgen -G "$HOLD_DIR/*" >/dev/null 2>&1; then
     HOLD_NAMES=("$PROJECT_NAME")
     [ -z "$PARENT_NAME" ] || HOLD_NAMES+=("$PARENT_NAME")
@@ -344,7 +352,7 @@ fi
 WORK_BRANCH=$(git -C "$PROJECT_DIR" branch --show-current 2>/dev/null || true)
 case "$WORK_BRANCH" in main|master|develop|agent-[0-9]*) WORK_BRANCH="" ;; esac
 WORK_TEXT+=" $WORK_BRANCH $(git -C "$PROJECT_DIR" rev-parse --show-prefix 2>/dev/null || true)"
-PARENT_LESSONS="$HOME/.agent/lessons/${PARENT_NAME}.md"
+PARENT_LESSONS="$LESSONS_STORE/${PARENT_NAME}.md"
 [ -n "$PARENT_NAME" ] && [ -f "$PARENT_LESSONS" ] || PARENT_LESSONS=""
 PICK="" PARENT_PICK=""
 if command -v lessons >/dev/null 2>&1; then

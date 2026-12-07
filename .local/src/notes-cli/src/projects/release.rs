@@ -841,14 +841,15 @@ fn write_frozen(frozen: &Path, append: bool, body: &str) -> Result<()> {
             .map(|d| d.as_secs())
             .unwrap_or(0)
     );
-    if append {
+    let text = if append {
         let prior = fs::read_to_string(frozen)?;
         let date = chrono::Local::now().format("%Y-%m-%d").to_string();
-        md::write_atomic(frozen, &append_closeout(&prior, &stamped, &date))?;
+        append_closeout(&prior, &stamped, &date)
     } else {
-        fs::write(frozen, &stamped)?;
-    }
-    Ok(())
+        stamped
+    };
+    // Atomic either way: a crash mid-write must not leave a truncated version note.
+    md::write_atomic(frozen, &text)
 }
 
 /// Log and print the cut of `cur` to `next`, and the agent board's archived done rows.

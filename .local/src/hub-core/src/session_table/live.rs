@@ -235,7 +235,7 @@ pub struct Sidebar {
     pub phases: Option<Phases>,
     /// The pending ask this session filed.
     pub ask: Option<String>,
-    /// What `POST /api/session/<target>/<action>` accepts for it.
+    /// The action table's session rows (`POST /api/action/<name>`) that apply to it now.
     pub actions: Vec<&'static str>,
     /// The agent-queue items in this pane (`with_items`).
     pub items: Vec<String>,

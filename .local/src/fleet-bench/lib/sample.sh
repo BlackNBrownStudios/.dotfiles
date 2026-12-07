@@ -163,15 +163,10 @@ epics_step() {
 # the session's active_min (fleet-sessions' work time) at the first sample in that phase that has one,
 # which fleet-sessions' overdue_of subtracts so a phase ages by work, not wall clock.
 latest_live() {
-  has_progress || return 0
-  local est="$ESTIMATES"
-  [ -s "$est" ] || est=/dev/null
-  jq -cn --slurpfile p <(progress_cat) --slurpfile e "$est" "$JQ_LIB"'
-    ($p | max_by(.epoch) | .epoch) as $last
-    | ($e | group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .})
-        | from_entries) as $eta
+  # shellcheck disable=SC2016  # literal jq
+  _live_join progress_cat '
     # keyed by tojson, not IN($live[]): a scan of every live session per row was 2s of the 160k rows (ar-1140)
-    | ($p | map(select(.epoch == $last) | {key: (.session_id | tojson), value: true}) | from_entries) as $live
+    ($p | map(select(.epoch == $last) | {key: (.session_id | tojson), value: true}) | from_entries) as $live
     | ($p | map(select($live[.session_id | tojson])) | group_by(.session_id)
         | map({key: .[0].session_id, value: map({epoch, phases_done, active_min})}) | from_entries) as $hist
     | $p[] | select(.epoch == $last)
@@ -179,10 +174,28 @@ latest_live() {
     | ([$hist[$r.session_id][] | select(.phases_done != $r.phases_done) | .epoch] | max) as $moved
     | [$hist[$r.session_id][] | select($moved == null or .epoch > $moved)] as $phase
     | . + {phase_since_epoch: ($phase | map(.epoch) | min),
-           phase_active_base: ($phase | map(select(.active_min != null)) | min_by(.epoch) | .active_min // null)}
-    | . + {eta: (if .finished then null else $eta[.session_id] end)}
-    | . + {late_min: ((.eta | shown_eta) as $s
-                      | if $s != null and $s < $last then (($last - $s) / 60 | floor) else null end)}'
+           phase_active_base: ($phase | map(select(.active_min != null)) | min_by(.epoch) | .active_min // null)}'
+}
+
+# live_now -> latest_live without the phase history (phase_since_epoch, phase_active_base): the newest
+# sample alone (progress_newest), for a reader of where each session stands now (the forecast, requests)
+live_now() {
+  # shellcheck disable=SC2016  # literal jq
+  _live_join progress_newest '$p[] | select(.epoch == $last)'
+}
+
+# _live_join <rows reader> <jq>: the frame of latest_live and live_now. The jq sees the reader's rows as $p,
+# the newest sample's epoch as $last and each session's newest estimate as $eta, and yields that sample's rows,
+# which each gain eta (none once finished) and late_min when the ETA it shows is already behind that sample.
+_live_join() {
+  has_progress || return 0
+  local est="$ESTIMATES"
+  [ -s "$est" ] || est=/dev/null
+  jq -cn --slurpfile p <("$1") --slurpfile e "$est" "$JQ_LIB"'
+    ($p | max_by(.epoch) | .epoch) as $last
+    | ($e | group_by(.session_id) | map(max_by(.made_epoch) | {key: .session_id, value: .}) | from_entries) as $eta
+    | '"$2"' | . + {eta: (if .finished then null else $eta[.session_id] end)}
+    | . + {late_min: ((.eta | shown_eta) as $s | if $s != null and $s < $last then (($last - $s) / 60 | floor) else null end)}'
 }
 
 cmd_eta() {
@@ -300,11 +313,11 @@ bench_prom() {
         ($pd[] | ([.origins[] | select(.origin != "unrecorded")] | first) as $o | select($o != null) | [{kpi: "prio_default", subject: $o.origin}, 1])),
       gauge("agent_bench_vital"; "The front-page KPIs from BENCH_VITALS, by the question each answers; the value is its row. Read each one from agent_bench_kpi.";
         vitals($vitals) | to_entries[] | [{question: .value.question, kpi: .value.kpi}, .key]),
-      gauge("agent_chain_wip"; "Items at each step (a stage-registry state) of the work chain now, from the state files, and at each stage that counts one: promote the rows the queue cap held in 24h, dispatch what could start.";
+      gauge("agent_chain_wip"; "Items at each step (a stage-registry state) of the work chain now, from the state files, and at each stage that counts one: dispatch what could start.";
         ($pl.steps[] | [{step}, .wip]), ($pl.stages[]? | [{stage}, .wip])),
       gauge("agent_chain_age_ratio"; "Each step'"'"'s age p90 over its bound in kpi-thresholds; past 1 is a bottleneck.";
         $pl.steps[] | [{step}, .ratio]),
-      gauge("agent_chain_score"; "Each step'"'"'s or stage'"'"'s measure over its bound (fleet-bench pipeline): a step'"'"'s age p90, the rows the queue cap held from promote in 24h, or the minutes dispatch has been held; 1 or more is over.";
+      gauge("agent_chain_score"; "Each step'"'"'s or stage'"'"'s measure over its bound (fleet-bench pipeline): a step'"'"'s age p90 or the minutes dispatch has been held; 1 or more is over.";
         ($pl.steps[] | [{step}, .score]), ($pl.stages[]? | [{stage}, .score])),
       gauge("agent_chain_moves"; "Items each step took in and let out over the last hour, from the record.";
         $pl.steps[] | {step} as $l | (["in", .in_1h], ["out", .out_1h]) | [$l + {dir: .[0]}, .[1]]),
@@ -332,6 +345,26 @@ projects_prom() {
       $c[] | select(.window != null) | [{project: .name, version: .window.version}, .window.days_left])'
 }
 
+# after_merge_prom <now> -> the fleet_after_merge.prom lines: the hosts each after-merge apply item
+# (agent-land's {role} step: a task with a Roles: line) owns, from its Command: line's --limit, or
+# inventory_host="all" when it has none (an "all" item checks every host). An open item gives the epoch
+# it was queued; one that closed ok in AFTER_MERGE_DAYS gives the epoch it finished. home-config's
+# ConvergenceDrift skips a host's drift either owns (prometheus-rules-jobs.yaml): the gap between a
+# role merge and its apply (hc-1724). The label is inventory_host, as the workstation scrape sets host.
+after_merge_prom() {
+  local since=$(($1 - AFTER_MERGE_DAYS * 86400)) items
+  # the queue is thousands of items: filter them on stdin, never as an argument
+  items=$(bench_read $BENCH_ALL_ITEMS_CMD --since "$(date -ud "@$since" +%F)" 2>/dev/null \
+    | jq -cs 'map(select((.task // "") | test("(?m)^Roles: ")))') || return 1
+  jq -rn --argjson am "$items" --argjson since "$since" "$PROM_JQ"'
+    def hosts: ((.task // "") | [splits("\n") | select(startswith("Command: "))][0] // "" | capture("--limit (?<h>[^ ]+)").h // "all") | split(",")[];
+    gauge("agent_after_merge_open_since_seconds"; "Epoch an open after-merge apply item was queued, per host its --limit names (all: every host); the drift it will apply is not ConvergenceDrift.";
+        $am[] | select(.state != "done" and .queued != null) | {project, item: .slug} as $l | (.queued | fromdateiso8601) as $v | hosts | [$l + {inventory_host: .}, $v]),
+      gauge("agent_after_merge_applied_seconds"; "Epoch an after-merge apply item closed ok, per host its --limit names (all: every host); a dry run older than it read the host before the apply.";
+        $am[] | select(.state == "done" and .status == "ok" and .finished != null) | (.finished | fromdateiso8601) as $v | select($v >= $since)
+        | {project, item: .slug} as $l | hosts | [$l + {inventory_host: .}, $v])'
+}
+
 # pipeline_snapshot <json>: the file the pipeline line reads, renamed into place so no reader
 # sees half of it. A failed build or write leaves the last one, whose as_of shows its age.
 pipeline_snapshot() {
@@ -342,14 +375,42 @@ pipeline_snapshot() {
   return 1
 }
 
+# pipeline_push: on the fleet lease holder, every peer on the roster gets the snapshot just written, as its
+# own pipeline.json (fleet_put, the one write path a push uses, beside worker_state_push's state.json).
+# fleet-bench runs only on the holder, so without it each peer's Flow and Home read the copy from the last
+# time it held the lease (ar-7718). Off the holder (a hand run) nothing leaves, and neither does a snapshot
+# written anywhere but the default path every peer reads. A peer that does not answer keeps its last copy,
+# whose as_of marks it stale; the tick names it and goes on.
+pipeline_push() {
+  local rel=agentctl/pipeline/pipeline.json h i failed=()
+  "${FLEET_LEASE:-fleet-lease}" held >/dev/null 2>&1 || return 0
+  [ "$PIPELINE_SNAPSHOT" = "${XDG_STATE_HOME:-$HOME/.local/state}/$rel" ] || return 0
+  # shellcheck source=/dev/null
+  declare -F fleet_put >/dev/null || . "${BENCH_LIB_DIR:-$BENCH_BIN/../lib}/fleet-hosts.sh" && declare -F fleet_put >/dev/null ||
+    { say "pipeline: fleet-hosts.sh has no fleet_put; no peer got the snapshot"; return 0; }
+  local -a hosts=() pids=()
+  fleet_hosts >/dev/null
+  mapfile -t hosts < <(fleet_peers 2>/dev/null)
+  for h in "${hosts[@]}"; do
+    [ -n "$h" ] || continue
+    fleet_put "$h" "$rel" <"$PIPELINE_SNAPSHOT" >/dev/null 2>&1 &
+    pids+=("$!:$h")
+  done
+  for i in "${pids[@]}"; do wait "${i%%:*}" || failed+=("${i#*:}"); done
+  [ ${#failed[@]} -eq 0 ] || say "pipeline: ${failed[*]} did not take the snapshot; each keeps its last copy"
+  return 0
+}
+
 # publish_window <now>: one pipeline_json for the snapshot and the gauges, so the line and Grafana
 # cannot disagree, then bench_prom where node_exporter reads it. The snapshot comes first: it does
 # not depend on the session progress the gauges need, and neither does fleet_projects.prom, which
 # is removed when hub cannot be read: its series go stale rather than flatlining on old numbers.
+# fleet_after_merge.prom is removed too when the queue cannot be read, so ConvergenceDrift fires rather than
+# trusting an old list of owned hosts.
 publish_window() {
   local pl d
   if pl=$(pipeline_json "$1"); then
-    pipeline_snapshot "$pl" || say "could not write $PIPELINE_SNAPSHOT"
+    if pipeline_snapshot "$pl"; then pipeline_push; else say "could not write $PIPELINE_SNAPSHOT"; fi
   else
     say "pipeline: the rollup failed; the last snapshot stays"
     pl='{"steps": []}'
@@ -357,6 +418,10 @@ publish_window() {
   if ! prom_textfile fleet_projects.prom projects_prom; then
     d=$(prom_textfile_target) && rm -f "$d/fleet_projects.prom"
     say "hub projects unreadable; fleet_projects.prom removed"
+  fi
+  if ! prom_textfile fleet_after_merge.prom after_merge_prom "$1"; then
+    d=$(prom_textfile_target) && rm -f "$d/fleet_after_merge.prom"
+    say "queue unreadable; fleet_after_merge.prom removed"
   fi
   has_progress || return 0
   prom_textfile fleet_bench.prom bench_prom "$1" "$pl" || say "could not write fleet_bench.prom"

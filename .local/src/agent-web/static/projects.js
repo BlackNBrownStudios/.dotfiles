@@ -20,7 +20,7 @@ const pst = tblTab({
   tab: "projects", id: "projects", el: "p-cards", refresh: () => refreshProjects(),
   shown: () => st.tab === "projects" && !pst.open && pTab() === "list", wait: "Reading notes projects...", hint: "search, or stage:alpha profile:personal -prio:focus",
   state: { open: null, inner: "overview", dept: "", sprint: "", unlinked: true, page: {}, folds: {}, viewed: "" },
-  head: (t) => pageHead("cards", "Projects", tblCount(t.data.table), t.data.focus?.all.length ? dialogButton(P_FOCUS_DLG, "Focus a project") : "") + pFocus(t.data.focus) + (t.data.errors || []).map((e) => `<div class="panel down">${esc(e)}</div>`).join(""),
+  head: (t) => pageHead("cards", "Projects", tblCount(t.data.table), t.data.focus?.all.length ? dialogButton(P_FOCUS_DLG, "Focus a project") : "") + pFocus(t.data.focus) + errPanels(t.data.errors),
   body: () => pList(),
 });
 
@@ -114,8 +114,8 @@ const dLine = (r) => `<tr class="jr" tabindex="0" data-open="${esc(r.profile + "
 function dBody(d) {
   const t = d.table;
   return (d.rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, D_COLS)}${d.rows.map(dLine).join("")}</table></div>`
-    : `<div class="card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
+    ? tblPanel(tblHead(t, D_COLS), d.rows.map(dLine))
+    : `<div class="kb-card muted">${t.total ? "No deliverable matches." : "No open feature epics."}</div>`) +
     `<div class="muted qstats">${esc(d.coverage_says)}; ${esc(d.legend)}</div>`;
 }
 
@@ -142,9 +142,12 @@ const pProj = () => (P_TABS.includes(st.arg) ? "" : st.arg);
 // Each inner tab's total, its table's once read (Board's is the agent board, `totals.agent`, from any read that carries
 // it): a count, not a flag, so it is never amber.
 const pCount = { all: null, sprints: null, deliverables: null, coverage: null, ladder: null };
+// A count names what it counts where its tab's own page counts something else: Board opens on the
+// human's rows (its MINE tile), and this count is the agent board's.
+const P_COUNT_OF = { all: " agent" };
 function pStrip() {
   const tabs = INNER_TABS.projects.tabs.map(([id, title, secs]) =>
-    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}</span>`), secs]);
+    [id, title + (pCount[id] == null ? "" : ` <span class="muted">${pCount[id]}${P_COUNT_OF[id] || ""}</span>`), secs]);
   return stripHtml(tabs, pTab(), "itab");
 }
 // The strip's words as last drawn ("" while hidden): it is rebuilt only when a count changes,
@@ -242,7 +245,7 @@ const badgeLine = (label, b) => (b ? `<div class="cline">${label}: ${b.link ? `<
 // gate (a link to Stage), then the inner tab strip, the count on Overview being what needs the
 // human and on Stage the failing checks.
 function pOpened(c) {
-  let html = `<div class="card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
+  let html = `<div class="kb-card qitem pcard">` + pTop(c, [c.state && statePill(c.state, c.state_level), cchip("", esc(c.stage || "no stage"))]) +
     `<div class="pgoal">${c.goal ? esc(c.goal) : `<span class="muted">no goal set</span>`}</div>` +
     (c.version_lines || []).map((v) => `<div class="cline">epics: ${esc(v)}</div>`).join("");
   const got = pst.page[c.name], pg = got && got.data;
@@ -251,8 +254,8 @@ function pOpened(c) {
     for (const [label, badge] of [["releases", pg.releases], ["checks", pg.checks], ["alerts", pg.alerts]]) html += badgeLine(label, badge);
     html += `<div class="cline${pg.gate && pg.gate.fail ? " warn" : ""}">next stage: <a href="#" data-pgo="stage">${esc(pg.next_says)}</a></div>`;
     html += pActions(c, pg);
-    html += pg.errors.map((e) => `<div class="panel down">${esc(e)}</div>`).join("");
-  } else if (got && got.err) html += `<div class="panel down">${esc(got.err)}</div>`;
+    html += errPanels(pg.errors);
+  } else if (got && got.err) html += errPanel(got.err, { card: true });
   const counts = { departments: deptTotal(pKey(c)), ...(pg ? { overview: pg.need_count, stage: pg.gate ? pg.gate.fail : 0 } : {}) };
   return html + `</div>` + stripHtml(pPage(c), pst.inner, "ptab", [], counts);
 }
@@ -336,14 +339,14 @@ function pOverview(c, pg) {
   if (pg) {
     const groups = pNeedGroups(pg, pKey(c)), n = pg.need_count, note = pDeptNote(c);
     html += secHead("p-needs", "Needs you", n);
-    if (groups.length || note) html += `<div class="card">` + groups.map((g) => cfold(`pg:need:${g.kind}`,
+    if (groups.length || note) html += `<div class="kb-card">` + groups.map((g) => cfold(`pg:need:${g.kind}`,
       `<b>${esc(shownFull(g.says))}</b>${g.go ? ` ${pGoLink(g.go)}` : ""}`, pLines(g.items), pst.folds)).join("") +
       (note ? `<div class="muted">${esc(note)}</div>` : "") + `</div>`;
   }
   // The running items are Queue's Running table, one full home; here the served count links to it
   // filtered to this project (hub_core::projects::flight_line), then the card's own counts.
   html += secHead("p-flight", "In flight", c.running.length) +
-    `<div class="card">${c.flight ? countLine(c.flight) : `<div class="cline warn">In flight: ${NOT_READ}</div>`}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
+    `<div class="kb-card">${c.flight ? countLine(c.flight) : `<div class="cline warn">In flight: ${NOT_READ}</div>`}` + (c.counts ? `<div class="cline muted">${esc(c.counts)}</div>` : "") + `</div>`;
   if (pg) html += secHead("p-systems", "Systems", pg.systems.length) + pSysTable(pg.systems);
   return html;
 }
@@ -351,13 +354,13 @@ const P_SYS_HEAD = `<tr><th data-role="lead">system</th><th class="n" data-role=
 // One row per system: its percent, features done of counted, open standard epics, open rows,
 // epics behind, criteria met and its current wave.
 function pSysTable(systems) {
-  if (!systems.length) return `<div class="card muted">No systems.</div>`;
+  if (!systems.length) return `<div class="kb-card muted">No systems.</div>`;
   const row = (s) => `<tr class="jr"${s.id ? ` tabindex="0" data-psys="${esc(s.id)}"` : ""}><td>${esc(s.id || "no system")}</td>` +
     `<td class="n">${s.percent == null ? "-" : s.percent + "%"}</td><td class="n">${s.features ? `${s.features_done} of ${s.features}` : "-"}</td>` +
     `<td class="n">${s.standing || "-"}</td><td class="n">${s.open_rows || "-"}</td><td class="n${s.behind ? " warn" : ""}">${s.behind || "-"}</td>` +
     `<td class="n">${s.criteria_total == null ? "-" : `${s.criteria_met} of ${s.criteria_total}`}</td>` +
     `<td class="wrap">${s.wave ? esc(shownFull(s.wave.title)) + (s.wave.percent == null ? "" : ` ${s.wave.percent}%`) + (s.wave.more ? ` <span class="muted">+${s.wave.more}</span>` : "") : "-"}</td></tr>`;
-  return `<div class="panel scroll"><table class="tbl">${P_SYS_HEAD}${systems.map(row).join("")}</table></div>`;
+  return tblPanel(P_SYS_HEAD, systems.map(row));
 }
 
 // Stage: the next stage's requirements not met, in hub-core's order (failing first). The
@@ -366,32 +369,41 @@ function pStage(pg) {
   const rows = pg.next_rows;
   const g = pg.gate;
   return secHead("p-stage", "Next stage", g ? `${g.met} of ${g.total}` : null, g && g.fail ? "warn" : null) + (rows.length
-    ? `<div class="card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(r.requirement)} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
+    ? `<div class="kb-card">${rows.map((r) => `<div${r.result === "FAIL" ? ` class="qlate"` : ""}><b>${esc(r.result)}</b> ${esc(r.requirement)} <span class="muted">(${esc(r.stage)})</span></div>`).join("")}</div>`
     : "");
 }
 
 // Releases (hub_core::project_releases, the page read's release_tab): the versions on the line
 // newest first, each linked to its version page, the apps with a line as Releases > Apps words
-// them, then one shut Legacy fold holding the versions before the line and the apps with none.
+// them, each with its flag count linking to its app page (hub_core::app_flags::counts, pFlags),
+// then one shut Legacy fold holding the versions before the line and the apps with none.
 const P_VER_HEAD = `<tr><th data-role="lead">version</th><th data-role="glance">status</th><th>line</th><th>rows</th><th>cut</th></tr>`;
 const pVerRow = (v) => `<tr><td><a href="${esc(v.href)}">${esc(v.version)}</a></td><td class="${levelClass(v.level)}">${esc(v.status)}</td>` +
   `<td class="muted">${esc(v.line_text)}</td>` +
   `<td>${v.total ? meter(v.done / v.total) : ""}<span class="muted">${esc(v.progress_text)}</span></td><td class="wrap muted">${esc(v.cut_text)}</td></tr>`;
-const P_APP_HEAD = `<tr><th data-role="lead">app</th><th data-role="glance">status</th><th>deployed</th><th>released</th><th>line</th></tr>`;
-const pAppRow = (a) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
-  `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td></tr>`;
-const pTbl = (head, rows) => `<div class="panel scroll"><table class="tbl">${head}${rows.join("")}</table></div>`;
-function pReleases(pg) {
-  const t = pg.release_tab;
-  const errs = t.errors.length ? `<div class="panel down">${t.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "";
+const P_APP_HEAD = `<tr><th data-role="lead">app</th><th data-role="glance">status</th><th>deployed</th><th>released</th><th>line</th><th>flags</th></tr>`;
+// An app's FLAGS cell from the project's counts read (`fl`): reading, not read (the reason on
+// hover), or its count linking to its app page.
+function pFlagCell(a, fl) {
+  if (!fl || (!fl.data && !fl.err)) return `<td class="muted">reading...</td>`;
+  const err = fl.err || fl.data.error;
+  if (err) return `<td class="muted" title="${esc(err)}">${NOT_READ}</td>`;
+  const n = fl.data.apps.find((x) => x.app === a.app);
+  return n ? `<td${n.flags ? "" : ` class="muted"`}><a href="${esc(a.href)}">${esc(n.text)}</a></td>` : `<td class="muted">-</td>`;
+}
+const pAppRow = (a, fl) => `<tr><td><a href="${esc(a.href)}">${esc(a.app)}</a></td><td class="${levelClass(a.level)}">${esc(a.status_text)}</td>` +
+  `<td class="wrap">${esc(a.live_text)}</td><td class="wrap muted">${esc(a.released_text)}</td><td class="muted">${esc(a.line_text)}</td>${pFlagCell(a, fl)}</tr>`;
+function pReleases(pg, name) {
+  const t = pg.release_tab, fl = pst.flags[name], row = (a) => pAppRow(a, fl);
+  const errs = errPanels(t.errors);
   const away = t.elsewhere.map((e) => `<div class="cline"><a href="${esc(e.href)}">${esc(e.text)}</a></div>`).join("");
   let html = secHead("p-versions", "Versions", t.versions.length) + errs + `<div class="cline muted">${esc(t.line_text)}</div>` + away +
-    (t.versions.length ? pTbl(P_VER_HEAD, t.versions.map(pVerRow)) : "") +
-    secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? pTbl(P_APP_HEAD, t.apps.map(pAppRow)) : `<div class="card muted">No app on a release line.</div>`);
-  const legacy = (t.legacy_versions.length ? pTbl(P_VER_HEAD, t.legacy_versions.map(pVerRow)) : "") +
-    (t.legacy_apps.length ? pTbl(P_APP_HEAD, t.legacy_apps.map(pAppRow)) : "");
+    (t.versions.length ? tblPanel(P_VER_HEAD, t.versions.map(pVerRow)) : "") +
+    secHead("p-apps", "Apps", t.apps.length) + (t.apps.length ? tblPanel(P_APP_HEAD, t.apps.map(row)) : `<div class="kb-card muted">No app on a release line.</div>`);
+  const legacy = (t.legacy_versions.length ? tblPanel(P_VER_HEAD, t.legacy_versions.map(pVerRow)) : "") +
+    (t.legacy_apps.length ? tblPanel(P_APP_HEAD, t.legacy_apps.map(row)) : "");
   html += secHead("p-legacy", "Legacy", t.legacy_versions.length + t.legacy_apps.length) +
-    (legacy ? `<div class="card">${cfold("pg:legacy", `<span class="muted">${esc(t.legacy_says)}</span>`, legacy, pst.folds)}</div>` : "");
+    (legacy ? `<div class="kb-card">${cfold("pg:legacy", `<span class="muted">${esc(t.legacy_says)}</span>`, legacy, pst.folds)}</div>` : "");
   return html;
 }
 
@@ -399,16 +411,16 @@ function pReleases(pg) {
 function pActivity(c, pg) {
   let html = "";
   if (pg) {
-    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="card">${pLines(pg.shipped)}</div>` : "");
-    if (pg.timeline) html += secHead("p-timeline", "Timeline", pg.timeline.lines.length + pg.timeline.older) + `<div class="card">${pTimeline(pg.timeline)}</div>`;
+    html += secHead("p-shipped", "Shipped", pg.shipped.length) + (pg.shipped.length ? `<div class="kb-card">${pLines(pg.shipped)}</div>` : "");
+    if (pg.timeline) html += secHead("p-timeline", "Timeline", pg.timeline.lines.length + pg.timeline.older) + `<div class="kb-card">${pTimeline(pg.timeline)}</div>`;
   }
   // The headline, then the labelled lines as a key table (hub_core::projects::Status, drawn as
   // sent: the opened card shows each line's uncut words). The note's date is a fact in its card.
   const s = c.status;
   return html + secHead("p-note", "Agent note") + (s.headline || s.rows.length
-    ? `<div class="card">${s.headline ? `<div class="pstat">${esc(shownFull(s.headline))}</div>` : ""}${facts(s.rows.map((f) => [f.label.text, shownFull(f.value)]))}` +
+    ? `<div class="kb-card">${s.headline ? `<div class="pstat">${esc(shownFull(s.headline))}</div>` : ""}${facts(s.rows.map((f) => [f.label.text, shownFull(f.value)]))}` +
       `${c.status_date ? `<div class="cline muted"><b>written</b> ${esc(c.status_date)}</div>` : ""}</div>`
-    : `<div class="card muted">No agent note.</div>`);
+    : `<div class="kb-card muted">No agent note.</div>`);
 }
 
 // The Sprint inner tab: the project's open window, the ones queued behind it (the rest of a shrunk
@@ -417,14 +429,14 @@ function pActivity(c, pg) {
 function pSprint(c, pg) {
   if (pst.sprint) return `<div id="p-spg"></div>`;
   const d = sprData();
-  if (!d) return sprst.err ? `<div class="panel down">${esc(sprst.err)}</div>` : `<div class="muted">Reading the sprints...</div>`;
+  if (!d) return readPanel(sprst.err, "Reading the sprints...");
   const open = d.rows.filter((r) => !r.queued), queued = d.rows.filter((r) => r.queued);
-  const none = (what) => `<div class="card muted">${what}</div>`;
+  const none = (what) => `<div class="kb-card muted">${what}</div>`;
   const past = pg ? pg.sprint_past : null;
-  return secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
+  return stalePanel(sprst.err) + secHead("p-sprint", "Sprint", open.length) + (open.length ? sprTable(d, open) : none("No window is open.")) +
     secHead("p-sprint-queued", "Queued", queued.length) + (queued.length ? sprTable(d, queued) : none("No window is queued.")) +
-    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(past) : `<div class="muted">Reading the page...</div>`) +
-    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(sprAcrossData());
+    secHead("p-sprint-past", "Past", past ? past.length : null) + (past ? sprPast(d, past) : `<div class="muted">Reading the page...</div>`) +
+    secHead("p-sprint-across", "By area across sprints", sprAcrossData() ? sprAcrossData().lines.length : null) + sprAcross(d, sprAcrossData());
 }
 
 // Departments: one chip per department the project's type gets (the count on a chip is its
@@ -440,10 +452,10 @@ function pDepartments(c) {
 // status, cadence and tracker, the lab's docs, the repo's docs, ADRs and CHANGELOG head, the agent's
 // plans, lessons, sessions and outcomes, the knowledge notes that name it, and its open asks and
 // queue items. A part with nothing says so; a source that failed is named in `errors`.
-const P_DOC_HEAD = `<tr><th data-role="lead">file</th><th>title</th><th>modified</th></tr>`;
+const P_DOC_HEAD = `<tr><th data-role="lead">file</th><th data-role="glance">title</th><th data-role="glance">modified</th></tr>`;
 const pDocRow = (d) => `<tr><td class="wrap">${esc(d.path)}</td><td class="wrap">${esc(shownFull(d.title))}</td><td class="muted">${esc(d.modified || "")}</td></tr>`;
 const pDocs = (id, title, docs, none) => secHead(id, title, docs.length) +
-  (docs.length ? pTbl(P_DOC_HEAD, docs.map(pDocRow)) : `<div class="card muted">${esc(none)}</div>`);
+  (docs.length ? tblPanel(P_DOC_HEAD, docs.map(pDocRow)) : `<div class="kb-card muted">${esc(none)}</div>`);
 function pCadence(c) {
   const m = c.measured_days == null ? "none measured yet" : `${c.measured_days} measured over ${c.cuts} cuts`;
   return `<b>cadence</b> every ${c.target_days} days promised, ${m}` +
@@ -451,27 +463,29 @@ function pCadence(c) {
 }
 function pKnowledge(pg) {
   const s = pg.space;
-  if (!s) return `<div class="card muted">The knowledge space could not be read; see the page's errors.</div>`;
+  if (!s) return `<div class="kb-card muted">The knowledge space could not be read; see the page's errors.</div>`;
   const t = s.tracker, urls = t.urls.map((u) => `<a href="${esc(u)}">${esc(u)}</a>`).join(" ");
   let html = secHead("p-space-head", "Status", s.status.date || null) +
-    `<div class="card">${s.status.headline ? `<div class="pstat">${esc(shownFull(s.status.headline))}</div>` : `<div class="muted">No status line.</div>`}` +
+    `<div class="kb-card">${s.status.headline ? `<div class="pstat">${esc(shownFull(s.status.headline))}</div>` : `<div class="muted">No status line.</div>`}` +
     `<div class="cline">${pCadence(s.cadence)}</div><div class="cline"><b>tracker</b> ${esc(t.system || "none")} ${urls}</div></div>`;
   const lab = [...s.lab.core, ...s.lab.docs], r = s.repo, a = s.agent;
   html += pDocs("p-space-docs", "Lab docs", lab, "No docs in the lab folder.");
   html += r ? pDocs("p-space-repo", "Repo docs", r.docs, "No docs/ in the repo.") + pDocs("p-space-adrs", "ADRs", r.adrs, "No ADRs.") +
-    secHead("p-space-changelog", "Changelog", r.repo) + (r.changelog_head.length ? `<div class="card">${pLines(r.changelog_head)}</div>` : `<div class="card muted">No CHANGELOG.</div>`)
-    : secHead("p-space-repo", "Repo") + `<div class="card muted">No repo cloned here.</div>`;
+    secHead("p-space-changelog", "Changelog", r.repo) + (r.changelog_head.length ? `<div class="kb-card">${pLines(r.changelog_head)}</div>` : `<div class="kb-card muted">No CHANGELOG.</div>`)
+    : secHead("p-space-repo", "Repo") + `<div class="kb-card muted">No repo cloned here.</div>`;
   html += pDocs("p-space-plans", "Plans", a.plans, "No plans.") +
-    secHead("p-space-lessons", "Lessons", a.lessons.count) + `<div class="card muted">${esc(a.lessons.path || "No lessons file.")}</div>` +
+    secHead("p-space-lessons", "Lessons", a.lessons.count) + `<div class="kb-card muted">${esc(a.lessons.path || "No lessons file.")}</div>` +
     pDocs("p-space-sessions", "Sessions", a.sessions, "No session notes.") + pDocs("p-space-outcomes", "Outcomes", a.outcomes, "No outcomes.");
   html += secHead("p-space-notes", "Knowledge notes", s.knowledge.length) + (s.knowledge.length
-    ? pTbl(`<tr><th data-role="lead">note</th><th>title</th><th>names it in</th></tr>`,
+    ? tblPanel(`<tr><th data-role="lead">note</th><th data-role="glance">title</th><th>names it in</th></tr>`,
       s.knowledge.map((n) => `<tr><td class="wrap">${esc(n.path)}</td><td class="wrap">${esc(shownFull(n.title))}</td><td class="muted">${esc(n.why)}</td></tr>`))
-    : `<div class="card muted">No knowledge note names this project.</div>`);
+    : `<div class="kb-card muted">No knowledge note names this project.</div>`);
+  // Home's Needs you is the one list of asks: the project's open asks are a count linking there.
+  const asks = withQuery(hrefTo("tab", "home"), new URLSearchParams({ nq: `kind:ask project:${s.project}` }));
   html += secHead("p-space-work", "Open asks and queue", s.asks.length + s.queue.length) +
-    `<div class="card">${s.asks.length ? s.asks.map((k) => `<div><b>${esc(k.id)}</b> ${esc(shownFull(k.title))}</div>`).join("") : `<div class="muted">No open asks.</div>`}</div>` +
-    `<div class="card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
-  return html + (s.errors.length ? `<div class="panel down">${s.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>` : "");
+    `<div class="kb-card">${s.asks.length ? `<a href="${esc(asks)}">${s.asks.length} open ask${s.asks.length === 1 ? "" : "s"} on Home's Needs you</a>` : `<div class="muted">No open asks.</div>`}</div>` +
+    `<div class="kb-card">${s.queue.length ? s.queue.map((i) => `<div><b>${esc(i.slug)}</b> <span class="muted">${esc(i.state)}</span> ${esc(shownFull(i.title))}</div>`).join("") : `<div class="muted">No live queue items.</div>`}</div>`;
+  return html + errPanels(s.errors);
 }
 
 // The inner tabs' own panes, each in its data-pin group, around the board's (Rows) and
@@ -484,7 +498,22 @@ function pPanes(c) {
   const wait = got && got.err ? "" : `<div class="muted">Reading the page...</div>`;
   const pin = (id, html) => `<div data-pin="${id}"${pst.inner === id ? "" : " hidden"}>${html}</div>`;
   return [pin("overview", pOverview(c, pg) + (pg ? "" : wait)) + (pDepts(c).length ? pin(P_DEPT_TAB, pDepartments(c)) : "") + pin("sprint", pSprint(c, pg)),
-  pin("releases", pg ? pReleases(pg) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
+  pin("releases", pg ? pReleases(pg, c.name) : wait) + pin("stage", pg ? pStage(pg) : wait) + pin("activity", pActivity(c, pg) + (pg ? "" : wait)) + pin("knowledge", pg ? pKnowledge(pg) : wait)];
+}
+
+// The opened page's flag counts (/api/settings/apps/counts): Forgejo's and the cluster's reads,
+// so made once per open, when its Releases tab first shows.
+pst.flags = {};
+// A failed read is tried again the next time the tab shows.
+async function pFlags(name) {
+  if (pst.flags[name] && !pst.flags[name].err) return;
+  const mine = pst.flags[name] = {};
+  let got;
+  try { got = { data: await api(`/api/settings/apps/counts?project=${encodeURIComponent(name)}`) }; } catch (e) { got = { err: e.message }; }
+  // A reopen while this read ran has started its own.
+  if (pst.flags[name] !== mine) return;
+  pst.flags[name] = got;
+  if (st.tab === "projects" && pst.open) renderProjects();
 }
 
 // Read the opened card's page, once per open (it runs fleet-bench and the stage check).
@@ -498,10 +527,10 @@ async function pReadPage(name) {
 function pList() {
   const d = pst.data, t = d.table;
   let html = d.cards.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, P_COLS)}${d.cards.map((c, i) => pLine(c, i, t)).join("")}</table></div>`
-    : `<div class="card muted">${t.total ? "No project matches." : "No projects."}</div>`;
+    ? tblPanel(tblHead(t, P_COLS), d.cards.map((c, i) => pLine(c, i, t)))
+    : `<div class="kb-card muted">${t.total ? "No project matches." : "No projects."}</div>`;
   if (d.unlinked && d.unlinked.length) {
-    html += fold("", secHead("", "Not on a card", d.unlinked.length), `<div class="card">${d.unlinked.map((u) => `<div>${esc(u)}</div>`).join("")}</div>`,
+    html += fold("", secHead("", "Not on a card", d.unlinked.length), `<div class="kb-card">${d.unlinked.map((u) => `<div>${esc(u)}</div>`).join("")}</div>`,
       { k: "unlinked", open: pst.unlinked });
   }
   return html;
@@ -528,7 +557,7 @@ function pOpen(key, inner, dept, sprint = "") {
   spg.data = null; spg.err = null;
   pst.dept = pDeptFor(c, dept || d);
   bst.draft.key = key;
-  if (c) { delete pst.page[c.name]; pReadPage(c.name); }
+  if (c) { delete pst.page[c.name]; delete pst.flags[c.name]; pReadPage(c.name); }
   if (pDepts(c).length) deptRead(key);
   bst.feed = null; bst.sel = null; bst.form = null; bst.msg = ""; bst.controlsKey = "";
   dst.data = null;
@@ -538,6 +567,7 @@ function pOpen(key, inner, dept, sprint = "") {
   refreshBoard();
   if (pst.inner === "deliverables") dst.refresh();
   if (pst.inner === "sprint") refreshSprints();
+  if (pst.inner === "releases" && c) pFlags(c.name);
 }
 
 // Show inner tab `id` of the opened page in place: the URL follows (no history entry, as a tab
@@ -556,6 +586,7 @@ function pInner(id, sprint = "") {
   if (pst.inner === "deliverables") dst.refresh();
   if (pst.inner === "rows") renderBoard();
   if (pst.inner === "sprint") refreshSprints();
+  if (pst.inner === "releases" && c) pFlags(c.name);
 }
 function pShow() {
   for (const e of $("p-rows").querySelectorAll("[data-pin]")) e.hidden = e.dataset.pin !== pst.inner;
@@ -615,7 +646,7 @@ function renderProjects() {
   if (!pst.open) {
     const top = pOn = pTab();
     if (top === "all") renderBoard();
-    if (top === "sprints") paint($("p-sprints"), sprData() ? sprAll(sprData()) : sprst.err ? `<div class="panel down">${esc(sprst.err)}</div>` : `<div class="muted">Reading the sprints...</div>`, pst.folds);
+    if (top === "sprints") paint($("p-sprints"), sprData() ? stalePanel(sprst.err) + sprAll(sprData()) : readPanel(sprst.err, "Reading the sprints..."), pst.folds);
     if (top === "list") pst.render(); else if (top === "deliverables") dst.render();
     else if (top === "coverage") covst.render();
     else if (top === "ladder") { ladst.render(); reqst.render(); }

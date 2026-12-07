@@ -13,7 +13,7 @@ validate_read() {
     return
   fi
   printf '%s\n' "1. This PR is on Forgejo ($4), not GitHub: gh reads the GitHub mirror, whose #$n is another PR, so use no gh here. Work at the PR's head $3. Your worktree is cut from it; if \`git rev-parse HEAD\` differs, run \`git fetch <remote> pull/$n/head && git checkout --detach FETCH_HEAD\`, where <remote> is this checkout's remote on $h (\`git remote -v\`)." \
-    "2. Read what it was asked to do (\`agent-queue show $1\`), its title, body and base branch (\`printf 'header = \"Authorization: token %s\"\\n' \"\$(forgejo-token)\" | curl -s -K - https://$h/api/v1/repos/${4#*/}/pulls/$n | jq '{title, body, base: .base.ref}'\`; the token goes in on curl's stdin, never its argv) and the change (\`git fetch <remote> <base> && git diff <remote>/<base>...$3\`, with <base> that base branch). Run /code-review high on it, and the tests that cover what it changed."
+    "2. Read what it was asked to do (\`agent-queue show $1\`), its title, body and base branch ($(fj_pr_read "$4" "$n")) and the change (\`git fetch <remote> <base> && git diff <remote>/<base>...$3\`, with <base> that base branch). Run /code-review high on it, and the tests that cover what it changed."
 }
 
 # validate_task <validate slug> <author slug> <owner/repo#N> <head> <why> [<forgejo host/owner/repo>]: a validate

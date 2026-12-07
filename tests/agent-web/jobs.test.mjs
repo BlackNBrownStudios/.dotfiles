@@ -42,7 +42,7 @@ const col = (key, sort = null, next = [key, "desc"]) => ({ key, sort, next_sort:
 const table = {
   q: "source:ci", state: "", sort: "started", dir: "asc", total: 3, shown: 2,
   states: [{ name: "all", n: 2 }, { name: "running", n: 1 }, { name: "waiting", n: 0 }, { name: "done", n: 1 }, { name: "failed", n: 1 }],
-  columns: [col("state"), col("source"), col("name"), col("started", "asc", ["", "desc"]), col("took"), col("result"), col("detail")],
+  columns: [col("state"), col("source"), col("name"), col("runs"), col("started", "asc", ["", "desc"]), col("took"), col("result"), col("detail")],
   facets: [
     { key: "source", on: ["ci"], clear: "", values: [{ value: "agentctl", n: 1, pct: 50, on: false, q: "source:ci source:agentctl" }, { value: "ci", n: 2, pct: 50, on: true, q: "" }] },
     { key: "result", on: [], clear: "source:ci", values: [{ value: "failure", n: 1, pct: 50, on: false, q: "source:ci result:failure" }] },
@@ -59,13 +59,14 @@ test("the table draws the server's rows, sort, chips and dropdowns", () => {
   run("jst.render()");
   const h = box.innerHTML;
   assert.match(h, /<h2 class="sec" id="sec-jobs">Jobs <span class="n">2 of 3<\/span><\/h2>/, "the head is its title and the view's count");
-  // When the list was read, and over what window, is a tile after the state tiles (the tblTab's tiles).
-  assert.match(run("jobsTiles")(data), /<span class="tl">READ<\/span><span class="tv">\d\d:\d\d<\/span><span class="ts1">last 24h<\/span>/);
+  // When the list was read, and over what window, is a quiet line at the foot, never a tile.
+  assert.match(h, /<div class="muted fold">Read \d\d:\d\d, over the last 24h\.<\/div>/);
+  assert.doesNotMatch(h, /<span class="tl">read</, "a time is not a count");
   assert.doesNotMatch(h, /in 24h, read/, "no sentence after the title");
   assert.match(h, /<th class="n" aria-sort="ascending"[^>]*><button class="thsort" data-tsort="" data-tdir="desc" title="sort by started">started \^<\/button><\/th>/, "the sorted header says its direction and that a click goes back to the default");
   assert.match(h, /<th[^>]*><button class="thsort" data-tsort="name" data-tdir="desc"[^>]*>name<\/button><\/th>/, "every other header sorts");
   assert.doesNotMatch(h, /data-ts="all"|>ALL</, "no tile is every row");
-  assert.match(h, /<button class="tile" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile" data-ts="failed"><span class="tl">failed<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(h, /<tr class="tfilters" data-phone="filters"><td><\/td><th><details class="tfacet on" data-fkey="source" data-fq="source:ci">/, "the filter row sits under the headers, a cell per column");
   assert.match(h, /<details class="tfacet on" data-fkey="source"[^>]*><summary[^>]*>source: ci<\/summary>/, "a filtering column's pill is tinted and names its pick");
   assert.match(h, /<button type="button" class="tfclear" data-tqc="">clear source<\/button>/, "a filtering column can be cleared");
@@ -151,7 +152,7 @@ test("a refresh while the search box has focus leaves the box alone", () => {
 test("a failed collection says why instead of drawing an empty table", () => {
   Object.assign(jst, { data: { jobs: [], errors: ["gh: rate limited"] }, err: null });
   run("jst.render()");
-  assert.match(box.innerHTML, /<div class="card err">gh: rate limited<\/div>/);
+  assert.match(box.innerHTML, /<div class="kb-card err">gh: rate limited<\/div>/);
 });
 
 test("a job's page is its URL: every run of it is read by name, and its host cell opens the machine", async () => {
@@ -163,7 +164,8 @@ test("a job's page is its URL: every run of it is read by name, and its host cel
   const h = box.innerHTML;
   assert.match(h, /<h2 class="sec" id="sec-jobs">Jobs <span class="n">2 of 3<\/span><\/h2>/);
   assert.match(h, /<div class="cline">Every run of <b>gate<\/b> <a class="btn sm" href="#infra\/jobs">All jobs<\/a><\/div>/, "a job's page keeps its way back to every job");
-  assert.match(h, /<a href="#infra\/jobs\/gate" class="muted" title="every run of this job">4 runs<\/a>/);
+  assert.match(h, /<td class="n"><a href="#infra\/jobs\/gate" title="every run of this job">4<\/a><\/td>/, "the runs count is its own column, not part of the name");
+  assert.doesNotMatch(h, /4 runs/);
   assert.match(h, /<td class="muted"><a class="tl" href="#infra\/machines\/workstation">workstation<\/a><\/td>/);
   run('st.page = ""; showJobs()');
   assert.equal(jst.hist, "", "leaving the page drops the rows read for it");

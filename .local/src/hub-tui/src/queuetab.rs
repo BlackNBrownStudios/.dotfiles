@@ -3,14 +3,21 @@
 //! agent-web's Flow tab. Its sections are `flow` (the pipeline line, `flowline`), `table` and `candidates`.
 //! `/ f s S x` are the shared table's keys; j/k pick a row (a done one too), Enter opens its
 //! detail, where `l` marks each record it names in turn (`Item::links`: session, project, row,
-//! each PR and its CI runs) and Enter on a marked one opens it; `c` arms a cancel that waits on y and `+`/`-` move its priority one step, both for an
-//! active item only. Below the table the Candidates fold (`hub_core::queue::candidates`, the
+//! each PR and its CI runs) and Enter on a marked one opens it; `+`/`-` move an active item's
+//! priority one step. Below the table the Candidates fold (`hub_core::queue::candidates`, the
 //! snapshot each `fleet-dispatch run` writes, `as of` its time): `C` opens it, j/k carry on into
 //! its rows, and `p` starts the selected one through the Projects tab's Start (`fleet-dispatch
-//! promote`). Every write goes through hub-core.
+//! promote`). Under it the Inbox fold (`hub_core::intake_review`, agent-web's `#flow/inbox`): `I`
+//! opens it, as picking the rail's inbox does, j/k carry on into its lines and `m` marks a kept
+//! answer approved for Apply. `a` opens the action menu (`actmenu`, built by `acts`) on whatever is
+//! selected, `c` opens it at an item's Cancel, and `H` opens the picked rail stage's hold switch.
+//! Every write goes through hub-core.
+
+use std::collections::BTreeSet;
 
 use chrono::{DateTime, Utc};
 use hub_core::flow::Rail;
+use hub_core::intake_review::{self, Review};
 use hub_core::item_history::History;
 use hub_core::links::Link;
 use hub_core::queue::{Candidate, Candidates, Item, Queue, QueueRow, State};
@@ -18,13 +25,16 @@ use hub_core::tasks::Write;
 use ratatui::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use ratatui::text::{Line, Span};
 
+use crate::actmenu::{self, Menu};
 use crate::datatable::{DataTable, Took};
 use crate::fit::{cell, clip_line, Table};
 use crate::flowline::{self, LineView};
 use crate::fmt::{clock, heading, Palette};
 use agent_core::fmt::{counted, dur_min, usd};
 
+pub mod acts;
 mod cells;
+mod inbox;
 use cells::{row, HEADER};
 
 /// What a key on the Flow tab asks the app to do.
@@ -32,9 +42,14 @@ use cells::{row, HEADER};
 pub enum Ask {
     /// Not one of the tab's own keys.
     Pass,
-    /// Handled here: a move, an armed or dropped confirm, a refusal.
+    /// Handled here: a move, a menu key, a refusal.
     Done,
-    Cancel(String),
+    /// Open the action menu on the selection; Some opens it at that table row's confirm (`c`).
+    Menu(Option<&'static str>),
+    /// Open the picked rail stage's switch (`H`).
+    Switch,
+    /// Run what the open menu took: its status-line label and the write.
+    Run(String, actmenu::Run),
     Bump(String, &'static str),
     /// Start a candidate: its label and the board write.
     Promote(String, Write),
@@ -56,8 +71,22 @@ pub struct QueueView {
     pub legend: bool,
     /// The step and problem picked on the pipeline line.
     pub line: LineView,
-    /// The slug a cancel waits on y for.
-    pub confirm: Option<String>,
+    /// The open action menu; while it is open every key is its.
+    pub menu: Option<Menu>,
+    /// The Inbox fold is open; it starts shut, and picking the rail's inbox opens it.
+    pub inbox_open: bool,
+    /// The inbox read (`hub_core::intake_review`), None until the open fold has read it.
+    pub inbox: Option<Review>,
+    /// The kept answers' hashes marked approved (`m`), which Apply files.
+    pub approved: BTreeSet<String>,
+    /// The inbox read's gate: one at a time, and one more if asked during it.
+    pub inbox_read: crate::app::Read,
+    /// The rail picked intake: its panel (`flowgates`) draws under the rail.
+    pub gates_open: bool,
+    /// The intake panel's read, None until the open panel has read it.
+    pub gates: Option<crate::flowgates::Gates>,
+    /// The intake panel read's gate.
+    pub gates_read: crate::app::Read,
     /// The action now running, as "cancel <slug>".
     pub running: Option<String>,
     /// The last action's answer: agent-queue's output, or why it failed.
@@ -82,7 +111,14 @@ impl Default for QueueView {
             cands_open: true,
             legend: false,
             line: LineView::default(),
-            confirm: None,
+            menu: None,
+            inbox_open: false,
+            inbox: None,
+            approved: BTreeSet::new(),
+            inbox_read: Default::default(),
+            gates_open: false,
+            gates: None,
+            gates_read: Default::default(),
             running: None,
             said: None,
             history: None,
@@ -91,32 +127,69 @@ impl Default for QueueView {
 }
 
 impl QueueView {
-    /// A request for the tab (`hub --tab "queue running"`): an old section id opens the table on
-    /// its state chip, `candidates` opens that fold, `flow` and `table` are the page as it is, and
-    /// any other word is the query, over every row (a slug names a done item as often as a live one).
-    /// The table starts from its own view.
+    /// A request for the tab (`hub --tab "queue running"`): an old section id (`next`, `pr`,
+    /// `stuck`) or a state chip (`ready`, `on a PR`) opens the table on that chip, `candidates`
+    /// opens that fold, `gates` picks intake on the rail and opens its panel, `flow`, `state`,
+    /// `table` and `inbox` (agent-web's section, which the rail names) are the page as it is, and any other word is
+    /// the query, over every row (a slug names a done item as often as a live one). The table
+    /// starts from its own view.
     pub fn open(&mut self, query: &str) {
         let q = query.trim();
         self.table.clear();
         self.detail = false;
-        match hub_core::queue::section_chip(q) {
+        let chip = hub_core::queue::section_chip(q).or_else(|| {
+            <QueueRow as hub_core::table::Row>::STATES
+                .iter()
+                .copied()
+                .find(|s| s.eq_ignore_ascii_case(q))
+        });
+        match chip {
             _ if q.is_empty() => {}
             Some(chip) => self.table.view.state = chip.into(),
             None if q.eq_ignore_ascii_case("candidates") => self.cands_open = true,
-            None if ["flow", "table"].iter().any(|s| q.eq_ignore_ascii_case(s)) => {}
-            // A section id of agent-web's Queue (`needs`, `stuck`, `pr`, `next`): its state chip,
-            // or the page as it is for Stuck, which the one table shows by the state word.
-            None => match hub_core::queue::Section::of_word(q) {
-                Some(sec) => {
-                    if let Some(chip) = sec.chip() {
-                        self.table.view.state = chip.into();
-                    }
-                }
-                None => {
-                    self.table.view.q = q.into();
-                    self.table.view.state = "all".into();
-                }
-            },
+            None if q.eq_ignore_ascii_case(hub_core::flow::INBOX_TABLE) => self.inbox_open = true,
+            None if q.eq_ignore_ascii_case("gates") => {
+                self.line.pick(crate::flowgates::LINK);
+                self.gates_open = true;
+            }
+            None if ["flow", "state", "table"]
+                .iter()
+                .any(|s| q.eq_ignore_ascii_case(s)) => {}
+            None => {
+                self.table.view.q = q.into();
+                self.table.view.state = "all".into();
+            }
+        }
+    }
+
+    /// The rail picked `e`, as a click on the web's rail does: a state the one table lists opens
+    /// the table on its chip, the backlog opens the candidates, the inbox opens its fold, any
+    /// other entry leaves them; intake opens its panel, and any other entry shuts it.
+    pub fn follow(&mut self, e: hub_core::flow::Pick<'_>) {
+        // A shut panel drops its read, so the next pick reads afresh, as the web's does.
+        self.gates_open =
+            matches!(e, hub_core::flow::Pick::Link(l) if l.key == crate::flowgates::LINK);
+        if !self.gates_open {
+            self.gates = None;
+        }
+        let hub_core::flow::Pick::Node(n) = e else {
+            return;
+        };
+        match n.table.as_ref().filter(|t| t.tab == "flow") {
+            Some(t) if t.section == hub_core::flow::STATE_TABLE && !t.state.is_empty() => {
+                // A new chip is a new view: the selection goes to its top, as `f` puts it. Running's
+                // waiting part is this table's `needs you` chip, the rows waiting on the human.
+                let chip = if t.only == "waiting" {
+                    "needs you"
+                } else {
+                    t.state
+                };
+                self.table.view.state = chip.into();
+                (self.table.sel, self.table.top) = (0, 0);
+            }
+            Some(t) if t.section == "candidates" => self.cands_open = true,
+            Some(t) if t.section == hub_core::flow::INBOX_TABLE => self.inbox_open = true,
+            _ => {}
         }
     }
 
@@ -180,6 +253,41 @@ impl QueueView {
         self.shown_cands(c).get(i)
     }
 
+    /// The inbox lines the fold lists: none while it is shut or unread.
+    pub fn shown_inbox(&self) -> &[intake_review::Line] {
+        match &self.inbox {
+            Some(r) if self.inbox_open => &r.lines,
+            _ => &[],
+        }
+    }
+
+    pub fn selected_line(
+        &self,
+        q: &Queue,
+        c: &[Candidate],
+        now: i64,
+    ) -> Option<&intake_review::Line> {
+        let above = self.shown(q, now).len() + self.shown_cands(c).len();
+        self.shown_inbox().get(self.table.sel.checked_sub(above)?)
+    }
+
+    /// Whether the open fold wants a read: it is open and holds none.
+    pub fn wants_inbox(&self) -> bool {
+        self.inbox_open && self.inbox.is_none()
+    }
+
+    /// Whether the intake panel wants a read: it is open and holds none.
+    pub fn wants_gates(&self) -> bool {
+        self.gates_open && self.gates.is_none()
+    }
+
+    /// An inbox read; an approval whose line has gone, or whose answer changed, goes with it.
+    pub fn read_inbox(&mut self, r: Review) {
+        let kept: BTreeSet<&String> = r.lines.iter().filter_map(|l| l.hash.as_ref()).collect();
+        self.approved.retain(|h| kept.contains(h));
+        self.inbox = Some(r);
+    }
+
     /// The marked link's index, when it was marked on this item.
     fn mark(&self, i: &Item) -> Option<usize> {
         self.link
@@ -192,7 +300,7 @@ impl QueueView {
     /// in range of the rows and shown candidates.
     pub fn reselect(&mut self, was: Option<String>, q: &Queue, c: &[Candidate], now: i64) {
         let rows = self.shown(q, now);
-        let n = rows.len() + self.shown_cands(c).len();
+        let n = rows.len() + self.shown_cands(c).len() + self.shown_inbox().len();
         let at = was.and_then(|s| rows.iter().position(|r| r.item.slug == s));
         self.table.keep(at, n);
     }
@@ -208,19 +316,9 @@ impl QueueView {
         page: usize,
         now: i64,
     ) -> Ask {
-        if let Some(slug) = &self.confirm {
-            return match k.code {
-                KeyCode::Char('y') | KeyCode::Enter => {
-                    let s = slug.clone();
-                    self.confirm = None;
-                    Ask::Cancel(s)
-                }
-                KeyCode::Char('n') | KeyCode::Esc => {
-                    self.confirm = None;
-                    Ask::Done
-                }
-                _ => Ask::Done,
-            };
+        let busy = || Some(Err(BUSY.to_string()));
+        if let Some(ask) = self.menu_key(k) {
+            return ask;
         }
         let ctrl = k.modifiers.contains(KeyModifiers::CONTROL);
         // `/ f s S x`, and every key while a query is being typed, are the shared table's.
@@ -232,17 +330,14 @@ impl QueueView {
         }
         let Some(q) = q else { return Ask::Pass };
         let rows = self.shown(q, now);
-        if self
-            .table
-            .moves(k, rows.len() + self.shown_cands(c).len(), page)
-        {
+        let below = self.shown_cands(c).len() + self.shown_inbox().len();
+        if self.table.moves(k, rows.len() + below, page) {
             self.link = None;
             return Ask::Done;
         }
         if ctrl {
             return Ask::Pass;
         }
-        let busy = || Some(Err("an action is still running".to_string()));
         let item = rows.get(self.table.sel).map(|r| r.item);
         let links = item.filter(|_| self.detail).map_or(vec![], Item::links);
         let mark = item.and_then(|i| self.mark(i));
@@ -279,15 +374,19 @@ impl QueueView {
                 }
                 None => self.said = Some(Err("j/k onto a candidate to promote it".into())),
             },
+            KeyCode::Char('I') => {
+                self.inbox_open = !self.inbox_open;
+                self.reselect(None, q, c, now);
+            }
+            KeyCode::Char('m') => self.approve(q, c, now),
+            KeyCode::Char('a' | 'c' | 'H') if self.running.is_some() => self.said = busy(),
+            KeyCode::Char('a') => return Ask::Menu(None),
             KeyCode::Char('c') => match item {
-                _ if self.running.is_some() => self.said = busy(),
                 Some(i) if i.state == State::Done => self.said = Some(done_row(i)),
-                Some(i) => {
-                    self.said = None;
-                    self.confirm = Some(i.slug.clone());
-                }
+                Some(_) => return Ask::Menu(Some("item-cancel")),
                 None => self.said = Some(Err("nothing active to cancel".into())),
             },
+            KeyCode::Char('H') => return Ask::Switch,
             KeyCode::Char(c @ ('+' | '=' | '-')) => {
                 let Some(i) = item else {
                     return Ask::Done;
@@ -308,6 +407,53 @@ impl QueueView {
             _ => return Ask::Pass,
         }
         Ask::Done
+    }
+}
+
+/// What a write asked while another runs is told.
+const BUSY: &str = "an action is still running";
+
+impl QueueView {
+    /// A key while the menu is open: every key is its, and a Ctrl chord is never text for a field.
+    /// None when no menu is open.
+    fn menu_key(&mut self, k: KeyEvent) -> Option<Ask> {
+        let m = self.menu.as_mut()?;
+        if k.modifiers.contains(KeyModifiers::CONTROL) {
+            return Some(Ask::Done);
+        }
+        Some(match m.key(k.code) {
+            actmenu::Took::Done => Ask::Done,
+            actmenu::Took::Close => {
+                self.menu = None;
+                Ask::Done
+            }
+            actmenu::Took::Run(_, _) if self.running.is_some() => {
+                self.menu = None;
+                self.said = Some(Err(BUSY.into()));
+                Ask::Done
+            }
+            actmenu::Took::Run(label, run) => {
+                (self.menu, self.said) = (None, None);
+                Ask::Run(label, run)
+            }
+        })
+    }
+
+    /// `m`: tick the selected inbox line for Apply, or untick it; a line with no kept answer, or
+    /// one no sweep reads, says why it cannot be.
+    fn approve(&mut self, q: &Queue, c: &[Candidate], now: i64) {
+        match self.selected_line(q, c, now) {
+            Some(l) if l.off || l.hash.is_none() => {
+                self.said = Some(Err(acts::unkept(l).unwrap_or_default()))
+            }
+            Some(l) => {
+                let h = l.hash.clone().unwrap_or_default();
+                if !self.approved.remove(&h) {
+                    self.approved.insert(h);
+                }
+            }
+            None => self.said = Some(Err("j/k onto an inbox line to approve it".into())),
+        }
     }
 }
 
@@ -521,6 +667,16 @@ fn table(rows: &[QueueRow], v: &QueueView, p: Palette, w: usize) -> Vec<Line<'st
     .fit(w, p.head())
 }
 
+/// The rail, and under it the intake panel while intake is picked.
+fn rail(flow: (&Rail, bool), v: &QueueView, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = flowline::lines(flow.0, &v.line, flow.1, p, w);
+    if v.gates_open {
+        out.push(Line::raw(""));
+        out.extend(crate::flowgates::lines(v.gates.as_ref(), p, w));
+    }
+    out
+}
+
 /// The page, one line per table row. `win` is the app's scroll and the body's height: a row line
 /// outside both that window and a body's height around the selection (where the app scrolls to
 /// keep it in view) is left blank, so a frame formats a screen of rows, not thousands; the line
@@ -537,16 +693,13 @@ pub fn page(
     w: usize,
     win: Option<(usize, usize)>,
 ) -> (Vec<Line<'static>>, Option<usize>) {
-    let mut out = flowline::lines(flow.0, &v.line, flow.1, p, w);
+    let mut out = rail(flow, v, p, w);
     for e in &q.errors {
         out.push(clip_line(Line::styled(e.clone(), p.warn()), w));
     }
-    let rest = q
-        .stats
-        .as_ref()
-        .map_or(String::new(), |s| format!("  {}", s.line()));
-    out.push(clip_line(heading("AGENT QUEUE", rest, p), w));
-    out.push(status_line(v, p, w));
+    // The window's medians are each on the rail state it measures (flow.rs `state_facts`).
+    out.push(clip_line(heading("AGENT QUEUE", String::new(), p), w));
+    let menu_at = menu_or_status(&mut out, v, p, w);
     let all = q.rows(at(now));
     let rows = v.drawn(&all);
     let mut chips = v.table.status(&all, p);
@@ -608,13 +761,54 @@ pub fn page(
         at_line = v.table.style(&mut t, p).map(|i| out.len() + i);
         out.append(&mut t);
     }
-    out.push(Line::raw(""));
-    let top = out.len();
-    out.extend(more);
-    (out, at_line.or(cand_at.map(|a| a + top)))
+    let sel_at = at_line.or(folds(&mut out, rows.len(), (more, cand_at), v, cands, p, w));
+    (out, menu_at.or(sel_at))
 }
 
-/// The Candidates fold: its heading counts every ranked row and how many a worker takes; open,
+/// An open menu stands where the status line does; its first line's index, which the page keeps
+/// in view.
+fn menu_or_status(
+    out: &mut Vec<Line<'static>>,
+    v: &QueueView,
+    p: Palette,
+    w: usize,
+) -> Option<usize> {
+    let Some(m) = &v.menu else {
+        out.push(status_line(v, p, w));
+        return None;
+    };
+    let at = out.len();
+    out.extend(m.lines(p, w));
+    Some(at)
+}
+
+/// The folds under the table, CANDIDATES (drawn already, with its selected line) then INBOX; the
+/// selected line's index in `out` when it is in one of them.
+fn folds(
+    out: &mut Vec<Line<'static>>,
+    rows: usize,
+    (more, cand_at): (Vec<Line<'static>>, Option<usize>),
+    v: &QueueView,
+    cands: Option<&Result<Candidates, String>>,
+    p: Palette,
+    w: usize,
+) -> Option<usize> {
+    out.push(Line::raw(""));
+    let cand_at = cand_at.map(|a| a + out.len());
+    out.extend(more);
+    let above = rows
+        + cands
+            .and_then(|c| c.as_ref().ok())
+            .map_or(0, |c| v.shown_cands(c.shown()).len());
+    out.push(Line::raw(""));
+    let top = out.len();
+    let (lines, inbox_at) = inbox::fold(above, v, p, w);
+    out.extend(lines);
+    cand_at.or(inbox_at.map(|a| a + top))
+}
+
+/// The Candidates fold: its heading counts the agent backlog (`Candidates::backlog`, the Flow
+/// rail's count too) and how many a worker takes; open,
 /// it lists the first `CANDIDATES_SHOWN` in rank order and says how many more there are.
 fn candidates(
     above: usize,
@@ -633,7 +827,7 @@ fn candidates(
         None => (String::new(), "reading".to_string()),
         Some(Err(_)) => (String::new(), String::new()),
         Some(Ok(c)) => (
-            format!(" ({}, {} auto)", c.rows.len(), c.auto),
+            format!(" ({}, {} auto)", c.backlog(), c.auto),
             match c.as_of(chrono::Local::now()).as_str() {
                 "" => hint.into(),
                 t => format!("as of {t}  {hint}"),
@@ -728,12 +922,7 @@ fn candidates(
 }
 
 fn status_line(v: &QueueView, p: Palette, w: usize) -> Line<'static> {
-    let l = if let Some(s) = &v.confirm {
-        Line::styled(
-            format!("Cancel {s}? agent-queue moves it to done and kills a session it started.  y/Enter yes  n/Esc no"),
-            p.warn(),
-        )
-    } else if let Some(r) = &v.running {
+    let l = if let Some(r) = &v.running {
         Line::styled(format!("Running {r}..."), p.dim())
     } else {
         match &v.said {

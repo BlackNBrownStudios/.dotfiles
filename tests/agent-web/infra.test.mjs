@@ -56,7 +56,7 @@ test("the Runners inner tab lists no runs and no finished table: they are Runs a
   assert.ok(!h.includes("Recent runs"), "the runs are ci.js's");
   assert.doesNotMatch(h, /Finished 24h|Failed, last 24h/, "the finished table is Pipelines', the failed list Runs' red chip");
   assert.doesNotMatch(h, /releases\/builds/, "no link to the retired Releases Builds section");
-  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity [\s\S]*<div class="cline"><a href="#infra\/jobs\?q=source%3Aunity%20result%3Afail">Local Unity: 0 failed in 24h<\/a><\/div>/);
+  assert.match(h, /<h3 class="sec" id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/, "none failed: the head's count, no line");
 });
 
 test("Runners' head links the runs that failed in 24h to Runs' red chip, once the Runs read is in", () => {
@@ -67,7 +67,7 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK };
   assert.match(section(c), /^<h2 class="sec warn" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div class="cline warn"><a href="#infra\/runs\?bs=red" [^>]*>2 failed in 24h<\/a><\/div>/);
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
-  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div data-tbl/, "none failed: a plain head and no line");
+  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
   bld.data = was;
 });
 
@@ -87,6 +87,21 @@ test("a job kind's RUNNING and MACHINES read as hub_core's Pool cells", () => {
   assert.equal(run(`poolSeats({ machines: [] })`), "-");
 });
 
+test("MEM and CPU NOW keep the bar and its percent on one line, so the percent never runs into the next column (P13)", () => {
+  const mem = run(`MACH_CELLS.mem(${JSON.stringify({ mem: 0.48, mem_used: null, mem_total: null, level: {} })})`);
+  assert.match(mem, /<td class="m"[^>]*><span class="mp"><span class="meter">.*<\/span><span>48%<\/span><\/span><\/td>$/);
+  const cpu = run(`MACH_CELLS.cpu(${JSON.stringify({ cpu: 0.65, core_busy: [0.5, 0.95], level: {} })})`);
+  assert.match(cpu, /^<td class="m"><span class="mp"><span class="cores">.*<\/span><span>65%<\/span><\/span><\/td>$/);
+});
+
+test("a machine's STATE says a recent boot beside its state, amber (hub_core Machine::rebooted)", () => {
+  const cell = (m) => run(`MACH_CELLS.state(${JSON.stringify(m)})`);
+  assert.equal(cell({ state: "up", rebooted: "rebooted 5m ago" }), '<td class="warn">up, rebooted 5m ago</td>');
+  assert.equal(cell({ state: "up" }), "<td>up</td>");
+  assert.equal(cell({ state: "NotReady" }), '<td class="warn">NotReady</td>');
+  assert.equal(cell({ state: run("NO_DATA") }), `<td class="muted">${run("NO_DATA")}</td>`);
+});
+
 test("Local Unity is a count linking to the Jobs view of its failures, and an unread ledger says so, never 0", () => {
   Object.assign(ist, { open: {} });
   const local = { says: { role: "note", text: "Local Unity: 3 failed in 24h" }, n: 3, level: "bad", href: "#infra/jobs?q=source%3Aunity%20result%3Afail" };
@@ -97,6 +112,10 @@ test("Local Unity is a count linking to the Jobs view of its failures, and an un
   const unread = section({ ...base, local: undefined });
   assert.match(unread, new RegExp(`Local Unity: ${run("NOT_READ")}`));
   assert.doesNotMatch(unread, /0 failed/);
+  // None failed: the head's 0 says it once, with no line repeating it.
+  const ok = section({ ...base, local: LOCAL_OK });
+  assert.match(ok, /id="sec-local">Local Unity <span class="n">0<\/span><\/h3>/);
+  assert.doesNotMatch(ok, /0 failed in 24h/);
 });
 
 const slot = (o) => ({ host: "razer", slot: "1", state: "busy", pool: "unity", job: "PlayMode", repo: "unity", pr: "412", branch: "feat", ran: 7000, usual: 600, late: true, note: "", ...o });
@@ -107,7 +126,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   Object.assign(ist, { open: {} });
   const h = section(ci);
   assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
-  assert.match(h, /<div class="panel down">[\s\S]*HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
+  assert.match(h, /<div class="pr"><span class="chip sm" style="--c:var\(--b-needs\)">red<\/span><span class="pt">HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
   assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
@@ -118,7 +137,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
   Object.assign(ist, { open: {} });
   const job = { pool: "personal", hosted: true, needs: ["ubuntu-24.04"], missing: [], stuck: false };
   const h = section({ ...ci, red: [], queue: [queued(job)] });
-  assert.ok(!h.includes('class="panel down"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /<td class="wrap">GitHub<\/td>/);
   assert.ok(!h.includes(">nobody<"));
   // Negative control: the same kind and labels off GitHub's runners is nobody's.
@@ -129,7 +148,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
 test("CI runners: a queued job some host can take names it, and is not red", () => {
   Object.assign(ist, { open: {} });
   const h = section({ ...ci, red: [], queue: [queued({ can: [{ host: "razer", state: "idle" }], missing: [], stuck: false })] });
-  assert.ok(!h.includes('class="panel down"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /razer <span class="muted">idle<\/span>/);
 });
 
@@ -145,7 +164,7 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   run(`st.tab = "infra"; st.arg = "machines"; renderInfra()`);
   const main = els["infra-main"].innerHTML;
   const at = (s) => main.indexOf(s);
-  assert.ok(main.startsWith('<div class="seg fseg istrip" role="tablist">'), main);
+  assert.ok(main.startsWith('<div class="seg fseg istrip kb-scroll" role="tablist">'), main);
   for (const gone of ['id="sec-red"', 'id="sec-fixes"', 'id="sec-health"', 'data-itab="reds"']) assert.equal(at(gone), -1, `${gone} moved to Alerts`);
   // The count: the red CI line on Runners; none on Machines or Jobs.
   assert.match(main, /data-itab="runners" [^>]*>Runners <span class="pill warn">1<\/span>/);
@@ -153,10 +172,10 @@ test("Infra's strip leads the page with nothing pinned above it; each section jo
   assert.match(main, /data-itab="machines" class="on" [^>]*>Machines<\/button>/);
   assert.match(main, /data-itab="jobs" [^>]*>Jobs<\/button>/);
   // The open inner tab shows; another one's sections are in the page, hidden.
-  assert.match(main, /<div data-in="machines"><div class="tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
+  assert.match(main, /<div data-in="machines"><div class="kb-tiles roomy">[\s\S]*<h2 class="sec" id="sec-machines">/);
   assert.match(main, /href="#alerts\/watches"/, "the watches tile opens Alerts' Watches");
   assert.match(main, /<div data-in="runners" hidden><h2 class="sec bad" id="sec-ci">Runners /);
-  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">/);
+  assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-waiting">Waiting for a runner <span class="n">1 workflow, 1 job<\/span>/, "the head counts workflows and the jobs in them");
   assert.match(main, /<div data-in="runners" hidden><h3 class="sec" id="sec-local">/);
   // The old Governor and Cloud sections are Machines now (layout::MOVED); Job kinds join Machines.
   for (const gone of ['id="sec-governor"', 'id="sec-cloud"']) assert.equal(at(gone), -1, `${gone} folded into Machines`);
@@ -185,7 +204,7 @@ test("the strip leads Infra on the loading, failed-read and Prometheus-down path
     return els["infra-main"].innerHTML;
   };
   for (const [name, state] of [["loading", { data: null, err: null }], ["read failed", { data: null, err: "fetch failed" }], ["prometheus down", { data: { ok: false, error: "no answer" }, err: null }]]) {
-    assert.ok(lead(state).startsWith('<div class="seg fseg istrip" role="tablist">'), name);
+    assert.ok(lead(state).startsWith('<div class="seg fseg istrip kb-scroll" role="tablist">'), name);
   }
   assert.match(lead({ data: null, err: "fetch failed" }), /role="tablist">[\s\S]*fetch failed/, "the error under the strip");
   ist.data = null; ist.err = null;
@@ -197,6 +216,49 @@ test("a failed Prometheus read still draws the strip, so Jobs stays reachable", 
   const main = els["infra-main"].innerHTML;
   assert.match(main, /no answer/);
   assert.match(main, /role="tablist"/);
+});
+
+// hub_core::providers via agent-web infra.rs providers_doc: rows problems first, each with its level.
+const providers = (o = {}) => ({
+  level: "bad", open: 1, says: ["GitHub: Actions down (critical)"],
+  rows: [
+    { name: "GitHub", kind: "statuspage", page: "https://www.githubstatus.com", state: "incident", level: "bad", incidents: [{ name: "Actions down", impact: "critical", url: "https://stspg.io/x" }] },
+    { name: "Claude", kind: "statuspage", page: "https://status.claude.com", state: "ok", level: "ok", incidents: [] },
+  ],
+  table: { columns: [{ key: "provider" }, { key: "state" }, { key: "incident" }], links: [{ provider: "https://www.githubstatus.com", incident: "https://stspg.io/x" }, { provider: "https://status.claude.com" }] },
+  ...o,
+});
+
+test("Providers names the open incident in red, flags its inner tab, and draws on the Prometheus-down path too", () => {
+  doc.getElementById = page;
+  Object.assign(ist, { open: {} });
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: providers() };
+  run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
+  const main = els["infra-main"].innerHTML;
+  assert.match(main, /data-itab="providers" class="on" [^>]*>Providers <span class="pill warn">1<\/span>/, "the flag on its inner tab");
+  assert.match(main, /<div data-in="providers"><h2 class="sec bad" id="sec-providers">Providers <span class="n">1<\/span><\/h2><div class="cline bad">GitHub: Actions down \(critical\)<\/div>/);
+  assert.match(main, /<td><a class="tl" href="https:\/\/www.githubstatus.com"[^>]*>GitHub<\/a><\/td><td class="bad">incident<\/td><td class="wrap bad"><a class="tl" href="https:\/\/stspg.io\/x"/);
+  assert.match(main, /<td>ok<\/td><td class="wrap">-<\/td>/, "an ok provider has no tone and a dash");
+  ist.data = { ok: false, error: "no answer", providers: providers() };
+  run(`renderInfra()`);
+  assert.match(els["infra-main"].innerHTML, /no answer[\s\S]*id="sec-providers"/, "Providers does not read Prometheus");
+  ist.data = null;
+});
+
+test("all clear is no flag and no line; an unread answer is amber and never all clear", () => {
+  doc.getElementById = page;
+  const clear = providers({ level: "ok", open: 0, says: [], rows: [providers().rows[1]], table: { columns: providers().table.columns, links: [{}] } });
+  ist.data = { ok: true, at: Date.now() / 1e3, instant: { cc: [] }, kpis: [], down: [], ci: { ...ci }, tables: tables(ci), providers: clear };
+  run(`st.tab = "infra"; st.arg = "providers"; renderInfra()`);
+  let main = els["infra-main"].innerHTML;
+  assert.match(main, /data-itab="providers" class="on" [^>]*>Providers<\/button>/);
+  assert.match(main, /<h2 class="sec" id="sec-providers">Providers<\/h2><div class="panel/);
+  ist.data.providers = { error: "provider-status exited 127", level: "warn", open: 0, says: ["provider-status not read: provider-status exited 127"], rows: [] };
+  run(`renderInfra()`);
+  main = els["infra-main"].innerHTML;
+  assert.match(main, /Providers <span class="pill warn">1<\/span>/, "an unread answer flags the tab");
+  assert.match(main, /<h2 class="sec warn" id="sec-providers">Providers<\/h2><div class="cline warn">provider-status not read: provider-status exited 127<\/div><\/div>/, "the line alone, no table");
+  ist.data = null;
 });
 
 test("old Infra links open the inner tab holding their section", () => {
@@ -266,7 +328,7 @@ const drawPage = (page, d, err) => {
 
 test("a machine page for a name no machine has says so, from the server's 404", () => {
   const h = drawPage("machines/nope", null, "Could not read infra (HTTP 404): no machine named nope. Retry, or check the agent-web log.");
-  assert.match(h, /<div class="panel down">[^<]*no machine named nope/);
+  assert.match(h, /<div class="kb-card err">[^<]*no machine named nope/);
   assert.match(h, /href="#infra\/machines">All machines<\/a>/);
 });
 
@@ -345,7 +407,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
 
 test("a failed refresh keeps the page on screen and says so", () => {
   const h = drawPage("machines/aws-burst-1", machinePage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /refresh failed, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /Sensors/, "the page is still drawn");
 });
 
@@ -360,7 +422,7 @@ const drawPool = (name, d, err) => drawPage("pools/" + name, d, err);
 
 test("a pool page for a name no pool has says so, from the server's 404", () => {
   const h = drawPool("nope", null, "Could not read infra (HTTP 404): no pool named nope. Retry, or check the agent-web log.");
-  assert.match(h, /<div class="panel down">[^<]*no pool named nope/);
+  assert.match(h, /<div class="kb-card err">[^<]*no pool named nope/);
   assert.match(h, /href="#infra\/machines">All pools<\/a>/);
 });
 
@@ -379,13 +441,13 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
   assert.match(h, /data-tip="[^"]*: no data"/, "an hour with no sample says so");
   assert.match(h, /<h3 class="sec">7 days <span class="n">30 readings<\/span><\/h3>/);
   assert.match(h, /<h3 class="sec">Machines <span class="n">1<\/span><\/h3>/);
-  assert.match(h, /<h3 class="sec">Waiting <span class="n">1<\/span><\/h3>/);
+  assert.match(h, /<h3 class="sec">Waiting <span class="n">1 workflow, 2 jobs<\/span><\/h3>/);
   assert.match(h, /<div class="bhead"><span>unity, 1 running, 2 waiting<\/span><a class="btn sm"/);
 });
 
 test("a failed pool refresh keeps the page on screen and says so", () => {
   const h = drawPool("unity", poolPage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /refresh failed, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /No machine runs its jobs now\./);
   assert.match(h, /Nothing waits for it\./);
 });
@@ -447,23 +509,32 @@ test("the Infra tiles draw hub_core's kpis: its value, its lines and its level's
   assert.equal(hue("SESSIONS"), "--b-working", "a count with no verdict is not red or green");
   assert.match(h, /AGENT RUNNERS<\/span><span class="tv">6 failed<\/span><span class="ts1">of 122; agents rollup NO DATA/);
   assert.match(h, /CI RUNNING[\s\S]*?>5<[\s\S]*?23 queued, 12\/12 runners up; ci rollup RED/);
-  assert.match(h, /<a class="tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
+  assert.match(h, /<a class="kb-tile" href="#alerts\/watches"[^>]*><span class="tl">WATCHES/, "the tile links where the server says");
   // SPEND (a link to Costs) is the page's own and sits before SESSIONS.
-  assert.ok(h.indexOf(">SPEND<") > h.indexOf(">WATCHES<") && h.indexOf(">SPEND<") < h.indexOf(">SESSIONS<"));
+  assert.ok(h.indexOf(">spend<") > h.indexOf(">WATCHES<") && h.indexOf(">spend<") < h.indexOf(">SESSIONS<"));
+});
+
+// tile() escapes the href it is given, as it is drawn into an attribute; a caller passes it raw.
+test("a tile's href is escaped once, so a quote in it cannot open an attribute", () => {
+  const h = run(`kpis(${JSON.stringify([kpi("WATCHES", "1", "", "warn", '#alerts" onmouseover="x')])})`);
+  assert.doesNotMatch(h, /" onmouseover="/);
+  assert.match(h, /href="#alerts&quot; onmouseover=&quot;x"/);
+  const l = run(`tile("L", "1", "var(--c1)", "", "#a?x=1&y=2")`);
+  assert.match(l, /href="#a\?x=1&amp;y=2"/, "escaped once, never twice");
 });
 
 // ar-5013: the pill is the heart's word and colour; warn domains, which never colour it, follow
 // as a count naming them in its hover, so OK beside amber tiles says why.
-test("the OVERALL pill keeps the heart's verdict and counts the warn domains beside it", () => {
+test("the overall pill keeps the heart's verdict and counts the warn domains beside it", () => {
   const pill = (cc) => run(`overallPill(${JSON.stringify(cc)})`);
   const ok = pill({ "cc:overall_status": { "": 0 }, "cc:domain_status": { ci: 1, k3s: 1, prod: 0, platform: 0 } });
-  assert.match(ok, /--c:var\(--b-done\)"[^>]*>OVERALL OK<\/span>/, "a warn never colours the heart");
+  assert.match(ok, /--c:var\(--b-done\)"[^>]*>overall ok<\/span>/, "a warn never colours the heart");
   assert.match(ok, /<span class="chip sm" style="--c:var\(--b-stalled\)" title="at warn: ci, k3s; Alerts&#39; health chips say why">2 warn<\/span>/);
   // negative control: no warn domain, no count; a red heart stays red with its warns beside it
   assert.doesNotMatch(pill({ "cc:overall_status": { "": 0 }, "cc:domain_status": { ci: 0 } }), /warn<\/span>/);
   const red = pill({ "cc:overall_status": { "": 2 }, "cc:domain_status": { platform: 2, ci: 1 } });
-  assert.match(red, /--c:var\(--b-needs\)"[^>]*>OVERALL RED<\/span>.*title="at warn: ci;[^"]*">1 warn</);
-  assert.match(pill({}), /OVERALL NO DATA/i);
+  assert.match(red, /--c:var\(--b-needs\)"[^>]*>overall red<\/span>.*title="at warn: ci;[^"]*">1 warn</);
+  assert.match(pill({}), />overall no data</);
 });
 
 test("the Runners head and the waiting line are hub_core's glance words, drawn as sent", () => {
@@ -500,7 +571,10 @@ test("Space leads Machines with the cluster's split by class, laid out as hub_co
   const h = run(`spaceSection(${JSON.stringify(space)})`);
   assert.match(h, /^<h3 class="sec">Space<\/h3>/);
   assert.match(h, /cores 54 of 236 busy, mem 310 of 640G, 17 of 19 machines read <span class="muted">done <\/span><a class="tl" href="#infra">24h 759<\/a>/);
-  assert.match(h, /<th data-role="lead" data-label="class">class<\/th><th class="n" data-role="" data-label="cores used">cores used<\/th>/);
+  assert.match(h, /<th data-role="lead" data-label="class">class<\/th><th class="n" data-role="glance" data-named data-label="cores used">cores used<\/th><th class="n" data-label="reserved">/);
+  // A phone shows each class with the cores and memory it uses; the other columns wait for a tap.
+  assert.match(h, /<th class="n" data-role="glance" data-named data-label="mem used">/);
+  assert.equal((h.match(/data-role="glance"/g) || []).length, 2);
   assert.match(h, /<td>agents<\/td><td class="n">9\.1<\/td><td class="n">-<\/td>[\s\S]*<td class="muted wrap">run units 6\.4 of 16<\/td>/);
   // The negative control: an unread class says no data, never 0.
   assert.match(h, /<td>other<\/td><td class="n">no data<\/td>/);

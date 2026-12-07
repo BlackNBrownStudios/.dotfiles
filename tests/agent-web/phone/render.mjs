@@ -18,13 +18,21 @@
 // unless the big project page reports it.
 // The nav check (web-kit's <kb-shell>): at phone width the menu button shows, the list is hidden,
 // a tap opens every group and tab, Escape closes it; at a desktop width the sidebar shows.
-// The apps check (web-kit's `.kb-apps`): a page with an apps block shows its links as plain anchors when kb-shell.js
-// does not load; with it, the Apps button opens and closes the list, by keyboard too (Tab reaches the button, Enter
-// opens, Escape closes and returns focus), and aria-expanded follows. The block is injected into agent-web's page.
+// The one-menu check (web-kit README, Site switcher): a host's page (assets::index_for, the ops site of the test
+// list) has one nav and one button on the bar at phone and desk width; the switcher's four sites come first in the
+// open menu and the sidebar, Ops marked, and the bar names the open tab. --control injects a second menu (a
+// `.kb-apps` block, the dropdown this replaced) and fails unless the check reports it.
 // --no-kit answers kb-shell.js with a 404 and fails unless the nav check reports no menu button.
+// The cue check (web-kit .kb-scroll): every tab's boxes that hold a table, and every .kb-scroll, cut sideways
+// carry the cue, at phone width and under --wide at 1280px; Infra's Runs table, made wider than its card at 1280px,
+// and its inner tab strip at phone width scroll inside their box to their last column or tab. --control takes the
+// shades off and fails unless the check reports it at both widths.
 // The cards check: Home at phone width shows every card, two across, and Needs you's head inside the
 // first screen, and at phone and desk width each card starts one gap under the card above it; under
 // --control it forces one card per row and the unpacked grid, and fails unless both are reported.
+// The panel check (app.css .tbl-body): at 1400x900 Flow's table, a full page of FOLD_ROWS items, scrolls its rows inside
+// its panel, which stays under one screen, and its head stays at the panel's top once scrolled, and a repaint keeps its place; --control takes the
+// cap off and fails unless the check reports it.
 // The dialog check: each page head's dialog (Board's New row, Queue's Add to queue, Releases' Queue build) at
 // phone and desk width (dialogCheck); under --control their phone layout is undone, and it fails unless that is reported.
 import { spawnSync } from "node:child_process";
@@ -33,7 +41,7 @@ import { createRequire } from "node:module";
 import { availableParallelism, homedir } from "node:os";
 import { extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, STACK_RULE_ROWS, pageRows } from "./fixtures.mjs";
+import { BIG_PROJECT, FIXTURES, NOW, RUNNER_PAGES, STACK_FLOW, STACK_RULE_ROWS, pageRows } from "./fixtures.mjs";
 
 const VIEWPORT = { width: 390, height: 844 };
 const ORIGIN = "https://agent-web.invalid";
@@ -47,6 +55,10 @@ const WIDE = { width: 1280, height: 800 };
 const NAV = { menu: "kb-shell .kb-menu", nav: "kb-shell .kb-nav", group: ".kb-nav .kb-group", item: ".kb-nav > [id^=tab-]", cur: "kb-shell .kb-cur", script: "kb-shell.js" };
 const CONTROL_CSS = "body { min-width: 900px !important; }";
 const DESK = { width: 1400, height: 900 };
+// Home holds the work site's three cards (hub_core::cards::home), which run in one row at DESK's
+// four columns; between 600 and 1199px they run two across (app.css .kgrid), the width a card
+// sits under another and the grid packs.
+const PACK = { width: 1000, height: 900 };
 const BUDGET_SCREENS = 3; // dashboards.md rule 4: no tab past three screens at 1400x900.
 const UNFOLD_CSS = "[data-pin][hidden], [data-in][hidden] { display: block !important; }";
 
@@ -77,7 +89,6 @@ const TABS = [
   { tab: "stack", inner: "skills", row: `#stack tr.jr` },
   { tab: "stack", inner: "flows", name: "stack-flows", row: `#stack tr.jf` },
   { tab: "releases", row: `#releases tr.jr` },
-  { tab: "settings", inner: "intake", name: "settings-intake", row: `#settings [data-in="intake"] ${DATA_ROW}` },
   { tab: "settings", inner: "projects", name: "settings-projects", row: `#settings [data-in="projects"] ${DATA_ROW}` },
   { tab: "settings", inner: "switches", name: "settings-switches", row: `#settings [data-in="switches"] ${DATA_ROW}` },
   { tab: "settings", inner: "watches", name: "settings-watches", row: `#settings [data-in="watches"] ${DATA_ROW}` },
@@ -94,7 +105,7 @@ const TALL = [
     ? INNER[t.tab].tabs.map(([id]) => ({ name: `${t.tab}/${id}`, hash: `${t.tab}/${id}`, el: t.tab, ready: `#${t.tab} [data-in="${id}"]:not([hidden])` }))
     : [{ name: t.tab, hash: t.tab, el: t.tab, ready: t.row }]),
   ...Object.entries(PAGE_HEAD).map(([inner, sec]) => ({ name: `project/${inner}`, big: true, hash: `projects/${BIG_PROJECT.profile}/${BIG_PROJECT.name}/${inner}`, el: "projects", ready: `#sec-${sec}` })),
-  ...Object.keys(RUNNER_PAGES).map((name) => ({ name: `runner/${name}`, hash: `sessions/runners/${name}`, el: "sessions", ready: "#ov-runners .tiles" })),
+  ...Object.keys(RUNNER_PAGES).map((name) => ({ name: `runner/${name}`, hash: `sessions/runners/${name}`, el: "sessions", ready: "#ov-runners .kb-tiles" })),
 ];
 
 const args = process.argv.slice(2);
@@ -104,7 +115,7 @@ const wide = args.includes("--wide");
 const dark = args.includes("--dark");
 const apiAt = args.indexOf("--api");
 const api = apiAt >= 0 ? args[apiAt + 1].replace(/\/$/, "") : null;
-if (api && !process.env.AGENT_WEB_SESSION) throw new Error("--api needs AGENT_WEB_SESSION, the agent_web cookie of that instance");
+if (api && !process.env.AGENT_WEB_SESSION) throw new Error("--api needs AGENT_WEB_SESSION, the __Host-agent_web cookie of that instance");
 const outAt = args.indexOf("--out");
 const out = outAt >= 0 ? args[outAt + 1] : join(SCRATCH, (control ? "control" : noKit ? "no-kit" : wide ? "wide" : "out") + (dark ? "-dark" : ""));
 
@@ -141,7 +152,7 @@ function dumpIndex() {
   const r = spawnSync("cargo", ["test", "--quiet", "assets::tests::dump_index_for_phone_harness", "--", "--ignored", "--exact"], { cwd: WEB, env: { ...process.env, AGENT_WEB_INDEX_OUT: path, CARGO_TARGET_DIR: process.env.CARGO_TARGET_DIR || join(WEB, "target") }, encoding: "utf8" });
   try {
     if (r.status !== 0) throw new Error(`dumping assets::index() failed:\n${r.stdout}\n${r.stderr}`);
-    return { index: readFileSync(path, "utf8"), csp: readFileSync(`${path}.csp`, "utf8"), roles: JSON.parse(readFileSync(`${path}.roles`, "utf8")) };
+    return { index: readFileSync(path, "utf8"), site: readFileSync(`${path}.site`, "utf8"), csp: readFileSync(`${path}.csp`, "utf8"), roles: JSON.parse(readFileSync(`${path}.roles`, "utf8")) };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -192,12 +203,12 @@ async function wire(context, page, { index, csp, roles }, seen) {
     if (url.origin !== ORIGIN) return route.abort();
     const path = url.pathname;
     if (api && path.startsWith("/api/")) {
-      const headers = { cookie: `agent_web=${process.env.AGENT_WEB_SESSION}` };
+      const headers = { cookie: `__Host-agent_web=${process.env.AGENT_WEB_SESSION}` };
       return route.fulfill({ response: await route.fetch({ url: api + path + url.search, headers }) });
     }
     if (path === "/") return route.fulfill({ status: 200, contentType: TYPES[".html"], body: index, headers: { ...NOSNIFF, "content-security-policy": csp } });
     if (path.startsWith("/static/")) return route.fulfill(staticFile(path.slice("/static/".length)));
-    // A fixture keyed with its query (`/api/queue/candidates?counts=1`) answers that read only.
+    // A fixture keyed with its query (`/api/stack?rpg=2`) answers that read only.
     const key = (path + url.search) in FIXTURES ? path + url.search : path;
     if (!(key in FIXTURES) && path.startsWith("/api/")) seen.unfixtured.add(path);
     const body = key in FIXTURES ? FIXTURES[key] : {};
@@ -222,7 +233,14 @@ function measure({ width, row: selector }) {
   const marked = row && row.querySelector('td[data-role="lead"]');
   const lead = marked || (row && [...row.children].sort((a, b) => b.textContent.trim().length - a.textContent.trim().length)[0]);
   const box = lead && lead.getBoundingClientRect();
+  // Every box holding a table, and every .kb-scroll, that is cut sideways must carry web-kit's cue:
+  // .kb-scroll's two local covers over its two edge shades.
+  const scrollCue = (e) => { const s = getComputedStyle(e); return (s.backgroundAttachment.match(/local/g) || []).length >= 2 && (s.backgroundImage.match(/gradient/g) || []).length >= 4; };
+  const boxes = new Set([...document.querySelectorAll("table")].filter(shown).map(scrollBox));
+  for (const e of document.querySelectorAll(".kb-scroll")) if (shown(e)) boxes.add(e);
+  const uncued = [...boxes].filter((e) => e && ["auto", "scroll"].includes(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth + 1 && !scrollCue(e));
   return {
+    uncued: uncued.map((e) => `${e.tagName.toLowerCase()}.${[...e.classList].join(".")} (${e.scrollWidth - e.clientWidth}px cut)`),
     pageOverflowX: document.documentElement.scrollWidth - width,
     firstRowTop: row ? Math.round(row.getBoundingClientRect().top + window.scrollY) : null,
     tableOverflowX: widest ? widest.scrollWidth - scrollBox(widest).clientWidth : null,
@@ -261,9 +279,10 @@ async function renderTab(browser, spec, page0) {
     await page.waitForSelector(spec.row, { state: "visible", timeout: WAIT_MS });
     await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
     if (spec.name) await page.locator(spec.row).first().scrollIntoViewIfNeeded();
-    const { badText, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row });
+    const { badText, uncued, ...numbers } = await page.evaluate(measure, { width: (wide ? WIDE : VIEWPORT).width, row: spec.row });
     Object.assign(result, numbers);
     if (badText) seen.errors.push(`a fixture field is missing: the page shows "${badText}"`);
+    for (const u of uncued) seen.errors.push(`${u} scrolls sideways with no cue (web-kit .kb-scroll)`);
   } catch (e) {
     seen.errors.push(`no row: ${e.message.split("\n")[0]}`);
   }
@@ -309,6 +328,39 @@ async function heightOf(browser, spec, page0) {
 const ROW_MAX_PX = 58;
 const ROWS_CHECKED = [["home", "#home tr.jr"], ["sessions", "#ov-sessions tr.click"], ["releases", "#releases tr.jr"]];
 const ROWS_CONTROL_CSS = ".c2, .c12 { display: block !important; -webkit-line-clamp: unset !important; white-space: normal !important; max-width: 14ch !important; }";
+const PANEL_CONTROL_CSS = ".tbl-body > .panel.kb-scroll { max-height: none !important; overflow-y: visible !important; }";
+async function panelCheck(browser, page0, css) {
+  const errors = [];
+  const { context, page, seen } = await openPage(browser, page0, DESK, false);
+  const box = "#flow .tbl-body > .panel.kb-scroll";
+  try {
+    await page.goto(`${ORIGIN}/#flow/state?s=ready`, { waitUntil: "load" });
+    await page.waitForSelector(`${box} table.tbl tbody tr, ${box} table.tbl tr td`, { state: "attached", timeout: WAIT_MS });
+    if (css) await page.addStyleTag({ content: css });
+    await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+    const v = await page.evaluate((box) => {
+      const p = document.querySelector(box), head = p.querySelector("th[data-role]");
+      p.scrollTop = p.scrollHeight;
+      const gap = head ? Math.round(head.getBoundingClientRect().top - p.getBoundingClientRect().top) : null;
+      const seen = { rows: p.querySelectorAll("tr[title], tbody tr").length, client: p.clientHeight, scroll: p.scrollHeight, screen: innerHeight, gap };
+      // A repaint of the body (a live refresh) keeps the reader's place in the panel (ui.js paint).
+      p.scrollTop = 200;
+      const body = p.parentNode;
+      paint(body, body.innerHTML + "<!-- repaint -->");
+      return { ...seen, kept: body.firstElementChild.scrollTop };
+    }, box);
+    if (v.client >= v.screen) errors.push(`Flow's table panel is ${v.client}px, taller than the ${v.screen}px screen (${v.rows} rows)`);
+    if (v.scroll <= v.client) errors.push(`Flow's table panel does not scroll its ${v.rows} rows (${v.scroll}px in ${v.client}px)`);
+    else if (v.gap == null || Math.abs(v.gap) > 2) errors.push(`Flow's table head is ${v.gap}px from the panel's top once scrolled, not pinned`);
+    if (v.scroll > v.client && v.kept !== 200) errors.push(`a repaint moved Flow's table panel from 200px to ${v.kept}px`);
+  } catch (e) {
+    errors.push(e.message.split("\n")[0]);
+  }
+  errors.push(...seen.errors);
+  await context.close();
+  return errors;
+}
+
 async function rowsCheck(browser, page0, css) {
   const errors = [];
   for (const [tab, row] of ROWS_CHECKED) {
@@ -394,6 +446,54 @@ async function dialogCheck(browser, page0, css) {
   return errors;
 }
 
+// The scroll cue (web-kit .kb-scroll) on Infra > Runs. At 1280px a table wider than its card (WIDE_TABLE_CSS,
+// since the fixture rows fit) scrolls inside the card with its edge shaded, its last column scrolls into view,
+// and the page never scrolls sideways. At phone width the inner tab strip, wider than the screen, does the same.
+// measure() holds the cue test, so every tab's wide boxes are held to it too. Under --control the shades are
+// taken off (CUE_CONTROL_CSS), and it fails unless that is reported.
+const CUE = { tab: "infra/runs", ready: "#ci-runs tr.br" };
+const WIDE_TABLE_CSS = "#ci-runs table.tbl { min-width: 2400px; }";
+const CUE_CONTROL_CSS = ".kb-scroll { background-image: none !important; }";
+async function cueCheck(browser, page0, css) {
+  const errors = [];
+  for (const [name, viewport, phone, probe, what] of [["wide", WIDE, false, "#ci-runs table.tbl", "the Runs table"], ["phone", VIEWPORT, true, "#infra .istrip", "the inner tab strip"]]) {
+    const { context, page, seen } = await openPage(browser, page0, viewport, phone);
+    try {
+      await page.goto(`${ORIGIN}/#${CUE.tab}`, { waitUntil: "load" });
+      await page.waitForLoadState("networkidle");
+      await page.waitForSelector(phone ? probe : CUE.ready, { state: "visible", timeout: WAIT_MS });
+      const inject = (phone ? "" : WIDE_TABLE_CSS) + (css || "");
+      if (inject) await page.addStyleTag({ content: inject });
+      await page.evaluate(async () => { await document.fonts.ready; await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))); });
+      const { uncued, pageOverflowX } = await page.evaluate(measure, { width: viewport.width, row: CUE.ready });
+      for (const u of uncued) errors.push(`${name}: ${u} scrolls sideways with no cue`);
+      if (pageOverflowX > 0) errors.push(`${name}: the page scrolls sideways by ${pageOverflowX}px`);
+      await page.locator(probe).first().scrollIntoViewIfNeeded();
+      await page.screenshot({ path: join(out, `cue-${name}.png`) });
+      // Scrolled to its end, the box shows the probe's last cell or tab whole.
+      const c = await page.evaluate((probe) => {
+        const t = document.querySelector(probe);
+        let box = t;
+        while (box && !["auto", "scroll"].includes(getComputedStyle(box).overflowX)) box = box.parentElement;
+        if (!box || box === document.body || box === document.documentElement) return { box: null };
+        const over = box.scrollWidth - box.clientWidth;
+        box.scrollLeft = box.scrollWidth;
+        const last = (t.matches("table") ? t.querySelector("tr > :last-child") : t.lastElementChild).getBoundingClientRect(), b = box.getBoundingClientRect();
+        return { box: box.className, over, reach: last.left >= b.left - 1 && last.right <= b.right + 1 };
+      }, probe);
+      if (!c.box) errors.push(`${name}: ${what} is in no box that scrolls sideways`);
+      else if (c.over <= 0) errors.push(`${name}: ${what} fits its box, so the probe proves nothing`);
+      else if (!c.reach) errors.push(`${name}: ${what}'s last ${phone ? "tab" : "column"} does not scroll into view`);
+      await page.screenshot({ path: join(out, `cue-${name}-end.png`) });
+    } catch (e) {
+      errors.push(`${name}: ${e.message.split("\n")[0]}`);
+    }
+    errors.push(...seen.errors.map((e) => `${name}: ${e}`));
+    await context.close();
+  }
+  return errors;
+}
+
 // The shell at phone width, closed then open then Escaped, and at a desktop width. Each failed
 // expectation is one error line; screenshots go beside the tabs' (nav-*.png).
 async function navCheck(browser, page0) {
@@ -442,76 +542,55 @@ async function navCheck(browser, page0) {
   return errors;
 }
 
-// A page carrying a `.kb-apps` block, the markup contract in web-kit/README.md. agent-web has none of its own, so
-// the harness adds one beside the brand; a site's real app list lives only in its own HTML.
-const APPS_FIXTURE = ["Hub", "Trader", "Notes"];
-const APPS = { btn: "kb-shell .kb-apps-btn", links: "kb-shell > .kb-apps > a" };
-const withApps = (page0) => ({ ...page0, index: page0.index.replace('<h1 class="kb-brand">', `<nav class="kb-apps" aria-label="Apps">${APPS_FIXTURE.map((n) => `<a href="#app-${n.toLowerCase()}">${n}</a>`).join("")}</nav><h1 class="kb-brand">`) });
+// The site switcher the one-menu check expects, in order, the open one marked; and the second menu --control injects.
+const SITES = ["Overview", "Work", "Agents", "Ops"];
+const SECOND_MENU = `<nav class="kb-apps" aria-label="Apps"><a href="#app-hub">Hub</a><a href="#app-notes">Notes</a></nav>`;
 
-// Each width twice: without kb-shell.js every link is a visible anchor and there is no button; with it the button
-// is the only thing shown until it opens the list. Each failed expectation is one error line.
-async function appsCheck(browser, page0) {
+async function oneMenuCheck(browser, page0) {
   const errors = [];
   const expect = (ok, what) => { if (!ok) errors.push(what); };
   const shown = (page, sel) => page.locator(sel).first().isVisible().catch(() => false);
-  const visibleLinks = (page) => page.locator(APPS.links).evaluateAll((es) => es.filter((e) => e.getBoundingClientRect().height > 0 && e.getBoundingClientRect().width > 0).length);
-  const state = (page) => page.evaluate((sel) => ({ attr: document.querySelector("kb-shell").hasAttribute("apps-open"), expanded: document.querySelector(sel).getAttribute("aria-expanded"), focused: document.activeElement === document.querySelector(sel) }), APPS.btn);
-  for (const [width, viewport, phone] of [["phone", VIEWPORT, true], ["wide", WIDE, false]]) {
-    for (const script of [false, true]) {
-      const name = `${width} ${script ? "with" : "without"} script`;
-      const { context, page, seen } = await openPage(browser, withApps(page0), viewport, phone);
-      try {
-        if (!script) await page.route(/\/static\/kb-shell\.js/, (route) => route.fulfill({ status: 404, contentType: "text/plain", body: "no script" }));
-        await page.goto(`${ORIGIN}/#home`, { waitUntil: "load" });
-        await page.waitForLoadState("networkidle");
-        await page.evaluate(async () => { await document.fonts.ready; });
-        const total = await page.locator(APPS.links).count();
-        expect(total === APPS_FIXTURE.length, `${name}: ${total} app links in the page, not ${APPS_FIXTURE.length}`);
-        if (!script) {
-          expect(!(await shown(page, APPS.btn)), `${name}: an Apps button shows with no script`);
-          const vis = await visibleLinks(page);
-          expect(vis === total, `${name}: ${vis} of ${total} app links visible as plain anchors`);
-          await page.screenshot({ path: join(out, `apps-${width}-no-js.png`) });
-        } else {
-          expect(await shown(page, APPS.btn), `${name}: no Apps button`);
-          expect((await visibleLinks(page)) === 0, `${name}: the app links show before the button is used`);
-          expect((await state(page)).expanded === "false", `${name}: aria-expanded is not false when closed`);
-          let reached = false;
-          await page.evaluate(() => document.activeElement?.blur());
-          for (let i = 0; i < 40 && !reached; i++) { await page.keyboard.press("Tab"); reached = (await state(page)).focused; }
-          expect(reached, `${name}: Tab does not reach the Apps button`);
-          if (reached) {
-            await page.keyboard.press("Enter");
-            const open = await state(page);
-            expect(open.attr && open.expanded === "true", `${name}: Enter did not open the menu with aria-expanded true (open ${open.attr}, expanded ${open.expanded})`);
-            const vis = await visibleLinks(page);
-            expect(vis === total, `${name}: ${vis} of ${total} app links visible in the open menu`);
-            await page.screenshot({ path: join(out, `apps-${width}-open.png`) });
-            await page.keyboard.press("Escape");
-            const shut = await state(page);
-            expect(!shut.attr && shut.expanded === "false", `${name}: Escape did not close the menu with aria-expanded false (open ${shut.attr}, expanded ${shut.expanded})`);
-            expect(shut.focused, `${name}: Escape did not return focus to the Apps button`);
-            expect((await visibleLinks(page)) === 0, `${name}: the app links still show after Escape`);
-            await page.locator(APPS.btn).first().click();
-            expect((await state(page)).attr, `${name}: a click on the button did not open the menu`);
-            await page.mouse.click(viewport.width / 2, viewport.height - 20);
-            const away = await state(page);
-            expect(!away.attr && away.expanded === "false", `${name}: a click outside did not close the menu (open ${away.attr}, expanded ${away.expanded})`);
-            await page.locator(APPS.btn).first().click();
-            await page.locator(APPS.links).first().evaluate((a) => a.addEventListener("click", (e) => e.preventDefault(), { once: true }));
-            await page.locator(APPS.links).first().click();
-            const pick = await state(page);
-            expect(!pick.attr && pick.focused, `${name}: picking an app did not close the menu with focus on the button (open ${pick.attr}, focused ${pick.focused})`);
-          }
-        }
-        const over = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);
-        expect(over <= 0, `${name}: the page scrolls sideways by ${over}px`);
-      } catch (e) {
-        errors.push(`${name}: ${e.message.split("\n")[0]}`);
+  const site = { ...page0, index: control ? page0.site.replace("</kb-shell>", `${SECOND_MENU}</kb-shell>`) : page0.site };
+  for (const [name, viewport, phone] of [["phone", VIEWPORT, true], ["wide", WIDE, false]]) {
+    const { context, page, seen } = await openPage(browser, site, viewport, phone);
+    try {
+      await page.goto(`${ORIGIN}/#infra/jobs`, { waitUntil: "load" });
+      await page.waitForLoadState("networkidle");
+      await page.evaluate(async () => { await document.fonts.ready; });
+      // A second menu is any other nav, or any other visible button, on the bar outside the one nav.
+      const bar = await page.evaluate(() => {
+        const shell = document.querySelector("kb-shell"), nav = shell.querySelector(".kb-nav");
+        const vis = (e) => e.getBoundingClientRect().width > 0 && e.getBoundingClientRect().height > 0;
+        return {
+          navs: shell.querySelectorAll("nav").length,
+          extra: [...shell.querySelectorAll("button, a:not(.kb-brand)")].filter((e) => !nav.contains(e) && !e.classList.contains("kb-menu") && vis(e)).length,
+        };
+      });
+      expect(bar.navs === 1 && bar.extra === 0, `${name}: a second menu on the bar (${bar.navs} navs, ${bar.extra} other links or buttons)`);
+      if (phone) {
+        expect(await shown(page, NAV.menu), `${name}: no menu button`);
+        const cur = (await page.locator(NAV.cur).first().textContent().catch(() => "")) || "";
+        expect(cur.trim() === "Infra", `${name}: the bar names "${cur.trim()}", not the open tab Infra`);
+        await page.locator(NAV.menu).first().click();
       }
-      errors.push(...seen.errors.filter((e) => script || !e.startsWith("console:")).map((e) => `${name}: ${e}`));
-      await context.close();
+      expect(await shown(page, NAV.nav), `${name}: the nav is not shown`);
+      const nav = await page.evaluate((n) => {
+        const items = [...document.querySelectorAll(".kb-nav > *")].filter((e) => e.getBoundingClientRect().height > 0);
+        return { first: items[0]?.className || "", links: items.slice(1, n + 1).map((e) => [e.className, e.textContent.trim(), e.getAttribute("aria-current")]) };
+      }, SITES.length);
+      expect(nav.first === "kb-group", `${name}: the nav does not open with a group heading`);
+      const got = nav.links.map(([, t]) => t).join(",");
+      expect(got === SITES.join(",") && nav.links.every(([cls]) => cls === "kb-site"), `${name}: the nav's first group is ${got}, not the sites ${SITES.join(",")}`);
+      const marked = nav.links.filter(([, , c]) => c).map(([, t, c]) => `${t}=${c}`).join(",");
+      expect(marked === "Ops=true", `${name}: the open site is marked ${marked || "nowhere"}, not Ops=true`);
+      await page.screenshot({ path: join(out, `one-menu-${name}.png`) });
+      const over = await page.evaluate((w) => document.documentElement.scrollWidth - w, viewport.width);
+      expect(over <= 0, `${name}: the page scrolls sideways by ${over}px`);
+    } catch (e) {
+      errors.push(`${name}: ${e.message.split("\n")[0]}`);
     }
+    errors.push(...seen.errors.map((e) => `${name}: ${e}`));
+    await context.close();
   }
   return errors;
 }
@@ -520,8 +599,10 @@ async function appsCheck(browser, page0) {
 // grid and the Needs you head under it inside the first screen (dashboards.md, Tile and Needs-you patterns).
 // At phone and desk width each card starts one gap under the card above it in its column (cards.js
 // packCards), never under the tallest card of a grid row. `css` is the --control breakage: one card
-// per row on the phone and the unpacked grid on the desk, each of which must be reported.
-const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; }";
+// per row on the phone and the unpacked grid on the desk, each of which must be reported. A count
+// line cut mid-word ("Domains w") is the old nowrap line in a narrow card, which must be reported too.
+const CARDS_CONTROL_CSS = "#home .kgrid { grid-template-columns: 1fr !important; } " +
+  "#home .kparts { flex-wrap: nowrap !important; max-height: none !important; width: 60px !important; } #home .kp { flex-shrink: 0 !important; }";
 const PACK_CONTROL_CSS = "#home .kgrid.packed { grid-auto-rows: auto !important; row-gap: 10px !important; } #home .kcard { grid-row-end: auto !important; }";
 async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
   const errors = [];
@@ -545,7 +626,16 @@ async function homeCards(browser, page0, viewport, phone, css, shot, judge) {
         return above.length ? { card: x.card, px: Math.round(x.b.top - Math.max(...above.map((o) => o.b.bottom))) } : null;
       }).filter((g) => g && g.px > gap + 1.5);
       const need = document.getElementById("home-need-head");
-      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps,
+      // A count in sight that runs past its line's right or bottom edge, or whose value is narrower than its text, is
+      // cut; one that wrapped wholly under the line is out of sight, not cut.
+      const cut = all.flatMap((card) => [...card.querySelectorAll(".kparts")].flatMap((line) => {
+        const lb = box(line);
+        return [...line.querySelectorAll(".kp")].filter((p) => {
+          const pb = box(p), v = p.querySelector("b");
+          return pb.height > 0 && pb.top < lb.bottom - 0.5 && (pb.right > lb.right + 0.5 || pb.bottom > lb.bottom + 0.5 || (v && v.scrollWidth > v.clientWidth));
+        }).map((p) => `${card.dataset.card} "${p.textContent.trim()}"`);
+      }));
+      return { all: all.length, shown: shown.length, cols: new Set(shown.map(col)).size, gap, gaps, cut,
         bottom: shown.length ? Math.round(Math.max(...shown.map((x) => x.b.bottom + window.scrollY))) : null,
         need: need ? Math.round(box(need).bottom + window.scrollY) : null };
     });
@@ -564,8 +654,9 @@ const cardsCheck = (browser, page0, css = null) => homeCards(browser, page0, VIE
   ...(c.shown > 1 && c.cols !== 2 ? [`${c.shown} cards in ${c.cols} column(s), not two across`] : []),
   ...(c.bottom > VIEWPORT.height ? [`the cards end at ${c.bottom}px, past the first screen (${VIEWPORT.height}px)`] : []),
   ...(c.need == null || c.need > VIEWPORT.height ? [`the Needs you head ends at ${c.need}px, not inside the first screen`] : []),
+  ...(c.cut.length ? [`${c.cut.length} card count(s) cut mid-word: ${c.cut.slice(0, 4).join(", ")}`] : []),
 ]);
-const packCheck = (browser, page0, css = null) => homeCards(browser, page0, DESK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
+const packCheck = (browser, page0, css = null) => homeCards(browser, page0, PACK, false, css, "home-cards-desk.png", (c) => (c.all ? [] : ["no cards drawn"]));
 
 // The shared pager (table.js tblPager over hub_core::table::page), on Stack Rules: the server's
 // first page only, every page reachable, next reads page 2 with the page in the URL, and a search
@@ -614,6 +705,57 @@ async function pagerCheck(browser, page0, strip = false) {
   return errors;
 }
 
+// A Stack flow opened (stack.js flowHead): the head is on screen with its name, question, state and
+// facts, the doc's own heading for the flow is not drawn again, and the page does not run sideways.
+async function flowCheck(browser, page0, viewport, phone, shot) {
+  const errors = [];
+  const { context, page, seen } = await openPage(browser, page0, viewport, phone);
+  const tag = `${viewport.width}px`;
+  try {
+    await page.goto(`${ORIGIN}/#stack/flows`, { waitUntil: "load" });
+    await page.waitForSelector("#stack tr.jf", { state: "attached", timeout: WAIT_MS });
+    await page.locator("#stack tr.jf").first().click();
+    await page.waitForSelector("#stack .sdet .md", { state: "attached", timeout: WAIT_MS });
+    await page.evaluate(async () => { await document.fonts.ready; });
+    const v = await page.evaluate(({ name, width }) => {
+      const head = document.querySelector("#stack .sdet .fhead");
+      const b = head && head.getBoundingClientRect();
+      const md = document.querySelector("#stack .sdet .md");
+      // 80ch as the doc's own font resolves it, so a cap widened past it is seen.
+      const probe = document.createElement("div");
+      probe.style.cssText = "position:absolute;visibility:hidden;width:80ch";
+      md.appendChild(probe);
+      const reading = Math.round(probe.getBoundingClientRect().width);
+      probe.remove();
+      return {
+        reading,
+        head: !!head, inView: !!b && b.width > 0 && b.height > 0 && b.left >= 0 && b.right <= width,
+        title: head?.querySelector("h3.sec")?.textContent.trim(), pill: !!head?.querySelector(".cchip.state"),
+        question: !!head?.querySelector(".fq")?.textContent.trim(), facts: head ? head.querySelectorAll("dt").length : 0,
+        mdHeads: [...md.querySelectorAll("h1, h2")].map((h) => h.textContent.trim()).filter((t) => t.includes(name)),
+        mdWidth: Math.round(md.getBoundingClientRect().width), pageOverflowX: document.documentElement.scrollWidth - width,
+      };
+    }, { name: STACK_FLOW.flow, width: viewport.width });
+    if (!v.head) errors.push(`${tag}: an opened flow draws no head`);
+    else {
+      if (!v.inView) errors.push(`${tag}: the flow head is not inside the screen`);
+      if (v.title !== STACK_FLOW.flow) errors.push(`${tag}: the head's title is "${v.title}", not "${STACK_FLOW.flow}"`);
+      if (!v.pill) errors.push(`${tag}: the head has no state pill`);
+      if (!v.question) errors.push(`${tag}: the head has no question line`);
+      if (v.facts < 2) errors.push(`${tag}: the head holds ${v.facts} fact(s), not Defined in and Checked by or more`);
+    }
+    if (v.mdHeads.length) errors.push(`${tag}: the doc draws the flow's name again: ${v.mdHeads.join(", ")}`);
+    if (v.pageOverflowX > 0) errors.push(`${tag}: an opened flow widens the page by ${v.pageOverflowX}px`);
+    if (v.mdWidth > v.reading) errors.push(`${tag}: the doc is ${v.mdWidth}px wide, past 80ch (${v.reading}px)`);
+  } catch (e) {
+    errors.push(e.message.split("\n")[0]);
+  }
+  await page.screenshot({ path: join(out, shot) }).catch((e) => errors.push(`screenshot: ${e.message}`));
+  errors.push(...seen.errors, ...seen.drift);
+  await context.close();
+  return errors;
+}
+
 function print(results) {
   const cols = ["tab", "pageOverflowX", "firstRowTop", "tableOverflowX", "leadVisible", "leadMethod"];
   const cells = [cols, ...results.map((r) => cols.map((c) => String(r[c])))];
@@ -651,12 +793,16 @@ async function main() {
   const browser = await pw.chromium.launch({ headless: true, executablePath: chromium(pw) });
   const slot = limiter(PAGES_AT_ONCE);
   // --control proves the overflow detector alone; the nav check has its own control, --no-kit.
-  const [appsErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
-    control || wide || noKit ? [] : slot(() => appsCheck(browser, page)),
+  const [cueErrors, menuErrors, navErrors, phoneCardErrors, deskCardErrors, pagerErrors, panelErrors, phoneFlowErrors, deskFlowErrors, rowErrors, dialogErrors, results, heights] = await Promise.all([
+    noKit ? [] : slot(() => cueCheck(browser, page, control ? CUE_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => oneMenuCheck(browser, page)),
     control || wide ? [] : slot(() => navCheck(browser, page)),
     wide || noKit ? [] : slot(() => cardsCheck(browser, page, control ? CARDS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => packCheck(browser, page, control ? PACK_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => pagerCheck(browser, page, control)),
+    wide || noKit ? [] : slot(() => panelCheck(browser, page, control ? PANEL_CONTROL_CSS : null)),
+    wide || noKit ? [] : slot(() => flowCheck(browser, page, VIEWPORT, true, "stack-flow-open.png")),
+    wide || noKit ? [] : slot(() => flowCheck(browser, page, WIDE, false, "stack-flow-open-wide.png")),
     wide || noKit ? [] : slot(() => rowsCheck(browser, page, control ? ROWS_CONTROL_CSS : null)),
     wide || noKit ? [] : slot(() => dialogCheck(browser, page, control ? DLG_CONTROL_CSS : null)),
     noKit ? [] : Promise.all(TABS.map((spec) => slot(() => renderTab(browser, spec, page)))),
@@ -664,17 +810,25 @@ async function main() {
   ]);
   await browser.close();
   const cardErrors = [...phoneCardErrors, ...deskCardErrors];
-  for (const e of appsErrors) console.log(`APPS ${e}`);
+  for (const e of cueErrors) console.log(`CUE ${e}`);
+  for (const e of menuErrors) console.log(`MENU ${e}`);
   for (const e of navErrors) console.log(`NAV ${e}`);
   for (const e of cardErrors) console.log(`CARDS ${e}`);
   for (const e of pagerErrors) console.log(`PAGER ${e}`);
+  for (const e of panelErrors) console.log(`PANEL ${e}`);
+  for (const e of [...phoneFlowErrors, ...deskFlowErrors]) console.log(`FLOW ${e}`);
   for (const e of rowErrors) console.log(`ROWS ${e}`);
   for (const e of dialogErrors) console.log(`DIALOG ${e}`);
   if (control && !pagerErrors.some((e) => e.includes("no pager"))) { console.log("FAIL: --control: the pager check did not report the missing pager"); process.exit(1); }
+  if (control && !panelErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the panel check did not report the uncapped table panel"); process.exit(1); }
   if (control && !rowErrors.some((e) => e.includes("taller than"))) { console.log("FAIL: --control: the row-height check did not report an unclamped long cell"); process.exit(1); }
   const unreported = DLGS.filter((d) => !dialogErrors.some((e) => e.startsWith(`${d.name} phone:`) && e.includes("not the screen's")));
   if (control && unreported.length) { console.log(`FAIL: --control: the dialog check did not report ${unreported.map((d) => d.name).join(", ")} with no phone layout`); process.exit(1); }
+  const cueMissed = ["wide", "phone"].filter((w) => !cueErrors.some((e) => e.startsWith(`${w}:`) && e.includes("with no cue")));
+  if (control && cueMissed.length) { console.log(`FAIL: --control: the cue check did not report the shades taken off at ${cueMissed.join(" and ")} width`); process.exit(1); }
+  if (control && !menuErrors.some((e) => e.includes("second menu"))) { console.log("FAIL: --control: the one-menu check did not report the injected second menu"); process.exit(1); }
   if (control && !cardErrors.some((e) => e.includes("not two across"))) { console.log("FAIL: --control: the cards check did not report one card per row"); process.exit(1); }
+  if (control && !phoneCardErrors.some((e) => e.includes("cut mid-word"))) { console.log("FAIL: --control: the cards check did not report a count cut mid-word"); process.exit(1); }
   if (control && !deskCardErrors.some((e) => e.includes("under the card above it"))) { console.log("FAIL: --control: the cards check did not report the unpacked grid's gaps"); process.exit(1); }
   if (noKit) {
     if (!navErrors.some((e) => e.includes("no menu button"))) { console.log("FAIL: --no-kit control: the nav check did not report the missing menu button"); process.exit(1); }
@@ -682,14 +836,21 @@ async function main() {
     return;
   }
   const fail = [];
+  if (!control && cueErrors.length) fail.push(`scroll cue check, ${cueErrors.length} error(s)`);
+  else if (!control) console.log(`cue ok: a table wider than its card at ${WIDE.width}px and the inner tab strip at ${VIEWPORT.width}px each scroll inside their box with the cut edge shaded, the last column or tab scrolls into view, and the page never scrolls sideways`);
   if (navErrors.length) fail.push(`nav check, ${navErrors.length} error(s)`);
   else if (!control && !wide) console.log("nav ok: phone menu opens and closes, wide sidebar shows");
-  if (appsErrors.length) fail.push(`apps check, ${appsErrors.length} error(s)`);
-  else if (!control && !wide) console.log("apps ok: .kb-apps links show as anchors without the script; with it the Apps button opens and closes them by keyboard");
+  if (!control && menuErrors.length) fail.push(`one-menu check, ${menuErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`one menu ok: a host's bar has one nav and one button; its first group is ${SITES.join(", ")}, Ops marked, at ${VIEWPORT.width}px and ${WIDE.width}px`);
   if (!control && cardErrors.length) fail.push(`Home cards check, ${cardErrors.length} error(s)`);
-  else if (!control && !wide) console.log("cards ok: Home's cards show two across, they and the Needs you head inside the first screen, each one gap under the card above it");
+  else if (!control && !wide) console.log("cards ok: Home's cards show two across, no count cut mid-word, they and the Needs you head inside the first screen, each one gap under the card above it");
   if (!control && pagerErrors.length) fail.push(`pager check, ${pagerErrors.length} error(s)`);
   else if (!control && !wide) console.log(`pager ok: Stack Rules pages ${pageRows("rules")} rows at a time, next reads page 2 into the URL, a search opens page 1`);
+  if (!control && panelErrors.length) fail.push(`table panel check, ${panelErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`panel ok: Flow's table pages ${pageRows("flow/state")} items and scrolls them inside its panel under one screen at ${DESK.width}x${DESK.height}, its head pinned, a repaint keeping its place`);
+  const flowErrors = [...phoneFlowErrors, ...deskFlowErrors];
+  if (!control && flowErrors.length) fail.push(`opened flow check, ${flowErrors.length} error(s)`);
+  else if (!control && !wide) console.log(`flow ok: an opened Stack flow draws its head (name, question, state, facts) inside the screen at ${VIEWPORT.width}px and ${WIDE.width}px, the doc's heading is not repeated, nothing runs sideways`);
   if (!control && rowErrors.length) fail.push(`row height check, ${rowErrors.length} error(s)`);
   else if (!control && !wide) console.log(`rows ok: Home, Sessions and Releases rows stay under ${ROW_MAX_PX}px at ${WIDE.width}px`);
   if (!control && dialogErrors.length) fail.push(`dialog check, ${dialogErrors.length} error(s)`);

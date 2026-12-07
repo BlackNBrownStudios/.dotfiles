@@ -33,7 +33,8 @@ aged() {
   [ ! -e "$HOME/tmux.calls" ] || assert_equal "$(starts)" 0
   [ ! -e "$HOME/run.args" ]
   assert_equal "$(outcome)" WORKED
-  assert_equal "$(cat "$HOME/sessions.calls")" --write
+  assert_equal "$(cat "$HOME/refresh.calls")" start
+  [ ! -e "$HOME/sessions.calls" ]   # the one writer refreshes it, never a pass of the shepherd's own (ar-7540)
   [ ! -e "$HOME/pages" ]
   # Negative control: one line due starts the pass, and a pass given nothing to move is NOOP
   doc "[$(row a STALLED false false)]"
@@ -694,14 +695,10 @@ aged() {
   [ -e "$FLEET_SHEPHERD_DIR/.pass" ]
 }
 
-@test "passes lists the pass running now, then the scored ones newest first; open goes to its pane, never starts one" {
-  stub fleet-dispatch 'echo "$*" >> "$HOME/dispatch.calls"'
+@test "passes lists the pass running now, then the scored ones newest first" {
   run "$SH" passes
   assert_success
   assert_output --partial 'no passes yet'
-  STUB_TMUX_FAIL='has-session' run "$SH" open
-  assert_failure 2
-  assert_output --partial 'no pass running'
   doc "[$(row a STALLED false false)]"
   "$SH" run
   local first; first="$(pass_id)"
@@ -711,22 +708,6 @@ aged() {
   run "$SH" passes
   assert_line --index 0 --regexp "^[0-9-]+ [0-9:]+	$id	now	1 due, gone$"
   assert_line --index 1 --regexp "	$first	WORKED	"
-  # the pane there, in a window a resume named and another session: open goes to it, outside tmux
-  STUB_PANES='%9\tdotfiles\t1\tcbf1b878\t0\n' TMUX='' run "$SH" open
-  assert_success
-  grep -qxF -- '-L hub attach -t =dotfiles:1' "$HOME/tmux.calls"
-  # no pane left: open goes to the pass session, and starts or resumes nothing
-  : > "$HOME/tmux.calls"
-  TMUX='' run "$SH" open
-  assert_success
-  grep -qxF -- '-L hub attach -t =hub:' "$HOME/tmux.calls"
-  # and to the pass window when hub has one
-  STUB_PANE='hub\nshepherd\n' TMUX='' run "$SH" open
-  assert_success
-  grep -qxF -- '-L hub attach -t =hub:shepherd' "$HOME/tmux.calls"
-  [ ! -e "$HOME/dispatch.calls" ] || fail "open started a session: $(cat "$HOME/dispatch.calls")"
-  run grep -cE 'new-window|new-session|respawn-pane' "$HOME/tmux.calls"
-  assert_output 0
 }
 
 @test "a lease taken outside claude does not stand the runner down, and the lease moves to the new pass" {
@@ -845,7 +826,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
   run checked
   assert_success
   assert_line 'nudge STALLED: a f-a'
-  assert_equal "$(cat "$HOME/sessions.calls")" --write
+  assert_equal "$(cat "$HOME/refresh.calls")" start
   [ ! -e "$FLEET_SHEPHERD_DIR/.pass" ]
 }
 
@@ -859,7 +840,7 @@ agent-48 is on enemies-throw-real, PR #1680 red on PlayMode."
 }
 
 @test "check exits 2 when the document cannot be refreshed, and run records FAILED with a pass started" {
-  stub fleet-sessions 'exit 1'
+  export STUB_REFRESH_FAIL=1
   run checked
   assert_failure 2
   run "$SH" run

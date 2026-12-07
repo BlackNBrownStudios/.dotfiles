@@ -1,6 +1,8 @@
 # fleet-agent: the whole agent runtime in one image, so a session runs on any box with docker.
 # What goes in is `fleet-node install`, the same definition a native host runs; this file adds
-# only the user, sshd, and the split between what the image owns and what a login owns.
+# only the user, systemd and sshd, and the split between what the image owns and what a login owns.
+# systemd is PID 1, so the user units a lease peer runs (fleet-lease, the singleton lanes,
+# store-sync) run here as on a native host; fleet-agent up passes the flags it needs.
 #
 # Build from the repo root (CI does): docker build -f containers/fleet-agent/Containerfile .
 # Run it with fleet-agent (.local/bin/fleet-agent), never by hand: that script names the volumes.
@@ -15,12 +17,14 @@ FROM debian:trixie-slim
 # the build time, so every new image re-syncs the HOME volume even when FLEET_REV is left at dev.
 ARG FLEET_REV=dev
 
-ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 FLEET_USER=kblack0610
+ENV DEBIAN_FRONTEND=noninteractive LANG=C.UTF-8 FLEET_USER=kblack0610 container=docker
 
 # The floor fleet-node install itself needs (sudo, curl, git, stow), plus what the entrypoint
-# uses (rsync, sshd). zsh is the login shell, as on every native host.
+# uses (rsync, sshd) and the init (systemd, with dbus and pam_systemd for the user manager and
+# each ssh login's session). zsh is the login shell, as on every native host.
 RUN apt-get update && apt-get install -y --no-install-recommends \
-      sudo ca-certificates curl git stow rsync zsh openssh-server procps less tini \
+      sudo ca-certificates curl git stow rsync zsh openssh-server procps less \
+      systemd systemd-sysv dbus dbus-user-session libpam-systemd \
     && rm -rf /var/lib/apt/lists/* \
     && useradd -m -u 1000 -p '*' -s /bin/zsh kblack0610 \
     && echo "kblack0610 ALL=(ALL) NOPASSWD:ALL" >/etc/sudoers.d/fleet-agent
@@ -45,16 +49,28 @@ RUN --mount=type=bind,source=.,target=/src \
 USER root
 WORKDIR /
 # Claude Code updates itself in place; the image tag is what pins it, so a rebuild carries
-# upgrades. ENV covers docker exec; ssh sessions get it from /etc/environment through pam_env.
+# upgrades. ENV covers docker exec, /etc/environment ssh sessions (pam_env), environment.d the
+# user manager and so every lane it runs.
 ENV DISABLE_AUTOUPDATER=1
-RUN mkdir -p /etc/ssh/keys /run/sshd \
+# ssh.service serves sshd.conf; the user lingers, so its manager starts at boot with no login
+# (as the home-config play sets on a native worker); units with no work in a container are masked.
+RUN mkdir -p /etc/ssh/keys /etc/environment.d /var/lib/systemd/linger \
     && echo DISABLE_AUTOUPDATER=1 >>/etc/environment \
-    && rm -f /etc/ssh/ssh_host_*
+    && echo DISABLE_AUTOUPDATER=1 >/etc/environment.d/50-fleet-agent.conf \
+    && touch /var/lib/systemd/linger/kblack0610 \
+    && rm -f /etc/ssh/ssh_host_* \
+    && systemctl enable ssh.service \
+    && systemctl mask getty.target console-getty.service systemd-firstboot.service \
+         systemd-remount-fs.service systemd-udevd.service systemd-udev-trigger.service \
+         systemd-modules-load.service sys-kernel-config.mount sys-kernel-debug.mount \
+         sys-kernel-tracing.mount sys-fs-fuse-connections.mount
 COPY containers/fleet-agent/sshd.conf /etc/ssh/sshd_config.d/fleet-agent.conf
 COPY containers/fleet-agent/entrypoint.sh /usr/local/sbin/fleet-agent-entrypoint
 
 LABEL org.opencontainers.image.source=https://github.com/Kblack0610/.dotfiles \
-      org.opencontainers.image.description="fleet-agent: the agent runtime (fleet-node install) behind sshd" \
+      org.opencontainers.image.description="fleet-agent: the agent runtime (fleet-node install) under systemd, behind sshd" \
       org.opencontainers.image.revision=${FLEET_REV}
 EXPOSE 22
-ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/sbin/fleet-agent-entrypoint"]
+# The signal systemd shuts down on, so docker stop ends the units, sessions included, cleanly.
+STOPSIGNAL SIGRTMIN+3
+ENTRYPOINT ["/usr/local/sbin/fleet-agent-entrypoint"]

@@ -238,6 +238,8 @@ EOF
   run agent-queue show validate-crit-01234567 --json
   assert_success
   assert_equal "$(jq -r '"\(.state) \(.tags) \(.after) \(.from) \(.priority)"' <<<"$output")" 'queued validate crit auto:validate high'
+  # It records the PR it reviews, which dispatch cuts its worktree from, and owns none (ar-7583).
+  assert_equal "$(jq -r '"\(.review_pr)|\(.pr // "")"' <<<"$output")" 'o/r#42|'
   assert_equal "$(jq -r .task <<<"$output" | grep -c 'agent-land 42 --repo o/r --item crit')" 1
   run agent-queue show crit --json
   assert_equal "$(jq -r '"\(.state) \(.validate)"' <<<"$output")" 'running validate-crit-01234567'
@@ -359,6 +361,38 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+@test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
+  # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
+  # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"Work.\nItem: crit\n"},{"number":42,"repository":{"nameWithOwner":"o/r"},"body":"Item: crit"}]' >"$NOTES_FIXTURE/search.json"
+  local plan="$SANDBOX/crit-plan.md"
+  printf '## Phases\n- [-] 1. first: deferred\n- [ ] 2. second\n' >"$plan"
+  local env=(CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567)
+  # The same PR with a pass verdict is still held to both gates.
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict pass --note ok
+  assert_failure
+  assert_output --partial 'plan: 0 unchecked lines'
+  run env "${env[@]}" "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'o/p#43 is open and names crit'
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note x --dry-run
+  assert_success
+  assert_output --partial 'nothing merges, and no plan, split or one-PR-per-repo gate runs'
+  # A fail verdict posts, whatever the plan and the sibling say.
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note 'judge_conf drops an empty override'
+  assert_failure 1
+  assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567'
+  refute_output --partial 'is open and names'
+  assert_equal "$(merges)" 0
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.context)"' "$NOTES_FIXTURE/review.json")" 'failure review'
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .state <<<"$output")" queued
+}
+
 @test "validate: a failure review status on this head refuses the merge" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
@@ -397,12 +431,38 @@ EOF
   fm crit 'validate: validate-crit-aaaaaaaa'
   sed -i '0,/^validate: validate-crit-01234567$/{//d}' "$AGENT_QUEUE_DIR"/*/*-crit.md
   vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  # HEAD does not contain the reviewed head, so it is more than a merge of main into it
+  touch "$NOTES_FIXTURE/head.foreign"
   CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
-  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567'
+  assert_output --partial 'validate-crit-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567, which is more than a merge of main into it'
   run grep -c 'statuses/.* -X POST' "$LOG"
   assert_output 0
   assert_equal "$(merges)" 0
+}
+
+@test "validate: a --verdict re-run after its own merge of main posts on the reviewed head and lands (ucp-4257)" {
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-aaaaaaaa'
+  vitem validate-crit-aaaaaaaa crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  # HEAD 01234567 holds aaaaaaaa plus only main's commits (rev-list counts 0 of its own)
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-aaaaaaaa run "$LAND" 42 --item crit --verdict pass --note 'read the diff'
+  assert_success
+  assert_line 'validate: HEAD 01234567 only merged main into aaaaaaaa, so the verdict goes on aaaaaaaa'
+  assert_line --partial 'validate: pass from validate-crit-aaaaaaaa'
+  assert_line 'landed #42'
+  assert_equal "$(merges)" 1
+  # a commit of its own on top is a new head, which the verdict does not cover
+  item crit2
+  fm crit2 'sessions: s-author' 'validate: validate-crit2-aaaaaaaa'
+  vitem validate-crit2-aaaaaaaa crit2 'sessions: s-validator'
+  printf 'OPEN\n' >"$NOTES_FIXTURE/state"
+  printf '1\n' >"$NOTES_FIXTURE/behind"
+  CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit2-aaaaaaaa run "$LAND" 42 --item crit2 --verdict pass --note 'read the diff'
+  assert_failure 2
+  assert_output --partial 'validate-crit2-aaaaaaaa reviews aaaaaaaa, but HEAD is 01234567, which is more than a merge of main into it'
+  assert_equal "$(merges)" 1
 }
 
 @test "validate: a missing status, one naming another item, one from the author's session or one no session gave fails closed" {

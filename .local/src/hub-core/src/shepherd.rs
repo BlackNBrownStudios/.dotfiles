@@ -38,7 +38,8 @@ pub struct Card {
     pub attach: String,
     /// The last verdict.
     pub last: String,
-    /// The last day's counts and the ledger's.
+    /// The last day's counts and the ledger's skipped and paged lines. Not its due count: the
+    /// Due list under the card heads with that (web Shepherd, hub-tui fleettab).
     pub totals: String,
 }
 
@@ -102,12 +103,11 @@ impl Card {
             now,
             last,
             totals: format!(
-                "last 24h: {} passes, {} nudges, {} escalations, {} skips; {} due, {} skipped, {} paged",
+                "last 24h: {} passes, {} nudges, {} escalations, {} skips; {} skipped, {} paged",
                 n(x, "passes_24h"),
                 n(x, "nudges_24h"),
                 n(x, "escalations_24h"),
                 n(x, "skips_24h"),
-                n(x, "due"),
                 n(x, "skipped"),
                 n(x, "paged")
             ),
@@ -156,7 +156,7 @@ mod tests {
         assert_eq!(c.last, "last verdict WORKED for pass abcdefgh, 2h00m ago");
         assert_eq!(
             c.totals,
-            "last 24h: 4 passes, 3 nudges, 1 escalations, 2 skips; 2 due, 1 skipped, 0 paged"
+            "last 24h: 4 passes, 3 nudges, 1 escalations, 2 skips; 1 skipped, 0 paged"
         );
         assert!(c.flags.is_empty());
     }

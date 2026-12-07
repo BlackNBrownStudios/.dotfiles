@@ -1,7 +1,8 @@
 //! Sign in with Forgejo (OAuth2 authorization-code flow), or with a local sign-in key.
 //!
 //! The page can type into live agent sessions, so the LAN allowlist at the ingress is
-//! not enough on its own. A signed-out visit is sent to Forgejo; on return agent-web
+//! not enough on its own. A signed-out visit is sent to Forgejo (on another host than the front
+//! site, through the front: `Handoffs`); on return agent-web
 //! exchanges the code for the user's login name, checks it against an allowlist, and
 //! hands the browser an opaque session id. Sessions live in
 //! `~/.config/agent-web/sessions.json` (0600) so a restart does not sign anyone out.
@@ -24,20 +25,23 @@ use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
 use tokio::io::AsyncWriteExt;
 
-pub const SESSION_COOKIE: &str = "agent_web";
-pub const STATE_COOKIE: &str = "agent_web_state";
+/// Each cookie is `__Host-`: the browser keeps it to the one host that set it (no `Domain`, `Path=/`,
+/// `Secure`), so a session made on `ops.` is never sent to a sibling host, and a sibling cannot
+/// plant one. Every `*.<domain>` host is same-site, so SameSite alone would not keep them apart.
+pub const SESSION_COOKIE: &str = "__Host-agent_web";
+pub const STATE_COOKIE: &str = "__Host-agent_web_state";
 /// The page a Forgejo sign-in returns to, kept beside the state cookie for the same TTL.
-pub const NEXT_COOKIE: &str = "agent_web_next";
-const NEXT_MAX: usize = 512;
+pub const NEXT_COOKIE: &str = "__Host-agent_web_next";
+/// The nonce a host sets as it sends a signed-out browser to the front site; its handoff code is
+/// bound to it, so only the browser that asked can redeem the code.
+pub const HANDOFF_COOKIE: &str = "__Host-agent_web_handoff";
+pub const NEXT_MAX: usize = 512;
 const SESSION_TTL_SECS: u64 = 90 * 24 * 3600;
 const STATE_TTL_SECS: u64 = 600;
 const DEFAULT_ALLOWED: &str = "kblack0610";
 
-fn config_dir() -> PathBuf {
-    let base = std::env::var_os("XDG_CONFIG_HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|| agent_core::session::home().join(".config"));
-    base.join("agent-web")
+pub(crate) fn config_dir() -> PathBuf {
+    hub_core::sites::agent_web_dir()
 }
 
 /// The unix second, as the session store counts it.
@@ -52,8 +56,9 @@ pub fn random_hex(bytes: usize) -> Result<String> {
 }
 
 /// The home-screen widget's key (`widget.token` beside the sessions file, mode 600): it opens
-/// `/widget.json` and the two push routes and nothing else. Read on each request, so a rewrite rotates it
-/// and a delete revokes it with no restart. None when the file is missing or empty.
+/// `/widget.json` and the two push routes and nothing else. home-config's
+/// ansible writes the same one on every lease host; this server only reads it, on each request, so a
+/// change needs no restart. None when the file is missing or empty.
 pub fn widget_token() -> Option<String> {
     read_token(&widget_token_path())
 }
@@ -68,22 +73,17 @@ pub fn read_token(path: &std::path::Path) -> Option<String> {
     (!t.is_empty()).then(|| t.to_string())
 }
 
-/// Writes a fresh key to `path` (`write_private`): the strength of `openssl rand -hex 24`.
-pub fn rotate_token(path: &std::path::Path) -> Result<()> {
-    write_private(path, random_hex(24)?.as_bytes())
-}
-
 /// Writes `bytes` to `path`, mode 600, creating its directory (700) when missing. A new file
 /// renamed over the old, so a reader sees the old content or the new, never half, and an old file
 /// with looser bits does not keep them.
-fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
+pub(crate) fn write_private(path: &std::path::Path, bytes: &[u8]) -> Result<()> {
     use std::io::Write;
     let dir = path.parent().context("the path has no directory")?;
     fs::DirBuilder::new()
         .recursive(true)
         .mode(0o700)
         .create(dir)?;
-    // Its own temp name per write, so two writes at once (a double tap on New key) never share one.
+    // Its own temp name per write, so two writes at once never share one.
     let tmp = path.with_extension(format!("new.{}", random_hex(6)?));
     let wrote = fs::OpenOptions::new()
         .write(true)
@@ -143,6 +143,10 @@ pub fn state_cookie(state: &str) -> String {
     set_cookie(STATE_COOKIE, state, STATE_TTL_SECS)
 }
 
+pub fn handoff_cookie(nonce: &str) -> String {
+    set_cookie(HANDOFF_COOKIE, nonce, STATE_TTL_SECS)
+}
+
 pub fn next_cookie(next: &str) -> String {
     set_cookie(NEXT_COOKIE, next_path(Some(next)), STATE_TTL_SECS)
 }
@@ -198,6 +202,9 @@ pub struct OAuth {
     client_id: String,
     client_secret: String,
     forgejo: String,
+    /// `AGENT_WEB_BASE_URL`: the address the widget's taps open and the one base when there is no
+    /// site list. Under a list each request's own host builds its base (`sites`), and this one
+    /// stays the widget's.
     base: String,
     allowed: Vec<String>,
 }
@@ -261,28 +268,41 @@ impl OAuth {
         self.allowed.iter().any(|a| a.eq_ignore_ascii_case(login))
     }
 
-    fn redirect_uri(&self) -> String {
-        format!("{}/oauth/callback", self.base)
+    /// The callback of the site at `base`. Only the front site (or the one base with no site list)
+    /// runs the Forgejo flow, so its callback is the one redirect URI the Forgejo app lists; every
+    /// other host signs in through it (`Handoffs`).
+    fn redirect_uri(base: &str) -> String {
+        format!("{base}/oauth/callback")
     }
 
-    pub fn authorize_url(&self, state: &str) -> String {
+    /// The URL scheme of `AGENT_WEB_BASE_URL`, which every site's URL shares.
+    pub fn scheme(&self) -> &str {
+        if self.base.starts_with("http://") {
+            "http"
+        } else {
+            "https"
+        }
+    }
+
+    /// The Forgejo URL that starts a sign-in to the site served at `base`.
+    pub fn authorize_url(&self, base: &str, state: &str) -> String {
         format!(
             "{}/login/oauth/authorize?client_id={}&redirect_uri={}&response_type=code&state={}",
             self.forgejo,
             pct_encode(&self.client_id),
-            pct_encode(&self.redirect_uri()),
+            pct_encode(&Self::redirect_uri(base)),
             pct_encode(state)
         )
     }
 
     /// Trade the authorization code for the signed-in user's Forgejo login name.
-    pub async fn login_for_code(&self, code: &str) -> Result<String> {
+    pub async fn login_for_code(&self, base: &str, code: &str) -> Result<String> {
         let body = format!(
             "client_id={}&client_secret={}&code={}&grant_type=authorization_code&redirect_uri={}",
             pct_encode(&self.client_id),
             pct_encode(&self.client_secret),
             pct_encode(code),
-            pct_encode(&self.redirect_uri())
+            pct_encode(&Self::redirect_uri(base))
         );
         let reply = curl(&format!(
             "url = \"{}/login/oauth/access_token\"\nheader = \"Accept: application/json\"\ndata = \"{body}\"\n",
@@ -342,6 +362,10 @@ async fn curl(config: &str) -> Result<serde_json::Value> {
 struct Entry {
     user: String,
     expires: u64,
+    /// The front site's session this one was handed out from (`Handoffs`): one browser's sessions
+    /// on every host share it, so signing out on any host signs that browser out on all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
 }
 
 pub struct Sessions {
@@ -366,15 +390,29 @@ impl Sessions {
     }
 
     pub fn create(&self, user: &str) -> Result<String> {
+        self.create_from(user, None)
+    }
+
+    /// A session for `user` handed out from the front site's session `from`. It ends when that one
+    /// does, and a `from` that has already ended starts none.
+    pub fn create_from(&self, user: &str, from: Option<&str>) -> Result<String> {
         let id = random_hex(32)?;
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.held();
         let t = now();
         map.retain(|_, e| e.expires > t);
+        let mut expires = t + SESSION_TTL_SECS;
+        if let Some(f) = from {
+            let Some(root) = map.get(f) else {
+                anyhow::bail!("the front session it came from has ended");
+            };
+            expires = expires.min(root.expires);
+        }
         map.insert(
             id.clone(),
             Entry {
                 user: user.to_string(),
-                expires: t + SESSION_TTL_SECS,
+                expires,
+                from: from.map(str::to_string),
             },
         );
         self.save(&map)?;
@@ -382,17 +420,32 @@ impl Sessions {
     }
 
     pub fn user(&self, id: &str) -> Option<String> {
-        let map = self.map.lock().unwrap();
+        let map = self.held();
         map.get(id)
             .filter(|e| e.expires > now())
             .map(|e| e.user.clone())
     }
 
+    /// Ends the browser's sign-in on every host: the session `id`, the front session it was
+    /// handed out from, and every other session handed out from that one.
     pub fn revoke(&self, id: &str) {
-        let mut map = self.map.lock().unwrap();
-        if map.remove(id).is_some() {
-            let _ = self.save(&map);
-        }
+        let mut map = self.held();
+        let Some(root) = map
+            .get(id)
+            .map(|e| e.from.clone().unwrap_or_else(|| id.to_string()))
+        else {
+            return;
+        };
+        map.retain(|k, e| *k != root && e.from.as_deref() != Some(root.as_str()));
+        let _ = self.save(&map);
+    }
+
+    /// The map, even after a request panicked holding it: each change to it is one insert, retain
+    /// or remove, so it is whole, and without this every later sign-in check would panic too.
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn save(&self, map: &HashMap<String, Entry>) -> Result<()> {
@@ -400,9 +453,166 @@ impl Sessions {
     }
 }
 
+/// How long a handoff code lives: one redirect from the front site to the host it names.
+const HANDOFF_TTL_SECS: u64 = 60; // mechanism: covers one redirect; a longer life only widens a replay
+
+struct Handoff {
+    site: String,
+    nonce: String,
+    user: String,
+    from: String,
+    expires: u64,
+}
+
+/// One-time codes that carry a sign-in from the front site to another host. The front, signed in,
+/// mints one bound to the target site and to the nonce that host set in the browser
+/// ([`HANDOFF_COOKIE`]), and redirects there; the target redeems it once, within
+/// `HANDOFF_TTL_SECS`, from that browser only, and sets its own host-only cookie. One process serves every host, so the
+/// codes live in memory: a restart between the two redirects costs one more click.
+#[derive(Default)]
+pub struct Handoffs {
+    map: Mutex<HashMap<String, Handoff>>,
+}
+
+impl Handoffs {
+    /// A code for `user`, from the front session `from`, that only site `site` can redeem, and
+    /// only with `nonce`.
+    pub fn mint(&self, site: &str, nonce: &str, user: &str, from: &str) -> Result<String> {
+        let code = random_hex(32)?;
+        let mut map = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let t = now();
+        map.retain(|_, h| h.expires > t);
+        map.insert(
+            code.clone(),
+            Handoff {
+                site: site.to_string(),
+                nonce: nonce.to_string(),
+                user: user.to_string(),
+                from: from.to_string(),
+                expires: t + HANDOFF_TTL_SECS,
+            },
+        );
+        Ok(code)
+    }
+
+    /// The user and front session of `code`, if site `site` may redeem it now with `nonce`. A code
+    /// is gone after its first try, right or wrong.
+    pub fn redeem(&self, code: &str, site: &str, nonce: &str) -> Option<(String, String)> {
+        let h = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(code)?;
+        (h.site == site && matches(nonce, &h.nonce) && h.expires > now())
+            .then_some((h.user, h.from))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_panicked_holding_the_sessions_does_not_lock_out_the_rest() {
+        let dir = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let s = std::sync::Arc::new(Sessions::at(dir.join("sessions.json")));
+        let held = s.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = held.map.lock().unwrap();
+            panic!("a request panicked holding the lock");
+        })
+        .join();
+        assert_eq!(s.user("nope"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_handoff_code_is_single_use_for_its_own_site_and_browser_and_expires() {
+        let h = Handoffs::default();
+        let c = h.mint("ops", "n1", "alice", "front-1").unwrap();
+        assert_eq!(
+            h.redeem(&c, "ops", "n1"),
+            Some(("alice".into(), "front-1".into()))
+        );
+        assert_eq!(h.redeem(&c, "ops", "n1"), None, "a reused code");
+        // A code is refused on another site or from another browser, and is spent by the try.
+        for (site, nonce) in [("ops", "n1"), ("work", "n2"), ("work", "")] {
+            let c = h.mint("work", "n1", "alice", "front-1").unwrap();
+            assert_eq!(h.redeem(&c, site, nonce), None, "{site} {nonce}");
+            assert_eq!(h.redeem(&c, "work", "n1"), None, "spent by {site} {nonce}");
+        }
+        let c = h.mint("ops", "n1", "alice", "front-1").unwrap();
+        h.map.lock().unwrap().get_mut(&c).unwrap().expires = 1;
+        assert_eq!(h.redeem(&c, "ops", "n1"), None, "an expired code");
+        assert_eq!(h.redeem("nope", "ops", "n1"), None);
+    }
+
+    #[test]
+    fn a_handed_session_ends_with_the_front_one_and_none_starts_from_an_ended_one() {
+        let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
+        let s = Sessions::at(dir.join("sessions.json"));
+        let front = s.create("alice").unwrap();
+        s.map.lock().unwrap().get_mut(&front).unwrap().expires = now() + 5;
+        let ops = s.create_from("alice", Some(&front)).unwrap();
+        assert_eq!(s.map.lock().unwrap()[&ops].expires, now() + 5);
+        s.revoke(&front);
+        assert!(s.create_from("alice", Some(&front)).is_err());
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn signing_out_on_one_host_ends_that_browsers_sessions_on_every_host_only() {
+        let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
+        let s = Sessions::at(dir.join("sessions.json"));
+        let front = s.create("alice").unwrap();
+        let ops = s.create_from("alice", Some(&front)).unwrap();
+        let work = s.create_from("alice", Some(&front)).unwrap();
+        let phone = s.create("alice").unwrap();
+        let phone_ops = s.create_from("alice", Some(&phone)).unwrap();
+        s.revoke(&ops);
+        for gone in [&front, &ops, &work] {
+            assert_eq!(s.user(gone), None);
+        }
+        // Another browser's sign-in is its own.
+        for kept in [&phone, &phone_ops] {
+            assert_eq!(s.user(kept).as_deref(), Some("alice"));
+        }
+        s.revoke(&phone);
+        assert_eq!(s.user(&phone_ops), None);
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn a_private_file_is_0600_in_a_0700_dir_and_a_looser_old_one_is_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let top = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let (dir, file) = (top.join("agent-web"), top.join("agent-web/f.json"));
+        let mode = |p: &std::path::Path| fs::metadata(p).unwrap().permissions().mode() & 0o777;
+        write_private(&file, b"one").unwrap();
+        assert_eq!((mode(&dir), mode(&file)), (0o700, 0o600));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o644)).unwrap();
+        write_private(&file, b"two").unwrap();
+        assert_eq!(fs::read(&file).unwrap(), b"two");
+        assert_eq!(mode(&file), 0o600);
+        let _ = fs::remove_dir_all(top);
+    }
+
+    #[test]
+    fn private_writes_at_once_all_succeed_and_leave_one_whole_file() {
+        let dir = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let file = dir.join("f.json");
+        std::thread::scope(|s| {
+            for _ in 0..8 {
+                s.spawn(|| write_private(&file, &[b'x'; 48]).unwrap());
+            }
+        });
+        assert_eq!(fs::read(&file).unwrap(), [b'x'; 48]);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn next_path_keeps_a_path_on_this_site_and_sends_anything_else_home() {
@@ -433,8 +643,8 @@ mod tests {
 
     #[test]
     fn the_next_cookie_holds_only_a_checked_path() {
-        assert!(next_cookie("/widget/setup").starts_with("agent_web_next=/widget/setup;"));
-        assert!(next_cookie("//evil.com").starts_with("agent_web_next=/;"));
+        assert!(next_cookie("/widget/setup").starts_with("__Host-agent_web_next=/widget/setup;"));
+        assert!(next_cookie("//evil.com").starts_with("__Host-agent_web_next=/;"));
     }
 
     fn oauth() -> OAuth {
@@ -458,10 +668,13 @@ mod tests {
     #[test]
     fn reads_one_cookie_by_exact_name() {
         assert_eq!(
-            cookie(Some("a=1; agent_web=tok; b=2"), SESSION_COOKIE),
+            cookie(Some("a=1; __Host-agent_web=tok; b=2"), SESSION_COOKIE),
             Some("tok")
         );
-        assert_eq!(cookie(Some("agent_web_state=x"), SESSION_COOKIE), None);
+        assert_eq!(
+            cookie(Some("__Host-agent_web_state=x"), SESSION_COOKIE),
+            None
+        );
         assert_eq!(cookie(None, SESSION_COOKIE), None);
     }
 
@@ -473,7 +686,7 @@ mod tests {
 
     #[test]
     fn authorize_url_carries_state_and_callback() {
-        let u = oauth().authorize_url("st8");
+        let u = oauth().authorize_url("https://agents.example", "st8");
         assert!(u.starts_with("https://git.example/login/oauth/authorize?client_id=id-1"));
         assert!(u.contains("redirect_uri=https%3A%2F%2Fagents.example%2Foauth%2Fcallback"));
         assert!(u.ends_with("&state=st8"));

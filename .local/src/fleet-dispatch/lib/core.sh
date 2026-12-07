@@ -94,8 +94,6 @@ off_project() {
   ! dispatch_off_project "$DISPATCH_OFF_PROJECTS" "$1" || echo "no worker covers $1: it is on DISPATCH_OFF_PROJECTS, so its rows stay with the human"
 }
 
-repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" project_repo_path "$1"; }
-
 # in_repo_dir <cwd> <repo> -- rc 0 when cwd is that checkout or the root of one of its git worktrees, so
 # a start (cwd is the repo, wt new cuts the worktree) and a resume (cwd is the worktree the run left) pass
 # the same check. A subdirectory, another repo and an unreadable path are rc 1. The git probe only runs
@@ -113,8 +111,29 @@ in_repo_dir() {
   [ "$(realpath -m -- "$cc")" = "$(realpath -m -- "$rc")" ]
 }
 
-# pr_repo_dir <pr ref> <project> -> the checkout an item's PR merged into (so_pr_dir, on dispatch's map).
-pr_repo_dir() { PROJECT_MAP_FILE="$DISPATCH_PROJECT_MAP" so_pr_dir "$@"; }
+# pr_fj <item json> <pr ref> -> host/owner/repo when <pr ref> is a Forgejo PR, read as reap reads it (so_ref_forgejo
+# on the ref's checkout, or the project map's forgejo slug with none), else nothing. A brief that names gh for it
+# reads the GitHub mirror, whose same number is another PR (ar-6518).
+pr_fj() {
+  local fj
+  [[ "$2" == */*#* ]] || return 0
+  fj=$(so_ref_forgejo "$2" "$(so_pr_dir "$2" "$(jq -r '.project // ""' <<<"$1")")" 2>/dev/null) && printf '%s\n' "$fj" || true
+}
+
+# The brief wording for a Forgejo PR, <fj> host/owner/repo and <N> its number; the token always reaches curl on
+# its stdin, never its argv, where ps shows it.
+# fj_pr_read <fj> <N> -> the command that prints its title, body, state, head and base.
+fj_pr_read() {
+  printf '%s' "\`printf 'header = \"Authorization: token %s\"\\n' \"\$(forgejo-token)\" | curl -s -K - https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 | jq '{title, body, state, head: .head.ref, sha: .head.sha, base: .base.ref}'\`; the token goes in on curl's stdin, never its argv"
+}
+# fj_pr_checkout <fj> <N> -> how to check out its head branch to push to.
+fj_pr_checkout() {
+  printf '%s' "git fetch <remote> <head> && git worktree add ~/.worktrees/<repo>-<head> -b <head> <remote>/<head>, where <remote> is this checkout's remote on ${1%%/*} (git remote -v) and <head> is .head.ref from $(fj_pr_read "$1" "$2")"
+}
+# fj_pr_close <fj> <N> -> how to comment on it and close it.
+fj_pr_close() {
+  printf '%s' "through the Forgejo API, the token on curl's stdin as in the read: POST https://${1%%/*}/api/v1/repos/${1#*/}/issues/$2/comments with {\"body\": \"<reason>\"}, then PATCH https://${1%%/*}/api/v1/repos/${1#*/}/pulls/$2 with {\"state\": \"closed\"}"
+}
 
 # dispatch_event <action> <project> <text> [record flags...] -> this runner's start, reap, requeue or
 # rerun on the chain log; it has no queue item or session of its own, so it names itself. Its other
@@ -126,6 +145,42 @@ promote_event() { chain_event promote "$@" --by fleet-dispatch; }
 # (merged -> done), which the registry folds into the land stage.
 settle_event() { chain_event land settled "$@" --by fleet-dispatch; }
 
+# skip_event <project> <text> --id <row> | --item <slug> <gate id> [judge_call] -> the row or item waits on <gate id>,
+# one `skipped` event with the why "gate=<id>[ judge_call=<hex>]". Its callers write it on a change of gate only:
+# row_skips for rows, item_skip for items. An id not in DISPATCH_GATES, the closed list, is said and writes nothing.
+skip_event() {
+  local gate=$5 call=${6:-}
+  awk -F'\t' -v g="$gate" '!/^#/ && $1 == g { f = 1 } END { exit !f }' "$DISPATCH_GATES" 2>/dev/null ||
+    { say "skipped: gate $gate is not in $DISPATCH_GATES, no event for $4"; return 1; }
+  dispatch_event skipped "$1" "$2" "$3" "$4" --why "gate=$gate${call:+ judge_call=$call}"
+}
+
+# item_skip <item json> <gate id> -- the queued item waits on <gate id>: a skipped event when that is not the gate its
+# last one named (ITEM_SKIPS), so an item held pass after pass writes one event a gate. A dry run writes nothing.
+# The file is read at each call, not cached: a start (item_skip_clear) runs in its own process.
+item_skip() {
+  [ "${DRY:-0}" != 1 ] || return 0   # mechanism: DRY is a dry run's own mark, never a setting
+  local slug; slug=$(jq -r '.slug // ""' <<<"$1")
+  [ -n "$slug" ] || return 0
+  [ "$(awk -F'\t' -v s="$slug" '$1 == s { print $2 }' "$ITEM_SKIPS" 2>/dev/null)" != "$2" ] || return 0
+  skip_event "$(jq -r '.project // ""' <<<"$1")" "$(item_headline "$1")" --item "$slug" "$2" || return 0
+  item_skips_put "$slug" "$2"
+}
+# full_skip <queued items> <units gap> -- the fleet is full: the queue head waits on run units, or on the pace target.
+full_skip() {
+  local q=${1:-${NEXT_QUEUED-$(next_items --points)}}
+  [ -z "$q" ] || item_skip "$(head -n 1 <<<"$q")" "$([ "$2" -gt 0 ] && echo units || echo pace)"
+}
+# item_skip_clear <slug> -- the item started: a later hold is a new gate.
+item_skip_clear() { ! grep -q "^$1"$'\t' "$ITEM_SKIPS" 2>/dev/null || item_skips_put "$1"; }
+# item_skips_put <slug> [gate id] -- the slug's stamp set to <gate id>, or dropped with none. A stamp 30 days old goes:
+# its item ended, or it still waits on that gate and writes the event again.
+item_skips_put() {
+  mkdir -p "${ITEM_SKIPS%/*}" || return 0
+  { awk -F'\t' -v s="$1" -v cut="$(( $(date +%s) - 30 * 86400 ))" '$1 != s && $3 >= cut' "$ITEM_SKIPS" 2>/dev/null
+    [ -z "${2:-}" ] || printf '%s\t%s\t%s\n' "$1" "$2" "$(date +%s)"; } > "$ITEM_SKIPS.$$" && mv -f "$ITEM_SKIPS.$$" "$ITEM_SKIPS"
+}
+
 row_tier() { row_tier_set "$1" || return 1; echo "$TIER"; }
 
 load_kinds() {
@@ -133,8 +188,8 @@ load_kinds() {
   [ "$KINDS_LOADED" = 1 ] && return 0
   KINDS_LOADED=1
   [ -r "$DISPATCH_KINDS" ] || { say "no kind registry at $DISPATCH_KINDS: every kind ranks alike and dispatches"; return 0; }
-  # The file with each live kinds.<kind>.enabled setting laid over it; skip_exits reads KIND_ON, so a kind
-  # turned off by hand takes its exit in the same pass.
+  # The file with each live kinds.<kind>.enabled setting laid over it; fill and row-state read KIND_ON, so a
+  # kind turned off by hand moves its rows in the same pass.
   doc=$(settings_json_overlay kinds "$DISPATCH_KINDS") || exit "$EX_CONFIG"
   # "-" stands for empty, because read collapses empty tab fields; join, not @tsv, so a cleanup
   # pattern keeps its backslashes.
@@ -212,13 +267,29 @@ np() {
 # session_live <session> <server> [host] -- rc 1 only on evidence the tmux session is gone: tmux
 # says so, or its fleet worker left the roster, so nothing could ever answer for it (reap then reads
 # its PR). A worker that does not answer, or fails some other way, cannot tell, and cannot-tell is
-# live: every reader counts its units and reap leaves it be.
+# live: every reader counts its units and reap leaves it be. A worker session pass_room already asked is
+# answered from its SESSION_SNAP, so the counts of one room ask it once.
+declare -gA SESSION_SNAP=()
 session_live() {
   [ -n "${3:-}" ] || { tmux -L "$2" has-session -t "=$1" 2>/dev/null; return; }
+  [ -z "${SESSION_SNAP["$3|$2|$1"]+x}" ] || return "${SESSION_SNAP["$3|$2|$1"]}"
   fleet_hosts >/dev/null
   fleet_host "$3" >/dev/null || return 1
   fleet_host_run "$3" tmux -L "$2" has-session -t "=$1" 2>/dev/null
   [ $? -ne 1 ]
+}
+
+# no_inherit <command> [args...] -- run it with every descriptor past stderr closed. For a child that can outlive
+# this process, a tmux server above all: a server keeps the descriptors it was born with for its whole life, so one
+# that `wt new` started under the start lock (fd 7; a pass also holds .lock and .beside) held that lock until it died,
+# and every later start and kick waited DISPATCH_START_WAIT and failed (razer-laptop, 2026-12-05). store-sync's
+# --bg fork closes its descriptors the same way. ssh needs none: it closes them itself, so a ControlPersist master
+# holds no lock. <command> is an executable on PATH, never a function: the subshell execs it.
+no_inherit() {
+  (
+    for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    exec "$@"
+  )
 }
 
 # on_host <host> <command> [args...] -- run it on that fleet worker, or here when <host> is empty.
@@ -360,6 +431,10 @@ note_add() {
 # its first run after an ask's answer, its was: holding the requeue before the ask, ar-7078).
 note_head() { local n; n=$(jq -r '.note // ""' <<<"$1"); printf '%s\n' "${n%%; was: *}"; }
 
+# What settle_item's note says after `session <name>` when a session ended with no PR and did not close
+# its item (lib/settle.sh); reconcile_epics matches it (note_head) to queue that epic's verify again.
+REAP_DIED_NOTE=" ended before it closed the item"
+
 # item_board_row <item json> -> "<profile> <project> <lane> <key>", joined by the unit separator, of an
 # item with a row (agent-queue's `row`: its story, or the board row it was promoted from), else
 # nothing. Not a tab: read collapses runs of tabs, so the empty profile of a default-profile row
@@ -396,7 +471,7 @@ lease_guard() {
 # (origin's last path segment), else its checkout's basename; nothing for a notes-only project.
 item_repo() {
   local dir url
-  dir=$(repo_dir "$1"); [ -n "$dir" ] || return 0
+  dir=$(project_repo_path "$1"); [ -n "$dir" ] || return 0
   url=$(git -C "$dir" remote get-url origin 2>/dev/null) || url=$dir
   url=$(url_repo "$url"); url=${url##*/}   # owner/repo -> repo
   printf '%s' "${url##*:}"                 # an scp-form origin with no owner: host:repo
@@ -444,25 +519,6 @@ runnable() {
   jq -c 'select(.hold == null and (.mode // "") != "job") | . + {t: (.queued | try fromdateiso8601 catch null)}' <<<"$q"
 }
 
-# queue_headroom -> how many more items agent-queue's cap admits now (agent-queue admission): the most a
-# fill promotes, since an add over the cap is held and its row un-started again. Unreadable, it is no
-# limit here: agent-queue still holds each add past the cap.
-queue_headroom() {
-  agent-queue admission --json 2>/dev/null | jq -er 'if .on then ([.limit - .runnable, 0] | max) else 999999 end' 2>/dev/null || echo 999999
-}
-
-# low_water -> the runnable count the board tops the queue up to: DISPATCH_LOW_WATER, or agent-queue's cap
-# when that is lower, since admission holds every add past the cap. A water over the cap is never reached,
-# so the fill, the starved check and the under_low_water metric would read a queue full at its cap as
-# short (2026-12-01: DISPATCH_LOW_WATER 500 under a cap of 30). The cap is read as agent-queue's aq_cap reads it
-# (AGENT_QUEUE_CAP, else the setting queue.cap; 0 is no cap), not by `agent-queue admission`, which takes 0.8s
-# against 0.04s and held CI shards past their 10 minutes. Unreadable or 0, it is DISPATCH_LOW_WATER.
-low_water() {
-  local cap
-  cap=${AGENT_QUEUE_CAP:-$(settings get queue.cap 2>/dev/null)}
-  if [[ "$cap" =~ ^[0-9]+$ ]] && [ "$cap" -gt 0 ] && [ "$cap" -lt "$DISPATCH_LOW_WATER" ]; then echo "$cap"; else echo "$DISPATCH_LOW_WATER"; fi
-}
-
 # usage [lines] -- the header of the fleet-dispatch script up to its second bare # line (its verbs, one a line), cut to
 # the first `lines`: --help prints all of it, an error path the first 19 as before.
 usage() { sed -n -e '2,3p' -e '4,/^#$/{/^#$/!p}' "$SPLIT_DIR/fleet-dispatch" | sed -n "1,${1:-999}p"; }
@@ -473,7 +529,7 @@ main() {
   case "${1:-}" in
     run) run_args "${@:2}" || return $(($? == 2 ? 2 : 0)); lease_guard "$1" || return $(($? == 2)) ;;   # flags first (--help answers on any machine); another holder is no fault, a lease no remote can say is
     kick) lease_guard "$1" || return $(($? == 2)) ;;   # the kick unit and the pass share the lease, and its rcs
-    reap | start | fill | promote | pull-after | exits | drain | adopt-prs) lease_guard "$1" || return 1 ;;
+    reap | start | fill | promote | pull-after | route | adopt-prs) lease_guard "$1" || return 1 ;;
   esac
   case "${1:-}" in
     run)
@@ -482,14 +538,14 @@ main() {
       local ran=$PASS_TIMES   # empty when the pass lost the lock (a NOOP) or left before the gates
       pass_mark "rest (${STARTED:-0} started)"
       # After the pass, under its lock: a canary its source holds goes back to its lane (held_return). What stays queued behind another red says so (outside_mark).
-      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }
-      pass_mark share
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || { held_return; outside_mark; }; pass_mark share
+      [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || exits_pass; pass_mark route   # after the starts (exits_pass)
       # A stranded PR no item names gets one, once for each probe of the watch that lists them (adopt_due).
       [ "$DRY" = 1 ] || ! flock -n 9 2>/dev/null || stage_held promote >/dev/null || ! adopt_due || cmd_adopt_prs >/dev/null || true
       pass_mark adopt
       # Past its starts: a kick may start beside the rest of this pass (beside_open).
       local past=''
-      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_mark && past=1; fi
+      if [ "$DRY" != 1 ] && flock -n 9 2>/dev/null; then beside_reopen && past=1; fi
       # The judge after the pass, so no start waits on a model call: inside the fill alone it ran only on
       # passes that reached the board, and on 2026-11-23 a flapping k3s red and the load gate left 1,855
       # rows unjudged. A pass whose fill judged already does not judge again (judge_once). Whatever held its starts, the queue is topped up to the low water first (top_up_fill).
@@ -510,16 +566,15 @@ main() {
     suggest) shift; if [ "${1:-}" = --write ]; then candidates_write; else cmd_suggest "$@"; fi ;;
     fill) shift; cmd_fill "$@" ;;
     promote) shift; cmd_promote "$@" ;;
-    pull-after) shift; PULL=after cmd_pull_after "$@" ;;
+    pull-after) shift; cmd_pull_after "$@" ;;
     row-tries) shift; cmd_row_tries "$@" ;;
     report) cmd_report ;;
     verdicts) cmd_verdicts ;;
-    exits) shift; skip_exits "$@" ;; drain) shift; cmd_drain "$@" ;;   # one line: main() is at its shape-grow limit
-    stale) shift; ask_stale_skips "$@" ;;
+    route) shift; cmd_route "$@" ;;
     reap) cmd_reap ;;
     starved) cmd_starved ;;
     sprint-stalled) cmd_sprint_stalled ;;
-    requested-stalled) cmd_requested_stalled ;;
+    requested-stalled) cmd_requested_stalled ;; row-state) shift; cmd_row_state "$@" ;;   # one line: main() is at its shape-grow limit
     stats) shift; dispatch_stats "$@" ;;
     stopped) shift; cmd_stopped "$@" ;;
     start) shift; cmd_start "$@" ;;

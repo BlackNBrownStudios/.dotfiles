@@ -26,7 +26,10 @@ cat > "$NOTES_FIXTURE/queue.stdin"
 echo "queued demo-slug -> /queue/demo-slug.md"
 EOF
   chmod +x "$SANDBOX/bin/agent-queue"
-  cp "$AR" "$SANDBOX/bin/agent-request"   # nvim finds it on PATH; copied, never linked
+  # nvim finds it on PATH. A stub that execs the real CLI, never a copy: store_dir --write answers
+  # only the file the registry names as the requests store's writer.
+  printf '#!/usr/bin/env bash\nexec %q "$@"\n' "$AR" > "$SANDBOX/bin/agent-request"
+  chmod +x "$SANDBOX/bin/agent-request"
   cd "$REPO"
 }
 
@@ -72,13 +75,13 @@ pane_row() { # <cwd> <pane> [status]
   assert [ "$(find "$HOME/.agent/requests/repo/sent" -name 'repo-*.md' | wc -l)" -eq 1 ]
 }
 
-@test "send --queue at the queue cap archives the draft: its words wait on a board row" {
+@test "send --queue the board takes instead archives the draft: its words wait on a board row" {
   two_notes
   sed -i 's/^\[ -f "\$NOTES_FIXTURE\/queue.fail" \] && exit 1$/[ -f "$NOTES_FIXTURE\/queue.fail" ] \&\& exit 1\n[ -f "$NOTES_FIXTURE\/queue.held" ] \&\& exit 5/' "$SANDBOX/bin/agent-queue"
   touch "$NOTES_FIXTURE/queue.held"
   run "$AR" send --queue
   assert_success
-  assert_output --partial 'the queue is at its cap'
+  assert_output --partial 'the board took the request'
   assert [ ! -f "$("$AR" path)" ]
 }
 

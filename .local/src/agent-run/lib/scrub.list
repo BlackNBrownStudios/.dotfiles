@@ -104,12 +104,10 @@ CLAUDE_CODE_ENHANCED              # in tests/unit/claude_telemetry.bats:24
 LLM_MAXTOK                        # token budget, not a destination
 LLM_MAXTOK_REWRITE
 OPENCODE_DATA_DIR
-OPENCODE_AGENTS_DIR               # asset locations for the binks-fork sync tooling,
+OPENCODE_AGENTS_DIR               # asset locations for the lazer-opencode managed assets,
 OPENCODE_COMMANDS_DIR             # all of which describe WHERE FILES ARE, never
 OPENCODE_MANAGED_ASSETS_DIR       # which provider or model answers
 OPENCODE_STAGE_PATH
 OPENCODE_UPDATER_AGENT_FILE
 OPENCODE_UPDATE_COMMAND_FILE
 OPENCODE_EXPERT_AGENT_FILE
-OPENCODE_BINKS_DIR
-OPENCODE_BINKS_BIN

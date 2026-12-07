@@ -157,8 +157,8 @@ pub async fn register(
     Query(q): Query<WidgetQuery>,
     body: Bytes,
 ) -> Response {
-    if widget::opens(&s, &headers, q.t.as_deref()) != Some(true) {
-        return widget::refused();
+    if let Some(refused) = widget::key_refused(&s, &headers, q.t.as_deref()) {
+        return refused;
     }
     let Ok(reg) = serde_json::from_slice::<Reg>(&body) else {
         return (
@@ -201,8 +201,8 @@ pub async fn send(
     headers: HeaderMap,
     Query(q): Query<WidgetQuery>,
 ) -> Response {
-    if widget::opens(&s, &headers, q.t.as_deref()) != Some(true) {
-        return widget::refused();
+    if let Some(refused) = widget::key_refused(&s, &headers, q.t.as_deref()) {
+        return refused;
     }
     s.push.poke.notify_one();
     StatusCode::ACCEPTED.into_response()

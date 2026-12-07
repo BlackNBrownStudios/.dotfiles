@@ -1,35 +1,61 @@
 "use strict";
-// The Intake panel under Daily's outbox box: one row per line waiting in the outbox and in each
-// project's `## Inbox`, with the answer a triage dry run kept for it (hub_core::intake_review,
-// served by GET /api/outbox/review). Every button is a row of the action table, so the page writes
-// nothing itself: Propose is `intake-propose` (the dry run that keeps answers), File as, Dup of and
-// Skip change a kept answer (`intake-change`), Apply files the approved ones (`intake-apply`), and
-// Move and Drop route an outbox line (`outbox-move`, `outbox-drop`, `notes outbox move|drop`).
-// A line with no kept answer changes only after Propose keeps one; a line of a project switched
-// `#inbox/off` shows with no actions, since no dry run or apply reads it.
+// The inbox's panel on Flow (`#flow/inbox`, queue.js draws it under the rail when the inbox is
+// picked): one row per line waiting in the outbox and in each project's `## Inbox`, the lines the
+// rail counts (notes-cli `board --json` `inbox`), with who put it there, how long it has waited,
+// why it is held and the answer a triage dry run kept for it (hub_core::intake_review). It is the
+// shared table (tblTab, view keys under `i`): GET /api/outbox/review narrows the review agent-web
+// keeps in its event cache and sends the page of rows with their summary. Every button is a row of the action table, so the page writes nothing
+// itself: Propose is `intake-propose` (the dry run that keeps answers), File as, Dup of and Skip
+// change a kept answer (`intake-change`), To sheet sets it to file the line on the human's sheet
+// (`intake-change` with lane human, QUEUE.md's `to-sheet` exit), Apply files the approved ones
+// (`intake-apply`), Move routes an outbox line (`outbox-move`, `notes outbox move`), and Drop takes
+// any line out filing nothing: an outbox line by `outbox-drop` (`notes outbox drop`), a project's
+// line by `inbox-drop` (`notes ptask <p> --exact file --skip`, from its sheet's lane). Each project with lines or switched off carries its `#inbox/off`
+// switch, posted to /api/settings/project, the writer Settings uses. A line with no kept answer
+// changes only after Propose keeps one; a line no dry run or apply reads (its project switched off,
+// or on an agent sheet) shows with Drop alone and says why.
 
-// The quiet wait before a pushed outbox event re-reads the review: a UI debounce, not a poll. The
-// box autosaves every 1.5s while typing and each save is an event, and one read runs every reader.
+// The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
+// autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
+// the server's copy (outbox.rs REVIEW_KINDS), plus resync; change both together.
 const TRI_EVENT_IDLE_MS = 5000;
+// The columns drawn, by the summary's keys (hub_core::intake_review `Row for Line`); `lane` is
+// not drawn, so its facet sits in the bar. The approve box leads the line, the buttons follow the answer.
+const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], since: ["age", "n"], held: ["why held"], answer: ["kept answer"] };
 
-const tri = { data: null, err: null, approved: new Set(), busy: "", said: null, built: false, timer: null };
+// The inbox is a table on the shared table (table.js `tblTab`, docs/dashboards.md rule 7): the
+// server applies the view under the `i` keys (`iq is isort idir ipg`) and sends one page with its
+// summary, so search, `key:value` filters, the facets, sort, state tiles and the pager are the
+// same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
+// so a filter or a page change keeps them; `busy` names the action running.
+const tri = tblTab({
+  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review",
+  hint: "search, or project:dotfiles source:red -lane:agent",
+  shown: () => st.tab === "flow" && !!$("q-inbox"),
+  state: { approved: new Set(), busy: "", said: null, built: false, timer: null },
+  got: () => triKeep(),
+  wrap: (h) => `<div data-tbl="i">${h}</div>`,
+  head: () => triHead(tri.data), body: () => triBody(tri.data),
+  render: () => triRender(),
+});
 
-// The approvals the page holds: only lines still waiting with a kept answer stay approved.
+// The approvals the page holds: only lines still waiting with a kept answer stay approved, by
+// the server's `live`, every such line whether this view shows it or not.
 function triKeep() {
-  const live = new Set((tri.data?.lines || []).filter((l) => l.hash && !l.off).map((l) => l.hash));
+  const live = new Set(tri.data?.live || []);
   for (const h of [...tri.approved]) if (!live.has(h)) tri.approved.delete(h);
 }
 
-const triRead = coalesce(async () => {
-  try { tri.data = await api("/api/outbox/review"); tri.err = null; } catch (e) { tri.err = e.message; }
-  triKeep();
-  triRender();
-});
+const triRead = () => tri.refresh();
+const triRows = () => tri.data?.rows || [];
 
-const triSource = (l) => (l.from === "outbox" ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
+// An outbox line has no sheet lane; a project's line names the sheet it waits on (hub_core
+// intake_review `lane`), so a project that happens to be named `outbox` is still a project.
+const triOutbox = (l) => l.lane == null;
+const triFrom = (l) => (triOutbox(l) ? `<span class="muted">outbox</span>` : `<a class="wl" href="${hrefTo("project", l.from)}">${esc(l.from)}</a>`);
 
 function triLine(l, i, opts) {
-  const says = l.off ? `inbox off: no sweep reads ${l.from}` : l.says || "no kept answer yet: Propose keeps one";
+  const says = l.off ? `${l.held || "inbox off"}: no sweep reads it` : l.says || "no kept answer yet: Propose keeps one";
   const can = !l.off && !tri.busy;
   const kept = can && l.hash;
   const dis = (on) => (on ? "" : " disabled");
@@ -38,36 +64,61 @@ function triLine(l, i, opts) {
     `<button type="button" class="btn sm" data-t="file" data-i="${i}"${dis(kept)}>File as...</button>`,
     `<button type="button" class="btn sm" data-t="dup" data-i="${i}"${dis(kept)}>Dup of...</button>`,
     `<button type="button" class="btn sm" data-t="skip" data-i="${i}"${dis(kept)}>Skip: why</button>`,
+    `<button type="button" class="btn sm" data-t="sheet" data-i="${i}"${dis(kept)}>To sheet</button>`,
   ];
-  // `notes outbox move|drop` take outbox lines; a project's inbox line moves on its board.
-  if (l.from === "outbox") {
+  // `notes outbox move` takes outbox lines; a project's inbox line moves on its board. Drop needs no
+  // sweep, so it works on every line, one switched off or on an agent sheet too.
+  if (triOutbox(l)) {
     acts.push(`<select class="sm" data-t="move" data-i="${i}" aria-label="move to"${dis(can)}><option value="">Move to...</option>${opts}</select>`);
-    acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(can)}>Drop</button>`);
   }
-  return { cells: [box, rec2(esc(l.text), l.raw, esc(says), says), triSource(l), acts.join(" ")], cls: l.off ? "muted" : "" };
+  acts.push(`<button type="button" class="btn sm" data-t="drop" data-i="${i}"${dis(!tri.busy)}>Drop</button>`);
+  const age = l.since != null ? ago(l.since) : "-";
+  const held = l.held ? `<span class="warn">${esc(l.held)}</span>` : "";
+  const cells = [`${box} ${esc(l.text)}`, triFrom(l), esc(l.source || ""), age, held, `<div class="muted">${esc(says)}</div><div class="cline">${acts.join(" ")}</div>`];
+  return `<tr${l.off ? ' class="muted"' : ""}>${cells.map((c) => `<td>${c}</td>`).join("")}</tr>`;
 }
 
+function triBody(d) {
+  const rows = d?.rows || [];
+  if (!rows.length) return tblEmpty(d.table, "Nothing waits in the outbox or a project's inbox.");
+  const opts = (d.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
+  return tblPanel(tblHead(d.table, TRI_COLS), rows.map((l, i) => triLine(l, i, opts)));
+}
+
+// A project's `#inbox/off` switch: its state, a click flips it.
+function triSwitch(b) {
+  const key = `${b.profile}/${b.project}`, to = b.off ? "on" : "off";
+  return `<button type="button" class="btn sm" data-t="inbox" data-p="${esc(key)}" data-v="${to}" title="${esc(b.project)} inbox ${b.off ? "off" : "on"}: click for ${to}"${tri.busy ? " disabled" : ""}>` +
+    `${esc(b.project)} ${b.off ? `<span class="warn">off</span>` : "on"}</button>`;
+}
+
+// Over the bar: the runner, Propose and Apply, each project's switch, what the review could not
+// read and what the last action said.
 function triHead(d) {
   const runner = d && d.runner_on != null ? (d.runner_on ? "on" : "off") : NOT_READ;
-  const off = [...new Set((d?.lines || []).filter((l) => l.off).map((l) => l.from))];
   const n = tri.approved.size;
   const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${on && !tri.busy ? "" : " disabled"}>${esc(label)}</button>`;
-  return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}` +
-    `${off.length ? `; inbox off: ${esc(off.join(", "))}` : ""}; switches in <a class="wl" href="${hrefTo("section", "settings/intake")}">Settings</a></span> ` +
-    `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>`;
+  const sw = (d?.inboxes || []).map(triSwitch).join(" ");
+  // A failed re-read over kept rows is tblTab's stale part; these are the parts the review could not read.
+  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${e}`));
+  const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
+  return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}</span> ` +
+    `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>` +
+    (sw ? `<div class="cline"><span class="muted">#inbox/off:</span> ${sw} <span class="muted">every project in <a class="wl" href="${hrefTo("section", "flow/gates")}">Flow, intake</a></span></div>` : "") +
+    errs + said;
 }
 
+// The panel's html: queue.js puts it under the rail, and triRender repaints it in place.
+function triHtml() {
+  return tri.data ? tri.html() : readPanel(tri.err, "Reading the waiting lines...");
+}
+
+// A read repaints the panel alone, so the queue's search box and a reply half typed in an answer
+// card are left as they are; with focus in the inbox's own bar, only around it.
 function triRender() {
-  const el = $("o-intake");
-  if (!el) return;
-  const d = tri.data;
-  const lines = d?.lines || [];
-  const opts = (d?.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-  const errs = [tri.err, ...(d?.errors || []).map((e) => `${NOT_READ}: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
-  const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
-  const body = !d ? `<div class="muted">Reading the waiting lines...</div>`
-    : lines.length ? tblRec(lines.map((l, i) => triLine(l, i, opts)), "o-intake") : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
-  el.innerHTML = secHead("outbox-intake", "Intake", d ? lines.length : null) + triHead(d) + errs + said + body;
+  const el = $("q-inbox");
+  if (!el || tri.repaint()) return;
+  paint(el, triHtml());
 }
 
 // One action-table row, after `ask` when the row asks first (actRun); then reads the review again
@@ -79,6 +130,19 @@ async function triRun(name, params, ask) {
     const r = await actRun(name, params, ask);
     if (r) tri.said = { ok: true, text: String(r.output || "").trim().split("\n").pop() || `${name}: done.` };
   } catch (e) { tri.said = { ok: false, text: e.message }; }
+  tri.busy = "";
+  await triRead();
+}
+
+// A project's inbox switched through Settings' writer, `notes projects` under it; then a read.
+async function triSet(key, value) {
+  const [profile, name] = key.split("/");
+  tri.busy = "inbox"; tri.said = null;
+  triRender();
+  try {
+    await post("/api/settings/project", { profile, name, field: "inbox", value });
+    tri.said = { ok: true, text: `${name} inbox ${value}.` };
+  } catch (e) { tri.said = { ok: false, text: `${name} inbox: ${e.message}` }; }
   tri.busy = "";
   await triRead();
 }
@@ -99,23 +163,29 @@ const TRI_ACTS = {
     const why = (prompt("Skip it: why?") || "").trim();
     return why ? ["intake-change", { target: l.hash, action: "skip", why }] : null;
   },
+  // Filed as it reads on the human's sheet once applied; a changed answer asks nothing.
+  sheet: (l) => ["intake-change", { target: l.hash, action: "file", lane: "human" }],
   drop(l) {
     // The prompt is the drop's one ask: OK with no words drops it with no why.
-    const why = prompt(`Drop "${l.text}" from the outbox? Why (optional):`, "");
+    const where = triOutbox(l) ? "the outbox" : `${l.from}'s inbox`;
+    const why = prompt(`Drop "${l.text}" from ${where}? Why (optional):`, "");
     if (why == null) return null;
-    return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
+    if (triOutbox(l)) return ["outbox-drop", { target: l.raw, why: why.trim(), confirm: true }];
+    return ["inbox-drop", { target: l.raw, project: l.from, lane: l.lane || "", why: why.trim(), confirm: true }];
   },
 };
 
+// The listeners sit on the Flow tab, since a redraw of its table replaces the panel.
 function triClick(e) {
-  const b = e.target.closest("[data-t]");
+  const b = e.target.closest("#q-inbox [data-t]");
   if (!b || b.disabled || tri.busy || b.tagName === "SELECT") return;
-  const t = b.dataset.t, l = tri.data?.lines[Number(b.dataset.i)];
+  const t = b.dataset.t, l = triRows()[Number(b.dataset.i)];
   if (t === "approve") {
     if (l?.hash) b.checked ? tri.approved.add(l.hash) : tri.approved.delete(l.hash);
     triRender();
     return;
   }
+  if (t === "inbox") return triSet(b.dataset.p, b.dataset.v);
   if (t === "propose") return triRun("intake-propose", {}, "Propose: run a triage dry run over every waiting line and keep its answers?");
   if (t === "apply") {
     const only = [...tri.approved];
@@ -126,24 +196,27 @@ function triClick(e) {
 }
 
 function triChange(e) {
-  const s = e.target.closest("select[data-t='move']");
+  const s = e.target.closest("#q-inbox select[data-t='move']");
   if (!s || !s.value || tri.busy) return;
-  const l = tri.data?.lines[Number(s.dataset.i)], to = s.value;
+  const l = triRows()[Number(s.dataset.i)], to = s.value;
   s.value = "";
   if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${l.text}" to ${to}'s inbox?`);
 }
 
-// outbox.js draws the box once and calls these: show on every open (a read now), onEvent on its
-// pushed kinds (a read once they go quiet).
+// queue.js calls these: html under the rail, show when the inbox is picked (a read now), onEvent
+// on the kinds that move a waiting line or a switch (a read once they go quiet).
 const TRIAGE = {
+  html: () => `<div id="q-inbox">${triHtml()}</div>`,
   show() {
     if (!tri.built) {
       tri.built = true;
-      $("o-intake").addEventListener("click", triClick);
-      $("o-intake").addEventListener("change", triChange);
+      $("flow").addEventListener("click", triClick);
+      $("flow").addEventListener("change", triChange);
     }
-    triRender();
     triRead();
   },
-  onEvent() { clearTimeout(tri.timer); tri.timer = setTimeout(triRead, TRI_EVENT_IDLE_MS); },
+  onEvent(ev) {
+    if (ev.kind !== "outbox" && ev.kind !== "settings" && ev.kind !== "resync") return;
+    clearTimeout(tri.timer); tri.timer = setTimeout(triRead, TRI_EVENT_IDLE_MS);
+  },
 };

@@ -15,6 +15,8 @@ mod gate;
 mod hand;
 #[path = "ptask_writer/ingest.rs"]
 mod ingest;
+#[path = "ptask_writer/ready.rs"]
+mod ready;
 use caller::as_writer;
 
 struct Home(PathBuf);
@@ -109,13 +111,18 @@ impl Home {
     /// `project-stage-check` on this HOME's PATH: `--list --json` prints `json`, or exits 2 as
     /// for an unknown project when `json` is None.
     fn systems(&self, json: Option<&str>) {
-        let bin = self.0.join("bin");
-        fs::create_dir_all(&bin).unwrap();
         let body = match json {
             Some(j) => format!("#!/bin/sh\ncat <<'JSON'\n{j}\nJSON\n"),
             None => "#!/bin/sh\necho 'unknown project' >&2\nexit 2\n".to_string(),
         };
-        let stub = bin.join("project-stage-check");
+        self.stub("project-stage-check", &body);
+    }
+
+    /// An executable `name` on this HOME's PATH that runs the shell script `body`.
+    fn stub(&self, name: &str, body: &str) {
+        let bin = self.0.join("bin");
+        fs::create_dir_all(&bin).unwrap();
+        let stub = bin.join(name);
         fs::write(&stub, body).unwrap();
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&stub, fs::Permissions::from_mode(0o755)).unwrap();
@@ -125,7 +132,16 @@ impl Home {
         fs::read_to_string(self.0.join("notes/projects/current/demo/README.md")).unwrap()
     }
 
+    /// `notes <args>` as this HOME's person runs it; an agent row it adds carries [`GOAL`] and
+    /// [`CHECK`] ([`briefed`]), so it passes the board's ready check.
     fn cmd(&self, args: &[&str]) -> Command {
+        let mut args = args.to_vec();
+        briefed(&mut args);
+        self.bare_cmd(&args)
+    }
+
+    /// [`Home::cmd`] with the arguments as given: an agent row it adds has only its own brief.
+    fn bare_cmd(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_notes"));
         c.args(args)
             .env("HOME", &self.0)
@@ -251,6 +267,20 @@ fn agent(h: &Home, verb: &[&str]) -> Output {
     h.run(&args)
 }
 
+/// The brief every agent row these tests add carries ([`Home::cmd`]), so it passes the board's
+/// ready check; `ready.rs` adds rows without one through [`Home::bare_cmd`].
+const GOAL: &str = "goal: the menu opens at once";
+const CHECK: &str = "check: the menu test passes";
+
+/// `args` with [`GOAL`] and [`CHECK`] as detail lines when they add an agent row that names no
+/// goal of its own.
+fn briefed(args: &mut Vec<&str>) {
+    let adds = args.contains(&"add") && args.contains(&"--agent");
+    if adds && !args.iter().any(|a| a.starts_with("goal: ")) {
+        args.extend(["--detail", GOAL, "--detail", CHECK]);
+    }
+}
+
 fn ok(o: &Output) {
     assert!(
         o.status.success(),
@@ -352,7 +382,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
     assert_eq!(untyped.status.code(), Some(1));
     assert_eq!(h.board(), before, "a refused add writes nothing");
 
-    // No size: the nightly `agentctl-inbox-triage --backlog --size` pass scores it.
+    // No size: the row is left unsized.
     ok(&agent(
         &h,
         &["add", "fix(ui): the pause menu flickers on resume"],
@@ -408,7 +438,7 @@ fn the_agent_board_refuses_untyped_and_near_duplicate_rows_and_takes_an_unsized_
     );
     assert_eq!(
         ids(&h.board()),
-        ["dm-2", "dm-1"],
+        ["dm-1", "dm-2"], // the fix dm-1 ranks above the same-priority feat dm-2 (hc-1703)
         "the refused add wrote nothing"
     );
 }
@@ -474,8 +504,11 @@ fn edit_text_keeps_the_rows_size_and_points_tags() {
         &h,
         &["add", "fix(ui): menu flickers #size/s #pts/2"],
     ));
-    // A tag other than the sizing is what --text types: leaving #plan out clears it.
-    ok(&agent(&h, &["add", "fix(ui): sound lags #plan #size/m"]));
+    // A tag other than the sizing is what --text types: leaving #plan out clears it. The board's
+    // door takes no `#plan` row, so the tag goes on once the row is there.
+    ok(&agent(&h, &["add", "fix(ui): sound lags #size/m"]));
+    ok(&agent(&h, &["tag", "--add", "plan", "sound lags"]));
+    assert!(h.board().contains("#plan"), "{}", h.board());
     ok(&agent(
         &h,
         &["edit", "dm-2", "--text", "fix(ui): sound is late"],
@@ -839,53 +872,12 @@ fn closing_an_epics_last_leaf_leaves_the_epic_open_and_files_no_row() {
     );
 }
 
+/// The playtest lane is gone (2026-12-01): no `--playtest` flag reads or closes a check.
 #[test]
-fn playtest_add_is_refused_and_done_and_drop_still_close_a_check() {
+fn ptask_has_no_playtest_flag() {
     let h = Home::new("playtest");
-    let pt = |verb: &[&str]| {
-        let mut args = vec!["ptask", "demo", "--playtest"];
-        args.extend_from_slice(verb);
-        h.run(&args)
-    };
-    // the lane is retired (2026-12-01): nothing adds a check, so the sheet is seeded by hand
-    let file = h.0.join("notes/projects/current/demo/playtest.md");
-    fs::create_dir_all(file.parent().unwrap()).unwrap();
-    let seeded = "# Playtest\n\n## General\n### PR 7\n- [ ] lobby: two pads join: both spawn <!-- pr:7 -->\n\n### No PR\n- [ ] menu: back exits: you land on the title\n";
-    fs::write(&file, seeded).unwrap();
-    let o = pt(&["add", "arena: throw: the ball arcs"]);
-    assert!(!o.status.success(), "add is refused");
-    assert!(String::from_utf8_lossy(&o.stderr).contains("list, done and drop only"));
-    assert_eq!(
-        fs::read_to_string(&file).unwrap(),
-        seeded,
-        "add wrote nothing"
-    );
-
-    // A tick is dated and stays in Done; the nightly sweep rolls off only what the window drops.
-    ok(&pt(&["done", "lobby", "--unverified", "played it"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    let done = laid.find("### Done").expect("a Done section");
-    let row = laid.find("- [x] lobby").expect("the ticked check");
-    assert!(row > done && laid[row..].contains("done:"), "{laid}");
-    ok(&pt(&[
-        "drop",
-        "menu",
-        "--why",
-        "superseded by the arena check",
-    ]));
-    ok(&h.run(&["projects", "--sweep"]));
-    let laid = fs::read_to_string(&file).unwrap();
-    assert!(laid.contains("- [x] lobby"), "kept in the window:\n{laid}");
-    assert!(
-        !laid.contains("menu: back"),
-        "a dropped check rolls off:\n{laid}"
-    );
-    let note = fs::read_to_string(h.0.join("notes/projects/current/demo/agent/versions/v0.1.0.md"))
-        .unwrap();
-    assert!(
-        note.contains("## Playtest done: General\n- [x] menu: back exits"),
-        "{note}"
-    );
+    let o = h.run(&["ptask", "demo", "--playtest", "list"]);
+    assert!(!o.status.success(), "--playtest is refused");
 }
 
 /// A real plan brief: a paragraph break, a nested list, a fenced block with its own indent.
@@ -943,13 +935,13 @@ fn a_brief_round_trips_through_add_edit_and_board_json_byte_for_byte() {
     ));
     ok(&h.run(&["ptask", "demo", "--agent", "sweep"]));
     assert_eq!(board_details(&h, "dm-1").join("\n"), want, "{}", h.board());
-    assert!(board_details(&h, "dm-2").is_empty());
+    assert_eq!(board_details(&h, "dm-2"), [GOAL, CHECK], "{}", h.board());
 }
 
 #[test]
 fn edit_brief_replaces_the_brief_and_a_checklist_in_it_files_no_row() {
     let h = Home::new("brief-replace");
-    let checklist = "goal: x\n\n## Phases\n- [ ] P1 one\n- [x] P2 two";
+    let checklist = "goal: x\ncheck: y\n\n## Phases\n- [ ] P1 one\n- [x] P2 two";
     ok(&agent(
         &h,
         &[
@@ -1275,7 +1267,7 @@ fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files
     );
     assert_eq!(o.status.code(), Some(4));
     assert!(!h.sheet().contains("epic(stage)"), "{}", h.sheet());
-    // The ingest runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
+    // The intake runner files an epic on the human sheet; NEGATIVE CONTROL: on the board, refused.
     let plan = [("AGENTCTL_NAME", "inbox-plan")];
     ok(&add_human(&h, &plan, "epic(stage): beta to standard"));
     assert!(
@@ -1288,6 +1280,59 @@ fn a_sessions_raw_words_wait_in_the_sheet_inbox_and_only_the_ingest_runner_files
             .status
             .code(),
         Some(1)
+    );
+}
+
+#[test]
+fn board_json_counts_what_waits_once_the_outbox_plus_every_sheet_inbox() {
+    let h = Home::new("one-inbox-count");
+    let sess = ("AGENT_QUEUE_ITEM", "abcdef01");
+    ok(&add_human(&h, &[sess], "the menu flickers"));
+    ok(&h.run(&["outbox", "add", "the shop closes at nine"]));
+    ok(&h.run(&["outbox", "add", "the shop closes at nine"]));
+    let out = h.run(&["board", "--json"]);
+    ok(&out);
+    let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+    let w = &v["inbox"];
+    assert_eq!(
+        (
+            w["total"].as_u64(),
+            w["outbox"].as_u64(),
+            w["sheets"].as_u64()
+        ),
+        (Some(2), Some(1), Some(1)),
+        "a text filed twice waits once; {w}"
+    );
+    let lines = w["lines"].as_array().expect("lines");
+    assert_eq!(lines.len(), 2, "every counted line is listed: {w}");
+    let sheet = lines
+        .iter()
+        .find(|l| l["source"] == "sheet")
+        .expect("sheet line");
+    assert_eq!(
+        (sheet["project"].as_str(), sheet["text"].as_str()),
+        (Some("demo"), Some("the menu flickers"))
+    );
+    let outbox = lines
+        .iter()
+        .find(|l| l["source"] == "outbox")
+        .expect("outbox line");
+    assert_eq!(
+        outbox["raw"].as_str(),
+        Some("- [ ] the shop closes at nine"),
+        "a line carries its raw form, the name `notes outbox drop` takes"
+    );
+    assert_eq!(w["projects"][0]["count"], 1);
+    let projects = v["projects"].as_array().expect("projects");
+    let inbox: u64 = projects.iter().filter_map(|p| p["inbox"].as_u64()).sum();
+    assert_eq!(
+        inbox,
+        w["sheets"].as_u64().unwrap(),
+        "the per-project count is the sheets' share of the total"
+    );
+    assert_eq!(
+        v["totals"]["backlog"], 0,
+        "no agent row, so nothing in the backlog"
     );
 }
 
@@ -1323,6 +1368,10 @@ fn any_runner_or_a_session_that_inherited_a_runner_name_is_inboxed() {
 
 /// A session the human opened: `CLAUDE_CODE_SESSION_ID` with no queue item or runner.
 const HAND: (&str, &str) = ("CLAUDE_CODE_SESSION_ID", "abcdef0123456789");
+
+/// inbox-triage switched off (the agentctl stub's answer, `support/caller.rs`): an automated
+/// writer files its own row through the gate and the cap instead of waiting in the outbox.
+const TRIAGE_OFF: (&str, &str) = ("NOTES_TEST_TRIAGE", "1");
 
 /// [`add_as`] on the human lane, where an epic lives.
 fn add_human(h: &Home, env: &[(&str, &str)], text: &str) -> Output {

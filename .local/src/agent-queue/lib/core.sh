@@ -288,3 +288,23 @@ takes_resolve() {
 word_list() {
   printf '%s' "$1" | tr ',' ' ' | awk '{ for (i = 1; i <= NF; i++) if (!seen[$i]++) o = o (o == "" ? "" : " ") $i } END { print o }'
 }
+
+# pr_list <value> -> word_list with each forge PR URL (https://<host>/<owner>/<repo>/pull/<n>, or Forgejo's
+# /pulls/<n>) written <owner>/<repo>#<n>, the one form `pr:` and `open_pr:` store: front_sync, agent-land
+# and reap read only that, and a URL stored as given left #4530 without ci-front (2026-12-02, ar-7472).
+pr_list() {
+  word_list "$(printf '%s' "$1" | tr ',' ' ' | sed -E 's|https?://[^/ ]+/([^/ ]+/[^/ ]+)/pulls?/([0-9]+)[^ ]*|\1#\2|g')"
+}
+
+# store_hook: a write here reaches the other machines at once: store-sync pushes the queue and asks as
+# agent-queue exits (it does nothing when they are clean, or when this queue is not the store's). The
+# entry point arms it for every verb but the read verbs, and phases_resolve when a show rewrote phases:.
+# 8>&-: the sync must not inherit the queue lock (fd 8): it would keep .lock held for as long as it
+# waits on its own sync lock (store-sync LOCK_WAIT_S), and every queue writer timed out behind it
+# (2026-11-18). AGENT_STORE_HOOK: a write made under the hook's own sync starts none, so a sync that
+# writes the queue cannot start itself again; a bats stub of store-sync that called agent-queue did,
+# ~600 processes that outlived their run and orphan-gc's SIGTERM (ar-4050).
+store_hook() {
+  [[ "$AQ_DIR/" != "$(store_root)/"* ]] || [ -n "${AGENT_STORE_HOOK:-}" ] ||
+    trap 'AGENT_STORE_HOOK=1 store-sync --now --bg 8>&- 2>/dev/null' EXIT
+}

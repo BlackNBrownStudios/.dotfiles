@@ -1,0 +1,226 @@
+#!/usr/bin/env bats
+# fleet-dispatch, the refill (plan id-like-to-go-fluffy-pelican P1, ar-7496): a human-rule skip reaches the human
+# only when its verdict names the person's part (`capability`), and an answered human row moves back to the agent board.
+# One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
+# the fixtures and setup they share are in main.bash beside it.
+# shard-seconds: 12 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
+
+load 'main'
+
+# cap_fixture -- three game agent rows a needs-person skip covers: the judge named no person (gc-1), named the
+# physical step (gc-2, assigned #worker/razer), and named it but marked the row agent_only (gc-3)
+cap_fixture() {
+  printf '%s\n' '- (needs-person) a device run' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  local k
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gc-1 gc-2 gc-3; do
+    local w=''; [ "$k" != gc-2 ] || w='#worker/razer '
+    row game agent "$k" "- [ ] check(game): run it $k $w$T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'
+  done
+  SKIPV_CAP='' skipv gc-1 needs-person
+  skipv gc-2 needs-person
+  SKIPV_AO=true skipv gc-3 needs-person
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  stub agentctl 'exit 0'
+  kpi_bar 0
+}
+
+# moves -- `<key> <move>` per game agent row, sorted: the move row-state gives each (route_rows takes it), `-` for none
+moves() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.project == "game") | "\(.key) \(.move // "-")"' | sort; }
+# gc2_sheet -- `<move> <rule> <rec>` row-state gives gc-2: its move, the sheet rule and the recommendation on its line
+gc2_sheet() { { cmd_row_state --dry-run --json || true; } | jq -r '.rows[] | select(.key == "gc-2") | "\(.move // "-") \(.rule // "-") \(.rec // "-")"'; }
+
+@test "row-state: a needs-person skip naming no capability is shaped; one naming physical goes to the sheet" {
+  cap_fixture
+  run moves
+  assert_output $'gc-1 shape\ngc-2 sheet\ngc-3 shape'
+  # negative control: the same verdict with its key removed is agent work, never a capability line on the sheet (here
+  # no worker takes its #worker/razer tag, so it joins the sheet by rule nobody, recommended leave, ar-7864)
+  jq -c 'if .key == "gc-2" then .capability = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v"
+  cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/keyed"; mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run gc2_sheet
+  assert_output 'sheet nobody leave'
+  # a verdict recorded before the field existed (no capability key) is agent work too, never a capability line (ar-7699)
+  jq -c 'if .key == "gc-2" then del(.capability) else . end' "$SANDBOX/keyed" > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  run gc2_sheet
+  assert_output 'sheet nobody leave'
+  # route puts it on the decision sheet, recommended to the human lane with the person's step (plan naur P4); the
+  # board is read from the rows from here on, so their gates show
+  mv "$SANDBOX/keyed" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  rm "$NOTES_FIXTURE/board.rows"
+  sheet_asks
+  run cmd_route
+  assert_success
+  grep -q '#ask/sheet1/line <!-- id:gc-2 -->' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -q ' - gc-2 (sheet, capability: physical): ' "$HOME/.agent/asks/game/sheet1.md"
+  run grep 'lane human' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+  # the human takes the recommendation: the row itself moves to the human lane, id kept, saying which step is the
+  # person's (ar-7495): no copy, no drop
+  sheet_answer sheet1 recs
+  run settle_answered_gates
+  assert_success
+  grep -qxF 'notes --profile bnb ptask game lane human --detail capability: physical gc-2' "$NOTES_FIXTURE/calls.log" ||
+    fail "$(grep 'ptask game' "$NOTES_FIXTURE/calls.log")"
+  # its #worker/ tag comes off on the human lane, after the move, so a refused move leaves the agent row as it was
+  run grep -nE 'ptask game (lane human|tag --remove worker/razer gc-2)' "$NOTES_FIXTURE/calls.log"
+  [[ ${lines[0]} == *'lane human'* && ${lines[1]} == *'tag --remove worker/razer gc-2' ]] || fail "order: $output"
+  grep -q 'id:gc-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gc-2 not on the human lane"
+  run grep -E 'ptask game (add|--agent drop|--agent unfile)' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
+@test "row-state: a needs-person skip naming a decision class goes to the sheet like an act key: one decision sheet, no drop, no second ask (2026-12-06, plan naur P4)" {
+  cap_fixture
+  row game agent gc-4 "- [ ] check(game): run it gc-4 #low $T <!-- id:gc-4 -->"; board_row game agent gc-4 '[]' '[]'
+  SKIPV_CAP=taste skipv gc-1 needs-person 'how the menu should feel'
+  SKIPV_CAP=external skipv gc-4 needs-person 'posts to the store'
+  sheet_asks
+  run moves
+  assert_output $'gc-1 sheet\ngc-2 sheet\ngc-3 shape\ngc-4 sheet'
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_route
+  assert_success
+  # three human rows, one sheet: the first posts it, the other two join it as lines
+  run grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  assert_output 1
+  run grep -c '^agent-ask line sheet1 ' "$NOTES_FIXTURE/calls.log"
+  assert_output 2
+  run grep '^agent-ask post ' "$NOTES_FIXTURE/calls.log"
+  assert_output --partial '--kind approval'
+  refute_output --partial 'drop='
+  local k; for k in gc-1 gc-2 gc-4; do
+    grep -q "#ask/sheet1/line <!-- id:$k -->" "$NOTES_FIXTURE/rows.game.agent" || fail "$k not on the sheet: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  done
+  grep -q ' - gc-1 (sheet, capability: taste): ' "$HOME/.agent/asks/game/sheet1.md"
+  grep -q ' - gc-4 (sheet, capability: external): ' "$HOME/.agent/asks/game/sheet1.md"
+  # NEGATIVE CONTROL: nothing moves lanes or drops before the human answers
+  run grep -E 'lane human|ptask game .*drop' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
+@test "judge: capability is one of the capabilities.md keys, the decision classes or empty; anything else is recorded empty" {
+  DISPATCH_SCHEMA="$REPO_ROOT/.config/fleet-dispatch/verdicts.schema.json"
+  printf '%s\n' '# caps' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' '| `pay` | money |' \
+    '## Agents' '| `ssh` | not the human'"'"'s |' > "$SANDBOX/caps.md"
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  assert_equal "$(capability_names)" '["","external","knowledge","pay","physical","taste"]'
+  v() { printf '{"project":"game","lane":"agent","key":"%s","verdict":"skip","rule":"unclear","area":"a","agent_only":false,"capability":"%s"}' "$1" "$2"; }
+  printf '{"verdicts":[%s,%s,%s]}\n' "$(v a physical)" "$(v b wizard)" "$(v c ssh)" > "$NOTES_FIXTURE/reply"
+  stub judge-stub '[ "$1" = --schema ] && cp "$2" "$NOTES_FIXTURE/schema.json"; cat "$NOTES_FIXTURE/reply"'
+  c() { jq -cn --arg k "$1" '{project: "game", stage: "beta", lane: "agent", key: $k, text: "- [ ] \($k)", tier: 1, line: $k}'; }
+  run judge "$(c a; c b; c c)"
+  assert_success
+  assert_equal "$(jq -r '"\(.key)=\(.capability)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" 'a=physical,b=,c='
+  assert_equal "$(jq -c '.properties.verdicts.items.properties.capability.enum' "$NOTES_FIXTURE/schema.json")" \
+    '["","external","knowledge","pay","physical","taste"]'
+  # each class is a bullet of the ask policy's "The human's", so a renamed class fails here
+  local cl
+  for cl in $DISPATCH_HUMAN_CLASSES; do
+    sed -n "/^## The human's/,/^## /p" "$REPO_ROOT/.config/agent-ask/policy.md" | grep -q "^- ($cl) " || fail "no ($cl) in the ask policy's The human's"
+  done
+  # a doc that cannot be read leaves the classes, so the judge can still name a person
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/missing.md"
+  assert_equal "$(capability_names)" '["","external","knowledge","taste"]'
+}
+
+# approved_fixture -- open human rows of game, each gated on an ask: answered with the option it names (gh-1),
+# a bare ask answered (gh-2), the option's ask still pending (gh-3), answered the other way (gh-4), and an
+# answered row naming a human-merge word (gh-5), and the answered option's row on a draft project (gi-1)
+approved_fixture() {
+  project game beta "$SANDBOX/repos/game"
+  project idea draft "$SANDBOX/repos/app"
+  local d="$HOME/.agent/asks/game"
+  mkdir -p "$d"
+  ask() { printf 'id: %s\nstatus: %s\nanswered_by: human\nkind: question\nanswer: %s\nquestion: q?\noptions: a|b\n' "$@" > "$d/$1.md"; }
+  ask ok1 answered 'a: take it'; ask bare1 answered 'a: take it'; ask wait1 pending ''; ask no1 answered 'b: not yet'
+  row game human gh-1 "- [ ] feat(game): the porch #ask/ok1/a <!-- id:gh-1 -->"
+  row game human gh-2 "- [ ] feat(game): the roof #ask/bare1 <!-- id:gh-2 -->"
+  row game human gh-3 "- [ ] feat(game): the door #ask/wait1/a <!-- id:gh-3 -->"
+  row game human gh-4 "- [ ] feat(game): the shed #ask/no1/a <!-- id:gh-4 -->"
+  row game human gh-5 "- [ ] feat(game): rotate the prod credentials #ask/ok1/a <!-- id:gh-5 -->"
+  row idea human gi-1 "- [ ] feat(idea): the porch #ask/ok1/a <!-- id:gi-1 -->"
+  mkdir -p "$FLEET_DISPATCH_DIR"
+}
+
+@test "take_approved_rows: a human row whose #ask/<id>/<option> the human answered that way moves to the agent board, id kept (ar-7495)" {
+  approved_fixture
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  assert_success
+  grep -q 'take_approved_rows: human row gh-1 is answered, moved to the game agent board' "$LOG" || fail "no log line: $(cat "$LOG")"
+  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not on the agent board"
+  run grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human"
+  assert_failure
+  # dispatch ranks it from the agent board like any row; this step queues nothing itself
+  [ -z "$(agent-queue list --state queued --json)" ] || fail "take_approved_rows queued an item"
+  # negative controls: a bare ask approves nothing, a pending or other answer holds, a human-merge row and a
+  # draft project's row stay
+  local k
+  for k in gh-2 gh-3 gh-4 gh-5; do grep -q "id:$k " "$NOTES_FIXTURE/rows.game.human" || fail "$k left the sheet"; done
+  grep -q 'id:gi-1 ' "$NOTES_FIXTURE/rows.idea.human" || fail "gi-1 left the sheet"
+}
+
+@test "take_approved_rows: moves nothing while promote is held, and moves the row once it is lifted" {
+  approved_fixture
+  stub agent-hold '[ "$2" = promote ] && { echo "held: promote since 2026-12-03T09:00 by human: audit"; exit 1; }; exit 0'
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.human" || fail "a held promote moved a row"
+  stub agent-hold 'exit 0'
+  run take_approved_rows
+  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a lifted promote hold kept an approved row on the sheet"
+}
+
+@test "take_approved_rows: a verdict naming a capabilities.md key keeps the row on the sheet; a decision class moves it" {
+  approved_fixture
+  row game human gh-6 "- [ ] feat(game): plug in the cable #ask/ok1/a <!-- id:gh-6 -->"
+  printf '%s\n' '## The human'"'"'s' '| Key | What |' '|---|---|' '| `physical` | hands |' > "$SANDBOX/caps.md"
+  DISPATCH_CAPABILITIES_DOC="$SANDBOX/caps.md"
+  verdict game human gh-6 skip
+  jq -c 'if .key == "gh-6" then .rule = "needs-person" | .agent_only = false | .capability = "physical" else . end' \
+    "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  assert_success
+  grep -q 'human row gh-6 stays on the sheet: the judge names capability: physical' "$LOG" || fail "no log line: $(cat "$LOG")"
+  grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.human" || fail "gh-6 left the sheet"
+  grep -q 'id:gh-1 ' "$NOTES_FIXTURE/rows.game.agent" || fail "gh-1 not moved"
+  # negative control: a decision class, not a key, is what the answer settles, so the row moves
+  jq -c 'if .key == "gh-6" then .capability = "taste" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" &&
+    mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
+  GATES_LOADED=''; load_gates
+  run take_approved_rows
+  grep -q 'id:gh-6 ' "$NOTES_FIXTURE/rows.game.agent" || fail "a taste skip with an answered ask was not moved: $output"
+}
+
+@test "row-state: a release is no person's act (ar-7792): no shipped rule or key names one; a money skip naming pay and a compliance skip still go to the sheet" {
+  # the shipped policy and capabilities.md: CD ships a release, so neither has a release rule or key
+  run judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md"
+  assert_line money
+  refute_line release
+  run capability_keys "$REPO_ROOT/.local/src/docs/capabilities.md"
+  assert_line pay
+  refute_line release-button
+  run grep -n 'release-button' "$REPO_ROOT/.config/fleet-dispatch/policy.md"
+  assert_failure   # the judge is never told the retired key exists
+  # every rule the sheet move reads is a rule the shipped policy has, so a renamed rule cannot drop its skips
+  local r rules
+  rules=$(judge_rules "$REPO_ROOT/.config/fleet-dispatch/policy.md")
+  for r in $DISPATCH_HUMAN_RULES; do grep -qx "$r" <<<"$rules" || fail "DISPATCH_HUMAN_RULES lists $r, which policy.md has no rule for"; done
+  printf '%s\n' '- (money) a payment' '- (compliance) privacy' >> "$DISPATCH_POLICY"
+  project game beta "$SANDBOX/repos/game"
+  : > "$NOTES_FIXTURE/board.rows"
+  local k
+  for k in gm-1 gm-2 gm-3; do row game agent "$k" "- [ ] feat(game): ship it $k $T <!-- id:$k -->"; board_row game agent "$k" '[]' '[]'; done
+  SKIPV_CAP=pay skipv gm-1 money
+  skipv gm-2 compliance
+  # a money skip naming no person (a release read as a payment) is agent work: shaped, never the sheet
+  SKIPV_CAP='' skipv gm-3 money
+  stub systemctl 'echo "$*" >> "$NOTES_FIXTURE/systemctl.log"'
+  stub agentctl 'exit 0'
+  kpi_bar 0
+  run moves
+  assert_output $'gm-1 sheet\ngm-2 sheet\ngm-3 shape'
+}

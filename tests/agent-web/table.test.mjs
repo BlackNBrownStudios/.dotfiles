@@ -61,7 +61,21 @@ test("no answer yet waits, a failed first read says why as an error", async () =
   run(`one.data = null; one.err = null; one.render()`);
   assert.equal(box("tt").innerHTML, `<div class="empty">Loading...</div>`);
   run(`one.err = "502 bad gateway"; one.render()`);
-  assert.equal(box("tt").innerHTML, `<div class="card err">502 bad gateway</div>`);
+  assert.equal(box("tt").innerHTML, `<div class="kb-card err">502 bad gateway</div>`);
+});
+
+test("a failed re-read keeps the last table and says above it that it was not read, and why", async () => {
+  run(`one.err = null; one.data = { table: input, rows: ["a", "b", "c"] }`.replace("input", JSON.stringify(summary)));
+  const real = ctx.fetch;
+  ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "upstream gone" });
+  try { await run("one.refresh()"); } finally { ctx.fetch = real; }
+  const h = box("tt").innerHTML;
+  assert.match(h, /rows a,b,c/, "the last table stays");
+  assert.match(h, /<div id="tt-stale"><div class="kb-card err">Last read kept, not read again: Could not read one \(HTTP 502\): upstream gone\./);
+  assert.ok(h.indexOf("tt-stale") < h.indexOf("rows a,b,c"), "the error sits above the stale table");
+  body = { table: summary, rows: ["a", "b", "c"] };
+  try { await run("one.refresh()"); } finally { body = {}; }
+  assert.match(box("tt").innerHTML, /<div id="tt-stale"><\/div>/, "a good read takes it off");
 });
 
 test("a whole draw keeps the scroller where the reader left it", () => {
@@ -152,6 +166,20 @@ test("a cell holding a control is never hidden, whatever its column", () => {
   assert.deepEqual(row.cells.map((c) => c.dataset.role), ["lead", "rest", "glance"]);
 });
 
+test("a glance with nothing in it is marked empty, so a phone row does not read the same \"-\" as every other", () => {
+  const row = trOf(cells(4)), t = tableOf(["lead", "glance", "glance", "glance"], [row]);
+  row.cells[1].textContent = " - ";
+  row.cells[2].textContent = "";
+  row.cells[3].textContent = "";
+  row.cells[3].querySelector = () => ({});
+  ctx.subject = t;
+  run("tblStamp(subject)");
+  assert.deepEqual(row.cells.map((c) => "empty" in c.dataset), [false, true, true, false], "a control is never empty");
+  row.cells[1].textContent = "3";
+  run("tblStamp(subject)");
+  assert.equal("empty" in row.cells[1].dataset, false, "a redraw with a value shows it again");
+});
+
 test("a hand-written table's labels come from its header text, and a named glance cell keeps its name", () => {
   const hs = [["lead", "host"], ["glance", "temp"], ["", "where"]].map(([role, textContent], i) => ({ dataset: i === 1 ? { role, named: "" } : { role }, textContent }));
   const row = trOf(cells(3)), t = { rows: [trOf(hs), row], classList: { add() {} } };
@@ -186,33 +214,89 @@ test("a pfold is always open on a wide screen, and on a phone is a closed line u
 // opened run's job list, which app.css draws a job per block (.rdjobs), and the class totals' two spans.
 const KEEPS_COLUMNS = (h) => h.startsWith("<tr><th></th>") || h.includes("<th>job</th><th>class</th>") || h.includes("<th>class</th><th class=\"n\">24h</th>");
 
-test("every literal hand-written table header names a lead and at most 3 glance columns, so a phone draws its rows", () => {
+test("every literal hand-written table header names a lead, a glance once it has 3 columns, and at most 3 glance columns, so a phone draws its rows", () => {
   const files = readdirSync(dir).filter((f) => f.endsWith(".js"));
   let seen = 0;
   for (const f of files) for (const [h] of readFileSync(new URL(f, dir), "utf8").matchAll(/<tr><th.*?<\/tr>/g)) {
     if (KEEPS_COLUMNS(h)) continue;
     seen++;
     assert.match(h, /data-role="lead"/, `${f}: ${h}`);
-    assert.ok((h.match(/data-role="glance"/g) || []).length <= 3, `${f}: more than 3 glance columns: ${h}`);
+    const glances = (h.match(/data-role="glance"/g) || []).length;
+    assert.ok(glances <= 3, `${f}: more than 3 glance columns: ${h}`);
+    // A phone row of the lead alone cannot tell two rows apart (Sprints' Last score was PROJECT only).
+    assert.ok(glances || (h.match(/<th\b/g) || []).length < 3, `${f}: 3 or more columns and no glance: ${h}`);
   }
   // About two dozen literal headers today: far fewer means the pattern stopped matching, not that they went.
   assert.ok(seen >= 20, `the scan found only ${seen} headers: the pattern no longer matches how tables are written`);
 });
 
+test("tblPanel draws the panel, the table.tbl, its head and its rows, with a panel's own class, data and lead", () => {
+  assert.equal(run(`tblPanel("<tr><th>a</th></tr>", ["<tr><td>1</td></tr>", "<tr><td>2</td></tr>"])`),
+    '<div class="panel kb-scroll"><table class="tbl"><tr><th>a</th></tr><tr><td>1</td></tr><tr><td>2</td></tr></table></div>');
+  assert.equal(run(`tblPanel("<tr><th>a</th></tr>", "<tr><td>1</td></tr>", "sched", { data: { tbl: "sp" }, lead: "<div>w</div>", tail: "more", table: "rrep", id: "g" })`),
+    '<div class="panel kb-scroll sched" data-tbl="sp"><div>w</div><table class="tbl rrep" id="g"><tr><th>a</th></tr><tr><td>1</td></tr></table>more</div>');
+  assert.equal(run(`tblTable("<tr><th>a</th></tr>", "", "rdjobs")`), '<table class="tbl rdjobs"><tr><th>a</th></tr></table>', "a table outside a panel");
+});
+
+// One table renderer: every `table.tbl` a page draws comes from tblTable or tblPanel. This sweep
+// counts the hand-written `<table class="tbl` in code, per file but table.js, against TBL_ALLOW, which
+// may only shrink (the shape of links.test.mjs). It is empty: an entry needs the named reason a
+// conversion has to wait, and an entry whose count is off in either direction fails here.
+const TBL_ALLOW = {};
+const HAND_TABLE = /<table\b[^>]*\bclass=["'][^"']*\btbl\b/g;
+const handTables = (text) => text.split("\n").flatMap((l, i) => (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l) ? [] : Array.from(l.matchAll(HAND_TABLE), () => i + 1)));
+
+test("the table sweep sees a hand-written table.tbl however its attributes are written, and skips comments", () => {
+  const src = [
+    "const a = `<div class=\"panel kb-scroll\"><table class=\"tbl\">${h}</table></div>`;",
+    "// a hand-built `<table class=\"tbl\">` in a comment",
+    "const b = `<table class=\"tbl rrep\">` + `<table class=\"tbl\">`;",
+    "const c = tblPanel(head, rows);",
+    "const d = `<table class=\"tblx\">`;",
+    "const e = `<table id=\"g\" class=\"tbl\">` + \"<table class='rrep tbl'>\";",
+  ].join("\n");
+  assert.deepEqual(handTables(src), [1, 3, 3, 6, 6], "an id first, single quotes or a second class are still a hand-written table");
+});
+
+test("static/*.js hand-writes no table.tbl: tblTable and tblPanel draw every one", () => {
+  const bad = [], got = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js") && f !== "table.js")) {
+    const s = handTables(readFileSync(new URL(f, dir), "utf8"));
+    if (s.length) got[f] = s;
+  }
+  for (const [f, lines] of Object.entries(got)) {
+    const a = TBL_ALLOW[f];
+    if (!a) bad.push(`${f}: ${lines.length} hand-written table(s) at ${lines.join(",")}, none allowed`);
+    else if (lines.length > a.n) bad.push(`${f}: ${lines.length} hand-written tables, ${a.n} allowed (lines ${lines.join(",")})`);
+    else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, TBL_ALLOW says ${a.n}: lower it, the list only shrinks`);
+  }
+  for (const f of Object.keys(TBL_ALLOW)) if (!(f in got)) bad.push(`${f}: no hand-written table left: delete its entry`);
+  assert.deepEqual(bad, [], "draw a data table with tblPanel (in its panel) or tblTable (table.js), never a literal <table class=\"tbl\">");
+  assert.ok(Object.values(TBL_ALLOW).every((a) => /^waits: /.test(a.by)), "every entry names why its conversion waits");
+});
+
 test("an open session's action buttons are one fold, and a confirm or a result stays outside it", () => {
   const acts = { hidden: true, innerHTML: "" }, real = doc.getElementById;
   doc.getElementById = (id) => (id === "acts" ? acts : real(id));
-  run(`st.opts = { actions: [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false }, { name: "stop", label: "Stop session", describe: "end it", danger: true }], accounts: [] }`);
-  run(`st.sel = { target: "t1", account: "a", actions: ["interrupt"] }; st.act = { confirm: null, busy: false, msg: "done", err: false }; renderActs()`);
-  assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><button class="btn" data-act="interrupt"[^>]*>Interrupt<\/button> <span class="abar" data-abar="say:t1"><\/span><\/div><\/details><div class="msg">done<\/div>$/, "the Nudge bar sits in the fold, empty until the action rows are read");
-  run(`st.act.confirm = { action: "interrupt", target: "t1" }; renderActs()`);
-  assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
-  assert.match(acts.innerHTML, /data-go/);
-  assert.match(acts.innerHTML, /Interrupt\? This will send Escape\./, "the confirm's words come from the server's options");
-  run(`st.act.confirm = { action: "stop", target: "t1" }; renderActs()`);
-  assert.match(acts.innerHTML, /class="btn primary danger" data-go/, "a danger is the server's flag, not a list in the page");
-  run(`st.sel = null; st.act = { confirm: null, busy: false, msg: "", err: false }`);
-  doc.getElementById = real;
+  const target = { name: "target", kind: "target", required: true };
+  ctx.__rows0 = run("AB.rows");
+  ctx.__rows = [{ name: "interrupt", label: "Interrupt", describe: "send Escape", danger: false, confirm: "once", on: "session", params: [target] },
+    { name: "stop", label: "Stop session", describe: "end it", danger: true, confirm: "twice", on: "session", params: [target] }];
+  try {
+    run(`AB.rows = __rows; AB.err = null; st.accounts = []; st.sel = { target: "t1", account: "a", parked: true, actions: ["interrupt", "stop"] }; renderActs()`);
+    assert.match(acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:t1"><button class="btn sm" data-abn="interrupt"[^>]*>Interrupt<\/button> <button class="btn sm danger" data-abn="stop"[^>]*>Stop session<\/button><\/span><\/div><\/details>$/, "the buttons are one fold");
+    run(`abPress("session:t1", { abn: "interrupt" })`);
+    assert.doesNotMatch(acts.innerHTML, /pfold/, "a confirm is never folded away");
+    assert.match(acts.innerHTML, /Interrupt\? This will send Escape\..*data-abgo/s, "the confirm's words come from the server's row");
+    run(`abPress("session:t1", { abno: "" }); abPress("session:t1", { abn: "stop" })`);
+    assert.match(acts.innerHTML, /class="btn sm danger" data-abgo/, "a danger is the server's flag, not a list in the page");
+    run(`delete AB.armed["session:t1"]; AB.msg["session:t1"] = { text: "done" }; renderActs()`);
+    assert.match(acts.innerHTML, /^<div class="actrow"><span class="abar" data-abar="session:t1">.*<div class="msg">done<\/div><\/span><\/div>$/s, "a result stays outside the fold");
+  } finally {
+    run(`delete AB.msg["session:t1"]; delete AB.armed["session:t1"]; AB.rows = __rows0; st.sel = null`);
+    delete ctx.__rows; delete ctx.__rows0;
+    doc.getElementById = real;
+  }
 });
 
 test("a table with no lead keeps its columns", () => {
@@ -440,7 +524,7 @@ test("the head is the state tiles, hued and explained by the server, over one se
   ctx.t = t;
   const h = run(`tblBar("tt", t, "search", "<i>extra</i>")`);
   assert.doesNotMatch(h, /fseg|bfilter|tlegend/, "no chip row, no search card, no legend line");
-  assert.match(h, /^<div id="tt-tiles"><div class="tiles stiles"><button class="tile on t-bad" data-ts="" title="no progress in 2h"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><button class="tile zero" data-ts="free"><span class="tl">FREE<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
+  assert.match(h, /^<div id="tt-tiles"><div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-tone="bad" data-ts="" title="no progress in 2h"><span class="tl">stuck<\/span><span class="tv">1<\/span><\/button><button class="kb-tile zero" data-ts="free"><span class="tl">free<\/span><span class="tv">0<\/span><\/button><i>extra<\/i><\/div><\/div><div class="tqbar"><input id="tt-q" data-tsearch/);
   assert.match(h, /data-tsearch[^>]*title="key:value matches a column[^"]*the text">/, "the search box's hover is the query syntax; the legend is tblTab's fold");
   ctx.t = { ...summary };
   assert.match(run(`tblBar("tt", t, "search")`), /^<div id="tt-tiles"><\/div><div class="tqbar">/, "a table whose only state is all has no tiles");
@@ -450,14 +534,14 @@ test("a first state that filters is a tile, lit when no state is set, so the vie
   const states = [{ name: "mine", n: 2 }, { name: "agents", n: 5 }, { name: "all", n: 9 }];
   ctx.t = { ...summary, state: "", states };
   // NEGATIVE CONTROL: the strip used to skip the first state, so Board opened on mine with no MINE tile.
-  assert.match(run(`tblTiles(t)`), /^<div class="tiles stiles"><button class="tile on" data-ts=""><span class="tl">MINE<\/span><span class="tv">2<\/span><\/button><button class="tile" data-ts="agents">/);
+  assert.match(run(`tblTiles(t)`), /^<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-ts=""><span class="tl">mine<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-ts="agents">/);
   ctx.t = { ...summary, state: "agents", states };
-  assert.match(run(`tblTiles(t)`), /<button class="tile" data-ts=""><span class="tl">MINE<\/span>.*<button class="tile on" data-ts=""><span class="tl">AGENTS/, "a tap on mine goes back to it");
+  assert.match(run(`tblTiles(t)`), /<button class="kb-tile" data-ts=""><span class="tl">mine<\/span>.*<button class="kb-tile on" data-ts=""><span class="tl">agents/, "a tap on mine goes back to it");
 });
 
 test("an empty view names the chip and search that hide its rows, and its button clears both", () => {
   ctx.t = { total: 9, state: "", q: "  area:ui ", states: [{ name: "mine", n: 0 }, { name: "all", n: 9 }] };
-  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
+  assert.equal(run(`tblEmpty(t, "No rows.")`), '<div class="kb-card muted">No row on mine matches &quot;area:ui&quot;. <button type="button" class="btn sm" data-tall="all">Show all</button></div>');
   ctx.t = { total: 0, states: [] };
   assert.equal(run(`tblEmpty(t, "No <rows>.", "empty")`), '<div class="empty">No &lt;rows&gt;.</div>', "an empty table has nothing to clear");
   ctx.t = { total: 3, state: "failed", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 0 }] };
@@ -465,7 +549,74 @@ test("an empty view names the chip and search that hide its rows, and its button
   ctx.t = { total: 3, state: "", q: "x", states: [{ name: "active", n: 0 }] };
   assert.match(run(`tblEmpty(t, "")`), /data-tall="">Clear search<\/button>/, "on the first chip only the search goes");
   ctx.t = { total: 3, state: "", q: "", states: [{ name: "active", n: 0 }, { name: "failed", n: 3 }] };
-  assert.equal(run(`tblEmpty(t, "")`), '<div class="card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
+  assert.equal(run(`tblEmpty(t, "")`), '<div class="kb-card muted">No row on active.</div>', "nothing to clear on the first chip with no search");
   ctx.e = { type: "click", target: { dataset: {}, closest: (s) => (s === "[data-tall]" ? { dataset: { tall: "all" } } : null) } };
   assert.deepEqual(JSON.parse(run("JSON.stringify(tblPatch(e))")), { s: "all", q: "" });
+});
+
+// One table: every list of records is a tblTab (search, key:value filters, facets, sort, tiles, pager,
+// the view in the URL). A tblRec, or a tblPanel or tblTable whose head is not tblHead over a served
+// summary, draws bare markup with none of that (Flow's inbox shipped so, #4733). OFF_TABLE_ALLOW is
+// today's count per file, and it may only shrink: each phase of the plan
+// why-the-fruck-ddi-tidy-star converts its lists and lowers or deletes its entries. A file not in it
+// draws no list off the shared table.
+const P = (n) => `plan why-the-fruck-ddi-tidy-star P${n}`;
+const OFF_TABLE_ALLOW = {
+  "alerts.js": { n: 2, why: P(8) },
+  "ci.js": { n: 4, why: P(8) },
+  "costs.js": { n: 6, why: P(7) },
+  "departments.js": { n: 3, why: P(4) },
+  "flow-intake.js": { n: 2, why: `${P(8)}: the hourly table and the gates, moved from settings.js (#4853)` },
+  "fleet.js": { n: 11, why: `${P(3)} verdicts, ${P(8)} runner page` },
+  "home.js": { n: 1, why: P(3) },
+  "infra.js": { n: 4, why: P(6) },
+  "log.js": { n: 1, why: P(2) },
+  "outbox.js": { n: 2, why: P(2) },
+  "overview.js": { n: 1, why: P(8) },
+  "projects.js": { n: 7, why: P(4) },
+  "releases.js": { n: 9, why: P(5) },
+  "reports.js": { n: 1, why: P(2) },
+  "settings-live.js": { n: 2, why: P(8) },
+  "settings.js": { n: 3, why: P(8) },
+  "sprints.js": { n: 5, why: P(7) },
+  "waiting.js": { n: 1, why: P(3) },
+  "watch.js": { n: 3, why: `${P(3)} friction, ${P(8)} PRs and blockers` },
+};
+const OFF_CALL = /\b(tblRec|tblPanel|tblTable)\(/g;
+// The first argument of a call, up to its top-level comma or close.
+const firstArg = (s) => { let d = 0, i = 0; for (; i < s.length; i++) { const c = s[i]; if ("([{".includes(c)) d++; else if (")]}".includes(c)) { if (!d) break; d--; } else if (c === "," && !d) break; } return s.slice(0, i); };
+const offTable = (text) => {
+  const lines = text.split("\n");
+  return lines.flatMap((l, i) => {
+    if (/^\s*(\/\/|\/\*|\*\s|\*$)/.test(l)) return [];
+    return Array.from(l.matchAll(OFF_CALL)).filter((m) => m[1] === "tblRec" || !/\btblHead\(/.test(firstArg(lines.slice(i, i + 3).join(" ").slice(m.index + m[0].length)))).map(() => i + 1);
+  });
+};
+
+test("the off-table sweep counts tblRec and a bare-headed tblPanel or tblTable, not one over tblHead, and skips comments", () => {
+  const src = [
+    "const a = tblRec(rows, \"x\", COLS);",
+    "// tblRec(rows) in a comment",
+    "const b = tblPanel(tblHead(t, COLS), rows) + tblPanel(`<tr><th>a</th></tr>`, rows);",
+    "const c = tblPanel(on() ? tblHead(t, A) : tblHead(t, B), rows);",
+    "const d = tblTable(head, rows, \"rdjobs\");",
+  ].join("\n");
+  assert.deepEqual(offTable(src), [1, 3, 5], "a conditional tblHead head is on the table; a literal or variable head is not");
+});
+
+test("every list of records is the shared table: the off-table count per file only falls", () => {
+  const bad = [], got = {};
+  for (const f of readdirSync(dir).filter((f) => f.endsWith(".js") && f !== "table.js")) {
+    const s = offTable(readFileSync(new URL(f, dir), "utf8"));
+    if (s.length) got[f] = s;
+  }
+  for (const [f, lines] of Object.entries(got)) {
+    const a = OFF_TABLE_ALLOW[f];
+    if (!a) bad.push(`${f}: ${lines.length} list(s) off the shared table at ${lines.join(",")}, none allowed`);
+    else if (lines.length > a.n) bad.push(`${f}: ${lines.length} lists off the shared table, ${a.n} allowed (lines ${lines.join(",")})`);
+    else if (lines.length < a.n) bad.push(`${f}: ${lines.length} left, OFF_TABLE_ALLOW says ${a.n}: lower it, the list only shrinks`);
+  }
+  for (const f of Object.keys(OFF_TABLE_ALLOW)) if (!(f in got)) bad.push(`${f}: no list off the shared table left: delete its entry`);
+  assert.deepEqual(bad, [], "draw a list of records with tblTab over a hub_core::table::Row summary (static/table.js), never bare tblRec/tblPanel/tblTable");
+  assert.ok(!("triage.js" in got), "Flow's inbox is a tblTab");
 });

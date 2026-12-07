@@ -16,12 +16,14 @@ const dir = new URL("../../.local/src/agent-web/src/", import.meta.url);
 const SITE = /\bCommand::new\b|\bfs::(?:read\w*|metadata|write|copy|File|OpenOptions)\b|\bFile::open\b|\bOpenOptions\b|\b(?:serde_json|serde_yaml|toml)::from_\w+/;
 
 // Whole files that are plumbing, not readers of a fleet store: login and the Forgejo call, the
-// cache and its change feed, web push, the phone section's `notes phone` runs, and the phone widget's own feed and token.
+// cache and its change feed, web push, the phone section's `notes phone` runs, the phone widget's own feed and token, and
+// the site list that routes each Host.
 const PLUMBING_FILES = {
   "auth.rs": "login, credentials and the Forgejo OAuth call",
   "cache.rs": "the TTL cache and its change feed",
   "phone.rs": "the daily note's phone section, read and written only through `notes phone`",
   "push.rs": "web push registrations and delivery",
+  "sites.rs": "the server's own Host routing: the site list from AGENT_WEB_SITES_URL and its last good copy",
   "widget.rs": "the phone widget's own feed and token",
 };
 
@@ -30,12 +32,9 @@ const PLUMBING_FILES = {
 const SITES = [
   { file: "audit.rs", fn: "entry", n: 1, by: "keeps: parses the request body it records" },
   { file: "board.rs", fn: "audit_entry", n: 1, by: "keeps: parses a board write's own body" },
-  { file: "cli.rs", fn: "put", n: 1, by: "keeps: the `notes` write spawn" },
   { file: "jobs.rs", fn: "log", n: 1, by: "keeps: parses the row's own log reference; hub_core reads the log" },
   { file: "watcher.rs", fn: "project_dirs", n: 1, by: "keeps: file-watcher targets, not a store read" },
-  { file: "main.rs", fn: "run_cmd", n: 1, by: "keeps: runs an action's command, never a read" },
   { file: "main.rs", fn: "ask_preview", n: 1, by: "keeps: serves the bytes of the file hub_core::outbound names" },
-  { file: "main.rs", fn: "answer", n: 1, by: "keeps: `agent-ask answer` is a write" },
   { file: "remote.rs", fn: "run", n: 1, by: "keeps: runs a command on a worker host" },
   { file: "stack.rs", fn: "picture", n: 1, by: "keeps: serves the svg a hub_core flow row names" },
 ];

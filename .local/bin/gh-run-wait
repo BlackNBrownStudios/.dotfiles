@@ -1,6 +1,11 @@
 #!/usr/bin/env bash
-# gh-run-wait <run-id> [label] - wait for one GitHub Actions run to finish, print its result, exit
-# by its conclusion. Another repo: GH_REPO=<owner>/<repo> gh-run-wait <run-id>.
+# gh-run-wait <run-id> [label] - wait for one Actions run to finish, print its result, exit by its
+# conclusion. Another repo: GH_REPO=<owner>/<repo> gh-run-wait <run-id>.
+#
+# The forge is the one the repo lands on, as agent-land picks it (so_forgejo_repo): a checkout that lands on
+# Forgejo, or GH_REPO in gh's HOST/OWNER/REPO form, is read from Forgejo's API, where <run-id> is the
+# number in the run's page URL (.../actions/runs/<N>); else gh reads GitHub. gh sees only a Forgejo repo's
+# GitHub mirror, which runs nothing, so every read there failed (forgejo plan P5, ar-1815).
 #
 # A run expected under 10 minutes: run it in the foreground with `timeout: 600000` (past it the harness
 # backgrounds the call, still running). Longer or unknown: start it with run_in_background and act on its completion notice. agent-panel's time-use.conf
@@ -23,16 +28,43 @@ MAX_ERRORS=15           # consecutive failed reads after a good one (network, ra
 FIRST_READS=3           # a run `gh workflow run` just started can 404 for seconds; a wrong id still fails in 2 min
 
 case "${1:-}" in
-  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>] gh-run-wait <run-id> [label]" >&2; exit 2 ;;
+  '' | -h | --help) echo "usage: [GH_REPO=<owner>/<repo>|<host>/<owner>/<repo>] gh-run-wait <run-id> [label]" >&2; exit 2 ;;
 esac
 [[ "$1" =~ ^[0-9]+$ ]] || { echo "gh-run-wait: run id must be a number, got '$1'" >&2; exit 2; }
 id="$1" label="${2:-run $1}"
 
+# shellcheck source=../lib/session-outcomes.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/session-outcomes.sh" || exit 2
+# A HOST/OWNER/REPO on a listed Forgejo host is read there; any other GH_REPO (owner/repo, github.com/...) is gh's.
+FJ_REPO='' rc=0
+if [[ "${GH_REPO:-}" == */*/* ]]; then
+  case " $(so_forgejo_hosts) " in *" ${GH_REPO%%/*} "*) FJ_REPO=$GH_REPO ;; esac
+elif [ -z "${GH_REPO:-}" ]; then
+  FJ_REPO=$(so_forgejo_repo "$PWD") || rc=$?
+  [ "$rc" -ne 2 ] || { echo "gh-run-wait: this checkout lands on Forgejo but has no remote on a Forgejo host; set GH_REPO=<host>/<owner>/<repo>" >&2; exit 3; }
+fi
+if [ -n "$FJ_REPO" ]; then
+  so_forgejo_auth "$FJ_REPO" || { echo "gh-run-wait: $SO_FORGEJO_ERR" >&2; exit 3; }
+fi
+
+# run_read -> "<status> <url> <conclusion>" as gh prints it: a Forgejo run's own status is its result once
+# it is done (success, failure, cancelled, skipped), so it reads as completed with that conclusion. A run
+# Forgejo does not list yet is a failed read, as a GitHub 404 is; so is a reply for another run, since
+# the run_number filter is the server's and the read checks it (index_in_repo is the number in the URL).
+run_read() {
+  if [ -z "$FJ_REPO" ]; then
+    gh run view "$id" --json status,conclusion,url --jq '"\(.status) \(.url) \(.conclusion)"'
+    return
+  fi
+  so_forgejo_get "$FJ_REPO" "actions/runs?run_number=$id&limit=1" | jq -re --argjson n "$id" '.workflow_runs[0] // empty | select(.index_in_repo == $n)
+    | if (.status | IN("success", "failure", "cancelled", "skipped")) then "completed \(.html_url) \(.status)"
+      else "\(.status) \(.html_url) " end'
+}
+
 echo "$label: waiting on run $id, one read every ${POLL_SECS}s"
 errors=0 status=unread read_ok=
 while :; do
-  if out="$(gh run view "$id" --json status,conclusion,url \
-              --jq '"\(.status) \(.url) \(.conclusion)"')"; then
+  if out="$(run_read)"; then
     errors=0 read_ok=1
     read -r status url conclusion <<<"$out"   # an open run's conclusion is "", so it goes last
     if [ "$status" = completed ]; then
@@ -42,10 +74,10 @@ while :; do
   else
     errors=$((errors + 1))
     if [ -z "$read_ok" ] && [ "$errors" -ge "$FIRST_READS" ]; then
-      echo "gh-run-wait: cannot read run $id (gh's error above; another repo needs GH_REPO)" >&2; exit 3
+      echo "gh-run-wait: cannot read run $id (the forge's error above; another repo, or a GitHub run of a Forgejo checkout, needs GH_REPO=<owner>/<repo>)" >&2; exit 3
     fi
     if [ "$errors" -ge "$MAX_ERRORS" ]; then
-      echo "gh-run-wait: $MAX_ERRORS reads of run $id failed in a row (gh's errors above)" >&2
+      echo "gh-run-wait: $MAX_ERRORS reads of run $id failed in a row (the forge's errors above)" >&2
       exit 3
     fi
   fi

@@ -355,12 +355,7 @@ pub fn read_run_tags(path: &Path) -> (Vec<RunTag>, Vec<String>) {
 
 /// Where the PR store lives: what schedules-sync writes, `SCHEDULES_PRS_DIR` or ~/.agent/prs.
 pub fn prs_dir() -> PathBuf {
-    std::env::var_os("SCHEDULES_PRS_DIR")
-        .filter(|v| !v.is_empty())
-        .map(PathBuf::from)
-        .unwrap_or_else(|| {
-            PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".agent/prs")
-        })
+    agent_core::store::env_dir("SCHEDULES_PRS_DIR", "prs")
 }
 
 /// Every PR in the store, one per repo and number (the later line wins), and a line per file

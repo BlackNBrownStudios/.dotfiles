@@ -16,8 +16,8 @@ use crate::render::Row;
 use agent_core::agent::Agent;
 
 /// The sessions index, as `.local/bin/sessions` names it.
-pub fn index_path() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".agent/sessions/index.tsv"))
+pub fn index_path() -> PathBuf {
+    agent_core::store::path("sessions").join("index.tsv")
 }
 
 /// The notes file beside a map file.

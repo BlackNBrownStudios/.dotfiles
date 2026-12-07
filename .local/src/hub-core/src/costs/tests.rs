@@ -45,6 +45,56 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
 }
 
 #[test]
+fn the_card_read_runs_no_fleet_bench_and_names_only_the_cards_errors() {
+    use std::cell::RefCell;
+    struct Spy(RefCell<Vec<String>>);
+    impl Runner for Spy {
+        fn run(&self, argv: &[String]) -> Result<String, String> {
+            self.0.borrow_mut().push(argv.join(" "));
+            Err("not here".into())
+        }
+    }
+    let d = std::env::temp_dir().join(format!("hub-costs-card-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&d);
+    std::fs::create_dir_all(&d).unwrap();
+    let paths = Paths {
+        calls: d.join("calls.jsonl"),
+        tokens: d.clone(),
+        dispatch_log: d.join("log.md"),
+        headroom: d.join("headroom.json"),
+        fleet_cost: d.join("fleet-cost.json"),
+        budget: d.join("budget.json"),
+        gateway: d.join("gateway.json"),
+    };
+    let spy = Spy(RefCell::default());
+    let c = read_card(&spy, &paths, NOW);
+    let ran = spy.0.borrow().clone();
+    assert!(ran.iter().all(|a| !a.starts_with("fleet-bench")), "{ran:?}");
+    assert!(
+        c.errors.iter().all(|e| !e.starts_with("fleet-bench")),
+        "{:?}",
+        c.errors
+    );
+    // Every error the card read raised is a card error, and the files only the tab draws are not
+    // read: calls.jsonl is missing here and names nothing.
+    assert_eq!(c.errors, c.card_errors);
+    assert!(c.errors.iter().all(|e| !e.contains("calls.jsonl")));
+    // Negative control: the full read names the missing calls ledger, and fleet-bench's failure,
+    // under `errors` only.
+    let full = read(&spy, &paths, NOW);
+    assert!(full
+        .errors
+        .iter()
+        .any(|e| e.starts_with("fleet-bench models")));
+    assert!(full.errors.iter().any(|e| e.contains("calls.jsonl")));
+    assert!(full
+        .card_errors
+        .iter()
+        .all(|e| !e.starts_with("fleet-bench")));
+    let _ = std::fs::remove_dir_all(&d);
+}
+
+#[test]
 fn the_amber_sections_are_the_ones_that_need_a_look() {
     let amber_of = |c: &Costs| {
         board(
@@ -252,7 +302,7 @@ fn costs() -> Costs {
             landed: 9,
             landed_n: 10,
             redo: 1,
-            cost_usd: 45.0,
+            cost_usd: Some(45.0),
             priced: 9,
             source: "list".into(),
             ..Eval::default()
@@ -941,4 +991,27 @@ fn the_board_carries_direct_lazer_beside_the_live_tile() {
     let j = serde_json::to_value(&b).unwrap();
     assert_eq!(j["direct"]["note"], DIRECT_NOTE);
     assert!(j["fleet_cost"]["usd"].is_string());
+}
+
+#[test]
+fn the_models_read_takes_a_row_fleet_bench_could_not_price() {
+    // fleet-bench writes `"cost_usd": null` for a run type with no cost source (kpi.sh cmd_models).
+    let doc = r#"{"days":30,"models":[
+        {"model":"opus","run_type":"oneshot","landed":4,"landed_n":5,"cost_usd":20.0,"priced":4,"source":"list"},
+        {"model":"opus","run_type":"review","landed":2,"landed_n":2,"cost_usd":null,"priced":0,"source":"-"}]}"#;
+    let e: Evals = serde_json::from_str(doc).expect("a null cost is a row, not a failed read");
+    assert_eq!(e.models[1].cost_usd, None, "unpriced is not $0");
+    let mut l = Line::default();
+    evaluate(&mut l, &e.models.iter().collect::<Vec<_>>());
+    assert_eq!((l.landed, l.per_pr), (Some(6.0 / 7.0), Some(5.0)));
+    // Negative control: the unpriced row alone gives no $/PR.
+    let mut l = Line::default();
+    evaluate(&mut l, &[&e.models[1]]);
+    assert_eq!(l.per_pr, None);
+    // A null cost that still counts priced items does not lower the others' $/PR.
+    let mut odd = e.models[1].clone();
+    odd.priced = 3;
+    let mut l = Line::default();
+    evaluate(&mut l, &[&e.models[0], &odd]);
+    assert_eq!(l.per_pr, Some(5.0));
 }

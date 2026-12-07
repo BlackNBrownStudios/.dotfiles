@@ -29,6 +29,11 @@ pub const STALE_SECS: i64 = 36 * 3600;
 /// Where the doc a surface links in the tab's head lives.
 pub const DOC: &str = "~/.local/src/docs/stages.md";
 
+/// The doc as a page names it: its file name, since a local path means nothing in a browser.
+pub fn doc_name() -> &'static str {
+    DOC.rsplit('/').next().unwrap_or(DOC)
+}
+
 /// The check-kind words both surfaces print, the mockup's: a predicate that runs, a human
 /// sign-off, and a row with no check yet (a TODO, never a failure: rule 6).
 pub const TEST: &str = "test";
@@ -638,6 +643,12 @@ mod tests {
 
     fn kinds_ok() -> Result<(Vec<String>, Vec<String>), String> {
         Ok((vec!["fix".into(), "feat".into()], vec!["legal".into()]))
+    }
+
+    #[test]
+    fn a_page_names_the_doc_by_its_file_name() {
+        assert_eq!(doc_name(), "stages.md");
+        assert!(DOC.ends_with(doc_name()));
     }
 
     #[test]

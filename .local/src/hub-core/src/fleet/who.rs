@@ -61,9 +61,6 @@ impl Row for Who {
     const FACETS: &'static [&'static str] = &["kind", "state"];
     const LEAD: &'static str = "doing";
     const GLANCE: &'static [&'static str] = &["who", "state", "for"];
-    /// A held runner is stopped until its budget or hold lifts, so it reads red like its cell.
-    const TONES: &'static [(&'static str, crate::vocab::Level)] =
-        &[("held", crate::vocab::Level::Bad)];
 
     fn val(&self, col: &str) -> Val {
         match col {
@@ -81,6 +78,14 @@ impl Row for Who {
 
     fn in_state(&self, state: &str) -> bool {
         self.state == state || self.kind == state
+    }
+
+    /// A held runner is stopped until its budget or hold lifts, so its tile reads red like its
+    /// cell (agent-web `STATE_CLASS`), where the word elsewhere only waits (amber); any other
+    /// state reads `vocab::tone`. Its STATE is the chip that names it.
+    fn tone(&self) -> Option<(&str, crate::vocab::Level)> {
+        let held = [("held", crate::vocab::Level::Bad)];
+        crate::vocab::tone(&held, &self.state).map(|l| (self.state.as_str(), l))
     }
 
     /// The name opens the runner's page.
@@ -505,6 +510,7 @@ mod tests {
     #[test]
     fn a_held_runner_reads_held_since_its_first_block_and_leads_its_tier_after_failed() {
         let mut failed = worker("alpha", 2, "");
+        failed.lane = "deliver".into();
         failed.failed_24h = 1;
         failed.last = Some(Outcome {
             ok: Some(false),
@@ -528,12 +534,21 @@ mod tests {
         let n = |s: &str| chips.iter().find(|c| c.name == s).map(|c| c.n);
         assert_eq!((n("held"), n("failed")), (Some(1), Some(1)));
         let tone = |s: &str| chips.iter().find(|c| c.name == s).map(|c| c.tone);
-        // A held runner is stopped, so its tile is red where Queue's held item is amber.
+        // A held runner is stopped, so its row and its tile are red where Queue's held item is
+        // amber: the chip reads the row's tone, with no override on the table.
+        assert!(<Who as Row>::TONES.is_empty());
+        assert_eq!(h.tone(), Some(("held", crate::vocab::Level::Bad)));
         assert_eq!(tone("held"), Some(Some(crate::vocab::Level::Bad)));
         assert_eq!(
             crate::vocab::tone(&[], "held"),
             Some(crate::vocab::Level::Warn)
         );
+        // A chip that groups rows names no row's state, so it stays plain over a failed one.
+        assert_eq!(
+            (n("deliver"), tone("failed")),
+            (Some(1), Some(Some(crate::vocab::Level::Bad)))
+        );
+        assert_eq!((tone("all"), tone("deliver")), (Some(None), Some(None)));
     }
 
     #[test]

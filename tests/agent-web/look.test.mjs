@@ -1,5 +1,5 @@
 // The look rules of ~/.local/src/docs/ui.md, checked over every stylesheet agent-web loads (web-kit's
-// tokens.css, ui.css and shell.css, then agent-web's app.css), run from tests/unit/agent_web_queue.bats.
+// tokens.css, ui.css, shell.css and components.css, then agent-web's app.css), run from tests/unit/agent_web_queue.bats.
 // Each test names its rule; a failure names the stylesheet and the rule that broke it. Not covered: a named
 // colour (`red`), inline styles in the JS, and the sign-in page's own card.css (ui.md "Not met yet").
 import { test } from "node:test";
@@ -7,7 +7,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
 const root = new URL("../../.local/src/", import.meta.url);
-const SHEETS = ["web-kit/tokens.css", "web-kit/ui.css", "web-kit/shell.css", "agent-web/static/app.css"];
+const SHEETS = ["web-kit/tokens.css", "web-kit/ui.css", "web-kit/shell.css", "web-kit/components.css", "agent-web/static/app.css"];
 // Each rule as [sheet, selector, body], comments stripped; an @media block's rules come out as rules.
 const rules = (sheet) => {
   const css = readFileSync(new URL(sheet, root), "utf8").replace(/\/\*[\s\S]*?\*\//g, "");
@@ -30,7 +30,7 @@ test("no left stripe: state is a tint or a pill, never a coloured edge (rule 11)
 });
 
 test("small uppercase only on table column headers and KPI tile labels (rule 6)", () => {
-  const hits = breaking(/text-transform:\s*uppercase/, (s, sel) => sel === ".tbl th" || sel === ".kt");
+  const hits = breaking(/text-transform:\s*uppercase/, (s, sel) => sel === ".tbl th" || sel === ".kt" || sel === ".kb-tile .tl");
   assert.equal(hits.length, 0, `sentence case:\n${where(hits)}`);
 });
 

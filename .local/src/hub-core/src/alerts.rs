@@ -732,7 +732,11 @@ fn hold_rows(list: Vec<Hold>, open: Option<&[Red]>, now: i64) -> Vec<Alert> {
                 source: HOLD.into(),
                 since: h.since,
                 about: h.reason.clone(),
-                place: format!("~/.agent/holds/{} ({})", h.resource, h.show()),
+                place: format!(
+                    "{} ({})",
+                    agent_core::paths::tilde(&crate::holds::dir().join(&h.resource)),
+                    h.show()
+                ),
                 action: format!(
                     "{}; release it once its work is done (Release, here or in Settings), or ask its setter. Nothing releases a hold on its age.",
                     h.show()
@@ -1016,6 +1020,17 @@ pub fn project_badge(watches: &[Watch], project: &str) -> Option<crate::releases
 pub fn project_badge_here(project: &str) -> Option<crate::releases::Badge> {
     let (dir, state) = watch_dirs();
     project_badge(&runner::watches(&dir, &state).ok()?, project)
+}
+
+/// The word the tab's head pill says for its level: FIRING when red, NONE FIRING when ok, else
+/// the level's own word (`Level::word`). agent-web mirrors it in lower case (alerts.js
+/// `ALERT_WORD`, keyed by tone), so the TUI's head and the web's say the same.
+pub fn head_word(level: Level) -> String {
+    match level {
+        Level::Red => "FIRING".into(),
+        Level::Ok => "NONE FIRING".into(),
+        l => l.word(),
+    }
 }
 
 /// Sentinel's watch and state directories as this process's environment says.

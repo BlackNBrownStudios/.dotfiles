@@ -41,8 +41,6 @@
 //! twice: over the whole ledger (`false_red`) and over the policy window ending at the score's
 //! `generated_at` (`false_red_window`, 7 days by `policy.gateFalseRedBudget.windowDays`) against
 //! the policy's budget, which is the number Sentinel's `flake-false-red` watch reads.
-//!
-//! Each case's `flipped` lists its latest flipping commits, so a reader can name the evidence.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
@@ -69,8 +67,6 @@ pub const GATE_LANE: &str = "gate";
 pub const DEFAULT_FALSE_RED_BUDGET: f64 = 0.005;
 /// The days the false-red budget is counted over when no cause table gives them.
 pub const DEFAULT_FALSE_RED_DAYS: i64 = 7;
-/// The flipping commits a case keeps, newest first.
-pub const KEEP_FLIPS: usize = 5;
 
 /// The Wilson score interval's upper bound for `f` fails in `n` executions (1.0 for none).
 pub fn wilson_upper(f: u64, n: u64) -> f64 {
@@ -249,13 +245,6 @@ struct Exec {
     msg: u32,
 }
 
-/// A flipping commit: the first failing execution on it.
-struct FlipAt {
-    sha: u32,
-    run: u64,
-    at: i64,
-}
-
 /// A fail that counted in `f`, kept to name its cause.
 struct Evidence {
     msg: u32,
@@ -264,7 +253,7 @@ struct Evidence {
 }
 
 /// Scores `execs` as one group.
-fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>, Vec<FlipAt>) {
+fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>) {
     execs.sort_by_key(|e| (e.at, e.run, e.attempt));
     // commits in the order they were first tested
     let mut order: Vec<u32> = vec![];
@@ -283,7 +272,6 @@ fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>, Vec<Flip
     let on_main = |sha: &u32| per[sha].iter().any(|e| e.main);
     let main_order: Vec<u32> = order.iter().copied().filter(|s| on_main(s)).collect();
     let mut counted = vec![];
-    let mut flipped = vec![];
     let (mut passes, mut flips, mut unproven) = (0u64, 0u64, 0u64);
     for sha in &order {
         let es = &per[sha];
@@ -300,13 +288,6 @@ fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>, Vec<Flip
             });
         if flip {
             flips += 1;
-            if let Some(e) = es.iter().find(|e| !e.pass) {
-                flipped.push(FlipAt {
-                    sha: *sha,
-                    run: e.run,
-                    at: e.at,
-                });
-            }
         }
         if flip || lone_on_main {
             counted.extend(es.iter().filter(|e| !e.pass).map(|e| Evidence {
@@ -347,7 +328,7 @@ fn evaluate(mut execs: Vec<&Exec>, lift: f64) -> (Block, Vec<Evidence>, Vec<Flip
         upper: wilson_upper(f, n),
         verdict,
     };
-    (block, counted, flipped)
+    (block, counted)
 }
 
 #[derive(Debug, Serialize)]
@@ -360,20 +341,6 @@ pub struct CaseScore {
     /// Why it flakes: the table's cause, `unclassified` when none fits; None for a case with no
     /// flake evidence, or when no table was read.
     pub cause: Option<String>,
-    /// The latest commits that flipped (a pass and a fail), newest first, at most `KEEP_FLIPS`: the
-    /// evidence a fix row cites, and how a reader tells a new flip from an old one.
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub flipped: Vec<Flip>,
-}
-
-/// One commit a case flipped on.
-#[derive(Debug, Clone, PartialEq, Serialize, serde::Deserialize)]
-pub struct Flip {
-    pub sha: String,
-    /// The first failing run on it.
-    pub run: u64,
-    /// When that run started, unix seconds.
-    pub at: i64,
 }
 
 #[derive(Debug, Serialize)]
@@ -670,17 +637,7 @@ impl Scorer {
                 .into_iter()
                 .map(|(a, es)| (self.strings[a as usize].clone(), evaluate(es, lift).0))
                 .collect();
-            let (pooled, evidence, flips) = evaluate(execs.iter().collect(), lift);
-            let mut flipped: Vec<Flip> = flips
-                .into_iter()
-                .map(|f| Flip {
-                    sha: self.strings[f.sha as usize].clone(),
-                    run: f.run,
-                    at: f.at,
-                })
-                .collect();
-            flipped.sort_by(|a, b| b.at.cmp(&a.at).then(a.sha.cmp(&b.sha)));
-            flipped.truncate(KEEP_FLIPS);
+            let (pooled, evidence) = evaluate(execs.iter().collect(), lift);
             let cause = causes.and_then(|t| self.cause(t, &evidence));
             let class = self.strings[*class as usize].clone();
             let c = classes.entry(class.clone()).or_insert(ClassScore {
@@ -706,7 +663,6 @@ impl Scorer {
                     arms,
                     pooled,
                     cause,
-                    flipped,
                 },
             );
         }
@@ -1349,24 +1305,6 @@ mod tests {
         assert_eq!((w.days, w.budget, w.counts.false_red), (2, 0.5, 1));
         assert!(!w.over, "1 of 2 is exactly at a 50% budget, not over");
         assert_eq!(w.budget_from, "t.json");
-    }
-
-    #[test]
-    fn a_case_lists_its_latest_flipping_commits_newest_first_with_the_failing_run() {
-        let mut rows = passes("T.A", 3, 100);
-        // commits p100 and p101 each also fail once: runs 500 and 600
-        rows.push(row("T.A", "p100", 500, false));
-        rows.push(row("T.A", "p101", 600, false));
-        let s = score(rows);
-        let c = &s.cases["T.A"];
-        assert_eq!(c.pooled.flips, 2);
-        let shas: Vec<_> = c.flipped.iter().map(|f| (f.sha.as_str(), f.run)).collect();
-        assert_eq!(shas, [("p101", 600), ("p100", 500)]);
-        // negative control: a stable case lists none, and the key is left out of the json
-        let s = score(passes("T.B", 3, 100));
-        assert!(s.cases["T.B"].flipped.is_empty());
-        let v = serde_json::to_value(&s.cases["T.B"]).unwrap();
-        assert!(v.get("flipped").is_none());
     }
 
     #[test]

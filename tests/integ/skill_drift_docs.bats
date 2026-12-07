@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# skill-drift --docs: DEADPATH, NOCMD, ADMIT, KNOB, LINEREF and WORDS over the global doc set, the deterministic
+# skill-drift --docs: DEADPATH, NOCMD, ADMIT, KNOB, LINEREF and WORDS over the global doc set (and --words, WORDS over one checkout's tracked files), the deterministic
 # baseline the nightly docs-cleanup pass starts from. Each test builds a doc with a
 # real and a dead reference and asserts only the dead one is reported.
 
@@ -279,4 +279,59 @@ $HOME/.agent/lessons/p.md" run "$DRIFT" --docs
   assert_line --partial 'lane: line '
   assert_line --partial 'so it is not enforced'
   assert_line --partial 'which `board` already retires'
+}
+
+# The retired-name list --words and a real --docs run read: two names, an exempt changelog.
+names_fixture() {
+  printf '%s\n' '# a comment' 'exempt: **/CHANGELOG*' '' 'gone-tool | new-tool | 2026-12-05, test' \
+    'OLD_KNOB | - | 2026-12-05, test' > "$HOME/retired"
+  export SKILL_RETIRED="$HOME/retired"
+  REPO="$HOME/repo"; mkdir -p "$REPO/lib"
+  git -C "$REPO" init -q
+}
+
+@test "WORDS --words: a retired name in a code file is reported with its replacement (negative control)" {
+  names_fixture
+  printf '%s\n' 'x=1' 'run ~/.local/bin/gone-tool --now' 'gone-tool again' 'echo "${OLD_KNOB:-3}"' > "$REPO/lib/code.sh"
+  git -C "$REPO" add -A
+  run "$DRIFT" --words "$REPO"
+  assert_failure 1
+  assert_output --regexp 'lib/code\.sh +gone-tool +retired: say `new-tool` \(.*retired\), 2 line\(s\), first at line 2'
+  assert_output --regexp 'lib/code\.sh +OLD_KNOB +retired: remove it, nothing replaces it .*1 line\(s\), first at line 4'
+  assert_output --partial '2 finding(s), 2 retired name(s)'
+}
+
+@test "WORDS --words: a longer name, an ignored line, an exempt file and an untracked file pass" {
+  names_fixture
+  printf '%s\n' 'gone-tool-two my-gone-tool OLD_KNOB_X' 'gone-tool # skill-drift: ignore' > "$REPO/lib/code.sh"
+  printf 'gone-tool retired\n' > "$REPO/lib/CHANGELOG.md"
+  git -C "$REPO" add -A
+  printf 'gone-tool\n' > "$REPO/untracked.sh"
+  run "$DRIFT" --words "$REPO"
+  assert_success
+  assert_output --partial '0 finding(s), 2 retired name(s)'
+}
+
+@test "WORDS --words: an empty list exits 2, no checkout and a bad list line are findings, not silence" {
+  names_fixture
+  printf '# nothing\n' > "$HOME/retired"
+  run "$DRIFT" --words "$REPO"
+  assert_failure 2
+  assert_output --partial 'no retired name read'
+  printf '%s\n' 'gone-tool | new-tool | x' 'gone-tool | other | y' 'half | line' > "$HOME/retired"
+  mkdir -p "$HOME/plain"
+  run "$DRIFT" --words "$HOME/plain"
+  assert_failure 1
+  assert_output --partial 'the retired-name scan did not run'
+  assert_output --partial 'line 2 lists it a second time'
+  assert_output --partial 'is not `name | say instead | when and why`'
+}
+
+@test "WORDS: a real --docs run also scans the public checkout's tracked files for retired names" {
+  names_fixture
+  printf 'gone-tool\n' > "$REPO/lib/code.sh"; git -C "$REPO" add -A
+  mkdir -p "$HOME/.local/src/docs"; printf 'clean\n' > "$HOME/.local/src/docs/a.md"
+  DRIFT_DOCS= DOTFILES="$REPO" DOTFILES_PRIVATE="$HOME/none" run "$DRIFT" --docs --json
+  run jq -r '.findings[] | select(.type == "WORDS" and .item == "gone-tool") | .doc' <<< "$output"
+  assert_output '~/repo/lib/code.sh'
 }

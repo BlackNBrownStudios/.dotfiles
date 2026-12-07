@@ -11,14 +11,14 @@ fn scratch(tag: &str) -> PathBuf {
 }
 
 fn paths(root: &Path) -> Paths {
-    for d in ["holds", "watches", "state"] {
+    for d in ["holds", "watches", "state", "quarantine"] {
         std::fs::create_dir_all(root.join(d)).unwrap();
     }
     Paths {
         holds: root.join("holds"),
-        pause: root.join("PAUSED"),
         watches: root.join("watches"),
         state: root.join("state"),
+        quarantine: root.join("quarantine"),
         stages: root.join("flow.json"),
     }
 }
@@ -87,7 +87,7 @@ fn holds_in_force_are_listed_and_a_hold_past_its_until_is_not() {
 }
 
 #[test]
-fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
+fn a_stage_hold_is_on_flow_and_out_of_the_holds_list() {
     let root = scratch("stages");
     let p = paths(&root);
     let fixture = concat!(
@@ -100,28 +100,25 @@ fn switches_has_one_row_per_registry_stage_held_by_its_hold() {
         "promote",
         "kind: resource\nby: human\nsince: 2027-01-14T08:00:00+0000\nuntil: 2099-01-01T00:00:00+0000\nreason: verify\n",
     );
-    let live = read_at(&fake(MODE_JSON), &p, NOW);
-    let reg = agent_core::stages::fixture();
-    let rows: Vec<_> = live.stages.rows.iter().map(|r| r.stage.as_str()).collect();
-    let want: Vec<_> = reg.arrows.iter().map(|s| s.id.as_str()).collect();
-    assert_eq!(
-        rows, want,
-        "one Switches row per registry stage, in its order"
+    hold_file(
+        &root,
+        "unity",
+        "kind: resource\nby: coordinator\nsince: 2027-01-14T08:00:00+0000\nreason: hot\n",
     );
-    assert_eq!(live.stages.error, None);
-    let held: Vec<_> = live
-        .stages
+    let live = read_at(&fake(MODE_JSON), &p, NOW);
+    let rows: Vec<_> = live
+        .holds
         .rows
         .iter()
-        .filter(|r| r.held.is_some())
-        .map(|r| r.stage.as_str())
+        .map(|r| r.resource.as_str())
         .collect();
-    assert_eq!(held, ["promote"]);
-    // Negative control: with no registry there is no stage row and the section says why.
+    assert_eq!(rows, ["unity"], "a stage's hold is its switch on Flow");
+    assert_eq!(live.holds.on_flow, ["promote"]);
+    // Negative control: with no registry to say which holds are stages, every hold stays listed.
     std::fs::remove_file(&p.stages).unwrap();
     let live = read_at(&fake(MODE_JSON), &p, NOW);
-    assert!(live.stages.rows.is_empty());
-    assert!(live.stages.error.as_deref().unwrap().contains("flow.json"));
+    assert_eq!(live.holds.rows.len(), 2);
+    assert!(live.holds.on_flow.is_empty());
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -134,26 +131,6 @@ fn an_unreadable_hold_store_is_the_sections_error_not_an_empty_list() {
     let h = holds_of(&p, NOW);
     assert!(h.error.is_some());
     assert!(h.rows.is_empty());
-    let _ = std::fs::remove_dir_all(&root);
-}
-
-#[test]
-fn a_pause_reads_its_stamp_and_reason_and_ages_to_a_warning() {
-    let root = scratch("pause");
-    let p = paths(&root);
-    assert!(!pause_of(&p, NOW).paused, "no flag is no pause");
-    std::fs::write(&p.pause, "2027-01-15T07:00:00+00:00 deploy window\n").unwrap();
-    let t = crate::fleet::ts("2027-01-15T07:00:00+00:00").unwrap();
-    let fresh = pause_of(&p, t + 60);
-    assert!(fresh.paused);
-    assert_eq!(fresh.reason.text(), "deploy window");
-    assert_eq!(fresh.level, "ok");
-    assert_eq!(pause_of(&p, t + PAUSE_OLD_SECS).level, "warn");
-    // A flag whose stamp does not read is shown paused and flagged, never hidden.
-    std::fs::write(&p.pause, "garbage\n").unwrap();
-    let odd = pause_of(&p, NOW);
-    assert!(odd.paused);
-    assert_eq!(odd.level, "warn");
     let _ = std::fs::remove_dir_all(&root);
 }
 
@@ -224,7 +201,7 @@ fn watches_list_their_pause_and_a_paused_one_keeps_the_state_it_froze_at() {
 fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
     let root = scratch("quarantine");
     let p = paths(&root);
-    for n in ["a-red", "b-old", "c-none", "d-bad"] {
+    for n in ["a-red", "b-old", "c-none", "d-bad", "e-ended"] {
         std::fs::write(
             root.join(format!("watches/{n}.yaml")),
             format!("name: {n}\n"),
@@ -233,7 +210,7 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
         std::fs::write(root.join(format!("state/{n}.state")), "TRIP\n").unwrap();
     }
     let q = |n: &str, body: &str| {
-        std::fs::write(root.join(format!("state/{n}.quarantine")), body).unwrap()
+        std::fs::write(root.join(format!("quarantine/{n}.quarantine")), body).unwrap()
     };
     q(
         "a-red",
@@ -244,6 +221,14 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
         &format!("{} ar-9 {} was parked\n", NOW - 1, NOW - 90_000),
     );
     q("d-bad", "soon nobody\n");
+    // an ended quarantine is an empty file, so a renewal elsewhere never meets a delete in the store
+    q("e-ended", "");
+    // the machine-local state dir is not where a quarantine lives: a copy left there is not read
+    std::fs::write(
+        root.join("state/c-none.quarantine"),
+        format!("{} ar-9 {} a stale local copy\n", NOW + 3600, NOW - 60),
+    )
+    .unwrap();
     let w = watches_of(&p, NOW);
     let got: Vec<(&str, Option<&str>)> = w
         .rows
@@ -261,7 +246,8 @@ fn a_quarantine_in_force_is_read_from_its_file_and_one_past_its_until_is_not() {
             ("a-red", Some("ar-9")),
             ("b-old", None),
             ("c-none", None),
-            ("d-bad", None)
+            ("d-bad", None),
+            ("e-ended", None)
         ]
     );
     assert_eq!(w.quarantined, 1);
@@ -358,12 +344,21 @@ fn an_unquarantine_names_a_watch_with_a_quarantine_in_force() {
 }
 
 #[test]
-fn a_hold_is_for_a_listed_span_and_ends_on_its_own() {
+fn a_hold_is_for_a_listed_span_or_until_released() {
     let req = |r: &str, h: u32| HoldReq {
         resource: r.into(),
-        hours: h,
+        hours: Some(h),
         reason: "  deploy   now ".into(),
+        ..HoldReq::default()
     };
+    let kept = HoldReq {
+        hours: None,
+        ..req("intake", 1)
+    };
+    assert_eq!(
+        hold_argv(&kept, NOW).unwrap().join(" "),
+        "agent-hold set intake --by human --kind resource --until released -- deploy now"
+    );
     let a = hold_argv(&req("dispatch", 4), NOW).unwrap();
     assert_eq!(
         a.join(" "),
@@ -424,22 +419,12 @@ fn a_release_names_a_hold_in_force_and_never_a_claim() {
     let rel = |r: &str| release_argv(&h, &ReleaseReq { resource: r.into() });
     assert_eq!(
         rel("dispatch").unwrap(),
-        ["agent-hold", "release", "dispatch"]
+        ["agent-hold", "release", "dispatch", "--by", "human"]
     );
     assert!(rel("mac-desktop").unwrap_err().contains("claim"));
     assert!(rel("nothing").unwrap_err().contains("not held"));
     // A name that is a flag is not a hold, so it never reaches agent-hold.
     assert!(rel("--force").is_err());
-}
-
-#[test]
-fn a_pause_reason_goes_after_the_dashes_so_a_dash_is_not_a_flag() {
-    let a = pause_argv(&PauseReq {
-        reason: "--help".into(),
-    })
-    .unwrap();
-    assert_eq!(a, ["agentctl", "pause", "--", "--help"]);
-    assert_eq!(resume_argv(), ["agentctl", "resume"]);
 }
 
 #[test]

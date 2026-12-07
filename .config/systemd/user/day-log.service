@@ -5,4 +5,5 @@ Description=Snapshot today's day log (day-log snapshot)
 Type=oneshot
 ExecStart=%h/.local/bin/day-log snapshot
 StandardOutput=null
+StandardError=journal
 TimeoutStartSec=180

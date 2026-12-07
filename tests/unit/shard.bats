@@ -404,7 +404,7 @@ XML
   assert_failure 2
 }
 
-@test "--junit keys a suite bats names by an absolute path by its basename, and --merge and the split read an older path key the same way" {
+@test "--junit keys a suite bats names by an absolute path by its basename, so the split finds it" {
   mkdir -p "$BATS_TEST_TMPDIR/j" "$SHARD_DIR/unit/tool"
   printf '<testsuite name="/__w/r/r/tests/unit/tool/x.bats" tests="1" time="7.0">\n<testsuite name="/work/tests/unit/a.bats" tests="1" time="2.0">\n' > "$BATS_TEST_TMPDIR/j/report.xml"
   run --separate-stderr "$SUBJECT" --junit unit "$BATS_TEST_TMPDIR/j"
@@ -412,22 +412,14 @@ XML
   assert_line --index 1 $'2.0\tunit/a.bats'
   assert_line --index 2 $'7.0\tunit/x.bats'
   [ "${#lines[@]}" -eq 3 ]
-  # A table saved before that holds unit//<path> keys (shard unit 22/24 of #4401 hit its cap on them).
-  printf '250\tunit//__w/r/r/tests/unit/tool/x.bats\n10\tunit//work/tests/unit/a.bats\n' > "$SHARD_WEIGHTS"
+  # A table keyed by those paths matched no file, so shard unit 24/24 of #4107 ran 604 s predicted at 90 s (ar-7572).
+  "$SUBJECT" --junit unit "$BATS_TEST_TMPDIR/j" > "$SHARD_WEIGHTS"
   fixture unit/a.bats ta
   fixture unit/tool/x.bats tx
   run --separate-stderr "$SUBJECT" unit 1/2
   assert_success
   assert_output unit/tool/x.bats
   [[ $stderr != *"not in the table"* ]] || fail "stderr: $stderr"
-  run --separate-stderr "$SUBJECT" --merge "$SHARD_WEIGHTS"
-  assert_success
-  assert_line --index 1 $'10\tunit/a.bats'
-  assert_line --index 2 $'250\tunit/x.bats'
-  # Negative control: an editors key is a path with one slash a level, and is left as it is.
-  printf '3\tunit/tool/e.bats\n' > "$BATS_TEST_TMPDIR/e.tsv"
-  run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/e.tsv"
-  assert_line --index 1 $'3\tunit/tool/e.bats'
 }
 
 @test "--merge keeps every file of the tables, a later table's seconds winning for a file both list" {

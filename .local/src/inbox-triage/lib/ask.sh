@@ -13,7 +13,7 @@ clean() { md_ascii | tr -cd ' -~' | cut -c1-"$1"; }
 # an auth error) as the pass's reason; one stopped at the per-call cap (CALLS_RC_CAPPED) halves the
 # next batch, and a clean one lets it grow. It runs from an empty directory, so no repo's Stop hook
 # answers in place of the model. A call with its own <cmd> (a #ask answer) leaves the batch size
-# alone, unless it passes sized (a --backlog, --priority, --link or --size batch).
+# alone, unless it passes sized (a --backlog --priority or --link batch).
 ask() {
   local wd err rc first prompt cmd="${4:-$INBOX_TRIAGE_CMD}" sized=1
   [ -n "${4:-}" ] && [ "${5:-}" != sized ] && sized=0
@@ -94,7 +94,7 @@ ask_line() {
   fi
 }
 
-# note <action> <from> <why> <text> [near]: a left or refused line in the ingest record, which keeps
+# note <action> <from> <why> <text> [near]: a left or refused line in the chain event log, which keeps
 # it out of later sweeps until its words change (a left one, until this script changes; see pass).
 # near: the projects the lines written beside it were filed to, comma-separated.
 note() {
@@ -150,10 +150,12 @@ want_channel() { if [ "$1" = outbox ]; then echo outbox; else echo human; fi; }
 # the first row it wrote (the CLI prints the rows on stdout). A refusal is recorded with the CLI's reason,
 # except the intake gate's (exit GATE_RC: a session's row a gated board takes only as an evidenced
 # fault, or any board's row past its daily cap, QUEUE.md "Admission"), which records nothing and
-# returns GATE_RC for the caller to hold the line (the cap) or keep it as an improvement (the gate).
+# returns GATE_RC for the caller to hold the line (the cap) or keep it as an improvement (the gate),
+# and the board's door's (DOOR_RC: a row not ready, QUEUE.md "Board contract"), which records
+# nothing, sets DOOR_WHY and returns DOOR_RC for the caller to leave the line for the planner.
 file_line() {
   local p="$1" raw="$2" text="$3" out err errf rc; shift 3
-  FILED_ID="" FILED_ROWS=0
+  FILED_ID="" FILED_ROWS=0 DOOR_WHY=""
   if [ "$DRY" = 1 ]; then
     printf 'would file [%s] %s:' "$p" "$raw"; printf ' %q' "$@"; echo; FILED=$((FILED + 1))
     FILED_ROWS="$(printf '%s\n' "$@" | grep -cx -- --as)"; [ "$FILED_ROWS" -gt 0 ] || FILED_ROWS=1; return 0
@@ -169,10 +171,12 @@ file_line() {
     FILED_ROWS="$(grep -c '^  - \[ \] .*<!-- id:' <<<"$out")"   # the rows written; a twin writes none
     FILED=$((FILED + 1))
     link_item "$p" "$out"
+    regate_outbox "$p" "$raw" "$FILED_ID"
   else
     rc=$?; err="$(<"$errf")"; rm -f -- "$errf"
     [ -n "$out" ] && printf '%s\n' "$out"
     [ "$rc" = "$GATE_RC" ] && return "$GATE_RC"
+    if [ "$rc" = "$DOOR_RC" ]; then DOOR_WHY="$(tail -n 1 <<<"$err" | clean 160)"; return "$DOOR_RC"; fi
     say "$p: not filed, left in the inbox: $raw${err:+ ($err)}"
     note refused "$p" "$(tail -n 1 <<<"${err:-refused}" | clean 160)" "$text"
     FAILED=$((FAILED + 1)); return 1
@@ -195,6 +199,22 @@ link_item() {
     say "$p: $id is the row of item $slug"
   else
     say "$p: $id not linked to item $slug ($(tail -n 1 <<<"$out")): agent-queue link $slug $p:$id${prof:+ profile=$prof}"
+  fi
+}
+
+# regate_outbox <project> <raw> <row id>: a line filed with `#from/<slug>` is the prerequisite a returned row of item <slug>
+# waits on (`agent-queue return --gate outbox/<slug>`), so each open row gated #outbox/<slug> now waits #after/<row id>
+# (`agent-queue outbox-filed`). A line with no `#from/` or no row (a refused or skipped one) changes nothing, and a failed
+# move says so and never fails the filing: the gate reads dead (agent-queue gate), so the row stays unstarted until it is moved.
+regate_outbox() {
+  local p="$1" slug id="$3" prof out
+  slug="$(sed -n '/#from\//{s/.*#from\/\([A-Za-z0-9._-][A-Za-z0-9._-]*\).*/\1/p;q;}' <<<"$2")"; slug="${slug%"${slug##*[!.-]}"}"
+  [ -n "$slug" ] && [ -n "$id" ] || return 0
+  prof="$(jq -r --arg p "$p" 'first(.projects[]? | select(.project == $p) | .profile // empty) // empty' <<<"${BOARD:-}" 2>/dev/null)"
+  if out="$(agent-queue outbox-filed "$slug" "$p:$id" ${prof:+"profile=$prof"} 2>&1 </dev/null)"; then
+    [ -z "$out" ] || say "$p: $id filed from $slug: $(tr '\n' ' ' <<<"$out")"
+  else
+    say "$p: rows gated #outbox/$slug not moved to #after/$id ($(tail -n 1 <<<"$out")): agent-queue outbox-filed $slug $p:$id${prof:+ profile=$prof}"
   fi
 }
 
@@ -359,7 +379,8 @@ ask_context() {
 # it already kept.
 improve_line() {
   local from="$1" raw="$2" text="$3" dest="$4" why="$5"
-  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number) is no
+  # Health work (a stage criterion, a missing test, a CI/perf/alert fault with a number, a security
+  # fault or broken behaviour; the list is `notes improve`'s, improve.rs health) is no
   # nice-to-have: `notes improve` refuses it with exit 3 and the line stays for a row to be filed.
   local rc=0
   if [ "$DRY" = 1 ]; then
@@ -394,6 +415,43 @@ answer() {
   file_line "$p" "$raw" "$text" --dup "$id" --lane "$lane" --why "$how" || return 1
   [ "$ty" = decide ] || return 0
   pt "$p" "$lane" done "$id" --proof "ingest:$(date +%F)"
+}
+
+# ask_project_of <text>: the project of the asks a line names by id (a word of six letters and
+# digits, agent-ask's mktemp name, found in the store), when all of them are on that one project.
+# Fails when it names no ask, or asks on two projects.
+ask_project_of() {
+  local w f p="" words
+  read -r -a words <<<"${1//[^A-Za-z0-9_-]/ }"
+  for w in "${words[@]}"; do
+    [[ "$w" =~ ^[A-Za-z0-9]{6}$ ]] || continue
+    f="$(ask_file "$w")" || continue
+    f="${f%/*}"; f="${f##*/}"
+    [ -z "$p" ] || [ "$p" = "$f" ] || return 1
+    p="$f"
+  done
+  [ -n "$p" ] && printf '%s\n' "$p"
+}
+
+# asks_out <seen> <missed> <asked> <fresh>: pass's outbox lines (its `ob`) that name asks of one
+# project move there with no model, as a `#p:` tag does, and leave `ob`: the ask already says
+# where its work is, and asking the person which project kept both waiting (ar-7529). Only the
+# person's lines, not yet seen or asked about: a session's line goes to the model, since it may be
+# about the ask system itself. A line that does not move (an ask on no project the CLI knows, a
+# failed move) stays in `ob` for the model.
+asks_out() {
+  local named='[]' raw text ap mrc rc=0
+  while IFS=$'\x1f' read -r -d '' raw text; do
+    ap="$(ask_project_of "$text")" || continue
+    [ -z "$ONLY" ] || [ "$ap" = "$ONLY" ] || continue
+    move_out "$ap" "$raw" "$text" "names an ask on $ap" tagged; mrc=$?
+    [ "$mrc" = 0 ] || { [ "$mrc" = "$EX_NO_PROJECT" ] || rc=1; continue; }
+    named="$(jq -c --arg raw "$raw" '. + [$raw]' <<<"$named")"
+  done < <(jq -j --slurpfile seen <(printf '%s' "$1") --slurpfile missed <(printf '%s' "$2") --slurpfile asked <(printf '%s' "$3") --arg re "$ID_LINE_RE" --arg session "$SESSION_RE" "\$seen[0] as \$seen | \$missed[0] as \$missed | \$asked[0] as \$asked | .[]
+    | select(((.project | not) or (.raw as \$r | \$missed | index(\$r) != null)) and (.text | test(\$re) or test(\$session) | not) and (\$asked[.text] | not))
+    | {from: \"outbox\", raw, text} | $4 | .raw, \"\u001f\", .text, \"\u0000\"" <<<"$ob")
+  ob="$(jq -c --slurpfile n <(printf '%s' "$named") '$n[0] as $n | [.[] | select(.raw as $r | $n | index($r) | not)]' <<<"$ob")"
+  return "$rc"
 }
 
 # The flag every notes inbox writer touches (`ptask add`, the Focus sweep): its stamp, or empty.

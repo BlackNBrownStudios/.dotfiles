@@ -212,7 +212,7 @@ fn run(name: &str, args: &Args, yes: bool) -> ExitCode {
     let confirmed = def.confirm == Confirm::No
         || yes
         || (std::io::stdin().is_terminal() && std::io::stderr().is_terminal() && ask(&def));
-    let r = action_table::run(&def, args, confirmed, &Ctx::new(&System));
+    let r = action_table::run(&def, args, confirmed, &Ctx::new(&System)).map_err(String::from);
     if !def.is_view() && confirmed {
         audit(&def, args, &r);
     }

@@ -96,7 +96,7 @@ fn once_reports(a: &mut App, section: Option<&str>) {
 
 /// Reads what Home and the default pages show that the other tabs do not.
 pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
-    if matches!(tab, None | Some(Tab::Home)) {
+    if tab.is_none_or(Tab::cards) {
         a.proposals = Some(hub_core::proposals::read(
             &hub_core::session_actions::System,
         ));
@@ -107,7 +107,7 @@ pub(crate) fn read_home_once(a: &mut App, tab: Option<Tab>) {
         a.boards = Some(app::Boards::read(&a.files, None));
     }
     // Home counts the queue too, so it is read for the default pages as well.
-    if matches!(tab, None | Some(Tab::Home | Tab::Flow)) {
+    if matches!(tab, None | Some(Tab::Home | Tab::Overview | Tab::Flow)) {
         a.queue = Some(hub_core::queue::Queue::read(
             &hub_core::session_actions::System,
         ));
@@ -156,6 +156,16 @@ fn once_flow(a: &mut App, section: Option<String>) {
     a.candidates = Some(hub_core::queue::candidates(&a.files.candidates));
     // `--tab 'flow candidates'` opens the fold, as the tab request does.
     a.open_query(section);
+    // `--tab 'flow inbox'` opens the INBOX fold, so it prints the read, never `reading`.
+    if a.qv.inbox_open {
+        let r = hub_core::intake_review::read(&hub_core::session_actions::System);
+        a.qv.read_inbox(r);
+    }
+    // `--tab 'flow gates'` opens the intake panel, so it prints the read, never `reading`.
+    if a.qv.gates_open {
+        let sys = hub_core::session_actions::System;
+        a.qv.gates = Some(crate::flowgates::read(&sys, hub_core::jobs::now()));
+    }
     // Only the link is needed here: the page's `o graph` hint reads the Grafana base.
     a.infra = Some(hub_core::infra::Infra {
         grafana: hub_core::infra::grafana(),
@@ -233,15 +243,15 @@ pub(crate) fn print_default_tabs(a: &mut App, o: Once, out: &mut impl Write) -> 
             &hub_core::session_actions::System,
         ));
     }
-    // Home's NEEDS YOU joins the human-sheet rows.
-    if matches!(tab, None | Some(Tab::Home)) {
+    // Home's NEEDS YOU joins the human-sheet rows; the Overview's sections are Home's cards.
+    if tab.is_none_or(Tab::cards) {
         a.tasks = Some(hub_core::tasks::feed(&hub_core::session_actions::System));
         // The live app reads each card's tab off-thread; a printed page waits for them here.
         a.read_home_cards_now();
     }
     let tabs = match tab {
         Some(t) => vec![t],
-        None => vec![Tab::Home, Tab::Alerts, Tab::Infra],
+        None => vec![Tab::Overview, Tab::Home, Tab::Alerts, Tab::Infra],
     };
     for (n, t) in tabs.into_iter().enumerate() {
         if n > 0 {
@@ -265,6 +275,9 @@ fn read_infra_once(a: &mut App, tab: Option<Tab>) -> bool {
         // Pipelines joins its sources to those runs; the live app sends them from read_builds.
         let s = hub_core::pipelines::sources(&hub_core::session_actions::System);
         a.handle(Msg::Pipes(Box::new(s)));
+        // Providers is read beside the gather in the live app (read_infra); a provider's own
+        // outage is on the page and never fails the run, which says whether our sources read.
+        a.handle(Msg::Providers(Box::new(hub_core::providers::read())));
     }
     failed
 }

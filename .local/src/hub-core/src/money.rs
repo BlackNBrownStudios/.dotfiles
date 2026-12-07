@@ -49,8 +49,17 @@ pub fn apps(runner: &dyn Runner, day: &str) -> Result<Vec<Source>, String> {
     let raw = runner
         .run(&["store-sales".to_string(), day.to_string()])
         .map_err(|e| format!("store-sales: {e}"))?;
+    // A source's error reaches the briefing and the Overview, so it is worded for a person.
     serde_json::from_str::<Report>(&raw)
-        .map(|r| r.sources)
+        .map(|r| {
+            r.sources
+                .into_iter()
+                .map(|s| Source {
+                    error: s.error.as_deref().map(crate::reading::failure),
+                    ..s
+                })
+                .collect()
+        })
         .map_err(|e| format!("store-sales: {e}"))
 }
 
@@ -146,6 +155,50 @@ pub fn trader_from_prom(day: &str) -> Vec<Source> {
             .map(|s| s.first().and_then(|x| x.value))
     };
     trader(&at, day)
+}
+
+/// What was made on one day, every source read together: the briefing's Money section and the
+/// Overview's Money card both say this one read.
+pub struct Read {
+    /// `YYYY-MM-DD`, the local day the sources cover.
+    pub day: String,
+    /// The stores' sales, or why `store-sales` could not run.
+    pub sales: Result<Vec<Source>, String>,
+    pub trader: Vec<Source>,
+}
+
+impl Read {
+    /// Why each source that could not be read was not, `source: why`.
+    pub fn unread(&self) -> Vec<String> {
+        let mut out: Vec<String> = self.sales.as_ref().err().cloned().into_iter().collect();
+        let sources = self.sales.iter().flatten().chain(&self.trader);
+        out.extend(sources.filter_map(|s| s.error.as_ref().map(|e| format!("{}: {e}", s.name))));
+        out
+    }
+}
+
+/// The stores and the trader for `day`, the two reads side by side so their network waits overlap.
+pub fn read(day: &str) -> Read {
+    let (d, e) = (day.to_string(), day.to_string());
+    let sales = std::thread::spawn(move || apps(&crate::session_actions::System, &d));
+    let trader = std::thread::spawn(move || trader_from_prom(&e));
+    Read {
+        day: day.to_string(),
+        sales: sales
+            .join()
+            .unwrap_or_else(|_| Err("store-sales: panicked".into())),
+        trader: trader.join().unwrap_or_else(|_| {
+            TRADER
+                .iter()
+                .map(|(name, ..)| Source {
+                    name: name.to_string(),
+                    basis: PNL.into(),
+                    error: Some("panicked".into()),
+                    ..Default::default()
+                })
+                .collect()
+        }),
+    }
 }
 
 /// "$12.34", or "$12.34 + EUR 3.10" when a store pays out in more than one currency.
@@ -313,9 +366,10 @@ mod tests {
             line(&v[0]),
             "App Store: $2.10 proceeds from 3 sales (Shape City)."
         );
+        // the store's own words name its vault entry; the line names no secret
         assert_eq!(
             line(&v[1]),
-            "Google Play: not read, no rbw entry store_sales_play."
+            format!("Google Play: not read, {}.", crate::reading::NO_CREDENTIAL)
         );
         assert_eq!(line(&v[2]), "Steam: $17.98 net from 2 sales (Apociseum).");
     }

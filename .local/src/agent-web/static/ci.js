@@ -30,7 +30,7 @@ const bldKey = (r) => `${r.forge}|${r.repo}|${r.id}|${r.attempt}`;
 function classTotals(rows, folds) {
   if (!(rows || []).length) return "";
   const tr = (c) => `<tr><td>${esc(c.class)}</td><td class="n">${esc(shownFull(c.day.says))}</td><td class="n">${esc(shownFull(c.month.says))}</td></tr>`;
-  const t = `<table class="tbl"><tr><th>class</th><th class="n">24h</th><th class="n">30d</th></tr>${rows.map(tr).join("")}</table>`;
+  const t = tblTable(`<tr><th>class</th><th class="n">24h</th><th class="n">30d</th></tr>`, rows.map(tr));
   return cfold("bld-classes", "<b>Cost by class</b>", t, folds);
 }
 
@@ -50,7 +50,7 @@ function runsTable(o) {
     const wait = r.state === "queued" ? `wait ${secs(r.took)}` : secs(r.took);
     const tr = `<tr class="br${open ? " sel" : ""}" data-bkey="${esc(bldKey(r))}">` +
       `<td class="n">${when(r.started)}</td><td class="${levelClass(r.level)}">${esc(r.state)}</td><td>${tblLink(L.repo, r.repo)}</td>` +
-      `<td class="wrap">${tblLink(L.workflow, r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
+      `<td class="wrap">${tblLink(L.workflow, r.name || r.workflow)}</td><td class="muted">${esc(r.class || "-")}</td><td class="wrap muted">${esc(r.branch)}</td><td class="n">${wait}</td>` +
       `<td class="n muted">${usualText(r.usual)}</td><td class="n">${runEta(r.eta)}</td>` +
       `<td class="muted">${esc(r.owner || "-")}</td><td class="muted">${r.release ? `<a href="${esc(r.release.href)}" title="this release as a pipeline">${esc(r.release.tag)}</a>` : "-"}</td></tr>`;
     return open ? tr + `<tr class="wdet"><td colspan="11">${runDetail(r, t, folds)}</td></tr>` : tr;
@@ -59,24 +59,24 @@ function runsTable(o) {
   function body(d) {
     const v = d.table, rows = d.rows || [];
     if (!rows.length) return `<div class="panel">${v && v.total ? "No runs match." : o.none}</div>`;
-    return `<div class="panel scroll"><table class="tbl">${tblHead(v, BLD_COLS)}${rows.map(row).join("")}</table></div>`;
+    return tblPanel(tblHead(v, BLD_COLS), rows.map(row));
   }
 
   function head(d) {
     const stale = d.at && Date.now() / 1e3 - d.at > d.stale_after, v = d.table;
     let html = secHead("runs", o.title, v && tblCount(v), stale ? "warn" : "");
     if (stale) html += `<div class="cline warn">ledger older than ${dur(d.stale_after / 60)}</div>`;
-    if (t.err) html += `<div class="panel down">${esc(t.err)}</div>`;
-    if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+    html += errPanels(d.errors);
     return html + classTotals(d.class_totals, folds);
   }
 
   // The whole block, once it has been read.
   t.block = () => {
-    if (!t.data) return t.err ? `<div class="panel down">${esc(t.err)}</div>` : secHead("", o.title) + `<div class="empty">Reading...</div>`;
-    if (!t.data.table) return `<div id="${id}-head">${head(t.data)}</div>`;
+    if (!t.data) return t.err ? errPanel(t.err, { card: true }) : secHead("", o.title) + `<div class="empty">Reading...</div>`;
+    const stale = `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
+    if (!t.data.table) return `<div id="${id}-head">${head(t.data)}</div>${stale}`;
     const b = tblPaged(t.data.table, () => body(t.data));
-    return `<div data-tbl="${RUNS_PRE}"><div id="${id}-head">${head(t.data)}</div>${tblBar(id, t.data.table, RUNS_HINT)}<div id="${id}-body">${b}</div></div>`;
+    return `<div data-tbl="${RUNS_PRE}"><div id="${id}-head">${head(t.data)}</div>${stale}${tblBar(id, t.data.table, RUNS_HINT)}<div id="${id}-body" class="tbl-body">${b}</div></div>`;
   };
 
   async function openRun(key, r) {
@@ -138,6 +138,8 @@ function runDetail(r, o, folds) {
   const d = read && read.d, page = d && d.page;
   const summary = `<div class="muted">${esc(shownFull(r.title) || r.workflow)}</div>` +
     kvLine("Run", `${esc(r.forge)} ${esc(r.repo)} #${r.id}${r.attempt > 1 ? " attempt " + r.attempt : ""} ${link}`) +
+    // The run's own name when it carries arguments the WORKFLOW cell drops (hub_core::builds::timed_as).
+    (r.name && r.workflow !== r.name ? kvLine("Named", esc(r.workflow)) : "") +
     kvLine("Event", esc(r.event)) + kvLine("Class", esc(r.class || "-")) + kvLine("Branch", esc(r.branch)) + kvLine("Owner", esc(r.owner || "")) + kvLine("PRs", esc(prs)) +
     kvLine("Release", rel) + (read ? runHeader(read) : "");
   const own = o === runst ? "run" : "bld";
@@ -165,7 +167,7 @@ function runChanges(c) {
 function runTests(t) {
   if (t.note.text) return rsec("Tests", "", rnote(shownFull(t.note)));
   const bad = (t.failed || []).map((f) =>
-    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "NEW" : "failed"}</b> ` +
+    `<div class="cline ${f.quarantined ? "muted" : "bad"}"><b>${f.quarantined ? "quarantined" : f.new ? "new" : "failed"}</b> ` +
     `${esc(f.tier)} ${esc(f.suite)} ${esc(f.name)}${f.message ? `<div class="muted">${esc(f.message)}</div>` : ""}</div>`).join("");
   return rsec("Tests", "", `<div class="cline${t.totals && t.totals.failed > 0 ? " bad" : ""}">${esc(shownFull(t.says))}</div>` + bad +
     (t.more ? rnote(`and ${t.more} more failed`) : "") + rnote(t.compared) + (t.errors || []).map((e) => rnote(e, "warn")).join(""));
@@ -239,7 +241,7 @@ function showRunPage() {
 function runPage() {
   const id = ciRunId();
   const h = `<div class="bhead" id="sec-run"><span>CI runs / <b>${esc(id)}</b></span><a class="btn sm" href="${hrefTo("section", "infra/runs")}">All runs</a></div>`;
-  if (runst.err) return h + `<div class="panel down">${esc(runst.err)}</div>`;
+  if (runst.err) return h + errPanel(runst.err, { card: true });
   if (!runst.data) return h + `<div class="empty">Loading...</div>`;
   if (!runst.run) return h + `<div class="panel">No CI run ${esc(id)} in the ledger's 30 days.</div>`;
   return h + `<div class="panel">${runDetail(runst.run, runst, CI_OPEN)}</div>`;
@@ -278,7 +280,7 @@ function runJobs(o, folds, page, owner, r) {
     `${labelCell("took", esc(j.took_text), "n")}${labelCell("cost", esc(j.cost_text), "n")}${labelCell("runner", esc(j.runner), "wrap muted")}</tr>`;
   const head = "<tr><th>job</th><th>class</th><th>wait</th><th>took</th><th>cost</th><th>runner</th></tr>";
   const jobs = (d.jobs || []).length
-    ? `<table class="tbl rdjobs">${head}${d.jobs.map(job).join("")}</table>` : "";
+    ? tblTable(head, d.jobs.map(job), "rdjobs") : "";
   const steps = (d.jobs || []).filter((j) => j.steps_text).map((j) => `<div class="cline"><b>${esc(j.name)}</b> ${esc(j.steps_text)}</div>`).join("");
   const cover = `<div class="cline">${esc(d.coverage_text)}</div>` +
     ((d.attempts || []).length > 1 ? `<div class="cline"><b>Attempts</b> ${d.attempts.join(", ")}</div>` : "");
@@ -357,14 +359,12 @@ const pip = tblTab({
   // An opened row whose pipeline the new read lacks closes.
   got: (t) => { if (t.sel && !(t.data.rows || []).some((r) => pipKey(r) === t.sel)) { t.sel = null; t.detail = null; } },
 });
-pip.block = () => (pip.data ? pip.html() : pip.err ? `<div class="panel down">${esc(pip.err)}</div>` : secHead("pipelines", "Pipelines") + `<div class="empty">Reading...</div>`);
+pip.block = () => (pip.data ? pip.html() : pip.err ? errPanel(pip.err, { card: true }) : secHead("pipelines", "Pipelines") + `<div class="empty">Reading...</div>`);
 
 function pipHead(t) {
   const d = t.data;
   let html = secHead("pipelines", "Pipelines", d.table && tblCount(d.table), d.red ? "bad" : "");
-  if (t.err) html += `<div class="panel down">${esc(t.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 function pipBody(t) {
@@ -376,7 +376,7 @@ function pipBody(t) {
     const tr = `<tr class="pipr${open ? " sel" : ""}" data-pkey="${esc(pipKey(r))}">${keys.map((k) => PIP_CELLS[k](r, L)).join("")}</tr>`;
     return open ? tr + `<tr class="wdet"><td colspan="${keys.length}">${pipDetail(r, t.detail)}</td></tr>` : tr;
   };
-  return `<div class="panel scroll"><table class="tbl">${tblHead(v, PIP_COLS)}${rows.map(row).join("")}</table></div>`;
+  return tblPanel(tblHead(v, PIP_COLS), rows.map(row));
 }
 
 // The opened pipeline: why it is in its state, then what /api/pipelines/detail says once read.
@@ -391,7 +391,7 @@ function pipDetail(r, o) {
   const run = (x) => `<tr>${labelCell("started", tblLink(x.link, stamp(x.started)), "n")}${labelCell("result", esc(x.conclusion || x.state), lastClass(x.conclusion || ""))}` +
     `${labelCell("branch", esc(x.branch), "wrap muted")}${labelCell("event", esc(x.event), "muted")}${labelCell("title", esc(shownFull(x.title)), "wrap")}${labelCell("took", secs(x.took), "n")}</tr>`;
   const runs = (d.runs || []).length
-    ? `<table class="tbl rdjobs"><tr><th data-role="glance">started</th><th data-role="glance">result</th><th>branch</th><th>event</th><th data-role="lead">title</th><th>took</th></tr>${d.runs.map(run).join("")}</table>`
+    ? tblTable(`<tr><th data-role="glance">started</th><th data-role="glance">result</th><th>branch</th><th>event</th><th data-role="lead">title</th><th>took</th></tr>`, d.runs.map(run), "rdjobs")
     : `<div class="cline muted">No runs in the ledger's 30 days.</div>`;
   return html + `<div class="cline"><b>Last runs</b></div>${runs}</div>`;
 }
@@ -501,23 +501,27 @@ function laneRuns(d, l) {
   const dflt = `<option value="${others.join(",")}"${l.pinned ? "" : " selected"}>default (latest nightly)</option>`;
   const opts = dflt + l.runs.map((r) => `<option value="${[...others, r.id].join(",")}"${l.pinned && r.id === l.run.id ? " selected" : ""}>${esc(`${r.branch} ${r.sha} ${r.event === "schedule" ? "nightly " : ""}${r.state}, ${ago(r.started)} ago`)}</option>`).join("");
   const link = /^https:/.test(l.run.url || "") ? ` <a href="${esc(l.run.url)}" target="_blank" rel="noopener">Open run</a>` : "";
-  return `<div class="cline"><select data-twin="run" aria-label="CI run of ${esc(l.workflow)}">${opts}</select>${link}</div>`;
+  return `<div class="cline"><select data-twin="run" aria-label="CI run of ${esc(laneName(l))}">${opts}</select>${link}</div>`;
 }
 
+// A lane's name: its workflow file without the `.github/workflows/` path or the extension.
+const laneName = (l) => l.workflow.replace(/^.*\//, "").replace(/\.ya?ml$/, "");
+
 // One lane: its workflow, its run and what it counted, then its suites. A lane with no run, or
-// none that left results, still shows its name and says why.
+// none that left results, still shows its name and says why. A lone lane's counts are the TESTS
+// tile's, so only a lane among several says its own.
 function laneBlock(d, l, i) {
   const t = l.table, rows = l.rows || [];
-  let html = secHead(`tests-${i}`, l.workflow, l.run ? tblCount(t) : null, l.totals.failed_suites > 0 ? "bad" : "", "h3");
+  let html = secHead(`tests-${i}`, laneName(l), l.run ? tblCount(t) : null, l.totals.failed_suites > 0 ? "bad" : "", "h3");
   if (!l.run) return html + `<div class="panel muted">${esc(l.note)}</div>`;
-  html += laneRuns(d, l) + `<div class="cline ${l.totals.failed ? "bad" : ""}">${esc(l.says)}</div>`;
-  if ((l.errors || []).length) html += `<div class="panel down">${l.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  html += laneRuns(d, l) + ((d.lanes || []).length > 1 ? `<div class="cline ${l.totals.failed ? "bad" : ""}">${esc(l.says)}</div>` : "");
+  html += errPanels(l.errors);
   const note = l.note ? `<div class="panel muted">${esc(l.note)}</div>` : "";
   if (l.fold) return html + `<div class="panel"><button class="btn sm" data-ts="passed" title="list the passing suites">${esc(l.fold)}</button></div>`;
   if (!rows.length) return html + (note || `<div class="panel">${t && t.total ? "No suites match." : "No suites in this run."}</div>`);
   const hist = hasHistory(rows);
   const head = tblHead(t, TST_COLS).replace("</tr>", hist ? `<th data-role="" data-label="history">history</th></tr>` : "</tr>");
-  return html + note + `<div class="panel scroll"><table class="tbl">${head}${rows.map((r) => suiteRow(r, l.run, hist)).join("")}</table></div>` + tblPager(t);
+  return html + note + tblPanel(head, rows.map((r) => suiteRow(r, l.run, hist))) + tblPager(t);
 }
 
 // The lanes, each from the one read; none until a repo declares a test workflow that has run.
@@ -538,15 +542,13 @@ function testsPicker(d) {
 // The tests over every lane, after the suites' state tiles; none before a run has results.
 const testsTiles = (d) => {
   const n = d.totals;
-  return (d.lanes || []).length && n && n.tests ? tile("TESTS", n.tests, n.failed ? "var(--b-needs)" : "var(--b-done)", `${n.failed} failed, ${n.skipped} skipped`) : "";
+  return (d.lanes || []).length && n && n.tests ? tile(TILE_WORD.tests, n.tests, n.failed ? "var(--b-needs)" : "var(--b-done)", `${n.failed} failed, ${n.skipped} skipped`) : "";
 };
 
 function testsHead(d) {
   const v = d.table, has = (d.lanes || []).length;
   let html = secHead("tests", "Tests", v && has ? tblCount(v) : null, d.totals?.failed_suites > 0 ? "bad" : "") + testsPicker(d);
-  if (tst.err) html += `<div class="panel down">${esc(tst.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 // Tests' Quarantine: one row per quarantined test of every repo, under each lane's line, from the
@@ -566,7 +568,7 @@ const qtn = tblTab({
 function qtnHead(q) {
   const lane = (l) => `<div class="cline ${levelClass(l.level)}">${esc(l.says)}` +
     (/^https:/.test(l.url || "") ? ` <a href="${esc(l.url)}" target="_blank" rel="noopener">nightly</a>` : "") + `</div>`;
-  return secHead("quarantine", "Quarantine") + (q.error ? `<div class="panel down">${esc(q.error)}</div>` : "") +
+  return secHead("quarantine", "Quarantine") + errPanels([q.error]) +
     q.lanes.map(lane).join("");
 }
 
@@ -578,7 +580,7 @@ function qtnBody(q) {
     return `<tr><td class="wrap">${dotted(r.test)}</td><td>${tblLink(L.repo, r.repo)}</td><td>${r.row ? tblLink(L.row, r.row) : "-"}</td>` +
       `<td>${esc(r.ends)}</td><td class="n ${levelClass(r.level)}">${esc(r.left)}</td><td class="${r.nightly === "now passing" ? "" : "muted"}">${esc(r.nightly)}</td></tr>`;
   };
-  return `<div class="panel scroll"><table class="tbl">${tblHead(t, QTN_COLS)}${rows.map(row).join("")}</table></div>`;
+  return tblPanel(tblHead(t, QTN_COLS), rows.map(row));
 }
 
 // The Quarantine block: none until a repo has a quarantine.
@@ -605,7 +607,7 @@ const flk = tblTab({
 // that stopped being refreshed).
 function flkHead(f) {
   return secHead("tests-flake", "Flake", tblCount(f.table), f.stale || f.error ? "bad" : "", "h3") +
-    (f.error ? `<div class="panel down">${esc(f.error)}</div>` : "") + (f.stale ? `<div class="panel down">${esc(f.stale)}</div>` : "");
+    errPanels([f.error, f.stale]);
 }
 
 function flkBody(f) {
@@ -614,7 +616,7 @@ function flkBody(f) {
   const row = (r) => `<tr><td class="wrap">${dotted(r.case)}</td><td class="${levelClass(r.level)}">${esc(r.verdict)}</td><td class="n">${esc(r.fails)}</td><td class="n">${esc(r.bound)}</td>` +
     `<td class="n"${r.flips.endsWith("o") ? ` title="${esc("an order flip: a batch fail that passed alone")}"` : ""}>${esc(r.flips)}</td>` +
     `<td class="${r.cause ? "" : "muted"}">${esc(r.cause || "-")}</td><td class="wrap muted">${esc((r.patterns || []).join(" ")) || "-"}</td></tr>`;
-  return `<div class="panel scroll"><table class="tbl">${tblHead(t, FLK_COLS)}${rows.map(row).join("")}</table></div>`;
+  return tblPanel(tblHead(t, FLK_COLS), rows.map(row));
 }
 
 // Under the table: the gate's false-red rate over the policy window against its budget, then when
@@ -633,11 +635,12 @@ const flkBlock = (d) => {
 // The Tests block, once it has been read. The first look at a run waits on GitHub for its
 // artifacts, so the heading shows before the rows do.
 tst.block = () => {
-  if (!tst.data) return tst.err ? `<div class="panel down">${esc(tst.err)}</div>` : secHead("tests", "Tests") + `<div class="empty">Reading...</div>`;
-  if (!(tst.data.lanes || []).length) return `<div id="tst-head">${testsHead(tst.data)}</div><div id="tst-body">${testsBody(tst.data)}</div>` + qtnBlock(tst.data) + flkBlock(tst.data);
+  if (!tst.data) return tst.err ? errPanel(tst.err, { card: true }) : secHead("tests", "Tests") + `<div class="empty">Reading...</div>`;
+  const stale = `<div id="tst-stale">${stalePanel(tst.err)}</div>`;
+  if (!(tst.data.lanes || []).length) return `<div id="tst-head">${testsHead(tst.data)}</div>${stale}<div id="tst-body">${testsBody(tst.data)}</div>` + qtnBlock(tst.data) + flkBlock(tst.data);
   const body = tblBodyFirst(tst.data.table, () => testsBody(tst.data));
-  return `<div data-tbl="${TESTS_PRE}"><div id="tst-head">${testsHead(tst.data)}</div>${tblBar("tst", tst.data.table, TESTS_HINT, testsTiles(tst.data))}` +
-    `<div id="tst-body">${body}</div></div>` + qtnBlock(tst.data) + flkBlock(tst.data);
+  return `<div data-tbl="${TESTS_PRE}"><div id="tst-head">${testsHead(tst.data)}</div>${stale}${tblBar("tst", tst.data.table, TESTS_HINT, testsTiles(tst.data))}` +
+    `<div id="tst-body" class="tbl-body">${body}</div></div>` + qtnBlock(tst.data) + flkBlock(tst.data);
 };
 
 // A suite's tests, read when its row opens, on all of them.

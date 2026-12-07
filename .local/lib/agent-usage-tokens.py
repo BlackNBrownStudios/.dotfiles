@@ -64,8 +64,11 @@ import sys
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+sys.path.insert(0, os.path.dirname(os.path.realpath(__file__)))
+from agent_store import store_dir  # noqa: E402
+
 ENV = os.environ
-DIR = Path(ENV.get("TOKENS_DIR", Path.home() / ".agent" / "token-usage"))
+DIR = Path(ENV.get("TOKENS_DIR") or store_dir("token-usage", write=True))
 RECALL = shlex.split(ENV.get("TOKENS_RECALL_CMD", "claude-recall tool-output"))
 BURN = shlex.split(ENV.get("TOKENS_BURN_CMD", "agent-usage burn"))
 CALLS = shlex.split(ENV.get("TOKENS_CALLS_CMD", "claude-recall tool-calls"))

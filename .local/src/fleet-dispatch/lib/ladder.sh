@@ -145,6 +145,7 @@ provider_hold_scan() {
 #    the provider's published limit, less every item live on it, canaries and other harnesses included,
 #    so a trainee's slots are what the canaries leave (trainee-steady-queue P3); a source with no cap there
 #    takes one trainee item at a time, as a harness lanes.yaml named no max_live for once did,
+#  - no route of its trainee models is refused (ladder_route_why),
 #  - it holds fewer waiting diffs than the block's `max_waiting` (2 when unset), so a review that waits on
 #    claude stops a harness only once that many of its diffs wait, never at its first.
 ladder_open_why() {
@@ -158,9 +159,24 @@ ladder_open_why() {
   why=$(jq -r 'if .room.ok | not then .room.why // empty elif .max_live == null and (.live // 0) >= 1
     then "its \(.live) live item and no cap in the sources file (max_live, or rpm and run_rpm) take its one slot" else empty end' <<<"$row" 2>/dev/null) || why=''
   [ "$rc" = 0 ] && [ -z "$why" ] || { echo "$h: $src: ${why:-claude-acct room --source gave no answer}"; return 1; }
+  why=$(ladder_route_why "$h") || { echo "$h: $why"; return 1; }
   waiting=$(ladder_counts "$h") || { echo "the queue is unreadable, so $h's ladder rows are unknown"; return 1; }
   max=$(jq -r '.max_waiting // 2' <<<"$TRAINEE_CONF")
   [ "$waiting" -lt "$max" ] || { echo "$h holds $waiting waiting diffs, its max_waiting in lanes.yaml"; return 1; }
+}
+
+# ladder_route_why <harness> -> the first refusal of a route among the harness's trainee models (lanes.yaml
+# candidates), route_held_why's answer, the one gateway_launch and the canary top-up read, rc 1, or nothing.
+# One refused route shuts the harness: route picks its model by the slug, so a row the floor promoted
+# could draw the refused one and wait in the queue. Go's monthly limit refused every go route while
+# trainee-pool read go open (ar-7867).
+ladder_route_why() {
+  local m src why
+  src=$(harness_source "$1")
+  while IFS= read -r m; do
+    why=$(route_held_why "$1" "$m" "$src") && { echo "$why"; return 1; }
+  done < <(jq -r --arg h "$1" '.candidates[]? | select(.harness == $h) | .model // empty' <<<"$TRAINEE_CONF" 2>/dev/null)
+  return 0
 }
 
 # cmd_run_result <slug> -- one line on what a headless run left, for its replay's agent-panel row
@@ -208,10 +224,19 @@ cmd_record_end() {
 # refusal, a limit, a cut, a timeout) is queued again with that end, filed unrated, so a later run scores the task.
 # Once: an item already queued again (first_started) closes ok on a second such end, whose score row reads not run, so
 # a task that always times out holds no slot for ever. A run with no score row stays open.
+# --no-start <output>: `fleet-bench canary start` failed (a dirty tree, no base commit), so no run began; the
+# item closes cancelled with that output as its why, its run filed unrated (cause cancel), and the next
+# canary top-up files the task again.
 cmd_canary_close() {
-  local slug=${1:-} it end first cause='' verdict st=ok
+  local slug=${1:-} it end first cause='' verdict st=ok why
   [ -n "$slug" ] || { say "canary-close: no item"; return 2; }
   it=$(agent-queue show "$slug" --json 2>/dev/null) && [ -n "$it" ] || { say "canary-close: no queue item $slug"; return 1; }
+  if [ "${2:-}" = --no-start ]; then
+    why=$(tr -s '\n' ' ' <<<"${3:-}" | sed 's/^ *//; s/ *$//' | cut -c1-200)
+    agent-queue move "$slug" done --status cancelled --why "canary start failed: ${why:-it printed nothing}" >/dev/null || return
+    say "canary-close: $slug's canary start failed, so it closes cancelled: ${why:-it printed nothing}"
+    return 0
+  fi
   IFS=$'\t' read -r end first < <(jq -r '[.end_reason // "-", .first_started // "-"] | @tsv' <<<"$it")
   run_types_ok || return 1
   if run_type_item_outside_end "$it" "$end" && [ "$first" = - ]; then
@@ -390,7 +415,7 @@ cmd_rollup() {
       case "$kind" in
         trainee)
           what="trainee rejects"
-          evidence="jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' ~/.agent/model-lane/runs.jsonl"
+          evidence="jq -c 'select(.lane == \"trainee\" and (.outcome == \"redo\" or .outcome == \"failed\"))' $LANE_RUNS"
           if [[ "$title" == "fix(trainee): trainee runs "* ]]; then where="the harness or source ($hs): more than one model hits it"
           else where="how ${pairs% *} runs, or drop the pair (model-lane): no other model hits it"; fi ;;
         runs)
@@ -621,17 +646,16 @@ item_rollout() {
 # canary_top_up -- hold DISPATCH_CANARY_KEEP canary items queued or running: the ones missing are
 # queued by `fleet-triage canary queue --max N` as dispatch's own pull (kind dispatch: it runs under fleet-dispatch, so
 # agent-queue takes them), one task a lane a round, so a week's set trickles in as each one finishes
-# instead of sitting in the queue whole (the cap and the queue age count every queued item). They start
+# instead of sitting in the queue whole (the queue age counts every queued item). They start
 # in queue order like any item, the class mix (classes.json `cleanup`, tag `canary`) keeping their class
 # from falling behind. A Claude lane's canary of a project whose share is full would wait at the cap, so
 # the full projects go to the top-up as --off-claude <projects>: the Claude lanes skip those projects' tasks only
-# (the cap holds an item by its own project, share_held), and every other task and lane queues (ar-5406). Admission passes dispatch's canary pull, so the top-up asks
-# for at most the cap's headroom (queue_headroom), as the sprint and ask top-ups do: a canary the share
-# holds is not in `have`, but the cap counts it (queue-over-cap, ar-3659). Skipped in a dry run, at 0,
-# while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included, and at the
-# cap; a failure is said once, never the end of the pass.
+# (the cap holds an item by its own project, share_held), and every other task and lane queues (ar-5406). A canary the share
+# holds is not in `have`. Skipped in a dry run, at 0, and
+# while floor_gate is shut (a red cluster with the gateway down), dispatch's hold included; a failure is said once, never the end of the pass. A top-up that queued nothing is not asked again in
+# its ISO week for DISPATCH_CANARY_IDLE_MIN (canary_idle).
 canary_top_up() {
-  local live have want qroom max out rc=0 note='' FLOOR_WHY
+  local live have want out rc=0 note='' FLOOR_WHY
   [ "$DRY" = 0 ] && [ "${DISPATCH_CANARY_KEEP:-0}" -gt 0 ] 2>/dev/null || return 0
   # A canary the project share holds is not counted: it cannot start, so it keeps no lane busy.
   share_state
@@ -640,15 +664,30 @@ canary_top_up() {
   live=$(live_canaries | grep -c . || true)
   want=$(( DISPATCH_CANARY_KEEP - have - live ))
   [ "$want" -gt 0 ] || return 0
+  canary_idle && return 0
   floor_gate; [ -z "$FLOOR_WHY" ] || return 0   # only when canaries are missing: it reads gate and the gateway
-  qroom=$(queue_headroom)
-  [ "$qroom" -gt 0 ] || { say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted): none queued, the queue is at its cap"; return 0; }
-  max=$want; [ "$max" -le "$qroom" ] || { max=$qroom; note=", $qroom under the cap"; }
   # A Claude lane's canary of a project whose share is full would wait in queued/ (SHARE_JQ), so the top-up leaves those projects out of its Claude lanes.
   local off=() full; full=$(jq -r '[.projects // {} | to_entries[] | select(.value.full) | .key] | join(",")' <<<"$SHARE_STATE" 2>/dev/null) || full=
   if [ -n "$full" ]; then off=(--off-claude "$full"); note+=", Claude lanes skip the full share of $full"; fi
-  out=$(fleet-triage canary queue --max "$max" "${off[@]}" 2>&1) || rc=$?
+  out=$(fleet-triage canary queue --max "$want" "${off[@]}" 2>&1) || rc=$?
   [ "$rc" = 0 ] || note="$note, not every lane queued"
   [ -n "$out" ] || [ "$rc" = 0 ] || out="fleet-triage exited $rc"
   [ -z "$out" ] || say "canary top-up (keep $DISPATCH_CANARY_KEEP, $have queued, $want wanted$note): ${out//$'\n'/; }"
+  # A top-up that failed (rc not 0: an unreadable queue or scores, a lane that could not queue) is not
+  # stamped, so the next pass asks again; one that ran and queued nothing waits (canary_idle).
+  if grep -qE ': [1-9][0-9]* queued for ' <<<"$out"; then rm -f "$DIR/canary-idle"
+  elif [ "$rc" = 0 ]; then printf '%s %s\n' "$(date +%Gw%V)" "$(date +%s)" >"$DIR/canary-idle"; fi
+}
+
+# canary_idle -> rc 0 while the last canary top-up queued nothing, in this ISO week, under
+# DISPATCH_CANARY_IDLE_MIN ago ($DIR/canary-idle: "<week> <epoch>"). Every lane it skipped waits on a
+# source's room, a provider hold, a spent monthly quota or a lane with no source, and its week's set
+# queued already, none of which sends a signal dispatch could wait on, so the top-up asks again on this
+# cadence instead of every pass: each ask reads the whole 10-day queue and each lane's room, about 20s
+# (ar-7459). A new week asks at once, since its set is not queued yet, and so does the pass after
+# canary_return sends a canary back to its lane.
+canary_idle() {
+  local week at
+  read -r week at <"$DIR/canary-idle" 2>/dev/null || return 1
+  [ "$week" = "$(date +%Gw%V)" ] && [[ "$at" =~ ^[0-9]+$ ]] && [ $(( $(date +%s) - at )) -lt $(( DISPATCH_CANARY_IDLE_MIN * 60 )) ]
 }

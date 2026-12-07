@@ -16,10 +16,11 @@ setup() {
   git init -q -b main "$REPO"
   git -C "$REPO" config user.email t@t && git -C "$REPO" config user.name t
   git -C "$REPO" config core.hooksPath "$REPO_ROOT/.githooks"
-  mkdir -p "$REPO/.local/share/noctalia/plugins/dotfiles-chips" "$REPO/docs" "$REPO/.config/systemd/user"
+  mkdir -p "$REPO/.local/share/noctalia/plugins/dotfiles-chips" "$REPO/docs" "$REPO/.config/systemd/user" "$REPO/.config/environment.d"
   echo one > "$REPO/.local/share/noctalia/plugins/dotfiles-chips/chip.luau"
   echo one > "$REPO/.config/systemd/user/demo.service"
   echo one > "$REPO/docs/desk.md"
+  echo one > "$REPO/.config/environment.d/10-path.conf"
   git -C "$REPO" add -A && git -C "$REPO" commit -qm base
   export DOTFILES="$REPO"
 }
@@ -68,6 +69,13 @@ reloads() { grep -c 'systemctl --user daemon-reload' "$FX/calls.log" || true; }
 
 @test "a merge that changes a user unit reloads systemd --user" {
   run merge_change .config/systemd/user/demo.service
+  assert_success
+  assert_output --partial 'reloading systemd --user'
+  [ "$(reloads)" = 1 ]
+}
+
+@test "a merge that changes environment.d reloads systemd --user" {
+  run merge_change .config/environment.d/10-path.conf
   assert_success
   assert_output --partial 'reloading systemd --user'
   [ "$(reloads)" = 1 ]

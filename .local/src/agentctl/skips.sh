@@ -1,0 +1,112 @@
+# shellcheck shell=bash
+# agentctl skips and leases: why a start was skipped (the stop hook), and which skipped or bad
+# passes liveness holds a runner to. Sourced by .local/bin/agentctl, which defines STATE_DIR,
+# runners_held, _stage_held, the LIVENESS_* tunables (the three fault-count ones are set below) and the systemd readers these call.
+
+# _lease_of <name> -> the singleton lease its conf names (LEASE=), fleet when it names none.
+_lease_of() { local l; l=$(load_agent "$1" 2>/dev/null | kv_get LEASE); echo "${l:-fleet}"; }
+
+# _skip_kvs <name>: the stop hook's state= and detail= for a start a start check skipped, one a line.
+# A skip this machine cannot explain (it holds the lane's lease, the runners holds and its stage are free, the runner is on) adds
+# to skip_streak, which liveness pages on (_skip_standing); any other skip ends the streak.
+_skip_kvs() {
+    local lease lrc n held sf="$STATE_DIR/$1/skip_streak"
+    rm -f "$STATE_DIR/$1/lease_skip"
+    if runners_held >/dev/null 2>&1; then rm -f "$sf"; printf '%s\n' state=idle "detail=held: $RUNNERS_HELD"; return 0; fi
+    if held=$(_stage_held "$1"); then rm -f "$sf"; printf '%s\n' state=idle "detail=$held"; return 0; fi
+    lease=$(fleet-lease held --lease "$(_lease_of "$1")" 2>&1) && lrc=0 || lrc=$?
+    lease=${lease%%$'\n'*}
+    case $lrc in
+        # lease_skip: this fire was the holder's run, so liveness here does not hold it to one (_lease_skipped).
+        1) printf '%s\n' state=idle "detail=${lease#fleet-lease: }"
+           { mkdir -p "$STATE_DIR/$1" && printf '%s\n' "${lease#fleet-lease: }" > "$STATE_DIR/$1/lease_skip"; } 2>/dev/null || : ;;
+        2) printf '%s\n' state=error "detail=${lease#fleet-lease: }" ;;
+    esac
+    if [ "$lrc" != 0 ] || [ "$(settings_runner_enabled "$1" "$CONFIG_DIR/$1.conf")" != yes ]; then
+        rm -f "$sf"
+        [ "$lrc" = 1 ] || [ "$lrc" = 2 ] || printf '%s\n' state=idle 'detail=a start condition skipped it'
+        return 0
+    fi
+    n=$(cat "$sf" 2>/dev/null) && [[ "$n" =~ ^[0-9]+$ ]] || n=0
+    n=$((n + 1))
+    { mkdir -p "${sf%/*}" && printf '%s' "$n" > "$sf"; } 2>/dev/null || :
+    printf '%s\n' state=idle "detail=skipped on the lease holder ($n in a row)"
+}
+
+# _lease_skipped <name>: exit 0 when its armed timer's newest fire was skipped here because another machine
+# held the lane's lease (lease_skip, written by the stop hook within LIVENESS_LEASE_SKIP_S of the fire; any
+# other skip and any start remove it). That fire was the
+# holder's run, judged by the holder's own liveness. The fleet lease moves between machines (a lapse, or
+# the holder handing it to its first ready home), so the new holder's own record of a lane can be days
+# older than the lane's last run, or missing: it paged "never reported an outcome" for each lane the old
+# holder ran (ar-2940). Systemd's
+# Result=exec-condition cannot say this: a restart of the user manager resets it to success.
+_lease_skipped() {
+    local t fired timer="agentctl-$1.timer"
+    t=$(stat -c %Y "$STATE_DIR/$1/lease_skip" 2>/dev/null) && [ "$(systemd_show "$timer" ActiveState)" = active ] \
+        && ! timer_seed "$timer" >/dev/null && fired=$(unit_epoch "$timer" LastTriggerUSec) \
+        && [ $((fired - t)) -le 60 ] && [ $((t - fired)) -le "$LIVENESS_LEASE_SKIP_S" ]
+}
+
+# _skip_standing <name>: exit 0, printing the liveness fault, once its skip_streak reaches
+# LIVENESS_SKIP_STREAK and its last start was still a skip (a count left from before a run reads
+# nothing). The caller asks only on the lane's lease holder with the runners holds free.
+_skip_standing() {
+    local s
+    s=$(cat "$STATE_DIR/$1/skip_streak" 2>/dev/null) && [[ "$s" =~ ^[0-9]+$ ]] && [ "$s" -ge "$LIVENESS_SKIP_STREAK" ] \
+        && [ "$(unit_result "$1")" = exec-condition ] || return 1
+    printf '%s: %s starts in a row skipped on the lease holder with the runners holds free (its start checks: %s)\n' \
+        "$1" "$s" "$STATE_DIR/$1.stderr.log"
+}
+
+# _outcome_standing NAME - NAME's FAILED or STALLED has held for LIVENESS_BAD_STREAK passes in a
+# row (proof_report's bad_streak). A bad verdict with no count on file came from a writer other
+# than proof_report, so it stands: liveness fails closed. A bad verdict that does not stand is
+# no fault itself, so cmd_liveness falls through to its fire check for it on purpose.
+_outcome_standing() {
+    local s
+    s=$(cat "$STATE_DIR/$1/bad_streak" 2>/dev/null) || return 0
+    [[ "$s" =~ ^[0-9]+$ ]] || return 0
+    [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
+}
+
+# Every per-runner liveness fault but an invalid conf, STALLED or FAILED and the skip streak pages only when
+# the same runner shows the same fault on this many liveness passes in a row (fault_streak in its state dir).
+# A run slow to start or a unit between restarts looks like one for a single 15-minute pass: ar-7120 counted
+# 6 urgent trips in 7 hours, each back to normal on the next pass.
+LIVENESS_FAULT_STREAK=2
+# A liveness run this soon after the one that last counted a fault is the same pass (a hand run), so it
+# adds nothing; the watch's passes are 15 minutes apart.
+LIVENESS_PASS_GAP_S=600
+# A count older than this is no longer "in a row" (the watch paused, the machine off): the fault starts again at one.
+LIVENESS_PASS_STALE_S=2700
+
+# _fault_load NAME - read NAME's fault_streak (a "<fault> <passes>" line) into FAULT_KEY, FAULT_N and
+# FAULT_T (its mtime, the last counted pass), then remove it. cmd_liveness calls this first for each
+# runner: a pass whose checks name no fault for it leaves the file gone, which is how the count clears.
+_fault_load() {
+    local f="$STATE_DIR/$1/fault_streak"
+    FAULT_KEY=""; FAULT_N=0; FAULT_T=0
+    [ -e "$f" ] || return 0
+    read -r FAULT_KEY FAULT_N < "$f" 2>/dev/null || :
+    [[ "$FAULT_N" =~ ^[0-9]+$ ]] || FAULT_N=0
+    FAULT_T=$(stat -c %Y "$f" 2>/dev/null) || FAULT_T=0
+    rm -f "$f" 2>/dev/null || :
+}
+
+# _fault NAME FAULT NOW FORMAT [ARG...] - count NAME's FAULT for this pass and, when it has stood for
+# LIVENESS_FAULT_STREAK passes in a row, print the FORMAT line and exit 0 (1: not yet).
+# A different fault, or a count older than LIVENESS_PASS_STALE_S, restarts the count at one; a run within
+# LIVENESS_PASS_GAP_S of the last counted pass is that pass again. A count that cannot be written stands: liveness fails closed.
+_fault() {
+    local f="$STATE_DIR/$1/fault_streak" n=1 t=$3
+    if [ "$FAULT_KEY" = "$2" ] && [ "$FAULT_N" -gt 0 ] && [ $(($3 - FAULT_T)) -le "$LIVENESS_PASS_STALE_S" ]; then
+        n=$FAULT_N; t=$FAULT_T
+        [ $(($3 - FAULT_T)) -ge "$LIVENESS_PASS_GAP_S" ] && { n=$((n + 1)); t=$3; }
+    fi
+    if mkdir -p "${f%/*}" 2>/dev/null && printf '%s %s\n' "$2" "$n" > "$f" 2>/dev/null && touch -d "@$t" "$f" 2>/dev/null; then
+        [ "$n" -ge "$LIVENESS_FAULT_STREAK" ] || return 1
+    fi
+    # shellcheck disable=SC2059
+    printf "$4\n" "${@:5}"
+}

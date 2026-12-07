@@ -18,7 +18,7 @@ impl App {
             }
             Msg::TokenFiles if self.tab == Tab::Costs => self.read_costs(),
             Msg::TokenFiles => {}
-            Msg::ReleaseFile if matches!(self.tab, Tab::Releases | Tab::Home) => {
+            Msg::ReleaseFile if self.tab == Tab::Releases || self.tab.cards() => {
                 self.read_releases()
             }
             Msg::ReleaseFile => {}
@@ -26,7 +26,7 @@ impl App {
             Msg::BuildFile => {}
             Msg::BoardFiles => self.boards_changed(),
             Msg::ProposalFiles => self.read_proposals(),
-            Msg::SessionFiles if self.tab == Tab::Home => self.read_boards(),
+            Msg::SessionFiles if self.tab.cards() => self.read_boards(),
             Msg::SessionFiles => {}
             Msg::Tab(t, q) => {
                 self.go(t);
@@ -57,7 +57,7 @@ impl App {
             self.sync_changelog();
         }
         // Home's cards read each tab's reads at that tab's own cadence.
-        let home = self.tab == Tab::Home;
+        let home = self.tab.cards();
         if (home || self.tab == Tab::Alerts)
             && self.reds_at.is_none_or(|t| t.elapsed() >= REDS_REFRESH)
         {
@@ -72,6 +72,8 @@ impl App {
         self.read_polled(self.tab, true);
         if self.tab == Tab::Home {
             self.read_night();
+        }
+        if home {
             self.read_pipeline();
         }
         // With no file watch, the board files are only read here.
@@ -109,6 +111,25 @@ impl App {
         }
     }
 
+    /// The polled reads: the result lands, and the next read starts while its tab is open.
+    fn handle_polled(&mut self, m: Msg) {
+        match m {
+            Msg::Stack(s) => {
+                self.stv.clamp(self.polls.stack.got(*s));
+                if self.polls.stack.read.done() && self.tab == Tab::Stack {
+                    self.read_stack();
+                }
+            }
+            Msg::Settings(s) => {
+                self.polls.settings.got(*s);
+                if self.polls.settings.read.done() && self.tab == Tab::Settings {
+                    self.read_settings();
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// The board, forecast, ranked, costs, stack, settings and schedules reads; the rest go on to
     /// `handle_alerts`.
     fn handle_boards(&mut self, m: Msg) {
@@ -136,22 +157,11 @@ impl App {
             Msg::Costs(c) => {
                 self.costs = Some(*c);
                 self.costs_at = Some(std::time::Instant::now());
-                if self.costs_read.done() && matches!(self.tab, Tab::Costs | Tab::Home) {
+                if self.costs_read.done() && (self.tab == Tab::Costs || self.tab.cards()) {
                     self.read_costs();
                 }
             }
-            Msg::Stack(s) => {
-                self.stv.clamp(self.stack.got(*s));
-                if self.stack.read.done() && self.tab == Tab::Stack {
-                    self.read_stack();
-                }
-            }
-            Msg::Settings(s) => {
-                self.settings.got(*s);
-                if self.settings.read.done() && self.tab == Tab::Settings {
-                    self.read_settings();
-                }
-            }
+            m @ (Msg::Stack(_) | Msg::Settings(_)) => self.handle_polled(m),
             Msg::Schedules(s) => {
                 let id = self.selected_schedule().map(schedules::row_id);
                 self.schedules = Some(*s);
@@ -159,7 +169,7 @@ impl App {
                 if let Some(s) = &self.schedules {
                     self.sv.reselect(s, id);
                 }
-                if self.schedules_read.done() && matches!(self.tab, Tab::Schedules | Tab::Home) {
+                if self.schedules_read.done() && (self.tab == Tab::Schedules || self.tab.cards()) {
                     self.read_schedules();
                 }
             }
@@ -173,10 +183,10 @@ impl App {
             Msg::Reds(r) => {
                 self.reds = Some(r);
                 self.reds_at = Some(std::time::Instant::now());
-                if self.reds_read.done() && matches!(self.tab, Tab::Alerts | Tab::Home) {
+                if self.reds_read.done() && (self.tab == Tab::Alerts || self.tab.cards()) {
                     self.read_reds();
                 }
-                if matches!(self.tab, Tab::Alerts | Tab::Home) {
+                if self.tab == Tab::Alerts || self.tab.cards() {
                     self.read_alerts();
                 }
             }
@@ -188,7 +198,7 @@ impl App {
                     .map(alertstab::row_id);
                 self.av.reselect(&a, id);
                 self.alerts = Some(*a);
-                if self.alerts_read.done() && matches!(self.tab, Tab::Alerts | Tab::Home) {
+                if self.alerts_read.done() && (self.tab == Tab::Alerts || self.tab.cards()) {
                     self.read_alerts();
                 }
                 if self
@@ -208,6 +218,10 @@ impl App {
                     self.read_infra_page();
                 }
             }
+            Msg::Providers(p) => {
+                self.polls.providers.got(*p);
+                self.polls.providers.read.done();
+            }
             Msg::Infra(i) => {
                 self.infra = Some(*i);
                 if self.infra_read.done() {
@@ -216,7 +230,7 @@ impl App {
                 if self.infra_page.is_some() {
                     self.read_infra_page();
                 }
-                if matches!(self.tab, Tab::Alerts | Tab::Home) {
+                if self.tab == Tab::Alerts || self.tab.cards() {
                     self.read_alerts();
                 }
             }
@@ -288,7 +302,7 @@ impl App {
                     self.rv.reselect(s, id);
                 }
                 self.sync_changelog();
-                if self.releases_read.done() && matches!(self.tab, Tab::Releases | Tab::Home) {
+                if self.releases_read.done() && (self.tab == Tab::Releases || self.tab.cards()) {
                     self.read_releases();
                 }
             }
@@ -486,8 +500,10 @@ impl App {
                 self.qv.running = None;
                 self.qv.said = Some(r);
                 self.read_queue();
-                self.read_candidates();
+                self.read_folds();
             }
+            Msg::Inbox(r) => self.got_inbox(*r),
+            Msg::Gates(g) => self.got_gates(*g),
             Msg::ItemHistory(h) => self.qv.read_history(h.0, h.1),
             Msg::Candidates(c) => {
                 self.candidates = Some(c);
@@ -599,7 +615,7 @@ impl App {
         if self.tab == Tab::Schedules && self.schedules_key(k) {
             return true;
         }
-        if self.tab == Tab::Stack && self.stv.key(k, self.stack.data.as_ref(), self.page) {
+        if self.tab == Tab::Stack && self.stv.key(k, self.polls.stack.data.as_ref(), self.page) {
             return true;
         }
         self.tab == Tab::Releases && self.releases_key(k)
@@ -648,9 +664,9 @@ impl App {
             KeyCode::BackTab => self.go(Tab::SHOWN[(self.tab.index() + tabs - 1) % tabs]),
             KeyCode::Char('r') => self.refresh_all(),
             KeyCode::Char('o') => {
-                let g = self.infra.as_ref().and_then(|i| i.grafana.clone());
-                if let (Some(g), Some(d)) = (g, self.tab.dashboard()) {
-                    open(&format!("{}/d/{d}", g.trim_end_matches('/')));
+                let i = self.infra.as_ref();
+                if let Some(u) = self.tab.dashboard().and_then(|d| i?.board(d)) {
+                    open(&u);
                 }
             }
             KeyCode::Char('j') | KeyCode::Down => self.scroll += 1,
@@ -696,7 +712,7 @@ impl App {
             self.read_costs();
         }
         if self.tab == Tab::Flow {
-            self.read_candidates();
+            self.read_folds();
             self.read_pipeline();
         }
         if self.tab == Tab::Sessions {
@@ -707,6 +723,8 @@ impl App {
         }
         if self.tab == Tab::Home {
             self.night_at = None;
+        }
+        if self.tab.cards() {
             self.read_home();
             self.read_home_cards();
         }
@@ -714,9 +732,6 @@ impl App {
         if self.tab == Tab::Projects {
             self.read_projects();
             self.read_proj_page();
-        }
-        if self.tab == Tab::Home {
-            self.read_home();
         }
     }
 

@@ -42,10 +42,11 @@ set -euo pipefail
 # read NeedDaemonReload=yes after its merge, ar-6389). dotfiles-autopull pulls with merge --ff-only,
 # so this fires on every pull. macOS has no systemctl, and a shell with no user manager (ssh without
 # linger) has nothing to reload.
+# environment.d is read on the same reload, so an edit to the manager's PATH reaches the next unit run.
 SYSTEMD_USER=".config/systemd/user"
-if ! git diff --quiet ORIG_HEAD HEAD -- "$SYSTEMD_USER" 2>/dev/null \
+if ! git diff --quiet ORIG_HEAD HEAD -- "$SYSTEMD_USER" .config/environment.d 2>/dev/null \
   && command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
-  echo "post-merge: $SYSTEMD_USER changed, reloading systemd --user"
+  echo "post-merge: $SYSTEMD_USER or .config/environment.d changed, reloading systemd --user"
   systemctl --user daemon-reload || echo "post-merge: daemon-reload failed; run it by hand" >&2
 fi
 

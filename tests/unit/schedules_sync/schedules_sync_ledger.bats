@@ -127,18 +127,23 @@ lrow() {
   assert_output 0
 }
 
-@test "a repo gh cannot read keeps its last good entry with the error, and the pass exits 1" {
+@test "a repo gh cannot read keeps its last good entry with the error; the pass exits 1 once that entry is past 30 minutes" {
   game_files
   runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
   run "$SUBJECT"
   assert_success
   touch "$GHD/fail-o_game"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
-  assert_failure 1
+  assert_success  # a missed pass: the next one rides out an upstream blip, so the unit does not fail (ar-3605)
   assert_output --partial 'o/game: gh api'
   run jq -c '.generated_at, (.repos | map([.repo, .synced_at, (.error != null), (.workflows | length)]))' "$STATE"
   assert_line --index 0 '"2025-11-06T12:10:00Z"'
   assert_line --index 1 '[["o/game","2025-11-06T12:00:00Z",true,1],["o/empty","2025-11-06T12:10:00Z",false,0]]'
+  SCHEDULES_NOW=1762432200 run "$SUBJECT"
+  assert_success  # 30 minutes to the second: not yet past
+  SCHEDULES_NOW=1762432260 run "$SUBJECT"
+  assert_failure 1
+  assert_output --partial 'o/game: gh api'
 }
 
 @test "a read the gh wrapper defers for the REST reserve keeps the last state with one short error, and the pass exits 0" {
@@ -155,8 +160,35 @@ lrow() {
   run jq -c '.repos | map([.repo, .synced_at, (.workflows | length)])' "$STATE"
   assert_output '[["o/game","2025-11-06T12:00:00Z",1],["o/empty","2025-11-06T12:00:00Z",0]]'
   rm "$GHD/defer"; touch "$GHD/fail-o_game"
-  SCHEDULES_NOW=1762431600 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  assert_failure 1  # a deferred read moved no synced_at: 12:00 is past 30 minutes now
+}
+
+@test "a pass starts no repo past SCHEDULES_PASS_BUDGET_S: the repos left keep their state, and fail the pass once past 30 minutes (ar-3605)" {
+  game_files
+  runs "$(gh_run 30 .github/workflows/test.yml 2025-11-06T10:01:00Z completed failure)" | page1
+  run "$SUBJECT"
+  assert_success
+  : > "$GHD/calls"
+  SCHEDULES_PASS_BUDGET_S=0 SCHEDULES_NOW=1762431000 run "$SUBJECT"
+  assert_success
+  assert_output --partial 'pass budget of 0s spent, 2 repo(s) left to the next pass: o/game, o/empty'
+  [ ! -s "$GHD/calls" ]  # no repo was started
+  run jq -c '.repos | map([.repo, .synced_at, (.workflows | length)])' "$STATE"
+  assert_output '[["o/game","2025-11-06T12:00:00Z",1],["o/empty","2025-11-06T12:00:00Z",0]]'
+  SCHEDULES_PASS_BUDGET_S=0 SCHEDULES_NOW=1762432800 run "$SUBJECT"
   assert_failure 1
+  assert_output --partial 'pass budget of 0s spent'
+  # the oldest sync goes first, so a repo left behind starts the next pass; the state keeps the list's order
+  touch "$GHD/fail-o_game"
+  SCHEDULES_NOW=1762433400 run "$SUBJECT"
+  rm "$GHD/fail-o_game"; : > "$GHD/calls"
+  SCHEDULES_NOW=1762434000 run "$SUBJECT"
+  assert_success
+  run grep -m1 -oE 'o/(game|empty)' "$GHD/calls"
+  assert_output o/game
+  run jq -c '.repos | map(.repo)' "$STATE"
+  assert_output '["o/game","o/empty"]'
 }
 
 @test "no repo list: a feed that never answered, or no project map, is exit 1 and no state file" {
@@ -475,7 +507,7 @@ lrow() {
   assert_output '[["o/fj",4]]'
   : > "$FJD/calls"; echo 9 > "$tasks.forbid"
   echo 9 > "$FJD/$(echo 'repos/o/fj/pulls?state=all&sort=recentupdate&limit=50&page=1' | tr '/?&=' '____').forbid"
-  SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"  # past 30 minutes, so the refusal fails the pass
   assert_failure 1
   assert_output --partial 'the proxy in front of Forgejo refused it 4 time(s)'
   assert_output --partial 'the CrowdSec bouncer: a banned IP, or a stale decision sync'
@@ -485,7 +517,7 @@ lrow() {
   assert_output 1  # the bouncer is known down for the rest of the pass: one try, not four
   rm "$FJD"/*pulls*.forbid
   : > "$FJD/calls"; rm "$tasks.forbid"; touch "$tasks.403"
-  SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"
+  SCHEDULES_NOW=1762432800 SCHEDULES_FJ_GATE_WAIT=0 run "$SUBJECT"
   assert_failure 1
   assert_output --partial 'error: 403'
   refute_output --partial 'proxy'

@@ -36,12 +36,30 @@ progress_cat() {
   ) 7>>"$PROGRESS_LOCK"
 }
 
+# progress_newest: the newest sample's rows, read from the newest file alone (the live file, else the last
+# sealed segment): a sample is appended in one write after any seal, so its rows never span two files.
+# latest_live's whole-history read was 2.9 s of the 102 MB log, on the epics critical path (ar-7871).
+progress_newest() {
+  local LC_COLLATE=C
+  has_progress || return 0
+  (
+    flock -s 7 || true
+    f=$PROGRESS
+    if [ ! -s "$f" ]; then
+      f=""
+      for s in "$PROGRESS_SEALED"/*.jsonl; do [ -f "$s" ] && f=$s; done
+    fi
+    [ -z "$f" ] || jq -cs '(map(.epoch) | max) as $l | .[] | select(.epoch == $l)' "$f"
+  ) 7>>"$PROGRESS_LOCK"
+}
+
 # progress_since <epoch>: the progress rows from an hour before it on, so a flow from that epoch
 # has the sample before it and the whole history is not slurped.
 progress_since() { jq -c --argjson a "$(($1 - 3600))" 'select(.epoch >= $a)' <(progress_cat "$(($1 - 3600))"); }
 
 # progress_append <rows>: seal the live file past BENCH_PROGRESS_SEAL_BYTES, then append the rows.
-# A seal that fails leaves the live file growing and says so; the rows still go in.
+# A seal that fails leaves the live file growing and says so; the rows still go in. A sample's rows go in
+# one write after the seal, so they never span two files: progress_newest reads the newest file alone.
 progress_append() {
   local size first seg n=0
   size=$(stat -c%s "$PROGRESS" 2>/dev/null || stat -f%z "$PROGRESS" 2>/dev/null || echo 0)

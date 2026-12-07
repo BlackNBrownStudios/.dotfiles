@@ -759,6 +759,18 @@ SH
   assert_equal "$(printf '%s\n' "$output" | jq -sc 'map(.session_id) | sort')" '["sess-a","sess-b","sess-c"]'
 }
 
+@test "ended reads only the rows of sessions it can list, and joins a registry session's old outcome row" {
+  mkdir -p "$SO_OUT/proj"
+  local old=$((STOP - 30 * 86400))
+  jq -cn --argjson u "$old" '{session_id: "sess-a", project: "proj", updated_epoch: $u, observed: "2026-01-01T00:00:00Z", harness: "codex", prs_merged: 2, prs_open: 0}' >> "$SO_OUT/proj/2026-01.jsonl"
+  jq -cn --argjson u "$old" '{session_id: "old-only", project: "proj", updated_epoch: $u, observed: "2026-01-01T00:00:00Z", title: "old"}' >> "$SO_OUT/proj/2026-01.jsonl"
+  jq -cn --argjson u "$((STOP + 60))" '{session_id: "new-only", project: "proj", updated_epoch: $u, observed: "2026-01-02T00:00:00Z", title: "new"}' >> "$SO_OUT/proj/2026-01.jsonl"
+  run "$SUBJECT" ended --days 1
+  assert_success
+  assert_equal "$(printf '%s\n' "$output" | jq -sc 'map(.session_id) | sort')" '["new-only","sess-a","sess-b","sess-c"]'
+  assert_equal "$(printf '%s\n' "$output" | jq -sc 'map(select(.session_id == "sess-a"))[0] | [.harness, .prs_merged]')" '["codex",2]'
+}
+
 @test "row: delivery is the bench's stats for the session, null when the bench never saw it" {
   bench_fx
   "$SUBJECT" run

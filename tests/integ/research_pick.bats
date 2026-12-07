@@ -281,14 +281,14 @@ repo() {
 
 # The pick's row against the real agent-queue and notes, under a locked sprint on a focus project:
 # research-pick is a runner, so its row waits in the outbox as research-pick's (not dream's), tagged
-# #interrupt; inbox-triage, the ingest runner (by its unit), files that line and the sprint takes it
+# #interrupt; inbox-triage, the intake runner (by its unit), files that line and the sprint takes it
 # into its window.
 # NEGATIVE CONTROL: the same add at --priority low without the tag, as the pick was filed before,
 # waits for the next window. The CI rust job builds notes and sets NOTES_BIN.
 @test "end to end on the real notes: the pick's row waits in the outbox tagged #interrupt, and filed by inbox-triage under a locked sprint it joins it; a #low row without the tag waits for the next window" {
   [ -n "${NOTES_BIN:-}" ] || skip "NOTES_BIN names no built notes"
   ln -sf "$NOTES_BIN" "$SANDBOX/bin/notes"
-  cp "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
+  ln -sf "$REPO_ROOT/.local/bin/agent-hold" "$SANDBOX/bin/agent-hold"   # the real notes runs `agent-hold check intake` by name, on the sandbox HOME
   ln -sf "$REPO_ROOT/.local/bin/agent-queue" "$SANDBOX/bin/agent-queue"
   export AGENT_QUEUE_DIR="$SANDBOX/queue" AGENT_QUEUE_PROJECT_MAP="$RESEARCH_MAP" AGENT_QUEUE_START=0
   unset AGENT_CALLER_FAKE NOTES_PROFILE
@@ -301,11 +301,13 @@ repo() {
   jq -n --arg s "$SANDBOX" '{paths: {($s + "/hot"): "hot"}, trackers: {hot: {code: "ht", lab: "personal"}}}' >"$RESEARCH_MAP"
   jq '.facets |= map(select(.id == "hot"))' "$RESEARCH_FACETS" > "$SANDBOX/f" && mv "$SANDBOX/f" "$RESEARCH_FACETS"
   # The sprint: one committed row, locked by the human at a terminal (no session, item or runner),
-  # its capacity from a row shipped this week.
+  # its capacity from a row shipped this week. Each row is briefed and sized S or M, as the board's
+  # door asks (notes-cli ready.rs).
+  local brief=(--detail "goal: the core is fixed" --detail "check: the core test passes")
   ( unset AGENTCTL_NAME AGENT_QUEUE_ITEM CLAUDE_CODE_SESSION_ID
-    notes --profile personal ptask hot --agent add -- "fix(core): shipped this week #size/l" >/dev/null
+    notes --profile personal ptask hot --agent add "${brief[@]}" -- "fix(core): shipped this week #size/m" >/dev/null
     notes --profile personal ptask hot --agent done ht-1 --proof pr:9 >/dev/null
-    notes --profile personal ptask hot --agent add -- "fix(core): the committed row #high #size/s" >/dev/null
+    notes --profile personal ptask hot --agent add "${brief[@]}" -- "fix(core): the committed row #high #size/s" >/dev/null
     notes --profile personal projects --commit hot --hours 24 ) || fail "the sprint did not lock"
   # row <id>: the board line of row <id>, as the sheet holds it.
   row() { grep -E "id:$1( |-->)" "$dir/agent/README.md"; }
@@ -315,10 +317,10 @@ repo() {
   assert_output --partial 'hot: filed through the outbox'
   line="$(grep -F 'research(hot)' "$HOME/.notes/outbox.md")" || fail "no research line in the outbox: $(cat "$HOME/.notes/outbox.md")"
   [[ "$line" == *'#from/research-pick'* && "$line" == *'#interrupt'* && "$line" != *'#low'* ]] || fail "the outbox line: $line"
-  # inbox-triage files the line as it stands.
+  # inbox-triage files the line as it stands, with the brief the board's door asks for.
   local triage='{"kind":"machine","unit":"agentctl@inbox-triage.service"}'
   text="$(sed -E 's/^- (\[ \] )?//; s, ?#(from/research-pick|p:hot),,g' <<<"$line")"
-  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --agent add -- "$text"
+  AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run notes --profile personal ptask hot --agent add "${brief[@]}" -- "$text"
   assert_success
   id="$(sed -n 's/.*<!-- id:\(ht-[0-9]*\).*/\1/p' <<<"$output" | head -n 1)"
   r="$(row "$id")"
@@ -326,8 +328,10 @@ repo() {
   [[ "$r" == *'#interrupt'* && "$r" != *'#v1.0.1'* ]] || fail "the research row did not join the sprint: $r"
 
   # negative control: the old add, #low and untagged
+  # Its task carries a brief, so its kept row passes the board's door (notes-cli ready.rs).
+  local old_task=$'a review filed the old way\ngoal: the old review is read\ncheck: its findings are rows'
   AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run agent-queue add --project hot --priority low \
-    --from research:cold --tags research --slug research-old --title "research(old)" -- "a review filed the old way"
+    --from research:cold --tags research --slug research-old --title "research(old)" -- "$old_task"
   assert_failure 5
   id="$(sed -n 's/^held research-old -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
   r="$(row "$id")"
@@ -337,7 +341,7 @@ repo() {
   # A #low row aimed at the next window is no twin of a pick with its words, so the pick's own
   # #interrupt row files, and the sprint takes it.
   AGENTCTL_NAME=inbox-triage AGENT_CALLER_FAKE="$triage" run agent-queue add --project hot \
-    --from research:cold --tags "research interrupt" --slug research-old2 --title "research(old)" -- "a review filed the old way"
+    --from research:cold --tags "research interrupt" --slug research-old2 --title "research(old)" -- "$old_task"
   assert_failure 5
   id2="$(sed -n 's/^held research-old2 -> hot:\(ht-[0-9]*\)$/\1/p' <<<"$output")"
   [ -n "$id2" ] || fail "no held row: $output"

@@ -1,12 +1,12 @@
 "use strict";
-// Log's Work table: everything done and not done across every project (hub_core::worklog, served
+// Log's Work table: the finished work across every project, live items being Flow's (hub_core::worklog, served
 // by /api/log/work). The server applies the day window and the view, attention first until a
 // header says otherwise; `wday` in Log's URL is the one day parameter (the stepper, the keys and
 // the chart bars write it too), so a filtered view is a link.
 
 const WORK_WINDOWS = [["today", "Today"], ["", "7d"], ["30d", "30d"], ["all", "All"]];
 const WORK_COLS = { state: ["state"], when: ["when", "n"], project: ["project"], what: ["what"], plan: ["plan"], kind: ["kind"], ci: ["ci"], pr: ["pr"], cost: ["cost", "n"] };
-const WORK_COLOR = { failed: "var(--b-needs)", waiting: "var(--b-stalled)", active: "var(--b-working)", open: "var(--b-working)", done: "var(--b-done)", cancelled: "var(--b-parked)", queued: "var(--b-chat)" };
+const WORK_COLOR = { failed: "var(--b-needs)", open: "var(--b-working)", done: "var(--b-done)", cancelled: "var(--b-parked)" };
 
 const wrk = tblTab({
   tab: "log", id: "work", el: "log-work", pre: "w", api: "/api/log/work", wait: "Loading.",
@@ -32,13 +32,13 @@ const workRow = (r, today) => `<tr><td><span class="chip sm" style="--c:${WORK_C
   `<td class="muted">${r.plan ? clamp2(esc(r.plan), r.plan) : ""}</td><td class="muted">${esc(r.kind || "")}</td><td class="muted">${esc(r.ci || "")}</td><td>${workPr(r)}</td><td class="n">${r.cost == null ? "" : usd(r.cost)}</td></tr>`;
 
 function workHead(t) {
-  const d = t.data, errs = [t.err, ...d.errors.map((e) => `unread: ${e}`)].filter(Boolean).map((e) => errPanel(e, { card: true })).join("");
-  return pageHead("work", "Work", tblCount(d.table)) + errs;
+  const d = t.data;
+  return pageHead("work", "Work", tblCount(d.table)) + errPanels(d.errors.map((e) => `unread: ${e}`));
 }
 
 function workBody(d) {
   return d.rows.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(d.table, WORK_COLS)}${d.rows.map((r) => workRow(r, d.today)).join("")}</table></div>`
+    ? tblPanel(tblHead(d.table, WORK_COLS), d.rows.map((r) => workRow(r, d.today)))
     : `<div class="empty">${d.table.total ? "No work matches." : "Nothing in this window."}</div>`;
 }
 

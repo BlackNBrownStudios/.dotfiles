@@ -15,6 +15,53 @@ load 'common'
   assert_output 'notes --profile bnb ptask game done fix crash: on load --proof pr:o/r#42 commit:fedcba987654'
 }
 
+@test "a row notes refuses for open children is un-started, and the landing passes (row_parent_unstart)" {
+  item crasher 'board:game:fix it' human
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  # done is refused for open children; unstart and every other call succeed.
+  cat >"$SANDBOX/bin/notes" <<'EOF'
+#!/usr/bin/env bash
+printf 'notes %s\n' "$*" >>"$NOTES_FIXTURE/calls.log"
+case "$*" in
+  *" done "*) echo "fix it has 2 open child row(s) (hp-1 hp-2); a parent is not closed over open children" >&2; exit 1 ;;
+esac
+exit 0
+EOF
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item crasher
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_success
+  assert_line 'crasher: board row fix it un-started, it closes with its open children (hp-1 hp-2)'
+  assert_line --index -1 'landed #42'
+  run board_calls
+  assert_output - <<'EOF'
+notes ptask game done fix it --proof pr:o/r#42 commit:fedcba987654
+notes ptask game unstart fix it
+EOF
+}
+
+@test "a different notes refusal still fails the board step" {
+  item crasher 'board:game:fix it' human
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\necho "board locked" >&2; exit 1\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item crasher
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_failure 1
+  assert_output --partial 'board failed: board locked'
+}
+
+@test "an unstart that fails still fails the board step" {
+  item crasher 'board:game:fix it' human
+  mv "$SANDBOX/bin/notes" "$SANDBOX/notes.ok"
+  printf '#!/usr/bin/env bash\ncase "$*" in *" done "*) echo "fix it has 2 open child row(s) (hp-1 hp-2); a parent is not closed over open children" >&2; exit 1 ;; *" unstart "*) exit 1 ;; esac\nexec bash "$REPO_ROOT/tests/helpers/stubs/notes" "$@"\n' >"$SANDBOX/bin/notes"
+  chmod +x "$SANDBOX/bin/notes"
+  run "$LAND" 42 --item crasher
+  mv "$SANDBOX/notes.ok" "$SANDBOX/bin/notes"
+  assert_failure 1
+  assert_output --partial 'board failed: fix it has 2 open child row(s) (hp-1 hp-2)'
+}
+
 @test "an item taken from the session refuses a PR in another repo, before anything is touched" {
   repo_map
   ITEM_PROJECT=level item store 'board:level:store page' agent
@@ -562,6 +609,7 @@ EOS
   CLAUDE_CODE_SESSION_ID=sid-l run "$LAND" 42 --item tidy-loader
   assert_failure 4
   assert_output --partial 'is stacked on base'
+  assert_output --partial 'end this session (/wind-down, not auto)'
   run grep -c 'pr merge\|pr checks' "$LOG"
   assert_output 0
   run agent-queue show tidy-loader --json
@@ -582,6 +630,9 @@ EOS
   agent-queue move base done --status failed
   run "$LAND" 42 --item tidy-loader
   assert_failure 4
+  # a dead dependency is said as dead, never as a lander to wait for (ar-5878)
+  assert_output --partial 'which closed failed, so it never releases'
+  refute_output --partial 'end this session'
   run grep -c 'pr merge' "$LOG"
   assert_output 0
 }

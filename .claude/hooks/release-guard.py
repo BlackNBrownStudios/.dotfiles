@@ -11,7 +11,7 @@ that nothing read, and the `release` skill told a session to tag and dispatch.
 Denied: `git tag` creating a release tag (`v<n>.<n>...`, `<name>-v<n>.<n>...`); a `git push` that
 carries one, deletes one, pushes a tag glob, or pushes `--tags`, `--follow-tags` or `--mirror`;
 `gh release create` (or an API release write) of a release tag not yet on origin; an API write to
-`git/refs` or `git/tags` naming a release tag; `gh workflow run cut.yml`, or a workflow named by id
+`git/refs` or `git/tags` naming a release tag; `gh workflow run cut.yml` (or `cut-<app>.yml`), or a workflow named by id
 or by a release-like display name, and an API dispatch of a cut or release workflow or of one named by id; a run of a cut script (`scripts/release/{ship,release,publish}.sh`,
 or a repo's `scripts/release.sh`, `scripts/publish.sh`); a `gh api` or curl write to `rulesets`,
 `environments` or `keys`, and an environment's `gh secret`/`gh variable` write (the ruleset
@@ -43,7 +43,8 @@ RELEASE_WORKFLOWS = {"release.yml", "phone-release.yml", "ios-release.yml", "ste
 # GITHUB_REF but refs/tags/<tag> input (line 60): a dispatch off the tag only leaves a failed run, which
 # holds playground-release-runs red for 72 h (ar-2536).
 TAG_REF_WORKFLOWS = {"phone-release.yml", "ios-release.yml"}
-CUT_WORKFLOWS = {"cut.yml"}
+# A repo's cut workflow: the playground's cut.yml, platform's cut-<app>.yml (cut-binks.yml, bk-316).
+CUT_WORKFLOW = re.compile(r"cut(?:-[\w.-]+)?\.ya?ml")
 CUT_SCRIPTS = {("release", "ship.sh"), ("release", "release.sh"), ("release", "publish.sh"), ("scripts", "release.sh"), ("scripts", "publish.sh")}
 GUARDED_API = re.compile(r"/(rulesets|environments|keys)(?:/|$)")
 DISPATCH_API = re.compile(r"/actions/workflows/([^/]+)/dispatches$")
@@ -217,7 +218,7 @@ def check_workflow_run(argv, env, cwd):
             wf = a
         j += 1
     name = os.path.basename(wf or "")
-    if name in CUT_WORKFLOWS:
+    if CUT_WORKFLOW.fullmatch(name.lower()):
         return deny("gh workflow run %s" % name, "cut a release")
     if wf and not name.endswith((".yml", ".yaml")) and (wf.isdigit() or RELEASE_WF_NAME.search(wf)):
         # an id or a display name ("Cut", "Release") hides which file runs: name the file
@@ -284,7 +285,7 @@ def check_api(head, argv, cwd):
     wf = DISPATCH_API.search(path)
     # the segment as GitHub may resolve it: decoded, its last part, any case (review, ar-4040)
     name = wf and os.path.basename(urllib.parse.unquote(wf.group(1))).lower()
-    if name in CUT_WORKFLOWS:
+    if name and CUT_WORKFLOW.fullmatch(name):
         return deny(shown, "cut a release")
     if name and (name in RELEASE_WORKFLOWS or not name.endswith((".yml", ".yaml"))):
         # the API's inputs are a JSON body: `gh workflow run` is the form whose fields this guard reads (ar-4040)

@@ -86,8 +86,8 @@ cmd_send() {
     new:?*)
       local rc=0
       out="$(printf '%s\n' "$text" | agent-queue add --project "${to#new:}" --from human --want voice)" || rc=$?
-      if [ "$rc" -eq 5 ]; then # over the cap: the text waits on its board row, which dispatch starts as slots open
-        echo "agent-voice: the queue is at its cap; your words are on a board row for ${to#new:}, which dispatch starts as slots open" >&2
+      if [ "$rc" -eq 5 ]; then # the board took the add: the text waits on its board row, which dispatch promotes
+        echo "agent-voice: your words are on a board row for ${to#new:}, which dispatch promotes and starts as slots open" >&2
         exit 4
       fi
       [ "$rc" -eq 0 ] || die "send: agent-queue add failed for ${to#new:}"

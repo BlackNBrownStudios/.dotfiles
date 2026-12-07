@@ -74,13 +74,13 @@ SH
   printf '# P\n\nepic: new epic(ui): a lobby\n\n## Reviewed\n\n- Overlap: ag-1 and ag-2 are other work.\n- Standards: none\n' > "$HOME/plans/p.md"
 }
 
-@test "an approved epic: new is filed with its Overlap ids, and the plan line takes the id" {
+@test "an approved epic: new is filed through the one intake path, and the plan line takes the id" {
   proposing 0 '- [ ] epic(ui): a lobby #plan/p <!-- id:ag-9 -->'
   run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   assert_output --partial 'filed as ag-9'
   run grep -F 'ptask agame add' "$CALLS"
-  assert_output 'ptask agame add --checked ag-1,ag-2 -- epic(ui): a lobby #plan/p [s-1]'
+  assert_output 'ptask agame add -- epic(ui): a lobby #plan/p [s-1]'
   run grep '^epic:' "$HOME/plans/p.md"
   assert_output 'epic: ag-9'
   [ -s "$LEDGER" ] || fail "no ledger line"
@@ -94,7 +94,7 @@ SH
   run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
   assert_success
   run grep -F ' add ' "$CALLS"
-  assert_output 'ptask other add --checked ot-1,ot-2 -- epic(ui): a lobby #plan/p [s-1]'
+  assert_output 'ptask other add -- epic(ui): a lobby #plan/p [s-1]'
   run jq -r .project "$LEDGER"
   assert_output 'other'
 }
@@ -108,10 +108,10 @@ SH
 }
 
 @test "a refused epic: new is reported back with what notes said" {
-  proposing 5 $'ag-3\t40\thuman\tepic(ui): the lobby'
+  proposing 1 'epic(views) names no system of agame (`notes-standing agame --list`: ui), so nothing was added'
   run bash "$HOOK" <<<"$(payload "$HOME/plans/p.md")"
-  assert_output --partial 'notes exit 5'
-  assert_output --partial 'ag-3'
+  assert_output --partial 'notes exit 1'
+  assert_output --partial 'names no system of agame'
   run grep "^epic:" "$HOME/plans/p.md"
   assert_output --partial 'epic: new epic(ui)'
 }

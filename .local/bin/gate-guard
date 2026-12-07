@@ -85,8 +85,8 @@ TEST_KINDS = (
 )
 
 
-def run_git(*args):
-    r = subprocess.run(["git", *args], capture_output=True, text=True, errors="replace")
+def run_git(*args, stdin=None):
+    r = subprocess.run(["git", *args], input=stdin, capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         raise RuntimeError("git %s: %s" % (" ".join(args), r.stderr.strip()))
     return r.stdout
@@ -96,6 +96,42 @@ def show(rev, path):
     """The file at rev, or None when rev has no such file."""
     r = subprocess.run(["git", "show", "%s:%s" % (rev, path)], capture_output=True, text=True, errors="replace")
     return r.stdout if r.returncode == 0 else None
+
+
+def fetch_blobs(oids):
+    """One request for oids: what git does per blob on a miss, in a single round trip."""
+    if oids:
+        run_git("-c", "fetch.negotiationAlgorithm=noop", "fetch", "--quiet", "--no-tags", "--no-write-fetch-head",
+                "--filter=blob:none", "origin", "--stdin", stdin="\n".join(sorted(oids)) + "\n")
+
+
+def prefetch(pairs, who="gate-guard"):
+    """In a blobless clone (the CI checkout, gate-report's cache), fetch the blobs the checks read for each
+    (base, head) pair in two requests, not one lazy fetch per blob (about 0.5 s each: a PR touching about
+    480 test files ran past gate-guard's 5 minutes, unity-core-playground#3706). First each base's
+    gate-files list and caller workflows, which give the rules; then the two sides of each changed file that
+    is read for content: a ratchet-mode file, a workflow file, a test file. A listed `edit` file, a binary or
+    an asset is never read, so never fetched. A failure falls back to git's lazy fetch, which is slower and
+    still right, and is said on stderr."""
+    if subprocess.run(["git", "config", "--get", "remote.origin.promisor"], capture_output=True, text=True).stdout.strip() != "true":
+        return
+    try:
+        fetch_blobs({o for mb, _ in pairs for path in (LIST,) + CALLERS
+                     for o in [subprocess.run(["git", "rev-parse", "-q", "--verify", "%s:%s" % (mb, path)],
+                                              capture_output=True, text=True).stdout.strip()] if o})
+        want = set()
+        for mb, head in pairs:
+            rules = parse_list(show(mb, LIST))
+            fields = run_git("diff", "--raw", "--no-abbrev", "--no-renames", "-z", mb, head).split("\0")
+            for meta, path in zip(fields[0::2], fields[1::2]):
+                mode = mode_of(path, rules)
+                if (mode and mode != "edit") or (path.startswith(WORKFLOW_DIRS) and path.endswith((".yml", ".yaml"))) \
+                        or any(k.path.search(path) for k in TEST_KINDS):
+                    old_mode, new_mode, old, new = meta.lstrip(":").split()[:4]
+                    want.update(o for m, o in ((old_mode, old), (new_mode, new)) if m != "160000" and set(o) != {"0"})  # a submodule's commit is no blob
+        fetch_blobs(want)
+    except (RuntimeError, OSError, ValueError) as e:
+        print("%s: blob prefetch failed, reading them one by one: %s" % (who, str(e)[:200]), file=sys.stderr)
 
 
 def parse_list(text):
@@ -297,6 +333,7 @@ def check_cmd(argv):
     base, head = pos
     try:
         mb = run_git("merge-base", base, head).strip()
+        prefetch([(mb, head)])
         if list_file:
             with open(list_file) as f:
                 rules = parse_list(f.read())

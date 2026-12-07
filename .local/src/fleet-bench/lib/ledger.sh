@@ -200,6 +200,9 @@ ledger_roster() {
 # ledger_counts -> key=value lines: the roster, then the fleet's live counts. Its sections read on
 # their own, so they run at once in one read cache and print in this order (ar-4590: serial, the
 # kpi call took 345 s at load 13).
+# The chain section counts now, except under `kpi --check` (KPI_CHECK_CHAIN set): that probe read the pass's
+# chain count itself (KPI_CHECK_COUNTS, from chain_snapshot) so it can say when it could not, and its
+# section prints that, or nothing for an ERE that names no chain KPI (ar-7464).
 ledger_counts() {
   [ -n "${BENCH_READ_CACHE:-}" ] || { with_reads ledger_counts; return; }
   local t PAR PAR_PIDS s
@@ -211,7 +214,7 @@ ledger_counts() {
   par_go 4 ledger_points "$t"
   par_go 5 ledger_local "$t"
   par_go 6 ledger_systems
-  par_go 7 chain_counts "$t"
+  if [ -n "${KPI_CHECK_CHAIN+x}" ]; then par_go 7 printf '%s' "${KPI_CHECK_COUNTS:+$KPI_CHECK_COUNTS$'\n'}"; else par_go 7 chain_counts "$t"; fi
   par_wait
   for s in 1 2 3 4 5 6 7; do cat "$PAR/$s"; done
 }
@@ -385,11 +388,47 @@ rules_source() {
   [ ! -f "$real" ] || REPLY=$real
 }
 
+# rules_shared_heads -> each plain command that heads two or more measures' pipelines (`<head> | <filter>`), one a line.
+# 13 hook rows each ran the same 3 to 9 s `agentctl-session-outcomes worst --by hook`, and the Stack read took 105 s (ar-7784).
+rules_shared_heads() {
+  local cmd head
+  jq -r '.measure // empty | gsub("\n"; " ")' "$RULES_REGISTER" | while IFS= read -r cmd; do
+    head=${cmd%% | *}
+    [ "$head" != "$cmd" ] && [[ $head =~ ^[[:alnum:]\ _./~=:,-]+$ ]] && printf '%s\n' "$head"
+  done | sort | uniq -d
+}
+
+# rules_measure <cmd> -> rules_states' `value` the last line it printed, returning its exit (124: timed out), its stderr in rules_states'
+# $err. A shared head (rules_shared_heads) runs once a read, kept under $srcs in rules_states' `heads`, and each row's
+# filter reads its output; the head's stderr comes first, as in the one pipeline, so a rate limit it hit still reads.
+rules_measure() {
+  local cmd=$1 head=${1%% | *} out hrc rc
+  if [ -z "$shared_read" ]; then
+    shared_read=1
+    while IFS= read -r out; do shared[$out]=1; done < <(rules_shared_heads)
+  fi
+  if [ -z "$head" ] || [ -z "${shared[$head]+x}" ]; then
+    value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
+    return
+  fi
+  if [ -z "${heads[$head]+x}" ]; then
+    out="$srcs/head.${#heads[@]}"
+    timeout "$RULES_MEASURE_TIMEOUT" bash -c "$head" >"$out" 2>"$out.err" </dev/null
+    heads[$head]="$? $out"
+  fi
+  read -r hrc out <<<"${heads[$head]}"
+  value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "${cmd#* | }" <"$out" 2>"$srcs/filter.err" | tail -1; exit "${PIPESTATUS[0]}")
+  rc=$?
+  cat "$out.err" "$srcs/filter.err" >"$err"
+  [ "$hrc" != 124 ] || { value=; return 124; }
+  return "$rc"
+}
+
 # rules_states -> each register row, one JSON object a line, with form, anchored, value, limited, err, holds, moved, dead, restates, state.
 rules_states() {
   [ -s "$RULES_REGISTER" ] || return 0
-  local src anchor cmd enf value anchored limited err enforcer why rc text srcs
-  local -A RULES_SRC_REF=() texts=()
+  local src anchor cmd enf value anchored limited err enforcer why rc text srcs shared_read=
+  local -A RULES_SRC_REF=() texts=() shared=() heads=()
   err=$(mktemp) || return 1
   srcs=$(mktemp -d) || { rm -f "$err"; return 1; }
   while IFS=$'\x1f' read -r src anchor cmd enf; do
@@ -406,8 +445,7 @@ rules_states() {
     fi
     value="" limited=false why=""
     if [ -n "$cmd" ]; then
-      value=$(timeout "$RULES_MEASURE_TIMEOUT" bash -c "$cmd" 2>"$err" </dev/null | tail -1; exit "${PIPESTATUS[0]}")
-      rc=$?
+      rules_measure "$cmd"; rc=$?
       # A counting measure prints 0 when GitHub did not answer, so its number goes too.
       if grep -qiE 'rate limit.*HTTP (403|429)' "$err" \
         || grep -i 'github\.com' "$err" | grep -qiE "$RULES_UNANSWERED_RE"; then
@@ -509,13 +547,14 @@ rules_prose_problems() {
 # enforced_by marker is neither a test, hook or ci that resolves nor an explicit `review` (a lesson no check can
 # hold says so in writing, so the lesson is not silently one more prose rule). No lessons dir or CLI is no problem.
 rules_lesson_problems() {
-  local lessons="${RULES_LESSONS_CMD:-$(dirname "$0")/lessons}" at seen enf title
-  [ -d "${RULES_LESSONS_DIR:-$HOME/.agent/lessons}" ] && [ -x "$lessons" ] || return 0
+  local lessons="${RULES_LESSONS_CMD:-$(dirname "$0")/lessons}" dir at seen enf title
+  dir="${RULES_LESSONS_DIR:-$(store_dir lessons)}" || { echo "lesson: no lessons store in the registry (store_dir lessons), so no lesson was checked"; return 0; }
+  [ -d "$dir" ] && [ -x "$lessons" ] || return 0
   while IFS=$'\t' read -r at seen enf title; do
     [ "$enf" != - ] || enf=
     [ "$(rules_enforcer "$enf")" != ok ] && [ "$enf" != review ] || continue
     echo "lesson: ${at##*/}: seen $seen times, enforced_by ${enf:-missing}; add <!-- enforced_by:test:<path> --> (or hook:, ci:) once a check holds it: $title"
-  done < <("$lessons" seen --min "$RULES_LESSON_SEEN" "${RULES_LESSONS_DIR:-$HOME/.agent/lessons}")
+  done < <("$lessons" seen --min "$RULES_LESSON_SEEN" "$dir")
 }
 
 # rules_summary <states array> -> the counts, key=value.

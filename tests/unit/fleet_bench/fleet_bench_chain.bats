@@ -62,10 +62,19 @@ bats_require_minimum_version 1.5.0
   BENCH_NOW=$((T0 + 3299)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
   printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
-  # a watch with a fix watermark reads its own count, never one taken without it
+  # a watch with a fix watermark on a KPI that ignores one reads the hour's count: one count per resolved
+  # chain-<key> watch held the pass lock an hour (ar-7458)
   SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi uncaused_close_share
-  assert_success
-  assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts")" "$T0"
+  assert_failure 1
+  [ ! -e "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" ] || fail "uncaused_close_share counted again under a watermark it ignores"
+  # NEGATIVE CONTROL: each CHAIN_FIX_KEYS KPI reads its own count, never one taken without its watermark
+  local k
+  for k in ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed; do
+    rm -f "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts"
+    SENTINEL_SINCE=$((T0 - 60)) run "$SUBJECT" chain --check --kpi "$k"
+    [ "$status" -le 2 ] || fail "$k: exit $status: $output"
+    assert_equal "$(head -1 "$FLEET_BENCH_DIR/chain.$((T0 - 60)).counts" 2>/dev/null)" "$T0"
+  done
   # past CHAIN_SNAPSHOT_MAX_S it counts again, and a count from the future is never reused
   BENCH_NOW=$((T0 + 3300)) run "$SUBJECT" chain --check --kpi uncaused_close_share
   assert_success
@@ -144,6 +153,36 @@ bats_require_minimum_version 1.5.0
   assert_failure 2
 }
 
+@test "kpi --check: reads the chain count the chain-<key> watches took, not a count of its own (ar-7464)" {
+  chain_fixture
+  printf '%s\n' uncaused_close_share_max=0.02 >> "$KPI_THRESHOLDS"
+  at() { date -u -d "@$((T0 - $1))" +%Y-%m-%dT%H:%M:%SZ; }
+  item f2 done high board:game:g-4 "{\"status\":\"failed\",\"finished\":\"$(at 3600)\"}" > "$DONE"
+  run "$SUBJECT" chain --check --kpi uncaused_close_share
+  assert_failure 1
+  # the sources change, and the probe of a later watch in the same pass still grades the pass's count
+  : > "$DONE"
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_failure 1
+  assert_output --partial 'uncaused_close_share 1 '
+  # negative control: the KPI table a person reads counts now
+  BENCH_NOW=$((T0 + 60)) run "$SUBJECT" kpi --json
+  assert_success
+  [ "$(jq -c '.uncaused_close_share["7d"]' <<<"$output")" != 1 ] || fail "kpi --json read the cached count"
+  # a recheck counts now
+  BENCH_NOW=$((T0 + 60)) SENTINEL_RECHECK_AT=$((T0 + 30)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_success
+  # a scope that names no chain KPI takes no chain count, nor waits on another probe's
+  rm "$FLEET_BENCH_DIR/chain.0.counts"
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^unowned'
+  [ ! -e "$FLEET_BENCH_DIR/chain.0.counts" ] || fail "a check that names no chain KPI counted the chain"
+  # a chain count it could not take (here the lock cannot open) is UNKNOWN to Sentinel, never clear
+  rm -f "$FLEET_BENCH_DIR/chain.lock" && mkdir "$FLEET_BENCH_DIR/chain.lock"
+  BENCH_NOW=$((T0 + 90)) run "$SUBJECT" kpi --check '^uncaused_close_share$'
+  assert_failure 2
+  assert_output --partial 'unreadable: uncaused_close_share'
+}
+
 @test "chain: a Forgejo row (host/owner/repo) is covered by the item that names owner/repo#N" {
   chain_fixture
   jq -c 'if .number == 7 then .repo = "git.example.test/O/R" else . end' "$FLEET_BENCH_DIR/pr-ci.jsonl" > "$SANDBOX/ci" && mv "$SANDBOX/ci" "$FLEET_BENCH_DIR/pr-ci.jsonl"
@@ -160,7 +199,7 @@ bats_require_minimum_version 1.5.0
   run "$SUBJECT" chain --json
   assert_success
   run jq -c 'with_entries(.value |= [.["7d"], .status])' <<<"$output"
-  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"playtest_waiting_d":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"admission_held":[0,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
+  assert_output '{"ledger_coverage":[1,"ok"],"untracked_merged_prs":[0,"ok"],"board_orphan_started":[0,"ok"],"merged_open_rows":[0,"ok"],"ownerless_running":[0,"ok"],"uncaused_close_share":[null,"-"],"epic_linked_share":[1,"ok"],"landed_unverified":[0,"ok"],"release_overdue":[0,"ok"],"version_tag_drift":[0,"ok"],"doctor_fail":[0,"ok"],"dup_pairs":[null,"-"],"copy_stock_over":[null,"-"],"fn_over_cap":[null,"-"],"plans_unqueued":[0,"-"],"plan_rows_loose":[0,"-"],"routes_unresolved":[0,"-"],"reds_unfixed":[0,"-"],"reds_spent":[null,"-"],"requested_unstarted_h":[0,"-"],"orphan_request_rows":[0,"ok"],"next_up_blocked":[0,"ok"],"stale_urgent_d":[0,"ok"],"urgent_per_board":[0,"ok"],"done_inline_old":[0,"ok"],"prio_default":[2,"-"],"request_to_live_h":[null,"-"],"wants_unstamped":[null,"-"],"chain_drift":[null,"-"],"chain_inbox_drift":[null,"-"],"step_age_p90_backlog":[0,"-"],"step_age_p90_queued":[0,"-"],"step_age_p90_running":[null,"-"],"step_age_p90_review":[0,"-"],"step_age_p90_waiting":[0,"-"],"queue_net_24h":[null,"-"],"estimated_token_share":[null,"-"]}'
   # the done items are read back a day past the window (8 days before T0, a local date), so an item
   # done before its PR merged counts; the pipeline reads the last day's
   run sort -u "$DONE.calls"
@@ -274,7 +313,7 @@ LIB
   printf '%s\n' prio_default_max=0 >> "$KPI_THRESHOLDS"
   # the fixture's rows all carry a priority and a reason; d-2 has a priority and no reason, d-3 no priority
   # (both agent-queue's: its first event wins over a later one), d-4 was filed by the human, d-5 has no
-  # event; a closed row, a row of a project with automation off, a playtest check and an epic (notes
+  # event; a closed row, a row of a project with automation off and an epic (notes
   # refuses it a priority: it ranks as its most urgent open row, ar-6525) never count
   jq -c '.rows |= map(. + {priority: "normal", prio_why: "upkeep"})' "$BJSON" > "$BJSON.reasoned"
   jq -c '.rows += [
@@ -284,7 +323,6 @@ LIB
     {project: "game", id: "d-5", lane: "agent", state: "open", priority: "low", tags: ["of/t-0"]},
     {project: "game", id: "d-6", lane: "agent", state: "done", tags: []},
     {project: "off", id: "o-1", lane: "agent", state: "open", automation: false, tags: []},
-    {project: "game", id: "d-7", lane: "playtest", state: "open", tags: []},
     {project: "game", id: "e-9", lane: "agent", state: "open", type: "epic", untriaged: true, tags: []}]' "$BJSON.reasoned" > "$BJSON"
   {
     jq -cn '{action: "added", id: "d-2", by: "s1", origin: "agent-queue"}'
@@ -530,22 +568,64 @@ LIB
   # a started row no active item names
   jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
   check 'board_orphan_started 1 (max 0)'
-  # its item closed inside the orphan pass's DISPATCH_REAP_GRACE still owns it: agent-land closes the row in a
-  # second write after the move to done (ar-6517: hc-116, done 17:07:00, row closed 17:07:09); past the grace,
-  # or with no grace in the conf (the strict count), it counts
-  g5_done() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
-    item g5 done high board:game:g-5 "{\"status\":\"${2:-ok}\",\"finished\":\"$(date -u -d "@$((T0 - $1))" +%FT%TZ)\"}" >> "$DONE"; }
+  # under the orphan pass's DISPATCH_REAP_GRACE a row counts only once seen orphaned on every count for the grace, the
+  # pass's own first-sighting rule: one read of the queue and the board can catch a row between two writes (an item done
+  # before agent-land closes its row, a start before its add, a gated owner missing from one board read; ar-6517, 8 fixes
+  # that each carved out one window). With no grace in the conf it is the strict count, as above.
+  g5() { jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
+  seen="$FLEET_BENCH_DIR/chain.orphans.tsv"
   printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
-  g5_done 30
+  rm -f "$seen"; g5
   run "$SUBJECT" chain --check
   assert_success
-  # a cancelled one too: reap's settle_row hands its row back on its next pass
-  restore; g5_done 30 cancelled
+  assert_equal "$(cat "$seen")" "$(printf '%s\ngame:g-5\t%s' "$T0" "$T0")"
+  BENCH_NOW=$((T0 + 300)) run "$SUBJECT" chain --check
+  assert_success
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'board_orphan_started 1 (max 0)'
+  # the table names the row it counts, so the watch's next fixer reads it, not a bare count
+  BENCH_NOW=$((T0 + 600)) run "$SUBJECT" chain
+  assert_line 'board_orphan_started: game:g-5'
+  # a count that reads it owned drops the sighting, so an orphan read after that starts over
+  restore
+  BENCH_NOW=$((T0 + 700)) run "$SUBJECT" chain --check
+  assert_success
+  assert_equal "$(cat "$seen")" $((T0 + 700))
+  g5
+  BENCH_NOW=$((T0 + 900)) run "$SUBJECT" chain --check
+  assert_success
+  # a sighting from a count CHAIN_ORPHAN_GAP_S (2h) or more ago restarts: the counts between say nothing of the row;
+  # under it, the sighting holds (negative control)
+  printf '%s\ngame:g-5\t%s\n' $((T0 - 7200)) $((T0 - 7200)) > "$seen"
   run "$SUBJECT" chain --check
   assert_success
-  restore; g5_done 900
+  printf '%s\ngame:g-5\t%s\n' $((T0 - 3600)) $((T0 - 7200)) > "$seen"
   check 'board_orphan_started 1 (max 0)'
-  rm -f "$BENCH_DISPATCH_CONF"; g5_done 30
+  rm -f "$BENCH_DISPATCH_CONF"; g5
+  check 'board_orphan_started 1 (max 0)'
+  rm -f "$BENCH_INGEST"
+  # while a store sync is behind (store-sync-fresh's probe fails), a row closed on another host reads as an orphan here,
+  # so the KPI is unreadable, never a trip, and says which sync (ar-6517: razer-laptop's notes stalled 11:08 to 16:54)
+  jq -c '.rows += [{project: "game", lane: "agent", state: "doing", id: "g-5", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"
+  printf '#!/usr/bin/env bash\necho "this machine: store sync current: last COMPLETE 0 min ago (limit 30)"\necho "notes store sync stuck: a merge conflict"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
+  chmod +x "$SANDBOX/bin/sync-stub"
+  BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain --check
+  assert_failure 2
+  assert_output --partial 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
+  assert_output --partial 'unreadable: board_orphan_started '
+  refute_output --partial 'board_orphan_started 1'
+  BENCH_SYNC_CMD=sync-stub run "$SUBJECT" chain
+  assert_line 'board_orphan_started: not counted while a store sync is behind (store-sync-fresh): notes store sync stuck: a merge conflict'
+  # a probe that cannot say (only unreadable, or it did not run) is no proof of a sync behind: the row still counts
+  printf '#!/usr/bin/env bash\necho "unreadable: /x/sync.log is missing"\nexit 1\n' > "$SANDBOX/bin/sync-stub"
+  for probe in sync-stub no-such-probe; do
+    BENCH_SYNC_CMD=$probe run "$SUBJECT" chain --check
+    assert_failure 1
+    assert_line 'board_orphan_started 1 (max 0)'
+    assert_line --partial "board_orphan_started: counted, the store sync probe could not say ($probe exit"
+  done
+  # current again, the same row counts
   check 'board_orphan_started 1 (max 0)'
   # a plan row an active item's plan owns (dispatch queued it as the plan's chain) and a row an item takes are
   # owned, as the orphan pass reads them (row_owned); the same plan row with no item on its plan is an orphan (ar-6517)
@@ -571,15 +651,54 @@ LIB
   # one reopened before it still counts, and a cancelled item never closes its row (ar-6521)
   open_g2() { jq -c '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"]}]' "$BJSON.ok" > "$BJSON"; }
   reopened() { printf '{"ts":"%s","action":"reopened","from":"game","lane":"agent","id":"g-2"}\n' "$1" > "$BENCH_INGEST"; }
-  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T05:00:00.25-08:00
+  open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-10-27T05:00:00.25-08:00
   run "$SUBJECT" chain --check
   assert_success
-  open_g2; jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-11-04T03:00:00-08:00
+  open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"; reopened 2026-10-27T03:00:00-08:00
   check 'merged_open_rows 1 (max 0)'
   rm -f "$BENCH_INGEST"
+  # a reopen another host wrote is not in this host's record: the row's reopened: marker token says it (ar-6521:
+  # the workstation reopened ar-4272, razer-laptop's count read a lost close); one stamped before the finish counts
+  stamped() { jq -c --arg m "id:g-2 reopened:$1" '.rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], marker: $m}]' "$BJSON.ok" > "$BJSON"; }
+  stamped 2026-10-27T12:00:30Z; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
+  run "$SUBJECT" chain --check
+  assert_success
+  stamped 2026-10-27T11:59:59Z; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
+  check 'merged_open_rows 1 (max 0)'
   open_g2; jq -c '.status = "cancelled" | .outcome = "cancelled"' "$DONE.ok" > "$DONE"
   run "$SUBJECT" chain --check
   assert_success
+  # an item finished before the watch's fix watermark is the fixed red's, not a new lost close (ar-6521: ar-5591,
+  # reopened on razer-laptop before reopen stamped, re-tripped the watch when the lease moved to the workstation)
+  open_g2; jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check
+  assert_success
+  # the watch's own probe (--kpi, through chain_snapshot) counts under its watermark too, beside an hour's count without one
+  run "$SUBJECT" chain --check --kpi merged_open_rows
+  assert_failure 1
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:01Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
+  assert_success
+  # NEGATIVE CONTROL: one finished at or after the watermark still counts
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:00Z +%s) run "$SUBJECT" chain --check
+  assert_failure 1
+  assert_output 'merged_open_rows 1 (max 0)'
+  SENTINEL_SINCE=$(date -d 2026-10-27T12:00:00Z +%s) run "$SUBJECT" chain --check --kpi merged_open_rows
+  assert_failure 1
+  rm -f "$FLEET_BENCH_DIR"/chain.*.counts
+  # an item finished within the reap's grace (DISPATCH_REAP_GRACE, 600 here) is a landing still running: agent-land closes
+  # its row just after the move to done (ar-6521: ar-7720 done 04:24:45Z, row closed 04:24:59Z, a count at 04:24:51Z read 1)
+  fin_at() { open_g2; jq -c --arg f "$(date -u -d "@$((T0 - $1))" +%FT%TZ)" '.finished = $f' "$DONE.ok" > "$DONE"; }
+  printf 'DISPATCH_REAP_GRACE=600\n' > "$BENCH_DISPATCH_CONF"
+  fin_at 599
+  run "$SUBJECT" chain --check
+  assert_success
+  # NEGATIVE CONTROL: one finished the whole grace ago is a lost close
+  fin_at 600
+  check 'merged_open_rows 1 (max 0)'
+  rm -f "$BENCH_DISPATCH_CONF"
+  # with no grace in the conf it is the strict count: one finished a second ago counts
+  fin_at 1
+  check 'merged_open_rows 1 (max 0)'
   # a row another active item still works is that item's to close: agent-land leaves it open for that
   # landing (row_worker); once that item is gone the row counts again (ar-6521: ar-7212, #4377)
   restore; open_g2; item g2-again running high human '{"row":"game:g-2","session":"lab:s2"}' >> "$SANDBOX/items.jsonl"
@@ -733,25 +852,13 @@ LIB
   run "$SUBJECT" chain
   assert_line 'urgent_per_board: tools 6, game 1'
   check 'urgent_per_board 6 (max 5)'
-  # negative control: five on a board is the cap, and an untriaged, a closed or a playtest row is not counted
+  # negative control: five on a board is the cap, and an untriaged or a closed row is not counted
   jq -c '.rows += [range(1; 6) | {project: "tools", lane: "agent", state: "open", id: "u-\(.)", priority: "urgent", tags: ["of/t-0"]}]
      + [{project: "tools", lane: "agent", state: "open", id: "u-6", priority: "urgent", untriaged: true, tags: ["of/t-0"]},
-        {project: "tools", lane: "agent", state: "done", id: "u-7", priority: "urgent", tags: []},
-        {project: "tools", lane: "playtest", state: "open", id: "u-8", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
+        {project: "tools", lane: "agent", state: "done", id: "u-7", priority: "urgent", tags: []}]' "$BJSON.ok" > "$BJSON"
   run "$SUBJECT" chain --check
   assert_success
   restore
-  # a playtest check written ten days ago and never ticked, dated by git blame
-  local lab="$SANDBOX/lab/game"
-  mkdir -p "$lab"
-  printf '%s\n' '## Arena' '- [ ] the goal lights up' > "$lab/playtest.md"
-  git -C "$lab" init -q
-  git -C "$lab" add playtest.md
-  GIT_AUTHOR_DATE="@$((T0 - 10 * 86400)) +0000" git -C "$lab" -c user.name=t -c user.email=t@t.test commit -qm checks
-  jq -c --arg s "$lab/playtest.md" '.rows += [{project: "game", lane: "playtest", state: "open", game: "Arena", sheet: $s, line: 2, tags: []}]' "$BJSON.ok" > "$BJSON"
-  run "$SUBJECT" chain
-  assert_line 'playtest_waiting_d: oldest open check per game: game Arena 10d'
-  check 'playtest_waiting_d 10 (max 7)'
   # closed rows past the Done window in a project the sweep manages
   jq -c '.projects[0].done_old = 2' "$BJSON.ok" > "$BJSON"
   check 'done_inline_old 2 (max 0)'
@@ -760,6 +867,15 @@ LIB
   run "$SUBJECT" chain --json
   run jq -c '.done_inline_old["7d"]' <<<"$output"
   assert_output 'null'
+}
+
+@test "chain: every function that reads FIX_SINCE is a known reader, so CHAIN_FIX_KEYS names each chain KPI a watermark changes (ar-7458)" {
+  # chain_snapshot hands a key outside CHAIN_FIX_KEYS the count taken with no watermark; a new reader must name its keys there
+  local lib="$REPO_ROOT/.local/src/fleet-bench" readers
+  readers=$(awk 'FNR == 1 { fn = "" } /^[a-z_]+\(\) *\{/ { fn = $1; sub(/\(\).*/, "", fn) } !/^ *#/ && /FIX_SINCE/ && fn != "" { print fn }' "$lib"/lib/*.sh | sort -u | tr '\n' ' ')
+  assert_equal "$readers" "bottleneck_check_stalled chain_links chain_snapshot reds_counts wants_stats "
+  # the list the test above walks is the one chain_snapshot reads
+  assert_equal "$(sed -n 's/^CHAIN_FIX_KEYS="\(.*\)".*/\1/p' "$lib/fleet-bench")" "ledger_coverage untracked_merged_prs merged_open_rows wants_unstamped reds_unfixed"
 }
 
 @test "chain: SENTINEL_SINCE starts the merged-PR links at a watch's fix, and a PR merged after the fix still trips (negative control)" {
@@ -981,12 +1097,12 @@ lead_fixture() {
 # (has_own_work), so a child done on or after the item finished means no lost close (ar-6521: ucp-1446 landed #3189
 # under open children, ucp-2405 closed five days later).
 # kid_closed <parent of the child> <day it closed> [requested] [dup]: g-2's item merged and finished on
-# 2026-11-04, g-2 is open (#requested unless the third word is false), and one child row is done in the window
+# 2026-10-27, g-2 is open (#requested unless the third word is false), and one child row is done in the window
 kid_closed() {
   jq -c --arg of "$1" --arg day "$2" --argjson req "${3:-true}" --argjson dup "${4:-null}" '
     .rows += [{project: "game", lane: "agent", state: "open", id: "g-2", type: "fix", tags: ["of/g-0"], requested: $req}]
     | .done = [{project: "game", lane: "agent", state: "done", id: "g-7", closed: $day, tags: ["of/\($of)"], dup: $dup}]' "$BJSON.ok" > "$BJSON"
-  jq -c '.finished = "2026-11-04T12:00:00Z"' "$DONE.ok" > "$DONE"
+  jq -c '.finished = "2026-10-27T12:00:00Z"' "$DONE.ok" > "$DONE"
 }
 
 counts_one() {
@@ -999,19 +1115,19 @@ counts_one() {
   chain_fixture
   cp "$DONE" "$DONE.ok"; cp "$BJSON" "$BJSON.ok"
   # the parent tag matches without case, and a child done on the finish day counts as after it
-  kid_closed G-2 2026-11-04
+  kid_closed G-2 2026-10-27
   run "$SUBJECT" chain --check
   assert_success
   # a child done before the item finished took nothing from this landing
-  kid_closed g-2 2026-11-03
+  kid_closed g-2 2026-10-26
   counts_one
   # a child of another row frees nothing
-  kid_closed g-3 2026-11-09
+  kid_closed g-3 2026-11-01
   counts_one
   # a parent with no work of its own closes with its last child, so one left open is still a lost close
-  kid_closed g-2 2026-11-09 false
+  kid_closed g-2 2026-11-01 false
   counts_one
   # a child closed as a dup did no work that took the close
-  kid_closed g-2 2026-11-09 true '"g-8"'
+  kid_closed g-2 2026-11-01 true '"g-8"'
   counts_one
 }

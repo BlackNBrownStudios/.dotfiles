@@ -26,15 +26,19 @@ cmd_bump() {
   esac
 }
 
-# check_set_enum <key> <value>: the fields whose value is one of a few words or a sha; any other key passes.
+# check_set_enum <key> <value> <slug>: the fields whose value is one of a few words or a sha, and a pr= or open_pr= another item's
+# session adds (check_pr_claim, before cmd_set's lock since it reads the forge); any other key passes.
 check_set_enum() {
   case "$1" in
+    pr | open_pr) check_pr_claim "$3" "$(pr_list "$2")" ;;
     # review_fix: what a trainee's batch review changed before it landed the diff, read by fleet-bench's Trainee table.
     review_fix) [[ "$2" =~ ^(none|small)?$ ]] || die "review_fix is none or small, not $2" ;;
     # verdict, verdict_head: a validate item's review of its PR, set by agent-land --verdict beside the `review` status the gate reads.
     verdict) [[ "$2" =~ ^(pass|fail)?$ ]] || die "verdict is pass or fail, not $2" ;;
     verdict_head) [[ "$2" =~ ^([0-9a-f]{7,40})?$ ]] || die "verdict_head is the commit sha the verdict reviewed, not $2" ;;
     effort) [[ "$2" =~ ^[a-z]*$ ]] || die "effort is a word such as medium or high, not $2" ;;
+    # overlaps: the live item whose row this one's is like (add_overlap), which dispatch skips it behind; empty clears it.
+    overlaps) [[ "$2" =~ ^([a-z0-9][a-z0-9.-]*)?$ ]] || die "overlaps is one item slug, or empty to clear it, not $2" ;;
   esac
 }
 
@@ -46,7 +50,7 @@ cmd_set() {
     k="${kv%%=*}"
     [ "$k" != "$kv" ] || die "not key=value: $kv"
     case "$SETTABLE" in *" $k "*) ;; *) die "not a settable field: $k" ;; esac
-    [ "$k" != tags ] || OWN_PR_SET="$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)" check_tags "${kv#*=}" "$slug"
+    [ "$k" != tags ] || OWN_PR_SET="$(pr_list "$(for a in "$@"; do case "$a" in pr=* | open_pr=*) printf '%s ' "${a#*=}" ;; esac; done)")" check_tags "${kv#*=}" "$slug"
     # takes: the rows it names, resolved to <board>:<id> before the lock (notes reads the board); empty clears it.
     [ "$k" != takes ] || [ -z "${kv#*=}" ] || takes_set="$(takes_resolve "${kv#*=}" | paste -sd" ")" || exit 1
     [ "$k" != run ] || [ -z "${kv#*=}" ] || job_check "${kv#*=}" ""
@@ -59,7 +63,7 @@ cmd_set() {
     # landed_by: "<session id>=<owner>/<repo>#<N>" per PR a session landed, read by the nightly outcomes pass (ar-2779).
     [ "$k" != landed_by ] || [[ "$(word_list "${kv#*=}")" =~ ^($LANDED_PAIR(\ $LANDED_PAIR)*)?$ ]] || die "landed_by is <session id>=<owner>/<repo>#<N> per PR, not ${kv#*=}"
     [ "$k" != end_reason ] || [ -z "${kv#*=}" ] || check_end "${kv#*=}"
-    check_set_enum "$k" "${kv#*=}"
+    check_set_enum "$k" "${kv#*=}" "$slug"
     # proves_at: when a red fix's probe can first read it (the next run of a CronJob), read by fleet-triage triage (cause_tries).
     # The round trip refuses a time of the right shape that is no date (2026-11-31), which triage would read as none.
     [ "$k" != proves_at ] || [ -z "${kv#*=}" ] || [ "$(date -u -d "${kv#*=}" +%FT%TZ 2>/dev/null)" = "${kv#*=}" ] || die "proves_at is a UTC time such as 2026-11-22T12:00:00Z, not ${kv#*=}"
@@ -83,7 +87,7 @@ cmd_set() {
   # Keys are matched per argument: a title= or note= value holding " merged=" names no merged:.
   local new_pr="" set_pr="" set_merged=""
   for kv in "$@"; do
-    case "${kv%%=*}" in pr) set_pr=1 new_pr="$(word_list "${kv#*=}")" ;; merged) set_merged=1 ;; esac
+    case "${kv%%=*}" in pr) set_pr=1 new_pr="$(pr_list "${kv#*=}")" ;; merged) set_merged=1 ;; esac
   done
   if [ -n "$set_pr" ] && [ -z "$set_merged" ] && [ "$new_pr" != "$(fm_get "$f" pr)" ]; then
     local -a new_refs old_oids
@@ -98,10 +102,10 @@ cmd_set() {
     case "$kv" in
       takes=*) kv="takes=$takes_set" ;;
       session=*) kv="session=$(qualified "${kv#*=}")" || exit 1 ;;
-      after=*) kv="after=$(word_list "${kv#*=}")" ;;
+      after=*) kv="after=$(word_list "${kv#*=}")"; [ -z "$(fm_get "$f" phase_keys)" ] || fm_set "$f" after_by_hand yes ;;
       # pr: is a space list, as agent-land and reap split it: a comma list read as one ref, and agent-land
       # failed all five PRs of release-lane-reserve 'no merge recorded' (2026-11-09, ar-1228).
-      pr=*) kv="pr=$(word_list "${kv#*=}")" ;;
+      pr=* | open_pr=*) kv="${kv%%=*}=$(pr_list "${kv#*=}")" ;;
       # a number set by hand wins: the keys add --plan wrote would move it back (phases_resolve)
       phases=*) kv="phases=$(word_list "${kv#*=}")"; header_del "$f" phase_keys ;;
       title=*) kv="title=$(oneline "${kv#*=}")" ;;
@@ -123,6 +127,29 @@ cmd_set() {
   [ -n "${AQ_LOCKED-}" ] || case " $* " in *" priority="* | *" open_pr="* | *" pr="*) front_sync "$slug" ;; esac
   [ -z "$left_row" ] || [ "$left_row" = "$(item_row "$f")" ] || repoint_row "$slug" "$f" "$left_row" "$left_prof" "$left_lane"
   case " $* " in *" takes="*) [ "$(state_of "$f")" = done ] || repoint_takes "$slug" "$f" "$old_takes" ;; esac
+}
+
+# check_pr_claim <slug> <pr list> -- pr: lists the PRs an item opened or whose body names it, never one that only waits
+# on it. A session of another item ($AGENT_QUEUE_ITEM set, not <slug>) adds a PR to pr: or open_pr: only when its body has the
+# line "Item: <slug>" or "Task: <the item's row id>" (trailing blanks aside); a ref the item lists in either passes, so trimming its list is never
+# refused. agent-land and fleet-dispatch prove their own ties (own_item, the item's branch, plan ticks) and pass
+# AQ_PR_PROVEN=1. Why: ten sessions whose PRs waited on ucp-3913's red appended them to its pr: by hand (2026-12-01/02,
+# then fix-ci's "claim" rule), pr_twin_owner made it the owner of each, and its wind-down cleared them by hand (bk-306).
+check_pr_claim() {
+  local slug=$1 me=${AGENT_QUEUE_ITEM:-} f old row ref body
+  [ -n "$me" ] && [ "$me" != "$slug" ] && [ -z "${AQ_PR_PROVEN:-}" ] || return 0
+  f="$(find_item "$slug" any)"
+  [ -n "$f" ] || return 0
+  old=" $(fm_get "$f" pr) $(fm_get "$f" open_pr) " row="$(item_row "$f")"
+  row=${row##*:}
+  for ref in $2; do
+    [[ "${old,,}" != *" ${ref,,} "* ]] || continue
+    [[ "$ref" == */*#* ]] || die "pr=$ref: $me cannot add a PR to $slug without its <owner>/<repo>, so its body cannot be read"
+    body="$(so_pr_view "$ref" "$(so_pr_dir "$ref" "$(fm_get "$f" project)")" body .body 2>/dev/null)" ||
+      die "pr=$ref: $me adds a PR to $slug, and its body could not be read to find an \"Item: $slug\" line; retry, or land it with agent-land --item $slug"
+    tr -d '\r' <<<"$body" | sed 's/[[:space:]]*$//' | grep -qxF -e "Item: $slug" ${row:+-e "Task: $row"} && continue
+    die "pr=$ref: its body has no \"Item: $slug\"${row:+ or \"Task: $row\"} line, so it is not $slug's work. A PR that waits on $slug stays on its own item: queue its landing with agent-queue add --after $slug"
+  done
 }
 
 # takes_owner <ids> <self slug> -- refused when another live item already works or takes one of the rows
@@ -151,8 +178,9 @@ repoint_takes() {
 # set_owners <slug> <item file> <key=value>...: the owner checks of a set on a live item (live_owner): a
 # tags= with a cause: another item owns, a plan= or phases= that puts it on a phase another item holds. A claim
 # by set is how a session that takes on a phase's scope says so, so a second session finds it taken. A pr= or
-# open_pr= is never refused: agent-land and reap record the PR an item opened or merged, a fact about the
-# PR, whoever else lists it (a refusal there failed agent-land's record step). Under the lock.
+# open_pr= is never refused here for another item listing the PR: agent-land and reap record the PR an item opened
+# or merged, a fact about the PR (a refusal there failed agent-land's record step); check_pr_claim, before the lock,
+# refuses only a PR another item's session adds whose body does not name the item. Under the lock.
 set_owners() {
   local slug="$1" f="$2" kv plan ph
   shift 2
@@ -168,7 +196,7 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
-# link <slug> <board>:<id> [profile=<p>] [lane=<l>] -- give an item with no board row the row filed for
+# link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free] -- give an item with no board row the row filed for
 # it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
 # Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
 # running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too: done ok with
@@ -177,17 +205,22 @@ set_owners() {
 # failed or dropped item's row stands. An item that already has a row is refused: that row is the item's, and
 # `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its other callers
 # (agent-land after a close, credit-backfill) write the row's state themselves. The lane is agent unless named.
+# --free also refuses a row another active item works: fleet-dispatch route links from a record a kick may have
+# overtaken (ar-6518). Without it the row is linked as before, since agent-land's Task: link names its row on purpose.
 cmd_link() {
-  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [lane=<l>]"
-  local slug="${1:?$usage}" to="${2:-}" f had lane=agent kv kept=()
+  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free]"
+  local slug="${1:?$usage}" to="${2:-}" f had lane=agent kv kept=() free=''
   shift 2 || true
   [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "$usage"
   for kv in "$@"; do
-    case "$kv" in profile=?*) kept+=("$kv") ;; lane=?*) lane=${kv#lane=} ;; *) die "$usage" ;; esac
+    case "$kv" in profile=?*) kept+=("$kv") ;; lane=?*) lane=${kv#lane=} ;; --free) free=1 ;; *) die "$usage" ;; esac
   done
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   had="$(item_row "$f")"
   [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
+  [ -z "$free" ] || had="$(collect_rows $ACTIVE | jq -r --arg r "$to" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
+    die "could not read the queue to link $slug to $to"
+  [ -z "$free" ] || [ -z "$had" ] || die "row $to is worked by active item $had, not linked to $slug"
   cmd_set "$slug" "row=$to" "lane=$lane" ${kept[@]+"${kept[@]}"} || return
   f="$(find_item "$slug" any)" || return 0
   command -v notes >/dev/null || return 0

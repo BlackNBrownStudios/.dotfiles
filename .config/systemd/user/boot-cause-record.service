@@ -1,5 +1,7 @@
 [Unit]
 Description=Record how the previous boot ended (boot-cause record)
+# A container (the fleet-agent image) has no boot of its own to record, and no nm-online.
+ConditionVirtualization=!container
 
 [Service]
 Type=oneshot

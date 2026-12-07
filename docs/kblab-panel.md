@@ -1,6 +1,6 @@
 # kblab panel: the home-lab sites in their own windows
 
-`kblab-app` (`.local/bin/kblab-app`) opens each home-lab site as a Chromium app window, with no tabs and no URL bar. The windows sit in a drop-down panel, the Hyprland special workspace `kblab`, stacked in one group. All of them share one Chromium profile (`~/.local/share/kblab-app`, profile `kblab`), so you sign in to a site once, and Firefox is not involved.
+`kblab-app` (`.local/bin/kblab-app`) opens each home-lab site as a Chromium app window, with no tabs and no URL bar. The windows sit in a drop-down panel, the Hyprland special workspace `kblab`, stacked in one group. All of them share one Chromium profile (`~/.local/share/kblab-app`, profile `kblab`), so you sign in to a site once, and Firefox is not involved. <!-- skill-drift: ignore -->
 
 ## Keys
 
@@ -18,7 +18,7 @@
 - `~/.config/kblab-app/sites.conf` (the private overlay, because the hosts are private): the front door and one `section <name> <url>` line for each section. A leader key opens a section by its name.
 - `.config/hypr/conf/rules.lua` sends every window whose app id matches `^chrome-.+-kblab$` to the panel. Chromium names an app window `chrome-<host>_<path with / as _>-<profile>`, for example `chrome-example.org__a_b-kblab`.
 
-A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprctl eval`. The last view used is kept in `~/.local/state/kblab-app/view`, and showing the panel applies it again after a Hyprland reload.
+A view is a workspace rule on the panel's outer gaps, set at runtime with `hyprctl eval`. The last view used is kept in `~/.local/state/kblab-app/view`, and showing the panel applies it again after a Hyprland reload. <!-- skill-drift: ignore -->
 
 ## Links from anywhere
 
@@ -38,7 +38,7 @@ That covers a link opened from a terminal, a note or any app that calls `xdg-ope
 | A note says `views.conf missing` | The public repo is not stowed. Run `stow .` in `~/.dotfiles`. |
 | A note says `sites.conf missing` | The private overlay is not stowed. Run `stow .` in `~/.dotfiles-private`. Until then the router sends every link to the browser, since it cannot tell a kblab host. |
 | A note says `<section> is not served yet` | The section's host is not in `gen-ha-launcher.py --list-sites`. It goes live when home-config serves it. |
-| A site opens a second window | The site was opened at another address (another path, or a hop through its Apps menu), so its app id differs. Close the extra window. |
+| A site opens a second window | The site was opened at another address (another path, or a hop through its site switcher), so its app id differs. Close the extra window. |
 | A site's window opens outside the panel | Check its app id with `hyprctl clients -j`. It has to end in `-kblab`. |
 | A kblab link opens in Firefox | `xdg-settings get default-web-browser` does not print `kblab-open.desktop`. Set it as in Links from anywhere. |
 | A deep link opens a new panel window each time | Its path gives it its own app id (see the row on second windows). |

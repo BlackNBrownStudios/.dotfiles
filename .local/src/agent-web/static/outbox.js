@@ -8,7 +8,7 @@
 //
 // The line under the cursor is held back (outgoing) until Enter, Send or leaving the box, so a
 // sweep never files half a sentence. Reads and writes run one at a time through `sync`. Under the
-// box, triage.js (TRIAGE) draws the Intake panel: each waiting line with triage's kept answer.
+// box, a link to Flow's inbox (`#flow/inbox`, triage.js), where every waiting line is triaged.
 
 // The idle wait before a save: a UI debounce, not a poll. Each save restarts the sweep's 30s.
 const OUTBOX_SAVE_IDLE_MS = 1500;
@@ -86,6 +86,15 @@ function adopt(doc) {
   if (obx.view) obx.view.doc = doc;
 }
 
+// The first read: what was typed while it was in flight stays, after the doc read, and is saved as new lines.
+function firstRead(text) {
+  const b = box(), typed = b.value;
+  if (!typed.trim()) { b.value = text; return; }
+  const pos = focused() ? b.selectionStart : -1, lead = text ? text.replace(/\n*$/, "\n") : "";
+  b.value = lead + typed;
+  if (pos >= 0) b.setSelectionRange(lead.length + pos, lead.length + pos);
+}
+
 const putOutbox = (base, text) => putBase("/api/outbox", { base, text }, "the outbox", " Your text is still here; it saves again on the next change.");
 
 // One read or write at a time: a reply from an older state merged after a newer one would bring
@@ -98,22 +107,24 @@ const sync = coalesce(async () => {
     if (obx.wantRead || !obx.view) {
       obx.wantRead = false;
       const v = await api("/api/outbox");
-      if (!obx.view) { obx.view = v; obx.baseText = v.doc.text; obx.base = v.doc.hash; box().value = v.doc.text; }
+      if (!obx.view) { obx.view = v; obx.baseText = v.doc.text; obx.base = v.doc.hash; firstRead(v.doc.text); }
       else { obx.view = v; adopt(v.doc); }
       renderHandled();
     }
     // A 409 is the sweep landing between our read and write: merge and go again, at most twice.
     // The cursor is read each try, since a merge moves it.
+    let stale = false;
     for (let tries = 0; tries < 3; tries++) {
       const out = outgoing(box().value, focused() && !flush ? box().selectionStart : -1, norm(obx.baseText));
       obx.held = out.held;
       // Send with nothing new still says when the outbox last had everything.
-      if (norm(out.text).join("\n") === norm(obx.baseText).join("\n")) { if (flush) obx.savedAt = Date.now(); break; }
+      if (norm(out.text).join("\n") === norm(obx.baseText).join("\n")) { if (flush) obx.savedAt = Date.now(); stale = false; break; }
       const r = await putOutbox(obx.base, out.text);
       adopt(r.doc);
-      if (!r.stale) { obx.savedAt = Date.now(); break; }
+      stale = r.stale;
+      if (!stale) { obx.savedAt = Date.now(); break; }
     }
-    obx.err = null;
+    obx.err = stale ? "The outbox kept changing while saving. Your text is still here; it saves again on the next change." : null;
   } catch (e) { obx.err = e.message; }
   renderStatus();
 });
@@ -179,7 +190,8 @@ function build() {
     pageHead("outbox", "Outbox", null, `<button type="button" class="btn primary" id="o-send">Send</button>`) +
     `<div class="cline muted" id="o-said"></div>` +
     `<textarea id="o-doc" spellcheck="true" placeholder="One ask per line, tags anywhere on it."></textarea>` +
-    `<div id="o-tags"></div><div id="o-intake"></div><div id="o-handled"></div>`;
+    `<div class="cline muted">Every waiting line, with its triage: <a class="wl" href="${hrefTo("section", "flow/inbox")}">Flow, inbox</a></div>` +
+    `<div id="o-tags"></div><div id="o-handled"></div>`;
   const b = box();
   b.addEventListener("input", soon);
   b.addEventListener("keydown", (e) => {
@@ -192,10 +204,10 @@ function build() {
 // Not a tab of its own: Daily calls these, and sets `changed` to redraw its nav's waiting count.
 const OUTBOX = {
   changed() {},
-  show() { build(); obx.wantRead = true; sync(); TRIAGE.show(); },
+  show() { build(); obx.wantRead = true; sync(); },
   onEvent(ev) {
     if (ev.kind !== "outbox" && ev.kind !== "resync") return;
     obx.wantRead = true;
-    if (st.tab === "daily" && st.arg === "outbox") { sync(); TRIAGE.onEvent(ev); }
+    if (st.tab === "daily" && st.arg === "outbox") sync();
   },
 };

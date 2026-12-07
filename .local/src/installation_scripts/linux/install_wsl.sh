@@ -198,6 +198,7 @@ install_all() {
     step base       create_directories
     step base       update_system
     step base       install_packages
+    step base       install_gitleaks_release
 
     step shell      install_zsh
     step shell      install_oh_my_zsh

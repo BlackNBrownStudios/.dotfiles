@@ -1,13 +1,16 @@
 "use strict";
 // The answer cards for what waits on you: a live session's open dialog or permission prompt
 // (read from its transcript by the server) and a pending ask, the one record of a question to
-// the human. Home (home.js) draws them on its Needs you rows, and a session's conversation pins
-// its dialog; each answers in place. Answering a session's card types the answer into its pane.
+// the human. Home (home.js) draws them on its Needs you rows, the Flow tab (queue.js) on an opened
+// waiting item from the row that stands for it, and a session's conversation pins its dialog; each
+// answers in place. Answering a session's card types the answer into its pane.
 
 // Which folds are open, by data-k: a section (`sec:<name>`) or a card's details. `sending` holds
 // the answer in flight per card key (`ask:<id>`, `ses:<target>`), so a redraw mid-send keeps the
 // card locked and saying what it sent.
-const askst = { open: {}, sending: {} };
+// escaped: by session, the dialog (dialogId) a reply's Escape closed while its text has not gone yet.
+// parkedErr: why the last read of the parked asks failed, which the Parked fold says over what it kept.
+const askst = { open: {}, sending: {}, escaped: {}, parkedErr: null };
 
 function drawAsks() {
   if (st.tab === "home") renderHome();
@@ -15,9 +18,9 @@ function drawAsks() {
 // Only the Parked fold reads asks here: the asks that wait on you are Home's Needs you rows, each
 // carrying its own record (`need.ask`), so no second read of them exists to disagree with it.
 const refreshAsks = coalesce(async () => {
-  const parked = api("/api/asks/parked").catch(() => st.parked);
+  const parked = api("/api/asks/parked").then((p) => { st.parked = p; askst.parkedErr = null; }, (e) => { askst.parkedErr = e.message; });
   await refreshWaiting();
-  st.parked = await parked;
+  await parked;
   drawAsks();
 });
 
@@ -32,7 +35,7 @@ const refreshWaiting = coalesce(async () => {
 });
 function renderBadge() {
   const w = st.waiting;
-  const badge = (n) => w === undefined ? "" : w === null ? `<span class="badge" title="${NOT_READ}">?</span>` : n ? `<span class="badge">${n}</span>` : "";
+  const badge = (n) => w === undefined ? "" : w === null ? `<span class="kb-badge" title="${NOT_READ}">?</span>` : n ? `<span class="kb-badge">${n}</span>` : "";
   for (const id of ["ask-badge", "menu-badge"]) $(id).innerHTML = badge(w?.count);
   // Sessions' tab shows its own share of that count (Waiting.sessions), not a count of /api/agents.
   $("wait-badge").innerHTML = badge(w?.sessions);
@@ -49,8 +52,17 @@ const needBand = (label, meta) =>
 // tooltip and sits in Details. A plan shows whole, its buttons above it, so a long plan never
 // hides how to approve it. `here` is a card drawn where an Open button already is (the session's
 // own conversation), so it draws none.
+// A dialog's id: its kind and a hash of its words, so a session's next dialog has another.
+function dialogId(q) {
+  let h = 0;
+  for (const c of `${q.kind}\n${q.text}`) h = (h * 31 + c.codePointAt(0)) | 0;
+  return `${q.kind}:${(h >>> 0).toString(36)}`;
+}
+
 function sessionCard(a, here = false) {
-  const q = a.question, k = a.need.kind;
+  const q = a.question, k = a.need.kind, dlg = dialogId(q);
+  // Drawn for another dialog than the one an Escape closed: that one is gone, so the flag goes too.
+  if (askst.escaped[a.target] && askst.escaped[a.target] !== dlg) delete askst.escaped[a.target];
   let opts = "";
   if (q.kind === "choice") opts = q.options.map((o, i) => `<button class="btn" data-k="${i + 1}">${i + 1}. ${esc(o)}</button>`).join("");
   if (q.kind === "tool") opts = ["1", "2", "3"].map((k) => `<button class="btn" data-k="${k}">${k}</button>`).join("");
@@ -65,7 +77,7 @@ function sessionCard(a, here = false) {
   const open = here ? "" : `<button class="btn sm" data-open>Open session</button>`;
   const lead = q.kind === "plan" ? `<div class="opts">${opts}${open}</div>${body}<div class="opts">${reply}</div>`
     : `${body}<div class="opts">${opts}${open}${reply}</div>`;
-  return `<div class="card need k-${k}${sendingCls(`ses:${a.target}`)}" data-t="${esc(a.target)}" data-kind="${esc(q.kind)}">${band}${title}${lead}${more}${statusLine(`ses:${a.target}`)}</div>`;
+  return `<div class="kb-card need k-${k}${sendingCls(`ses:${a.target}`)}" data-t="${esc(a.target)}" data-kind="${esc(q.kind)}" data-dlg="${esc(dlg)}">${band}${title}${lead}${more}${statusLine(`ses:${a.target}`)}</div>`;
 }
 
 // An ask's Full log, read when its fold opens (askTrace) and kept here by id, so a redraw shows
@@ -130,8 +142,19 @@ function askCard(n) {
   const log = cfold(`trace:${a.id}`, "Full log", askst.trace[a.id] || '<div class="muted">Reading...</div>', askst.open);
   const more = cfold(`ask:${a.id}`, "Details", facts([["id", a.id], ["kind", a.kind], ["filed by", a.session], ["claude session", a.claude_session],
     ["judge", a.judge], ["rule", a.rule], ["reason", a.reason], ["answered by", a.answered_by], ["answer note", a.answer_note]]) + log, askst.open);
-  return `<div class="card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
+  return `<div class="kb-card need k-ask${sendingCls(`ask:${a.id}`)}" data-id="${esc(a.id)}">${band}<div class="ntitle">${esc(shownFull(a.title) || a.question)}</div>` +
     `${body ? `<div class="q md">${md(body)}</div>` : ""}${tail}${more}${statusLine(`ask:${a.id}`)}</div>`;
+}
+
+// The answer card a Needs you row `n` draws: its ask's, else its session's open dialog while the
+// session shows one; "" for a row with nothing to answer in place. Home and Flow pick it here.
+function needAnswer(n) {
+  if (n.ask) return askCard(n);
+  if (n.kind === "session") {
+    const a = st.agents.find((x) => x.target === n.target && x.question);
+    if (a) return sessionCard({ ...a, need: { kind: n.need, label: n.label } });
+  }
+  return "";
 }
 
 // A session card answers through the session's own pane, so the answer lands in that
@@ -147,15 +170,21 @@ async function answerSession(card, e) {
   const key = e.target.dataset.k;
   const text = e.target.dataset.reply !== undefined ? card.querySelector("[data-free]").value : "";
   if (!key && !text.trim()) return;
-  if (key) await post("/api/send", { t, key });
+  // A key answers the dialog on screen, so no Escape is owed to an earlier one.
+  if (key) { delete askst.escaped[t]; await post("/api/send", { t, key }); }
   else {
-    if (card.dataset.kind !== "text") await post("/api/send", { t, key: "Escape" });
-    await post("/api/send", { t, text });
+    // An Escape that went out already closed this dialog; a second one would interrupt the turn.
+    // Another dialog (or one with no id) is closed first again.
+    const dlg = card.dataset.dlg;
+    if (card.dataset.kind !== "text" && !(dlg && askst.escaped[t] === dlg)) { await post("/api/send", { t, key: "Escape" }); askst.escaped[t] = dlg || true; }
+    try { await post("/api/send", { t, text }); }
+    catch (x) { throw askst.escaped[t] ? new Error(`The dialog was closed, but the reply did not go: ${x.message}`) : x; }
+    delete askst.escaped[t];
   }
   card.querySelector("[data-free]").value = "";
 }
 
-// A card from the click to the server's reply: locked (app.css .card.sending), its status line
+// A card from the click to the server's reply: locked (app.css .kb-card.sending), its status line
 // saying what went out, so a slow answer never reads as a dead click. A failure unlocks it and
 // says why; a sent ask leaves Home's list when the badge and Home read again.
 const sendingCls = (key) => (askst.sending[key] ? " sending" : "");
@@ -165,7 +194,7 @@ const statusLine = (key) => askst.sending[key]
 // Every drawn card for `key` (a session's card can show on Home and pinned in its conversation),
 // found afresh, since a redraw mid-send replaces the clicked one.
 const cardKey = (c) => (c.dataset.t ? `ses:${c.dataset.t}` : `ask:${c.dataset.id}`);
-const cardsFor = (key) => [...document.querySelectorAll(".card[data-t], .card[data-id]")].filter((c) => cardKey(c) === key);
+const cardsFor = (key) => [...document.querySelectorAll(".kb-card[data-t], .kb-card[data-id]")].filter((c) => cardKey(c) === key);
 function markSending(key, what, error = "") {
   if (what) askst.sending[key] = what; else delete askst.sending[key];
   for (const card of cardsFor(key)) {
@@ -232,12 +261,14 @@ async function parkAsk(id, unpark) {
 // Home's Parked fold: the asks parked until a date, soonest back first, shut until opened.
 function parkedSection() {
   const rows = [...(st.parked || [])].sort((a, b) => (a.parked_until < b.parked_until ? -1 : 1));
-  if (!rows.length) return "";
+  const unread = askst.parkedErr ? errPanel(`Parked asks ${NOT_READ}: ${askst.parkedErr}`, { card: true }) : "";
+  if (!rows.length) return unread;
   const row = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
     `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
-  const table = `<div class="panel scroll"><table class="tbl"><tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>${rows.map(row).join("")}</table></div>`;
+  const table = tblPanel('<tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>', rows.map(row));
   const err = askst.parkErr ? errPanel(askst.parkErr) : "";
-  return cfold("parked", `Parked <span class="muted">${rows.length}</span>`, err + table, askst.open);
+  // The failed read sits outside the fold, which starts shut, so it is seen over the rows it kept.
+  return unread + cfold("parked", `Parked <span class="muted">${rows.length}</span>`, err + table, askst.open);
 }
 
 function answerOnEnter(e) {

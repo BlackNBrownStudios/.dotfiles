@@ -48,12 +48,6 @@ pass_place() {
   [ -n "$row" ] && echo "$row"
 }
 
-pass_transcript() {
-  local f
-  for f in "$HOME/.claude/projects"/*/"$1.jsonl"; do [ -e "$f" ] && { echo "$f"; return 0; }; done
-  return 0
-}
-
 # talking <id> -> 0 when the human typed into the pass in the last lease window. The pass's own
 # prompt is the first human-origin entry, so it never counts; tool results carry no origin.
 talking() {
@@ -66,7 +60,7 @@ talking() {
 # transcript, exit 1 with none. A pass skips entry 1 (its own prompt); a hand-started session counts it.
 last_human_epoch() {
   local tp at
-  tp="$(pass_transcript "$1")"
+  tp="$(session_transcript "$1")"
   [ -n "$tp" ] || return 1
   at="$(jq -r "$JQ_TURNS"' select(human) | .timestamp' "$tp" 2>/dev/null | tail -n +"$2" | grep . | tail -n 1)"
   # Checked first: `date -d ""` is midnight today, which read as talking for a lease after it.
@@ -104,7 +98,7 @@ printf '%s' "$held" | jq -Rsc 'split("\n") | map(select(. != ""))'
 # sweep it runs from it are left out, so a pass nobody talked to has no conversation.
 conversation() {
   local tp
-  tp="$(pass_transcript "$1")"
+  tp="$(session_transcript "$1")"
   [ -n "$tp" ] || return 0
   jq -rs --argjson since "$2" "$JQ_TURNS"'
     def at: (.timestamp? // "") | sub("\\.[0-9]+Z$"; "Z") | (try fromdate catch 0);
@@ -131,7 +125,7 @@ score_pass() {
   . "$HOME/.local/lib/agent-proof.sh" 2>/dev/null || return 0
   proof_restore "$LEDGER/.proof-$id" || proof_watch "$LEDGER/log.md"
   log="$(mktemp)"
-  tp="$(pass_transcript "$id")"
+  tp="$(session_transcript "$id")"
   # The log is the pass's tool calls, each written tool:<name>, then its last text block alone: a
   # report quoting another session ("would you like me to proceed?") is not the pass asking.
   [ -z "$tp" ] || jq -Rrn '[inputs | fromjson? | select(.type == "assistant") | .message.content[]?] as $c
@@ -198,7 +192,7 @@ lane_cols() {
   # ledger by the window its target recorded
   clear="$(sed -nE 's/^(unhandled: )?pace: parked (.*) while the machine reads CLEAR.*/\2/p' <<<"${SCORE_DUE:-}" |
     tr ',' '\n' | sed -E 's/^ *[^/]*\///; s/ *\[%[0-9]+\]//; s/ *$//' | awk 'NF { print; s = $0; sub(/:.*/, "", s); print s }')"
-  for p in "${CLAUDE_ACCT_PARKED_DIR:-$HOME/.agent/parked}"/*; do
+  for p in "$PARKED_DIR"/*; do
     [ -f "$p" ] || continue
     t="$(stat -c %Y "$p")"; [ "$t" -ge "$start" ] && [ "$t" -le "$end" ] || continue
     parks=$((parks + 1))
@@ -525,7 +519,7 @@ run_locked() {
 # DONE, LANDED or stalled-with-nothing-to-land row untyped until a run found the pass idle. The
 # document is refreshed first, as cmd_check does, so the verdicts are this run's.
 close_early() {
-  fleet-sessions --write >/dev/null || { echo "$NAME: fleet-sessions --write failed: no close this run" >&2; return 0; }
+  state_refresh "$STATE_FILE" || { echo "$NAME: could not refresh the state document: no close this run" >&2; return 0; }
   cmd_holds 2>/dev/null && pr_park_sample
   cmd_holds 2>/dev/null && close_sample
   cmd_holds 2>/dev/null && takeover_sample
@@ -559,7 +553,7 @@ cmd_run() {
   SCORE_DUE="$due"
   if [ "$due_rc" -gt 1 ]; then
     trouble="could not refresh or read the state document"
-    due="$trouble: fleet-sessions --write, $STATE_FILE"
+    due="$trouble: fleet-state.service, $STATE_FILE"
   fi
   [ -z "$due" ] || printf '%s: due\n%s\n' "$NAME" "$due"
   if [ -z "$trouble" ] && hold="$(no_pass_why "$due")"; then
@@ -603,27 +597,6 @@ cmd_run() {
   if [ -n "$trouble" ]; then publish FAILED "$trouble; $detail"; return "$due_rc"; fi
   publish "${sv:-WORKED}" "$detail"
   [ -z "$sv" ]
-}
-
-# open: the pane of the pass running now, wherever it is; with none, the pass window, else the
-# pass session. It never starts or resumes a session: a key that did made a second shepherd on
-# 2026-11-05.
-cmd_open() {
-  local id="" pane="" place t
-  { read -r id _ _ pane; } 2>/dev/null < "$PASS" || true
-  if [ -n "$id" ] && place="$(pass_place "$id" "$pane")"; then
-    t="$(cut -f2,3 --output-delimiter=: <<<"$place")"
-  else
-    tmux -L "$SERVER" has-session -t "=$SESSION" 2>/dev/null || die "no pass running (fleet-shepherd passes)"
-    t="$SESSION:"
-    ! tmux -L "$SERVER" list-windows -t "=$SESSION" -F '#{window_name}' 2>/dev/null | grep -qxF "$WINDOW" ||
-      t="$SESSION:$WINDOW"
-  fi
-  if [ -n "${TMUX:-}" ] && command -v agent-panel >/dev/null 2>&1; then
-    agent-panel jump "$SERVER/$t"
-  else
-    exec tmux -L "$SERVER" attach -t "=$t"
-  fi
 }
 
 # passes [n]: the pass running now, then the last n scored, newest first.

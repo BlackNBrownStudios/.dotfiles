@@ -11,15 +11,6 @@ pub fn is_slug(s: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// `agent-queue cancel <slug>`: a running item's session is killed with it. Its output, or why
-/// it was refused.
-pub fn cancel(runner: &dyn Runner, slug: &str) -> Result<String, String> {
-    if !is_slug(slug) {
-        return Err("bad slug".into());
-    }
-    runner.run(&argv(&[CLI, "cancel", slug]))
-}
-
 /// `agent-queue bump <slug> <priority>`.
 pub fn bump(runner: &dyn Runner, slug: &str, priority: &str) -> Result<String, String> {
     if !is_slug(slug) {
@@ -146,7 +137,7 @@ fn links(priority: &str, after: &str) -> Result<Vec<String>, &'static str> {
     Ok(args)
 }
 
-/// agent-queue's exit for an add it held (`AQ_EX_HELD`): over the cap, or after a board row,
+/// agent-queue's exit for an add the board took instead (`AQ_EX_HELD`): a board-only add, or one after a board row,
 /// filed as that row gated on it. It printed `held <slug> -> <row>`, an answer, not a refusal.
 const HELD: i32 = 5;
 

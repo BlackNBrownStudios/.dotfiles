@@ -73,9 +73,11 @@
 #              default. Needs the private conf, so it is environmental.
 #   LINEREF    a `path:N` whose file exists and has fewer than N lines. The file is
 #              often outside the checkout (~/.agent, another repo), so it is environmental.
-#   WORDS      --docs only. A word the Words section of ARCHITECTURE.md retires (its `not:`)
-#              used in a doc's prose, or an entry point its `code:` names that does not exist.
-#              The section is the one home, so a new word is a doc edit and needs no change here.
+#   WORDS      A word the Words section of ARCHITECTURE.md retires (its `not:`) used in a doc's
+#              prose, or an entry point its `code:` names that does not exist (--docs only). Also a
+#              name .config/skill-drift/retired lists (a removed command, variable or function)
+#              in any file git tracks: --words DIR for one checkout, in the PR gate (tests/lint.sh),
+#              and --docs for both repos. Each list is the one home: a new entry needs no change here.
 #   UNDEPLOYED a skill dir exists in a repo but has no link in ~/.claude/skills,
 #              so it is documented and unreachable.
 #   GHOST      CLAUDE.md bullets a skill that is not on disk (retired but still
@@ -163,6 +165,9 @@
 #                                finding names the doc and its first line. Override
 #                                the set with DRIFT_DOCS (newline-separated paths).
 #                                The nightly docs-cleanup runner reads --docs --json.
+#   skill-drift --words [DIR]    the retired names of .config/skill-drift/retired (SKILL_RETIRED overrides)
+#                                in every file git tracks in DIR (default .): exit 1 with findings, 2 when
+#                                the list names none, so a broken read never passes. tests/lint.sh runs it.
 #   skill-drift --dups [--json] [--check | --file PATH]
 #                                RESTATED instructions: a line of 90+ chars in one home
 #                                that shares 4-word shingles (Jaccard >= 0.3) with a line
@@ -176,8 +181,11 @@
 #                                with the pairs listed while the count is over it, 2 when the
 #                                row is missing. --json adds max and over. --file PATH keeps the
 #                                pairs that have a line in that file, exit 1 when there are any
-#                                (the edit-time guard's question). Anchor/anchor pairs are not
-#                                counted: every anchor is one generated template.
+#                                (the edit-time guard's question). A PATH in a worktree of a repo
+#                                whose main checkout holds corpus files is read in place of its
+#                                main-checkout twin; every other file is still read from there.
+#                                Anchor/anchor pairs are not counted: every anchor is
+#                                one generated template.
 #                                AUTO:START/END blocks are skipped (a file with `<!-- shared: -->`
 #                                markers holds none of the spliced text), and so are the regex keys (match, unless, where, a block scalar's lines included) in a file's closed YAML frontmatter, which hand_methods.py compiles; a row's use and why still count. A lexical floor: only
 #                                near-verbatim lines are found, paraphrase is not.
@@ -233,7 +241,8 @@ CATEGORIES=" authoring memory messaging monitoring ops reference research ticket
 # skill every system uses (de-ai-writing, rigor).
 SYSTEMS_DOC="${SKILL_SYSTEMS_DOC:-$(dirname "$(readlink -f "$0")")/../src/docs/systems.md}"
 # --systems: the watch manifests, and the route table's reader beside this script.
-WATCHES="${SKILL_WATCHES:-$HOME/.agent/watches}"
+# shellcheck source=../lib/agent-store.sh
+. "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-store.sh"
 FLEET_TRIAGE="${SKILL_FLEET_TRIAGE:-$(dirname "$(readlink -f "$0")")/fleet-triage}"
 
 # The per-skill description budget, in bytes. Measured 2026-11-02: the listing
@@ -250,6 +259,8 @@ SKILL_MAX=500
 LISTING_MAX="${SKILL_LISTING_MAX:-24576}"
 # The fix for each finding type, printed after the report.
 FIXES="$(dirname "$(readlink -f "$0")")/../../.config/skill-drift/fixes.txt"
+# The retired names WORDS checks in code (load_names in lib/refs.sh), from the same repo.
+RETIRED_LIST="$(readlink -m -- "${SKILL_RETIRED:-$(dirname "$(readlink -f "$0")")/../../.config/skill-drift/retired}")"
 
 # The one heading every skill carries (the majority form when the standard was written).
 HEADING='## Scope and triggers'
@@ -261,6 +272,7 @@ case "${1:-}" in
   --write-lint-baseline) MODE=write_lint_baseline ;;
   --ratchet)             MODE=ratchet ;;
   --docs)           MODE=docs; [ "${2:-}" = --json ] && DOCS_JSON=1 ;;
+  --words)          MODE=words; LINT_DIR="${2:-.}" ;;
   --dups)           MODE=dups ;;
   --overrides)      MODE=overrides; [ "${2:-}" = --json ] && DOCS_JSON=1 ;;
   --systems)        MODE=systems; [ "${2:-}" = --json ] && DOCS_JSON=1 ;;
@@ -343,6 +355,9 @@ KNOBS_LOADED=0
 # The Words section of ARCHITECTURE.md, parsed on first use (load_words in lib/refs.sh).
 declare -A WORD_NOT=() WORD_CODE=() WORD_LINE=()
 WORDS_LOADED=0 WORDS_STATE=absent WORD_BAD=()
+# The retired names, parsed on first use (load_names in lib/refs.sh).
+declare -A NAME_SAY=()
+NAMES_LOADED=0 NAME_BAD=() NAME_EXEMPT=()
 
 # A knob named with a number right after it: "`NAME` (N)", "NAME (default N)", "NAME is N".
 # A unit after the number (`TRIAGE_WATCH_AFTER` (30m) for 1800 seconds) is a
@@ -422,6 +437,18 @@ if [ "$MODE" = overrides ]; then
   exit 0
 fi
 
+if [ "$MODE" = words ]; then
+  load_names
+  [ ${#NAME_SAY[@]} -gt 0 ] || { echo "skill-drift --words: no retired name read from $RETIRED_LIST - refusing to report success" >&2; exit 2; }
+  check_names "$LINT_DIR"
+  for f in ${FINDINGS[@]+"${FINDINGS[@]}"}; do
+    IFS='|' read -r t s p d <<< "$f"
+    printf '  %-6s %-60s %-30s %s\n' "$t" "$s" "$p" "$d"
+  done
+  printf 'skill-drift --words: %s finding(s), %s retired name(s), in %s\n' "${#FINDINGS[@]}" "${#NAME_SAY[@]}" "$LINT_DIR"
+  [ ${#FINDINGS[@]} -eq 0 ] && exit 0 || exit 1
+fi
+
 if [ "$MODE" = docs ]; then
   ndocs=0
   check_words_defs
@@ -435,6 +462,12 @@ if [ "$MODE" = docs ]; then
     check_lineref "$label" "$f"
     check_words "$label" "$f"
   done < <(doc_set)
+  # The retired names in both repos' tracked files; a fixture run (DRIFT_DOCS) reads only its docs.
+  if [ -z "${DRIFT_DOCS:-}" ]; then
+    load_names
+    [ ${#NAME_SAY[@]} -gt 0 ] || add WORDS "${RETIRED_LIST/#$HOME/\~}" list "no retired name was read, so no name is checked in code"
+    for r in "$PUB" "$PRIV"; do is_repo_root "$r" && check_names "$r"; done
+  fi
   # A run that scanned nothing is a failure, never a clean report.
   [ "$ndocs" -gt 0 ] || { echo "skill-drift --docs: no docs found - refusing to report success" >&2; exit 2; }
   n=${#FINDINGS[@]}
@@ -458,6 +491,8 @@ fi
 # are the ones whose metadata.system names it, so a typo shows here as an unknown id (and in
 # --lint as SYSTEM). A pass skill follows analysis-streams.md, which its body names.
 if [ "$MODE" = systems ]; then
+  # Only here: --lint runs from a checkout of the tool alone, with no registry beside it.
+  WATCHES="${SKILL_WATCHES:-$(store_dir watches)}" || exit 2
   [ -n "${SYSTEM_IDS// /}" ] || { echo "skill-drift --systems: no Systems table read from $SYSTEMS_DOC" >&2; exit 2; }
   rows=() keys=()
   for f in "$SKILLS"/*/SKILL.md; do
@@ -512,8 +547,21 @@ if [ "$MODE" = systems ]; then
 fi
 
 if [ "$MODE" = dups ]; then
-  nfiles=$(dup_corpus | wc -l)
-  [ "$nfiles" -gt 0 ] || { echo "skill-drift --dups: no docs found - refusing to report success" >&2; exit 2; }
+  corpus=$(dup_corpus)
+  [ -n "$corpus" ] || { echo "skill-drift --dups: no docs found - refusing to report success" >&2; exit 2; }
+  dups_global=$(readlink -e "$CLAUDE_MD" 2>/dev/null)
+  dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")
+  # --file on a worktree copy, of a repo whose main checkout holds corpus files, reads that copy in place of
+  # its main-checkout twin (as the global file too when that is the twin), or beside them when it is new.
+  # Any other path outside the corpus is not read, so it has no pairs. Only that one file is swapped.
+  if [ -n "$dups_only" ] && [ -f "$dups_only" ] && ! grep -qxF -- "$dups_only" <<<"$corpus"; then
+    { read -r dups_main; read -r dups_twin; } < <(dup_twin "$dups_only")
+    if [ -n "${dups_main:-}" ] && awk -v p="$dups_main/" 'index($0, p) == 1 { f = 1; exit } END { exit !f }' <<<"$corpus"; then
+      corpus=$(grep -vxF -- "$dups_twin" <<<"$corpus")
+      [ "$dups_twin" = "$dups_global" ] && dups_global="$dups_only"
+      corpus=$(printf '%s\n%s' "$corpus" "$dups_only")
+    fi
+  fi
   homes="$AGENTCTL_DIR/instruction-homes.json"
   [ -r "$homes" ] || { echo "skill-drift --dups: no $homes - no rank to pick a winner by" >&2; exit 2; }
   dups_max=""
@@ -522,8 +570,7 @@ if [ "$MODE" = dups ]; then
     dups_max=$(settings_kpi_lines "$thr" | sed -n 's/^dup_pairs_max=\([0-9][0-9]*\)$/\1/p' | tail -1)
     [ -n "$dups_max" ] || { echo "skill-drift --dups --check: no dup_pairs_max=<n> in $thr - nothing to hold the count to" >&2; exit 2; }
   fi
-  dups_only="$DUPS_FILE"; [ -z "$dups_only" ] || dups_only=$(readlink -m -- "$DUPS_FILE")
-  dup_corpus | DUPS_MAX="$dups_max" DUPS_ONLY="$dups_only" DUPS_GLOBAL="$(readlink -e "$CLAUDE_MD" 2>/dev/null)" DUPS_HOMES="$homes" DUPS_JSON="$DOCS_JSON" DUPS_HOME="$HOME" python3 -c '
+  printf '%s\n' "$corpus" | DUPS_MAX="$dups_max" DUPS_ONLY="$dups_only" DUPS_GLOBAL="$dups_global" DUPS_HOMES="$homes" DUPS_JSON="$DOCS_JSON" DUPS_HOME="$HOME" python3 -c '
 import fnmatch, json, os, re, sys
 from collections import Counter, defaultdict
 

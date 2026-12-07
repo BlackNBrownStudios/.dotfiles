@@ -130,13 +130,10 @@ impl TaskView {
     }
 
     /// The selected row when it can be written, else why not (said on the status line).
-    fn target(&mut self, f: &Feed, playtest_ok: bool) -> Option<Row> {
+    fn target(&mut self, f: &Feed) -> Option<Row> {
         let why = match self.selected(f) {
             _ if self.running.is_some() => "a write is still running",
             None => "no row selected",
-            Some(r) if r.lane == "playtest" && !playtest_ok => {
-                "a playtest check has no add, state, version or edit: d done, x drop"
-            }
             Some(r) if r.state == "done" => "a closed row: o opens it on its sheet",
             Some(r) => {
                 self.said = None;
@@ -296,18 +293,18 @@ impl TaskView {
                 self.said = None;
             }
             KeyCode::Char('a') => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     self.prompt = prompt(Kind::Add, r);
                 }
             }
             KeyCode::Char('s') => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     let label = format!("start in {}", group(&r));
                     return self.ask(label, on(&r, Verb::Start { raw: r.raw.clone() }));
                 }
             }
             KeyCode::Char(c @ ('d' | 'D')) => {
-                if let Some(r) = self.target(f, true) {
+                if let Some(r) = self.target(f) {
                     let kind = if c == 'd' {
                         Kind::Proof
                     } else {
@@ -317,24 +314,24 @@ impl TaskView {
                 }
             }
             KeyCode::Char(c @ ('x' | 'X')) => {
-                if let Some(r) = self.target(f, true) {
+                if let Some(r) = self.target(f) {
                     let kind = if c == 'x' { Kind::Why } else { Kind::Dup };
                     self.prompt = prompt(kind, r);
                 }
             }
             KeyCode::Char('m') => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     self.prompt = prompt(Kind::Move, r);
                 }
             }
             KeyCode::Char(c @ ('t' | 'T')) => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     let kind = if c == 't' { Kind::Tag } else { Kind::Untag };
                     self.prompt = prompt(kind, r);
                 }
             }
             KeyCode::Char('p') => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     self.prompt = Some(Prompt {
                         kind: Kind::Priority,
                         text: String::new(),
@@ -343,7 +340,7 @@ impl TaskView {
                 }
             }
             KeyCode::Char('e') => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     self.prompt = Some(Prompt {
                         kind: Kind::Edit,
                         text: r.text.clone(),
@@ -352,7 +349,7 @@ impl TaskView {
                 }
             }
             KeyCode::Char(c @ ('+' | '-')) => {
-                if let Some(r) = self.target(f, false) {
+                if let Some(r) = self.target(f) {
                     let (word, verb) = if c == '+' {
                         ("sooner", Verb::Promote { raw: r.raw.clone() })
                     } else {
@@ -462,7 +459,7 @@ fn row(r: &Row, section: String, p: Palette) -> Vec<Cell> {
         or_dash(r.project.as_deref()),
         r.lane.clone().into(),
         or_dash(r.id.as_deref()),
-        or_dash(r.release()),
+        or_dash(r.version.as_deref()),
         or_dash(r.size.as_deref()),
         r.points.map_or("-".to_string(), |n| n.to_string()).into(),
         r.tier.map_or("-".to_string(), |t| t.to_string()).into(),
@@ -564,12 +561,7 @@ pub fn preview(r: &Row, p: Palette, w: usize) -> Vec<Line<'static>> {
         group(r),
         r.lane.clone(),
     ];
-    let version = if r.lane == "playtest" {
-        &r.game
-    } else {
-        &r.version
-    };
-    head.extend(version.iter().cloned());
+    head.extend(r.version.iter().cloned());
     head.push(r.state.clone());
     head.push(r.priority.clone());
     head.extend(r.size.iter().map(|s| format!("size/{s}")));
@@ -667,19 +659,18 @@ pub(crate) mod tests {
 
     pub fn fixture() -> Feed {
         let row = |profile: &str, project: Option<&str>, lane: &str, prio: &str, text: &str| Row {
-            section: (lane != "playtest").then(|| {
+            section: Some(
                 match prio {
                     "urgent" => "now",
                     "high" => "next",
                     _ => "backlog",
                 }
-                .to_string()
-            }),
+                .to_string(),
+            ),
             profile: profile.into(),
             project: project.map(String::from),
             lane: lane.into(),
-            version: (lane != "playtest").then(|| "v0.1.0".into()),
-            game: (lane == "playtest").then(|| "demo".into()),
+            version: Some("v0.1.0".into()),
             state: "open".into(),
             priority: prio.into(),
             text: text.into(),
@@ -708,7 +699,6 @@ pub(crate) mod tests {
                 row("personal", Some("garden"), "human", "low", "water the beds"),
                 row("bnb", Some("demo"), "human", "urgent", "fix the menu"),
                 row("bnb", Some("demo"), "agent", "high", "sweep the logs"),
-                row("bnb", Some("demo"), "playtest", "high", "jump feels late"),
             ],
             done: vec![Row {
                 state: "done".into(),
@@ -722,10 +712,9 @@ pub(crate) mod tests {
                 open: 1,
             }],
             totals: Some(tasks::Totals {
-                open: 4,
+                open: 3,
                 human: 2,
                 agent: 1,
-                playtest: 1,
                 ..Default::default()
             }),
             tiers: Some("Today 1 | Release epics 0 | Epic backlog 0".into()),
@@ -772,18 +761,18 @@ pub(crate) mod tests {
         // the next two chips.
         let s = text(&f, &v, 120);
         assert!(
-            s.contains("mine 2  agents 1  epics 0  all 5  in progress 0  held 0"),
+            s.contains("mine 2  agents 1  epics 0  all 4  in progress 0  held 0"),
             "{s}"
         );
         v.table.view.state = "all".into();
         let s = text(&f, &v, 120);
         let at = |h: &str| s.find(h).unwrap_or_else(|| panic!("{h} missing from\n{s}"));
         assert!(
-            s.contains("ALL PROJECTS  5 rows on all; Today 1 | Release epics 0 | Epic backlog 0"),
+            s.contains("ALL PROJECTS  4 rows on all; Today 1 | Release epics 0 | Epic backlog 0"),
             "{s}"
         );
         assert!(
-            s.contains("all 5  in progress 0  held 0  filed today 0  urgent 1"),
+            s.contains("all 4  in progress 0  held 0  filed today 0  urgent 1"),
             "{s}"
         );
         // Each section is named once, over its first row, then the closed rows with day and PR.
@@ -806,7 +795,6 @@ pub(crate) mod tests {
                 "fix the menu",
                 "sweep the logs",
                 "water the beds",
-                "jump feels late",
                 "ship the title"
             ]
         );
@@ -1071,34 +1059,14 @@ pub(crate) mod tests {
             v.key(key('o'), Some(&f), 10),
             Ask::Open("/v/bnb/demo/human.md".into(), 0)
         );
-
-        // The playtest row refuses the version keys and a move before anything runs.
-        for _ in 0..3 {
-            v.key(key('j'), Some(&f), 10);
-        }
-        assert_eq!(v.selected(&f).unwrap().lane, "playtest");
-        assert_eq!(v.key(key('+'), Some(&f), 10), Ask::Done);
-        assert!(matches!(&v.said, Some(Err(e)) if e.contains("playtest")));
-        assert_eq!(v.key(key('m'), Some(&f), 10), Ask::Done);
-        assert!(v.prompt.is_none(), "no move on a playtest row");
     }
 
     #[test]
     fn add_goes_to_the_selected_rows_project_and_lane() {
         let f = fixture();
         let mut v = every_lane();
-        for _ in 0..3 {
-            v.key(key('j'), Some(&f), 10);
-        }
-        assert_eq!(v.selected(&f).unwrap().lane, "playtest");
-        assert_eq!(v.key(key('s'), Some(&f), 10), Ask::Done);
-        assert!(matches!(&v.said, Some(Err(e)) if e.contains("playtest")));
-        // the playtest lane is retired: nothing adds a check there
-        assert_eq!(v.key(key('a'), Some(&f), 10), Ask::Done);
-        assert!(v.prompt.is_none(), "no add on a playtest row");
-        v.key(key('k'), Some(&f), 10);
+        v.key(key('j'), Some(&f), 10);
         let sel = v.selected(&f).unwrap().clone();
-        assert_ne!(sel.lane, "playtest");
         v.key(key('a'), Some(&f), 10);
         // Every letter types while the prompt is open, q and the tab digits too.
         typed(&mut v, &f, "q1 menu sticks #urgent");
@@ -1111,7 +1079,7 @@ pub(crate) mod tests {
             a.ends_with(&["--".into(), "q1 menu sticks #urgent".into()]),
             "{a:?}"
         );
-        assert!(a.contains(&"add".to_string()) && !a.contains(&"--playtest".to_string()));
+        assert!(a.contains(&"add".to_string()));
 
         v.running = Some("add".into());
         v.key(key('a'), Some(&f), 10);
@@ -1149,10 +1117,10 @@ pub(crate) mod tests {
             "a project opens on mine: its human sheet's rows"
         );
         v.table.view.state = "all".into();
-        assert_eq!(shown(&f, &v).len(), 4, "only bnb/demo's rows");
+        assert_eq!(shown(&f, &v).len(), 3, "only bnb/demo's rows");
         let s = text(&f, &v, 60);
         assert!(
-            s.contains("BOARD  4 rows on all; Today 1 | Release epics 0"),
+            s.contains("BOARD  3 rows on all; Today 1 | Release epics 0"),
             "{s}"
         );
         let mut windowed = f.clone();

@@ -65,8 +65,9 @@ test("the table draws its head, the mock's columns and a missing purpose", () =>
   const h = box.innerHTML;
   assert.match(h, /<div class="kb-phead"><h2 class="sec" id="sec-schedules">Schedules <span class="n">\d+(?: of \d+)?<\/span><\/h2>/, "the head is its title and the view's count");
   assert.doesNotMatch(h, /CI read 7m ago/, "no summary sentence after the title");
-  // When the schedules were read is a tile after the state tiles (the Schedules tblTab's tiles).
-  assert.match(run("schedulesTiles")(data), /<span class="tl">READ<\/span><span class="tv">\d\d:\d\d<\/span>/);
+  // When the schedules were read is a quiet line at the foot, never a tile.
+  assert.match(h, /<div id="sched-tail"><div class="muted fold">Read \d\d:\d\d\.<\/div><\/div>/);
+  assert.doesNotMatch(h, /<span class="tl">read</, "a time is not a count");
   for (const c of ["kind", "name", "state", "schedule", "next", "last", "took", "passed", "failed", "streak", "triage"]) assert.match(h, new RegExp(`data-tsort="${c}"`));
   for (const c of ["result", "repo"]) assert.doesNotMatch(h, new RegExp(`data-tsort="${c}"`), `${c} sorts and filters without a column`);
   assert.match(h, /<td class="bad" title="[^"]*">failing<\/td>/, "a failing row says so in red");
@@ -76,7 +77,7 @@ test("the table draws its head, the mock's columns and a missing purpose", () =>
   assert.match(h, /<td class="">green 9<\/td>/);
   assert.match(h, /journal-sync <span class="warn"[^>]*>no purpose<\/span>/, "a missing purpose is amber");
   assert.match(h, /queued nightly-triage-1/);
-  assert.match(h, /<button class="tile on[^"]*" data-ts=""[^>]*><span class="tl">FAILING<\/span><span class="tv">2<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">failing<\/span><span class="tv">2<\/span><\/button>/);
   assert.match(h, /id="sched-q"/);
 });
 

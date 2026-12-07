@@ -9,14 +9,14 @@
 
 set -uo pipefail
 
-PLANS_DIR="$HOME/.agent/plans"
-ARCHIVE_DIR="$PLANS_DIR/_archive"
 STALE_DAYS="${STALE_DAYS:-60}"
 LIVE_DAYS="${LIVE_DAYS:-14}"
-LIVE_DIR="$PLANS_DIR/_live"
 # shellcheck source=../../.local/lib/plan-phases.sh
 . "${PLAN_PHASES_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../../.local/lib/plan-phases.sh}" \
   || { echo "archive-stale-plans: cannot load plan-phases.sh" >&2; exit 1; }
+PLANS_DIR="$(store_dir plans --write)" || exit 1   # store_dir: plan-phases.sh sources agent-store.sh
+ARCHIVE_DIR="$PLANS_DIR/_archive"
+LIVE_DIR="$PLANS_DIR/_live"
 case "$LIVE_DAYS" in ''|*[!0-9]*) echo "archive-stale-plans: LIVE_DAYS must be a whole number" >&2; exit 1 ;; esac
 ASSUME_YES=0
 

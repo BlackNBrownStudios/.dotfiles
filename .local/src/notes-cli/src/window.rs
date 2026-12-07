@@ -244,7 +244,7 @@ fn section(
 /// snapshot would quietly count mid-window adds as committed.
 ///
 /// A window commits only what fits it. The agent lane fills its [`capacity`] the way the agent
-/// board fills (`project_sweep::fit`: pinned rows, then `#requested`, then sheet order, at least
+/// board fills (`project_sweep::fit`: pinned rows, then `#requested` and fault rows, then sheet order, at least
 /// the board floor); the human lane has no measured pace, so only its pinned rows (in progress,
 /// `#urgent`, due soon) go in. The rest stay open on the version uncommitted, so the score counts
 /// the sprint and not the whole backlog, and the cut carries them as it carries every open row.
@@ -423,8 +423,8 @@ fn waiting(
 /// week-long window can be cut down to what lands by the cut. The capacity is the agent lane's
 /// shipped weight for that many hours ([`sprint_capacity`]), and every row spends it, pinned
 /// rows included: `#urgent` first, then rows in progress, then the release's blockers (rows
-/// under an open epic aimed at `cur` or earlier, [`Index::blocks_release`]), then `#requested`,
-/// then the rest, smallest first within each, so a short sprint fills with rows that land by the
+/// under an open epic aimed at `cur` or earlier, [`Index::blocks_release`]), then `#requested` and fault (`fix(area):`)
+/// rows, then the rest, smallest first within each, so a short sprint fills with rows that land by the
 /// cut; a row too heavy for what is left is skipped. No floor, since a short sprint promises
 /// only what fits. A row still waiting cannot land by the cut and is left out: one behind
 /// `#after/<id>` of a row open on either sheet, or held by an `#at/` gate that opens at or after
@@ -567,7 +567,7 @@ fn lock(
             1
         } else if ix.blocks_release(l, cur) {
             2
-        } else if crate::rank::of(l, today).req == 0 {
+        } else if crate::rank::of(l, today).called_for() {
             3
         } else {
             4

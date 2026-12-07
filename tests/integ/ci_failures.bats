@@ -152,6 +152,41 @@ sig() { field "[s for s in d['signatures'] if '$1' in s['signature']][0]['$2']";
   assert_output --partial PARTIAL
 }
 
+# unserved_105 <attempt conclusion or "down">: green run 105 leaves the archive and its jobs list answers 502;
+# GitHub answers its attempt read with that conclusion, or a 502 too when "down"
+unserved_105() {
+  jq -c 'select(.run_id != 105)' "$CACHE/jobs.jsonl" > "$CACHE/j" && mv "$CACHE/j" "$CACHE/jobs.jsonl"
+  printf '%s\n' "$1" > "$GH_FIXTURE/attempt"
+  gh_script <<'SH'
+case "$1 $2" in
+  "api repos/o/r/actions/runs/105/attempts/1/jobs"*) echo "gh: Server Error (HTTP 502)" >&2; exit 1 ;;
+  "api repos/o/r/actions/runs/105/attempts/1") grep -qx down "$GH_FIXTURE/attempt" && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }; cat "$GH_FIXTURE/attempt"; exit 0 ;;
+esac
+echo "[]"
+SH
+  python3 "$SCRIPT" --repo o/r --cache "$CACHE" --until 2026-11-04T00:00:00Z --days 3 --json
+}
+
+@test "a green attempt's jobs list GitHub will not serve is unserved, not PARTIAL: red counts exact, its green@sha lead missing, not cached (104, 105, ar-4272)" {
+  run --separate-stderr unserved_105 success
+  assert_success
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['red_runs'], sorted(d['buckets'].items()), d['unserved'])" "$output")" "False 5 [('check', 1), ('infra', 2), ('test', 2)] ['gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)']"
+  assert_equal "$(python3 -c "import json,sys; print([s['green_sha'] for s in json.loads(sys.argv[1])['signatures'] if 'words N > N' in s['signature']])" "$output")" "[False]"
+  [ ! -e "$CACHE/jobs-105-1.json" ]
+}
+
+@test "negative control: a 5xx on the jobs list of an attempt GitHub says failed is PARTIAL, exit 3 (105)" {
+  run --separate-stderr unserved_105 failure
+  assert_failure 3
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['unserved'])" "$output")" "True []"
+}
+
+@test "negative control: a 5xx on a jobs list with the attempt read failing too (Actions down) is PARTIAL, exit 3 (105)" {
+  run --separate-stderr unserved_105 down
+  assert_failure 3
+  assert_equal "$(python3 -c "import json,sys; d=json.loads(sys.argv[1]); print(d['partial'], d['partial_why'])" "$output")" "True gh api repos/o/r/actions/runs/105/attempts/1/jobs?per_page=100: gh: Server Error (HTTP 502)"
+}
+
 # online <gh stderr>: a run that reaches gh, whose `run view` (a job's log) fails with that message
 online() {
   printf '%s\n' "$1" > "$GH_FIXTURE/err"

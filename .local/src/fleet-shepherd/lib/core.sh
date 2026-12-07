@@ -30,7 +30,7 @@ cmd_holds() {
     { read -r cur _; } 2>/dev/null < "$PASS" || cur=""
     [ "$id" = "$cur" ] && [ $(( $(date +%s) - ${at:-0} )) -lt $(( FLEET_SHEPHERD_LEASE_MIN * 60 )) ] || return 0
   fi
-  echo "fleet-shepherd: refused: pass ${id:0:8} holds the shepherd lease, not this session (${me:0:8}), and only the holder acts. The pass running now is in window $WINDOW of session $SESSION (Prefix o); do nothing more here." >&2
+  echo "fleet-shepherd: refused: pass ${id:0:8} holds the shepherd lease, not this session (${me:0:8}), and only the holder acts. The pass running now is in window $WINDOW of session $SESSION (Prefix P, its shepherd row); do nothing more here." >&2
   return 3
 }
 

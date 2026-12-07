@@ -45,6 +45,8 @@
 #   3. Symlinks only, never copies. Copying a file to "fix" it creates a second source of
 #      truth, which is the original bug. Where the deployed content is a physical file, it
 #      shows the diff against the tracked source and replaces the file with a link to it.
+#      A submodule (one gitlink, one deploy path) that stow laid out as a real directory of
+#      per-file links becomes one directory link; a directory holding anything else is refused.
 #   4. Every link it writes is the RELATIVE link stow writes (lib/stow-link.sh). An absolute
 #      link resolves the same but stow does not own it, and one aborts the whole `stow .`
 #      run, so a new file never deploys. Such a link reads ABSLINK and --apply rewrites it.
@@ -548,6 +550,21 @@ link_findings() {
   return 0
 }
 
+# mirror_detail <tracked-source> <copy> - the MIRROR line's detail: what serves the path instead.
+mirror_detail() {
+  local src="$1" copy="$2" at="${2/#$HOME/\~}"
+  if stow_unfold "$copy" "$src"; then
+    printf 'served by %s, a directory of per-file links to it, as stow lays out a submodule (its .git link is broken)\n' "$at"
+  elif cmp -s -- "$src" "$copy" 2>/dev/null; then
+    # Identical today. This is the LATENT half of the bug and the reason --check is
+    # noisier than dotfiles-drift on purpose: nothing is wrong yet, and nothing will
+    # report it on the day the tracked source is edited and this copy is not.
+    printf 'served by a copy at %s (same content, will drift on the next edit)\n' "$at"
+  else
+    printf 'served by a copy at %s (CONTENT DIFFERS from the tracked source)\n' "$at"
+  fi
+}
+
 classify_all() {
   FINDINGS=()
   local rec path owner dir mode src tgt real_src real_tgt lp fold
@@ -595,16 +612,7 @@ classify_all() {
       continue
     fi
 
-    local detail
-    if cmp -s -- "$src" "$real_tgt" 2>/dev/null; then
-      # Identical today. This is the LATENT half of the bug and the reason --check is
-      # noisier than dotfiles-drift on purpose: nothing is wrong yet, and nothing will
-      # report it on the day the tracked source is edited and this copy is not.
-      detail="served by a copy at ${real_tgt/#$HOME/\~} (same content, will drift on the next edit)"
-    else
-      detail="served by a copy at ${real_tgt/#$HOME/\~} (CONTENT DIFFERS from the tracked source)"
-    fi
-    FINDINGS+=("MIRROR${SEP}$owner${SEP}$path${SEP}$real_tgt${SEP}$detail")
+    FINDINGS+=("MIRROR${SEP}$owner${SEP}$path${SEP}$real_tgt${SEP}$(mirror_detail "$src" "$real_tgt")")
   done
   return 0
 }
@@ -632,6 +640,47 @@ tracked_somewhere() {
   return 1
 }
 
+# stow_unfold <dir> <source-dir> - is <dir> a real directory holding only directories and, at
+# each path, the link stow writes to the same path under <source-dir>? That is how
+# `stow --no-folding` lays out a submodule (a gitlink, one deploy path): its .git link is a
+# gitfile resolved from the wrong place, and a file the submodule drops leaves a dangling link.
+# It holds no content of its own, so one directory link replaces it. A link stow did not write,
+# or any real file, answers no.
+stow_unfold() {
+  local d="$1" src="$2" base l rel r up
+  [ -d "$d" ] && [ ! -L "$d" ] && [ -d "$src" ] || return 1
+  [ -z "$(find "$d" -mindepth 1 ! -type d ! -type l -print -quit)" ] || return 1
+  base="$(stow_link_text "$d" "$src")" || return 1
+  while IFS= read -r -d '' l; do
+    rel="${l#"$d"/}" r="${l#"$d"/}" up="../"
+    while [ "$r" != "${r#*/}" ]; do up="../$up"; r="${r#*/}"; done
+    [ "$(readlink -- "$l")" = "$up$base/$rel" ] || return 1
+  done < <(find "$d" -type l -print0)
+  return 0
+}
+
+# collapse_unfold <dir> <source> <path> - replace a stow_unfold directory with one link to <source>.
+# It holds only links and directories, so there is nothing to back up. It is renamed aside first,
+# so nothing writes into it while it is checked again and cleared, and put back if that fails.
+collapse_unfold() {
+  local d="$1" src="$2" path="$3" aside="$1.dotfiles-deploy.$$"
+  if ! stow_unfold "$d" "$src"; then
+    printf '  SKIP  %s - the deployed thing is a DIRECTORY holding files of its own\n' "$path" >&2
+    return 1
+  fi
+  mv -- "$d" "$aside" || return 1
+  if stow_unfold "$aside" "$src" && stow_link "$d" "$src"; then
+    find "$aside" -type l -delete && find "$aside" -depth -type d -empty -delete
+    [ ! -e "$aside" ] || printf '  left      %s (not empty after the swap)\n' "${aside/#$HOME/\~}" >&2
+    printf '  linked    %s -> %s (was a link per file)\n' "${d/#$HOME/\~}" "${src/#$HOME/\~}"
+    return 0
+  fi
+  [ ! -L "$d" ] || rm -f -- "$d"
+  mv -- "$aside" "$d"
+  printf '  SKIP  %s - the directory changed during the swap; put back\n' "$path" >&2
+  return 1
+}
+
 APPLIED=0
 FAILED=0
 STAMP="$(date +%Y%m%dT%H%M%S)"
@@ -641,8 +690,8 @@ convert() {
   local phys="$1" src="$2" path="$3" backup
 
   if [ -d "$phys" ]; then
-    printf '  SKIP  %s - the deployed thing is a DIRECTORY, not a file\n' "$path" >&2
-    FAILED=$((FAILED + 1)); return 1
+    collapse_unfold "$phys" "$src" "$path" || { FAILED=$((FAILED + 1)); return 1; }
+    APPLIED=$((APPLIED + 1)); return 0
   fi
   if tracked_somewhere "$phys"; then
     printf '  SKIP  %s - the deployed copy at %s is TRACKED; refusing to delete repo source\n' "$path" "$phys" >&2
@@ -908,6 +957,7 @@ show_diffs() {
     [ "$status" = MIRROR ] || continue
     dir="$PUB"; [ "$owner" = private ] && dir="$PRIV"
     cmp -s -- "$dir/$path" "$phys" 2>/dev/null && continue
+    [ -d "$phys" ] && continue   # a directory of links (stow_unfold) has no content to diff
     [ "$shown" -eq 0 ] && printf '\n  --- what is running vs what is tracked ---\n'
     shown=$((shown + 1))
     printf '\n'

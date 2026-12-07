@@ -26,7 +26,7 @@ entry = "chip.luau"
   type = "string"
   label_key = "settings.module.label"
   description_key = "settings.module.description"
-  default = "custom/ci"
+  default = "custom/health"
 
   [[widget.setting]]
   key = "dropdown"

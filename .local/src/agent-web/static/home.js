@@ -15,7 +15,7 @@ const HOME_REFRESH_MS = 60e3;
 // `fix`: per area, "busy", or what Queue a fix answered ({ ok, text }). `kept`: when the Home answer
 // on screen was read and which parts ("home", "cards", "night") are still what this browser
 // kept (`seedHome`); while it is set, Home says so and takes no clicks.
-const hst = { kept: null, data: null, err: null, cards: null, cardsErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, gone: null, scroll: null };
+const hst = { kept: null, data: null, err: null, cards: null, cardsErr: null, chain: null, chainErr: null, open: new Set(), prop: { open: null, busy: null, err: null }, night: null, nightErr: null, fix: {}, close: {}, act: {}, want: null, gone: null, scroll: null };
 
 // A kept part's read answered: it is no longer kept. A kept part whose read failed goes, so the
 // error stands alone rather than over an answer from another visit.
@@ -91,6 +91,7 @@ const refreshHome = coalesce(async () => {
   // The briefing read is the slower one: Home draws without it and again when it answers.
   const night = refreshNight().then(() => { if (st.tab === "home") renderHome(); });
   const cards = refreshCards().then(() => { if (st.tab === "home") renderHome(); });
+  const chain = refreshChain().then(() => { if (st.tab === "home") renderHome(); });
   try {
     const d = await apiKept(path);
     if (seq !== homeSeq && hst.data) for (const k of PROP_KEYS) d[k] = hst.data[k];
@@ -102,7 +103,7 @@ const refreshHome = coalesce(async () => {
   } catch (e) { hst.err = e.message; }
   if (st.tab === "home") renderHome();
   if (hst.scroll) { document.querySelector(`#home tr[data-need="${CSS.escape(hst.scroll)}"]`)?.scrollIntoView({ block: "center" }); hst.scroll = null; }
-  await Promise.all([night, cards]);
+  await Promise.all([night, cards, chain]);
 });
 
 // The status grid (/api/home/cards, hub_core::cards) reads nine tabs, so it is its own read:
@@ -110,6 +111,29 @@ const refreshHome = coalesce(async () => {
 const refreshCards = async () => {
   try { hst.cards = await apiKept("/api/home/cards"); hst.cardsErr = null; landed("cards", true); } catch (e) { hst.cardsErr = e.message; landed("cards", false); }
 };
+
+// The work chain (/api/home/chain, hub_core::chain) heads Home; like the cards it is its own read, and the
+// last good strip stays up under a failed one.
+const refreshChain = async () => {
+  try { hst.chain = await api("/api/home/chain"); hst.chainErr = null; } catch (e) { hst.chainErr = e.message; }
+};
+
+// One node of the strip: its count and word, a part of the count in brackets, and a link to the view
+// the node names. An unread count reads `-` and wears the node's tone (dashboards rule: never 0).
+function chainNode(n) {
+  const c = toneClass(n.tone), body = `<b>${esc(n.count ?? "-")}</b> ${esc(n.label)}${n.sub ? ` <span class="csub">(${esc(n.sub)})</span>` : ""}`;
+  return `<${n.to ? `a href="${esc(flowHref(n.to))}"` : "span"} class="cnode${c ? ` ${c}` : ""}" data-chain="${esc(n.key)}">${body}</${n.to ? "a" : "span"}>`;
+}
+
+// The strip, then a line for the worst node that is not ok: what is wrong and its first row.
+function chainHtml(c) {
+  const err = hst.chainErr ? `<div class="cline warn">${esc(hst.chainErr)}${c ? ", showing the last read" : ""}</div>` : "";
+  if (!c || !Array.isArray(c.nodes)) return err;
+  const bad = c.nodes.filter((n) => n.tone === "warn" || n.tone === "bad").sort((a, b) => (a.tone === "bad" ? 0 : 1) - (b.tone === "bad" ? 0 : 1))[0];
+  const why = bad ? `<div class="cline ${toneClass(bad.tone)}">${esc(bad.label)}: ${esc(bad.why ?? "")}${bad.rows[0] ? ` ${esc(bad.rows[0])}` : ""}</div>` : "";
+  return `<div class="chain">${c.nodes.map(chainNode).join('<span class="carrow" aria-hidden="true">&gt;</span>')}</div>${why}` +
+    (c.stale ? `<div class="cline muted">Chain as of ${esc(c.as_of ?? "an earlier read")}.</div>` : "") + (c.error ? `<div class="cline warn">${esc(c.error)}</div>` : "") + err;
+}
 
 // A search keystroke or a sort changes only the Proposals section, so it asks for that alone:
 // /api/home also reads the queue, its stats, the board and Prometheus (about 1.6s at load 20).
@@ -147,7 +171,7 @@ function propBody(h) {
   const t = h.proposals_table;
   const err = hst.prop.err ? `<div class="cline warn">${esc(hst.prop.err)}</div>` : "";
   return err + (h.proposals.length
-    ? `<div class="panel scroll"><table class="tbl">${tblHead(t, PROP_COLS)}${h.proposals.map(propRow).join("")}</table></div>`
+    ? tblPanel(tblHead(t, PROP_COLS), h.proposals.map(propRow))
     : `<div class="panel">No proposal matches.</div>`);
 }
 
@@ -165,9 +189,9 @@ function propSection(h) {
   const t = h.proposals_table;
   if (!t.total) return propHead(h) + `<div class="empty">${h.proposals_failed ? `${NOT_READ}: proposals, the reason is at the top of this page.` : "Nothing proposed."}</div>`;
   const open = openStream(h);
-  const streams = `<div class="panel scroll"><table class="tbl"><tr><th data-role="lead">stream</th><th data-role="glance">project</th><th class="n">newest</th><th class="n">oldest</th><th class="n">count</th></tr>${(h.streams || []).map((r) => streamRow(r, open)).join("")}</table></div>`;
+  const streams = tblPanel('<tr><th data-role="lead">stream</th><th data-role="glance">project</th><th class="n">newest</th><th class="n">oldest</th><th class="n">count</th></tr>', (h.streams || []).map((r) => streamRow(r, open)));
   const records = t.q || t.state
-    ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body">${tblPaged(t, () => propBody(h))}</div>` : "";
+    ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body" class="tbl-body">${tblPaged(t, () => propBody(h))}</div>` : "";
   return `<div id="home-prop-head">${propHead(h)}</div>` + streams + records;
 }
 
@@ -194,7 +218,7 @@ function needCard(n) {
     : n.kind === "sheet" ? sheetClose(n)
     : NEED_ACTS[n.kind] ? needAction(n) : "";
   const close = n.kind === "sheet" && ROW_ID.test(n.id) ? ` data-close="${esc(n.id)}" data-closeproj="${esc(n.project)}"` : "";
-  return `<div class="card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${esc(n.text)}</div>${btn}</div>`;
+  return `<div class="kb-card need k-${k}"${close} title="${esc(n.target || n.id)}">${band}<div class="ntitle">${esc(n.text)}</div>${btn}</div>`;
 }
 
 // The control a hold's or a stopped runner's card carries, the one its text names
@@ -223,7 +247,8 @@ async function runNeedAction(key, kind, target) {
     await actRun(d.name, d.usd ? { target, usd: (a.usd || "").trim() } : { target }, true);
     hst.act[key] = null;
     refreshHome();
-  } catch (e) { a.busy = false; a.ask = false; a.err = e.message; renderHome(); }
+  // A refusal keeps the confirm armed and the dollars typed, so Yes sends again.
+  } catch (e) { a.busy = false; a.err = e.message; renderHome(); }
 }
 
 // Ask first; a budget needs a number the table will take before it asks.
@@ -273,25 +298,15 @@ async function closeSheetRow(id, project) {
   } catch (e) { c.busy = false; c.err = e.message; renderHome(); }
 }
 
-// An ask or a session dialog the page can answer gets its answer card; the rest a plain card.
-// The row says the dialog's kind and label, so the card agrees with the row it opens from.
-function needHtml(n) {
-  if (n.ask) return askCard(n);
-  if (n.kind === "session") {
-    const a = st.agents.find((x) => x.target === n.target && x.question);
-    if (a) return sessionCard({ ...a, need: { kind: n.need, label: n.label } });
-  }
-  return needCard(n);
-}
-
-// One row of Needs you, and under it the record it opens.
+// One row of Needs you, and under it the record it opens: an ask or a session dialog the page can
+// answer gets its answer card, the rest a plain card.
 function needRow(n) {
   const k = needKey(n), open = hst.open.has(k);
   const at = n.since ? ` title="${new Date(n.since * 1e3).toISOString()}"` : "";
   const row = `<tr class="jr${open ? " sel" : ""}" data-need="${esc(k)}"><td class="n">${n.rank}</td><td>${esc(n.label)}</td>` +
     `<td>${esc(n.project) || "-"}</td><td class="n"${at}>${n.since ? waited(n.since) : "-"}</td>` +
     `<td class="wrap muted">${esc(n.holds) || "-"}</td><td class="wrap">${esc(n.text)}</td></tr>`;
-  return open ? `${row}<tr class="wdet"><td colspan="6">${needHtml(n)}</td></tr>` : row;
+  return open ? `${row}<tr class="wdet"><td colspan="6">${needAnswer(n) || needCard(n)}</td></tr>` : row;
 }
 
 // The rows in the server's order (hub_core::home::needs ranks them; nothing here re-sorts), the
@@ -303,7 +318,7 @@ const needCols = (t) => ({ rank: [t.sort ? "rank" : "rank ^", "n"], kind: ["kind
 function needsBody(h) {
   const t = h.table, rows = h.needs;
   if (!rows.length) return `<div class="empty">${t.total ? "No needs match." : "Nothing waits on you."}</div>`;
-  return `<div class="panel scroll"><table class="tbl">${tblHead(t, needCols(t))}${rows.map(needRow).join("")}</table></div>`;
+  return tblPanel(tblHead(t, needCols(t)), rows.map(needRow));
 }
 
 // A refresh that failed while cards are held says so, so the last grid never reads as current.
@@ -349,30 +364,22 @@ async function queueFix(name) {
 }
 
 function drawHome() {
-  const el = $("home"), h = hst.data;
+  const el = $("home"), h = hst.data, head = pageHead("", "Home");
   el.inert = !!hst.kept;
-  if (!h) { paint(el, hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>', askst.open); return; }
+  if (!h) { paint(el, head + (hst.err ? errPanel(hst.err) : '<div class="empty">Reading...</div>'), askst.open); return; }
   const errs = (hst.kept ? `<div class="cline muted">Showing Home as read ${keptAge(hst.kept.at)}${hst.err ? "" : ", reading it now"}.</div>` : "") +
     [hst.err, ...h.errors].filter(Boolean).map((e) => `<div class="cline warn">${esc(e)}</div>`).join("");
-  // Vitals: its tally (warn while any is off or unread) and the Grafana trend, then a row per
-  // question unless all are on target (dashboards rule 4).
-  const v = h.vitals;
-  const vitals = v ? secHead("vitals", "Vitals", null, v.all_ok ? null : "warn") +
-    `<div class="cline${v.all_ok ? "" : " warn"}">${esc(v.head)}${h.grafana ? ` <a class="glink" href="${esc(h.grafana)}/d/kb-agents-overview" target="_blank" rel="noopener">graph</a>` : ""}</div>` +
-    (v.all_ok ? "" : v.rows.map((r) => { const c = levelClass(r.tone);
-      return `<div class="cline vital${c ? ` ${c}` : ""}"><b>${esc(r.question)}</b> ${esc(r.parts.join("; "))}</div>`; }).join("")) : "";
   const t = h.table;
   const body = tblPaged(t, () => needsBody(h));
   const bar = t.total || t.q || t.state ? tblBar("home-need", t, "search, or kind:ask project:dotfiles -kind:red") : "";
   const needs = `<div data-tbl="${NEED_PRE}"><div id="home-need-head">${needsHead(t)}</div>${bar}<div id="home-need-body">${body}</div></div>`;
   // The cards lead at every width, so a long Needs list never buries them; a phone draws them two
-  // across and compact (app.css), and folds Vitals to its head line, its rows a tap away.
+  // across and compact (app.css).
   const grid = hst.cards ? cardsHtml(hst.cards) : `<div class="empty">${esc(hst.cardsErr || "Reading the tabs.")}</div>`;
-  const vfold = v ? pfold("home-vitals", `<span class="${v.all_ok ? "muted" : "warn"}">Vitals: ${esc(v.head)}</span>`, vitals) : "";
   // A red Since last night leads the sections after Needs you (dashboards rule 4), whose head stays
   // in the first phone screen under the cards (the Needs-you pattern, tests/agent-web/phone/render.mjs).
   const night = nightSection(), red = !!hst.night && hst.night.rows.some((r) => r.level === "bad");
-  paint(el, errs + grid + vfold + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
+  paint(el, head + errs + chainHtml(hst.chain) + grid + needs + (red ? night : "") + parkedSection() + (red ? "" : night) + propSection(h), askst.open);
   packCards(el);
 }
 // Session events re-render this often; keep a reply that is being typed, and a table's search
@@ -382,7 +389,7 @@ const HOME_TABLES = { "home-prop": propT, "home-need": needT };
 const renderHome = () => {
   const busy = Object.values(HOME_TABLES).find((t) => t.repaint());
   if (busy) { for (const [id, t] of Object.entries(HOME_TABLES)) if (t !== busy && $(id + "-body")) t.redraw(); return; }
-  keepTyping("#home .card", drawHome);
+  keepTyping("#home .kb-card", drawHome);
 };
 
 $("home").addEventListener("click", (e) => {
@@ -409,12 +416,12 @@ $("home").addEventListener("click", (e) => {
   if (e.target.dataset.tab) { setTab(e.target.dataset.tab); return; }
   const nact = t.closest("[data-nact]");
   if (nact) { needActClick(nact, t); return; }
-  const closing = t.closest(".card[data-close]");
+  const closing = t.closest(".kb-card[data-close]");
   if (closing) {
     if (t.closest("[data-closego]")) closeSheetRow(closing.dataset.close, closing.dataset.closeproj);
     return;
   }
-  const card = e.target.closest(".card[data-t], .card[data-id]");
+  const card = e.target.closest(".kb-card[data-t], .kb-card[data-id]");
   if (card) { answerCard(card, e).then(refreshHome); return; }
   const row = e.target.closest("tr.jr[data-need]");
   if (row) {
@@ -424,14 +431,14 @@ $("home").addEventListener("click", (e) => {
   }
 });
 $("home").addEventListener("keydown", (e) => {
-  const closing = e.target.closest && e.target.closest(".card[data-close]");
+  const closing = e.target.closest && e.target.closest(".kb-card[data-close]");
   if (!closing) { answerOnEnter(e); return; }
   if (e.key === "Enter" && e.target.matches("[data-closewhy]")) { e.preventDefault(); closeSheetRow(closing.dataset.close, closing.dataset.closeproj); }
 });
 for (const ev of ["input", "change"]) $("home").addEventListener(ev, (e) => {
   const nact = e.target.closest && e.target.closest("[data-nact]");
   if (nact && e.target.matches("[data-nusd]")) { (hst.act[nact.dataset.nact] ??= {}).usd = e.target.value; return; }
-  const closing = e.target.closest && e.target.closest(".card[data-close]");
+  const closing = e.target.closest && e.target.closest(".kb-card[data-close]");
   if (!closing) return;
   const c = hst.close[closing.dataset.close] ??= {};
   if (e.target.matches("[data-closehow]")) c.how = e.target.value;

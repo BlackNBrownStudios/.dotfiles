@@ -42,7 +42,6 @@ fn work_when(when: &str, today: &str) -> String {
 fn work_row(r: &Work, today: &str, p: Palette) -> Vec<Cell> {
     let st = match r.state {
         "failed" => p.bad(),
-        "waiting" => p.warn(),
         "done" => p.good(),
         _ => p.dim(),
     };

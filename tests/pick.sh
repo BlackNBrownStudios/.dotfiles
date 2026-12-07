@@ -11,7 +11,10 @@
 # main's full suite. With a base (a pull request's first parent, in tests.yml's weights job) it is the files .local/lib/test-pick.sh says
 # the change from base to HEAD can affect, plus the tier's lines of tests/broad.txt. It falls back
 # to the whole tier when the diff fails or is empty, or when the change touches what runs the
-# tests, since the picker cannot see what such a change affects. For rust it is the crates the
+# tests, since the picker cannot see what such a change affects. Two harness changes are narrower
+# on the fast tiers (unit, integ): shard.sh picks the tests that name it, and tests.yml runs the
+# whole tier only when the change reaches its weights, image or fast job or what sits outside every
+# job (plan ar-7175 P4; a diff that cannot be read runs the whole tier). For rust it is the crates the
 # change touches (its directory and its tests/rust-inputs.txt lines), plus every crate that names
 # one of them as a path dependency, at any depth; only the rust gate's own files count as harness.
 # For notes it is the bats files the notes job names in its FILES (tests.yml): every one when the
@@ -52,6 +55,47 @@ full() {
   echo "$tier: all $(wc -l <<<"$all") $what (full: $*)" >&2
   printf '%s\n' "$all"
   exit 0
+}
+
+# workflow_reaches_tier: status 0 when the change from base to HEAD touches tests.yml outside the
+# jobs that cannot reach a unit or integ file's result: its lines before `jobs:`, a job added or
+# removed, or any line of weights (the pick and the shard table), image (the environment the
+# files run in) and fast (the run). Seam: PICK_WORKFLOW_DIFF, the `git diff -U0` text, replaces the read.
+PICK_GATE_JOBS='weights|image|fast'
+workflow_reaches_tier() {
+  local wf=.github/workflows/tests.yml diff
+  if [ -n "${PICK_WORKFLOW_DIFF+x}" ]; then
+    diff=$PICK_WORKFLOW_DIFF
+  else
+    diff=$(git -C "$ROOT" diff -U0 --no-renames "$base" HEAD -- "$wf") || return 0
+  fi
+  [ -n "$diff" ] || return 0
+  # A job or top-level key added, removed or edited is a change to the structure.
+  grep -qE '^[-+]([A-Za-z0-9_-]+|  [A-Za-z0-9_-]+):' <<<"$diff" && return 0
+  local st
+  set +e
+  git -C "$ROOT" show "HEAD:$wf" 2>/dev/null | PICK_WF_DIFF=$diff awk -v gate="$PICK_GATE_JOBS" '
+    BEGIN {
+      n = split(ENVIRON["PICK_WF_DIFF"], dl, "\n")
+      for (i = 1; i <= n; i++) {
+        if (dl[i] !~ /^@@ /) continue
+        h = dl[i]; sub(/^@@ -[0-9,]+ \+/, "", h); sub(/ @@.*/, "", h)
+        split(h, p, ","); c = (p[2] == "" ? 1 : p[2])
+        # A pure deletion (count 0) sits after line p[1]: both neighbours count.
+        for (k = p[1]; k < p[1] + (c == 0 ? 2 : c); k++) want[k] = 1
+      }
+      job = ""; seen = 0
+    }
+    /^jobs:/ { job = ""; seen = 1 }
+    seen && /^  [A-Za-z0-9_-]+:([[:space:]]|$)/ { job = $0; sub(/^  /, "", job); sub(/:.*/, "", job) }
+    want[NR] && (job == "" || job ~ ("^(" gate ")$")) { hit = 1 }
+    END { exit(!hit) }
+  '
+  st=("${PIPESTATUS[@]}")
+  set -e
+  # awk exits 1 for no hit; a file git could not show is unreadable, which counts as reaching.
+  [ "${st[0]}" -eq 0 ] && [ "${st[1]}" -eq 1 ] && return 1
+  return 0
 }
 
 [ -n "$base" ] || full "not a pull request"
@@ -105,8 +149,31 @@ if [ "$tier" = rust ]; then
   exit 0
 fi
 
-harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|shard\.sh|pick\.sh|broad\.txt)$|\.github/workflows/tests\.yml$|\.local/lib/test-pick\.sh$)'
+harness='^(tests/(helpers|vendor|fixtures/basic)/|tests/(Makefile|run-bats\.sh|bootstrap\.sh|cpus\.sh|pick\.sh|broad\.txt)$|\.local/lib/test-pick\.sh$)'
 grep -qE "$harness" <<<"$changed" && full "the change touches the test harness"
+
+# shard.sh and tests.yml, the two harness files the fast tiers (unit, integ) take without running the
+# whole tier (plan ar-7175 P4: 39 of 398 main commits in 48 h touched the harness and ran all 31
+# shards; tests.yml 21, shard.sh 7). shard.sh picks the tests that name it (unit/shard.bats). tests.yml
+# runs the whole tier only when the change reaches what runs or sizes the tier. pick.sh and
+# test-pick.sh stay in the harness: a picker that drops tests picks nothing to show it did, and a
+# replay of past commits through the new picker could not tell (code review of #4352). The ui and
+# notes tiers keep the whole tier for all of them.
+workflow=.github/workflows/tests.yml
+if [ "$tier" = unit ] || [ "$tier" = integ ]; then
+  # A tests.yml change reaches the tier only through the weights, image and fast jobs or what sits
+  # outside every job (its triggers, env, defaults); the jobs that run the other tiers and the
+  # lint cannot change what a unit or integ file does. A diff that cannot be read counts as reaching,
+  # and so does a change list given by PICK_CHANGED without its diff (the Makefile's local gate,
+  # which lists uncommitted files that no committed diff shows).
+  if grep -qxF "$workflow" <<<"$changed"; then
+    if [ -n "${PICK_CHANGED+x}" ] && [ -z "${PICK_WORKFLOW_DIFF+x}" ] || workflow_reaches_tier; then
+      full "the change touches the jobs that run the fast tier"
+    fi
+  fi
+else
+  grep -qE '^(tests/shard\.sh|\.github/workflows/tests\.yml)$' <<<"$changed" && full "the change touches the test harness"
+fi
 
 if [ "$tier" = notes ] || [ "$tier" = ui ]; then
   # The image the job builds and runs in, and the actions that load it.

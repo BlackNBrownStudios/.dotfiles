@@ -1,6 +1,6 @@
 #!/usr/bin/env bats
 # agent-web's Queue, answer, Home and Projects cards, the Daily tab, the Log's hour chart and project groups, the Sessions list and its conversation, the Sessions Runners rows, Infra's Red fixes and the shared table on Infra's Jobs, the Schedules tab, the Costs tab and the tab skeleton they share (tblTab)
-# are drawn by the real scripts, so they are tested against them (tests/agent-web/{queue,waiting,home,projects,focus,log,intake,triage,sessions,convo,fleet,alerts,infra,jobs,schedules,releases,costs,settings,table,heads,look,readers,links,drawn,pack,text,kit}.test.mjs); skips where node is absent.
+# are drawn by the real scripts, so they are tested against them (tests/agent-web/{queue,waiting,home,overview,projects,focus,log,intake,triage,sessions,convo,fleet,alerts,infra,jobs,schedules,releases,costs,settings,table,heads,look,readers,links,drawn,pack,text,kit,sites}.test.mjs); skips where node is absent.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -20,6 +20,11 @@ setup() {
 
 @test "agent-web home.js: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/home.test.mjs"
+  assert_success
+}
+
+@test "agent-web overview.js: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/overview.test.mjs"
   assert_success
 }
 
@@ -78,7 +83,7 @@ setup() {
   assert_success
 }
 
-@test "agent-web triage.js the Intake panel under the outbox: node unit tests pass" {
+@test "agent-web triage.js the inbox panel on Flow: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/triage.test.mjs"
   assert_success
 }
@@ -95,6 +100,11 @@ setup() {
 
 @test "agent-web reports.js the Reports tab: node unit tests pass" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/reports.test.mjs"
+  assert_success
+}
+
+@test "agent-web stack.js an opened flow: head, facts, error panels, escaping: node unit tests pass" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/stack.test.mjs"
   assert_success
 }
 
@@ -173,7 +183,12 @@ setup() {
   assert_success
 }
 
-@test "web-kit kb-ui.js and ui.css: the shared renderers and their rules (ui.md rule 16)" {
+@test "web-kit kb-ui.js, ui.css and components.css: the shared renderers, primitives and their rules (ui.md rules 15, 16)" {
   run node --test "$BATS_TEST_DIRNAME/../agent-web/kit.test.mjs"
+  assert_success
+}
+
+@test "agent-web app.js: a site's tab hops to its host at most once, and a bare address stays (ar-7550)" {
+  run node --test "$BATS_TEST_DIRNAME/../agent-web/sites.test.mjs"
   assert_success
 }

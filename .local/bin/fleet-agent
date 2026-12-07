@@ -4,7 +4,8 @@
 # Usage:
 #   fleet-agent up       pull the image and start the container (restarts with docker after a reboot)
 #   fleet-agent down     stop and remove the container; the volumes, and so every login, stay
-#   fleet-agent status   the container, its image, and what is left to sign in (fleet-node signin)
+#   fleet-agent status   the container, its image, what is left to sign in (fleet-node signin), and
+#                        whether its user units run (systemd is its PID 1, so a lease peer can run in it)
 #   fleet-agent shell    a login shell in it, for the sign-ins fleet-node signin lists (gh auth login, the overlay);
 #                        each Claude account's token arrives by claude-acct token push <host> from a machine with rbw
 #
@@ -45,7 +46,11 @@ up() {
     *) echo "fleet-agent: the image or a setting changed; replacing $name ends its tmux sessions, the volumes stay" >&2 ;;
   esac
   docker rm -f "$name" >/dev/null 2>&1 || true
+  # systemd is the image's PID 1: it needs its own /run and a writable cgroup tree to put each unit
+  # in. The tree is the host's (cgroupns host), so a root process in the container could move host
+  # cgroups; the container is already trusted with sudo and every login it holds.
   docker run -d --name "$name" --hostname "$(uname -n)" --restart unless-stopped --label "fleet-agent.spec=$spec" \
+    --cgroupns host -v /sys/fs/cgroup:/sys/fs/cgroup:rw --tmpfs /run --tmpfs /run/lock \
     -p "$port:22" \
     --cpuset-cpus "0-$((cpus - 1))" --memory "$mem" \
     -v "$name-home:/home/$user" \
@@ -61,8 +66,11 @@ case "${1:-}" in
   status)
     docker ps -a --filter "name=^$name\$" --format '{{.Names}}  {{.Status}}  {{.Image}}  {{.Ports}}'
     docker exec -u "$user" "$name" sh -c 'PATH=$HOME/.local/bin:$PATH fleet-node signin' || true
+    # The user's manager runs every unit a lease peer needs; running or degraded means it is up.
+    printf 'user units: %s\n' "$(docker exec -u "$user" -e XDG_RUNTIME_DIR=/run/user/1000 "$name" systemctl --user is-system-running 2>&1)" || true
     ;;
-  shell) exec docker exec -it -u "$user" -w "/home/$user" "$name" zsh -l ;;
+  # XDG_RUNTIME_DIR, as a login sets it, so systemctl --user reaches the lingering user manager.
+  shell) exec docker exec -it -u "$user" -e XDG_RUNTIME_DIR=/run/user/1000 -w "/home/$user" "$name" zsh -l ;;
   -h | --help | help) sed -n '2,/^set -euo/{/^set -euo/d;s/^# \{0,1\}//;p}' "$0" ;;
   *) echo "usage: fleet-agent up|down|status|shell" >&2; exit 2 ;;
 esac

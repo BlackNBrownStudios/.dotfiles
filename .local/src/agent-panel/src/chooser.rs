@@ -83,7 +83,7 @@ pub fn run_interactive(query: Option<&str>) -> Result<()> {
 /// are searchable from the next open. Only when an index exists; the first build is sessions'.
 /// Where `setsid` is missing (macOS) nothing starts and search reads the index as it stands.
 fn refresh_index() {
-    if search::index_path().is_some_and(|p| p.exists()) {
+    if search::index_path().exists() {
         let _ = std::process::Command::new("setsid")
             .args(["-f", "sessions", "index"])
             .stdin(std::process::Stdio::null())

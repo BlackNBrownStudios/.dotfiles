@@ -120,6 +120,40 @@ load 'common'
   assert_output ''
 }
 
+@test "a worker row's gate reads from the processes its worker listed: detached, live, queued and its log (ar-7461)" {
+  # 2026-11-29 razer unity-core-playground-agent-10 read STALLED 1.7h while its gate-and-land.sh ran under a Monitor:
+  # every process check needed host = -. The worker reads its own /proc (wp_wait, tests/unit/fleet_hosts.bats).
+  printf 'gate ci-gate.sh\n' > "$SANDBOX/time-use.conf"
+  export FLEET_TIME_USE_CONF="$SANDBOX/time-use.conf"
+  local w='{"procs":[[11,600,"bash /w/gate-and-land.sh 12"],[15,1260,"agent-land 77 --plan p"],[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":3}'
+  local ci='{"procs":[[14,60,"bash scripts/test/ci-gate.sh"]],"alone":true,"log_min":null}'
+  # the cwd names a path on the worker: nothing here is read
+  run detached_gate razer idle 25 none /no/such/wt 0 razer@lab/s:1 '' "$w"
+  assert_output queue
+  run live_wait /no/such/wt 0 "$ci"
+  assert_output gate
+  run queue_wait_of /no/such/wt 0 - "$w"
+  assert_output "$(printf '21\t-\t77')"
+  run gate_log_idle razer detached gate /no/such/wt 50 /no/such/transcript "$w"
+  assert_output 3
+  run gate_log_idle razer shell gate /no/such/wt 2 '' "$w"
+  assert_output 2
+  # negative controls: a checkout another row on the worker shares, a worker that sent no wait, only a claude and a -c
+  # line, no gate log, and a shell that is not a gate
+  run detached_gate razer idle 25 none /no/such/wt 0 razer@lab/s:1 '' "$(jq -c '.alone = false' <<<"$w")"
+  assert_output ''
+  run detached_gate razer idle 25 none /no/such/wt 0 razer@lab/s:1 ''
+  assert_output ''
+  run live_wait /no/such/wt 0 '{"procs":[[12,5,"claude --x"],[13,9,"zsh -c gate-and-land.sh"]],"alone":true,"log_min":null}'
+  assert_output ''
+  run gate_log_idle razer shell gate /no/such/wt 50 '' "$ci"
+  assert_output 50
+  run gate_log_idle razer shell gate /no/such/wt 50 ''
+  assert_output 50
+  run gate_log_idle razer shell jobs /no/such/wt 50 '' "$w"
+  assert_output 50
+}
+
 @test "live_wait finds a gate the session's claude runs in another directory (ar-69)" {
   # 2026-11-03 agent-49 read STALLED mid-gate: its gate ran in a subagent's worktree, not the session's.
   mkdir -p "$SANDBOX/wt" "$SANDBOX/sub/scripts/test"

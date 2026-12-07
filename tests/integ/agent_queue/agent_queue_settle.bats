@@ -53,6 +53,32 @@ load 'common'
   [ -n "$ev" ] && [ "$ev" -lt "$kill" ]
 }
 
+# ar-7884: ar-3360 and ar-3430 were cancelled as a duplicate and as done, and reap handed their rows back.
+@test "cancel --as done or duplicate records cancel_as:, needs a why, and takes no other value" {
+  "$AQ" add --project game --from shepherd --slug d1 "d1"
+  "$AQ" add --project game --from shepherd --slug d2 "d2"
+  "$AQ" add --project game --from shepherd --slug d3 "d3"
+  run "$AQ" cancel d1 --as gone --why "x"
+  assert_failure; assert_output --partial "is done or duplicate, not gone"
+  run "$AQ" cancel d1 --as duplicate
+  assert_failure; assert_output --partial "duplicate drops the item's board row with its --why"
+  [ -n "$(item queued d1)" ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d1 --as duplicate --why "duplicate of d2"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-d1.md)"
+  [ "$(field "$f" cancel_as)" = duplicate ]
+  [ "$(field "$f" cancel_why)" = "duplicate of d2" ]
+  # move done --status cancelled takes it too; a plain cancel records none, and no other move takes it
+  run "$AQ" move d2 running --as done
+  assert_failure; assert_output --partial "and --ask record a cancel"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move d2 done --status cancelled --as done --why "landed by #12"
+  assert_success
+  [ "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d2.md)" cancel_as)" = done ]
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel d3 --why "blocked"
+  assert_success
+  [ -z "$(field "$(ls "$AGENT_QUEUE_DIR"/done/*/*-d3.md)" cancel_as)" ]
+}
+
 # 2026-11-12: two cleanup sessions cancelled 425 items and the items said only "cancelled".
 @test "cancel from a session needs --why, and records who and why on the item and in the event" {
   "$AQ" add --project game --from shepherd --slug w1 "w1"
@@ -102,7 +128,7 @@ load 'common'
   [ "$(field "$f" cancelled_by)" = sess-9 ]
   [ "$(field "$f" cancel_why)" = gone ]
   run "$AQ" move m2 done --status failed --why "x"
-  assert_failure; assert_output --partial "--why and --ask record a cancel"
+  assert_failure; assert_output --partial "--why, --as and --ask record a cancel"
   # a failed close from a session still needs no reason
   CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" move m2 done --status failed
   assert_success
@@ -525,6 +551,59 @@ asks() { ls "$HOME"/.agent/asks/*/*.md 2>/dev/null; }
   # The human at a terminal is never held.
   run "$AQ" cancel asked
   assert_success
+}
+
+# 2026-12-05: the human said cancel three times ("yes ccancle it", "CANCLE IT NOW") and each needed an
+# ask posted first that named the full slug (ar-7651).
+@test "a session cancels the human's work on the human's own words that say cancel, typed in this session" {
+  # A stub agent-ask: said passes only for the words in $SANDBOX/said, and logs its arguments.
+  cat > "$SANDBOX/ask-stub" <<EOF
+#!/usr/bin/env bash
+echo "\$*" >> "$SANDBOX/said.log"
+[ "\$1" = said ] || exit 2
+[ "\$4" = "\$(cat "$SANDBOX/said")" ] || { echo "no words of the human's contain: \$4" >&2; exit 1; }
+EOF
+  chmod +x "$SANDBOX/ask-stub"
+  export AGENT_ASK="$SANDBOX/ask-stub"
+  echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
+  "$AQ" add --project game --from human --slug p4 "the human's phase" >/dev/null
+  "$AQ" add --project game --from human --slug p5 "another phase" >/dev/null
+  # Words the human never typed in this session: refused, the item stays.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "cancel it"
+  assert_failure; assert_output --partial "is not the human's words in this session"
+  # Words that do not ask for a cancel are refused before the transcript is read.
+  echo 'keep it' > "$SANDBOX/said"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "keep it"
+  assert_failure; assert_output --partial "does not say cancel or drop"
+  # A negation, one word, or an ask beside the quote: refused, the transcript never read.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "do not cancel it"
+  assert_failure; assert_output --partial "says not, don't, never or keep"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "cancel"
+  assert_failure; assert_output --partial "is one word"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --ask a1 --quote "cancel it"
+  assert_failure; assert_output --partial "--ask or --quote, not both"
+  [ -n "$(item queued p4)" ]
+  run grep -cE 'keep it|not cancel' "$SANDBOX/said.log"
+  assert_output 0
+  # The human's words, misspelt as typed: the item goes, and names the words and the session.
+  echo 'NO CANCLE IT NOW' > "$SANDBOX/said"
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p4 --why "no fable" --quote "NO CANCLE IT NOW"
+  assert_success
+  f="$(ls "$AGENT_QUEUE_DIR"/done/*/*-p4.md)"
+  [ "$(field "$f" status)" = cancelled ]
+  [ "$(field "$f" cancel_why)" = "no fable (the human: 'NO CANCLE IT NOW')" ]
+  [ "$(field "$f" cancelled_by)" = sess-9 ]
+  # The transcript was read for the untyped words and the typed ones, never for "keep it".
+  run grep -c '^said --since @' "$SANDBOX/said.log"
+  assert_output 2
+  # One quote cancels one item: the same words from the same session do not take p5 too.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p5 --why "no fable" --quote "NO CANCLE IT NOW"
+  assert_failure; assert_output --partial "already cancelled p4"
+  [ -n "$(item queued p5)" ]
+  # Negative control: with neither --ask nor --quote the guard still holds.
+  CLAUDE_CODE_SESSION_ID=sess-9 run "$AQ" cancel p5 --why "dup"
+  assert_failure; assert_output --partial "p5 is work the human asked for"
+  [ -n "$(item queued p5)" ]
 }
 
 @test "human-work names the human's items an ask could take off the queue, and no other (ar-5962)" {

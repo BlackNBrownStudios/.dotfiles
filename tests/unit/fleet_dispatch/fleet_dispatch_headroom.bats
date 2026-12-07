@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-dispatch, what holds a pass: firing findings, headroom, the load pace, the conf and the tier3 gate.
+# fleet-dispatch, what holds a pass: headroom, the load pace, the conf and the tier3 gate.
 # One of the tests/unit/fleet_dispatch/*.bats files, split so CI shards can spread them (ar-6688);
 # the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 51 (estimated at 1.6 s a test, the rate its sibling files measured; tests/shard.sh reads it until main's table lists this file)
@@ -30,16 +30,17 @@ load 'main'
   # A gate on a board row (a wait on a row id, or a returned item's row) is the row's own, read here.
   row game agent gm-8 "- [ ] feat(game): kalshi p8 $T #ask/dead1 <!-- id:gm-8 -->"
   row game agent gm-9 "- [ ] feat(game): waits on the human $T #ask/live1 <!-- id:gm-9 -->"
-  # A machine held by load still names the dead gate and fails.
+  # A machine held by load still names the dead gate, as the pass's row-state record reads it, and fails.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
-  assert_output --partial 'board rows gated on what can never clear:'
-  assert_output --partial 'gm-8 (game, #ask/dead1: '
+  assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
+  assert_output --partial 'gm-8 (game, human): #ask/dead1 never clears: '
   refute_output --partial 'gm-9'
 }
 
-@test "starved names a board row gated #after a row that does not exist, and not one gated on an open row (ar-4017)" {
+@test "a board row gated #after a row that does not exist or was dropped is route's ungate, not starved's at once; one on an open row is neither (ar-4017, ar-7842)" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] feat(game): the base $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] feat(game): waits on the base $T #after/gm-1 <!-- id:gm-2 -->"
@@ -47,28 +48,36 @@ load 'main'
   row game agent gm-5 "- [x] feat(game): a row that was dropped $T <!-- id:gm-5 dropped: stale -->"
   row game agent gm-4 "- [ ] feat(game): waits on a dropped row $T #after/gm-5 <!-- id:gm-4 -->"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  kpi_bar 99; run row_state_write; assert_success
+  run cmd_route --dry-run
+  assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
+  assert_line --regexp $'^ungate\tgame\tgm-4\t#after/gm-5 waits on a row dropped or never filed: '
+  refute_output --partial 'gm-2'
+  # route has a move for them, so starved does not page them on the first record
   run cmd_starved
-  assert_failure
-  assert_output --partial 'board rows gated on what can never clear:'
-  assert_output --partial 'gm-3 (game, #after/gm-404: after gm-404: no board row has that id)'
-  assert_output --partial 'gm-4 (game, #after/gm-5: after gm-5: that row was dropped'
+  assert_success
+  refute_output --partial 'gm-3 ('
+  refute_output --partial 'gm-4 ('
   refute_output --partial 'gm-2 ('
 }
 
 @test "starved ends its evidence on the dead gate it trips on, after a dry trainee pool's line and the held-by-load line (ar-5747)" {
   project game beta "$SANDBOX/repos/game"
-  row game agent gm-3 "- [ ] feat(game): waits on a mistyped ask gate $T #after/ask-Zz9 <!-- id:gm-3 -->"
+  # a date written as #after/ is dead with a fix its why names, so route has no move for it and it trips at once
+  row game agent gm-3 "- [ ] feat(game): waits on a date written as a row $T #after/2026-11-23 <!-- id:gm-3 -->"
   mkdir -p "$(dirname "$TRAINEE_DRY")"
   printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
   # line (watch_red_lines), so that line is the dead row, not the held or the dry line.
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
+  kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
   assert_output --partial 'trainee pool dry since '
-  assert_equal "${lines[-1]}" '  gm-3 (game, #after/ask-Zz9: after ask-Zz9: no board row has that id)'
-  # Negative control: with the gate gone, the dry pool alone trips nothing.
-  notes ptask game --agent tag --remove after/ask-Zz9 gm-3
+  assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/2026-11-23 never clears: after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM'
+  # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
+  notes ptask game --agent tag --remove after/2026-11-23 gm-3
+  run row_state_write; assert_success
   run cmd_starved
   assert_success
   refute_output --partial 'can never clear'
@@ -101,23 +110,14 @@ load 'main'
   assert_output --partial '"key":"app crash"'
 }
 
-# 2026-12-01: a finding kept every row it would hold on the board (the human: block none): it holds starts, never the queue.
-@test "a starved host holds every item, the one the fill promotes too; a starved pool that names no repos holds none" {
+# 2026-12-03: no fleet-bench finding holds a start (the human: zero holds like the landing max, ar-7493).
+@test "a firing finding holds nothing: the row the fill promotes starts under a starved host" {
   game_ready
   findings "$(finding starved host)"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
-  refute_output --partial 'every board row it holds waits'
-  assert_output --partial 'queued game: '
-  assert_output --partial '(starved host)'
-  assert_not_called 'wt new'
-  [ -n "$(agent-queue list --json --state queued 2>/dev/null)" ] || fail "the row the finding holds was not queued"
-  assert_equal "$(outcome)" BLOCKED
-  # Negative control: a starved pool naming no repos holds nothing, so the queued item starts.
-  findings "$(finding starved pool:unity)"
-  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
-  assert_success
   assert_output --partial 'started game-agent-1'
+  refute_output --partial 'finding firing'
 }
 
 @test "headroom counts what could start now against each limit" {
@@ -279,12 +279,14 @@ load 'main'
   assert_equal "$PER_PASS $DISPATCH_PER_PASS" "6 3"
 }
 
-@test "run starts nothing while the findings cannot be read" {
+@test "unreadable findings hold nothing: the pass starts" {
   game_ready
-  stub fleet-bench 'exit 2'
-  refuses 'findings unreadable'
-  stub fleet-bench 'echo not json'
-  refuses 'findings unreadable'
+  stub fleet-bench 'echo "fleet-bench $*" >> "$NOTES_FIXTURE/calls.log"; exit 2'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" run
+  assert_success
+  assert_output --partial 'started game-agent-1'
+  refute_output --partial 'findings unreadable'
+  assert_not_called 'fleet-bench findings'
 }
 
 @test "run starts nothing while the GitHub budget is low or unreadable" {

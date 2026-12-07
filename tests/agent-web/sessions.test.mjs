@@ -115,7 +115,7 @@ test("a dangerous row asks twice, and a bar posts only its row's params with wha
     await new Promise((r) => setImmediate(r));
     run(`actBar("due:l", ["shepherd-skip"], { line: "stalled: lab/x:1" })`);
     run(`abPress("due:l", { abn: "shepherd-skip" })`);
-    assert.match(run(`abInner("due:l")`), /<input class="abin" data-abin="why" value="" placeholder="why">/, "a param the record does not give is an input");
+    assert.match(run(`abInner("due:l")`), /<input class="abin" data-abin="why" value="" placeholder="why \(required\)" aria-label="why \(required\)">/, "a param the record does not give is an input");
     run(`AB.vals["due:l"] = { why: "waits on CI" }; abPress("due:l", { abgo: "" })`);
     await new Promise((r) => setImmediate(r));
     assert.deepEqual(plain(sent), [
@@ -127,6 +127,100 @@ test("a dangerous row asks twice, and a bar posts only its row's params with wha
   } finally { delete ctx.CSS; }
 });
 
+test("an open session's rows run on /api/action with the table's confirm and only the params each declares", async () => {
+  // actbar.js reads the rows once at load; let that read land first, or its empty answer replaces these rows.
+  for (let i = 0; i < 20 && run("AB.loading"); i++) await new Promise((r) => setImmediate(r));
+  setup();
+  const on = (name, label, confirm, danger, more = []) => ({ name, label, describe: `${name} it`, danger, confirm, on: "session", params: [{ name: "target", kind: "target", required: true }, ...more] });
+  run(`AB.rows = AB.rows.concat(__d)`, [on("park", "Park", "once", false), on("stop", "Stop session", "twice", true), on("approve-plan", "Approve plan", "once", false),
+    on("move", "Move", "once", false, [{ name: "account", kind: "word", required: true }])]);
+  const sent = [];
+  run(`var __sent = __d; api = async (p, o) => { if (p.startsWith("/api/action/")) __sent.push([p, o && o.body]); return p === "/api/action" ? AB.rows : p === "/api/agents" ? [] : { output: "" }; }`, sent);
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`st.accounts = ["a", "bnb"]; st.sel = __d; renderActs()`, { target: "lab/x:1", account: "a", actions: ["park", "stop", "approve-plan", "move"] });
+    const key = "session:lab/x:1", press = (d) => run(`abPress(__d.k, __d.d)`, { k: key, d });
+    const acts = () => boxes.acts.innerHTML;
+    assert.match(acts(), /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:lab\/x:1"><button class="btn sm" data-abn="park"/, "the session's rows are one action bar in one fold");
+    press({ abn: "park" });
+    assert.equal(sent.length, 0, "a once row arms");
+    assert.match(acts(), /^<div class="actrow"><span class="abar" data-abar="session:lab\/x:1"><span class="capask">Park\? This will park it\./, "the press redraws the part: an armed confirm is never folded away");
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    assert.match(acts(), /^<div class="actrow">.*<div class="msg">Park \(lab\/x:1\): done\./s, "a result stays outside the fold");
+    press({ abn: "stop" }); press({ abgo: "" });
+    assert.equal(sent.length, 1, "a twice row's first Yes only asks again");
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    press({ abn: "approve-plan" });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sent.length, 2, "approve-plan arms its confirm, so one click approves no plan");
+    assert.match(acts(), /Approve plan\? This will approve-plan it\./);
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    press({ abn: "move" });
+    assert.match(run(`abInner(__d)`, key), /<select class="abin" data-abin="account" aria-label="account \(required\)"><option value="">account \(required\)<\/option><option>bnb<\/option><\/select>/, "a move picks from the other accounts");
+    run(`AB.vals[__d] = { account: "bnb" }`, key);
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    const body = (o) => JSON.stringify({ confirm: true, target: "lab/x:1", ...o });
+    assert.deepEqual(plain(sent), [["/api/action/park", body()], ["/api/action/stop", body()], ["/api/action/approve-plan", body()], ["/api/action/move", body({ account: "bnb" })]]);
+
+    // Move is offered only when there is another account to move to.
+    run(`delete AB.msg[__d]; st.accounts = ["a"]; renderActs()`, key);
+    assert.match(acts(), /data-abn="park"/);
+    assert.doesNotMatch(acts(), /data-abn="move"/, "no other account: no Move");
+    // NEGATIVE CONTROL: with another account, the same session offers Move.
+    run(`st.accounts = ["a", "bnb"]; renderActs()`);
+    assert.match(acts(), /data-abn="move"/);
+
+    // A session none of whose rows are read draws no empty Actions fold.
+    run(`st.sel = __d; renderActs()`, { target: "lab/y:1", account: "a", parked: true, actions: ["unpark"] });
+    assert.equal(acts(), "");
+    assert.equal(boxes.acts.hidden, true);
+  } finally { delete ctx.CSS; run(`st.sel = null`); }
+});
+
+test("a redraw while a move's account select has focus keeps the focus and sets no caret", () => {
+  setup();
+  const key = "session:lab/x:1";
+  let focused = 0;
+  // A select has no selectionStart and no setSelectionRange (a plain object, not the stub proxy).
+  const select = { dataset: { abin: "account" }, closest: () => ({ dataset: { abar: key } }), focus() { focused++; } };
+  const q0 = doc.querySelector;
+  ctx.CSS = { escape: (x) => x };
+  doc.activeElement = select;
+  doc.querySelector = () => select;
+  try {
+    let drawn = 0;
+    ctx.__draw = () => { drawn++; };
+    vm.runInContext("abKeep(__draw)", ctx);
+    assert.equal(drawn, 1);
+    assert.equal(focused, 1, "the select has the focus again");
+    // NEGATIVE CONTROL: a text input gets its caret back.
+    let caret = null;
+    const input = { ...select, selectionStart: 3, setSelectionRange(a) { caret = a; } };
+    doc.activeElement = input; doc.querySelector = () => input;
+    vm.runInContext("abKeep(__draw)", ctx);
+    assert.equal(caret, 3);
+  } finally { delete doc.activeElement; doc.querySelector = q0; delete ctx.CSS; delete ctx.__draw; }
+});
+
+test("a due line's Skip bar is keyed by the line's key, so a check that moves its minutes keeps the confirm and the why typed", () => {
+  setup();
+  const due = (line) => ({ key: "nudge STALLED: hub/a:1 idle Nm", role: "shepherd", first_seen: 0, line, unhandled: false });
+  const at = (h) => (h.match(/data-abar="([^"]*)"/) || [])[1];
+  const first = at(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 40m"))})`));
+  const next = at(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 41m"))})`));
+  assert.equal(first, "due:nudge STALLED: hub/a:1 idle Nm");
+  assert.equal(next, first, "the same due line keeps its bar");
+  assert.match(run(`dueRow(${JSON.stringify(due("nudge STALLED: hub/a:1 idle 41m"))})`), /idle 41m/, "the line drawn is the current one");
+  // Two lines can fold to one key: each keeps a bar of its own, the first under the plain key.
+  const two = [due("nudge STALLED: hub/a:1 idle 40m"), due("nudge STALLED: hub/a:1 idle 7m")];
+  const bars = JSON.parse(JSON.stringify(run(`(${JSON.stringify(two)}).map(dueRow)`).map(at)));
+  assert.deepEqual(bars, ["due:nudge STALLED: hub/a:1 idle Nm", "due:nudge STALLED: hub/a:1 idle Nm#2"]);
+});
+
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
   setup();
   run("sst.render()");
@@ -134,10 +228,10 @@ test("the table is the server's rows in its order, with the overview tiles and t
   const order = ["hub/b:1", "lab/x:1", "ucp-394"].map((k) => html.indexOf(`data-key="${k}"`));
   assert.ok(order.every((i) => i >= 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
-  assert.match(html, /<button class="tile t-ok" data-ts="ended today" title="ended today"><span class="tl">ENDED TODAY<\/span><span class="tv">1<\/span>/);
+  assert.match(html, /<button class="kb-tile" data-tone="ok" data-ts="ended today" title="ended today"><span class="tl">ended today<\/span><span class="tv">1<\/span>/);
   assert.doesNotMatch(html, /data-ts="live"|sessions-chips|class="seg fseg"/, "the tiles are the chips, so the small chip row is gone");
-  assert.match(html, /<button class="tile on[^"]*" data-ts=""[^>]*><span class="tl">LIVE<\/span>/, "live, the opening view, is the lit first tile");
-  assert.match(html, /<button class="tile" data-ts="all"/, "the ended rows are one tile away, under all");
+  assert.match(html, /<button class="kb-tile on[^"]*"(?: data-tone="\w+")? data-ts=""[^>]*><span class="tl">live<\/span>/, "live, the opening view, is the lit first tile");
+  assert.match(html, /<button class="kb-tile" data-ts="all"/, "the ended rows are one tile away, under all");
   assert.ok(html.indexOf("stiles") < html.indexOf("tqbar"), "the overview row sits on the search bar");
   assert.match(html, /<input type="checkbox" data-tq data-fv="dotfiles" value="project:dotfiles"> <span>dotfiles<\/span> <span class="n">3 \(50%\)<\/span>/);
   assert.match(html, /#12 open <b class="ci pass">PASS<\/b>/);
@@ -170,7 +264,7 @@ test("the overview has no spend tile (Costs owns it), and the tile in force clea
   run("sst.render()");
   const html = boxes["ov-sessions"].innerHTML;
   assert.doesNotMatch(html, /SPEND/);
-  assert.match(html, /<button class="tile on t-warn" data-ts="">/);
+  assert.match(html, /<button class="kb-tile on" data-tone="warn" data-ts="">/);
 });
 
 test("an opened session starts on its conversation, not its Details page", () => {
@@ -497,8 +591,8 @@ test("Log's Rundowns draw the page the server sent under its pager, every card s
   run('st.tab = "log"');
   ctx.renderLogRundowns();
   const h = boxes["log-rundowns"].innerHTML;
-  assert.equal((h.match(/<details class="card rd"/g) || []).length, 3, "every card the server sent");
-  assert.doesNotMatch(h, /<details class="card rd" open/, "the newest starts shut too (dashboards rule 4)");
+  assert.equal((h.match(/<details class="kb-card rd"/g) || []).length, 3, "every card the server sent");
+  assert.doesNotMatch(h, /<details class="kb-card rd" open/, "the newest starts shut too (dashboards rule 4)");
   assert.match(h, /33 newest/);
   assert.match(h, /data-tbl="rd"[\s\S]*class="tpager"[\s\S]*rows 31-33 of 33/);
   assert.doesNotMatch(h, /data-all|older</);
@@ -587,7 +681,7 @@ test("Mark nudged asks once and posts the fact it was drawn on, a refusal stays 
     assert.match(boxes.scroll.innerHTML, /Mark nudged \(hub\/a:1\) failed\. hub\/a:1&#39;s fact is now &quot;WORKING&quot;/, "the refusal stays on the page read again");
     run(`abPress(__d, { abn: "label-add" })`, labels);
     assert.equal(run("__posted.length"), 1, "a row that needs a typed param arms, though it asks no confirm");
-    assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label">/);
+    assert.match(run(`abInner(__d)`, labels), /<input class="abin" data-abin="label" value="" placeholder="label \(required\)" aria-label="label \(required\)">/);
     run(`AB.vals[__d] = { label: "manual" }; abPress(__d, { abgo: "" })`, labels);
     await tick();
     assert.deepEqual(plain(run("__posted"))[1], ["/api/action/label-add", { confirm: true, target: "hub/a:1", label: "manual" }]);
@@ -610,7 +704,7 @@ test("the header says whether the fleet is spun down; Spin down asks twice and p
     assert.match(html, /title="up">Fleet up<\/span> <span class="abar" data-abar="fleet"><button class="btn sm danger" data-abn="spin-down"/);
     assert.doesNotMatch(html, /data-abn="spin-up"/);
     run(`abPress("fleet", { abn: "spin-down" })`);
-    assert.match(run(`abInner("fleet")`), /<input class="abin" data-abin="reason" value="" placeholder="reason \(optional\)">/);
+    assert.match(run(`abInner("fleet")`), /<input class="abin" data-abin="reason" value="" placeholder="reason \(optional\)" aria-label="reason \(optional\)">/);
     run(`AB.vals.fleet = { reason: "kernel upgrade" }; abPress("fleet", { abgo: "" })`);
     assert.equal(run("__posted.length"), 0, "a twice row asks again");
     assert.match(run(`abInner("fleet")`), /Sure\? Spin down\? This will do spin-down\./);

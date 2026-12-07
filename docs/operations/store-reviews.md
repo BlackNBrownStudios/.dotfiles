@@ -1,6 +1,6 @@
-# store-reviews, playtest-feedback and sentry-issues
+# store-reviews and sentry-issues
 
-These are the Support numbers of the department tabs (plan `can-we-add-aspsecae-hashed-cloud`, P8): what users say in the stores, what playtesters said that is still open, and what is broken in Sentry. All three are deterministic agentctl runners with no model. Each publishes a `.prom` file through `.local/lib/prom-textfile.sh` (node_exporter textfile, job `workstation`). home-config's `prometheus-rules-kb-project.yaml` turns them into `kb_project_number{dept="support"}` and `kb_project_source_up`. Each is a row in `~/.config/agentctl/departments.tsv`.
+These are the Support numbers of the department tabs (plan `can-we-add-aspsecae-hashed-cloud`, P8): what users say in the stores and what is broken in Sentry. Both are deterministic agentctl runners with no model. Each publishes a `.prom` file through `.local/lib/prom-textfile.sh` (node_exporter textfile, job `workstation`). home-config's `prometheus-rules-kb-project.yaml` turns them into `kb_project_number{dept="support"}` and `kb_project_source_up`. Each is a row in `~/.config/agentctl/departments.tsv`.
 
 ## store-reviews
 
@@ -34,18 +34,6 @@ Credentials are release-state's read-only app keys `release_state_play` and `rel
 | `store_reviews_generated_seconds` | none | the last run |
 
 A product and store with an unread app write no count, and an app with `listed: false` adds nothing, so its cell reads "off", never 0.
-
-## Playtest feedback
-
-`playtest-feedback` prints one JSON document; `playtest-feedback publish` also writes `playtest_feedback.prom`. The `product-metrics` runner runs `publish` as its `playtest-feedback` step every 6 hours.
-
-Testers send `/feedback` to playtest-bot. Its `scripts/feedback-to-ptask` files each point on the game's `playtest.md`, ending in `(playtest <session title>, <author>)`. An open row with that ending is open feedback. Every lab project with a `playtest.md` (`notes projects --stats --json`) is counted. A project without one writes nothing.
-
-| Series | Labels | Meaning |
-|---|---|---|
-| `playtest_feedback_open` | `project` | open feedback rows |
-| `playtest_feedback_up` | none | 1 when every sheet read |
-| `playtest_feedback_generated_seconds` | none | the last run |
 
 ## Sentry issues
 
@@ -82,8 +70,6 @@ A product with an unread slug writes no count, and a slug that is `listed: false
 | Play `HTTP 403` | The service account in `release_state_play` lacks app-information access for the package. Check Play Console, Users and permissions |
 | App Store `HTTP 403` | The `release_state_asc` key's role cannot read customer reviews |
 | `kb_project_source_up{source="store-reviews"}`, `{source="sentry-issues"}` or `{source="store-sales"}` 0 | The source's last run is over a day old (runner not armed: `agentctl reload`; `agentctl status product-metrics` names the step that failed), or a read failed: store-reviews turns it when one store did not read, sentry-issues when one slug did not. store-sales differs, a single failed store leaves it at 1: its own rule is in [store-sales.md](store-sales.md#troubleshooting) |
-| `playtest-feedback` says `notes projects --stats --json failed` | The notes CLI failed; `playtest_feedback_up` is 0 until it reads. Run `notes doctor` |
-| A tester's feedback is not counted | The row was not filed by `feedback-to-ptask`, or its ending was edited. Re-file it with the script |
 | `sentry-issues` says `no rbw entry sentry_read_only` | The token is not in the vault. Mint a Sentry token with `project:read` and `event:read` only and save it as `sentry_read_only` |
 | `sentry-issues` says `rbw is locked` | Run `rbw unlock`. The runner never unlocks the vault, so `sentry_issues_up` is 0 until the next run after unlock |
 | Sentry `HTTP 401` or `403` | The token is wrong, revoked, or lacks `project:read` or `event:read` |

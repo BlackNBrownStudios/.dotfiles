@@ -628,8 +628,9 @@ final_item() {
   run "$SUBJECT_TRIAGE" triage
   assert_success
   [ ! -s "$PLOG" ]
+  # read from the trip twice: triage_filed (its row) and triage_promote (its item)
   run grep -c -- "--since $(date -d "@$((T0 - 12 * 86400))" +%F)" "$SANDBOX/since.log"
-  assert_output 1
+  assert_output 2
   # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the red is queued
   : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
     '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
@@ -644,6 +645,44 @@ final_item() {
   assert_success
   assert_output --partial 'cannot read the queue since its trip: no item'
   [ ! -s "$PLOG" ]
+}
+
+# 2026-12-05 (ar-6326): mkt-costs-stale's item closed ok on its owned:mkt-27 trip and closed its row; triage
+# reopened the row 16 minutes later, and dispatch started the open row again, every few days until mkt-27.
+@test "triage: an owned watch item closed ok this trip keeps its closed row closed; an earlier trip's does not" {
+  log_triage_setup
+  watch costs TRIP -$((12 * 86400)) low
+  route 'watch.: (costs) tripped' owned:ar-9 - 'its row owns it'
+  local want after before
+  want=$(printf '%s' 'check(watch):costs' | sha256sum | cut -c1-8)
+  after=$(date -u -d "@$((T0 - 8 * 86400))" +%FT%TZ); before=$(date -u -d "@$((T0 - 13 * 86400))" +%FT%TZ)
+  jq -cn --arg t "red watch cause:$want" --arg q "$after" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  jq -nc '{rows: [], done: [{profile: "personal", project: "agent-runtime", id: "ar-77", closed: "2026-11-14", lane: "agent",
+    text: "check(watch): costs tripped since 2026-11-13, expected: old"}]}' > "$SANDBOX/board.json"
+  printf '#!/usr/bin/env bash\ncat %q\n' "$SANDBOX/board.json" > "$SANDBOX/bin/board-stub"; chmod +x "$SANDBOX/bin/board-stub"
+  export BENCH_BOARD_CMD=board-stub
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  [ ! -s "$PLOG" ]
+  assert_output --partial "triage: $want (check(watch): costs"
+  assert_output --partial 'closed ok this trip, ar-9 owns it: no row'
+  run grep -Ec -- 'reopen ar-77|--agent add check\(watch\): costs' "$NLOG"
+  assert_output 0
+  # NEGATIVE CONTROL: one closed ok before this trip did not see it, so the closed row is reopened
+  : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$before" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "ok", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen ar-77' "$NLOG"
+  assert_output 1
+  # ... and so is one that failed this trip
+  : > "$NLOG"; : > "$ITEMS"; jq -cn --arg t "red watch cause:$want" --arg q "$after" \
+    '{slug: "ar-1", tags: $t, state: "done", status: "failed", queued: $q, pr: null, merged: null}' >> "$ITEMS"
+  run "$SUBJECT_TRIAGE" triage
+  assert_success
+  run grep -c -- 'reopen ar-77' "$NLOG"
+  assert_output 1
 }
 
 # 2026-11-20 (ar-4064): tries were counted over the whole TRIAGE_FIX_DAYS window, so a watch that

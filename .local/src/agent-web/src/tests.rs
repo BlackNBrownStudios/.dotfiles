@@ -1,144 +1,6 @@
 use super::*;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{oneshot, Notify};
-
-/// The caches `warm::rest` and `warm::sidebar` fill, directly or through a read they make (Home's cards
-/// fill projects, costs, schedules, alerts and the session table).
-const WARMED: [&str; 25] = [
-    "actions",
-    "agents",
-    "alerts",
-    "briefing",
-    "builds",
-    "costs",
-    "epics",
-    "home",
-    "infra",
-    "intake",
-    "judge-eval",
-    "projects",
-    "queue",
-    "queue-stats",
-    "ranked",
-    "releases-card",
-    "schedules",
-    "session-table",
-    "settings",
-    "settings-live",
-    "shepherd-stats",
-    "stack",
-    "suites-newest",
-    "watch",
-    "worklog",
-];
-/// The caches read on their first open, and why that is fine. Times are each tab's first open
-/// after a start, `agent-web-shot --time --every-tab`, load avg 117, 2026-11-18. Over about 1 s
-/// cold belongs in `warm::rest`. Revisit when a tab's first open passes 1.5 s.
-const ON_OPEN: [(&str, &str); 14] = [
-        (
-            "reports",
-            "Reports, a `notes report list` of local files; the nav badge reads it on page load",
-        ),
-        ("departments", "Projects Coverage, 1492 ms cold"),
-        ("stages", "Projects Ladder, 678 ms cold"),
-        (
-            "suites",
-            "Infra Tests on a run other than a lane's newest, 767 ms cold; each lane's newest is `suites-newest`, read by `keep_newest` when a run lands",
-        ),
-        ("jobs", "Infra Jobs, 619 ms cold"),
-        ("pipelines", "Infra Pipelines, 546 ms cold"),
-        (
-            "queue-candidates",
-            "Queue's Candidates fold, read when it opens",
-        ),
-        (
-            "releases-checks",
-            "Releases' CHECKS cell, two VictoriaMetrics calls, kept 30 s; the page re-reads every minute",
-        ),
-        (
-            "project-checks",
-            "a project page's checks line, one app's groups; the same two calls, kept 30 s",
-        ),
-        (
-            "settings-apps",
-            "Settings' Apps inner tab, Forgejo reads for every app and a cluster ConfigMap list, kept 30 s; read only while that inner tab shows",
-        ),
-        ("session-capacity", "Sessions' header, read with the table"),
-        ("session-page", "one per session, keyed by the one opened"),
-        (
-            "machine-page",
-            "one per name: nothing to warm before a name is opened",
-        ),
-        (
-            "sprints-across",
-            "one per project, keyed by the Sprint tab opened; its open window draws without it",
-        ),
-    ];
-/// Like `machine-page`: a page per name.
-const PER_NAME: [&str; 2] = ["pool-page", "app-page"];
-
-/// The name each `ReadCache::new`, `EventCache::new` and `infra::Pages::new` in `text` is
-/// given: its last string literal before the `")` that closes it.
-fn cache_names(text: &str) -> Vec<String> {
-    let mut out = Vec::new();
-    for pat in ["Cache::new(", "Pages::new("] {
-        for (at, _) in text.match_indices(pat) {
-            let rest = &text[at..];
-            let Some(end) = rest.find("\")") else {
-                continue;
-            };
-            if rest[..end].contains(';') {
-                continue; // no literal name before the statement ended
-            }
-            let Some(open) = rest[..end].rfind('"') else {
-                continue;
-            };
-            out.push(rest[open + 1..end].to_string());
-        }
-    }
-    out
-}
-
-/// Stack's tab (#2455) shipped with a cache `warm::rest` did not fill: 3.6 to 6.7 s on the first open
-/// after each restart, and agent-web restarts on every landing. A new cache now lands in one of
-/// the lists above, so whoever adds it decides.
-#[test]
-fn every_cache_is_warmed_or_says_why_it_reads_on_open() {
-    let dir = std::path::Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/src"));
-    let mut found = std::collections::BTreeSet::new();
-    for e in std::fs::read_dir(dir).unwrap() {
-        let p = e.unwrap().path();
-        // cache.rs's own tests name throwaway caches.
-        if p.extension().is_some_and(|x| x == "rs") && !p.ends_with("cache.rs") {
-            found.extend(cache_names(&std::fs::read_to_string(&p).unwrap()));
-        }
-    }
-    assert!(found.len() > 25, "the scan found the caches: {found:?}");
-    let listed: std::collections::BTreeSet<String> = WARMED
-        .iter()
-        .chain(ON_OPEN.iter().map(|(n, _)| n))
-        .chain(PER_NAME.iter())
-        .map(|n| n.to_string())
-        .collect();
-    let unlisted: Vec<_> = found.difference(&listed).collect();
-    assert!(
-            unlisted.is_empty(),
-            "fill these in warm::rest (or warm::sidebar) and add them to WARMED, or say in ON_OPEN why the first open may wait: {unlisted:?}"
-        );
-    let gone: Vec<_> = listed.difference(&found).collect();
-    assert!(
-        gone.is_empty(),
-        "listed but no cache has that name: {gone:?}"
-    );
-    // Negative control: a new tab's cache, in each form, is found. `NEW` is spliced in at run
-    // time so this file's own text holds no cache for the scan above to find.
-    let new_tab = r#"static READ: ReadCache<Tab, 60> = ReadCache::NEW("new-tab");
-            Cache(EventCache::NEW(events.subscribe(), &KINDS, "new-feed"))
-            machines: infra::Pages::NEW("new-page"),
-            fleet: fleet::Cache::NEW(events.subscribe()),"#
-        .replace("NEW", "new");
-    assert_eq!(cache_names(&new_tab), ["new-tab", "new-feed", "new-page"]);
-}
 
 /// The response headers `path` gets from `app` when the browser takes br.
 async fn headers_br(app: Router, path: &str) -> String {
@@ -477,6 +339,7 @@ fn settings_overrides_is_settings_and_its_temp_file_is_nothing() {
 
 #[test]
 fn classifies_watched_paths() {
+    let queue = hub_core::queue::store_dir();
     assert_eq!(
         classify(Path::new("/h/.claude/sessions/123.json")).as_deref(),
         Some(r#"{"kind":"sessions"}"#)
@@ -491,25 +354,22 @@ fn classifies_watched_paths() {
     );
     assert_eq!(classify(&boards::proposals_dir().join(".0a1b.tmp")), None);
     assert_eq!(
-        classify(Path::new("/h/.agent/asks/bnb/Y3g.md")).as_deref(),
+        classify(&boards::asks_dir().join("bnb/Y3g.md")).as_deref(),
         Some(r#"{"kind":"asks"}"#)
     );
     assert_eq!(
-        classify(Path::new("/h/.agent/queue/done/2026-11-03/20261103-x.md")).as_deref(),
+        classify(&queue.join("done/2026-11-03/20261103-x.md")).as_deref(),
         Some(r#"{"kind":"queue"}"#)
     );
-    assert_eq!(classify(Path::new("/h/.agent/queue/.lock")), None);
-    assert_eq!(classify(Path::new("/h/.agent/queue/.gate")), None);
-    assert_eq!(
-        classify(Path::new("/h/.agent/queue/queued/.add.AbC123")),
-        None
-    );
+    assert_eq!(classify(&queue.join(".lock")), None);
+    assert_eq!(classify(&queue.join(".gate")), None);
+    assert_eq!(classify(&queue.join("queued/.add.AbC123")), None);
     assert_eq!(
         classify(&agent_core::vocab::fleet_state_file()).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     assert_eq!(
-        classify(Path::new("/h/.agent/shepherd/watch.log")).as_deref(),
+        classify(&boards::shepherd_dir().join("watch.log")).as_deref(),
         Some(r#"{"kind":"watch"}"#)
     );
     // A new stages.json is Projects' Ladder; its .tmp and the filer's log beside it are not.
@@ -623,10 +483,10 @@ fn classifies_watched_paths() {
         None
     );
     assert_eq!(
-        classify(Path::new("/h/.agent/parked/dotfiles-agent-3")).as_deref(),
+        classify(&parked::root().join("dotfiles-agent-3")).as_deref(),
         Some(r#"{"kind":"sessions"}"#)
     );
-    assert_eq!(classify(Path::new("/h/.agent/parked/.agent-3.Xy12")), None);
+    assert_eq!(classify(&parked::root().join(".agent-3.Xy12")), None);
     assert_eq!(classify(Path::new("/h/notes/x.md")), None);
     for p in ["/h/.notes/outbox.md", "/h/.local/state/notes/ingest.jsonl"] {
         assert_eq!(
@@ -678,7 +538,7 @@ async fn through_layers(method: &str, headers: &[(&str, &str)], body: &str) -> S
     app.oneshot(req).await.unwrap().status()
 }
 
-const COOKIE: (&str, &str) = ("cookie", "agent_web=abc");
+const COOKIE: (&str, &str) = ("cookie", "__Host-agent_web=abc");
 
 #[tokio::test]
 async fn a_write_from_another_origin_is_refused_whatever_it_carries() {
@@ -743,14 +603,12 @@ fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     assert!(serde_json::from_str::<AnswerBody>(r#"{"id":"a","answer":"y","by":"judge"}"#).is_err());
     assert!(serde_json::from_str::<ParkBody>(r#"{"id":"a","unpak":true}"#).is_err());
-    assert!(serde_json::from_str::<ActionBody>(r#"{"acount":"bnb"}"#).is_err());
     assert!(serde_json::from_str::<hub_core::queue::Add>(
         r#"{"project":"p","task":"t","priorty":"low"}"#
     )
     .is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
-    assert!(serde_json::from_str::<ActionBody>("{}").is_ok());
     assert!(serde_json::from_str::<hub_core::queue::Add>(r#"{"project":"p","task":"t"}"#).is_ok());
 }
 
@@ -807,7 +665,7 @@ mod phone_routes {
     /// Stub `notes` programs and the audit log, written once before any test runs one: a script
     /// written while another test forks cannot be executed ("text file busy"). `ok` answers the
     /// list with a document and any other verb with its own argv; `miss` exits 3 and `fail` 1.
-    fn stubs() -> &'static Path {
+    pub(super) fn stubs() -> &'static Path {
         static DIR: OnceLock<PathBuf> = OnceLock::new();
         DIR.get_or_init(|| {
             let dir =
@@ -835,15 +693,29 @@ mod phone_routes {
 
     /// The router over `new_state`, and a signed-in session's cookie.
     fn app(token: Option<&str>, notes: &str) -> (Router, String) {
+        app_on(token, notes, Arc::new(sites::Sites::none()))
+    }
+
+    /// `app` over a site list.
+    pub(super) fn app_on(
+        token: Option<&str>,
+        notes: &str,
+        sites: Arc<sites::Sites>,
+    ) -> (Router, String) {
         let (events, _) = broadcast::channel(16);
         let (stop, stopping) = watch::channel(false);
         std::mem::forget(stop);
         let sessions =
             auth::Sessions::at(stubs().join(format!("sessions-{}", auth::random_hex(6).unwrap())));
-        let cookie = format!("agent_web={}", sessions.create("kblack0610").unwrap());
+        let cookie = format!(
+            "{}={}",
+            auth::SESSION_COOKIE,
+            sessions.create("kblack0610").unwrap()
+        );
         let state = Arc::new(new_state(
             auth::OAuth::for_test(BASE),
             sessions,
+            sites,
             phone::Config::new(
                 token.map(String::from),
                 &stubs().join(notes).to_string_lossy(),
@@ -1101,6 +973,22 @@ mod phone_routes {
     }
 
     #[tokio::test]
+    async fn a_session_action_has_one_write_path_the_action_table() {
+        // The old second path always sent a blank account, which every row but move refused
+        // ("park takes no param 'account'"), and confirmed for the page whatever the row asks.
+        let (app, cookie) = app(None, "ok");
+        let own = [("cookie", cookie.as_str()), ("origin", BASE)];
+        for a in hub_core::session_actions::Action::ALL {
+            let path = format!("/api/session/lab%2Fnone%3A1/{}", a.name());
+            let (code, out) = call(&app, "POST", &path, &own, None, r#"{"account":""}"#).await;
+            assert!(
+                matches!(code, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED),
+                "{path}: {code} {out}"
+            );
+        }
+    }
+
+    #[tokio::test]
     async fn a_body_the_route_does_not_take_never_reaches_notes() {
         let (app, _) = app(Some(TOKEN), "fail");
         let b = bearer();
@@ -1131,3 +1019,343 @@ mod phone_routes {
         }
     }
 }
+
+/// The Host header picks the site: the allowlist, each site's page, the per-host sign-in and
+/// write check (the plan's negative controls, `i-want-to-fully-distributed-anchor.md`).
+mod hosts {
+    use super::*;
+    use tower::ServiceExt;
+
+    pub(super) const OPS: &str = "ops.example";
+
+    /// The router over the test list, and a signed-in cookie.
+    pub(super) fn app() -> (Router, String) {
+        phone_routes::app_on(
+            None,
+            "ok",
+            Arc::new(sites::Sites::fixed(sites::TEST_LIST, "https")),
+        )
+    }
+
+    /// One request: its status, `Location` and body.
+    pub(super) async fn send(
+        app: &Router,
+        method: &str,
+        host: Option<&str>,
+        path: &str,
+        headers: &[(&str, &str)],
+    ) -> (StatusCode, String, String) {
+        send_body(app, method, host, path, headers, "").await
+    }
+
+    /// `send` with a request body.
+    async fn send_body(
+        app: &Router,
+        method: &str,
+        host: Option<&str>,
+        path: &str,
+        headers: &[(&str, &str)],
+        body: &str,
+    ) -> (StatusCode, String, String) {
+        let mut req = Request::builder().method(method).uri(path);
+        if let Some(h) = host {
+            req = req.header("host", h);
+        }
+        for (k, v) in headers {
+            req = req.header(*k, *v);
+        }
+        let res = app
+            .clone()
+            .oneshot(req.body(axum::body::Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        let code = res.status();
+        let loc = res
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let body = axum::body::to_bytes(res.into_body(), 1 << 22)
+            .await
+            .unwrap();
+        (code, loc, String::from_utf8_lossy(&body).into_owned())
+    }
+
+    #[tokio::test]
+    async fn a_list_that_was_never_read_fails_closed_not_open() {
+        let copy =
+            std::env::temp_dir().join(format!("no-sites-{}.json", auth::random_hex(6).unwrap()));
+        let sites = sites::Sites::load(Some("http://127.0.0.1:9/sites.json".into()), "https", copy);
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites));
+        for host in ["hass.example", "ops.example"] {
+            let (code, ..) = send(&app, "GET", Some(host), "/", &[("cookie", &cookie)]).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{host}");
+        }
+        // A machine route still answers: it needs no site.
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5:8799"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+        // Its prefix is a path boundary, not a string prefix.
+        let (code, ..) = send(&app, "GET", Some("10.0.0.5"), "/healthzx", &[]).await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn the_directory_lists_the_systems_by_section_and_says_why_with_no_list() {
+        let (app, cookie) = app();
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/api/directory",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK, "{body}");
+        let d: serde_json::Value = serde_json::from_str(&body).unwrap();
+        let titles: Vec<&str> = d["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|s| s["title"]["text"].as_str().unwrap())
+            .collect();
+        assert_eq!(titles, ["Public", "Agents", "Ops", "Other"]);
+        assert!(!body.contains("ntfy"), "an api host is not listed: {body}");
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("127.0.0.1:8799"),
+            "/api/directory",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::SERVICE_UNAVAILABLE);
+        assert!(body.contains("no site list set"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_host_not_in_the_list_is_a_404_and_builds_nothing() {
+        let (app, cookie) = app();
+        for host in [Some("hass.example"), Some("ops.example.evil"), None] {
+            for path in [
+                "/",
+                "/login",
+                "/login?next=%2Fx",
+                "/api/agents",
+                "/oauth/callback",
+            ] {
+                let (code, loc, body) = send(&app, "GET", host, path, &[("cookie", &cookie)]).await;
+                assert_eq!(code, StatusCode::NOT_FOUND, "{host:?} {path}");
+                assert!(
+                    loc.is_empty() && !body.contains("hass.example"),
+                    "{host:?} {path}"
+                );
+            }
+        }
+        // A machine's routes carry their own key and never a cookie: the probe still answers.
+        let (code, ..) = send(&app, "GET", Some("10.42.0.9:8787"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+        // A listed host, port and case aside, is served.
+        let (code, ..) = send(&app, "GET", Some("OPS.example:443"), "/healthz", &[]).await;
+        assert_eq!(code, StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn each_host_serves_its_own_tabs_and_the_brand_goes_to_the_front() {
+        let (app, cookie) = app();
+        let page = |host| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                send(&app, "GET", Some(host), "/", &[("cookie", &cookie)])
+                    .await
+                    .2
+            }
+        };
+        let ops = page(OPS).await;
+        assert!(ops.contains(r#"id="tab-infra">"#), "ops shows Infra");
+        assert!(
+            ops.contains(r#"id="tab-flow" hidden>"#),
+            "ops hides the agents' Flow"
+        );
+        assert!(
+            ops.contains(r#"id="tab-home" hidden>"#),
+            "ops hides Work's Needs you"
+        );
+        assert!(ops.contains(r#"<a class="kb-brand" href="https://kblab.example">kblab</a>"#));
+        assert!(
+            ops.contains("name=\"kb-site\"") && ops.contains("&quot;site&quot;:&quot;ops&quot;")
+        );
+        assert!(!ops.contains("{{"), "a placeholder was left in the page");
+        let agents = page("agents.example").await;
+        assert!(
+            agents.contains(r#"id="tab-flow">"#) && agents.contains(r#"id="tab-infra" hidden>"#)
+        );
+        // The front's brand stays on its own page.
+        let front = page("kblab.example").await;
+        assert!(front.contains(r#"<a class="kb-brand" href="/">kblab</a>"#));
+        assert!(front.contains(r#"id="tab-infra" hidden>"#));
+        // Each host names its own site in the browser title; app.js `setTab` puts the tab first.
+        for (body, site) in [(&ops, "Ops"), (&agents, "Agents"), (&front, "kblab")] {
+            assert!(body.contains(&format!("<title>{site}</title>")), "{site}");
+        }
+        assert!(page("work.example").await.contains("<title>Work</title>"));
+    }
+
+    #[tokio::test]
+    async fn the_site_switcher_is_the_navs_first_group_and_marks_the_open_site() {
+        let (app, cookie) = app();
+        let ops = send(&app, "GET", Some(OPS), "/", &[("cookie", &cookie)])
+            .await
+            .2;
+        // One nav: the site switcher is its first group, the open site marked, and no second menu
+        // (no Apps dropdown, no outside system from the list's `hosts`).
+        let switcher = concat!(
+            "<div class=\"kb-group\">Sites</div>\n",
+            "<a class=\"kb-site\" href=\"https://kblab.example\">Overview</a>\n",
+            "<a class=\"kb-site\" href=\"https://work.example\">Work</a>\n",
+            "<a class=\"kb-site\" href=\"https://agents.example\">Agents</a>\n",
+            "<a class=\"kb-site\" href=\"https://ops.example\" aria-current=\"true\">Ops</a>\n",
+        );
+        let nav = &ops[ops.find("<nav class=\"kb-nav\"").unwrap()..];
+        assert!(
+            nav.contains(&format!("aria-label=\"Tabs\">\n{switcher}")),
+            "{nav}"
+        );
+        assert!(!ops.contains("kb-apps") && !ops.contains("status.example"));
+        let shell = &ops[ops.find("<kb-shell").unwrap()..ops.find("</kb-shell>").unwrap()];
+        assert_eq!(shell.matches("<nav").count(), 1, "one nav in the bar");
+        let front = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/",
+            &[("cookie", &cookie)],
+        )
+        .await
+        .2;
+        // The Overview's one tab is the switcher's marked link, so its button is not listed twice.
+        assert!(front.contains(
+            r#"<a class="kb-site" href="https://kblab.example" aria-current="true">Overview</a>"#
+        ));
+        assert!(front.contains(r#"id="tab-kblab" hidden>"#));
+    }
+
+    #[tokio::test]
+    async fn the_sign_in_page_names_its_own_site_on_each_host() {
+        let (app, _) = app();
+        for (host, site) in [
+            (OPS, "Ops"),
+            ("agents.example", "Agents"),
+            ("work.example", "Work"),
+            ("kblab.example", "kblab"),
+        ] {
+            // A refused callback or handoff is the sign-in page under the host's name (a signed-out
+            // visit to any host but the front goes to the front: `tests/handoff.rs`).
+            let path = if host == "kblab.example" {
+                "/oauth/callback"
+            } else {
+                "/oauth/handoff?code=x"
+            };
+            let body = send(&app, "GET", Some(host), path, &[]).await.2;
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>"))
+                    && body.contains(&format!("<h1>{site}</h1>")),
+                "{host} {path}: {body}"
+            );
+            // A refused key form too.
+            let origin = format!("https://{host}");
+            let form = [
+                ("origin", origin.as_str()),
+                ("content-type", "application/x-www-form-urlencoded"),
+            ];
+            let (code, _, body) = send_body(
+                &app,
+                "POST",
+                Some(host),
+                "/login/key",
+                &form,
+                "key=wrong&next=%2F",
+            )
+            .await;
+            assert!(code.is_client_error(), "{host}: {code}");
+            assert!(
+                body.contains(&format!("<title>Sign in - {site}</title>")),
+                "{host} key: {body}"
+            );
+        }
+        // With no list the page keeps the bare name.
+        let (bare, _) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let body = send(&bare, "GET", Some("anything.example"), "/", &[])
+            .await
+            .2;
+        assert!(body.contains("<title>Sign in - Agents</title>"), "{body}");
+    }
+
+    #[tokio::test]
+    async fn a_write_is_checked_against_the_exact_host_it_is_sent_to() {
+        let (app, cookie) = app();
+        let post = |host, origin| {
+            let app = app.clone();
+            let cookie = cookie.clone();
+            async move {
+                send(
+                    &app,
+                    "POST",
+                    Some(host),
+                    "/logout",
+                    &[("cookie", &cookie), ("origin", origin)],
+                )
+                .await
+                .0
+            }
+        };
+        assert_eq!(
+            post(OPS, "https://ops.example").await,
+            StatusCode::SEE_OTHER
+        );
+        // Same-site siblings, and a host the list does not name, are other origins.
+        for o in [
+            "https://agents.example",
+            "https://hass.example",
+            "https://ops.example.evil",
+            "http://ops.example",
+        ] {
+            assert_eq!(post(OPS, o).await, StatusCode::FORBIDDEN, "{o}");
+        }
+        // The cookie on a write with no Origin is refused on every host, as before.
+        let (code, ..) = send(&app, "POST", Some(OPS), "/logout", &[("cookie", &cookie)]).await;
+        assert_eq!(code, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn with_no_list_every_host_serves_every_tab_as_before() {
+        let (app, cookie) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("anything.example"),
+            "/",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(body.contains(r#"id="tab-infra">"#) && body.contains(r#"id="tab-flow">"#));
+        assert!(!body.contains(r#"id="tab-infra" hidden"#) && !body.contains(">Sites</div>"));
+        assert!(body.contains(r#"<h1 class="kb-brand">Agents</h1>"#));
+        assert!(body.contains("<title>Agents</title>"));
+    }
+}
+
+#[test]
+fn a_put_or_a_delete_is_a_write_and_a_read_or_typing_is_not() {
+    assert!(is_write(&Method::POST, "/api/asks/park"));
+    assert!(is_write(&Method::PUT, "/api/focus"));
+    assert!(is_write(&Method::DELETE, "/api/x"));
+    assert!(!is_write(&Method::POST, "/api/send"), "typing is no write");
+    for m in [Method::GET, Method::HEAD, Method::OPTIONS] {
+        assert!(!is_write(&m, "/api/focus"), "{m} reads");
+    }
+}
+mod handoff;

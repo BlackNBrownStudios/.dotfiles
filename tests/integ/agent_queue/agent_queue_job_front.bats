@@ -12,15 +12,9 @@ job_runner_conf() { # <name> [KIND] [EFFECT]
   export AGENTCTL_CONF_DIR="$SANDBOX/agents"
 }
 
-@test "a job item is written with its run:, light weight and mode, and the cap never holds it" {
+@test "a job item is written with its run:, light weight and mode" {
   job_runner_conf game-build
-  export AGENT_QUEUE_CAP=1
   unset AGENT_CALLER_FAKE # a hand caller goes through admission itself
-  run "$AQ" add --project game --slug one "feat(menu): one"
-  assert_success
-  # Negative control: the cap holds the next plain add.
-  run "$AQ" add --project game --slug two "feat(menu): two"
-  assert_failure 5
   run "$AQ" add --project game --mode job --run "game-build all beta" --tags "at:01:00" --slug nightly-build
   assert_success
   assert_output --partial "queued nightly-build"
@@ -182,6 +176,17 @@ front_log() { cat "$SANDBOX/gh.log"; }
   "$AQ" move own done --status failed >/dev/null
   front_log | grep -qx "gh pr edit 8 -R Org/game --remove-label ci-front"
   [ -z "$(field "$(done_item own)" front)" ]
+}
+
+@test "a PR given as a URL is stored owner/repo#N, so an urgent item's PR still gets ci-front (ar-7472)" {
+  front_gh
+  "$AQ" add --project game --running --from shepherd --slug own "own work" >/dev/null
+  "$AQ" set own open_pr=https://github.com/Org/game/pull/8 priority=urgent >/dev/null
+  [ "$(field "$(item running own)" open_pr)" = "Org/game#8" ]
+  assert_equal "$(front_log)" "gh pr edit 8 -R Org/game --add-label ci-front"
+  # pr= too, a Forgejo /pulls/ URL and a trailing path, each once beside a ref already in the short form.
+  "$AQ" set own pr="Org/game#8, https://git.example/Org/srv/pulls/3/files" >/dev/null
+  [ "$(field "$(item running own)" pr)" = "Org/game#8 Org/srv#3" ]
 }
 
 @test "a cancelled urgent item gives its PR's ci-front back" {

@@ -109,6 +109,28 @@ repo_of() {
   assert_output git@git.example.lan:o/r.git
 }
 
+@test "so_forgejo_git_env: a worker's git answers a listed Forgejo host with the bot token, and never stores it" {
+  unset FORGEJO_TOKEN GIT_CONFIG_COUNT
+  # The global store a worker's ~/.gitconfig names: it must neither answer nor save the token.
+  printf '[credential]\n\thelper = store --file %s\n' "$SANDBOX/creds" > "$SANDBOX/gitconfig"
+  export GIT_CONFIG_GLOBAL="$SANDBOX/gitconfig" GIT_CONFIG_NOSYSTEM=1 GIT_TERMINAL_PROMPT=0
+  fill() { printf 'protocol=https\nhost=%s\n\n' "$1" | git credential fill 2>/dev/null; }
+  # NEGATIVE CONTROL: no token file, so nothing is set and the workstation's own helpers stay.
+  run bash -c '. "$REPO_ROOT/.local/lib/origin-repo.sh"; SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env; echo "n=${GIT_CONFIG_COUNT:-unset}"'
+  assert_output n=unset
+  mkdir -p "$HOME/.config/forgejo"; echo worker-tok > "$HOME/.config/forgejo/token"
+  export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=user.name GIT_CONFIG_VALUE_0=kept
+  SO_FORGEJO_HOSTS=git.example.test so_forgejo_git_env
+  run fill git.example.test
+  assert_success
+  assert_line password=worker-tok
+  run fill other.example.test # a host not listed never gets it
+  assert_failure
+  printf 'protocol=https\nhost=git.example.test\nusername=token\npassword=worker-tok\n\n' | git credential approve
+  [ ! -e "$SANDBOX/creds" ] || fail "the token was saved to the store"
+  assert_equal "$(git config user.name)" kept
+}
+
 @test "store_name: a GitHub host (or none) gives owner/repo, any other host host/owner/repo, lower-cased" {
   local h
   for h in github.com GitHub.com ssh.github.com github.com-work ''; do
@@ -218,4 +240,28 @@ checkout_fixture() {
   checkout_fixture
   run forge_repo_name "$LINKED"
   assert_output clone
+}
+
+@test "forge_marked: the working tree's marker, or a fetched Forgejo branch's; never a GitHub remote's (hc-1694)" {
+  local r="$BATS_TEST_TMPDIR/fm" gm=(git -c user.name=t -c user.email=t@t -c init.defaultBranch=master)
+  "${gm[@]}" init -q "$r"
+  git -C "$r" remote add origin https://github.com/o/r.git
+  git -C "$r" remote add forgejo https://forgejo.example/o/r.git
+  "${gm[@]}" -C "$r" commit -q --allow-empty -m pre
+  git -C "$r" update-ref refs/remotes/origin/master HEAD
+  run forge_marked "$r"
+  assert_failure
+  mkdir -p "$r/.forgejo/workflows" && touch "$r/.forgejo/workflows/mirror-to-github.yaml"
+  "${gm[@]}" -C "$r" add -A && "${gm[@]}" -C "$r" commit -q -m flip
+  run forge_marked "$r"
+  assert_success
+  git -C "$r" update-ref refs/remotes/origin/master HEAD
+  "${gm[@]}" -C "$r" reset -q --hard HEAD~1
+  run forge_marked "$r"
+  assert_failure
+  git -C "$r" update-ref refs/remotes/forgejo/master origin/master
+  run forge_marked "$r"
+  assert_success
+  run forge_marked ""
+  assert_failure
 }
