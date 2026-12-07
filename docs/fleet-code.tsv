@@ -1716,6 +1716,7 @@ fleet-sessions	asks_for	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	item_asks	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	held_asks	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	pending_asks	.local/src/fleet-sessions/lib/facts.sh
+fleet-sessions	parked_of	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	heavy_panes	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	restored_panes	.local/src/fleet-sessions/lib/facts.sh
 fleet-sessions	quiet_before	.local/src/fleet-sessions/lib/facts.sh
