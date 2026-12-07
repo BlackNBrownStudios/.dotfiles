@@ -73,10 +73,10 @@ fn fold_item(exceptions: &[Line], gate: Option<&str>, item: Option<&str>) -> (Ve
 /// (backlog -> queued), which a dispatch pass cannot clear.
 const TRIPS: &[&str] = &["hold", "item", "rows", "unjudged", "low"];
 
-/// A branch whose line rides dispatch; the rest ride promote. `unknown` is a trip the feed names no
+/// A branch whose line rides dispatch; the rest ride promote. `unnamed` is a trip the feed names no
 /// branch for.
 fn on_dispatch(trip: &str) -> bool {
-    matches!(trip, "hold" | "item" | "unknown")
+    matches!(trip, "hold" | "item" | "unnamed")
 }
 
 /// How a dispatch starve is said: the gate that paused the pass when one did (its Do is the fix,
@@ -95,7 +95,7 @@ fn starve_says<'a>(paused: &Option<String>, gate: &'a str, trips: &[&str]) -> (S
         ),
         None => (
             "The queue-starved watch tripped, and the feed does not say on what".into(),
-            "unknown",
+            "unnamed",
         ),
     }
 }
@@ -118,7 +118,7 @@ fn act(key: &str) -> &'static str {
         "slots" | "other" | "could" | "low" => "Run fleet-dispatch headroom",
         "rows" => "Run fleet-dispatch row-state --dry-run",
         "unjudged" => "Run agentctl logs fleet-dispatch",
-        "unknown" => "Run fleet-dispatch starved",
+        "unnamed" => "Run fleet-dispatch starved",
         "load" => "See the fleet-pace skill",
         "assess" => "Run fleet-assess",
         "account" => "Run claude-acct status",
@@ -151,7 +151,7 @@ pub const BACKLOG: &str = "#flow/candidates";
 fn to(key: &str) -> &'static str {
     match key {
         "slots" | "other" | "could" | "load" | "assess" | "account" | "blocked" | "starved"
-        | "unknown" => UP_NEXT,
+        | "unnamed" => UP_NEXT,
         "rows" | "unjudged" | "low" => BACKLOG,
         "flapping" | "failed" | "late" | "nofeed" => "#sessions/runners",
         "shepherd" => "#sessions/shepherd",
@@ -287,7 +287,7 @@ impl Verdict {
         self.get("watch.tripped") == Some(1)
     }
 
-    /// The branches the queue-starved watch tripped on (`TRIPS`), `unknown` when it tripped and the
+    /// The branches the queue-starved watch tripped on (`TRIPS`), `unnamed` when it tripped and the
     /// feed names none; empty when it did not trip.
     fn trips(&self) -> Vec<&'static str> {
         if !self.starved() {
@@ -299,7 +299,7 @@ impl Verdict {
             .filter(|b| self.get(&format!("dispatch.starve_{b}")).unwrap_or(0) > 0)
             .collect();
         if t.is_empty() {
-            vec!["unknown"]
+            vec!["unnamed"]
         } else {
             t
         }
@@ -915,9 +915,9 @@ pub(crate) mod tests {
         );
         // NEGATIVE CONTROL: a record that says nothing tripped is the watch's word against the
         // feed: said as such on dispatch, never as an urgent item.
-        let unknown = judge(&[kv[0]]);
+        let unnamed = judge(&[kv[0]]);
         assert_eq!(
-            texts(&unknown, &Ready::default())[0],
+            texts(&unnamed, &Ready::default())[0],
             "The queue-starved watch tripped, and the feed does not say on what | Run fleet-dispatch starved"
         );
         // and no trip, no starve line, whatever the stale record says
