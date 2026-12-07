@@ -17,7 +17,7 @@
 
 // The quiet wait before a pushed event re-reads the review: a UI debounce, not a poll. The outbox
 // autosaves every 1.5s while typing and each save is an event. The kinds below are the ones that drop
-// the server's copy (outbox.rs REVIEW_KINDS), plus resync; change both together.
+// the server's copy (outbox.rs REVIEW_KINDS); change both together. A resync reads at once (flowQ).
 const TRI_EVENT_IDLE_MS = 5000;
 // The columns drawn, by the summary's keys (hub_core::intake_review `Row for Line`); `lane` is
 // not drawn, so its facet sits in the bar. The approve box leads the line, the buttons follow the answer.
@@ -29,7 +29,7 @@ const TRI_COLS = { line: ["line"], project: ["project"], source: ["source"], sin
 // same as every other table's, and a filtered inbox is a link. `approved` holds kept-answer hashes,
 // so a filter or a page change keeps them; `busy` names the action running.
 const tri = tblTab({
-  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review",
+  tab: "flow", id: "qi", el: "q-inbox", on: "flow", pre: "i", api: "/api/outbox/review", query: true,
   hint: "search, or project:dotfiles source:red -lane:agent",
   shown: () => st.tab === "flow" && !!$("q-inbox"),
   state: { approved: new Set(), busy: "", said: null, built: false, timer: null },
@@ -203,20 +203,20 @@ function triChange(e) {
   if (l) triRun("outbox-move", { target: l.raw, project: to }, `Move "${l.text}" to ${to}'s inbox?`);
 }
 
-// queue.js calls these: html under the rail, show when the inbox is picked (a read now), onEvent
-// on the kinds that move a waiting line or a switch (a read once they go quiet).
+// queue.js calls these: html under the rail, bind when the inbox shows (its listeners, once; Flow's
+// reads read its lines), show to bind and read now, onEvent on the kinds that move a waiting line
+// or a switch (a read once they go quiet).
 const TRIAGE = {
   html: () => `<div id="q-inbox">${triHtml()}</div>`,
-  show() {
-    if (!tri.built) {
-      tri.built = true;
-      $("flow").addEventListener("click", triClick);
-      $("flow").addEventListener("change", triChange);
-    }
-    triRead();
+  bind() {
+    if (tri.built) return;
+    tri.built = true;
+    $("flow").addEventListener("click", triClick);
+    $("flow").addEventListener("change", triChange);
   },
+  show() { TRIAGE.bind(); return triRead(); },
   onEvent(ev) {
-    if (ev.kind !== "outbox" && ev.kind !== "settings" && ev.kind !== "resync") return;
+    if (ev.kind !== "outbox" && ev.kind !== "settings") return;
     clearTimeout(tri.timer); tri.timer = setTimeout(triRead, TRI_EVENT_IDLE_MS);
   },
 };

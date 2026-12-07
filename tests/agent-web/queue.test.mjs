@@ -24,6 +24,9 @@ let asked = [], posted = [];
 // The browser's confirm: each prompt it showed, and the answer it gives.
 let prompts = [], yes = true;
 let reply = {};
+// Timers are held; `typed()` runs them, the pause a search waits for (TBL_SEARCH_MS).
+const timers = [];
+const typed = () => { for (const f of timers.splice(0)) f?.(); };
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -32,14 +35,14 @@ const ctx = vm.createContext({
   URLSearchParams,
   setInterval: () => 0,
   clearInterval() {},
-  setTimeout: () => 0,
-  clearTimeout() {},
+  setTimeout: (f) => timers.push(f),
+  clearTimeout: (i) => { timers[i - 1] = null; },
   confirm: (q) => { prompts.push(q); return yes; },
   location: { pathname: "/", hash: "" },
   history: { url: "", replaceState(a, b, u) { this.url = u; } },
   fetch: async (url, o) => { asked.push(url); if (o && o.body) posted.push(`${url} ${o.body}`); return { ok: true, status: 200, headers: { get: () => "application/json" }, json: async () => (url.startsWith("/api/flow") ? { line: rail(), grafana: null } : url.startsWith("/api/queue/projects") ? [] : typeof reply === "function" ? reply(url) : reply) }; },
 });
-for (const f of ["../../web-kit/kb-ui.js", "ui.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
+for (const f of ["../../web-kit/kb-ui.js", "ui.js", "query.js", "actbar.js", "md.js", "charts.js", "app.js", "log.js", "table.js", "infra.js", "actions.js", "flow.js", "jobs.js", "waiting.js", "triage.js", "queue.js"]) vm.runInContext(readFileSync(new URL(f, dir), "utf8"), ctx, { filename: f });
 const run = (src) => vm.runInContext(src, ctx);
 const settle = () => new Promise((r) => setImmediate(r));
 
@@ -308,6 +311,7 @@ test("Flow search keeps focus, text and selection across queue, candidates and f
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : answer([item("fresh")], "ready", { table: { q: "title" } });
   try {
     fire("input", { type: "input", target: search });
+    typed();
     await settle();
     assert.equal(run("st.views.flow"), "s=ready&q=title");
     assert.equal(doc.activeElement, search, "the query response keeps focus");
@@ -503,6 +507,7 @@ test("a header sorts the table and a page pick pages it; a search restarts the p
     await settle();
     assert.equal(ctx.history.url, "#flow?s=running&q=dotfiles&sort=run&pg=2");
     fire("input", { type: "input", target: { id: "qt-q", dataset: { tsearch: "" }, value: "x", closest: () => null } });
+    typed();
     await settle();
     assert.equal(ctx.history.url, "#flow?s=running&q=x&sort=run");
   } finally { reply = {}; }
@@ -659,6 +664,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
 
 test("the Candidates are read while the backlog is picked, on the snapshot's event too, and dropped on another pick", async () => {
   load(data, {}, "");
+  run(`QUERY.delete("/api/queue/candidates")`);
   asked = [];
   reply = (url) => url.startsWith("/api/queue/candidates") ? cands() : data;
   try {
@@ -691,6 +697,7 @@ test("a Candidates search asks the server with its own keys, and a page pick ask
   try {
     const search = { id: "qc-q", dataset: { tsearch: "" }, value: "trader", closest: (q) => (q === "[data-tbl]" ? { dataset: { tbl: "c" } } : null) };
     fire("input", { type: "input", target: search });
+    typed();
     await settle();
     assert.equal(run("st.views.flow"), "cq=trader", "the queue's own keys stay bare");
     assert.ok(asked.includes("/api/queue/candidates?cq=trader"), asked.join(" "));
@@ -728,7 +735,7 @@ test("a board verb posts for the row its rank names, when another row shares its
       assert.deepEqual(body(posted[0]), { verb, ...where });
     }
     posted = [];
-    fire("change", { type: "change", target: { dataset: { cprio: "2" }, value: "urgent" } });
+    fire("change", { type: "change", target: { dataset: { cprio: "2" }, value: "urgent", closest: () => null } });
     await settle();
     assert.deepEqual(body(posted[0]), { verb: "priority", priority: "urgent", ...where });
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qfl.node = null"); }
@@ -759,10 +766,10 @@ test("Drop asks why before it posts, and posts nothing without one", async () =>
   } finally { reply = {}; run("qcd.data = null; qcd.msg = ''; qcd.dropping = null; qfl.node = null"); }
 });
 
-test("show reads the table first, and the Candidates only when the backlog is picked", async () => {
+test("show reads the table and, only when the backlog is picked, the Candidates beside it", async () => {
   for (const backlog of [false, true]) {
     load(data, {}, "");
-    run(`qfl.node = ${backlog ? "'backlog'" : "null"}`);
+    run(`QUERY.delete("/api/queue"); QUERY.delete("/api/queue/candidates"); qfl.node = ${backlog ? "'backlog'" : "null"}`);
     asked = [];
     reply = (url) => url.startsWith("/api/queue/projects") ? [] : url.startsWith("/api/queue/candidates") ? cands() : data;
     run("TABS.flow.show()");
@@ -1189,7 +1196,7 @@ test("a linked Flow view reads once with its view, and another tab reads once fo
 
 test("a failed read of the projects says so in the add dialog, and Add says it too in place of Pick a project", async () => {
   load(data, {}, "");
-  run("qst.projects = []; qst.projectsErr = null");
+  run(`QUERY.delete("/api/queue/projects"); qst.projects = []; qst.projectsErr = null`);
   const real = ctx.fetch;
   ctx.fetch = async (url, o) => (url.startsWith("/api/queue/projects")
     ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "no map" } : real(url, o));
