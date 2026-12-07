@@ -103,7 +103,7 @@
 #   backfill-outcome [--days N] [--dry-run]    stamp outcome: on the done items of the last N days (30) that lack it or disagree
 #   backfill-briefs [--dry-run | --check]    each open agent row with no brief gets the brief of the item that worked it, and an open
 #       item with no row (not canary, trainee, auto:epics or ask:, nor one whose row waits in the outbox or an inbox) gets a story row with its brief: the row is the one record of a brief
-#   link <slug> <board>:<id> [profile=<p>] [lane=<l>]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row
+#   link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free]   give an item with no row its filed or named row and mark the row by the item's state (triage's link_item, agent-land's Task: link); refused when it has a row, and with --free (route) when another active item works the row
 #   retask <slug> [task...]    replace a queued item's task (the brief its session gets) and its board row's brief, from args or stdin
 #   attribute <slug> < changed-paths    credit the item to the registry project whose path owns most of its PR
 #   credit-of <project> < changed-paths  print what attribute would record ("<winner>\t<touches>"), writing nothing

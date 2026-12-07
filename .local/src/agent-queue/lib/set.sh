@@ -196,7 +196,7 @@ set_owners() {
   case " $* " in *" plan="* | *" phases="*) plan_phase_owner "$slug" "$plan" $ph ;; esac
 }
 
-# link <slug> <board>:<id> [profile=<p>] [lane=<l>] -- give an item with no board row the row filed for
+# link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free] -- give an item with no board row the row filed for
 # it or named for it (inbox-triage, when a line from the outbox lands, ar-7103; agent-land, the row its PR body's
 # Task: line names), and mark that row by the item's state as a move to it would: started for a queued item,
 # running for an active one (mark_row), closed for one done ok (close_row_on_item, a PR's item too: done ok with
@@ -205,17 +205,22 @@ set_owners() {
 # failed or dropped item's row stands. An item that already has a row is refused: that row is the item's, and
 # `set row=` is how it moves. `set row=` itself stays a record and marks nothing, since its other callers
 # (agent-land after a close, credit-backfill) write the row's state themselves. The lane is agent unless named.
+# --free also refuses a row another active item works: fleet-dispatch route links from a record a kick may have
+# overtaken (ar-6518). Without it the row is linked as before, since agent-land's Task: link names its row on purpose.
 cmd_link() {
-  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [lane=<l>]"
-  local slug="${1:?$usage}" to="${2:-}" f had lane=agent kv kept=()
+  local usage="usage: agent-queue link <slug> <board>:<id> [profile=<p>] [lane=<l>] [--free]"
+  local slug="${1:?$usage}" to="${2:-}" f had lane=agent kv kept=() free=''
   shift 2 || true
   [[ "$to" =~ ^[a-z0-9][a-z0-9._-]*:[a-z][a-z0-9]*-[0-9]+$ ]] || die "$usage"
   for kv in "$@"; do
-    case "$kv" in profile=?*) kept+=("$kv") ;; lane=?*) lane=${kv#lane=} ;; *) die "$usage" ;; esac
+    case "$kv" in profile=?*) kept+=("$kv") ;; lane=?*) lane=${kv#lane=} ;; --free) free=1 ;; *) die "$usage" ;; esac
   done
   f="$(find_item "$slug" any)"; [ -n "$f" ] || die "no item: $slug"
   had="$(item_row "$f")"
   [ -z "$had" ] || die "$slug already works row $had: agent-queue set $slug row=$to moves it"
+  [ -z "$free" ] || had="$(collect_rows $ACTIVE | jq -r --arg r "$to" --arg s "$slug" 'first(.[] | select(.row == $r and .slug != $s) | .slug) // empty')" ||
+    die "could not read the queue to link $slug to $to"
+  [ -z "$free" ] || [ -z "$had" ] || die "row $to is worked by active item $had, not linked to $slug"
   cmd_set "$slug" "row=$to" "lane=$lane" ${kept[@]+"${kept[@]}"} || return
   f="$(find_item "$slug" any)" || return 0
   command -v notes >/dev/null || return 0

@@ -303,8 +303,8 @@ sheet_gate() {
   np "$1" ptask "$2" --agent tag --add "$4" "${rm[@]}" "$3" </dev/null >/dev/null 2>&1
 }
 
-# route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names: route_rows
-# over a fresh report. Each pass runs route_rows over its own record (exits_pass).
+# route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names, and each
+# open item's unlinked story row linked to it: route_rows over a fresh report. Each pass runs route_rows over its own record (exits_pass).
 cmd_route() {
   local dry='' f out rc=0
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-dispatch route [--dry-run]"; return 2 ;; esac
@@ -331,7 +331,8 @@ exits_pass() {
   return "$rc"
 }
 
-# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record
+# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record, and
+# each live one's link
 # (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
 # (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
@@ -343,11 +344,11 @@ exits_pass() {
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
-# DISPATCH_EXIT_MAX moves a run (0 is no cap), but a project line is never split (exit_capped): the `project` rows of a
+# DISPATCH_EXIT_MAX moves a run (0 is no cap), a link not counted (its own `linked N` line), but a project line is never split (exit_capped): the `project` rows of a
 # project gather in proj_ids and go on one line once the loop has them all (project_lines). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json moved=0
+  local dry='' board rows mv prof p id gate rec item gated why raw g c to end dead_json copy_json out moved=0 linked=0
   local -a untag dead_ids
   local -A sheet_of=() copy_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
@@ -358,7 +359,7 @@ route_rows() {
   while IFS=$'\x1f' read -r mv prof p id gate rec item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
+    [ "$mv" = link ] || ! exit_capped "$mv" "${proj_ids[$prof/$p]:-}" "$moved" || continue
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in
@@ -382,8 +383,9 @@ route_rows() {
         done
         np "$prof" ptask "$p" --agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
       link)
-        agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
-          { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;
+        out=$(agent-queue link "$item" "$p:$id" ${prof:+"profile=$prof"} --free </dev/null 2>&1) ||
+          { say "route: $p agent row $id names queue item $item, which has no row, but would not link ($(tail -n 1 <<<"$out"))"; continue; }
+        logline "route: link $p agent row $id to queue item $item"; linked=$(( linked + 1 )); continue ;;
       project) proj_ids[$prof/$p]+=" $id" proj_why[$prof/$p]=$why moved=$(( moved + 1 )); continue ;;
     esac
     logline "route: $mv $p agent row $id ($why)"
@@ -391,27 +393,30 @@ route_rows() {
   done <<<"$rows"
   project_lines "$board"
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
+  [ -n "$dry" ] || [ "$linked" = 0 ] || say "linked $linked story row(s) to their queue item"
   return 0
 }
 
 # route_records <board json> <row-state json file> -> route_rows' input, one row a line, fields split by \x1f: move,
 # profile, project, id, gate, rec (the line's recommendation, ar-7830), item, gated (an open row gates #after/ on it), why, and the row's raw text,
-# for each open agent row of <board json> with no live owner and a move route_rows takes.
+# for each open agent row of <board json> with no live owner and a move route_rows takes, and each live one carrying a link
+# (a live row has no why, so a link's says what it links).
 route_records() {
   jq -r --slurpfile b <(printf '%s\n' "$1") '
     ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
+    | .rows[]? | select(((.live | not) or .move == "link") and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (.rec // "-"), (.item // "-"), (if $gated[.key] then "1" else "-" end),
-       (.why | gsub("[\t\n\u001f]"; " ")), $row.raw] | join("\u001f")' "$2"
+       (if .move == "link" and (.why // "") == "" then "the story row of open item \(.item), which has no row" else .why // "" end | gsub("[\t\n\u001f]"; " ")),
+       $row.raw] | join("\u001f")' "$2"
 }
 
 # exit_capped <move> <ids of its project on this run's line> <moves so far> -- rc 0 when DISPATCH_EXIT_MAX stops this
-# move (0 is no cap); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
+# move (0 is no cap; a link, one queue write, is never capped or counted); a project with a row on this run's line takes the rest of its rows past it: one project, one line.
 exit_capped() {
   [ "$1" != project ] || [ -z "$2" ] || return 1
   [ "$DISPATCH_EXIT_MAX" != 0 ] && [ "$3" -ge "$DISPATCH_EXIT_MAX" ]

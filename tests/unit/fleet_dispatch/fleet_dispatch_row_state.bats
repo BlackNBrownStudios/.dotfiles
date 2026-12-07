@@ -570,27 +570,66 @@ lab_states() {
   assert_failure
 }
 
-@test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run and the next takes the rest (ar-7563)" {
+@test "route: an open item's story row is linked to it; DISPATCH_EXIT_MAX caps a run's other moves, never a link, and the next takes the rest (ar-7563, ar-6518)" {
   route_board
   row game agent gx-8 "- [ ] row gx-8 $T <!-- id:gx-8 -->"
   : > "$NOTES_FIXTURE/board.rows"
-  for k in gm-1 gr-1 gx-8; do board_row game agent "$k" '[]' '[]'; done
+  for k in gm-1 gr-1 gr-2 gx-8; do board_row game agent "$k" '[]' '[]'; done
   jq -c 'if .id == "gx-8" then .details = ["item: game-phase-2"] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   skipv gx-8 needs-person
   agent-queue add --project game --slug game-phase-2 "phase 2" >/dev/null
   [ -z "$(agent-queue show game-phase-2 --json | jq -r '.row // empty')" ] || agent-queue set game-phase-2 row= >/dev/null
   run cmd_route --dry-run
-  assert_output $'shape\tgame\tgr-1\tjudge: bundle: r\nlink\tgame\tgx-8\tthe story row of open item game-phase-2, which has no row'
+  assert_output $'sheet\tgame\tgr-2\tjudge: needs-person: r (physical)\nshape\tgame\tgr-1\tjudge: bundle: r\nlink\tgame\tgx-8\tthe story row of open item game-phase-2, which has no row'
   DISPATCH_EXIT_MAX=1 run cmd_route
-  assert_output --partial 'routed 1 unowned row(s) to their owner'
-  [ -n "$(qitem queued gr-1)" ] || fail "gr-1 not shaped"
-  assert_equal "$(agent-queue show game-phase-2 --json | jq -r '.row // ""')" ''
-  run cmd_route
-  assert_output --partial 'routed 1 unowned row(s) to their owner'
+  assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  assert_line 'fleet-dispatch: linked 1 story row(s) to their queue item'
   assert_equal "$(agent-queue show game-phase-2 --json | jq -r .row)" game:gx-8
+  [ -z "$(qitem queued gr-1)" ] || fail "the capped run took gr-1 too"
+  run cmd_route
+  assert_output 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  [ -n "$(qitem queued gr-1)" ] || fail "gr-1 not shaped"
   # NEGATIVE CONTROL: the story row goes to no sheet, though its skip alone would send it there
   run grep -E 'lane human .*gx-8' "$NOTES_FIXTURE/calls.log"
   assert_failure
+}
+
+@test "route: a story row of an open row-less item is linked in any state; each keeps its state, a gate move runs first, a doing row stays (ar-6518)" {
+  route_board
+  row game agent gs-1 "- [ ] fix(game): a ready story row $T <!-- id:gs-1 -->"
+  row game agent gs-2 "- [ ] fix(game): a row a live item already holds $T <!-- id:gs-2 -->"
+  row game agent gs-3 "- [ ] fix(game): a gated story row $T #after/gm-1 <!-- id:gs-3 -->"
+  row game agent gs-4 "- [ ] fix(game): after the ready story row $T #after/gs-1 <!-- id:gs-4 -->"
+  row game agent gs-5 "- [/] fix(game): a doing story row $T <!-- id:gs-5 -->"
+  row game agent ge-6 "- [ ] epic(game): an epic story row $T <!-- id:ge-6 -->"
+  : > "$NOTES_FIXTURE/board.rows"
+  for k in gm-1 gs-1 gs-2 gr-3 gs-5 ge-6; do board_row game agent "$k" '[]' '[]'; done
+  board_row game agent gs-3 '["after/gm-1"]' '[]'; board_row game agent gs-4 '["after/gs-1"]' '[]'
+  jq -c 'if .id == "gs-1" then .details = ["item: game-soak-2"] elif .id == "gs-2" then .details = ["item: game-drill-3"]
+    elif .id == "gs-3" then .details = ["item: game-gated-4"] elif .id == "gr-3" then .details = ["item: game-waits-5"]
+    elif .id == "gs-5" then .details = ["item: game-doing-6"] | .state = "doing"
+    elif .id == "ge-6" then .details = ["item: game-epic-7"] | .type = "epic" else . end' \
+    "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
+  for s in game-soak-2 game-drill-3 game-gated-4 game-waits-5 game-doing-6 game-epic-7 game-holder; do
+    agent-queue add --project game --slug "$s" "$s" >/dev/null
+    [ -z "$(agent-queue show "$s" --json | jq -r '.row // empty')" ] || agent-queue set "$s" row= >/dev/null
+  done
+  agent-queue set game-holder row=game:gs-2 >/dev/null
+  run moves_of gm-1 gs-1 gs-2 gs-3 gs-4 gr-3 gs-5 ge-6
+  assert_output $'ge-6 human false link\ngm-1 ready true -\ngr-3 waits false gate\ngs-1 ready true link\ngs-2 started true -\ngs-3 waits true link\ngs-4 waits true -\ngs-5 started false -'
+  # A live row has no why of its own; its link line says what it links.
+  run cmd_route --dry-run
+  assert_line $'link\tgame\tgs-1\tthe story row of open item game-soak-2, which has no row'
+  run cmd_route
+  assert_line 'fleet-dispatch: routed 1 unowned row(s) to their owner'
+  assert_line 'fleet-dispatch: linked 3 story row(s) to their queue item'
+  assert_equal "$(agent-queue show game-soak-2 --json | jq -r .row)" game:gs-1
+  assert_equal "$(agent-queue show game-gated-4 --json | jq -r .row)" game:gs-3
+  # A row no route moves (the epic, held for the human) keeps its state and why and only carries the link.
+  assert_equal "$(agent-queue show game-epic-7 --json | jq -r .row)" game:ge-6
+  # NEGATIVE CONTROL: a row a live item names stays that item's, though its item: line names another; the row with a
+  # gate move and the doing row are not linked this pass.
+  for s in game-drill-3 game-waits-5 game-doing-6; do assert_equal "$(agent-queue show "$s" --json | jq -r '.row // ""')" ''; done
 }
 
 @test "route: a dead #after/ gate (its row dropped or never filed) comes off and the row is judged again; an open target keeps its gate (plan mighty-dawn P13, ar-7842)" {

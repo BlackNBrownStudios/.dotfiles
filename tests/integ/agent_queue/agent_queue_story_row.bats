@@ -298,6 +298,29 @@ notes --profile work ptask level run lv-8'
   assert_output 0
 }
 
+@test "link --free (route) refuses a row another active item works; plain link (agent-land's Task: line) still takes it; no profile argument links (ar-6518)" {
+  story_notes
+  "$AQ" add --project level --from canary --tags canary --running --slug holder "check(canary): holder" >/dev/null
+  "$AQ" link holder level:lv-2 profile=bnb >/dev/null
+  "$AQ" add --project level --from canary --tags canary --running --slug late "check(canary): late" >/dev/null
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" link late level:lv-2 profile=bnb --free
+  assert_failure
+  assert_output --partial 'row level:lv-2 is worked by active item holder, not linked to late'
+  [ -z "$(field "$(item running late)" row)" ]
+  run grep -c ' ptask ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+  # A PR's Task: line names its row on purpose, so agent-land's plain link takes it as before.
+  "$AQ" add --project level --from canary --tags canary --running --slug lander "check(canary): lander" >/dev/null
+  run "$AQ" link lander level:lv-2 profile=bnb
+  assert_success
+  [ "$(field "$(item running lander)" row)" = level:lv-2 ]
+  # A row of the default profile: route passes no profile= at all, never an empty one.
+  run "$AQ" link late level:lv-7 --free
+  assert_success
+  [ "$(field "$(item running late)" row)" = level:lv-7 ]
+}
+
 @test "an item closed ok with no PR closes its row on the item; one with a PR leaves it to agent-land" {
   story_notes
   "$AQ" add --project game --epic lv-3 --slug menus "feat(menu): live main menus" >/dev/null

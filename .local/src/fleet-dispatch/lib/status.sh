@@ -257,10 +257,9 @@ unowned_streak() {
 # ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: a row behind a gate `agent-queue gate`
 # calls dead (load_gates: an #ask/ cancelled, gone or answered with another option, an #after/ whose why names the gate
 # it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
-# route's ungate) that was unowned in the record before ($ROW_STATE_PREV)
-# too, when route had room to take every move of that record (no promote hold, and no more moves than
-# DISPATCH_EXIT_MAX), so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is
-# a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
+# route's ungate) that was unowned in the record before ($ROW_STATE_PREV) too, when route had room to take that move
+# (no promote hold, and for any move but a link, which is never capped, no more capped moves than DISPATCH_EXIT_MAX),
+# so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
 # record. On 2026-11-07 trader's Kalshi phases sat behind cancelled ask ybXZIM and nothing named them.
 stuck_rows() {
   local room=1
@@ -268,9 +267,10 @@ stuck_rows() {
   ! stage_held promote >/dev/null || room=''   # route_rows does not run while promote is held (exits_pass)
   jq -r --slurpfile prev <(cat "$ROW_STATE_PREV" 2>/dev/null || echo '{}') --arg room "$room" --argjson max "${DISPATCH_EXIT_MAX:-0}" '
     ($prev[0].rows // [] | map(select((.live | not) and .move != null))) as $pm
-    | ($room != "" and ($max == 0 or ($pm | length) <= $max)) as $tried
+    | ($room != "" and ($max == 0 or ($pm | map(select(.move != "link")) | length) <= $max)) as $tried
     | ($pm | map({key: "\(.project)\t\(.key)", value: true}) | from_entries) as $was
-    | .rows[]? | select((.live | not) and ((.why | contains(" never clears: ")) or (.move != null and $tried and $was["\(.project)\t\(.key)"])))
+    | .rows[]? | select((.live | not) and ((.why | contains(" never clears: "))
+        or (.move != null and ($tried or (.move == "link" and $room != "")) and $was["\(.project)\t\(.key)"])))
     | "\(.key) (\(.project), \(.state)): \(.why)"' "$ROW_STATE" 2>/dev/null
   return 0
 }
@@ -450,8 +450,13 @@ cmd_requested_stalled() {
 # word, a kind off, no worker takes it) goes to the human by to_sheet; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
-# item's unlinked story row (its last `item: <slug>` line, $story) is linked to it in place (story, ar-7563). A row
+# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved. An open row that is an
+# open item's unlinked story row (its last `item: <slug>` line, $story), and that no live item names, is linked to it
+# in place in any state, since until then that line is the only link and a rebrief or a drop loses it (ar-7563,
+# ar-6518). It keeps its state and why and only carries the move, so a link that fails never takes a live row off
+# dispatch or hides why a dead one is held; a shape or sheet row reads story instead, so it is neither shaped nor
+# sheeted, and a gate, ungate or project move runs first, the link following on a later pass. A doing row keeps its
+# state (route moves open rows only). A row
 # fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
 # gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
 # leave on a decision sheet, plan naur P4) is the human's and live; an #rbw/ gate is asked when an open
@@ -582,9 +587,10 @@ def row_state:
       st("waits"; "the queue item on its area"; true; "an active queue item holds area \(.project | ascii_downcase)/\($r.held_area), and fill starts one row an area")
     else st("ready"; "dispatch"; true; "") end
   | (last($row.details[]? | select(startswith("item: ")) | ltrimstr("item: ")) // "") as $item
-  | if (.move // "" | IN("shape", "sheet")) and $sl[$item] then
-      st("story"; "its queue item, by a link"; false; "the story row of open item \($item), which has no row") + {move: "link", item: $item}
-    else . end
+  | if $row.state != "open" or ($sl[$item] | not) or $l[$k] then .
+    elif .move == null then . + {move: "link", item: $item}
+    elif .move | IN("shape", "sheet") | not then .
+    else st("story"; "its queue item, by a link"; false; "the story row of open item \($item), which has no row") + {move: "link", item: $item} end
   | {project: $row.project, key: $id, profile: ($row.profile // "")} + .;
 def chain:
   (reduce .[] as $x ({}; .[$x.key] = $x)) as $by
