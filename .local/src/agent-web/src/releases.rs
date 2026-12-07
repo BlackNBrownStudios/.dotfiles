@@ -11,6 +11,7 @@ use crate::infra::ViewQuery;
 use axum::extract::Query as UrlQuery;
 use axum::http::{header, StatusCode};
 use axum::response::{IntoResponse, Response};
+use hub_core::app_status::AppStatus;
 use hub_core::queue::Item;
 use hub_core::releases::{self, App, Releases};
 use hub_core::session_actions::{Runner, System};
@@ -358,41 +359,41 @@ fn version_json(page: &hub_core::version_page::Page, errors: &[String], q: &View
     body.to_string()
 }
 
-/// An app's status page (`Pages::app`'s kept JSON) with its incidents as a table under the view
-/// `q` asks for; a kept read whose incidents do not parse says so in its errors.
-pub fn app_page(kept: String, q: &ViewQuery) -> String {
-    let Ok(Value::Object(mut o)) = serde_json::from_str::<Value>(&kept) else {
-        return kept;
-    };
-    let read = serde_json::from_value::<Vec<hub_core::app_status::Incident>>(
-        o.remove("incidents").unwrap_or(Value::Array(Vec::new())),
-    );
-    let incidents = read.unwrap_or_else(|e| {
-        if let Some(errs) = o.get_mut("errors").and_then(Value::as_array_mut) {
-            errs.push(format!("incidents: {e}").into());
-        }
-        Vec::new()
-    });
-    o.insert(
-        "tables".into(),
-        json!({ "incidents": table_of(&incidents, q, "incidents") }),
-    );
-    Value::Object(o).to_string()
+/// An app's status page (`hub_core::app_status`) with its incidents as the `incidents` table under
+/// the view the page's `ri` keys ask for, sent once.
+pub fn app_page(p: &AppStatus, q: &ViewQuery) -> String {
+    let mut v = serde_json::to_value(p).unwrap_or_else(|e| json!({ "errors": [e.to_string()] }));
+    if let Some(o) = v.as_object_mut() {
+        o.remove("incidents");
+        o.insert(
+            "tables".into(),
+            json!({ "incidents": table_of(&p.incidents, q, "incidents") }),
+        );
+    }
+    v.to_string()
 }
 
-impl crate::infra::Pages {
-    /// `#releases/apps/<app>`'s read (`hub_core::app_status`): release-state and eight
-    /// VictoriaMetrics queries, so it is kept `CACHE_SECS` like a machine's page.
-    pub async fn app(&self, app: String) -> Result<String, (StatusCode, String)> {
+/// `#releases/apps/<app>`'s read (`hub_core::app_status`): release-state and eight
+/// VictoriaMetrics queries, so the app last asked for is kept `APP_PAGE_SECS`, like a machine's
+/// page, and each request draws its own view of it.
+pub struct AppPages(ReadCache<AppStatus, APP_PAGE_SECS, String>);
+const APP_PAGE_SECS: u64 = 30;
+
+impl AppPages {
+    pub const fn new(name: &'static str) -> Self {
+        Self(ReadCache::new(name))
+    }
+
+    pub async fn app(&self, app: String) -> Result<Arc<AppStatus>, (StatusCode, String)> {
         let a = app.clone();
-        self.get(app, async move {
+        let read = async move {
             let now = hub_core::jobs::now();
-            move || {
-                hub_core::app_status::read(&System, &a, now)
-                    .and_then(|p| serde_json::to_string(&p).map_err(|e| e.to_string()))
-            }
-        })
-        .await
+            crate::cache::off(move || hub_core::app_status::read(&System, &a, now))
+                .await
+                .map_err(|e| (StatusCode::INTERNAL_SERVER_ERROR, e))?
+                .map_err(|e| (StatusCode::NOT_FOUND, e))
+        };
+        self.0.get(app, read).await
     }
 }
 
@@ -602,15 +603,29 @@ mod tests {
 
     #[test]
     fn an_app_status_page_sends_its_incidents_as_a_table_under_ri() {
-        let kept = json!({
-            "errors": [],
-            "incidents": [
-                { "check": "home", "from": 10, "to": null, "fails": 3, "text": "503" },
-                { "check": "api", "from": 5, "to": 8, "fails": 1, "text": "timeout" },
-            ],
-        })
-        .to_string();
-        let v: Value = serde_json::from_str(&app_page(kept, &view(&[("ris", "ongoing")]))).unwrap();
+        use hub_core::app_status::Incident;
+        let inc = |check: &str, from: i64, to: Option<i64>| Incident {
+            check: check.into(),
+            from,
+            to,
+            fails: 1,
+            text: String::new(),
+        };
+        let p = AppStatus {
+            app: "home".into(),
+            groups: vec![],
+            unchecked: vec![],
+            banner: String::new(),
+            level: hub_core::releases::Level::Ok,
+            newest: None,
+            context: vec![],
+            checks: vec![],
+            incidents: vec![inc("home", 10, None), inc("api", 5, Some(8))],
+            monitor: None,
+            errors: vec![],
+            at: 0,
+        };
+        let v: Value = serde_json::from_str(&app_page(&p, &view(&[("ris", "ongoing")]))).unwrap();
         assert!(
             v.get("incidents").is_none(),
             "the incidents ride once, in the table"
@@ -618,15 +633,7 @@ mod tests {
         let t = &v["tables"]["incidents"];
         assert_eq!(t["rows"].as_array().unwrap().len(), 1);
         assert_eq!(t["rows"][0]["check"], "home");
-        let bad = app_page(
-            json!({ "errors": [], "incidents": "x" }).to_string(),
-            &ViewQuery::new(),
-        );
-        let v: Value = serde_json::from_str(&bad).unwrap();
-        assert!(
-            v["errors"][0].as_str().unwrap().starts_with("incidents:"),
-            "{v}"
-        );
+        assert_eq!(v["app"], "home", "the page's own fields stay");
     }
 
     #[test]

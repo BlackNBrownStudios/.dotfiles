@@ -13,7 +13,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::kube_proxy::label;
 use crate::links::{Kind, Link};
@@ -63,7 +63,7 @@ pub struct Day {
 }
 
 /// A stretch a check was down: from its first failed result until 2 good ones in a row.
-#[derive(Serialize, Deserialize, Debug, Clone, PartialEq)]
+#[derive(Serialize, Debug, Clone, PartialEq)]
 pub struct Incident {
     pub check: String,
     pub from: i64,
