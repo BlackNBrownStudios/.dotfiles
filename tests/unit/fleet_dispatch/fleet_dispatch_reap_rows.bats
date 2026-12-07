@@ -457,6 +457,12 @@ rerun_item() {
   sheet_doc sheet6 'game start' '- game (project, start or inbox, no recommendation): rows gq-1: no lab stage'
   sheet_doc sheet4 'recs' '- game (project, start or inbox, no recommendation): rows gq-2: no lab stage'
   sheet_doc sheet3 'game drop' '- game (project, start or inbox, no recommendation): rows gq-3: no lab stage'
+  # a started project row (bare gate) on a sheet since cancelled: no line of its own, so it goes back to route
+  printf '%s\n' 'id: sheet2' 'status: cancelled' 'kind: approval' 'closed_reason: stale' \
+    'question: Decision sheet: start, move to your sheet, or leave each game agent row below?' \
+    'context: Decision sheet terms: pick one. Lines: - game (project, start or inbox, no recommendation): rows gq-4: no lab stage' \
+    'options: recs|start-all|sheet-all|leave-all' > "$d/sheet2.md"
+  row game agent gq-4 "- [ ] fix(game): started then cancelled $T #ask/sheet2 <!-- id:gq-4 -->"
   for k in 1 2; do row game agent "gp-$k" "- [ ] fix(game): project row $k $T #ask/sheet7/project <!-- id:gp-$k -->"; done
   row game agent gm-1 "- [ ] fix(game): its own line $T #ask/sheet7/line <!-- id:gm-1 -->"
   row game agent gq-1 "- [ ] fix(game): started project $T #ask/sheet6/project <!-- id:gq-1 -->"
@@ -481,6 +487,7 @@ rerun_item() {
   # off, and the next route puts the row on its project's line again; neither row is dropped
   grep -q '^- \[ \] fix(game): recs only #worker/fleet #tier/1 <!-- id:gq-2 -->' <<<"$rows" || fail "$rows"
   grep -q '^- \[ \] fix(game): project drop #worker/fleet #tier/1 <!-- id:gq-3 -->' <<<"$rows" || fail "$rows"
+  grep -q '^- \[ \] fix(game): started then cancelled #worker/fleet #tier/1 <!-- id:gq-4 -->' <<<"$rows" || fail "$rows"
   # NEGATIVE CONTROL: inbox is a project line's word alone, so gm-1's own line goes on the next sheet, rec kept, never unfiled
   run grep -c '(was gm-1)' "$NOTES_FIXTURE/inbox.game"
   assert_output 0

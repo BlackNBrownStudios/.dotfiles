@@ -307,7 +307,7 @@ load 'common'
   run "$AQ" gate --json ask/o1/line
   assert_equal "$(jq -r .state <<<"$output")" dead
   # Only a sheet's words: an ask that offers project, or offers no options, releases on an answer naming it.
-  printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: project|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
+  printf 'id: o2\nstatus: answered\nanswer: project\nanswered_by: human\noptions: Project: start it|skip\n' > "$AGENT_ASK_ROOT/game/o2.md"
   run "$AQ" gate --json ask/o2/project
   assert_equal "$(jq -r .state <<<"$output")" clear
   run "$AQ" gate --json ask/o2/skip

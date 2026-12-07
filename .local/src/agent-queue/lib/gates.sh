@@ -660,7 +660,7 @@ ask_pending() {
   # opening "project ..." or "line ..." included: answered, it reads dead and fleet-dispatch settle_sheet_line settles it.
   # Only on an ask whose options leave the word out, as a sheet's do: one that offers it, or offers none, matches as any want.
   case "${want,,}" in line | project)
-    o="$(ask_options "$id" | tr '[:upper:]' '[:lower:]')"
+    o="$(ask_options "$id" | awk '{ o = tolower($1); sub(/[.,;:!]$/, "", o); print o }')"
     [ -z "$o" ] || grep -qxF -- "${want,,}" <<<"$o" || { echo "answered ${ans:-nothing}, not $want"; return; } ;;
   esac
   case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac

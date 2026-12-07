@@ -262,14 +262,17 @@ settle_sheet_line() {
 # A project line goes whole: its gate comes off, and the next route puts the project's rows on one line again.
 sheet_rejoin() {
   local re rec=leave ctx
-  if [[ $4 == */project ]]; then
+  ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
+  re="(^| )- $3 \\((start|sheet|leave)([^)]*)\\)"
+  # A started project row carries the bare #ask/<sheet>: with no line of its own on a sheet that has its project's
+  # line, it goes back to route as a /project row does, never onto a row line that recommends leave.
+  if [[ $4 == */project ]] || { ! [[ $ctx =~ $re ]] && [[ $ctx == *"- $2 (project"* ]]; }; then
     np "$1" ptask "$2" --agent tag --remove "$4" "$3" </dev/null >/dev/null 2>&1 ||
       { say "settle_answered_gates: could not take #$4 off $2 row $3, so it stays off the next sheet ($7)"; return 0; }
     logline "decision sheet $5: $2 row $3 -> its project's line on the next sheet ($7)"
     return 0
   fi
-  ctx=$(sed -n '/^context: */{s///p;q;}' <<<"$6")
-  re="(^| )- $3 \\((start|sheet|leave)([^)]*)\\)"; [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
+  [[ $ctx =~ $re ]] && rec="${BASH_REMATCH[2]}${BASH_REMATCH[3]}"
   if sheet_join "$1" "$2" "$3" "$rec" "$7" "$8" "$4"; then
     logline "decision sheet $5: $2 row $3 -> the next sheet ($7)"
   else
