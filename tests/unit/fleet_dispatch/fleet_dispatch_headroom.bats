@@ -40,7 +40,7 @@ load 'main'
   refute_output --partial 'gm-9'
 }
 
-@test "starved names a board row gated #after a row that does not exist, and not one gated on an open row (ar-4017)" {
+@test "a board row gated #after a row that does not exist or was dropped is route's ungate, not starved's at once; one on an open row is neither (ar-4017, ar-7842)" {
   project game beta "$SANDBOX/repos/game"
   row game agent gm-1 "- [ ] feat(game): the base $T <!-- id:gm-1 -->"
   row game agent gm-2 "- [ ] feat(game): waits on the base $T #after/gm-1 <!-- id:gm-2 -->"
@@ -49,17 +49,22 @@ load 'main'
   row game agent gm-4 "- [ ] feat(game): waits on a dropped row $T #after/gm-5 <!-- id:gm-4 -->"
   echo "$(( $(nproc) * 2 )).00 1 1 1/1 1" > "$DISPATCH_LOADAVG"
   kpi_bar 99; run row_state_write; assert_success
+  run cmd_route --dry-run
+  assert_line --regexp $'^ungate\tgame\tgm-3\t#after/gm-404 waits on a row dropped or never filed: '
+  assert_line --regexp $'^ungate\tgame\tgm-4\t#after/gm-5 waits on a row dropped or never filed: '
+  refute_output --partial 'gm-2'
+  # route has a move for them, so starved does not page them on the first record
   run cmd_starved
-  assert_failure
-  assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
-  assert_output --partial 'gm-3 (game, waits): #after/gm-404 never clears: after gm-404: no board row has that id'
-  assert_output --partial 'gm-4 (game, waits): #after/gm-5 never clears: after gm-5: that row was dropped'
+  assert_success
+  refute_output --partial 'gm-3 ('
+  refute_output --partial 'gm-4 ('
   refute_output --partial 'gm-2 ('
 }
 
 @test "starved ends its evidence on the dead gate it trips on, after a dry trainee pool's line and the held-by-load line (ar-5747)" {
   project game beta "$SANDBOX/repos/game"
-  row game agent gm-3 "- [ ] feat(game): waits on a mistyped ask gate $T #after/ask-Zz9 <!-- id:gm-3 -->"
+  # a date written as #after/ is dead with a fix its why names, so route has no move for it and it trips at once
+  row game agent gm-3 "- [ ] feat(game): waits on a date written as a row $T #after/2026-11-23 <!-- id:gm-3 -->"
   mkdir -p "$(dirname "$TRAINEE_DRY")"
   printf 'gotrain\t%s\n' "$(( $(date +%s) - DISPATCH_STARVED_MIN * 60 - 60 ))" > "$TRAINEE_DRY"
   # Held by load, the pass prints its held line too; triage files a red under the evidence's last
@@ -69,9 +74,9 @@ load 'main'
   run cmd_starved
   assert_failure
   assert_output --partial 'trainee pool dry since '
-  assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/ask-Zz9 never clears: after ask-Zz9: no board row has that id'
+  assert_equal "${lines[-1]}" '  gm-3 (game, waits): #after/2026-11-23 never clears: after 2026-11-23: no board row has that id; a date is an at gate: #at/2026-11-23/HHMM'
   # Negative control: with the gate gone (and the next pass's record), the dry pool alone trips nothing.
-  notes ptask game --agent tag --remove after/ask-Zz9 gm-3
+  notes ptask game --agent tag --remove after/2026-11-23 gm-3
   run row_state_write; assert_success
   run cmd_starved
   assert_success

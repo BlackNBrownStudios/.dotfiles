@@ -252,9 +252,11 @@ sheet_rejoin() {
 }
 
 # settle_other_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
-# no decision sheet, its gate still dead: a skip drops the row, any other answer puts it on the sheet.
+# no decision sheet, its gate still dead: the human's skip drops the row, any other answer puts it on the sheet. A
+# skip from the judge, an agent or a hold is no drop: only the human drops a row (P15, ar-7844), so it goes on the
+# sheet with the rest, the skip as its why.
 settle_other_answer() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans who why skip pick i
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans by who why skip pick i
   local -a os ns
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
   skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
@@ -274,9 +276,10 @@ settle_other_answer() {
   fi
   # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
   ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
-  who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
+  # Unset is the human, as the judge reads it (agent-ask judge.sh).
+  by=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$by" in ''|human) who="the human" by=human ;; *) who="the $by" ;; esac
   why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
-  if [ -n "$skip" ]; then
+  if [ -n "$skip" ] && [ "$by" = human ]; then
     if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
       logline "dropped $p row $id: $why"
     else
@@ -284,8 +287,9 @@ settle_other_answer() {
     fi
     return 0
   fi
-  # Any other answer is no start and no drop: the row joins its board's decision sheet, recommended leave, its
-  # dead gate off in the same write, so the human decides it with the rest (plan naur P4: no unfile on an answer).
+  # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet,
+  # recommended leave, its dead gate off in the same write, so the human decides it with the rest (plan naur P4: no
+  # unfile on an answer).
   if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
     logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
   else
@@ -374,8 +378,26 @@ dup_chain() {
     | if $d == null or ($d | IN($seen[])) then empty else hop($d; $seen + [$d]) end); hop($id; [$id])' <<<"$1"
 }
 
-# moved_copy <dead row id> <gated row id> -> sets end and to (follow_moved_gates' locals, read with its COPY,
-# copy_json, board and dead_json): end is the first row of the dead row's dup chain (dup_chain), from that
+# moved_copies_load <dead row id>... -- what moved_copy reads, set in the caller's locals: dead_json (dead_rows), copy_of (each
+# dead row's copies its drop names: "on the <sheet> sheet as <id>", or the list after "moved:") and copy_json (those
+# copies read by id). rc 1 when a read fails: an empty read would look like a closed copy, so the caller moves nothing.
+moved_copies_load() {
+  local old to c
+  local -a ids=()
+  dead_json=$(dead_rows "$@") || return 1
+  while IFS=$'\t' read -r old to; do
+    copy_of[$old]=$to
+    for c in $to; do ids+=(--id "$c"); done
+  done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
+    | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
+       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
+    | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
+  copy_json='{}'
+  [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 1
+}
+
+# moved_copy <dead row id> <gated row id> -> sets end and to (its caller's locals, read with the copy_of, copy_json and
+# dead_json moved_copies_load set and the caller's open board): end is the first row of the dead row's dup chain (dup_chain), from that
 # row itself, whose drop names a copy or that an open human row names "(agent row <end>)", and to the open
 # rows its work went to; to is empty when no row of the chain names one or every copy its drop names closed.
 moved_copy() {
@@ -383,8 +405,8 @@ moved_copy() {
   to='' end=$1
   for n in $(dup_chain "$dead_json" "$1"); do
     end=$n
-    if [ -n "${COPY[$n]:-}" ]; then
-      to=$(jq -r --arg c "${COPY[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
+    if [ -n "${copy_of[$n]:-}" ]; then
+      to=$(jq -r --arg c "${copy_of[$n]}" --arg self "$2" '($c | split(" ")) as $cs | [.rows[]?
         | select(($self | IN($cs[]) | not) and .id != null and (.id | IN($cs[])) and (.state | IN("open", "doing"))) | .id]
         | unique | join(" ")' <<<"$copy_json")
       return 0
@@ -414,15 +436,16 @@ moved_copy() {
 # the named parts follows none, so split siblings never wait on each other. A row dropped before its
 # drop named the copy is found by the open board's text. A dead row dup-closed into another is read
 # through its dup closes (dead_rows), each row of the chain in turn, itself first (moved_copy).
-# A dead gate with no such row, or whose copies have all closed (whatever their marker), or that moved
-# to a file ("moved: improvements.md"), stays for starved (stuck_rows) and a person. Why: on 2026-11-22 ucp-2693
+# An agent row's dead gate with no such row, or whose copies have all closed (whatever their marker), or that
+# moved to a file ("moved: improvements.md"), is route's: row_state gives the row the move ungate, and route_rows
+# takes the gate off, or follows a copy found since, as here (plan mighty-dawn P13, ar-7842); a human row's stays for the human. Why: on 2026-11-22 ucp-2693
 # and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
 # queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
 # four agent rows waited on the dropped originals (ar-5747).
 follow_moved_gates() {
   local board prof p lane id t g old to c end dead_json copy_json
-  local -a lf adds ids=() want=()
-  local -A COPY=()
+  local -a lf adds want=()
+  local -A copy_of=()
   load_gates
   [ -z "$GATES_FAILED" ] || return 0
   board=$(notes board --json 2>/dev/null) || return 0
@@ -430,18 +453,7 @@ follow_moved_gates() {
     [[ $g == after/?* ]] && [ "${GATE_ST[$g]}" = dead ] && want+=("${g#after/}")
   done
   [ ${#want[@]} -gt 0 ] || return 0
-  dead_json=$(dead_rows "${want[@]}") || return 0
-  ids=()
-  while IFS=$'\t' read -r old to; do
-    COPY[$old]=$to
-    for c in $to; do ids+=(--id "$c"); done
-  done < <(jq -r '.rows[]? | select(.id != null) | .id as $i | (.marker // "") as $m
-    | [($m | capture("dropped: on the [^:]* sheet as (?<c>[A-Za-z0-9_-]+):") | .c),
-       ($m | capture("dropped: moved: (?:(?:agent|human) )?rows? (?<r>[a-z]{2,4}-[0-9]+(?:(?:, ?| and )[a-z]{2,4}-[0-9]+)*)") | .r | scan("[a-z]{2,4}-[0-9]+"))]
-    | select(length > 0) | [$i, join(" ")] | @tsv' <<<"$dead_json")
-  # A read that fails moves nothing this pass, as the open board's does: an empty read would look like a closed copy.
-  copy_json='{}'
-  [ ${#ids[@]} -eq 0 ] || copy_json=$(notes board --json "${ids[@]}" 2>/dev/null) || return 0
+  moved_copies_load "${want[@]}" || return 0
   while IFS=$'\x1f' read -r prof p lane id t; do
     for g in $t; do
       [[ $g == after/?* ]] && [ "${GATE_ST[$g]:-}" = dead ] || continue

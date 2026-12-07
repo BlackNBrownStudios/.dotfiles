@@ -2,7 +2,7 @@
 # fleet-dispatch row-state: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751). Each open agent
 # row gets one state of the contract's table and the owner that moves it, and a row whose owner is not live is unowned
 # and counted in board_unowned_rows. The judge's skip is read raw, by its rule (skip_move), never by an exit stamp. The
-# report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, link), and starved reads
+# report moves nothing; `route` takes the move it gives a row (route_rows: shape, sheet, gate, ungate, link), and starved reads
 # the pass's record of it (stuck_rows).
 # One of the tests/unit/fleet_dispatch/*.bats files; the fixtures and setup they share are in main.bash beside it.
 # shard-seconds: 25 (estimated: ten tests, each a candidates walk of a small board; tests/shard.sh reads it until main's table lists this file)
@@ -89,7 +89,8 @@ contract_board() {
   # A kind the lane turns off, and a row no worker takes for a DISPATCH_T3_SKIP word, go to the human sheet.
   assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
   assert_line '  go-4 (game): human, owner the decision sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
-  assert_line --regexp '^  go-5 \(game\): waits, owner the clearer of its gate: #after/gx-404 never clears: .+ \[unowned\]$'
+  # A gate on a row never filed: route takes it off, and the judge reads the row again (plan mighty-dawn P13).
+  assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work) [unowned]'
   # An #rbw/ gate no ask names joins the decision sheet, whose line puts the secret to the human (mighty-dawn P12).
   assert_line '  go-6 (game): human, owner the decision sheet, by route: no ask puts its secret to the human: infra/key2 not in rbw yet [unowned]'
   assert_line '  go-7 (game): waits, owner the clearer of its gate, by route: judge: waits: waits on gm-1 landing, to be gated #after/gm-1 [unowned]'
@@ -113,7 +114,8 @@ contract_board() {
   assert_line '  shaping, a shaping item, by route: 2 (2 unowned)'
   assert_line '  shaping, the planner: 1'
   assert_line '  started, its queue item: 2 (1 unowned)'
-  assert_line '  waits, the clearer of its gate: 6 (4 unowned)'
+  assert_line '  waits, the clearer of its gate: 5 (3 unowned)'
+  assert_line '  waits, the judge, by route: 1 (1 unowned)'
   assert_line '  waits, the clearer of its gate, by route: 1 (1 unowned)'
   assert_line --index -1 'board_unowned_rows=12'
   run cmd_row_state --json --dry-run
@@ -393,6 +395,43 @@ route_board() {
   assert_failure
 }
 
+@test "route: a dead #after/ gate (its row dropped or never filed) comes off and the row is judged again; an open target keeps its gate (plan mighty-dawn P13, ar-7842)" {
+  kpi_bar 0
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 "- [ ] fix(game): plain and open $T <!-- id:gm-1 -->"
+  row game agent gm-5 "- [ ] fix(game): where gd-2's work went $T <!-- id:gm-5 -->"
+  row game agent gd-1 "- [x] fix(game): not needed $T <!-- id:gd-1 dropped: not needed -->"
+  row game agent gd-2 "- [x] fix(game): split $T <!-- id:gd-2 dropped: moved: agent rows gm-5 -->"
+  row game agent gu-1 "- [ ] fix(game): after a dropped row $T #after/gd-1 <!-- id:gu-1 -->"
+  row game agent gu-2 "- [ ] fix(game): after a row never filed $T #after/gx-404 <!-- id:gu-2 -->"
+  row game agent gu-3 "- [ ] fix(game): after an open row $T #after/gm-1 <!-- id:gu-3 -->"
+  row game agent gu-4 "- [ ] fix(game): after a row whose work moved $T #after/gd-2 <!-- id:gu-4 -->"
+  row game agent gu-5 "- [ ] fix(game): a date for a row $T #after/2026-11-23 <!-- id:gu-5 -->"
+  row game agent gu-6 "- [ ] fix(game): after a dropped and an open row $T #after/gd-1 #after/gm-1 <!-- id:gu-6 -->"
+  run moves_of gu-1 gu-2 gu-3 gu-4 gu-5 gu-6
+  assert_output $'gu-1 waits false ungate\ngu-2 waits false ungate\ngu-3 waits true -\ngu-4 waits false ungate\ngu-5 waits false -\ngu-6 waits false ungate'
+  run cmd_route
+  assert_success
+  assert_output --partial 'routed 4 unowned row(s) to their owner'
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gx-404 gu-2' "$NOTES_FIXTURE/calls.log"
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-6' "$NOTES_FIXTURE/calls.log"
+  # A dropped row whose work moved to an open row: route follows it there, as reap's follow_moved_gates would.
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-2 --add after/gm-5 gu-4' "$NOTES_FIXTURE/calls.log"
+  grep -q 'route: ungate game agent row gu-1 (#after/gd-1 waits on a row dropped or never filed' "$FLEET_DISPATCH_DIR/log.md"
+  # The judge reads each ungated row again: its line changed, so no verdict holds it, and it is ready.
+  run moves_of gu-1 gu-2 gu-4 gu-6
+  assert_output $'gu-1 ready true -\ngu-2 ready true -\ngu-4 waits true -\ngu-6 waits true -'
+  local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
+  grep -q '^- \[ \] fix(game): after a dropped and an open row .*#after/gm-1 <!-- id:gu-6 -->' <<<"$agent"
+  grep -q '#after/gm-5 <!-- id:gu-4 -->' <<<"$agent"
+  # NEGATIVE CONTROL: an open target keeps its gate, and a date's dead gate (its why names the fix) gets no move.
+  grep -q '#after/gm-1 <!-- id:gu-3 -->' <<<"$agent"
+  grep -q '#after/2026-11-23 <!-- id:gu-5 -->' <<<"$agent"
+  run grep -E 'ptask .* (gu-3|gu-5)$' "$NOTES_FIXTURE/calls.log"
+  assert_failure
+}
+
 @test "route: a skip whose rule no route maps, and a row fleet-triage filed by key, carry no move" {
   route_board
   row game agent gk-1 "- [ ] check(watch): board-chain tripped since 2026-11-05, expected: x #high $T <!-- id:gk-1 -->"
@@ -409,11 +448,13 @@ gz-1 skipped none -"
 
 @test "starved: a row whose gate never clears trips at once; a row route could move and did not, on the second record" {
   contract_board
+  # a date written as an #after/ is dead with a fix its why names, so no route takes it off (go-5's gone row is route's)
+  row game agent go-15 "- [ ] fix(game): a date for a row $T #after/2026-11-23 <!-- id:go-15 -->"
   run stuck_rows
   assert_output ''
   run row_state_write; assert_success
   run stuck_rows
-  assert_output --regexp '^go-5 \(game, waits\): #after/gx-404 never clears: '
+  assert_output --regexp '^go-15 \(game, waits\): #after/2026-11-23 never clears: .*a date is an at gate'
   assert_equal "${#lines[@]}" 1
   run starved_side "$output"
   assert_failure
@@ -421,8 +462,9 @@ gz-1 skipped none -"
   # A second record with the same moves unowned: route had a pass to take each and did not.
   run row_state_write; assert_success
   run stuck_rows
-  assert_equal "${#lines[@]}" 7
+  assert_equal "${#lines[@]}" 8
   assert_line 'go-13 (game, shaping): judge: prod-write: writes prod data, and it names no person'
+  assert_line --regexp '^go-5 \(game, waits\): #after/gx-404 waits on a row dropped or never filed: '
   assert_line 'go-7 (game, waits): judge: waits: waits on gm-1 landing, to be gated #after/gm-1'
   # go-6's unasked #rbw/ gate is a sheet move (mighty-dawn P12), so a second record still unowned trips.
   assert_line 'go-6 (game, human): no ask puts its secret to the human: infra/key2 not in rbw yet'
@@ -432,7 +474,7 @@ gz-1 skipped none -"
   # A backlog over DISPATCH_EXIT_MAX, or a promote hold, left route no room to take every move: only the dead gate trips.
   DISPATCH_EXIT_MAX=1 run stuck_rows
   assert_equal "${#lines[@]}" 1
-  assert_line --regexp '^go-5 '
+  assert_line --regexp '^go-15 '
   local held_fn; held_fn=$(declare -f stage_held)
   stage_held() { echo "held: test"; }
   run stuck_rows
