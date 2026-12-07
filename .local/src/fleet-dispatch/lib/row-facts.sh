@@ -483,6 +483,9 @@ queue_areas() {
   return 0
 }
 
+# busy_areas -> queue_areas as the JSON array, lowercased, that ROW_JQ area_held reads as $busy.
+busy_areas() { queue_areas | jq -Rsc 'split("\n") | map(select(length > 0) | ascii_downcase)'; }
+
 # row_lane <profile> <project> <lane> <key> -> the lane the row is on: the one given, else the other
 # board's, said on stderr; exit 1 when it is on neither. A hand start typed without --agent found
 # nothing and was told its open agent row was "no longer open" (2026-11-19).
