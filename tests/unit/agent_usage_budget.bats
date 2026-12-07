@@ -209,6 +209,27 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   [ ! -e "$f" ]
 }
 
+@test "--write under agentctl declares the runner's outcome: WORKED on a write, FAILED when nothing was written" {
+  # agentctl promotes a run that wrote no last-outcome to STALLED, which latches fleet-liveness red.
+  unset BUDGET_JSON
+  export AGENTCTL_NAME=fleet-budget AGENTCTL_STATE_DIR="$HOME/agentctl-state"
+  local o="$AGENTCTL_STATE_DIR/fleet-budget/last-outcome"
+  run "$AU" budget --write
+  assert_success
+  assert_output "wrote $HOME/.agent/budget/budget.json: 0 needs"
+  run cat "$o"
+  assert_output --partial WORKED
+  rm "$BUDGET_LEDGER"
+  run "$AU" budget --write
+  assert_failure
+  run cat "$o"
+  assert_output --partial FAILED
+  # negative control: a read without --write declares nothing
+  rm "$o"
+  run "$AU" budget --json
+  [ ! -e "$o" ]
+}
+
 # aws_budget <type> <time unit> <limit> <actual> [forecast] [currency]: describe-budget's answer
 aws_budget() {
   local u="${6:-USD}" fc=""

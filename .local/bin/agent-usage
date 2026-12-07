@@ -761,7 +761,24 @@ cmd_langfuse() {
 # This month's cash, one line per bill in ~/.config/agentctl/budget, each read from the system
 # that bills it, beside the list-price work each subscription carries. Logic: ../lib/agent-usage-budget.py.
 cmd_budget() {
-  python3 "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib/agent-usage-budget.py" "$@"
+  local lib out rc=0
+  lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../lib"
+  case " $* " in
+    *" --write "*) ;;
+    *) python3 "$lib/agent-usage-budget.py" "$@"; return ;;
+  esac
+  # --write is the fleet-budget runner's pass: it declares the write's outcome, or agentctl reads
+  # the run as STALLED. proof_runner_outcome does nothing outside agentctl ($AGENTCTL_NAME unset).
+  # shellcheck source=../lib/agent-proof.sh
+  . "$lib/agent-proof.sh"
+  out="$(python3 "$lib/agent-usage-budget.py" "$@")" || rc=$?
+  [ -z "$out" ] || printf '%s\n' "$out"
+  if [ "$rc" -eq 0 ]; then
+    proof_runner_outcome WORKED "${out##*$'\n'}"
+  else
+    proof_runner_outcome FAILED "agent-usage budget --write exited $rc"
+  fi
+  return "$rc"
 }
 
 # --- dispatch --------------------------------------------------------------
