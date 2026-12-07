@@ -575,7 +575,15 @@ pub(crate) fn log_events(
     if let Some((from, to)) = span {
         let more = crate::gate::ledger_elsewhere(p, from, to);
         if !more.is_empty() {
-            events.extend(more);
+            // `import` copies a worker's record into this one word for word, and its ledger line
+            // is that same line, so a row import already delivered is held and not added again.
+            let text = fs::read_to_string(path(p)).unwrap_or_default();
+            let held: std::collections::HashSet<&str> = text.lines().collect();
+            events.extend(
+                more.into_iter()
+                    .filter(|(l, _)| !held.contains(l.as_str()))
+                    .map(|(_, e)| e),
+            );
             by_time(&mut events);
         }
     }
