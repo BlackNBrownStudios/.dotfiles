@@ -1,15 +1,16 @@
 //! The Settings tab: every operator-tunable value the fleet reads at run time
 //! (`hub_core::settings_page`, the one read agent-web draws too) and the live switches
-//! (`hub_core::settings_live`), under the same five inner tabs as agent-web's Settings
+//! (`hub_core::settings_live`), under the same three inner tabs as agent-web's Settings
 //! (`hub_core::layout`), one shown at a time and stepped with Left and Right. Fleet: the tally and
-//! the registry groups but intake's, which the Flow tab's intake panel draws (`flowgates`). Projects: each project's dispatch, share and focus. Apps: a pointer, agent-web only.
+//! the registry groups but intake's and dispatch's, which the Flow tab's link panels draw
+//! (`flowgates`, with each project's switches).
 //! Switches: the machine mode and the holds (the `runners` hold stops the runners); each stage's switch is on the Flow tab, which this names. Watches: the Sentinel watches.
 //! Read-only here: a value is set, ended and its history read in agent-web's Settings or with the
 //! `settings` CLI (the one writer); a switch is changed in agent-web or by its own CLI.
 
 use hub_core::layout::{self, Tab};
 use hub_core::settings_live::Live;
-use hub_core::settings_page::{Group, Item, Page, ProjectRow, ProjectsGroup};
+use hub_core::settings_page::{Group, Item, Page};
 use ratatui::text::{Line, Span};
 
 use crate::fit::{cell, clip_line, wrap, Table};
@@ -44,7 +45,6 @@ pub fn print(section: Option<&str>, p: Palette, w: usize, out: &mut impl std::io
 fn failed_read(r: &Read, on: &str) -> bool {
     let l = &r.live;
     match on {
-        "projects" => r.page.projects.error.is_some(),
         "switches" => l.mode.error.is_some() || l.holds.error.is_some(),
         "watches" => l.watches.error.is_some(),
         _ => r.page.error.is_some(),
@@ -102,55 +102,6 @@ fn row(i: &Item, p: Palette) -> Vec<crate::fit::Cell> {
     ]
 }
 
-/// The Projects inner tab: one row per project with dispatch off, a share or a focus, so a quiet
-/// fleet is a short table; the count says how many projects there are.
-fn projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
-    if let Some(why) = &g.error {
-        return vec![failed(&format!("Projects: {why}"), p, w)];
-    }
-    let set = |r: &&ProjectRow| r.dispatch == "off" || r.share.is_some() || r.prio == "focus";
-    let rows: Vec<_> = g.rows.iter().filter(set).collect();
-    let mut out = vec![heading(
-        format!(
-            "PROJECTS  {} projects, {} with a switch set",
-            g.rows.len(),
-            rows.len()
-        ),
-        p,
-        w,
-    )];
-    out.extend(
-        Table {
-            header: vec!["PROJECT", "DISPATCH", "SHARE", "FOCUS"],
-            rows: rows
-                .iter()
-                .map(|r| {
-                    vec![
-                        cell(r.label(), p.head()),
-                        r.dispatch.to_string().into(),
-                        r.share.map_or("-".into(), |n| format!("{n}%")).into(),
-                        if r.prio == "focus" {
-                            format!("until {}", r.focus_until).into()
-                        } else {
-                            "-".into()
-                        },
-                    ]
-                })
-                .collect(),
-            keep: vec![0, 1, 2, 3],
-            ..Default::default()
-        }
-        .fit(w, p.head()),
-    );
-    out.push(Line::raw(""));
-    out.extend(hint(
-        "Set these in agent-web's Settings, or with `notes projects`.",
-        p,
-        w,
-    ));
-    out
-}
-
 /// The body: the strip, then only the open inner tab (`on`; an unknown one is Fleet).
 pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let on = shown(on);
@@ -160,7 +111,6 @@ pub fn lines(read: Option<&Read>, on: &str, p: Palette, w: usize) -> Vec<Line<'s
         return out;
     };
     out.extend(match on {
-        "projects" => projects(&read.page.projects, p, w),
         "switches" => switches(&read.live, p, w),
         "watches" => watches(&read.live, p, w),
         _ => registry(&read.page, p, w),
@@ -174,7 +124,7 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
         return vec![failed(why, p, w)];
     }
     let mut out = vec![tally(page, p, w), Line::raw("")];
-    out.extend(groups(page, false, p, w));
+    out.extend(groups(page, "fleet", p, w));
     out.extend(hint(
         "Set or end a value in agent-web's Settings, or with `settings set` and `settings end`.",
         p,
@@ -183,16 +133,22 @@ fn registry(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
-/// The registry groups Flow's intake panel (`intake`) or Fleet (every other) draws, by `Group::inner`, as
-/// agent-web splits them: each one's heading, table and the notes of the settings that carry one
-/// (a stale override, an unreadable value).
-pub(crate) fn groups(page: &Page, intake: bool, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// The inner panels on Flow (`flowgates::PANELS`' links); a group with any other inner is Fleet's.
+const ON_FLOW: [&str; 2] = ["intake", "dispatch"];
+
+/// The registry groups the `inner` panel draws, by `Group::inner`, as agent-web splits them: Flow's
+/// intake or dispatch panel, or Fleet (every other): each one's heading, table and the notes of the
+/// settings that carry one (a stale override, an unreadable value).
+pub(crate) fn groups(page: &Page, inner: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
     let mut out = vec![];
-    for g in page
-        .groups
-        .iter()
-        .filter(|g| (g.inner == "intake") == intake)
-    {
+    let fleet = |g: &&Group| !ON_FLOW.contains(&g.inner);
+    for g in page.groups.iter().filter(|g| {
+        if inner == "fleet" {
+            fleet(g)
+        } else {
+            g.inner == inner
+        }
+    }) {
         out.extend(group(g, p, w));
     }
     out
@@ -419,7 +375,7 @@ fn watches(l: &Live, p: Palette, w: usize) -> Vec<Line<'static>> {
 mod tests {
     use super::*;
     use hub_core::display::Shown;
-    use hub_core::settings_page::Tally;
+    use hub_core::settings_page::{ProjectRow, ProjectsGroup, Tally};
 
     fn item(key: &str, value: &str, overridden: bool, note: &str, level: &'static str) -> Item {
         Item {
@@ -459,6 +415,11 @@ mod tests {
                     item("pace.RESERVE_PCT", "10", false, "", "ok"),
                 ],
                 ..Group::default()
+            }, Group {
+                id: "dispatch".into(),
+                title: Shown::name("Dispatch"),
+                inner: "dispatch",
+                items: vec![item("dispatch.FILL_MAX", "4", false, "", "ok")],
             }],
             projects: ProjectsGroup {
                 error: None,
@@ -524,26 +485,9 @@ mod tests {
         assert_eq!(s.matches("pace.RESERVE_PCT").count(), 1, "{s}");
         // the other inner tabs' parts are not drawn
         assert!(!s.contains("QUEUE") && !s.contains("bnb/shape-city"), "{s}");
+        // Flow's dispatch panel draws the dispatch group, not Fleet
+        assert!(!s.contains("dispatch.FILL_MAX"), "{s}");
         assert!(!s.contains("MACHINE MODE") && !s.contains("WATCHES"), "{s}");
-    }
-
-    #[test]
-    fn projects_shows_dispatch_share_and_focus_of_each_project_with_one_set() {
-        let s = text(&lines(
-            Some(&read_of(page())),
-            "set-projects",
-            Palette::default(),
-            100,
-        ));
-        assert!(
-            s.lines().next().unwrap().contains("[Projects]"),
-            "a section opens its tab: {s}"
-        );
-        assert!(s.contains("2 projects, 1 with a switch set"), "{s}");
-        assert!(s.contains("bnb/shape-city") && s.contains("30%"), "{s}");
-        assert!(s.contains("until 12-01 14:30"), "{s}");
-        assert!(!s.contains("bnb/demo") && !s.contains("INTAKE"), "{s}");
-        assert!(!s.contains("PACE"), "{s}");
     }
 
     #[test]
@@ -645,7 +589,7 @@ mod tests {
     }
 
     #[test]
-    fn a_registry_that_cannot_be_read_does_not_hide_the_switches_or_the_projects() {
+    fn a_registry_that_cannot_be_read_does_not_hide_the_switches() {
         let r = Read {
             page: Page {
                 error: Some("settings: boom".into()),
@@ -656,8 +600,6 @@ mod tests {
         let s = text(&lines(Some(&r), "switches", Palette::default(), 120));
         assert!(s.contains("MACHINE MODE") && !s.contains("boom"), "{s}");
         assert!(failed_read(&r, "fleet") && !failed_read(&r, "switches"));
-        let s = text(&lines(Some(&r), "projects", Palette::default(), 120));
-        assert!(s.contains("bnb/shape-city"), "{s}");
     }
 
     #[test]
@@ -665,6 +607,12 @@ mod tests {
         assert_eq!(shown("watches"), "watches");
         assert_eq!(shown("set-apps"), "fleet", "Apps is Releases' Flags now");
         assert_eq!(shown("apps"), "fleet");
+        assert_eq!(
+            shown("set-projects"),
+            "fleet",
+            "Projects is Flow's dispatch panel now"
+        );
+        assert_eq!(shown("projects"), "fleet");
         assert_eq!(shown(""), "fleet");
         assert_eq!(shown("nope"), "fleet");
     }

@@ -185,9 +185,11 @@ pub const TABS: [Tab; 15] = [
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
         // chip), for the inbox every waiting line with its triage actions (`inbox`), for the
-        // agent backlog the candidates, or, for the intake link, its gates (`gates`: the daily
-        // cap, the admission window, each board's intake and inbox, and the hours).
-        sections: &["flow", "state", "inbox", "candidates", "gates"],
+        // agent backlog the candidates, for the intake link its gates (`gates`: the daily
+        // cap, the admission window, each board's intake and inbox, and the hours), or, for the
+        // dispatch link, its controls (`controls`: the dispatch, class mix and row kind settings,
+        // and each project's dispatch, share and focus).
+        sections: &["flow", "state", "inbox", "candidates", "gates", "controls"],
         inner: &[],
     },
     // Every agent at work: the sessions (one row each, an opened one's page), the runners that
@@ -362,29 +364,23 @@ pub const TABS: [Tab; 15] = [
     // Every operator-tunable value the fleet reads at run time, each with the value in force, its
     // default, where it came from and until when, set live with no PR (`hub_core::settings_page`,
     // the `settings` CLI is the one writer). One inner tab per kind of setting; Fleet is the first
-    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Projects is each project's
-    // dispatch, share and focus; intake's gates are Flow's intake link (2026-12-07). home-config's app flags
+    // (the pace numbers moved here from Costs' Limits, 2026-11-30). Intake's gates are Flow's intake
+    // link, and dispatch's settings and each project's dispatch, share and focus are Flow's dispatch
+    // link (2026-12-07). home-config's app flags
     // are Releases' Flags (2026-12-02, P1 of i-want-to-fully-distributed-anchor.md). Switches and Watches are the live state
     // that has a writer of its own (holds, the pause, the machine mode, a Sentinel watch's pause:
-    // `hub_core::settings_live`), which the page reads and calls. The `set-projects` section is
-    // named so because `projects` is a tab (2026-12-01, P2 of
-    // let-do-a-pass-dapper-forest.md).
+    // `hub_core::settings_live`), which the page reads and calls.
     Tab {
         id: "settings",
         site: "agents",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
-        sections: &["settings", "set-projects", "switches", "watches"],
+        sections: &["settings", "switches", "watches"],
         inner: &[
             Inner {
                 id: "fleet",
                 title: "Fleet",
                 sections: &["settings"],
-            },
-            Inner {
-                id: "projects",
-                title: "Projects",
-                sections: &["set-projects"],
             },
             Inner {
                 id: "switches",
@@ -660,7 +656,14 @@ pub const MOVED: &[(&str, &str, &str, &str)] = &[
     ("settings", "settings-intake", "flow", "gates"),
     ("settings", "set-intake", "flow", "gates"),
     ("settings", "intake", "flow", "gates"),
-    ("settings", "settings-projects", "settings", "set-projects"),
+    // Settings' Projects inner tab and Fleet's dispatch groups went to Flow's dispatch link, as
+    // intake's did (2026-12-07, the human: "are headers and dispatch controls not finished yet?").
+    ("settings", "settings-projects", "flow", "controls"),
+    ("settings", "set-projects", "flow", "controls"),
+    ("settings", "projects", "flow", "controls"),
+    ("settings", "settings-dispatch", "flow", "controls"),
+    ("settings", "settings-classes", "flow", "controls"),
+    ("settings", "settings-kinds", "flow", "controls"),
     ("settings", "settings-apps", "releases", "flags"),
     // Home's Running list: Flow's one table under the running chip holds every running item,
     // with its session (2026-11-23, p1 of waht-noise-would-you-jolly-cosmos.md).
@@ -735,7 +738,12 @@ pub const ALIASES: &[(&str, &str)] = &[
     ("#settings/settings-intake", "#flow/gates"),
     ("#settings/set-intake", "#flow/gates"),
     ("#settings/intake", "#flow/gates"),
-    ("#settings/settings-projects", "#settings/set-projects"),
+    ("#settings/settings-projects", "#flow/controls"),
+    ("#settings/set-projects", "#flow/controls"),
+    ("#settings/projects", "#flow/controls"),
+    ("#settings/settings-dispatch", "#flow/controls"),
+    ("#settings/settings-classes", "#flow/controls"),
+    ("#settings/settings-kinds", "#flow/controls"),
     ("#settings/settings-apps", "#releases/flags"),
     ("#settings/set-apps", "#releases/flags"),
     ("#settings/apps", "#releases/flags"),

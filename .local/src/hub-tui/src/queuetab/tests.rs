@@ -1012,3 +1012,46 @@ fn a_rail_pick_picks_the_tables_state_and_the_backlog_its_candidates() {
     v.follow(hub_core::flow::Pick::Node(&r.nodes[0]));
     assert_eq!(v.table.view.state, "needs you");
 }
+
+#[test]
+fn gates_and_controls_open_intakes_and_dispatchs_panels_and_a_new_one_drops_the_old_read() {
+    let read = || crate::flowgates::Gates {
+        page: hub_core::settings_page::Page::default(),
+        hours: vec![],
+        errors: vec![],
+    };
+    let mut v = QueueView::default();
+    v.open("controls");
+    assert_eq!(v.gates_open, Some("dispatch"));
+    assert!(v.wants_gates(), "an open panel with no read reads");
+    v.gates = Some(read());
+    v.open("controls");
+    assert!(v.gates.is_some(), "the same panel keeps its read");
+    v.open("gates");
+    assert_eq!(v.gates_open, Some("intake"));
+    assert!(
+        v.gates.is_none(),
+        "intake's panel does not draw dispatch's read"
+    );
+    // NEGATIVE CONTROL: a pick with no panel shuts it.
+    v.gates = Some(read());
+    let n = hub_core::flow::Node {
+        key: "running".into(),
+        label: "running".into(),
+        count: None,
+        subs: vec![],
+        hot: false,
+        stopped: false,
+        to: None,
+        table: None,
+        stop: None,
+        facts: vec![],
+        problems_n: 0,
+        problems: vec![],
+        moves: vec![],
+        said: vec![],
+    };
+    v.follow(hub_core::flow::Pick::Node(&n));
+    assert_eq!(v.gates_open, None);
+    assert!(v.gates.is_none() && !v.wants_gates());
+}

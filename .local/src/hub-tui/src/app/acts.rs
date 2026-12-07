@@ -1,4 +1,4 @@
-//! The Flow tab's action menu, inbox fold and intake panel: their reads and the writes the menu takes.
+//! The Flow tab's action menu, inbox fold and link panels: their reads and the writes the menu takes.
 
 use super::*;
 
@@ -10,30 +10,36 @@ impl App {
         self.read_gates();
     }
 
-    /// The rail picked intake: an open panel with no read reads now.
+    /// The rail picked intake or dispatch: an open panel with no read reads now.
     pub(super) fn gates_opened(&mut self) {
         if self.qv.wants_gates() {
             self.read_gates();
         }
     }
 
-    /// An intake panel read came back; read again if asked meanwhile.
-    pub(super) fn got_gates(&mut self, g: crate::flowgates::Gates) {
-        self.qv.gates = Some(g);
+    /// A link panel's read came back; read again if asked meanwhile. A read of a panel since shut
+    /// or changed is dropped.
+    pub(super) fn got_gates(&mut self, link: &'static str, g: crate::flowgates::Gates) {
+        if self.qv.gates_open == Some(link) {
+            self.qv.gates = Some(g);
+        }
         if self.qv.gates_read.done() {
             self.read_gates();
         }
     }
 
-    /// The open intake panel's read (`flowgates::read`), in a worker: when it opens, on entering
+    /// The open link panel's read (`flowgates::read`), in a worker: when it opens, on entering
     /// the Flow tab and on `r` there. A shut panel reads nothing.
     fn read_gates(&mut self) {
-        if self.qv.gates_open && self.qv.gates_read.want() {
+        let Some(link) = self.qv.gates_open else {
+            return;
+        };
+        if self.qv.gates_read.want() {
             let tx = self.tx.clone();
             let runner = self.runner.clone();
             std::thread::spawn(move || {
-                let g = crate::flowgates::read(runner.as_ref(), jobs::now());
-                let _ = tx.send(Msg::Gates(Box::new(g)));
+                let g = crate::flowgates::read(runner.as_ref(), link, jobs::now());
+                let _ = tx.send(Msg::Gates(link, Box::new(g)));
             });
         }
     }

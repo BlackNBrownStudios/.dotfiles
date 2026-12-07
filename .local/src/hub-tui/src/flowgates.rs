@@ -1,42 +1,76 @@
-//! The intake link's panel on the Flow tab (agent-web's `#flow/gates`), drawn under the rail while
-//! intake is picked: per hour what came in, what the gate admitted and refused, and what was started
-//! and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows: the daily cap
-//! and the admission window (`hub_core::settings_page`'s intake groups) and each board paused or off.
-//! Today's cap counts are the intake link's own lines above (`hub_core::flow`). Read-only here:
-//! agent-web's Flow, intake sets them, or `settings` and `notes projects`.
+//! The two link panels on the Flow tab, drawn under the rail while their link is picked ([`PANELS`]).
+//! Intake (agent-web's `#flow/gates`): per hour what came in, what the gate admitted and refused, and
+//! what was started and finished (`hub_core::intake_trace::hours`), then the gates on new agent rows:
+//! the daily cap and the admission window (`hub_core::settings_page`'s intake groups) and each board
+//! paused or off. Today's cap counts are the intake link's own lines above (`hub_core::flow`).
+//! Dispatch (`#flow/controls`): the registry groups dispatch reads (`DISPATCH_GROUPS`), then each
+//! project with dispatch off, a share or a focus. Read-only here: agent-web's Flow sets them, or
+//! `settings` and `notes projects`.
 
 use hub_core::intake_trace::{self, Hour};
-use hub_core::settings_page::Page;
+use hub_core::settings_page::{Page, ProjectRow, ProjectsGroup};
 use ratatui::text::Line;
 
 use crate::fit::{cell, Table};
 use crate::fmt::Palette;
 use crate::settingstab::{failed, groups, heading, hint};
 
-/// The link key the panel draws under.
-pub const LINK: &str = "intake";
+/// Each panel as (Flow section, the rail link it draws under), as `hub_core::layout`'s flow sections
+/// and agent-web's `queue.js` name them.
+pub const PANELS: [(&str, &str); 2] = [("gates", "intake"), ("controls", "dispatch")];
 
-/// One read of the panel: the settings registry and the intake record's hours.
+/// The link a Flow section word opens a panel under, if it is one.
+pub fn link_of(section: &str) -> Option<&'static str> {
+    PANELS
+        .iter()
+        .find(|(s, _)| s.eq_ignore_ascii_case(section))
+        .map(|(_, l)| *l)
+}
+
+/// The link key itself when it has a panel.
+pub fn panel(link: &str) -> Option<&'static str> {
+    PANELS.iter().find(|(_, l)| *l == link).map(|(_, l)| *l)
+}
+
+/// One read of a panel: the settings registry, and for intake the intake record's hours.
 pub struct Gates {
     pub page: Page,
     pub hours: Vec<Hour>,
     pub errors: Vec<String>,
 }
 
-pub fn read(runner: &dyn hub_core::session_actions::Runner, now: i64) -> Gates {
+/// The read `link`'s panel draws: dispatch's is the registry alone.
+pub fn read(runner: &dyn hub_core::session_actions::Runner, link: &str, now: i64) -> Gates {
+    let page = hub_core::settings_page::read(runner);
+    if link != "intake" {
+        return Gates {
+            page,
+            hours: vec![],
+            errors: vec![],
+        };
+    }
     let g = intake_trace::read(runner, intake_trace::DAYS_DEFAULT);
     Gates {
-        page: hub_core::settings_page::read(runner),
+        page,
         hours: intake_trace::hours(&g.lines, now, intake_trace::HOURS),
         errors: g.errors,
     }
 }
 
-/// The panel: the hours, then the gates; `Reading` until the first read.
-pub fn lines(g: Option<&Gates>, p: Palette, w: usize) -> Vec<Line<'static>> {
+/// `link`'s panel; `Reading` until the first read.
+pub fn lines(link: &str, g: Option<&Gates>, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let dispatch = link == "dispatch";
     let Some(g) = g else {
-        return vec![Line::styled("Reading the intake gates...", p.dim())];
+        let what = if dispatch {
+            "dispatch controls"
+        } else {
+            "intake gates"
+        };
+        return vec![Line::styled(format!("Reading the {what}..."), p.dim())];
     };
+    if dispatch {
+        return controls(&g.page, p, w);
+    }
     let mut out = hours(g, p, w);
     out.extend(gates(&g.page, p, w));
     out
@@ -103,26 +137,21 @@ fn hours(g: &Gates, p: Palette, w: usize) -> Vec<Line<'static>> {
 
 /// The daily cap and the admission window, then the boards.
 fn gates(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
-    let mut out = vec![];
-    match &page.error {
-        Some(why) => {
-            out.push(failed(why, p, w));
-            out.push(Line::raw(""));
-        }
-        None => match groups(page, true, p, w) {
-            g if g.is_empty() => {
-                out.push(failed(
-                    "No intake or queue group in the settings registry.",
-                    p,
-                    w,
-                ));
-                out.push(Line::raw(""));
-            }
-            g => out.extend(g),
-        },
-    }
+    let mut out = registry(page, "intake", "No intake or queue group", p, w);
     out.extend(projects(page, p, w));
     out
+}
+
+/// The registry groups drawn on the `inner` panel, or why there are none.
+fn registry(page: &Page, inner: &str, none: &str, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let why = match &page.error {
+        Some(why) => why.clone(),
+        None => match groups(page, inner, p, w) {
+            g if !g.is_empty() => return g,
+            _ => format!("{none} in the settings registry."),
+        },
+    };
+    vec![failed(&why, p, w), Line::raw("")]
 }
 
 /// One row per project with its intake paused or its inbox off.
@@ -167,6 +196,62 @@ fn projects(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
     out
 }
 
+/// Dispatch's panel: the registry groups dispatch reads, then the projects with a switch set.
+fn controls(page: &Page, p: Palette, w: usize) -> Vec<Line<'static>> {
+    let mut out = registry(page, "dispatch", "No dispatch group", p, w);
+    out.extend(dispatch_projects(&page.projects, p, w));
+    out
+}
+
+/// One row per project with dispatch off, a share or a focus, so a quiet fleet is a short table;
+/// the count says how many projects there are.
+fn dispatch_projects(g: &ProjectsGroup, p: Palette, w: usize) -> Vec<Line<'static>> {
+    if let Some(why) = &g.error {
+        return vec![failed(&format!("Projects: {why}"), p, w)];
+    }
+    let set = |r: &&ProjectRow| r.dispatch == "off" || r.share.is_some() || r.prio == "focus";
+    let rows: Vec<_> = g.rows.iter().filter(set).collect();
+    let mut out = vec![heading(
+        format!(
+            "PROJECTS  {} projects, {} with a switch set",
+            g.rows.len(),
+            rows.len()
+        ),
+        p,
+        w,
+    )];
+    out.extend(
+        Table {
+            header: vec!["PROJECT", "DISPATCH", "SHARE", "FOCUS"],
+            rows: rows
+                .iter()
+                .map(|r| {
+                    vec![
+                        cell(r.label(), p.head()),
+                        r.dispatch.to_string().into(),
+                        r.share.map_or("-".into(), |n| format!("{n}%")).into(),
+                        if r.prio == "focus" {
+                            format!("until {}", r.focus_until).into()
+                        } else {
+                            "-".into()
+                        },
+                    ]
+                })
+                .collect(),
+            keep: vec![0, 1, 2, 3],
+            ..Default::default()
+        }
+        .fit(w, p.head()),
+    );
+    out.push(Line::raw(""));
+    out.extend(hint(
+        "Set these in agent-web's Flow, dispatch, or with `settings` and `notes projects`. The fleet switch is the dispatch hold on the rail.",
+        p,
+        w,
+    ));
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -196,6 +281,16 @@ mod tests {
                     ..Group::default()
                 },
                 Group {
+                    id: "dispatch".into(),
+                    title: Shown::name("Dispatch"),
+                    inner: "dispatch",
+                    items: vec![Item {
+                        key: "dispatch.FILL_MAX".into(),
+                        value_text: "4".into(),
+                        ..Item::default()
+                    }],
+                },
+                Group {
                     id: "queue".into(),
                     title: Shown::name("Queue"),
                     inner: "intake",
@@ -214,6 +309,13 @@ mod tests {
                         ..board("bnb", "demo", "open")
                     },
                     board("home", "quiet", "open"),
+                    ProjectRow {
+                        dispatch: "off",
+                        share: Some(30),
+                        prio: "focus",
+                        focus_until: "12-01 14:30".into(),
+                        ..board("home", "finance", "open")
+                    },
                 ],
                 ..ProjectsGroup::default()
             },
@@ -253,7 +355,12 @@ mod tests {
 
     #[test]
     fn the_panel_shows_the_hours_then_the_caps_and_each_paused_or_off_board() {
-        let s = text(&lines(Some(&gates(page())), Palette::default(), 120));
+        let s = text(&lines(
+            "intake",
+            Some(&gates(page())),
+            Palette::default(),
+            120,
+        ));
         assert!(s.lines().all(|l| l.chars().count() <= 120), "{s}");
         assert!(s.contains("LAST 2 HOURS  5 in, 2 done"), "{s}");
         assert!(
@@ -269,7 +376,11 @@ mod tests {
             "{s}"
         );
         assert!(!s.contains("PACE"), "Fleet's group is Settings': {s}");
-        assert!(s.contains("3 projects, 2 paused or off"), "{s}");
+        assert!(
+            !s.contains("dispatch.FILL_MAX"),
+            "dispatch's group is its own panel's: {s}"
+        );
+        assert!(s.contains("4 projects, 2 paused or off"), "{s}");
         assert!(
             s.contains("bnb/shape-city") && s.contains("bnb/demo"),
             "{s}"
@@ -281,12 +392,13 @@ mod tests {
 
     #[test]
     fn a_failed_read_says_why_and_still_draws_the_rest() {
-        assert!(text(&lines(None, Palette::default(), 80)).contains("Reading"));
+        assert!(text(&lines("intake", None, Palette::default(), 80))
+            .contains("Reading the intake gates"));
         let mut pg = page();
         pg.groups.retain(|g| g.inner != "intake");
         let mut g = gates(pg);
         g.errors.push("notes log: boom".into());
-        let s = text(&lines(Some(&g), Palette::default(), 120));
+        let s = text(&lines("intake", Some(&g), Palette::default(), 120));
         assert!(
             s.contains("notes log: boom") && s.contains("LAST 2 HOURS"),
             "{s}"
@@ -299,9 +411,56 @@ mod tests {
             error: Some("settings: boom".into()),
             ..page()
         });
-        let s = text(&lines(Some(&g), Palette::default(), 120));
+        let s = text(&lines("intake", Some(&g), Palette::default(), 120));
         assert!(
             s.contains("settings: boom") && s.contains("bnb/demo"),
+            "{s}"
+        );
+    }
+
+    #[test]
+    fn each_section_word_opens_its_links_panel() {
+        assert_eq!(link_of("gates"), Some("intake"));
+        assert_eq!(link_of("controls"), Some("dispatch"));
+        assert_eq!(panel("dispatch"), Some("dispatch"));
+        // the control: a link or a word with no panel opens none
+        assert_eq!(panel("running"), None);
+        assert_eq!(link_of("inbox"), None);
+    }
+
+    #[test]
+    fn dispatchs_panel_shows_its_groups_then_each_project_with_a_switch_set() {
+        let mut g = gates(page());
+        g.hours.clear();
+        let s = text(&lines("dispatch", Some(&g), Palette::default(), 120));
+        assert!(s.lines().all(|l| l.chars().count() <= 120), "{s}");
+        assert!(
+            s.contains("DISPATCH  1 settings") && s.contains("dispatch.FILL_MAX"),
+            "{s}"
+        );
+        assert!(s.contains("4 projects, 1 with a switch set"), "{s}");
+        assert!(
+            s.contains("home/finance") && s.contains("30%") && s.contains("until 12-01 14:30"),
+            "{s}"
+        );
+        // the control: intake's parts and Fleet's group are not drawn here
+        assert!(
+            !s.contains("LAST ") && !s.contains("queue.AQ_HELD_DAYS"),
+            "{s}"
+        );
+        assert!(!s.contains("PACE") && !s.contains("bnb/shape-city"), "{s}");
+        assert!(text(&lines("dispatch", None, Palette::default(), 80))
+            .contains("Reading the dispatch controls"));
+        let mut pg = page();
+        pg.groups.retain(|g| g.inner != "dispatch");
+        let s = text(&lines(
+            "dispatch",
+            Some(&gates(pg)),
+            Palette::default(),
+            120,
+        ));
+        assert!(
+            s.contains("No dispatch group in the settings registry") && s.contains("home/finance"),
             "{s}"
         );
     }

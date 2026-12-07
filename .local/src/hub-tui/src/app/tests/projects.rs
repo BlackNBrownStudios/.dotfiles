@@ -467,8 +467,11 @@ fn left_and_right_step_the_settings_inner_tabs_and_hub_tab_names_one() {
     a.handle(Msg::Tab(Tab::Settings, None));
     assert!(strip(&mut a).contains("[Fleet]"), "Fleet opens first");
     a.handle(key(KeyCode::Right));
-    assert_eq!(a.on.settings, "projects", "Intake moved to Flow");
-    assert!(strip(&mut a).contains("[Projects]"));
+    assert_eq!(
+        a.on.settings, "switches",
+        "Intake and Projects moved to Flow"
+    );
+    assert!(strip(&mut a).contains("[Switches]") && !strip(&mut a).contains("Projects"));
     a.handle(key(KeyCode::Left));
     a.handle(key(KeyCode::Left));
     assert_eq!(a.on.settings, "watches", "Left wraps from Fleet");

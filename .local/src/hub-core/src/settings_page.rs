@@ -29,9 +29,14 @@ pub const HEADINGS: &[(&str, &str)] = &[
     ("locked", "Locked"),
 ];
 
-/// The registry groups the Settings Intake inner tab draws (the daily cap and the admission window); every
-/// other group is Fleet's. agent-web and hub-tui both read it from `Group::inner`.
+/// The registry groups Flow's intake link draws (the daily cap and the admission window). agent-web
+/// and hub-tui both read it from `Group::inner`.
 pub const INTAKE_GROUPS: &[&str] = &["intake", "queue"];
+
+/// The registry groups Flow's dispatch link draws: what fleet-dispatch reads to pick and start a row
+/// (2026-12-07, the human: dispatch's controls go where intake's went). Every other group is
+/// Settings' Fleet.
+pub const DISPATCH_GROUPS: &[&str] = &["dispatch", "classes", "kinds"];
 
 /// One entry of a setting's schedule, worded: the value, when it runs, who set it and its state.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
@@ -106,7 +111,8 @@ pub struct Group {
     pub id: String,
     pub title: Shown,
     pub items: Vec<Item>,
-    /// The Settings inner tab that draws it: `intake` (`INTAKE_GROUPS`) or `fleet`.
+    /// Where it is drawn: `intake` (`INTAKE_GROUPS`) or `dispatch` (`DISPATCH_GROUPS`), each a Flow
+    /// link's panel, or `fleet`, Settings' Fleet.
     pub inner: &'static str,
 }
 
@@ -154,7 +160,7 @@ impl ProjectRow {
     }
 }
 
-/// The Projects inner tab: a per-project switch table. Its own `error`, so a failed stats read leaves
+/// Flow's dispatch panel's project table (was Settings' Projects inner tab): a per-project switch table. Its own `error`, so a failed stats read leaves
 /// the registry settings drawn.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct ProjectsGroup {
@@ -363,11 +369,7 @@ pub fn page(s: Result<Settings, String>) -> Page {
                 id: id.to_string(),
                 title: Shown::name(&heading(id)),
                 items: vec![it],
-                inner: if INTAKE_GROUPS.contains(&id) {
-                    "intake"
-                } else {
-                    "fleet"
-                },
+                inner: inner_of(id),
             }),
         }
     }
@@ -396,6 +398,17 @@ pub fn page(s: Result<Settings, String>) -> Page {
     }
 }
 
+/// Where a registry group is drawn ([`Group::inner`]).
+pub fn inner_of(group: &str) -> &'static str {
+    if INTAKE_GROUPS.contains(&group) {
+        "intake"
+    } else if DISPATCH_GROUPS.contains(&group) {
+        "dispatch"
+    } else {
+        "fleet"
+    }
+}
+
 /// `YYYY-MM-DD HH:MM +ZZZZ` as `MM-DD HH:MM`, the form the Projects tab's Focus strip shows.
 fn focus_end(until: Option<&str>) -> String {
     until
@@ -403,7 +416,7 @@ fn focus_end(until: Option<&str>) -> String {
         .unwrap_or_default()
 }
 
-/// The Projects inner tab from one read of `notes projects --stats --json`: every project, sorted by
+/// The dispatch panel's project table from one read of `notes projects --stats --json`: every project, sorted by
 /// profile then name. A failed read is the group's error, never an empty table.
 pub fn projects_group(stats: Result<Vec<Stats>, String>) -> ProjectsGroup {
     let mut rows: Vec<ProjectRow> = match stats {
@@ -580,12 +593,16 @@ mod tests {
     }
 
     #[test]
-    fn the_intake_and_queue_groups_are_the_intake_inner_tab_and_the_rest_fleet() {
+    fn intakes_and_dispatchs_groups_are_their_flow_links_and_the_rest_fleet() {
         let s: Settings = serde_json::from_str(
             r#"{"now":1795516600,"settings":[
               {"key":"pace.RESERVE_PCT","group":"pace","type":"int","value":10,"default":10,"source":"default"},
               {"key":"intake.daily_cap","group":"intake","type":"int","value":10,"default":10,"source":"default"},
-              {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"}],
+              {"key":"queue.AQ_HELD_DAYS","group":"queue","type":"int","value":7,"default":7,"source":"default"},
+              {"key":"dispatch.LOW_WATER","group":"dispatch","type":"int","value":2,"default":2,"source":"default"},
+              {"key":"classes.on","group":"classes","type":"bool","value":true,"default":true,"source":"default"},
+              {"key":"kinds.fix.enabled","group":"kinds","type":"bool","value":true,"default":true,"source":"default"},
+              {"key":"ci.ms-a2.ENABLED","group":"ci","type":"bool","value":true,"default":true,"source":"default"}],
               "schedule":[]}"#,
         )
         .unwrap();
@@ -593,7 +610,15 @@ mod tests {
         let inner: Vec<_> = p.groups.iter().map(|g| (g.id.as_str(), g.inner)).collect();
         assert_eq!(
             inner,
-            [("pace", "fleet"), ("intake", "intake"), ("queue", "intake")]
+            [
+                ("pace", "fleet"),
+                ("intake", "intake"),
+                ("queue", "intake"),
+                ("dispatch", "dispatch"),
+                ("classes", "dispatch"),
+                ("kinds", "dispatch"),
+                ("ci", "fleet"),
+            ]
         );
     }
 
