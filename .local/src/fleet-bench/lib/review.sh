@@ -185,6 +185,7 @@ cmd_review() {
 # and takes an equal share of that session's cost, tokens and work minutes. A session with no
 # price stays out of the cost mean rather than counting as free.
 sections_json() {
+  # bounded: $1 is an epoch and $2 a day count
   outcomes_newest "" '{cost_usd, tokens_total, time_use: {work_min: .time_use.work_min}, prs}' | jq -cs --argjson t "$1" --argjson days "$2" --slurpfile c "$(ci_file)" "$JQ_LIB"'
     def gated: map(select(ran_gate));
     def mean(f): map(f | numbers) | ratio(add // 0; length);
