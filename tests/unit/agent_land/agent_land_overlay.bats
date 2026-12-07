@@ -69,7 +69,7 @@ private_pr() {
   run land
   assert_failure 2
   assert_output --partial 'tests/unit/ids.bats: every id the code names is a private row'
-  assert_output --partial 'no open .dotfiles-private PR names hc-x'
+  assert_output --partial 'no open Forgejo .dotfiles-private PR names hc-x'
 }
 
 @test "a head red against private main is refused, naming the open private PR to land first with --partial" {
@@ -78,6 +78,16 @@ private_pr() {
   assert_failure 2
   assert_output --partial 'until kblack0610/.dotfiles-private#7 lands'
   assert_output --partial 'agent-land 7 --repo kblack0610/.dotfiles-private --item hc-x --partial'
+}
+
+@test "a head still red with the private PR applied is refused, naming both" {
+  private_pr 9
+  git -C "$T/priv" checkout -qb wrong && echo c >>"$T/priv/rows"
+  git -C "$T/priv" commit -qam 'row c, not b' && git -C "$T/priv" push -q origin HEAD:refs/pull/9/head 2>/dev/null
+  git -C "$T/priv" checkout -q main
+  run land
+  assert_failure 2
+  assert_output --partial 'still red with kblack0610/.dotfiles-private#9 applied'
 }
 
 @test "once the private row is on private main the head lands, and the clones are gone" {
