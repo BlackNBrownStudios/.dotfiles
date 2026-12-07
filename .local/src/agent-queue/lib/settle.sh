@@ -206,7 +206,7 @@ cmd_return() {
       clear) die "cannot return $slug behind $t: that gate is already clear${gw:+ ($gw)}, so its row would start again on the next pass; name a gate that still waits" ;;
       dead) die "cannot return $slug behind $t: that gate can never clear${gw:+ ($gw)}" ;;
       '') die "cannot return $slug behind $t: agent-queue gate could not read it; try again once notes answers" ;;
-      *) die "cannot return $slug behind $t: not a board gate tag (after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>)" ;;
+      *) die "cannot return $slug behind $t: not a board gate tag (after/<row id>, ask/<id>, at/<YYYY-MM-DD>/<HHMM>, hold/<resource>, rbw/<folder>/<name>, pr/<owner>/<repo>/<N>, nightly/<repo>, outbox/<slug>)" ;;
     esac
   done
   lock
@@ -216,7 +216,7 @@ cmd_return() {
     die "cannot return $slug behind $AQ_RETURN_GATES: it has no board row to carry a gate; a wait on a resource is agent-queue requeue $slug --hold <resource>, and on the human, post the ask with --task $slug and stop (fleet-dispatch reap parks it in waiting/)"
   fi
   if [ -z "$drop$AQ_RETURN_GATES" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$slug" ] && [ -n "$row" ]; then
-    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), ask/<id> (an open ask: agent-ask post one for a blocker that has no row yet), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
+    die "cannot return $slug from its own session with no --gate: its row would start again on the next pass. Name what it waits on: --gate after/<row id> (a row that must close first), outbox/<slug> (a blocker you filed to the outbox with notes ptask --agent add, which carries #from/<slug>: the row waits until triage files it, then on its row), ask/<id> (an open ask, for a decision only the human makes), hold/<resource> or at/<YYYY-MM-DD>/<HHMM>"
   fi
   [ -z "${AQ_RETURN_QUEUED:-}" ] || [ "$(state_of "$f")" = queued ] || die "$slug is $(state_of "$f") now, not queued: not returned"
   # Name the whole chain before closing any of it: a closed item no longer reads as a dependency.

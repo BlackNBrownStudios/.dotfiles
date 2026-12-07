@@ -14,7 +14,8 @@
 # sessions, every host, less the fleet's own), sessions_working, sessions_need_you, sessions_stalled,
 # sessions_ready_to_close; done_shipped and done_checks (queue items closed today with and without a
 # merge; done_headline equals done_shipped, and done_prs_merged is the day-log record's PRs merged); costs_headline (the fleet cost over 24h,
-# agent-usage fleet-cost, whole dollars), costs_api_cash and costs_sub_burn, its two parts by who bills them. A card
+# agent-usage fleet-cost, whole dollars), costs_api_cash and costs_sub_burn, its two parts by who bills them;
+# health_machines_up and health_machines_total (the Health card's N of M machines up). A card
 # figure absent from the answer is a card whose reader failed.
 # Prints "?" and exits 1 when the count cannot be read, and for a Needs you 0 counted while a read
 # failed (`errors` in `hub needs --json`): never a made-up 0 (dashboards.md rule 6).

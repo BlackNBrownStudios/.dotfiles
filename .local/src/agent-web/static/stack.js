@@ -54,9 +54,7 @@ const stackTop = (d) => innerStrip("stack", [], d?.strip) + pageHead("", "Stack"
 // Anything the tab could not read, above the open inner tab.
 function stackHead(d) {
   let html = stackTop(d);
-  if (stk.err) html += `<div class="panel down">${esc(stk.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return html;
+  return html + errPanels(d.errors);
 }
 
 // Under the Skills table: when the tab read, and where the runners that use a skill and a skill's
@@ -132,8 +130,8 @@ function flowHead(r) {
     facts([["Defined in", (r.source || "").replace(/^~\//, "")], ["Checked by", checked], ["Picture", picture]]) + `</div>`;
 }
 function flowDetail(r) {
-  const d = flowDocs[r.flow], why = (r.why || []).map((w) => errPanel(w)).join("");
-  const body = !d ? `<div class="muted">Reading ${esc(r.source)}...</div>` : d.err ? `<div class="panel down">${esc(d.err)}</div>`
+  const d = flowDocs[r.flow], why = errPanels(r.why);
+  const body = !d ? `<div class="muted">Reading ${esc(r.source)}...</div>` : d.err ? errPanel(d.err, { card: true })
     : `<div class="md">${md(d.text)}</div>${d.picture ? `<img class="flowpic" alt="${esc(r.flow)}" src="/api/stack/flow.svg?name=${encodeURIComponent(r.flow)}">` : ""}`;
   return `<tr class="wdet"><td colspan="${Object.keys(FLOW_COLS).length}"><div class="sdet flowdoc">${flowHead(r)}${why}${body}</div></td></tr>`;
 }

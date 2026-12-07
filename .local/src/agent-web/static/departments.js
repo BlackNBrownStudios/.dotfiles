@@ -12,7 +12,7 @@ const covst = tblTab({
   shown: cShown, wait: "Reading every product's departments (it probes their URLs)...",
   got: (t) => pCountSet("coverage", t.data?.failing),
   head: (t) => secHead("coverage", "Coverage", t.data.head, t.data.red ? "bad" : null) +
-    (t.data.says || []).map((s) => `<div class="panel down">${esc(s)}</div>`).join(""),
+    errPanels(t.data.says),
   body: (t) => cBody(t.data),
 });
 
@@ -76,7 +76,7 @@ const D_PART = {
 function deptPane(key, id) {
   const got = deptGot[key];
   if (!got) return `<div class="muted">Reading the departments...</div>`;
-  if (got.err) return `<div class="panel down">${esc(got.err)}</div>`;
+  if (got.err) return errPanel(got.err, { card: true });
   const d = deptOf(key, id);
   if (!d) return `<div class="kb-card muted">${esc(got.data.says || NOT_READ)}</div>`;
   const secs = PROJECT_DEPTS.find((t) => t[0] === id)[2];

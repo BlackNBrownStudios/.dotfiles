@@ -80,7 +80,7 @@ test("Today draws the tiles, Needs you hued, the stream, and Digests folded; Arc
   reset();
   await open("");
   const html = box.innerHTML;
-  assert.match(html, /UNREAD/);
+  assert.match(html, /class="tl">unread</);
   assert.match(html, /<h2 class="sec warn" id="sec-needs">Needs you/);
   assert.match(html, /data-href="#reports\/2026-11-24-ups-switch"/, "a row's link is the server's");
   assert.match(html, /<details class="sec-d" data-k="sec:digests" id="sec-digests">/, "Digests starts shut");
@@ -173,4 +173,15 @@ test("a click opens a row through its link; a click on the open row shuts it", a
   rps.sel = "2026-11-24-ups-switch";
   fire("click", target(tr(["wr", "sel"], "#reports/2026-11-24-ups-switch")));
   assert.equal(rps.sel, null);
+});
+
+test("a report body that failed to read says so, and is read again on the next open", async () => {
+  reset();
+  const real = ctx.fetch;
+  ctx.fetch = async (url, opts = {}) => (url.startsWith("/api/focus")
+    ? { ok: false, status: 502, statusText: "", headers: { get: () => "text/plain" }, text: async () => "notes down" } : real(url, opts));
+  try { await open("2026-11-24-board-cleanup"); } finally { ctx.fetch = real; }
+  assert.match(box.innerHTML, /Report not read: Could not read focus \(HTTP 502\): notes down\./);
+  await open("2026-11-24-board-cleanup");
+  assert.match(box.innerHTML, /Load fell 76%/, "the second open read it again");
 });

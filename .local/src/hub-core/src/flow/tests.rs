@@ -466,7 +466,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
         l.facts,
         [
             "stopped 2h36m, limit 6h00m",
-            "Passes, 24h: 3 blocked (stopped at its budget), 1 worked",
+            "Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked",
         ]
     );
     assert_eq!(
@@ -482,7 +482,7 @@ fn intake_stopped_by_its_runner_pauses_amber_with_its_passes_and_heads_the_rail(
     assert_eq!((l.state, l.stop.as_deref()), (LinkState::On, None));
     assert_eq!(
         l.facts,
-        ["Passes, 24h: 3 blocked (stopped at its budget), 1 worked"]
+        ["Inbox runner runs, 24h: 3 blocked (stopped at its budget), 1 worked"]
     );
 }
 

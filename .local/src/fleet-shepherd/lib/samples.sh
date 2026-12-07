@@ -171,7 +171,10 @@ takeover_sample() {
 # and never closed). Not manual (its verdict is keep, as is a fresh stay), not a worker's row (its queue is on its machine),
 # AGENT_QUEUE_START=0 (the shepherd starts nothing; the close still queues the rows after its item, pull_after). agent-queue refuses an item with a partial landing or
 # an open PR: that refusal is logged and left to the nudge and escalation, and tried again after FLEET_IDLE_CLOSE_MIN
-# (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it.
+# (a marker file in .item-close-failed/). A row that wakes itself (`wake`) keeps its item: its wake needs it. A red watch
+# item whose watch still trips is refused with exit 6 (agent-queue AQ_EX_WATCH_OPEN): it is parked in review
+# (`move <slug> review --if running`), as reap_close_ok parks one, so the session reads finished and reap closes the
+# item once the watch reads OK (ar-7901).
 close_items_sample() {
   local sid target slug out rc acted="" failed="$LEDGER/.item-close-failed"
   mkdir -p "$failed" 2>/dev/null
@@ -184,6 +187,12 @@ close_items_sample() {
     case "$rc" in
       0) acted=$EPOCHSECONDS; cmd_log "close: $target: closed its item $slug, every phase is done or queued" >/dev/null ;;
       3) ;;   # the item left running meanwhile: nothing to close
+      6) rc=0; AGENT_QUEUE_START=0 agent-queue move "$slug" review --if running >/dev/null 2>&1 || rc=$?
+         case "$rc" in
+           0) acted=$EPOCHSECONDS; cmd_log "close: $target: parked its item $slug in review, its watch still trips; reap closes it once the watch reads OK" >/dev/null ;;
+           3) ;;   # the item left running meanwhile: nothing to park
+           *) : > "$failed/$sid.$slug"; cmd_log "close: $target: its item $slug waits on its watch and could not be parked in review; the nudge carries it" >/dev/null ;;
+         esac ;;
       *) : > "$failed/$sid.$slug"
          cmd_log "close: $target: could not close its item $slug ($(tail -n 1 <<<"$out" | cut -c1-200)); the nudge carries it" >/dev/null ;;
     esac

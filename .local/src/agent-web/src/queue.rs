@@ -13,7 +13,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use hub_core::layout;
 use hub_core::queue::{self as hub_queue, Candidate, Candidates, Item, QueueRow, Stats};
-use hub_core::session_actions::System;
+use hub_core::session_actions::{Runner, System, Watched};
 use hub_core::table::{self, View};
 use serde::Deserialize;
 use std::sync::Arc;
@@ -21,7 +21,7 @@ use std::time::SystemTime;
 use tokio::sync::broadcast;
 
 use crate::cache::{EventCache, ReadCache};
-use crate::{bad, ApiResult, Shared};
+use crate::{bad, failed, ApiResult, Shared};
 
 /// How many days back, today included, the list reads finished items (a link to one opens it).
 const DONE_DAYS: i64 = hub_queue::DONE_DAYS;
@@ -187,7 +187,7 @@ pub async fn list(
     let now = chrono::Utc::now();
     let items = s.queue.recent().await;
     let hq = hub_queue::Queue {
-        items: items.map_err(|e| bad(StatusCode::BAD_REQUEST, e))?,
+        items: items.map_err(|e| bad(StatusCode::BAD_GATEWAY, e))?,
         ..Default::default()
     };
     Ok(Json(render(hq.items, &q, now)))
@@ -409,7 +409,7 @@ static CANDIDATES: ReadCache<Candidates, CANDIDATES_SECS, Option<(SystemTime, u6
     ReadCache::new("queue-candidates");
 
 /// fleet-dispatch's snapshot through hub-core, parsed once per write (it runs to megabytes) and
-/// shared by the counts and the rows. A file that cannot be read is a 400 with hub-core's words;
+/// shared by the counts and the rows. A file that cannot be read is a 502 with hub-core's words;
 /// a parse task that died is a 500.
 pub async fn read_candidates() -> ApiResult<Arc<Candidates>> {
     let path = hub_core::boards::candidates_file();
@@ -418,7 +418,7 @@ pub async fn read_candidates() -> ApiResult<Arc<Candidates>> {
         tokio::task::spawn_blocking(move || hub_queue::candidates(&path))
             .await
             .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-            .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+            .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
     };
     CANDIDATES.get(at, read).await
 }
@@ -484,16 +484,21 @@ pub async fn need(
         .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
 }
 
-/// One hub-core action off the async workers: hub-core checks the input and runs the CLI, and
-/// what the CLI says on failure is the answer.
+/// One hub-core action off the async workers, run through `System`: hub-core checks the input and
+/// runs the CLI, and what the CLI says on failure is the answer. Its status is the failure's kind
+/// (`crate::failed`), which the runner under `f` keeps (`Watched`): words hub-core says before any
+/// command failed are a refusal.
 pub async fn act(
-    f: impl FnOnce() -> Result<String, String> + Send + 'static,
+    f: impl FnOnce(&dyn Runner) -> Result<String, String> + Send + 'static,
 ) -> ApiResult<StatusCode> {
-    tokio::task::spawn_blocking(f)
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map(|_| StatusCode::NO_CONTENT)
-        .map_err(|e| bad(StatusCode::BAD_REQUEST, e))
+    tokio::task::spawn_blocking(move || {
+        let watched = Watched::new(&System);
+        f(&watched).map_err(|e| watched.failure(e))
+    })
+    .await
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map(|_| StatusCode::NO_CONTENT)
+    .map_err(failed)
 }
 
 /// Queue a task; an urgent or high plan item starts its session at once (agent-queue does that, not this).
@@ -503,10 +508,13 @@ pub async fn add(
 ) -> ApiResult<Json<serde_json::Value>> {
     // A refusal is the request's fault; agent-queue failing to run is the server's.
     hub_queue::add_argv(&b).map_err(|e| bad(StatusCode::BAD_REQUEST, e))?;
-    let out = tokio::task::spawn_blocking(move || hub_queue::add(&System, &b))
-        .await
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
-        .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))?;
+    let out = tokio::task::spawn_blocking(move || {
+        let watched = Watched::new(&System);
+        hub_queue::add(&watched, &b).map_err(|e| watched.failure(e))
+    })
+    .await
+    .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
+    .map_err(failed)?;
     s.queue.clear();
     Ok(Json(serde_json::json!({ "out": out.trim() })))
 }
@@ -520,7 +528,7 @@ pub struct SlugBody {
 }
 
 pub async fn bump(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult<StatusCode> {
-    let r = act(move || hub_queue::bump(&System, &b.slug, &b.priority)).await;
+    let r = act(move |r| hub_queue::bump(r, &b.slug, &b.priority)).await;
     if r.is_ok() {
         s.queue.clear();
     }
@@ -528,9 +536,17 @@ pub async fn bump(State(s): State<Shared>, Json(b): Json<SlugBody>) -> ApiResult
 }
 
 /// The projects a task may be queued for: the names in project-map.json, which is also what
-/// agent-queue checks `--project` against, less the work projects this machine does not list.
+/// agent-queue checks `--project` against, less the work projects this machine does not list
+/// and the drafts of the Projects tab's cached cards. A failed card read hides no draft rather
+/// than every project; the Projects tab shows that error.
 pub async fn projects() -> Json<Vec<String>> {
-    let names = tokio::task::spawn_blocking(|| hub_core::projects::queueable_here(&System));
+    let cards = crate::projects::GATHERED.get((), crate::cache::off(hub_core::projects::gather));
+    let drafts = (cards.await).map_or_else(
+        |_| Vec::new(),
+        |p| hub_core::projects::draft_names(&p.cards),
+    );
+    let names =
+        tokio::task::spawn_blocking(move || hub_core::projects::queueable_here(&System, &drafts));
     Json(names.await.unwrap_or_default())
 }
 

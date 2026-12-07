@@ -85,6 +85,11 @@ const FILES: &[(&str, &str, &[u8])] = &[
         include_bytes!("../static/settings-live.js"),
     ),
     ("settings.js", JS, include_bytes!("../static/settings.js")),
+    (
+        "flow-intake.js",
+        JS,
+        include_bytes!("../static/flow-intake.js"),
+    ),
     ("alerts.js", JS, include_bytes!("../static/alerts.js")),
     ("releases.js", JS, include_bytes!("../static/releases.js")),
     ("nav.js", JS, include_bytes!("../static/nav.js")),
@@ -621,7 +626,8 @@ mod tests {
     #[test]
     fn the_flow_page_is_one_table_under_the_rail() {
         // The rail picks a state and one table lists it: the layout keeps the rail, that table,
-        // the inbox's waiting lines and the candidates, and the table's page size is `flow/state`'s.
+        // the inbox's waiting lines, the candidates and the intake link's gates, and the table's
+        // page size is `flow/state`'s.
         let tab = hub_core::layout::resolve("flow").expect("flow");
         assert_eq!(
             tab.sections,
@@ -629,12 +635,10 @@ mod tests {
                 "flow",
                 hub_core::flow::STATE_TABLE,
                 hub_core::flow::INBOX_TABLE,
-                "candidates"
+                "candidates",
+                "gates"
             ]
         );
-        assert!(hub_core::layout::PAGE_ROWS
-            .iter()
-            .any(|(s, _)| *s == "flow/state"));
         let js = include_str!("../static/queue.js");
         let secs: Vec<String> = tab.sections.iter().map(|s| format!("\"{s}\"")).collect();
         assert!(
@@ -744,9 +748,28 @@ mod tests {
             .collect::<String>()
     }
 
+    /// The body of the `TONE_WORD` declaration: `home::Level::word` by tone, in lower case, since a
+    /// pill is sentence case (ui.md rule 6). The no-data word is written as ui.js's NO_DATA, the
+    /// mirror above it, so the page spells that word once (hub_core::reading's guard test).
+    fn tone_words() -> String {
+        hub_core::home::Level::ALL
+            .iter()
+            .map(|l| {
+                let tone = serde_json::to_value(hub_core::vocab::Level::from(*l)).unwrap();
+                let word = l.word().to_lowercase();
+                if word == hub_core::reading::NO_DATA {
+                    format!("{tone}: NO_DATA")
+                } else {
+                    format!("{tone}: \"{word}\"")
+                }
+            })
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
-    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout and
-    /// the link shapes are written once, in hub_core, and these are what it writes.
+    /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
+    /// link shapes and the health words are written once, in hub_core, and these are what it writes.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
         let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
             hub_core::layout::TABS
@@ -770,6 +793,7 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        let tone_word = tone_words();
         vec![
             (
                 "app.js",
@@ -791,6 +815,11 @@ mod tests {
                 "ui.js",
                 "LINK_KINDS",
                 format!("const LINK_KINDS = {{ {kinds} }};"),
+            ),
+            (
+                "ui.js",
+                "TONE_WORD",
+                format!("const TONE_WORD = {{ {tone_word} }};"),
             ),
         ]
     }

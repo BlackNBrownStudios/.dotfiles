@@ -131,6 +131,59 @@ load 'common'
   assert_failure; assert_output --partial "--gate has nothing to gate"
 }
 
+# ar-7957: bk-266 returned "blocked on a prerequisite in the outbox" with an answered ask; the prerequisite had no row
+# to gate on, so the row was promoted again at once (started twice in 15 min on 2026-11-30).
+@test "a session returns its own item behind #outbox/<slug> while its follow-up waits for triage; triage's filing moves the gate to #after/<row> (ar-7957)" {
+  export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
+  printf 'id: d1\nstatus: answered\nanswer: a\nanswered_by: human\noptions: a|b\n' > "$AGENT_ASK_ROOT/game/d1.md"
+  "$AQ" add --project game --running --from shepherd --slug blk "blocked work" >/dev/null
+  "$AQ" set blk row=game:gm-7 >/dev/null
+  waiting() { printf '{"inbox":{"lines":[{"source":"outbox","profile":"p","text":"x","raw":"- [ ] #agent #p:game #from/%s fix(game): the prerequisite #size/s"}]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' "$1" > "$NOTES_FIXTURE/board.json"; }
+  : > "$NOTES_FIXTURE/calls.log"
+  # The answered ask is the bug's gate: it holds nothing. No line waits yet: nothing to wait for.
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: prerequisite untriaged" --ask d1 --gate ask/d1
+  assert_failure; assert_output --partial "already clear"
+  printf '{"inbox":{"lines":[]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate outbox/blk
+  assert_failure; assert_output --partial "can never clear"
+  [ -n "$(item running blk)" ]
+  # Another item's line is not this item's prerequisite.
+  waiting other
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked" --gate outbox/blk
+  assert_failure; assert_output --partial "can never clear"
+  # Its own follow-up waits: the row takes the gate, un-started.
+  waiting BLK
+  AGENT_QUEUE_ITEM=blk run "$AQ" return blk --why "blocked: waits on its follow-up" --gate outbox/blk
+  assert_success
+  assert_called "ptask game --agent tag --add outbox/blk gm-7"
+  assert_called "ptask game --agent unstart gm-7"
+  run "$AQ" gate --json outbox/blk
+  assert_failure 3; assert_output --partial '"state":"pending"'
+  # Triage files one line as gm-9 while another from blk still waits: the row waits on gm-9 beside the gate.
+  waiting blk
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" outbox-filed blk game:gm-9 profile=p
+  assert_success; assert_output "game:gm-7 after/gm-9"
+  assert_called "--profile p ptask game --agent tag --add after/gm-9 gm-7"
+  refute grep -q 'remove outbox/blk' "$NOTES_FIXTURE/calls.log"
+  # The last line filed: the gate is swapped. The row itself is never gated on itself.
+  printf '{"inbox":{"lines":[]},"rows":[{"project":"game","lane":"agent","id":"gm-7","state":"open","profile":"p","tags_cased":["outbox/blk"]}]}' > "$NOTES_FIXTURE/board.json"
+  : > "$NOTES_FIXTURE/calls.log"
+  run "$AQ" outbox-filed blk game:gm-9 profile=p
+  assert_success; assert_output "game:gm-7 after/gm-9"
+  assert_called "--profile p ptask game --agent tag --add after/gm-9 --remove outbox/blk gm-7"
+  run "$AQ" outbox-filed blk game:gm-7
+  assert_success; assert_output ""
+  # A #from tag that ends a sentence still names its writer.
+  waiting 'blk.'
+  run "$AQ" gate --json outbox/blk
+  assert_failure 3; assert_output --partial '"state":"pending"'
+  # Dropped with no row, or filed and not yet moved: the line is gone and the gate reads dead, never clear.
+  printf '{"inbox":{"lines":[]},"rows":[]}' > "$NOTES_FIXTURE/board.json"
+  run "$AQ" gate --json outbox/blk
+  assert_failure 3; assert_output --partial '"state":"dead"'
+}
+
 @test "requeue --hold puts a started item back in queued/ behind the resource, row or none, and is not a model redo (ar-613)" {
   export AGENT_HOLD_DIR="$SANDBOX/holds"
   printf '#!/usr/bin/env bash\necho "model-lane $*" >> "$NOTES_FIXTURE/calls.log"\n' > "$SANDBOX/bin/model-lane"

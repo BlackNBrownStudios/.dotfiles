@@ -62,6 +62,12 @@ impl LineView {
             .unwrap_or(0)
     }
 
+    /// Pick the entry with this key, as the human would.
+    pub fn pick(&mut self, key: &str) {
+        self.node = Some(key.to_string());
+        self.problem = None;
+    }
+
     /// The entry picked: the human's, else the rail's open one.
     pub fn picked<'a>(&self, r: &'a Rail) -> Option<Pick<'a>> {
         r.walk().get(self.at(r)).copied()

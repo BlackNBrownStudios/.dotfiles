@@ -59,6 +59,12 @@ pub fn outdate() {
     LAST.outdate();
 }
 
+/// A write the page shows (a budget raise, a settings override): the next read waits for the
+/// fresh one.
+pub fn written() {
+    LAST.clear();
+}
+
 /// A read that found no spend (no live file, no nightly day) and hit an error is not kept: the
 /// next refresh tries again.
 fn kept(c: &Costs) -> bool {

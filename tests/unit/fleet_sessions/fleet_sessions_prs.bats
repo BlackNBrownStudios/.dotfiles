@@ -139,6 +139,31 @@ load 'common'
   assert_failure 3
 }
 
+@test "prs_prefetch: one prs all read a pass fills every repo's file, repo_prs takes it without a call, a repo it lacks reads its own (ar-7952)" {
+  CACHE="$SANDBOX/PassCache"; mkdir -p "$CACHE"
+  printf '{"O/R":[{"number":11,"state":"OPEN","ci":"PASS"}],"git.example.test/o/x":[]}\n' > "$LEDGER_DIR/prs_by_repo.json"
+  : > "$LEDGER_DIR/calls"
+  prs_prefetch
+  [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
+  grep -qx 'prs all --checks --by-repo' "$LEDGER_DIR/calls"
+  run repo_prs o/r
+  assert_success
+  [ "$(jq -c 'map([.number, .ci])' <<<"$output")" = '[[11,"PASS"]]' ]
+  run repo_prs git.example.test/o/x
+  assert_output '[]'
+  [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 1 ]
+  repo_prs o/other >/dev/null
+  [ "$(grep -c '^prs ' "$LEDGER_DIR/calls")" = 2 ]
+  # a close --self pass reads each repo after its store_refresh, so it prefetches nothing
+  CACHE="$SANDBOX/pass2"; mkdir -p "$CACHE"; : > "$LEDGER_DIR/calls"
+  CLOSE_SELF=1 prs_prefetch
+  [ ! -s "$LEDGER_DIR/calls" ]
+  # a stale store lists nothing: every repo keeps its own read
+  CACHE="$SANDBOX/pass3"; mkdir -p "$CACHE"; touch "$LEDGER_DIR/PRS_FAIL"
+  prs_prefetch
+  [ -z "$(ls "$CACHE"/prsraw_* 2>/dev/null)" ]
+}
+
 @test "so_checkout_store_key: a Forgejo alias host is the store's host, a GitHub origin is owner/repo (ar-2786)" {
   printf '{"forges":{"forgejo":"store.example"}}\n' > "$SANDBOX/map.json"
   export SO_PROJECT_MAP="$SANDBOX/map.json" SO_FORGEJO_HOSTS="store.example alias.example"

@@ -359,7 +359,7 @@ test("each state draws only its columns: running its run, PR and CI, on a PR wha
 test("running and on a PR filter to their stuck rows, amber with the server's why; the filter is in the URL", async () => {
   load(answer(running, "running"));
   let h = draw();
-  assert.match(h, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">ALL<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">STUCK<\/span><span class="tv">1<\/span><\/button><\/div>/);
+  assert.match(h, /<div class="kb-tiles stiles kb-scroll"><button class="kb-tile on" data-qonly="" aria-pressed="true"><span class="tl">all<\/span><span class="tv">2<\/span><\/button><button class="kb-tile" data-tone="warn" data-qonly="stuck" aria-pressed="false"><span class="tl">stuck<\/span><span class="tv">1<\/span><\/button><\/div>/);
   assert.match(h, /<tr class="qr warn" data-slug="s1"><td class="btitle"><div class="c1" title="title s1"><span class="bt">title s1<\/span><\/div><div class="c1 muted" title="STALLED 42m idle: PR #7 CI red">STALLED 42m idle: PR #7 CI red<\/div>/, "a stuck row is amber, its why under the title");
   assert.match(h, /<tr class="qr" data-slug="r1">/, "the control: a fine row is not");
   asked = [];
@@ -370,7 +370,7 @@ test("running and on a PR filter to their stuck rows, amber with the server's wh
     assert.equal(run("st.views.flow"), "s=running&only=stuck");
     assert.ok(asked.includes("/api/queue?s=running&only=stuck"), asked.join(" "));
     h = parts["q-list"].innerHTML;
-    assert.match(h, /data-qonly="stuck" aria-pressed="true"><span class="tl">STUCK<\/span><span class="tv">1<\/span>/);
+    assert.match(h, /data-qonly="stuck" aria-pressed="true"><span class="tl">stuck<\/span><span class="tv">1<\/span>/);
     assert.doesNotMatch(h, /data-slug="r1"/);
     // NEGATIVE CONTROL: nothing stuck is said so, and zero tiles are muted.
     load(answer([], "on a PR", { rest: { only: "stuck" } }));
@@ -401,7 +401,7 @@ test("#flow/stuck opens running with the stuck filter on", async () => {
 test("running filters to its waiting part: the rail's waiting opens it, with what each row waits on", async () => {
   load(answer(running, "running", { rest: { waiting: 1 } }));
   let h = draw();
-  assert.match(h, /<button class="kb-tile" data-tone="warn" data-qonly="waiting" aria-pressed="false"><span class="tl">WAITING<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile" data-tone="warn" data-qonly="waiting" aria-pressed="false"><span class="tl">waiting<\/span><span class="tv">1<\/span><\/button>/);
   asked = [];
   const w1 = item("w1", { state: "waiting", waits_for: "ask A1", timing: { in_state: 30 } });
   reply = answer([w1], "running", { rest: { all: 2, stuck: 1, waiting: 1, only: "waiting" } });
@@ -637,14 +637,14 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.match(h, /<div class="cline warn">Worked on today, and no worker covers a row: trader<\/div>/);
     assert.match(h, /<b>auto<\/b> 2, <b>as of<\/b> 10:20/);
     assert.match(h, /<div data-tbl="c">.*id="qc-q"/s, "its bar sits in its own block, so its keys are c-prefixed");
-    assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">BLOCKED<\/span><span class="tv">11<\/span><\/button>/);
+    assert.match(h, /<button class="kb-tile" data-tone="warn" data-ts="blocked"><span class="tl">blocked<\/span><span class="tv">11<\/span><\/button>/);
     for (const c of ["rank", "project", "key", "task", "start", "why", "blocked"]) assert.match(h, new RegExp(`data-tsort="${c}"`), `${c} sorts`);
     assert.match(h, /<a class="tl" href="#projects\/trader">trader<\/a>/);
     assert.match(h, /<span class="cchip bad">judge: skip, too big<\/span>/);
     assert.match(h, /<button class="btn sm" data-cact="start" data-rank="2">Start<\/button> <button class="btn sm" data-cact="promote" data-rank="2">Sooner<\/button> <button class="btn sm" data-cact="demote" data-rank="2">Later<\/button> <select data-cprio="2" title="priority">/, "the backlog's verbs, in its registry order, name the row by its rank");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
-    assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="panel down">No candidates: boom<\/div>$/);
+    assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
     assert.match(run("qcd.err = null; qCandFold()"), /Reading candidates\.\.\./);
     const held = run(`qCandRow(${JSON.stringify(cand(3, { held: true }))}, {})`);
     assert.doesNotMatch(held, /data-cact="start"/, "a held row does not start, as the board's own row says");
@@ -869,7 +869,7 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   run(`readHist("w1")`);
   await settle(); await settle();
   run(`qst.open["hist:w1"] = true`);
-  assert.match(draw(), /<div class="panel down">No history: notes: no record<\/div>/);
+  assert.match(draw(), /<div class="kb-card err">History not read: notes: no record<\/div>/);
   run(`qst.hist.w1 = { data: { attempts: 0, steps: 0, lines: [], days: 30 } }`);
   assert.match(draw(), /History, 0 attempts \(0 steps\)<\/summary><div class="muted">No steps in the last 30 days\.<\/div>/);
   // Shutting the row (a click on it again) drops its History, read and fold both, so a reopen
@@ -1180,4 +1180,17 @@ test("a linked Flow view reads once with its view, and another tab reads once fo
   assert.equal(linked.length, 1, linked.join(" "));
   assert.match(linked[0], /s=running/);
   assert.equal((await loadAt("#board")).length, 1);
+});
+
+test("a failed read of the projects says so in the add dialog, and Add says it too in place of Pick a project", async () => {
+  load(data, {}, "");
+  run("qst.projects = []; qst.projectsErr = null");
+  const real = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/queue/projects")
+    ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "no map" } : real(url, o));
+  try { await run("TABS.flow.show()"); } finally { ctx.fetch = real; }
+  assert.match(run("qFields()"), /Projects not read: Could not read queue \(HTTP 500\): no map\./);
+  // A show that reads them takes it off.
+  await run("TABS.flow.show()");
+  assert.doesNotMatch(run("qFields()"), /not read/);
 });

@@ -16,11 +16,7 @@ impl Totals {
     /// sheet, never an epic), and `agent_running` and `agent_queued` over the agent
     /// board, whose other rows are open and wait.
     pub(super) fn count_running(&mut self, rows: &[FeedRow]) {
-        let doing = |r: &&FeedRow| {
-            r.state == "doing"
-                && r.r#type.as_deref() != Some("epic")
-                && matches!(r.lane, "human" | "agent")
-        };
+        let doing = |r: &&FeedRow| r.state == "doing" && r.on_board();
         self.running = rows.iter().filter(doing).filter(|r| r.is_running()).count();
         self.queued = self.doing - self.running;
         let board = || {

@@ -47,7 +47,7 @@ const COST_TABLES = {
 // prefix routes its events.
 const costBlock = (pre, id, t, hint, rows) => {
   const body = tblPaged(t, rows);
-  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body">${body}</div></div>`;
+  return `<div data-tbl="${pre}">${tblBar(id, t, hint)}<div id="${id}-body" class="tbl-body">${body}</div></div>`;
 };
 
 // Every source is a file written nightly or per call; only the token snapshots push (onEvent), so
@@ -98,22 +98,22 @@ function costsSwitch(name, all, on, key, label = (x) => x) {
 // never reads as all of it. The pool and its keys are Burn rows.
 function directTile(dr) {
   const unpriced = dr.unpriced ? `<span class="warn">+${dr.unpriced} unpriced</span>, ` : "";
-  return tile("LAZER DIRECT", usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
+  return tile("lazer direct", usd(dr.usd), "var(--c3)", unpriced + esc(dr.note || NOT_READ));
 }
 
 // The Spend tile row on the shared tile(): the whole fleet's 24h (hub_core::fleet_cost, the TUI's
 // `fleet_head`), then the 7d and 30d nightly days and direct Lazer use, each sub saying what it counts.
 function costsTiles(d) {
   return `<div class="kb-tiles roomy" id="sec-totals">` + fleetTile(d.fleet_cost || { why: "nothing read" }) + (d.totals || []).map((t) =>
-    tile(`SPEND ${t.window.toUpperCase()}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
+    tile(`spend ${t.window}`, t.days ? usd(t.usd) : "-", t.window === d.window ? "var(--c1)" : "var(--c-other)",
       t.days ? `${t.days} nightly days to ${esc(t.through.slice(5))}, ${t.sessions} sessions` : `<span class="warn">no nightly day in ${esc(t.window)}</span>`)).join("") +
     directTile(d.direct || {}) + `</div>` + (d.totals_note ? `<div class="muted fold">${esc(d.totals_note)}</div>` : "");
 }
 
 function fleetTile(f) {
-  if (f.why) return tile("FLEET 24H", "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
+  if (f.why) return tile("fleet 24h", "-", "var(--c2)", `<span class="warn">${esc(f.why)}</span>`);
   const age = f.stale ? `<span class="warn">stale, as of ${when(f.as_of)}</span>` : `as of ${when(f.as_of)}`;
-  return tile("FLEET 24H", "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
+  return tile("fleet 24h", "about " + esc(f.usd), "var(--c2)", `whole fleet, API cash ${esc(f.cash)}, subscription burn ${esc(f.burn)}, ${age}`);
 }
 
 // The Budget inner tab (hub_core::budget, the TUI's coststab.rs `budget`): this month's cash, what
@@ -343,7 +343,7 @@ function costsBurn(d) {
 // what it lets through. Reading only: the setting, its schedule and its history are Settings' Fleet
 // tab (#settings), where a window is set or ended. claude-acct recomputes allowed and spare on its
 // timer, so they lag a change (the as-of line).
-const paceErr = (e) => `<div class="panel down">${esc(e)}</div>`;
+const paceErr = (e) => errPanel(e, { card: true });
 const paceRate = (n) => (n == null ? "-" : n.toFixed(2));
 function costsAllowance(d) {
   const p = d.pace;
@@ -467,8 +467,7 @@ function costsHead(d) {
   const totals = costsTiles(d) + `<div class="muted fold">as of: ${asOf}${g}</div>`;
   const switches = `<div id="sec-table">${costsSwitch("window", d.windows, d.window, "w")}${costsSwitch("by", d.cuts, d.by, "by")}</div>`;
   let html = innerStrip("costs", d.amber) + COSTS_HEAD + innerWrap("costs", "totals", totals) + innerWrap("costs", "sessions", spendTable(d)) + innerWrap("costs", "spend", historySection(d)) + innerWrap("costs", "table", switches);
-  if (cost.err) html += `<div class="panel down">${esc(cost.err)}</div>`;
-  if ((d.errors || []).length) html += `<div class="panel down">${d.errors.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
+  html += errPanels(d.errors);
   return html;
 }
 

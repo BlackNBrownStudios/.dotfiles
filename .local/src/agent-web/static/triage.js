@@ -76,7 +76,7 @@ function triHead(d) {
   const sw = (d?.inboxes || []).map(triSwitch).join(" ");
   return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}</span> ` +
     `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>` +
-    (sw ? `<div class="cline"><span class="muted">#inbox/off:</span> ${sw} <span class="muted">every project in <a class="wl" href="${hrefTo("section", "settings/intake")}">Settings</a></span></div>` : "");
+    (sw ? `<div class="cline"><span class="muted">#inbox/off:</span> ${sw} <span class="muted">every project in <a class="wl" href="${hrefTo("section", "flow/gates")}">Flow, intake</a></span></div>` : "");
 }
 
 // The panel's html: queue.js puts it under the rail, and triRender repaints it in place.
@@ -84,9 +84,9 @@ function triHtml() {
   const d = tri.data;
   const lines = d?.lines || [];
   const opts = (d?.projects || []).map((p) => `<option value="${esc(p)}">${esc(p)}</option>`).join("");
-  const errs = [tri.err, ...(d?.errors || []).map((e) => `${NOT_READ}: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
+  const errs = (d ? stalePanel(tri.err) : "") + errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${e}`));
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
-  const body = !d ? `<div class="muted">Reading the waiting lines...</div>`
+  const body = !d ? readPanel(tri.err, "Reading the waiting lines...")
     : lines.length ? `<div class="panel kb-scroll">${tblRec(lines.map((l, i) => triLine(l, i, opts)), "q-inbox", TRI_COLS)}</div>` : `<div class="empty">Nothing waits in the outbox or a project's inbox.</div>`;
   return triHead(d) + errs + said + body;
 }

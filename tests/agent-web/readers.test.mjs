@@ -32,12 +32,9 @@ const PLUMBING_FILES = {
 const SITES = [
   { file: "audit.rs", fn: "entry", n: 1, by: "keeps: parses the request body it records" },
   { file: "board.rs", fn: "audit_entry", n: 1, by: "keeps: parses a board write's own body" },
-  { file: "cli.rs", fn: "put", n: 1, by: "keeps: the `notes` write spawn" },
   { file: "jobs.rs", fn: "log", n: 1, by: "keeps: parses the row's own log reference; hub_core reads the log" },
   { file: "watcher.rs", fn: "project_dirs", n: 1, by: "keeps: file-watcher targets, not a store read" },
-  { file: "main.rs", fn: "run_cmd", n: 1, by: "keeps: runs an action's command, never a read" },
   { file: "main.rs", fn: "ask_preview", n: 1, by: "keeps: serves the bytes of the file hub_core::outbound names" },
-  { file: "main.rs", fn: "answer", n: 1, by: "keeps: `agent-ask answer` is a write" },
   { file: "remote.rs", fn: "run", n: 1, by: "keeps: runs a command on a worker host" },
   { file: "stack.rs", fn: "picture", n: 1, by: "keeps: serves the svg a hub_core flow row names" },
 ];

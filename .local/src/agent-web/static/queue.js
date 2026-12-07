@@ -14,8 +14,8 @@
 // (/api/queue/candidates, hub-core over fleet-dispatch's snapshot, `as of` its time) under their
 // own view keys (cq, cs, csort, cdir, cpg), each with the board verbs flow.json's backlog names
 // (Start, Sooner, Later, Priority, Drop). Its rows are read only while that panel is picked
-// (dashboards rule 10). The inbox's panel is the waiting lines with their triage (triage.js), read
-// the same way.
+// (dashboards rule 10). The inbox's panel is the waiting lines with their triage (triage.js), and the
+// intake link's is its gates and hours (flow-intake.js), each read the same way.
 
 const Q_PRIORITIES = ["urgent", "high", "normal", "low"];
 // The line's snapshot is written every 10 minutes; a minute is plenty.
@@ -35,7 +35,7 @@ const qst = tblTab({
   hint: "search, or project:dotfiles kind:fix -acct:k1",
   state: {
     table: null, items: [], state: "", all: 0, stuck: 0, waiting: null, only: "", selRow: null, needs: 0, sel: "",
-    projects: [], busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
+    projects: [], projectsErr: null, busy: false, msg: "", bad: false, draft: null, fieldsKey: null,
     // hist: an opened row's History fold, by slug: {} while reading, then {data} or {err}.
     hist: {},
     // need: an opened waiting row's Needs you rows, by slug: {rows} once read (empty when none
@@ -43,7 +43,7 @@ const qst = tblTab({
     need: {},
     open: {},
   },
-  head: (t) => qHead() + (t.err ? `<div class="panel down">${esc(t.err)}</div>` : "") + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
+  head: (t) => qHead() + (t.msg ? (t.bad ? errPanel(t.msg) : `<div class="cline muted">${esc(t.msg)}</div>`) : "") + qFlow(),
   lead: () => qHead(),
   // The picked panel holds the table, the Candidates instead, or no table at all.
   wrap: (h) => qPanelBody(h),
@@ -59,7 +59,7 @@ const qst = tblTab({
 // The tab's sections (hub_core::layout, assets.rs `the_flow_page_is_one_table_under_the_rail`):
 // a link to one (`#flow/state?s=running`, `#flow/candidates`, `#flow/inbox`) scrolls there, never
 // names an item.
-const Q_SECS = ["flow", "state", "inbox", "candidates"];
+const Q_SECS = ["flow", "state", "inbox", "candidates", "gates"];
 // The states the one table lists, by their chip; an old `s=stuck` is running with its filter on,
 // and waiting is running's part (`only=waiting`).
 const Q_PICKS = ["ready", "running", "on a PR", "done"];
@@ -134,7 +134,7 @@ const refreshQueue = coalesce(async () => {
     // A section's link scrolls to it; Candidates' picks the backlog and Inbox's the inbox, whose
     // panels they are (an old link layout::MOVED sends here names the section itself).
     if (st.tab === "flow" && Q_SECS.includes(st.arg.toLowerCase())) { st.section = st.arg.toLowerCase(); st.arg = ""; }
-    const panel = st.tab === "flow" && { candidates: "backlog", inbox: "inbox" }[st.section];
+    const panel = st.tab === "flow" && { candidates: "backlog", inbox: "inbox", gates: "intake" }[st.section];
     if (panel) { qfl.node = panel; st.section = "state"; }
     // A link to an item (`#flow/<slug>`) asks for the page that holds it (`sel`), a finished one too.
     if (st.tab === "flow" && st.arg) p.set("sel", st.arg);
@@ -363,7 +363,7 @@ const HIST_K = "hist:";
 function qHist(i) {
   const h = qst.hist[i.slug], d = h && h.data;
   const sum = d ? `History, ${d.attempts} attempt${d.attempts === 1 ? "" : "s"} (${d.steps} step${d.steps === 1 ? "" : "s"}${d.steps > d.lines.length ? `, last ${d.lines.length}` : ""})` : "History";
-  const inner = !h ? "" : h.err ? `<div class="panel down">No history: ${esc(h.err)}</div>` : !d ? `<div class="muted">Reading history...</div>`
+  const inner = !h ? "" : h.err ? errPanel(`History ${NOT_READ}: ${h.err}`, { card: true }) : !d ? `<div class="muted">Reading history...</div>`
     : d.lines.length ? d.lines.map((l) => `<div class="cline"><span class="muted">${stamp(l.at)}</span> ${esc(l.text)}</div>`).join("")
     : `<div class="muted">No steps in the last ${d.days} days.</div>`;
   return cfold(HIST_K + i.slug, sum, inner, qst.open);
@@ -409,11 +409,14 @@ function qFields() {
     `<div class="kb-dlg-row">` +
     `<label>Project<select id="q-project"><option value="">Pick one</option>${opt(qst.projects, d.project)}</select></label>` +
     `<label>Start<select id="q-mode">${["oneshot", "plan"].map((m) => `<option value="${m}"${m === d.mode ? " selected" : ""}>${Q_MODE[m]}</option>`).join("")}</select></label>` +
-    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` +
+    `<label>Priority<select id="q-priority">${opt(Q_PRIORITIES, d.priority)}</select></label></div>` + qProjectsErr() +
     `<label>Tags<input id="q-tags" placeholder="ui, at:02:30" value="${esc(d.tags)}" autocomplete="off"></label>` +
     `<label>After<input id="q-after" placeholder="ar-7149, fix-x" value="${esc(d.after)}" autocomplete="off"></label>` +
     `<div class="muted">Run to PR starts when a slot frees, by priority, and ends at a PR; Plan first opens a planning session now. at:HH:MM waits for that time. After holds it until each named item or row closed ok. A row already on the board is queued with its Start, not here.</div>`;
 }
+
+// The projects' failed read, in the dialog under the row that holds their select; the next show of Flow reads again.
+const qProjectsErr = () => (qst.projectsErr ? errPanel(`Projects ${NOT_READ}: ${qst.projectsErr}`) : "");
 
 // Mount the dialog once, and draw its fields again when the project list changes, never while it
 // is open; a change that came while it was open is drawn when it closes.
@@ -426,7 +429,7 @@ function qDialog() {
     dlg.addEventListener("keydown", (e) => { if (e.target.id === "q-task" && e.key === "Enter" && (e.ctrlKey || e.metaKey)) { e.preventDefault(); qAdd(); } });
     dlg.addEventListener("close", qDialog);
   }
-  const key = qst.projects.join(",");
+  const key = qst.projects.join(",") + "|" + (qst.projectsErr || "");
   if ((key === qst.fieldsKey && $("q-task")) || dlg.open) return;
   qst.fieldsKey = key;
   $(Q_DLG + "-body").innerHTML = qFields();
@@ -463,24 +466,26 @@ function qPanelHead() {
 function qOnlyChips() {
   const tile = (v, label, n) => `<button class="kb-tile${qst.only === v ? " on" : ""}${n ? "" : " zero"}"${v && n ? ' data-tone="warn"' : ""} data-qonly="${v}" aria-pressed="${qst.only === v}">` +
     `<span class="tl">${label}</span><span class="tv">${n}</span></button>`;
-  return `<div class="kb-tiles stiles kb-scroll">${tile("", "ALL", qst.all)}${tile("stuck", "STUCK", qst.stuck)}` +
-    `${qst.waiting === null ? "" : tile("waiting", "WAITING", qst.waiting)}</div>`;
+  return `<div class="kb-tiles stiles kb-scroll">${tile("", "all", qst.all)}${tile("stuck", "stuck", qst.stuck)}` +
+    `${qst.waiting === null ? "" : tile("waiting", "waiting", qst.waiting)}</div>`;
 }
 
 // Under the panel head: the table (bar and rows, `h`) when the pick is a state it lists, the
-// Candidates for the backlog, the waiting lines for the inbox, a finished item a link opened,
-// else nothing.
+// Candidates for the backlog, the waiting lines for the inbox, the gates and hours for the intake
+// link, a finished item a link opened, else nothing.
 function qPanelBody(h) {
   const e = qPick()?.[0];
   if (qChipOf(e)) return qOpened() + h;
   if (e?.key === "backlog") return qOpened() + `<div id="qc-fold">${qCandFold()}</div>`;
   if (e?.key === "inbox") return qOpened() + TRIAGE.html();
+  if (e?.key === "intake") return qOpened() + INTAKE.html();
   return qOpened();
 }
 
 // The inbox's panel reads its lines when it is picked and on the kinds that move one.
 const qInboxShown = () => st.tab === "flow" && qPick()?.[0]?.key === "inbox";
 const qInboxRead = () => TRIAGE.show();
+const qIntakeShown = () => st.tab === "flow" && qPick()?.[0]?.key === "intake";
 
 // The board verbs on a candidate row, as flow.json's backlog `actions` name them: Start queues it,
 // Sooner and Later are the board's promote and demote (one release), Priority re-ranks it, and
@@ -512,12 +517,11 @@ function qCandBody(t) {
   return tblPanel(tblHead(v, CAND_COLS), rows.map((c, i) => qCandRow(c, tblLinks(v, i))));
 }
 
-// Over the bar: a failed read, urgent rows blocked, a board verb's answer, the projects worked on today
+// Over the bar (a failed re-read is tblTab's stalePanel, above it): urgent rows blocked, a board verb's answer, the projects worked on today
 // that no worker covers, and the auto count with the read time.
 function qCandHead(t) {
   const d = t.data, gap = d.uncovered || [];
-  return (t.err ? `<div class="panel down">No candidates: ${esc(t.err)}</div>` : "") +
-    (d.urgent_blocked ? `<div class="cline warn">${d.urgent_blocked} urgent blocked</div>` : "") +
+  return (d.urgent_blocked ? `<div class="cline warn">${d.urgent_blocked} urgent blocked</div>` : "") +
     (t.msg ? errPanel(t.msg) : "") +
     (gap.length ? `<div class="cline warn">Worked on today, and no worker covers a row: ${gap.map(esc).join(", ")}</div>` : "") +
     `<div class="cline muted"><b>auto</b> ${d.auto}${d.as_of ? `, <b>as of</b> ${esc(d.as_of)}` : ""}</div>`;
@@ -527,7 +531,7 @@ function qCandHead(t) {
 const qCandShown = () => st.tab === "flow" && qPick()?.[0]?.key === "backlog";
 function qCandFold() {
   if (qcd.data) return qcd.html();
-  return qcd.err ? `<div class="panel down">No candidates: ${esc(qcd.err)}</div>` : `<div class="kb-card muted">Reading candidates...</div>`;
+  return qcd.err ? errPanel(`Candidates ${NOT_READ}: ${qcd.err}`, { card: true }) : `<div class="kb-card muted">Reading candidates...</div>`;
 }
 
 // A read of the candidates repaints their panel alone, so the queue's search box and a reply half
@@ -573,7 +577,7 @@ async function qAdd() {
   if (qst.busy) return;
   qSaveDraft();
   const d = qst.draft;
-  if (!d.project) { dialogSay(Q_DLG, "Pick a project."); $("q-project").focus(); return; }
+  if (!d.project) { dialogSay(Q_DLG, qst.projectsErr ? `Projects ${NOT_READ}, so none can be picked: ${qst.projectsErr}` : "Pick a project."); $("q-project").focus(); return; }
   if (!d.task.trim()) { dialogSay(Q_DLG, "Type the task."); $("q-task").focus(); return; }
   qst.busy = true; qst.msg = ""; dialogSay(Q_DLG, "", true, "Adding...");
   try {
@@ -608,7 +612,7 @@ function qRailPick(key) {
   qfl.node = chip ? null : key;
   // The candidates are read only while their panel is picked: another pick drops them.
   if (!qCandShown()) qcd.data = null;
-  if (!chip) { qst.render(); qCandRead(); if (key === "inbox") qInboxRead(); return; }
+  if (!chip) { qst.render(); qCandRead(); if (key === "inbox") qInboxRead(); if (key === "intake") INTAKE.show(); return; }
   setQuery(tblSet(st.views.flow, { s: chip, only: "" }));
   qst.render();
   refreshQueue();
@@ -672,10 +676,10 @@ TABS.flow = {
     // A link that names a state (`#flow/state?s=running`) picks it over the last panel picked.
     if (qUrlState()) qfl.node = null;
     renderQueue();
-    refreshQueue().then(() => { qCandRead(); if (qInboxShown()) qInboxRead(); });
+    refreshQueue().then(() => { qCandRead(); if (qInboxShown()) qInboxRead(); if (qIntakeShown()) INTAKE.show(); });
     pollFlow();
     if (!qst.projects.length) {
-      try { qst.projects = await api("/api/queue/projects"); } catch (e) { /* the select stays empty; add says why */ }
+      try { qst.projects = await api("/api/queue/projects"); qst.projectsErr = null; } catch (e) { qst.projectsErr = e.message; }
       if (st.tab === "flow") renderQueue();
     }
   },
@@ -685,6 +689,7 @@ TABS.flow = {
     // fleet-dispatch wrote its snapshot; a closed tab reads it on show.
     if ((ev.kind === "candidates" || ev.kind === "resync") && qCandShown()) qcd.refresh();
     if (qInboxShown()) TRIAGE.onEvent(ev);
+    if (qIntakeShown()) INTAKE.onEvent(ev);
   },
 };
 // The nav badge needs one read on any tab. It waits for app.js's route (whose listener runs first:

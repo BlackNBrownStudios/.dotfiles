@@ -25,7 +25,7 @@ use std::collections::BTreeMap;
 
 use serde::Serialize;
 
-use crate::session_actions::{self as sa, Action, Runner, Snapshot, Step};
+use crate::session_actions::{self as sa, Action, Fail, Failure, Runner, Snapshot, Step};
 use crate::settings_live::{self, Holds};
 
 mod intake;
@@ -943,16 +943,26 @@ fn checked(def: &Def, args: &Args) -> Result<Args, String> {
 }
 
 /// Run one action: check the params, require the confirm, build the commands that own the verb
-/// and run them. The output of the ones that printed, or the first failure's words. A view row
-/// prints its status.
-pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, String> {
-    let args = checked(def, args)?;
+/// and run them. The output of the ones that printed, or the first failure. A view row prints its
+/// status. A param, confirm or target refused is `Fail::Refused`; a command's failure keeps its
+/// own kind, and a view's is told apart by the commands it ran (`sa::Watched`).
+pub fn run(def: &Def, args: &Args, confirmed: bool, ctx: &Ctx) -> Result<String, Failure> {
+    let refused = |e: String| Failure::new(Fail::Refused, e);
+    let args = checked(def, args).map_err(refused)?;
     if def.confirm != Confirm::No && !confirmed {
-        return Err(format!("{} needs a confirm", def.name));
+        return Err(refused(format!("{} needs a confirm", def.name)));
     }
+    let watched = sa::Watched::new(ctx.runner);
+    let ctx = Ctx {
+        runner: &watched,
+        ..*ctx
+    };
     match def.build {
-        Build::Do(build) => sa::execute(&build(def, &args, ctx)?, ctx.runner),
-        Build::View(view) => view(&args, ctx),
+        Build::Do(build) => {
+            let steps = build(def, &args, &ctx).map_err(|e| watched.failure(e))?;
+            sa::execute(&steps, ctx.runner)
+        }
+        Build::View(view) => view(&args, &ctx).map_err(|e| watched.failure(e)),
     }
 }
 
@@ -1047,17 +1057,22 @@ mod tests {
         };
         let park = find("park").unwrap();
         let go = |a: &Args| run(&park, a, true, &ctx);
-        assert_eq!(go(&args(&[])).unwrap_err(), "park needs target");
+        assert_eq!(
+            go(&args(&[])).unwrap_err(),
+            Failure::new(Fail::Refused, "park needs target")
+        );
         assert!(go(&args(&[("target", "lab/x:1"), ("sudo", "1")]))
             .unwrap_err()
+            .words
             .contains("no param 'sudo'"));
         assert!(go(&args(&[("target", "lab/x\n:1")]))
             .unwrap_err()
+            .words
             .contains("target is not valid"));
         let mv = find("move").unwrap();
         assert_eq!(
             run(&mv, &args(&[("target", "lab/x:1")]), true, &ctx).unwrap_err(),
-            "move needs account"
+            Failure::new(Fail::Refused, "move needs account")
         );
         assert!(run(
             &mv,
@@ -1088,7 +1103,7 @@ mod tests {
             if a == Action::Move {
                 sent.insert("account".into(), "bnb".into());
             }
-            let err = run(&def, &sent, true, &ctx).unwrap_err();
+            let err = String::from(run(&def, &sent, true, &ctx).unwrap_err());
             assert!(
                 err.contains("no live or parked session"),
                 "{}: {err}",
@@ -1099,7 +1114,10 @@ mod tests {
                 sent.insert("account".into(), String::new());
                 assert_eq!(
                     run(&def, &sent, true, &ctx).unwrap_err(),
-                    format!("{} takes no param 'account'", a.name())
+                    Failure::new(
+                        Fail::Refused,
+                        format!("{} takes no param 'account'", a.name())
+                    )
                 );
             }
         }
@@ -1118,11 +1136,12 @@ mod tests {
         let a = args(&[("target", "lab/z:1")]);
         assert_eq!(
             run(&stop, &a, false, &ctx).unwrap_err(),
-            "stop needs a confirm"
+            Failure::new(Fail::Refused, "stop needs a confirm")
         );
         // Confirmed, it reaches the plan, which refuses a session that is not there.
         assert!(run(&stop, &a, true, &ctx)
             .unwrap_err()
+            .words
             .contains("no live or parked session"));
         assert!(fake.0.borrow().is_empty());
     }
@@ -1282,6 +1301,7 @@ mod tests {
         assert_eq!(find("park").unwrap().kind(), "do");
         assert!(run(&v, &args(&[("target", "x")]), false, &ctx)
             .unwrap_err()
+            .words
             .contains("no param 'target'"));
         let out = run(&v, &args(&[]), false, &ctx).unwrap();
         assert!(out.starts_with("outbox"), "{out}");

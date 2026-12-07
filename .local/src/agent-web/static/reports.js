@@ -24,7 +24,7 @@ const allReports = (d) => [...d.sections.flatMap((s) => s.rows), ...d.archive.fl
 
 function reportBody(r) {
   const b = rps.body[r.id];
-  const inner = !b ? `<div class="empty">reading</div>` : b.err ? readPanel(b.err) : `<div class="md">${b.html}</div>`;
+  const inner = !b ? `<div class="empty">reading</div>` : b.err ? errPanel(`Report ${NOT_READ}: ${b.err}`, { card: true }) : `<div class="md">${b.html}</div>`;
   return `<tr class="wdet"><td colspan="4">${inner}</td></tr>`;
 }
 
@@ -55,7 +55,7 @@ function reportSection(s) {
 // Today: the tiles and the moved line over Needs you, then each section in Today's group.
 function reportsToday(d) {
   const hue = (t) => (t.level === "warn" && t.n ? "var(--b-needs)" : "var(--c-other)");
-  const tiles = `<div class="kb-tiles">${d.tiles.map((t) => tile(esc(t.label.toUpperCase()), t.n, hue(t))).join("")}</div>`;
+  const tiles = `<div class="kb-tiles">${d.tiles.map((t) => tile(esc(t.label), t.n, hue(t))).join("")}</div>`;
   const moved = d.moved ? `<div class="muted">${esc(d.moved)}</div>` : "";
   const sec = (id) => { const s = d.sections.find((x) => x.id === id); return s ? reportSection(s) : ""; };
   return innerWrap("reports", "needs", tiles + moved + sec("needs")) + innerWrap("reports", "stream", sec("stream")) +
@@ -97,6 +97,7 @@ const refreshReports = coalesce(async () => {
 });
 
 // A report's body, read once per open: the note's sections as the Daily tab's reader splits them.
+// A failed read is kept only to say why; the next open reads it again.
 async function readBody(r) {
   try {
     const v = await api("/api/focus?t=" + encodeURIComponent(r.target));
@@ -133,7 +134,7 @@ function openArg() {
   st.section = "r-" + r.id;
   const day = d.archive.find((x) => x.rows.some((y) => y.id === r.id));
   if (day) { rps.open["day:" + day.date] = true; innerGo("reports", "archive"); }
-  if (!rps.body[r.id]) readBody(r);
+  if (!rps.body[r.id] || rps.body[r.id].err) readBody(r);
   markRead(r);
 }
 
