@@ -219,15 +219,29 @@ b() { "$AU" budget --json | jq -c "$1 | walk(if type == \"number\" then . + 0 el
   assert_output "wrote $HOME/.agent/budget/budget.json: 0 needs"
   run cat "$o"
   assert_output --partial WORKED
+  run "$AU" budget --write --json
+  assert_success
+  run cat "$o"
+  assert_output WORKED
+  run tail -n 1 "${o%/*}/activity.log"
+  assert_output --partial 'outcome=WORKED wrote budget.json'   # one short line, never the JSON document
+  refute_output --partial '"lines"'
+  # negative controls: a read, a check and an abbreviated flag declare nothing
+  rm "$o"
+  run "$AU" budget --json
+  run "$AU" budget check --write
+  assert_failure
+  run "$AU" budget --wri
+  assert_failure
+  [ ! -e "$o" ]
+  # a failed write is FAILED with the reason the Python side gave
   rm "$BUDGET_LEDGER"
   run "$AU" budget --write
   assert_failure
   run cat "$o"
-  assert_output --partial FAILED
-  # negative control: a read without --write declares nothing
-  rm "$o"
-  run "$AU" budget --json
-  [ ! -e "$o" ]
+  assert_output FAILED
+  run tail -n 1 "${o%/*}/activity.log"
+  assert_output --partial "why: agent-usage budget: no ledger at $BUDGET_LEDGER"
 }
 
 # aws_budget <type> <time unit> <limit> <actual> [forecast] [currency]: describe-budget's answer
