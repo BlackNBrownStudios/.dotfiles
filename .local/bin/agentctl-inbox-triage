@@ -214,6 +214,10 @@ project_inbox() {
   jq -c --arg p "$1" '[.[] | {from: $p, raw, text, details, typed}]' <<<"$got"
 }
 
+# json_join <array> <array>: the two arrays as one, read on stdin: passed as --argjson, the inboxes a
+# sweep gathers went past the kernel's 128 KB cap on one argument and every sweep failed (2026-12-06).
+json_join() { printf '%s\n%s\n' "$1" "$2" | jq -cs '.[0] + .[1]'; }
+
 # One sweep's pass: lists split, the outbox, then every inbox.
 pass() {
   local ob board all seen near rc=0 mrc p lines from raw text size r details off
@@ -269,8 +273,7 @@ pass() {
     [ -n "$ONLY" ] && [ "$p" != "$ONLY" ] && continue
     agentctl report --name "$NAME" "item=$p" >/dev/null 2>&1 || true
     lines="$(project_inbox "$p")" || { rc=1; continue; }
-    # Both lists on stdin: as --argjson the gathered inboxes passed the kernel's 128 KB cap on one argument (2026-12-06).
-    all="$(printf '%s\n%s\n' "$all" "$lines" | jq -cs '.[0] + .[1]')" || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; return 1; }
+    all="$(json_join "$all" "$lines")" || { say "$p: cannot add its inbox to the sweep"; proof_why "$p: cannot add its inbox to the sweep"; return 1; }
   done < <(jq -r --arg off "$off" '.projects[] | select(.inbox > 0 and (.project as $p | $off | split("\n") | index($p) | not)) | .project' <<<"$board" | sort -u)
   all="$(jq -c --argjson seen "$seen" --arg re "$SESSION_RE" "[.[] | $fresh | .session = (.text | test(\$re)) | .plan = (.text | test(\"(^|\\\\s)#plan(\\\\s|$)\"; \"i\"))]" <<<"$all")"
 
