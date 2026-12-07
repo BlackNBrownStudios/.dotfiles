@@ -30,11 +30,13 @@ function takeNight(p) {
 
 // The Proposals fields of a full answer apply only if no Proposals read started after it (query.js
 // `from`), so a slow full read cannot put an older search over a newer one.
-const PROP_KEYS = ["proposals", "proposals_head", "proposals_table", "streams"];
+const PROP_KEYS = ["proposals", "proposals_head", "proposals_table", "streams", "streams_table"];
 
 // Two tables share Home, so Needs you's view keys carry this prefix (nq, ns, nsort, ndir) in the
 // URL and in /api/home; Proposals came first and keeps the plain ones, so links to it stay valid.
 const NEED_PRE = "n";
+// The proposal streams are a third table: its keys carry this prefix (tq, ts, tsort, tdir, tpg).
+const STREAM_PRE = "t";
 
 // The tables are drawn by drawHome from the one Home read; these keep their views and their
 // repaints around a search or dropdown in use. A search in Proposals reads only that section.
@@ -47,10 +49,15 @@ const propT = tblTab({
   head: () => propHead(hst.data), body: () => propBody(hst.data), render: () => renderHome(),
 });
 
-// /api/home as the URL's two table views ask for it, with the open Needs you rows and the ask a
+const strT = tblTab({
+  tab: "home", id: "home-str", el: "home", pre: STREAM_PRE, refresh: () => refreshProposals(), table: () => hst.data?.streams_table,
+  body: () => streamsBody(hst.data), render: () => renderHome(),
+});
+
+// /api/home as the URL's three table views ask for it, with the open Needs you rows and the ask a
 // link wants opened (`nopen`), which the server keeps on whatever page it sends.
 const homePath = () => {
-  const p = new URLSearchParams([NEED_PRE, ""].flatMap((pre) => [...tblParams(st.views.home, pre)]));
+  const p = new URLSearchParams([NEED_PRE, "", STREAM_PRE].flatMap((pre) => [...tblParams(st.views.home, pre)]));
   const open = [...hst.open, ...(hst.want ? [`ask:${hst.want}`] : [])];
   if (open.length) p.set("nopen", open.join(","));
   const view = p.toString();
@@ -123,7 +130,8 @@ function chainHtml(c) {
 // answers and shows the reason.
 async function refreshProposals() {
   if (!hst.data || hst.data.proposals_failed) return refreshHome();
-  const view = tblParams(st.views.home).toString(), path = "/api/home/proposals" + (view ? "?" + view : "");
+  const view = new URLSearchParams([...tblParams(st.views.home), ...tblParams(st.views.home, STREAM_PRE)]).toString();
+  const path = "/api/home/proposals" + (view ? "?" + view : "");
   let p;
   try { p = await query(path, { stale: 0 }); } catch (e) { hst.prop.err = hst.prop.readErr = `Proposals ${NOT_READ}: ${e.message}`; return refreshHome(); }
   // A newer search or a full read started since owns the section.
@@ -171,11 +179,20 @@ const openStream = (h) => /^stream:=(\S+)$/.exec(h.proposals_table.q)?.[1] || ""
 const streamRow = (r, open) => `<tr class="jr pstream${r.stream === open ? " sel" : ""}" data-stream="${esc(r.stream)}"><td>${esc(r.stream)}</td><td>${esc(r.project)}</td>` +
   `<td class="n">${r.newest == null ? "-" : esc(ago(r.newest))}</td><td class="n">${r.oldest == null ? "-" : esc(ago(r.oldest))}</td><td class="n">${r.count}</td></tr>`;
 
+const STREAM_COLS = { stream: ["stream"], project: ["project"], newest: ["newest", "n"], oldest: ["oldest", "n"], count: ["count", "n"] };
+function streamsBody(h) {
+  const t = h.streams_table, open = openStream(h);
+  return h.streams.length ? tblPanel(tblHead(t, STREAM_COLS), h.streams.map((r) => streamRow(r, open)))
+    : `<div class="panel">No stream matches.</div>`;
+}
+
 function propSection(h) {
   const t = h.proposals_table;
   if (!t.total) return propHead(h) + `<div class="empty">${h.proposals_failed ? `${NOT_READ}: proposals, the reason is at the top of this page.` : "Nothing proposed."}</div>`;
-  const open = openStream(h);
-  const streams = tblPanel('<tr><th data-role="lead">stream</th><th data-role="glance">project</th><th class="n">newest</th><th class="n">oldest</th><th class="n">count</th></tr>', (h.streams || []).map((r) => streamRow(r, open)));
+  const sv = h.streams_table;
+  // The body is drawn before the bar, so a facet the header carries is not drawn twice (table.js tblDrawn).
+  const rows = tblPaged(sv, () => streamsBody(h));
+  const streams = `<div data-tbl="${STREAM_PRE}">${tblBar("home-str", sv, "search, or project:dotfiles")}<div id="home-str-body" class="tbl-body">${rows}</div></div>`;
   const records = t.q || t.state
     ? tblBar("home-prop", t, "search, or stream:dream project:dotfiles") + `<div id="home-prop-body" class="tbl-body">${tblPaged(t, () => propBody(h))}</div>` : "";
   return `<div id="home-prop-head">${propHead(h)}</div>` + streams + records;
@@ -371,7 +388,7 @@ function drawHome() {
 // Session events re-render this often; keep a reply that is being typed, and a table's search
 // or dropdown in use, around which only that table's rows and chips repaint.
 // The table without focus repaints whole, so a search in one never leaves the other stale.
-const HOME_TABLES = { "home-prop": propT, "home-need": needT };
+const HOME_TABLES = { "home-prop": propT, "home-need": needT, "home-str": strT, "home-parked": pkd };
 const renderHome = () => {
   const busy = Object.values(HOME_TABLES).find((t) => t.repaint());
   if (busy) { for (const [id, t] of Object.entries(HOME_TABLES)) if (t !== busy && $(id + "-body")) t.redraw(); return; }

@@ -137,40 +137,42 @@ function overviewFolds() {
 }
 
 // Log's Ranked sessions: the week's outcome rows worst first, by agentctl-session-outcomes'
-// friction score. The list is read when the section opens and a card when its row is clicked
-// (rule 10); the rows change once a night, so nothing re-reads them on its own.
-const ost = { rows: null, err: null, open: null, cards: {} };
-async function loadRanked() {
-  try { ost.rows = await api("/api/outcomes"); ost.err = null; } catch (e) { ost.err = e.message; }
-  renderLogRanked();
-}
+// friction score, on the shared table (hub_core::outcomes `Ranked` is a table::Row; view keys
+// `kq`, `ks`, `ksort`, `kdir`, `kpg`). The list is read when the section opens and a card when its
+// row is clicked (rule 10); the rows change once a night, so nothing re-reads them on its own.
+const RANKED_COLS = { friction: ["friction", "n", true], session: ["session"], project: ["project"], wall: ["wall", "n"], cost: ["cost", "n", true], prs: ["PRs", "n"], why: ["why"] };
+const ost = { open: null, cards: {} };
+const rkt = tblTab({
+  tab: "log", id: "ranked", el: "log-ranked", pre: "k", api: "/api/outcomes", wait: "Loading.",
+  shown: () => logShows("ranked"), hint: "search, or project:dotfiles",
+  body: (t) => rankedBody(t.data),
+});
 async function loadCard(sid) {
   try { ost.cards[sid] = await api(`/api/outcomes/card?sid=${encodeURIComponent(sid)}`); } catch (e) { ost.cards[sid] = e.message; }
-  renderLogRanked();
+  rkt.render();
 }
-function renderLogRanked() {
-  const rows = ost.rows || [];
-  const body = ost.err ? errPanel(ost.err, { card: true }) : !ost.rows ? '<div class="empty">Loading.</div>'
-    : !rows.length ? '<div class="empty">No session with friction in the last 7 days.</div>'
-    : tblPanel('<tr><th class="n" data-role="glance" data-named>friction</th><th data-role="lead">session</th><th>project</th><th class="n">wall</th><th class="n" data-role="glance" data-named>cost</th><th class="n">PRs</th><th data-role="glance">why</th></tr>', rows.map((r) => {
-        // null: a pruned transcript, PRs unknown (not 0)
-        const prs = r.prs_merged == null ? "-" : `${r.prs_merged}/${r.prs_merged + r.prs_open + r.prs_closed_unmerged}`;
-        const open = ost.open === r.session_id;
-        const card = open ? `<tr><td colspan="7" class="wrap"><pre class="joblog">${ost.cards[r.session_id] == null ? "Loading the card." : esc(ost.cards[r.session_id])}</pre></td></tr>` : "";
-        return `<tr class="click" data-sid="${esc(r.session_id)}"><td class="n">${r.friction}</td><td>${esc(shownFull(r.title).slice(0, 60))} <span class="muted">${esc(r.session_id.slice(0, 8))}</span></td><td>${esc(r.project)}</td>` +
-          `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(r.why)}</td></tr>${card}`;
-      }));
-  $("log-ranked").innerHTML = body;
+function rankedBody(d) {
+  if (!d.rows.length) return `<div class="empty">${d.table.total ? "No session matches." : "No session with friction in the last 7 days."}</div>`;
+  return tblPanel(tblHead(d.table, RANKED_COLS), d.rows.map((r) => {
+    // null: a pruned transcript, PRs unknown (not 0)
+    const prs = r.prs_merged == null ? "-" : `${r.prs_merged}/${r.prs_merged + r.prs_open + r.prs_closed_unmerged}`;
+    const open = ost.open === r.session_id;
+    const card = open ? `<tr><td colspan="7" class="wrap"><pre class="joblog">${ost.cards[r.session_id] == null ? "Loading the card." : esc(ost.cards[r.session_id])}</pre></td></tr>` : "";
+    return `<tr class="click" data-sid="${esc(r.session_id)}"><td class="n">${r.friction}</td><td>${esc(shownFull(r.title).slice(0, 60))} <span class="muted">${esc(r.session_id.slice(0, 8))}</span></td><td>${esc(r.project)}</td>` +
+      `<td class="n">${r.duration_s == null ? "-" : dur(r.duration_s / 60)}</td><td class="n">${usd(r.cost_usd)}</td><td class="n">${prs}</td><td class="wrap">${esc(r.why)}</td></tr>${card}`;
+  }));
 }
-$("sec-ranked").addEventListener("toggle", (e) => { if (e.target.open && !ost.rows && logShows("ranked")) loadRanked(); });
+// Read when the section opens, and again when a link changed the view while it sat unread.
+const rankedRead = () => { if ($("sec-ranked").open && (!rkt.data || rkt.moved())) rkt.refresh(); };
+$("sec-ranked").addEventListener("toggle", (e) => { if (e.target.open && logShows("ranked")) rankedRead(); });
 $("log-ranked").addEventListener("click", (e) => {
   const row = e.target.closest("tr[data-sid]");
   if (!row) return;
   const sid = row.dataset.sid;
   ost.open = ost.open === sid ? null : sid;
-  if (ost.open && ost.cards[sid] == null) loadCard(sid); else renderLogRanked();
+  if (ost.open && ost.cards[sid] == null) loadCard(sid); else rkt.render();
 });
-LOG_PARTS.push({ sec: "ranked", show() { renderLogRanked(); if ($("sec-ranked").open && !ost.rows) loadRanked(); }, onEvent() {} });
+LOG_PARTS.push({ sec: "ranked", show() { rkt.render(); rankedRead(); }, onEvent() {} });
 
 // An overview section, open until the reader folds it, or with `shut` shut until the reader opens it;
 // the fold is remembered across re-renders by its key. title is text, n the count its summary shows.
