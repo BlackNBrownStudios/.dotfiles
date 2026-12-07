@@ -315,10 +315,15 @@ done
 [ -z "$verdict" ] || { [[ "$verdict" =~ ^(pass|fail)$ ]] && [ -n "$vnote" ]; } || die "--verdict takes pass or fail, with --note \"<what you checked, or the findings>\""
 [ -z "$vnote" ] || [ -n "$verdict" ] || die "--note goes with --verdict"
 [ "$outage" -eq 0 ] || [ -z "$verdict" ] || die "--outage merges past the gate from the human's session; a validate item's --verdict waits for the checks"
-# A fail verdict lands nothing: the gates only a landing needs (the plan phase, the one-PR-per-repo and
-# split checks) have nothing to protect on it, and a validate prompt's full landing flags tripped them (ar-8034).
+# A fail verdict lands nothing, so the steps only a landing needs have nothing to protect on it: the plan
+# phase, the one-PR-per-repo gate (item_pr_gate, open item), settle_prior, split_gate, stamp_item and
+# link_task_row. A validate prompt's full landing flags tripped them on #4776 (ar-8034). A pass keeps them all.
 failing=0
-[ "$verdict" != fail ] || { failing=1 plan='' phase=''; }
+if [ "$verdict" = fail ]; then
+  failing=1
+  [ -z "$plan$phase" ] || echo "verdict: --plan and --phase are ignored on a fail verdict, which lands nothing" >&2
+  plan='' phase=''
+fi
 row=''
 if [ -z "$item" ]; then
   mine=0
@@ -461,6 +466,15 @@ if [ "$partial" -eq 1 ] && [ "$(jq -r .state <<<"$it")" = done ]; then
   die "--partial needs an open item; $item is already done"
 fi
 
+if [ "$failing" -eq 1 ] && [ "$(jq -r .state <<<"$it")" = done ]; then
+  die "--verdict fail needs an open item; $item is already done, so there is nothing to send back to the queue"
+fi
+
+if [ "$dry" -eq 1 ] && [ "$failing" -eq 1 ]; then
+  echo "verdict: gh api repos/<owner>/<repo>/statuses/<head> -X POST -f state=failure ..., then agent-queue move $item queued with the findings; nothing merges, and no plan, split or one-PR-per-repo gate runs"
+  exit 0
+fi
+
 if [ "$dry" -eq 1 ]; then
   # The real run's one-PR-per-repo gate, on the repo --repo, the Forgejo remote or origin names,
   # since a dry run reads no PR URL; with none of them it cannot tell the PR's repo and skips it.
@@ -539,8 +553,7 @@ declare -A prior_oid=()
 if [ "$state" = MERGED ]; then own_merged; else own_head; fi
 # Past own_merged, a merged PR is this item's: what fails from here leaves only its record (fail).
 [ "$state" != MERGED ] || pr_landed=1
-stamp_item
-link_task_row
+[ "$failing" -eq 1 ] || { stamp_item; link_task_row; }
 
 if [ "$state" = MERGED ]; then
   [ -z "$verdict" ] || die "#$pr is merged already, so --verdict has nothing to gate"

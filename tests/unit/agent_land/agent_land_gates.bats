@@ -379,6 +379,9 @@ EOF
   run env "${env[@]}" "$LAND" 42 --item crit --verdict pass --note ok
   assert_failure 2
   assert_output --partial 'o/p#43 is open and names crit'
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note x --dry-run
+  assert_success
+  assert_output --partial 'nothing merges, and no plan, split or one-PR-per-repo gate runs'
   # A fail verdict posts, whatever the plan and the sibling say.
   run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note 'judge_conf drops an empty override'
   assert_failure 1

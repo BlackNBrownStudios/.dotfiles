@@ -238,9 +238,7 @@ worked_item() {
 # GitHub's 140 characters) and keeps the whole note on the validate item. When HEAD only merged <base>
 # into the reviewed head (covers), the status goes on the reviewed head, where validate_gate reads it. A fail also sends the author
 # item back to the queue with the findings and stops, the PR left open; a pass goes on to land, where
-# validate_gate reads the status back. skip-guard denies posting that status any other way. A fail
-# verdict lands nothing, so the main script drops --plan/--phase and skips item_pr_gate, settle_prior and
-# split_gate for it (ar-8034): a validate prompt's full landing flags cannot trip them.
+# validate_gate reads the status back. skip-guard denies posting that status any other way.
 review_verdict() {
   [ -n "$verdict" ] || return 0
   local vslug vhead sha head state desc out
