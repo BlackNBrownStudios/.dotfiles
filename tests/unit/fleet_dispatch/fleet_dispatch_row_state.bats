@@ -90,7 +90,7 @@ contract_board() {
   assert_line '  go-3 (game): human, owner the decision sheet, by route: kind design is off, so no worker or judge reads it on the lane [unowned]'
   assert_line '  go-4 (game): human, owner the decision sheet, by route: its text names playtest, on the human-merge list (DISPATCH_T3_SKIP) [unowned]'
   # A gate on a row never filed: route takes it off, and the judge reads the row again (plan mighty-dawn P13).
-  assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again [unowned]'
+  assert_line '  go-5 (game): waits, owner the judge, by route: #after/gx-404 waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work) [unowned]'
   assert_line '  go-6 (game): human, owner the human, by one ask: #rbw/infra/key2 has no open ask for the human to add it [unowned]'
   assert_line '  go-7 (game): waits, owner the clearer of its gate, by route: judge: waits: waits on gm-1 landing, to be gated #after/gm-1 [unowned]'
   assert_line '  go-8 (game): human, owner the human, by one ask: held by its failed runs (DISPATCH_FIX_TRIES, or one marked hold), and no ask puts it to the human [unowned]'
@@ -373,26 +373,24 @@ route_board() {
   assert_output $'gu-1 waits false ungate\ngu-2 waits false ungate\ngu-3 waits true -\ngu-4 waits false ungate\ngu-5 waits false -\ngu-6 waits false ungate'
   run cmd_route
   assert_success
-  assert_output --partial 'routed 3 unowned row(s) to their owner'
+  assert_output --partial 'routed 4 unowned row(s) to their owner'
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-1' "$NOTES_FIXTURE/calls.log" || fail "$(cat "$NOTES_FIXTURE/calls.log")"
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gx-404 gu-2' "$NOTES_FIXTURE/calls.log"
   grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-1 gu-6' "$NOTES_FIXTURE/calls.log"
+  # A dropped row whose work moved to an open row: route follows it there, as reap's follow_moved_gates would.
+  grep -qxF 'notes --profile bnb ptask game --agent tag --remove after/gd-2 --add after/gm-5 gu-4' "$NOTES_FIXTURE/calls.log"
   grep -q 'route: ungate game agent row gu-1 (#after/gd-1 waits on a row dropped or never filed' "$FLEET_DISPATCH_DIR/log.md"
   # The judge reads each ungated row again: its line changed, so no verdict holds it, and it is ready.
-  run moves_of gu-1 gu-2 gu-6
-  assert_output $'gu-1 ready true -\ngu-2 ready true -\ngu-6 waits true -'
+  run moves_of gu-1 gu-2 gu-4 gu-6
+  assert_output $'gu-1 ready true -\ngu-2 ready true -\ngu-4 waits true -\ngu-6 waits true -'
   local agent; agent=$(cut -f2 "$NOTES_FIXTURE/rows.game.agent")
   grep -q '^- \[ \] fix(game): after a dropped and an open row .*#after/gm-1 <!-- id:gu-6 -->' <<<"$agent"
+  grep -q '#after/gm-5 <!-- id:gu-4 -->' <<<"$agent"
   # NEGATIVE CONTROL: an open target keeps its gate, and a date's dead gate (its why names the fix) gets no move.
   grep -q '#after/gm-1 <!-- id:gu-3 -->' <<<"$agent"
   grep -q '#after/2026-11-23 <!-- id:gu-5 -->' <<<"$agent"
-  # A dropped row whose work moved to an open row is reap's (follow_moved_gates follows it there): route leaves the gate.
-  grep -q '#after/gd-2 <!-- id:gu-4 -->' <<<"$agent"
-  run grep -E 'ptask .* (gu-3|gu-4|gu-5)$' "$NOTES_FIXTURE/calls.log"
+  run grep -E 'ptask .* (gu-3|gu-5)$' "$NOTES_FIXTURE/calls.log"
   assert_failure
-  run follow_moved_gates
-  assert_success
-  grep -q '#after/gm-5 <!-- id:gu-4 -->' "$NOTES_FIXTURE/rows.game.agent"
 }
 
 @test "route: a skip whose rule no route maps, and a row fleet-triage filed by key, carry no move" {

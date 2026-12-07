@@ -434,7 +434,7 @@ moved_copy() {
 # through its dup closes (dead_rows), each row of the chain in turn, itself first (moved_copy).
 # An agent row's dead gate with no such row, or whose copies have all closed (whatever their marker), or that
 # moved to a file ("moved: improvements.md"), is route's: row_state gives the row the move ungate, and route_rows
-# takes the gate off (plan mighty-dawn P13, ar-7842); a human row's stays for the human. Why: on 2026-11-22 ucp-2693
+# takes the gate off, or follows a copy found since, as here (plan mighty-dawn P13, ar-7842); a human row's stays for the human. Why: on 2026-11-22 ucp-2693
 # and ucp-2984 waited on ucp-2691 and ucp-2688, both sent to the sheet as ucp-2983 and ucp-2988, and
 # queue-starved paged (ar-3172); on 2026-11-30 a board review split human rows into agent rows and
 # four agent rows waited on the dropped originals (ar-5747).
