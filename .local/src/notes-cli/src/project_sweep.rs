@@ -43,7 +43,7 @@ pub(crate) struct Ctx {
     /// `### Epics` follows ([`epic_order`]); empty when the project has none.
     pub systems: Vec<crate::standing::System>,
     /// The agent board, which lays every open row no item is behind under `### Board`. `false`
-    /// on the human sheet.
+    /// on the human sheet. It also drops the empty `- [ ] ` slot the human sheet keeps.
     pub tiered: bool,
     /// The project's targeted version and the rows aimed at it ([`rank::Aim`]): such a row sorts
     /// as if due on the target day. It only orders; [`pinned`] reads the row's own rank.
@@ -912,6 +912,19 @@ Version: v0.12.1
             pos(&human, "### Backlog") < pos(&human, "- [ ] a "),
             "{human}"
         );
+    }
+
+    // The hc-1841 case: an empty board, fresh or carrying the old slot, settles with no slot.
+    #[test]
+    fn an_empty_board_settles_with_no_slot() {
+        for board in [
+            "# d\n\n## Inbox\n\n## Tasks\n",
+            "# d\n\n## Inbox\n\n## Tasks\n- [ ] \n\n---\n### Done\n",
+        ] {
+            let out = sweep_sheet(board, &agent()).map_or(board.to_string(), |r| r.0);
+            assert!(!out.lines().any(md::is_empty_unchecked), "{out}");
+            assert!(sweep_sheet(&out, &agent()).is_none(), "settles:\n{out}");
+        }
     }
 
     // The migration case: a sheet laid out under the old tier, a `### Backlog` heading of
