@@ -742,14 +742,12 @@ fn a_write_body_with_a_field_the_route_does_not_take_is_refused() {
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","txet":"hi"}"#).is_err());
     assert!(serde_json::from_str::<AnswerBody>(r#"{"id":"a","answer":"y","by":"judge"}"#).is_err());
     assert!(serde_json::from_str::<ParkBody>(r#"{"id":"a","unpak":true}"#).is_err());
-    assert!(serde_json::from_str::<ActionBody>(r#"{"acount":"bnb"}"#).is_err());
     assert!(serde_json::from_str::<hub_core::queue::Add>(
         r#"{"project":"p","task":"t","priorty":"low"}"#
     )
     .is_err());
     // What the pages send still parses (static/app.js, waiting.js, home.js).
     assert!(serde_json::from_str::<SendBody>(r#"{"t":"a","key":"Escape"}"#).is_ok());
-    assert!(serde_json::from_str::<ActionBody>("{}").is_ok());
     assert!(serde_json::from_str::<hub_core::queue::Add>(r#"{"project":"p","task":"t"}"#).is_ok());
 }
 
@@ -1111,6 +1109,22 @@ mod phone_routes {
         let (gone, _) = app(Some(TOKEN), "no-such-notes");
         let (code, _) = call(&gone, "GET", "/api/phone", &key, Some(LAN), "").await;
         assert_eq!(code, StatusCode::BAD_GATEWAY);
+    }
+
+    #[tokio::test]
+    async fn a_session_action_has_one_write_path_the_action_table() {
+        // The old second path always sent a blank account, which every row but move refused
+        // ("park takes no param 'account'"), and confirmed for the page whatever the row asks.
+        let (app, cookie) = app(None, "ok");
+        let own = [("cookie", cookie.as_str()), ("origin", BASE)];
+        for a in hub_core::session_actions::Action::ALL {
+            let path = format!("/api/session/lab%2Fnone%3A1/{}", a.name());
+            let (code, out) = call(&app, "POST", &path, &own, None, r#"{"account":""}"#).await;
+            assert!(
+                matches!(code, StatusCode::NOT_FOUND | StatusCode::METHOD_NOT_ALLOWED),
+                "{path}: {code} {out}"
+            );
+        }
     }
 
     #[tokio::test]

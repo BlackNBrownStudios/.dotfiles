@@ -270,8 +270,9 @@ ask_stub() {
   assert_success
   run grep -F '1. [outbox] the menu flickers' "$NOTES_FIXTURE/prompt.txt"
   assert_output '1. [outbox] the menu flickers (asked before: the lines written beside it went to other and scratch)'
-  run jq -r 'select(.action == "left") | .near' "$HOME/.local/state/notes/ingest.jsonl"
-  assert_output $'scratch,other\nother,scratch'
+  # the seeded line is years past KEEP_DAYS, so this append prunes it: the new record carries near
+  run jq -rs 'map(select(.action == "left")) | last | .near' "$HOME/.local/state/notes/ingest.jsonl"
+  assert_output 'other,scratch'
 }
 
 @test "outbox: a line goes where its own words point, over its neighbours' project; empty or unknown own leaves project (negative controls)" {

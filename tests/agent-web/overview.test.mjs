@@ -18,7 +18,7 @@ const doc = { getElementById: (id) => (id === "kblab" ? box : el()), addEventLis
 const reads = [];
 let vitalsNow = null;
 let secsNow = null;
-let dirNow = { sections: [], skipped: [] };
+let dirNow = { sections: [], skipped: [], unlisted: [] };
 const ctx = vm.createContext({
   console,
   document: doc,
@@ -50,8 +50,8 @@ const sections = () => [
 const directory = () => ({ sections: [
   { id: "media", title: { role: "title", text: "Media" }, hosts: [{ name: "Jellyfin", host: "jf.example", url: "https://jf.example" }, { name: "Photos", host: "ph.example", url: "https://ph.example" }] },
   { id: "ops", title: { role: "title", text: "Ops" }, hosts: [{ name: "Grafana", host: "g.example", url: "https://g.example" }] },
-], skipped: [] });
-const draw = async (d, secs = sections(), dir = { sections: [], skipped: [] }) => {
+], skipped: [], unlisted: [] });
+const draw = async (d, secs = sections(), dir = { sections: [], skipped: [], unlisted: [] }) => {
   vitalsNow = d; secsNow = secs; dirNow = dir; reads.length = 0;
   run("st.tab = 'kblab'");
   run("TABS.kblab").show();
@@ -140,6 +140,12 @@ test("a host left out of the Directory is named, and an empty list says no data"
   assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
   assert.match(h, /Left out, no URL to open: Status/);
   assert.match(await draw(answer(vitals())), /id="sec-directory">Directory <span class="n">0<\/span><\/h2><div class="empty">no data<\/div>/);
+});
+
+test("a hub-core site with no host in the list is named as not read", async () => {
+  const h = await draw(answer(vitals()), sections(), { ...directory(), unlisted: ["Ops"] });
+  assert.match(h, /<h2 class="sec warn" id="sec-directory">/);
+  assert.match(h, /No host in the site list, [^:]+: Ops/);
 });
 
 test("a failed Directory read says why and keeps the last list", async () => {
