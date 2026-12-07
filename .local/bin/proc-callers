@@ -70,9 +70,10 @@ class Sampler:
         self.hz = os.sysconf("SC_CLK_TCK")
         self.seen, self.young, self.rows = set(), {}, {}  # young: pid -> rechecks left
 
-    def matches(self, pid):
+    def match(self, pid):
+        """The command line of <pid> when it matches and is not the sampler's own, else None."""
         c = read_cmdline(self.proc, pid)
-        return c is not None and pid not in self.mine and bool(self.pat.search(" ".join(c)))
+        return c if c is not None and pid not in self.mine and self.pat.search(" ".join(c)) else None
 
     def ancestry(self, pid):
         line = [pid]
@@ -83,9 +84,11 @@ class Sampler:
             line.append(str(st[0]))
         return line
 
-    def record(self, pid):
-        """Count the run <pid> belongs to: its topmost ancestor with the same command line, or itself."""
-        line, own = self.ancestry(pid), read_cmdline(self.proc, pid)
+    def record(self, pid, own):
+        """Count the run <pid> belongs to: its topmost ancestor with the same command line <own>, or
+        itself. <own> is the command line read at the match: a subshell that has exited since has
+        none, and would read as a run of its own."""
+        line = self.ancestry(pid)
         top = max(i for i, p in enumerate(line) if i == 0 or read_cmdline(self.proc, p) == own)
         run = line[top]
         st = read_stat(self.proc, run)
@@ -95,7 +98,7 @@ class Sampler:
         for p in line[top + 1 : top + 1 + CHAIN_MAX]:
             c = read_cmdline(self.proc, p)
             chain.append(f"{p}:{brief_cmd(c) if c else '?'}")
-        cmd = brief_cmd(read_cmdline(self.proc, run) or ["?"])
+        cmd = brief_cmd(own)
         self.rows[(run, st[1])] = (self.boot + st[1] / self.hz, run, cmd, chain)
 
     def tick(self):
@@ -107,8 +110,9 @@ class Sampler:
         self.seen = live
         for pid in list(self.young):
             self.young[pid] -= 1
-            if self.matches(pid):
-                self.record(pid)
+            own = self.match(pid)
+            if own:
+                self.record(pid, own)
                 del self.young[pid]
             elif self.young[pid] <= 0:
                 del self.young[pid]
