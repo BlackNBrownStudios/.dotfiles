@@ -5,7 +5,6 @@
 # shard-seconds: 82 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
-export BATS_TEST_TIMEOUT=120   # TEMP ar-7876: names the test that held shard 23 for 10m; removed before landing
 
 # takeover_item -- a running item on a gone session with no PR, whose Stop hook pushed branch work to
 # origin at a commit main lacks (WORK); BASE is main's head. The branch is gone from the checkout.
@@ -280,7 +279,6 @@ adopt_closed() {
     {body: "a later comment, superseded by #99", createdAt: "2026-11-29T09:00:00Z"}]}' > "$NOTES_FIXTURE/pr.close.json"
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in *"--json closedAt,comments"*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.close.json" ;; *) cat "$NOTES_FIXTURE/pr.state" ;; esac'
-  : > "$FLEET_DISPATCH_DIR/verdicts.jsonl"
 }
 
 # ar-7876: pr-kblack0610-dotfiles-3595's session closed #3595 as superseded on ask ywriLY, reap failed the
