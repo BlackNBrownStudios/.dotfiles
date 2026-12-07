@@ -361,6 +361,35 @@ EOF
   assert_equal "$(jq -r .note <<<"$output")" 'validation failed on #42 at 01234567 (validate-crit-01234567): judge_conf drops an empty override'
 }
 
+@test "validate: --verdict fail skips the landing-only gates: a plan with a skipped phase and an open sibling PR on the item (ar-8034)" {
+  # NEGATIVE CONTROL: before ar-8034 the validate prompt's full flags failed twice on #4776: --plan refused a
+  # "- [-]" phase line, and a sibling PR naming the item demanded --partial, so the fail verdict never posted.
+  item crit
+  fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
+  vitem validate-crit-01234567 crit 'sessions: s-validator'
+  printf '.local/lib/judge.sh\n' >"$NOTES_FIXTURE/files"
+  printf '%s' '[{"number":43,"repository":{"nameWithOwner":"o/p"},"body":"Work.\nItem: crit\n"},{"number":42,"repository":{"nameWithOwner":"o/r"},"body":"Item: crit"}]' >"$NOTES_FIXTURE/search.json"
+  local plan="$SANDBOX/crit-plan.md"
+  printf '## Phases\n- [-] 1. first: deferred\n- [ ] 2. second\n' >"$plan"
+  local env=(CLAUDE_CODE_SESSION_ID=s-validator AGENT_QUEUE_ITEM=validate-crit-01234567)
+  # The same PR with a pass verdict is still held to both gates.
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict pass --note ok
+  assert_failure
+  assert_output --partial 'plan: 0 unchecked lines'
+  run env "${env[@]}" "$LAND" 42 --item crit --verdict pass --note ok
+  assert_failure 2
+  assert_output --partial 'o/p#43 is open and names crit'
+  # A fail verdict posts, whatever the plan and the sibling say.
+  run env "${env[@]}" "$LAND" 42 --item crit --plan "$plan" --phase "3. none" --verdict fail --note 'judge_conf drops an empty override'
+  assert_failure 1
+  assert_output --partial 'validate failed: validate-crit-01234567 failed #42 on 01234567'
+  refute_output --partial 'is open and names'
+  assert_equal "$(merges)" 0
+  assert_equal "$(jq -r '.[0] | "\(.state) \(.context)"' "$NOTES_FIXTURE/review.json")" 'failure review'
+  run agent-queue show crit --json
+  assert_equal "$(jq -r .state <<<"$output")" queued
+}
+
 @test "validate: a failure review status on this head refuses the merge" {
   item crit
   fm crit 'sessions: s-author' 'validate: validate-crit-01234567'
