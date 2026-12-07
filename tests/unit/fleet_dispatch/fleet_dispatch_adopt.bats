@@ -195,3 +195,63 @@ prs_stub() {
   DISPATCH_OFF_PROJECTS='' run cmd_adopt_prs
   assert_output --partial 'adopted o/game#1 as pr-o-game-1 (land)'
 }
+
+# ar-7876: an adopt item settled failed on a PR closed unmerged by decision left its board row open, so
+# dispatch re-promoted it (pr-kblack0610-dotfiles-3595 -> ar-6458).
+@test "reap: an adopt item failed on a PR closed unmerged by decision closes its board row and is not re-queued (ar-7876)" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 '- [/] chore(review): land or close stranded PR o/game#19 <!-- id:gm-1 -->'
+  started_item pr-o-game-19 lab:game-agent-1 run '' 'auto:adopt'
+  agent-queue set pr-o-game-19 pr=o/game#19 row=game:gm-1 lane=agent tags=adopt >/dev/null
+  jq -nc '{state: "CLOSED", comments: [{body: "Closing: superseded by #25. Branch kept."}]}' > "$NOTES_FIXTURE/pr.json"
+  gh_script '
+    printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+    case "$*" in
+      *state,comments*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.json" ;;
+      *) echo "CLOSED - 1111111111111111111111111111111111111111 NONE MERGEABLE - -" ;;
+    esac'
+  : > "$NOTES_FIXTURE/calls.log"
+  run cmd_reap
+  assert_success
+  assert_output --partial 'failed queue item pr-o-game-19 (PR o/game#19 closed unmerged)'
+  assert_output --partial 'dropped game: gm-1 (queue item pr-o-game-19: PR o/game#19 closed by decision: Closing: superseded by #25. Branch kept.)'
+  grep -qF -- '- [x] chore(review): land or close stranded PR o/game#19' "$NOTES_FIXTURE/rows.game.agent" ||
+    fail "row not closed: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- 'dropped: PR o/game#19 closed by decision: Closing: superseded by #25. Branch kept.' "$NOTES_FIXTURE/rows.game.agent" ||
+    fail "drop lost the decision: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  ! grep -q ' unstart ' "$NOTES_FIXTURE/calls.log" || fail "row was un-started"
+  [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "failed verdict recorded: $(cat "$FLEET_DISPATCH_DIR/verdicts.jsonl")"
+  # Idempotent on the next reap, and fill does not re-queue the closed row.
+  run cmd_reap
+  assert_success
+  refute_output --partial 'dropped'
+  run "$REPO_ROOT/.local/bin/fleet-dispatch" fill
+  assert_success
+  assert_equal "$(agent-queue list --json --state active | jq -s length)" 0
+}
+
+@test "reap: an adopt item closed with no decision comment, or a non-adopt item closed with one, still hands its row back" {
+  project game beta "$SANDBOX/repos/game"
+  row game agent gm-1 '- [/] chore(review): land or close stranded PR o/game#20 <!-- id:gm-1 -->'
+  row game agent gm-2 '- [/] fix(game): fix crash on load <!-- id:gm-2 -->'
+  started_item pr-o-game-20 lab:game-agent-1 run '' 'auto:adopt'
+  agent-queue set pr-o-game-20 pr=o/game#20 row=game:gm-1 lane=agent tags=adopt >/dev/null
+  started_item gm-2 lab:game-agent-2 run '' 'board:game:gm-2'
+  agent-queue set gm-2 pr=o/game#21 row=game:gm-2 lane=agent >/dev/null
+  jq -nc '{state: "CLOSED", comments: [{body: "CI still red on lint"}]}' > "$NOTES_FIXTURE/pr.20.json"
+  jq -nc '{state: "CLOSED", comments: [{body: "Closing: superseded by #99"}]}' > "$NOTES_FIXTURE/pr.21.json"
+  gh_script '
+    printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
+    case "$*" in
+      *state,comments*) jq -r "${@: -1}" "$NOTES_FIXTURE/pr.$3.json" ;;
+      *) echo "CLOSED - 1111111111111111111111111111111111111111 NONE MERGEABLE - -" ;;
+    esac'
+  run cmd_reap
+  assert_success
+  assert_output --partial 'un-started game: gm-1 (queue item pr-o-game-20 ended failed)'
+  assert_output --partial 'un-started game: gm-2 (queue item gm-2 ended failed)'
+  grep -qF -- '- [ ] chore(review): land or close stranded PR o/game#20' "$NOTES_FIXTURE/rows.game.agent" ||
+    fail "adopt row without decision was not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+  grep -qF -- '- [ ] fix(game): fix crash on load' "$NOTES_FIXTURE/rows.game.agent" ||
+    fail "non-adopt row was not un-started: $(cat "$NOTES_FIXTURE/rows.game.agent")"
+}

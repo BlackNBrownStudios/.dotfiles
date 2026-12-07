@@ -481,6 +481,7 @@ settle_row() {
   [[ "$line" == '- [/]'* ]] || return 0
   ! row_newer_item "$it" || return 0
   ! human_cancel_drop "$it" "$prof" "$project" "$key" "${flag[@]}" || return 0
+  ! adopt_closed_drop "$it" "$prof" "$project" "$key" "${flag[@]}" || return 0
   np "$prof" ptask "$project" "${flag[@]}" unstart "$key" >/dev/null 2>&1
   end=$(jq -r '.end_reason // ""' <<<"$it")
   # A returned run whose row carries the gate the return put on it handed the row back on purpose; one
@@ -518,6 +519,41 @@ human_cancel_drop() {
   logline "settled queue item $slug: $project row dropped on the human's cancel: $key"
   settle_event "$project" "row dropped: the human cancelled it" --item "$slug" --id "$key"
   echo "dropped $project: $key (queue item $slug cancelled: $why)"
+}
+
+# PR_CLOSE_DECISION_RE -- a PR close comment that cites a decision to close the PR unmerged (adopt_closed_drop):
+# an explicit close disposition (ingest-prs, land_brief), a superseding PR/commit, already landed on its base,
+# won't-fix/not-needed/obsolete/duplicate, or a human decision / ask id.
+PR_CLOSE_DECISION_RE='(\b(closing|closed|decision):|\b(superseded|duplicate|obsolete|decided|wontfix)\b|\bby decision\b|\bwon'\''t[[:space:]]+fix\b|\bno longer (wanted|needed)\b|\bnot needed\b|\balready (on|landed|merged)\b|\bon its base\b|\(ask [A-Za-z0-9_-]+\)|#ask/[A-Za-z0-9_-]+|\bask:[A-Za-z0-9_-]+)'
+
+# adopt_closed_drop <item json> <profile> <project> <key> [--agent] -- an adopt item (`from: auto:adopt` or
+# tagged `adopt`) that ended failed on a PR closed unmerged whose close comment cites a decision
+# (PR_CLOSE_DECISION_RE) finished its work (land_brief step 3): its board row is dropped with that reason
+# and no failure is recorded, so dispatch never re-promotes it (pr-kblack0610-dotfiles-3595 -> ar-6458
+# re-run 2026-11-28, ar-7876). Any other item, a PR that is not CLOSED, an unreadable forge, or a bare
+# close with no decision comment returns 1 so settle_row hands the row back as before. A drop notes refuses
+# leaves the row started and is reported once by reap_stuck; the next pass tries again.
+adopt_closed_drop() {
+  local it=$1 prof=$2 project=$3 key=$4 pr item_project slug comment why err
+  shift 4
+  jq -e '.status == "failed" and ((.from // "") == "auto:adopt" or ((" " + (.tags // "") + " ") | contains(" adopt ")))' <<<"$it" >/dev/null || return 1
+  IFS=$'\x1f' read -r pr item_project slug < <(jq -r '[.pr // "", .project // "", .slug // ""] | join("\u001f")' <<<"$it")
+  [[ "$pr" == */*#* && "$pr" != *" "* ]] || return 1
+  comment=$(so_pr_view "$pr" "$(so_pr_dir "$pr" "${item_project:-$project}")" state,comments \
+    'select(.state == "CLOSED") | (.comments // []) | map(.body // "") | map(select(. != "")) | last // empty' 2>/dev/null) || return 1
+  [ -n "$comment" ] && why=$(grep -Eim1 "$PR_CLOSE_DECISION_RE" <<<"$comment") || return 1
+  why=$(tr -cd ' -~' <<<"$why" | tr -d '<>' | sed -E 's/[[:space:]]+/ /g; s/^ //; s/ $//' | cut -c1-160)
+  why="PR $pr closed by decision: $why"
+  if ! err=$(np "$prof" ptask "$project" "$@" drop "$key" --why "$why" 2>&1); then
+    err=$(grep -m1 . <<<"$err"); err=${err#error: }
+    reap_stuck "$slug" "$it" "$DISPATCH_ORPHAN_HOURS" "queue item $slug: dropping $project row $key after PR $pr closed by decision failed: ${err:-notes gave no reason}" \
+      "chore(board): dispatch cannot drop $project row $key after PR $pr closed by decision; run notes ptask $project drop $key --why '<why>' to see why, then fix the row or drop it"
+    return 0
+  fi
+  reap_unstuck "$slug"
+  logline "settled queue item $slug: $project row dropped after PR $pr closed by decision: $key"
+  settle_event "$project" "row dropped: PR $pr closed by decision" --item "$slug" --id "$key"
+  echo "dropped $project: $key (queue item $slug: $why)"
 }
 
 # row_newer_item <item json> -- another queue item names this item's row and holds it: still active (a
