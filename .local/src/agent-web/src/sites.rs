@@ -26,21 +26,53 @@ pub use hub_core::sites::Site;
 pub const REFRESH: Duration = Duration::from_secs(600);
 
 /// The list as read (`hub_core::sites::List`, the one parser the hub TUI reads too), with the
-/// scheme its URLs are built with (the one `AGENT_WEB_BASE_URL` has).
+/// scheme and port its URLs are built with: `AGENT_WEB_BASE_URL`'s, so a dev instance on
+/// `http://127.0.0.1:8799` links `http://work.localhost:8799` and the live one `https://work.<domain>`.
 #[derive(Clone, Debug)]
 pub struct SiteList {
     list: hub_core::sites::List,
     scheme: String,
+    /// `:<port>` when the base URL names one, else empty. The list's hosts never carry a port
+    /// (`hub_core::sites::valid_host`), so the instance's own port is the only one a URL gets.
+    port: String,
+}
+
+/// The scheme and `:<port>` of `base` (`AGENT_WEB_BASE_URL`, or a bare `http`/`https`): http only
+/// when it says so, and a port only when it names one of digits.
+fn shape(base: &str) -> (&'static str, String) {
+    let scheme = if base == "http" || base.starts_with("http://") {
+        "http"
+    } else {
+        "https"
+    };
+    let authority = base
+        .split_once("://")
+        .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""));
+    let port = match authority.rsplit_once(':') {
+        Some((h, p))
+            if !h.is_empty()
+                && !h.ends_with(':')
+                && !p.is_empty()
+                && p.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            format!(":{p}")
+        }
+        _ => String::new(),
+    };
+    (scheme, port)
 }
 
 impl SiteList {
     /// Reads the file's JSON (`hub_core::sites::List::parse`): a list with no site, a site that is
     /// no `layout::SITES` id, a bad or repeated host, is an error, so one bad read keeps the last
     /// good list rather than serving a shorter one.
-    pub fn parse(text: &str, scheme: &str) -> Result<Self> {
+    /// `base` is `AGENT_WEB_BASE_URL` (or a bare scheme), whose scheme and port every URL shares.
+    pub fn parse(text: &str, base: &str) -> Result<Self> {
+        let (scheme, port) = shape(base);
         Ok(Self {
             list: hub_core::sites::List::parse(text).map_err(|e| anyhow!(e))?,
-            scheme: if scheme == "http" { "http" } else { "https" }.into(),
+            scheme: scheme.into(),
+            port,
         })
     }
 
@@ -55,9 +87,9 @@ impl SiteList {
         self.list.sites.iter().find(|s| s.id == id)
     }
 
-    /// `scheme://host` of a site: its base URL and the `Origin` its own pages send.
+    /// `scheme://host[:port]` of a site: its base URL and the `Origin` its own pages send.
     pub fn origin(&self, s: &Site) -> String {
-        format!("{}://{}", self.scheme, s.host)
+        format!("{}://{}{}", self.scheme, s.host, self.port)
     }
 
     /// Where the brand goes: the first listed site in `layout::SITES` order, the kblab overview,
@@ -104,7 +136,8 @@ pub fn host_only(host: &str) -> String {
 /// The list in use, and whether the last read of it failed.
 pub struct Sites {
     url: Option<String>,
-    scheme: String,
+    /// `AGENT_WEB_BASE_URL`, whose scheme and port the list's URLs take (`SiteList::parse`).
+    base: String,
     copy: PathBuf,
     state: RwLock<State>,
 }
@@ -118,25 +151,25 @@ struct State {
 
 impl Sites {
     /// The list from the last good copy; `url` is where `run` reads a fresh one from.
-    pub fn load(url: Option<String>, scheme: &str, copy: PathBuf) -> Self {
+    pub fn load(url: Option<String>, base: &str, copy: PathBuf) -> Self {
         let list = std::fs::read_to_string(&copy)
             .ok()
-            .and_then(|t| SiteList::parse(&t, scheme).ok())
+            .and_then(|t| SiteList::parse(&t, base).ok())
             .map(Arc::new);
         Self {
             url,
-            scheme: scheme.into(),
+            base: base.into(),
             copy,
             state: RwLock::new(State { list, failed: None }),
         }
     }
 
     /// `load` from `AGENT_WEB_SITES_URL` and the last good copy in the config dir.
-    pub fn from_env(scheme: &str) -> Self {
+    pub fn from_env(base: &str) -> Self {
         let url = std::env::var("AGENT_WEB_SITES_URL")
             .ok()
             .filter(|u| !u.trim().is_empty());
-        Self::load(url, scheme, hub_core::sites::copy_path())
+        Self::load(url, base, hub_core::sites::copy_path())
     }
 
     /// No list and no place to read one: the app as it was before the split.
@@ -144,7 +177,7 @@ impl Sites {
     pub fn none() -> Self {
         Self {
             url: None,
-            scheme: "https".into(),
+            base: "https".into(),
             copy: PathBuf::new(),
             state: RwLock::default(),
         }
@@ -152,9 +185,9 @@ impl Sites {
 
     /// A fixed list, for a test of the router.
     #[cfg(test)]
-    pub(crate) fn fixed(text: &str, scheme: &str) -> Self {
+    pub(crate) fn fixed(text: &str, base: &str) -> Self {
         let s = Self::none();
-        s.state.write().unwrap().list = Some(Arc::new(SiteList::parse(text, scheme).unwrap()));
+        s.state.write().unwrap().list = Some(Arc::new(SiteList::parse(text, base).unwrap()));
         s
     }
 
@@ -177,7 +210,7 @@ impl Sites {
     pub async fn read(&self) {
         let Some(url) = &self.url else { return };
         match fetch(url).await.and_then(|t| {
-            let list = SiteList::parse(&t, &self.scheme)?;
+            let list = SiteList::parse(&t, &self.base)?;
             Ok((t, list))
         }) {
             Ok((text, list)) => {
@@ -261,6 +294,31 @@ mod tests {
         assert_eq!(l.origin(s), "https://ops.example");
         let dev = SiteList::parse(TEST_LIST, "http").unwrap();
         assert_eq!(dev.origin(dev.site("work").unwrap()), "http://work.example");
+    }
+
+    #[test]
+    fn the_origin_keeps_the_base_urls_scheme_and_port() {
+        let live = SiteList::parse(TEST_LIST, "https://agents.example").unwrap();
+        assert_eq!(
+            live.origin(live.site("work").unwrap()),
+            "https://work.example"
+        );
+        let dev = SiteList::parse(TEST_LIST, "http://127.0.0.1:8799").unwrap();
+        assert_eq!(
+            dev.origin(dev.site("work").unwrap()),
+            "http://work.example:8799"
+        );
+        assert_eq!(dev.site_for("work.example:8799").unwrap().id, "work");
+        // Negative controls: no port, a path, an IPv6 base without one, a port that is not digits.
+        for (base, want) in [
+            ("https://a.example/x:9", "https://work.example"),
+            ("http://[::1]", "http://work.example"),
+            ("http://[::1]:8799", "http://work.example:8799"),
+            ("http://a.example:x", "http://work.example"),
+        ] {
+            let l = SiteList::parse(TEST_LIST, base).unwrap();
+            assert_eq!(l.origin(l.site("work").unwrap()), want, "{base}");
+        }
     }
 
     #[test]

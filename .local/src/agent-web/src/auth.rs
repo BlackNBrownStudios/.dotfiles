@@ -275,15 +275,6 @@ impl OAuth {
         format!("{base}/oauth/callback")
     }
 
-    /// The URL scheme of `AGENT_WEB_BASE_URL`, which every site's URL shares.
-    pub fn scheme(&self) -> &str {
-        if self.base.starts_with("http://") {
-            "http"
-        } else {
-            "https"
-        }
-    }
-
     /// The Forgejo URL that starts a sign-in to the site served at `base`.
     pub fn authorize_url(&self, base: &str, state: &str) -> String {
         format!(
