@@ -561,6 +561,9 @@ SH
   [ "$(SELF=s1 verdict '{bucket: "LANDED", session_id: "s1", finished: false, idle_min: 0, next_phase: "3", blockers: ["next phase: 3"]}')" = "now: quiet 0m, nothing to land" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["next phase: 3", "its item x-1 is running here"]}')" = "keep: work left here: its item x-1 is running here" ]
   [ "$(verdict '{bucket: "STALLED", finished: false, item: {slug: "s", is: "own", origin: "run"}, blockers: ["its item s is still open with every phase done or queued"]}')" = "after: close its item s (agent-land its last PR without --partial, or agent-queue move <slug> done; the shepherd moves it done once quiet): every phase is done or queued" ]
+  # A red item whose watch still trips (collect_watch_wait) is parked in review, the move agent-land and move done do not refuse (ar-7901).
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits on watch queue-age to read OK, every phase done or queued"]}')" = "after: park its item s in review (agent-queue move s review; the shepherd parks it once quiet): its watch queue-age still trips, so agent-land and move done refuse to close it ok, and reap closes it once the watch reads OK: every phase is done or queued" ]
+  [ "$(verdict '{bucket: "STALLED", finished: false, blockers: ["its item s waits on watch queue-age to read OK, every phase done or queued"]}' | grep -c "move <slug> done")" = 0 ]
   # The timer: everything else closes once quiet 60 minutes.
   [ "$(verdict '{}')" = "now: quiet 90m, nothing to land" ]
   [ "$(verdict '{idle_min: 59}')" = "after: quiet 59m of 60m" ]
@@ -1190,4 +1193,20 @@ exec %q "$@"
   phases_plan '- [x] Phase 1: fleet-sessions (#875)'
   run "$REPO_ROOT/.local/bin/fleet-sessions" --json
   [ "$(jq -r .bucket <<<"$output")" = WORKING ]
+}
+
+@test "collect_watch_wait: a held own red item whose watch reads TRIP waits on its watch; OK, no PR or not red keeps the close reason (ar-7901)" {
+  export SENTINEL_STATE="$SANDBOX/watch-state"; mkdir -p "$SENTINEL_STATE"; echo TRIP > "$SENTINEL_STATE/queue-age.state"
+  q_items() { jq -nc --arg s "$1" '{state: "running", slug: $s, pr: (if $s == "nopr" then "" else "o/r#1" end),
+    tags: (if $s == "plain" then "fix" else "red watch" end), title: "check(watch): queue-age tripped since 2026-12-06"}'; }
+  held() { printf 'its item %s is still open with every phase done or queued' "$1"; }
+  bitem="own:ar-1,plain,nopr" blk="$(held ar-1); $(held plain); $(held nopr)" bucket="STALLED PR #1 merged, $(held ar-1)"
+  collect_watch_wait
+  [ "$blk" = "its item ar-1 waits on watch queue-age to read OK, every phase done or queued; $(held plain); $(held nopr)" ]
+  [ "$bucket" = "STALLED PR #1 merged, its item ar-1 waits on watch queue-age to read OK, every phase done or queued" ]
+  # Negative control: the watch reads OK, so the item closes as any other.
+  echo OK > "$SENTINEL_STATE/queue-age.state"
+  bitem="own:ar-1" blk="$(held ar-1)" bucket="DONE"
+  collect_watch_wait
+  [ "$blk" = "$(held ar-1)" ]
 }
