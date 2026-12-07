@@ -656,6 +656,9 @@ ask_pending() {
   # gate does not ask again. 2026-11-23: routine retry and drop asks held 40+ rows on the human.
   [ -n "$want" ] || return 0
   ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
+  # A decision sheet's line or project gate (check_tags, AQ_BOARD_GATE) is no option, so no answer picks it, an answer
+  # opening "project ..." or "line ..." included: answered, it reads dead and fleet-dispatch settle_sheet_line settles it.
+  case "${want,,}" in line | project) echo "answered ${ans:-nothing}, not $want"; return ;; esac
   case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac
   if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
     # A failed read is no answer naming another option (ask_dead): it holds, and says so.

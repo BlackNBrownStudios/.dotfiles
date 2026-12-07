@@ -299,6 +299,13 @@ load 'common'
   assert_equal "$(jq -r .state <<<"$output")" dead
   run "$AQ" gate --json ask/o1/a
   assert_equal "$(jq -r .state <<<"$output")" clear
+  # A sheet answer opening with the gate's own word picks no line: line and project read dead on it (mighty-dawn P14).
+  ask o1 answered 'project lab inbox' human
+  run "$AQ" gate --json ask/o1/project
+  assert_equal "$(jq -r .state <<<"$output")" dead
+  ask o1 answered 'line 3 start' human
+  run "$AQ" gate --json ask/o1/line
+  assert_equal "$(jq -r .state <<<"$output")" dead
   # Negative control: an empty answer still holds.
   ask o1 answered '' human
   run "$AQ" next --json

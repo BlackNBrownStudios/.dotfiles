@@ -468,6 +468,11 @@ rerun_item() {
   # inbox: the row leaves the agent board for the project Inbox, and its drop says how to take it back
   grep -q '(was gp-1)' "$NOTES_FIXTURE/inbox.game" || fail "$(cat "$NOTES_FIXTURE/inbox.game" 2>&1)"
   grep -q '^- \[x\] fix(game): project row 1 .*reopen gp-1 to take it back' <<<"$rows" || fail "$rows"
+  # its answered gate came off first, so "reopen gp-1" brings back a row the next reap does not unfile again
+  run grep -c 'sheet7/project' "$NOTES_FIXTURE/inbox.game"
+  assert_output 0
+  run grep -E 'sheet7/project <!-- id:gp-1 ' <<<"$rows"
+  assert_failure
   # the row's own word over its project's: gp-2 stays, left
   grep -q '^- \[ \] fix(game): project row 2 .*#ask/sheet7/left <!-- id:gp-2 -->' <<<"$rows"
   # start: gated on the sheet itself, which its answer clears

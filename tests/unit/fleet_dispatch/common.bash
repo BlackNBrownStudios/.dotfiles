@@ -219,8 +219,9 @@ case "${args[0]}" in
       *" --prios "*) cat "$F/prios" 2>/dev/null ;;
       *" --stats "*) [ -f "$F/stats.json" ] && cat "$F/stats.json" || echo '[]' ;;
       # `--front-page <dir>`: the sheet cases of projects/versions.rs::sheet_path, else summary.md, as the shared stub answers
-      *" --front-page "*) d="${args[2]%/}"
-        if grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
+      *" --front-page "*) d="${args[2]%/}"   # $F/front-page.fail fails it, as a lock or timeout would
+        if [ -f "$F/front-page.fail" ]; then exit 1
+        elif grep -q '^Version:' "$d/README.md" 2>/dev/null; then echo "$d/README.md"
         elif [ -f "$d/tasks.md" ]; then echo "$d/tasks.md"
         else echo "$d/summary.md"; fi ;;
       *) cat "$F/projects" 2>/dev/null ;;
@@ -366,7 +367,8 @@ trainee_repo() {
 # sheet_asks -- agent-ask as the decision sheet and repose_ask use it, over $HOME/.agent/asks/game (plan naur P4): show
 # prints an ask; line appends " - <text>" to a pending ask's context, rc 1 when it is not pending; post writes a pending
 # ask from its flags, a "Decision sheet:" question as sheet<N> and any other as rep<N>, and prints its id; cancel
-# closes it; answer-names prints the answer's first word, lower-cased. Every call but show and answer-names is logged.
+# closes it; answer-names prints the answer's first word, lower-cased; decision prints "<question> Answer: <answer>" for
+# the human's answer alone. Every call but show, answer-names and decision is logged.
 sheet_asks() {
   mkdir -p "$HOME/.agent/asks/game"
   stub agent-ask "$(cat <<'STUB'
@@ -375,6 +377,10 @@ case $1 in
 show) cat "$HOME"/.agent/asks/*/"$2".md 2>/dev/null ;;
 list) for f in "$d"/*.md; do grep -qx 'status: pending' "$f" 2>/dev/null && tr '\n' '\t' < "$f" && echo; done; exit 0 ;;
 answer-names) sed -n "/^answer: /{s///;s/[ :].*//;s/.*/\L&/;p;q;}" "$HOME"/.agent/asks/*/"$2".md ;;
+decision) for f in "$HOME"/.agent/asks/*/"$2".md; do
+    grep -qx 'status: answered' "$f" 2>/dev/null && grep -qx 'answered_by: human' "$f" &&
+      echo "$(sed -n 's/^question: //p' "$f") Answer: $(sed -n 's/^answer: //p' "$f")"
+  done; exit 0 ;;
 cancel) echo "agent-ask $*" >> "$L"; [ ! -f "$d/$2.md" ] || sed -i 's/^status: .*/status: cancelled/' "$d/$2.md" ;;
 line) f="$d/$2.md"; echo "agent-ask $*" >> "$L"; shift 2
   grep -qx 'status: pending' "$f" 2>/dev/null || exit 1

@@ -260,7 +260,7 @@ sheet_text() { tr -cd ' -~' <<<"$1" | sed -E 's/(^| )#[^ ]+//g; s/  +/ /g' | cut
 # $(...), it would lose that, and each line would open a sheet of its own. rc 1 when no sheet takes the line or a row
 # cannot be gated (sheet_gate_all: then no row keeps this line's gate); a new sheet left with no row is cancelled.
 sheet_put() {
-  local prof=$1 p=$2 kind=$3 line=$4 board=$5 gate=$6 aid a id rc
+  local prof=$1 p=$2 kind=$3 line=$4 board=$5 gate=$6 aid a rc
   shift 6
   for a in ${sheet_of[$prof/$p]:-} $(sheet_open "$prof" "$p" "$board"); do
     sheet_gate_all "$prof" "$p" "ask/$a/$kind" "$gate" "$@" || return 1
@@ -338,7 +338,7 @@ exits_pass() {
 # `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
 # project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
 # ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
-# DISPATCH_EXIT_MAX moves a run (0 is no cap). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
+# DISPATCH_EXIT_MAX moves a run (0 is no cap), but a project line is never split. --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
   local dry='' board rows mv prof p id gate cap item gated why raw rec g c to end dead_json copy_json moved=0
@@ -361,7 +361,10 @@ route_rows() {
   while IFS=$'\x1f' read -r mv prof p id gate cap item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
-    [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || break
+    # A project with a row on this run's line takes the rest of its rows past the cap: one project, one line.
+    if [ "$mv" != project ] || [ -z "${proj_ids[$prof/$p]:-}" ]; then
+      [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || continue
+    fi
     [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
     raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
     case "$mv" in

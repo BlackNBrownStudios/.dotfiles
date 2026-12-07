@@ -236,10 +236,10 @@ contract_board() {
 # route_board -- policy rules for each move, inbox-plan off, a ready row (gm-1) and one row per move route takes: gr-1's
 # plan-rule skip is shaping, gr-2's needs-person skip names its capability (the decision sheet), gr-3's waits skip
 # names gm-1. agent-ask is the sheet_asks fake.
-# moves_of <key>... -> `<key> <state> <live> <move>` per named game agent row, as row-state reads it
+# moves_of <key>... -> `<key> <state> <live> <move>` per named agent row, as row-state reads it
 moves_of() {
   { cmd_row_state --dry-run --json 2>/dev/null || true; } |
-    jq -r --args '.rows[] | select(.project == "game" and (.key | IN($ARGS.positional[]))) | "\(.key) \(.state) \(.live) \(.move // "-")"' "$@" | sort
+    jq -r --args '.rows[] | select(.key | IN($ARGS.positional[])) | "\(.key) \(.state) \(.live) \(.move // "-")"' "$@" | sort
 }
 route_board() {
   kpi_bar 0
@@ -376,6 +376,21 @@ lab_states() {
   assert_failure
 }
 
+@test "row-state: an unlisted row's cleared #ask/<id> is the human's start only on a decision sheet the human answered (plan mighty-dawn P14)" {
+  lab_board
+  printf '%s\n' 'id: sheet9' 'status: answered' 'kind: approval' 'answered_by: human' 'answer: lab start' \
+    'question: Decision sheet: start, move to your sheet, or leave each lab agent row below?' 'options: recs|start-all|sheet-all|leave-all' \
+    > "$HOME/.agent/asks/game/sheet9.md"
+  gate_ask rep9 answered judge
+  gate_ask rep8 answered human
+  row lab agent lb-4 "- [ ] fix(lab): started on the sheet $T #ask/sheet9 <!-- id:lb-4 -->"
+  row lab agent lb-5 "- [ ] fix(lab): an old ask the judge answered $T #ask/rep9 <!-- id:lb-5 -->"
+  row lab agent lb-6 "- [ ] fix(lab): an old ask the human answered $T #ask/rep8 <!-- id:lb-6 -->"
+  run moves_of lb-4 lb-5 lb-6
+  # the human's start on the sheet is live; NEGATIVE CONTROL: any other cleared ask, the human's included, is no start
+  assert_output $'lb-4 human true -\nlb-5 human false project\nlb-6 human false project'
+}
+
 @test "route: a project line holds all of its rows or none: a row the board will not gate takes the gate off the rows before it, and the new sheet is cancelled (plan mighty-dawn P14)" {
   lab_board
   touch "$NOTES_FIXTURE/tag.fail.lb-2"
@@ -392,6 +407,18 @@ lab_states() {
   assert_output --partial 'routed 2 unowned row(s)'
 }
 
+@test "route: DISPATCH_EXIT_MAX never splits a project over two lines: the rows of a project already on this run's line pass the cap (plan mighty-dawn P14)" {
+  lab_board
+  row lab agent lb-7 "- [ ] fix(lab): a third $T <!-- id:lb-7 -->"
+  DISPATCH_EXIT_MAX=1 run cmd_route
+  assert_success
+  assert_output --partial 'routed 3 unowned row(s)'
+  for k in lb-1 lb-2 lb-7; do grep -q "#ask/sheet1/project <!-- id:$k -->" "$NOTES_FIXTURE/rows.lab.agent" || fail "$k not on the line"; done
+  assert_equal "$(grep -c '^agent-ask post ' "$NOTES_FIXTURE/calls.log")" 1
+  run grep -c '^agent-ask line ' "$NOTES_FIXTURE/calls.log"
+  assert_output 0
+}
+
 @test "row-state: a project read that fails is unreadable, never a project line for each project (plan mighty-dawn P14)" {
   lab_board
   touch "$NOTES_FIXTURE/projects.fail"
@@ -401,6 +428,19 @@ lab_states() {
   run cmd_route
   run grep -E '^agent-ask (post|line) ' "$NOTES_FIXTURE/calls.log"
   assert_failure
+  # a lab stage read that fails is unreadable too, never "no lab stage" for a project that has one
+  rm "$NOTES_FIXTURE/projects.fail"
+  touch "$NOTES_FIXTURE/front-page.fail"
+  run unlisted_projects game
+  assert_failure
+  assert_output --partial 'the lab stage of game could not be read'
+  run cmd_row_state --dry-run --json
+  assert_equal "$status" 2
+  # NEGATIVE CONTROL: with the stage readable, game is listed and lab is not
+  rm "$NOTES_FIXTURE/front-page.fail"
+  run unlisted_projects game lab
+  assert_success
+  assert_output --regexp $'^lab\tit has no lab stage'
 }
 
 @test "route: an unasked #rbw/ row and a DISPATCH_T3_SKIP row join the decision sheet; a gated T3 row reads its gate; a ready row is untouched (mighty-dawn P12, ar-7841)" {

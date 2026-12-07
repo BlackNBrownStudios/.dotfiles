@@ -680,7 +680,9 @@ unlisted_projects() {
     list=$(notes --profile "$prof" projects 2>/dev/null) || { say "unlisted_projects: notes --profile $prof projects failed" >&2; return 1; }
     while IFS=$'\t' read -r name sheet _v _; do
       [ -n "$name" ] && [ -n "${why[$name]:-}" ] || continue
-      stage=$(stage_of "$sheet") repo=$(repo_dir "$name")
+      # A stage read that failed is no "no lab stage": rc 1 as above, or a healthy project's rows would join the sheet.
+      stage=$(stage_of "$sheet") || { say "unlisted_projects: the lab stage of $name could not be read" >&2; return 1; }
+      repo=$(repo_dir "$name")
       if ! draft=$(stage_scope "$stage"); then w="it has no lab stage (${LAB_STAGES// /, })"
       elif [ -z "$repo" ]; then w="its project map names no repo"
       elif [ ! -d "$repo" ]; then w="no checkout of $repo on ${HOSTNAME%%.*}"
