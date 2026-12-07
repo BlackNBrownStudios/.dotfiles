@@ -645,7 +645,8 @@ fn a_release_scores_its_window_and_opens_the_next_one() {
 }
 
 /// A version is due its stage's cadence after the last cut, and only with closed rows; a
-/// project never cut is never due, so its history is rebuilt before any cadence cut.
+/// project never cut is due as a backlog once it has closed rows, so its history is backfilled
+/// by week before any cadence cut, and it has no due day until that backfill stamps a cut.
 #[test]
 fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     let s = sandbox("due");
@@ -654,7 +655,14 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     let ix = crate::epics::Index::default();
     let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
     let never = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
-    assert_eq!((never.last_cut, never.due), (None, false));
+    assert_eq!(
+        (never.last_cut, never.due_on, never.due, never.backlog),
+        (None, None, true, true),
+        "never cut with closed rows waits for the backfill"
+    );
+    // NEGATIVE CONTROL: never cut with nothing closed has nothing to backfill
+    let empty = release_due(&dir, 7, 0, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
+    assert_eq!((empty.due, empty.backlog), (false, false));
     use chrono::TimeZone;
     let cut = chrono::Local
         .from_local_datetime(&day("2026-11-01").and_hms_opt(12, 0, 0).unwrap())
@@ -1117,9 +1125,10 @@ fn a_gate_that_cannot_run_lets_the_move_through() {
     assert!(fs::read_to_string(&sheet).unwrap().contains("#beta"));
 }
 
-/// A project never cut has no due day even with a Target day: its history is rebuilt first.
+/// A project never cut has no due day even with a Target day: its history is backfilled first,
+/// so it reads as a backlog, never as a cut on the target.
 #[test]
-fn a_target_does_not_make_a_never_cut_project_due() {
+fn a_target_gives_a_never_cut_project_no_due_day() {
     let s = sandbox("due-never");
     let dir = s.root.join("demo");
     fs::create_dir_all(dir.join("versions")).unwrap();
@@ -1128,7 +1137,7 @@ fn a_target_does_not_make_a_never_cut_project_due() {
     let target = Some(((0, 2, 1), day("2026-11-04")));
     for cur in [Some((0, 2, 1)), None] {
         let r = release_due(&dir, 7, 4, &ix, cur, target, day("2026-11-09"));
-        assert_eq!((r.due_on, r.due, r.backlog), (None, false, false));
+        assert_eq!((r.due_on, r.due, r.backlog), (None, true, true));
     }
     let _ = fs::remove_dir_all(&s.root);
 }
