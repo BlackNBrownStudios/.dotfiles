@@ -35,11 +35,11 @@ This page is the one home for release doctrine across every repo that ships: gam
 | Channel | Private steps | The public step | Who |
 |---|---|---|---|
 | Steam | `development`, `beta`, `none` through `SetLive` in the build script | Set the build live on `default` in Steamworks > SteamPipe > Builds. Valve refuses a scripted `default`, so it is a click | the agent, through `store-console`, as its own queued item, once the build was verified on `beta`, after checking whether the app is publicly released and recording the BuildID it replaces (standing permission, 2026-11-06) |
-| Google Play | internal and closed testing | Promote to production. With Managed publishing on, a Publish click follows | the person, or on platform a dispatch of `mobile-promote-android.yml`, which refuses a version with no owner-created release tag |
-| App Store | TestFlight | Submit for review, then release. Apple's review is human and takes 24 to 48 hours or more | the person, or the owner's tag where the workflow submits (platform, opt-in) |
+| Google Play | internal and closed testing | Promote to production. With Managed publishing on, a Publish click follows | the agent, through `store-console` under its Gates (standing permission, the human 2026-12-06, ar-7792), or on platform a dispatch of `mobile-promote-android.yml`, which refuses a version with no owner-created release tag |
+| App Store | TestFlight | Submit for review, then release. Apple's review is human and takes 24 to 48 hours or more | the agent, through `store-console` under its Gates (standing permission, the human 2026-12-06, ar-7792), or the owner's tag where the workflow submits (platform, opt-in) |
 | Web (prod cluster) | the preview on every merge | Push the release tag | the owner |
 
-The public step is the person's unless this table names a dated standing permission for it, which today only Steam `default` has; an agent never carries one channel's permission over to another. Every console step and its click path is in the studio's store page.
+The public step is the person's unless this table names a dated standing permission for it, which today Steam `default`, Google Play and the App Store have (capabilities.md, the row "Store forms, attestations"); an agent never carries one channel's permission over to another. Every console step and its click path is in the studio's store page.
 
 ## Stores
 
@@ -55,7 +55,7 @@ The public step is the person's unless this table names a dated standing permiss
 
 - Tracks: internal (up to 100 testers), closed, then production. A new app's first release is uploaded by hand, because the API refuses it.
 - Upload with `status: completed`. Then read the track back through the API, because a draft reports success and is never released.
-- Play App Signing holds the app key, and the repo holds only the upload key. The service account releases to the testing tracks only, and production is the person's, except on an app whose promote workflow first requires an owner-created release tag (platform `mobile-promote-android.yml`); only that app's account grant adds production.
+- Play App Signing holds the app key, and the repo holds only the upload key. The service account releases to the testing tracks only, so production is a console click, the agent's through `store-console` (the table above), except on an app whose promote workflow first requires an owner-created release tag (platform `mobile-promote-android.yml`); only that app's account grant adds production to the API.
 - A new personal developer account must run a closed test (12 testers for 14 days) before production.
 - Rollback: Play cannot go back to a lower `versionCode`. Halt a staged rollout, or ship the old code under a higher `versionCode`.
 

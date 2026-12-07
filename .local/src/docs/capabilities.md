@@ -17,7 +17,7 @@ Decisions (taste, a private fact, an approval, anything external) are a differen
 | A credential for a service we run (Forgejo, mem0, LiteLLM) | its admin path into SOPS, home-config `docs/credentials.md` |
 | A credential that already exists | `rbw list`, the repo's SOPS files, `env`; reuse it for the job and scope it was made for, for any service, GitHub included |
 | A new API key at a service whose login is in rbw, a new dev-vendor or partner account | `vendor-accounts`; its Gates list is the exception, and a store console's keys are `store-credential` below |
-| Store forms, attestations, agreement renewals, private-track releases, read-only reporting keys, tester keys | `store-console`, under its standing permission |
+| Store forms, attestations, agreement renewals, private-track releases, public store release buttons (submit for review, release, start rollout, publish; the human, 2026-12-06, ar-7792), read-only reporting keys, tester keys | `store-console`, under its standing permission |
 | Checking that the human did something (a package installed, a label applied, a file present) | read the evidence (`pacman -Q`, `gh pr view`, `ls`), then answer the ask on it |
 
 ## The human's: ask, naming the key
@@ -29,7 +29,6 @@ Decisions (taste, a private fact, an approval, anything external) are a differen
 | `pay` | pay anything: a card, a top-up, a paid plan, a store fee | the Gates of `agent-machine`, `store-console`, `vendor-accounts` |
 | `workflow-merge` | merge a GitHub PR whose `.github/workflows` change touches `gate-guard.yml`, or has a changed line naming secrets, permissions, a write grant, the token or a privileged trigger (`WORKFLOW_HUMAN` in agent-land `lib/gates.sh`) (the human's word, 2026-12-01, row ar-7206; every workflow PR was theirs from 2026-11-30, ar-6313) | `agent-land` `workflow_gate` stops before the checks and parks the item in review with `pr_owner: human` |
 | `outage-land` | run `agent-land <pr> --outage`: merge past the required `gate` check during a GitHub Actions or Webhooks incident, on a run of the PR's picked tests on a fleet worker (the human's approval of the provider-status plan, 2026-12-03, row ar-7477) | `agent-land` refuses `--outage` unless `caller_is human`, as `--admin`, and `outage_gate` (lib/outage.sh) refuses with no incident or with checks on the head |
-| `release-button` | a public store release button (submit for review, release, start rollout, publish) | `store-console` Gates |
 | `rotate-credential` | revoke or rotate a credential something already uses; change an account's own login, password, 2FA or billing | `agent-machine` and `vendor-accounts` Gates |
 | `github-lock` | add, rotate or delete a GitHub deploy key, ruleset or environment, such as a mirror deploy key (home-config `scripts/forgejo/mirror-deploy-key.sh`); this key also takes a rotation of one, ahead of `rotate-credential` | `.claude/hooks/release-guard.py`, which denies the `gh api` and `curl` writes to `keys`, `rulesets` and `environments` and `gh repo deploy-key add/delete` |
 | `outside-credential` | a login at a service we do not run, when no credential in rbw, SOPS or `env` fits (say where you looked) | global CLAUDE.md, Auth-State Safety |

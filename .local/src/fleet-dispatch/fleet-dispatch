@@ -183,7 +183,7 @@ esac
 # twice for 15 minutes and the machine-wide gate held every start, Unity included.
 : "${DISPATCH_CLUSTER_PROJECTS:=home-config}"
 : "${DISPATCH_PLAN_RULES:=unclear bundle too-big multi-area stage-limit question tier-above unknown}"   # policy rules whose skip sends an agent row back to its project's Inbox for the planner (skip_exits)
-: "${DISPATCH_HUMAN_RULES:=needs-person release prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet (skip_exits)
+: "${DISPATCH_HUMAN_RULES:=needs-person money prod-write compliance personal design}"   # policy rules whose skip moves an agent row to the human sheet (skip_exits)
 # The switch that routes rows back to intake: skip_exits' inbox exit and a pass's cmd_route. Empty is off:
 # a skip that would go to the Inbox waits on the board (inbox-wait) and route only reports. Mechanism, not
 # tuning: mighty-dawn P5 turns it on in the conf once the human has answered its batched ask, so the rows
