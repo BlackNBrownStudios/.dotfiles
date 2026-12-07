@@ -704,6 +704,23 @@ fn vitals_are_the_overviews_and_apps_are_releases_flags() {
 }
 
 #[test]
+fn intakes_gates_are_flows_and_settings_has_no_intake() {
+    // The human, 2026-12-07: "dont need anything in settings for this LESS NOISE".
+    let set = resolve("settings").unwrap();
+    let ids: Vec<&str> = set.inner.iter().map(|i| i.id).collect();
+    assert!(!ids.contains(&"intake"), "{ids:?}");
+    assert!(!set.sections.contains(&"set-intake"), "{:?}", set.sections);
+    assert!(resolve("flow").unwrap().sections.contains(&"gates"));
+    for old in ["settings-intake", "set-intake", "intake"] {
+        assert_eq!(
+            moved("settings", old).map(|(t, s)| (t.id, s)),
+            Some(("flow", "gates")),
+            "{old}"
+        );
+    }
+}
+
+#[test]
 fn a_count_shows_only_for_flagged_sections_of_that_inner_tab() {
     let costs = resolve("costs").unwrap();
     let n = |id: &str, f: &[&str]| inner_count(costs.inner.iter().find(|i| i.id == id).unwrap(), f);
