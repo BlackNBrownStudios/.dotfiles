@@ -245,8 +245,8 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 #  - inbox (DISPATCH_PLAN_RULES): the row is not work yet, so it goes back to its project's `## Inbox`
 #    (`notes ptask --agent unfile`: its text and details as an Inbox line `(was <id>)`, the row dropped
 #    `moved: inbox (<why>)`), where inbox-triage leaves it for inbox-plan, which files it again planned (a
-#    `goal:` line). Only while DISPATCH_ROUTE is on: off, the row keeps its skip and no exit is stamped
-#    (--dry-run says `inbox-wait`). A row already planned (a `goal:` line) that the judge still skips takes
+#    `goal:` line). No pass runs this any more (route_rows gives such a row a shaping item); the `exits` verb
+#    does, until plan pasted-content-id-6206 P3 deletes it. A row already planned (a `goal:` line) that the judge still skips takes
 #    none: a second unfile only loops it through the planner (ar-5230). A row an open row gates #after/ on takes no exit (an unfile would leave that
 #    gate dead, ar-1380): it keeps its skip, and row-state and starved name it.
 #  - human (DISPATCH_HUMAN_RULES): a rule names a person only when the judge also set agent_only false
@@ -287,11 +287,11 @@ TOO_BIG_JQ='def too_big_row($parents; $elig; $ss): ((.size // "") | ascii_downca
 # the row off the board ends its record (IN_FORCE_JQ), so a row back on the board is judged afresh. At most
 # DISPATCH_EXIT_MAX exits a pass (0 is no cap), so a backlog of skips drains over passes, not in one. A
 # row already started is left alone. --dry-run writes nothing and prints `<exit> TAB <project> TAB <id> TAB
-# <rule>` per row (`inbox-wait` for an inbox exit while DISPATCH_ROUTE is off), then the counts. Sets
+# <rule>` per row, then the counts. Sets
 # EXITS_TAKEN and EXITS_HELD.
 skip_exits() {
-  local dry='' board rows p prof id raw line dsig dj rule req planned d e body why gate hm g
-  local -a det dargs
+  local dry='' board rows p prof id raw line dsig dj rule req planned d e body why gate hm
+  local -a det
   local -A ids=() n=() gated=()
   case "${1:-}" in
     '') ;;
@@ -354,10 +354,6 @@ skip_exits() {
       # a row an open row gates #after/ on stays where that gate reads it: a drop would leave the gate dead (ar-1380)
       inbox) [ -z "${gated[$id]-}" ] || continue ;;
     esac
-    if [ "$e" = inbox ] && [ "$DISPATCH_ROUTE" != 1 ]; then
-      [ -z "$dry" ] || { printf 'inbox-wait\t%s\t%s\t%s\n' "$p" "$id" "$rule"; n[inbox-wait]=$(( ${n[inbox-wait]:-0} + 1 )); }
-      continue
-    fi
     if [ -n "$dry" ]; then
       printf '%s\t%s\t%s\t%s\n' "${gate:-$e}" "$p" "$id" "$rule"
       n[$e]=$(( ${n[$e]:-0} + 1 ))
@@ -374,14 +370,8 @@ skip_exits() {
         e=$gate ;;
       hold) EXITS_HELD=$(( EXITS_HELD + 1 )) ;;
       sheet)
-        # The row itself moves to the human lane, its id kept (so a row gated #after/ on it still is), its
-        # #worker/ tag off so no worker takes it there, and the capability line saying why it is the human's.
         mapfile -t det < <(sheet_detail_lines "$rule" "$d")
-        dargs=(); for g in "${det[@]}"; do dargs+=(--detail "$g"); done
-        np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || { say "skip_exits: notes would not move $p $id to the human lane"; continue; }
-        for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
-          np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
-        done ;;
+        sheet_row "$prof" "$p" "$id" "$body" "${det[@]}" || { say "skip_exits: notes would not move $p $id to the human lane"; continue; } ;;
     esac
     [ "$e" = hold ] || EXITS_TAKEN=$(( EXITS_TAKEN + 1 ))
     mkdir -p "$DIR"   # a kind exit can be the first verdict on record
@@ -429,6 +419,20 @@ story_link() {
   fi
 }
 
+# sheet_row <profile> <project> <row id> <row body> [detail line]... -- move the agent row to the human lane, its id
+# kept (so a row gated #after/ on it still is), with each detail line (the capability that says why it is the
+# human's) and its #worker/ tags off, so no worker takes it there. rc 1 when notes would not move it.
+sheet_row() {
+  local prof=$1 p=$2 id=$3 body=$4 g
+  local -a dargs=()
+  shift 4
+  for g in "$@"; do dargs+=(--detail "$g"); done
+  np "$prof" ptask "$p" lane human "${dargs[@]}" "$id" >/dev/null 2>&1 || return 1
+  for g in $(grep -oE '(^|[[:space:]])#worker/[^[:space:]]+' <<<"$body" | tr -d ' #'); do
+    np "$prof" ptask "$p" tag --remove "$g" "$id" >/dev/null 2>&1 || true
+  done
+}
+
 # sheet_detail_lines <rule> <verdict json> -> the sheet row's detail lines, one a line: for a human rule,
 # `capability: <name>`, the person's part the verdict names, so the row says why it is the human's.
 sheet_detail_lines() {
@@ -466,7 +470,7 @@ skip_exit_pick() {
 }
 
 # route [--dry-run] -- each open agent row with no live owner (row-state) moved to the owner its state names: route_rows
-# over a fresh report. A pass runs route_rows over its own record when DISPATCH_ROUTE=1 (row_state_write).
+# over a fresh report. Each pass runs route_rows over its own record (exits_pass).
 cmd_route() {
   local dry='' f out rc=0
   case "${1:-}" in '') ;; --dry-run) dry=1 ;; *) say "usage: fleet-dispatch route [--dry-run]"; return 2 ;; esac
@@ -479,53 +483,78 @@ cmd_route() {
   return "$rc"
 }
 
-# exits_pass -- the run pass's exits: each skip takes the exit its rule names (skip_exits: the Inbox, the human, a gate)
-# unless promote is held; then the pass records each row's owner (row_state_write), which starved reads, and route_rows
-# moves the unowned ones only when DISPATCH_ROUTE=1 and promote is not held. main runs it after the starts, under the
+# exits_pass -- the run pass's moves: the pass records each row's owner (row_state_write), which starved reads, and
+# route_rows takes each row's move from that record unless promote is held. main runs it after the starts, under the
 # pass's lock: no start reads what it moves, and run before them, 38 asks held every start of the 13:31 pass for 17
 # minutes (2026-12-06).
 exits_pass() {
-  stage_held promote >/dev/null || skip_exits; pass_mark exits
+  pass_mark exits
   row_state_write || return 0
-  [ "$DISPATCH_ROUTE" = 1 ] || return 0
   stage_held promote >/dev/null || route_rows "$ROW_STATE"
 }
 
-# route_rows <row-state json file> [--dry-run] -- each unowned shaping row the record reads unfiled to its project's
-# Inbox, where the planner shapes it (QUEUE.md, Board contract). It posts no ask: a start-or-drop ask per row held every
-# start of a pass and let the judge of asks drop rows (2026-12-06). A row it does not move stays, for row-state and
-# starved to name (stuck_rows): a human row, an epic, a row on an open ask, a row the planner already planned (a goal:
-# line), one an open row gates #after/ on (an unfile would leave that gate dead, ar-1380), and a #requested row, which
-# the human asked for and only the human sends off the board. At most DISPATCH_EXIT_MAX moves a run (0 is no cap), as
-# skip_exits. --dry-run prints `inbox TAB <project> TAB <id> TAB <why>` per row and moves nothing.
+# route_rows <row-state json file> [--dry-run] -- take the move ROW_STATE_JQ gave each unowned row of the record
+# (QUEUE.md, Board contract), so its owner is live on the next record: `shape` promotes the row as a shaping item
+# (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
+# M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
+# gate reads, ar-1380), `sheet` moves it to the human lane (sheet_row: a `capability:` line when the judge named
+# one), `gate` tags it with the gate its waits skip named, and `link` links an open item's story row to that item
+# (agent-queue link, ar-7563). It posts no ask: a start-or-drop ask per row held every start of a pass and let the
+# judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
+# DISPATCH_EXIT_MAX moves a run (0 is no cap). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
+# moves nothing.
 route_rows() {
-  local dry='' board rows to prof p id why moved=0
+  local dry='' board rows mv prof p id gate cap item gated why raw moved=0
+  local -a det
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
+  # raw last: read hands it the rest of the line; no field is empty, since read folds an empty one into its neighbour
   rows=$(jq -r --slurpfile b <(printf '%s\n' "$board") '
-    ($b[0].rows // [] | map(select(.id != null and .lane == "agent")) | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
+    ($b[0].rows // [] | map(select(.id != null and .lane == "agent" and .state == "open"))
+      | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select((.live | not) and .state == "shaping") | . as $r | $by["\(.project)\t\(.key)"] as $row
-    | select($row != null and ($row.type // "") != "epic" and ($row.requested != true) and ($gated[$r.key] | not)
-        and (($row.tags_cased // $row.tags // []) | any(startswith("ask/")) | not)
-        and (any($row.details[]?; test("^goal:"; "i")) | not))
-    | ["inbox", $row.profile // "-", .project, .key, (.why | gsub("[\t\n]"; " "))] | join("\u001f")' "$1") ||
+    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "link"))) | $by["\(.project)\t\(.key)"] as $row
+    | select($row != null)
+    | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
+       (if (.cap // "") == "" then "-" else .cap end), (.item // "-"), (if $gated[.key] then "1" else "-" end),
+       (.why | gsub("[\t\n\u001f]"; " ")), $row.raw] | join("\u001f")' "$1") ||
     { say "route: the row-state record $1 did not parse"; return 1; }
-  while IFS=$'\x1f' read -r to prof p id why; do
+  while IFS=$'\x1f' read -r mv prof p id gate cap item gated why raw; do
     [ -n "$id" ] || continue
     [ "$prof" != - ] || prof=''
     [ "$DISPATCH_EXIT_MAX" = 0 ] || [ "$moved" -lt "$DISPATCH_EXIT_MAX" ] || break
-    [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$to" "$p" "$id" "$why"; continue; }
-    # The why goes into a drop stamp: one line of plain ASCII, no # (a tag), <> (a marker end) or ".
-    why=$(tr -cd ' -~' <<<"$why" | tr -d '#<>"' | cut -c1-300)
-    np "$prof" ptask "$p" --agent unfile --why "dispatch routes it to the planner: $why" "$id" </dev/null >/dev/null 2>&1 ||
-      { say "route: notes would not unfile $p $id to its Inbox"; continue; }
-    logline "route: unfiled $p agent row $id to its Inbox ($why)"
+    [ -z "$dry" ] || { printf '%s\t%s\t%s\t%s\n' "$mv" "$p" "$id" "$why"; continue; }
+    raw=${raw#- \[?\] }; raw=${raw%%<!--*}; raw=${raw%"${raw##*[![:space:]]}"}
+    case "$mv" in
+      shape)
+        promote "$(jq -cn --arg profile "$prof" --arg project "$p" --arg key "$id" '{profile: $profile, project: $project, lane: "agent", key: $key}')" \
+          "" "$(shape_brief "$p" "$id" "$gated" "$why" "$raw")" </dev/null >/dev/null 2>&1 ||
+          { say "route: could not start $p $id as a shaping item"; continue; } ;;
+      sheet)
+        det=(); [ "$cap" = - ] || det=("capability: $cap")
+        sheet_row "$prof" "$p" "$id" "$raw" "${det[@]}" || { say "route: notes would not move $p $id to the human lane"; continue; } ;;
+      gate)
+        np "$prof" ptask "$p" --agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
+      link)
+        agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
+          { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;
+    esac
+    logline "route: $mv $p agent row $id ($why)"
     moved=$(( moved + 1 ))
   done <<<"$rows"
   [ -n "$dry" ] || [ "$moved" = 0 ] || say "routed $moved unowned row(s) to their owner"
   return 0
+}
+
+# shape_brief <project> <row id> <gated: 1 or -> <why> <row text> -> the task of a row's shaping item (route_rows): the
+# session splits the row into agent rows each S or M with a brief, or, for one piece of work or a row an open row gates
+# #after/ on (a split drops the id that gate reads, ar-1380), rewrites it in place and returns the item so dispatch picks it.
+shape_brief() {
+  local how="Split it into agent rows each #size/s or #size/m with a brief (notes ptask $1 --agent split $2 --as ...), or, when it is one piece of work, rewrite the row in place to S or M with a brief."
+  [ "$3" != 1 ] || how="An open row gates #after/ on $2, so keep its id: rewrite the row in place to S or M with a brief, and file any work beyond that as new rows."
+  printf 'Shape agent row %s of %s, which no worker can take as it reads (%s). %s Change no code. A row kept in place: agent-queue return %s --why "shaped in place", so dispatch picks it; a split: agent-queue move %s done. Row: %s\n' \
+    "$2" "$1" "$4" "$how" "$2" "$2" "$5"
 }
 
 # waits_gate <own id> <text>... -> the gate a waits skip waits behind: `pr/<owner>/<repo>/<N>` for the

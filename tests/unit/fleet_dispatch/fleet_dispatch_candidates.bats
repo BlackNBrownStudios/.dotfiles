@@ -616,7 +616,7 @@ load 'main'
 
 @test "skip_exits: each skip takes its rule's exit (its Inbox, the human sheet, an #after/ or #pr/ gate); a dispatch moves nothing" {
   exits_fixture
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 6
   run grep -oE 'ptask game --agent tag --add [^ ]+ gx-[0-9]+' "$NOTES_FIXTURE/calls.log"
   assert_output 'ptask game --agent tag --add after/gx-9 gx-4
@@ -635,7 +635,7 @@ ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
   assert_equal "$(jq -r 'select(.exit) | "\(.key)=\(.exit)"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" | paste -sd,)" \
     'gx-1=inbox,gx-2=sheet,gx-3=sheet,gx-4=after/gx-9,gx-5=inbox,gx-6=pr/kblack0610/dotfiles/3021'
   : > "$NOTES_FIXTURE/calls.log"
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 0
   run grep -E 'tag --add|unfile|improve|ptask game (add|lane)|drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -644,34 +644,18 @@ ptask game --agent tag --add pr/kblack0610/dotfiles/3021 gx-6'
   assert_output 0
 }
 
-@test "skip_exits: with DISPATCH_ROUTE off an inbox exit waits: the row keeps its skip, unfiled by no one, and no exit is stamped" {
-  exits_fixture
-  skip_exits
-  assert_equal "$EXITS_TAKEN" 4
-  run grep -E 'unfile|gx-[15]' "$NOTES_FIXTURE/calls.log"
-  assert_failure
-  assert_equal "$(jq -r 'select(.exit and (.key | IN("gx-1", "gx-5"))) | .key' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
-  # negative control: the same rows go once the switch is on
-  DISPATCH_ROUTE=1 skip_exits
-  assert_equal "$EXITS_TAKEN" 2
-  assert_equal "$(grep -c ' unfile ' "$NOTES_FIXTURE/calls.log")" 2
-}
-
 @test "skip_exits: --dry-run lists each row's exit and the counts, and writes nothing" {
   exits_fixture
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/before"
   run skip_exits --dry-run
   assert_success
-  assert_output 'inbox-wait	game	gx-1	unclear
+  assert_output 'inbox	game	gx-1	unclear
 sheet	game	gx-2	design
 sheet	game	gx-3	needs-person
 after/gx-9	game	gx-4	waits
-inbox-wait	game	gx-5	waits
+inbox	game	gx-5	waits
 pr/kblack0610/dotfiles/3021	game	gx-6	waits
-exits: gate 2 inbox-wait 2 sheet 2'
-  DISPATCH_ROUTE=1 run skip_exits --dry-run
-  assert_line 'inbox	game	gx-1	unclear'
-  assert_line 'exits: gate 2 inbox 2 sheet 2'
+exits: gate 2 inbox 2 sheet 2'
   cmp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/before"
   run grep -E 'tag --add|unfile|ptask game add|drop' "$NOTES_FIXTURE/calls.log"
   assert_failure
@@ -689,14 +673,14 @@ exits: gate 2 inbox-wait 2 sheet 2'
   run skip_exits --dry-run
   assert_success
   assert_line 'link	game	gx-8	needs-person'
-  assert_line 'exits: gate 2 inbox-wait 2 link 1 sheet 2'
+  assert_line 'exits: gate 2 inbox 2 link 1 sheet 2'
   skip_exits
   assert_equal "$(agent-queue show game-phase-2 --json | jq -r .row)" game:gx-8
   grep -q '^gx-8	- \[/\] row gx-8' "$NOTES_FIXTURE/rows.game.agent" || fail "$(cat "$NOTES_FIXTURE/rows.game.agent")"
   run grep -E 'ptask game add row gx-8|improve game .*gx-8|gx-8 dropped' "$NOTES_FIXTURE/calls.log" "$NOTES_FIXTURE/rows.game.agent"
   assert_failure
   # the link is an exit on record, so no pass takes it again; negative control: the other skips take theirs as before
-  assert_equal "$EXITS_TAKEN" 5
+  assert_equal "$EXITS_TAKEN" 7
   assert_equal "$(jq -r 'select(.key == "gx-8" and .exit) | .exit' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" link
   grep -q 'id:gx-3 ' "$NOTES_FIXTURE/rows.game.human"
 }
@@ -728,7 +712,7 @@ exits: gate 2 inbox-wait 2 sheet 2'
   jq -c 'if .key == "gr-1" then .area = "" else . end' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
   assert_success
-  assert_line 'inbox-wait	game	gr-2	unclear'
+  assert_line 'inbox	game	gr-2	unclear'
   refute_output --partial 'gr-1'
   # negative control: the plain row's unclear skip holds it; the red row starts, as its own area
   run picks "$(all_open)" 5
@@ -829,8 +813,8 @@ exits: gate 2 inbox-wait 2 sheet 2'
   jq -c --arg d "$(detail_sig '"goal: split it"')" 'if .key == "gx-1" then .dsig = $d else . end' \
     "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   run skip_exits --dry-run
-  assert_line 'inbox-wait	game	gx-4	waits'
-  assert_line 'inbox-wait	game	gx-6	waits'
+  assert_line 'inbox	game	gx-4	waits'
+  assert_line 'inbox	game	gx-6	waits'
   refute_output --partial 'gx-1'
   refute_output --partial 'gx-5'
   refute_output --partial 'after/'
@@ -858,9 +842,9 @@ exits: gate 2 inbox-wait 2 sheet 2'
   : > "$NOTES_FIXTURE/calls.log"
   run skip_exits --dry-run
   assert_line 'sheet	game	gp-3	design'
-  assert_line 'inbox-wait	game	gp-5	design'
+  assert_line 'inbox	game	gp-5	design'
   refute_output --regexp 'gp-[1246]'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   # a person's rule moves the row itself, at the level it had
   grep -q 'id:gp-3 .*#high\|#high.*id:gp-3 ' "$NOTES_FIXTURE/rows.game.human" &&
     grep -qxF "notes --profile bnb ptask game lane human --detail capability: physical gp-3" "$NOTES_FIXTURE/calls.log" ||
@@ -1022,7 +1006,7 @@ exits: sheet 3'
   run skip_exits --dry-run
   assert_line --partial 'no human-merge exit this pass'
   refute_output --partial 'human-merge	'
-  assert_line 'inbox-wait	game	gh-5	too-big'
+  assert_line 'inbox	game	gh-5	too-big'
   # a gate that has cleared, still on the row, holds nothing: the row takes the exit
   echo '{"fleet": {"max_tier": 1}}' > "$DISPATCH_WORKERS"
   load_gates
@@ -1057,7 +1041,7 @@ exits: sheet 3'
 @test "skip_exits: a plan rule's skip unfiles the row to its Inbox; a design skip, a planned row, a dispatch, an edited row and a #plan row stay" {
   plan_fixture
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; [ "$1" = post ] && echo "ask-$(grep -c "^agent-ask post" "$NOTES_FIXTURE/calls.log")"; exit 0'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   run grep -oE 'ptask game --agent unfile --why .* ga-[0-9]+$' "$NOTES_FIXTURE/calls.log"
   assert_output 'ptask game --agent unfile --why dispatch skipped it (unclear): r ga-1
 ptask game --agent unfile --why dispatch skipped it (bundle): r ga-7'
@@ -1090,22 +1074,22 @@ ptask game --agent unfile --why dispatch skipped it (bundle): r ga-7'
   verdict game agent ga-20 skip L
   jq -c '.rule = "too-big"' "$FLEET_DISPATCH_DIR/verdicts.jsonl" > "$SANDBOX/v" && mv "$SANDBOX/v" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   cp "$FLEET_DISPATCH_DIR/verdicts.jsonl" "$SANDBOX/v0"
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 1
   run grep -c 'unfile .* ga-20$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
   # the same board again (the feed not yet read since): the moved exit ended the record, and no verdict is left to take
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 0
   # the planner filed it back with its goal, and the verdict predates that plan: none until the judge reads it
   cp "$SANDBOX/v0" "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-20 '[]' '["goal: split into stories"]'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 0
   # negative control on the signature: the row was edited after its verdict, so it waits for a new one
   sed -i 's/the whole store/the whole store and more/' "$NOTES_FIXTURE/rows.game.agent"
   : > "$NOTES_FIXTURE/board.rows"; board_row game agent ga-20 '[]' '[]'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 0
   run grep -c 'unfile .* ga-20$' "$NOTES_FIXTURE/calls.log"
   assert_output 1
@@ -1116,13 +1100,13 @@ ptask game --agent unfile --why dispatch skipped it (bundle): r ga-7'
   sized_fixture
   run skip_exits --dry-run
   assert_success
-  assert_output 'inbox-wait	game	gs-1	too-big
-inbox-wait	game	gs-2	too-big
+  assert_output 'inbox	game	gs-1	too-big
+inbox	game	gs-2	too-big
 sheet	game	gs-5	needs-person
-exits: inbox-wait 2 sheet 1'
+exits: inbox 2 sheet 1'
   : > "$NOTES_FIXTURE/calls.log"
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 3
   run grep -oE 'unfile .* gs-[0-9]+$' "$NOTES_FIXTURE/calls.log"
   assert_output 'unfile --why dispatch skipped it (too-big): row is size L gs-1
@@ -1144,7 +1128,7 @@ unfile --why dispatch skipped it (too-big): row is size XL gs-2'
   run skip_exits --dry-run
   assert_output --regexp '^exits: *$'
   : > "$NOTES_FIXTURE/calls.log"
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   run grep -E '^agent-ask|tag --add ask/|ptask game add|unfile .* gs-1$|drop gs-1' "$NOTES_FIXTURE/calls.log"
   assert_failure
   # NEGATIVE CONTROL: the parent files nothing and is not dropped
@@ -1165,7 +1149,7 @@ unfile --why dispatch skipped it (too-big): row is size XL gs-2'
   refute_output --partial 'gs-6'
   : > "$NOTES_FIXTURE/calls.log"
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   run grep '^agent-ask' "$NOTES_FIXTURE/calls.log"
   assert_failure
   run grep -cE 'unfile .* gs-[16]$' "$NOTES_FIXTURE/calls.log"
@@ -1174,16 +1158,16 @@ unfile --why dispatch skipped it (too-big): row is size XL gs-2'
   rm "$FLEET_DISPATCH_DIR/verdicts.jsonl"
   jq -c 'if .id == "gs-1" then .details = [] else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b" && mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
   run skip_exits --dry-run
-  assert_line 'inbox-wait	game	gs-1	too-big'
+  assert_line 'inbox	game	gs-1	too-big'
 }
 
 @test "skip_exits: a row in progress takes no exit; DISPATCH_EXIT_MAX caps a pass and the next takes the rest" {
   exits_fixture
   jq -c 'if .id == "gx-1" then .state = "doing" else . end' "$NOTES_FIXTURE/board.rows" > "$SANDBOX/b"
   mv "$SANDBOX/b" "$NOTES_FIXTURE/board.rows"
-  DISPATCH_ROUTE=1 DISPATCH_EXIT_MAX=2 skip_exits
+  DISPATCH_EXIT_MAX=2 skip_exits
   assert_equal "$EXITS_TAKEN" 2
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   assert_equal "$EXITS_TAKEN" 3
   # gx-1 is doing: a session holds it, so it is never tagged, filed or unfiled
   run grep -c 'gx-1' "$NOTES_FIXTURE/calls.log"
@@ -1195,14 +1179,14 @@ unfile --why dispatch skipped it (too-big): row is size XL gs-2'
   exits_fixture
   local orig; orig=$(declare -f np)
   np() { [[ " $* " != *" unfile "* && " $* " != *" lane "* ]] || return 1; local p=$1; shift; notes --profile "$p" "$@"; }
-  DISPATCH_ROUTE=1 run skip_exits
+  run skip_exits
   assert_output --partial 'skip_exits: notes would not unfile game gx-1 to its Inbox'
   assert_output --partial 'skip_exits: notes would not move game gx-2 to the human lane'
   assert_equal "$(jq -r 'select(.key | IN("gx-1", "gx-2", "gx-5")) | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''
   grep -q '^gx-1	- \[ \] row gx-1' "$NOTES_FIXTURE/rows.game.agent"
   : > "$NOTES_FIXTURE/calls.log"
   eval "$orig"
-  DISPATCH_ROUTE=1 run skip_exits
+  run skip_exits
   grep -q 'id:gx-2 ' "$NOTES_FIXTURE/rows.game.human" || fail "gx-2 not moved on the later pass"
   grep -q 'unfile .* gx-1$' "$NOTES_FIXTURE/calls.log" || fail "gx-1 not unfiled on the later pass"
 }
@@ -1213,9 +1197,9 @@ unfile --why dispatch skipped it (too-big): row is size XL gs-2'
   board_row game agent gx-8 '["after/gx-1"]' '[]'
   run skip_exits --dry-run
   refute_output --partial 'gx-1'
-  assert_line 'inbox-wait	game	gx-5	waits'
+  assert_line 'inbox	game	gx-5	waits'
   stub agent-ask 'printf "%s\n" "agent-ask $*" >> "$NOTES_FIXTURE/calls.log"; exit 0'
-  DISPATCH_ROUTE=1 skip_exits
+  skip_exits
   run grep -E '^agent-ask|tag --add ask/|unfile .* gx-1$' "$NOTES_FIXTURE/calls.log"
   assert_failure
   assert_equal "$(jq -r 'select(.key == "gx-1") | .exit // empty' "$FLEET_DISPATCH_DIR/verdicts.jsonl")" ''

@@ -591,7 +591,7 @@ load 'common'
   [ -z "$(qitem running hub-work)" ] || fail "kept a gone hub conversation after restore finished"
 }
 
-@test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row goes to inbox-plan" {
+@test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row is left to route" {
   pr_lane_ready
   row agent-runtime agent 'drop the dead timer' '- [ ] chore(timer): drop the dead timer #tier/3 #low'
   row agent-runtime agent 'prune the hooks' '- [ ] refactor(hooks): prune the dead hooks #tier/3'
@@ -613,7 +613,7 @@ load 'common'
   refute_output --partial -- '--pr-only'
   assert_output --partial 'agent-land refuses a tier-3 PR without that line'
   assert_output --partial 'Merge with agent-land'
-  # The L row the judge skipped is neither started nor queued: skip_exits sends it to its Inbox.
+  # The L row the judge skipped is neither started nor queued by fill: route gives it a shaping item (route_rows).
   [ "$(state_of 'prune the hooks')" = '- [ ]' ] || fail "an L cleanup row was started"
   assert_equal "$(pr_lane_keys)" 'add a panel,bump jq'
   g=$(agent-queue list --json --state queued | jq -r 'select(.title | test("add a timer panel")) | .slug')
