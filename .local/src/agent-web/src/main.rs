@@ -113,6 +113,8 @@ const MAX_ANSWER: usize = 8 * 1024;
 struct AppState {
     oauth: auth::OAuth,
     sessions: auth::Sessions,
+    /// The front site's one-time codes that sign another host in (`signin::handoff`).
+    handoffs: auth::Handoffs,
     /// The kblab sites and which host serves each (`sites`); none means every tab on every host.
     sites: Arc<sites::Sites>,
     events: broadcast::Sender<String>,
@@ -188,6 +190,7 @@ fn new_state(
         stopping,
         oauth,
         sessions,
+        handoffs: auth::Handoffs::default(),
         sites,
         phone,
         actions: feed::Cache::new(events.subscribe()),
@@ -364,6 +367,8 @@ fn router(state: Shared) -> Router {
         .route("/login", get(signin::login))
         .route("/login/key", post(signin::login_key))
         .route("/oauth/callback", get(signin::callback))
+        .route("/handoff", get(signin::handoff))
+        .route("/oauth/handoff", get(signin::redeem))
         .route("/logout", post(signin::logout))
         .route("/healthz", get(|| async { "ok" }))
         // The assets are this public repo's code and carry no data, so they load with no cookie;

@@ -1,5 +1,11 @@
 //! Sign-in: the page, the Forgejo OAuth flow, the local key, sign-out, and the `?next=` page
 //! each one returns to.
+//!
+//! Under a site list only the front site signs in. Another host sends a signed-out
+//! visit to the front's `/handoff?to=<site>&next=<path>`; the front, once signed in, mints a
+//! one-time code (`auth::Handoffs`) and sends the browser back to `<host>/oauth/handoff`, which
+//! sets that host's own cookie. So one sign-in covers every host, the Forgejo app lists one
+//! callback, and the cookies stay host-only.
 
 use axum::extract::{Form, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
@@ -37,7 +43,141 @@ pub(crate) async fn index(
         // Signed in on another tab since this link was made: go where it was headed.
         Some(_) if next != "/" => see_other(next, &[]),
         Some(_) => Html(app_page(&s, &here)).into_response(),
-        None => Html(login_page(&s, &here, "", next)).into_response(),
+        None => match front_of(&s, &here) {
+            Some(front) => via_front(&front, &here, next),
+            None => Html(login_page(&s, &here, "", next)).into_response(),
+        },
+    }
+}
+
+/// The front site's origin when the request is on another site of the list, which signs in
+/// through it. None on the front itself and with no list: that host runs the Forgejo flow.
+fn front_of(s: &AppState, here: &Here) -> Option<String> {
+    let list = s.sites.current()?;
+    let site = here.site.as_deref()?;
+    let front = list.front();
+    (front.id != site).then(|| list.origin(front))
+}
+
+/// To the front's `/handoff`, which signs in there and hands the session back to this host.
+fn via_front(front: &str, here: &Here, next: &str) -> Response {
+    let to = here.site.as_deref().unwrap_or_default();
+    see_other(
+        &format!(
+            "{front}/handoff?to={}&next={}",
+            auth::pct_encode(to),
+            auth::pct_encode(next)
+        ),
+        &[],
+    )
+}
+
+/// `/handoff?to=<site>&next=<path>` and `/oauth/handoff?code=<code>&next=<path>`.
+#[derive(Deserialize)]
+struct HandoffQuery {
+    to: Option<String>,
+    code: Option<String>,
+    next: Option<String>,
+}
+
+fn handoff_query(uri: &axum::http::Uri) -> HandoffQuery {
+    Query::<HandoffQuery>::try_from_uri(uri)
+        .map(|q| q.0)
+        .unwrap_or(HandoffQuery {
+            to: None,
+            code: None,
+            next: None,
+        })
+}
+
+/// On the front site only: hand this browser's sign-in to the site `to`. Signed in, the browser
+/// goes to that site's `/oauth/handoff` with a one-time code; signed out, it gets the front's
+/// sign-in page, which comes back here. The target's origin is built from the list entry, never
+/// from the request, and a `to` that is not another site of the list is a 404.
+pub(crate) async fn handoff(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    headers: HeaderMap,
+    uri: axum::http::Uri,
+) -> Response {
+    let q = handoff_query(&uri);
+    let next = auth::next_path(q.next.as_deref());
+    let list = s.sites.current();
+    let target = list.as_deref().and_then(|l| {
+        let front = l.front();
+        let to = l.site(q.to.as_deref()?)?;
+        (here.site.as_deref() == Some(front.id.as_str()) && to.id != front.id)
+            .then(|| (to.id.clone(), l.origin(to)))
+    });
+    let Some((to, origin)) = target else {
+        return (StatusCode::NOT_FOUND, "not found").into_response();
+    };
+    let id = auth::cookie(cookie_header(&headers), auth::SESSION_COOKIE);
+    let user = id.and_then(|id| s.sessions.user(id).map(|u| (id, u)));
+    let Some((id, user)) = user else {
+        let back = format!(
+            "/handoff?to={}&next={}",
+            auth::pct_encode(&to),
+            auth::pct_encode(next)
+        );
+        return Html(login_page(&s, &here, "", &back)).into_response();
+    };
+    match s.handoffs.mint(&to, &user, id) {
+        Ok(code) => see_other(
+            &format!(
+                "{origin}/oauth/handoff?code={code}&next={}",
+                auth::pct_encode(next)
+            ),
+            &[],
+        ),
+        Err(e) => {
+            eprintln!("agent-web: could not mint a handoff: {e:#}");
+            denied(
+                &s,
+                &here,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not start sign-in.",
+                "/",
+            )
+        }
+    }
+}
+
+/// On a site other than the front: redeem the front's one-time code for this host's own session.
+pub(crate) async fn redeem(
+    State(s): State<Shared>,
+    Extension(here): Extension<Here>,
+    uri: axum::http::Uri,
+) -> Response {
+    let q = handoff_query(&uri);
+    let next = auth::next_path(q.next.as_deref());
+    let site = here.site.as_deref().unwrap_or_default();
+    let Some((user, from)) = q.code.as_deref().and_then(|c| s.handoffs.redeem(c, site)) else {
+        eprintln!("agent-web: handoff refused on site {site:?}: code missing, spent, expired or for another site");
+        record_signin("handoff", "signin.refused", Some("handoff"));
+        return denied(
+            &s,
+            &here,
+            StatusCode::BAD_REQUEST,
+            "That sign-in link was used or has expired. Try again.",
+            next,
+        );
+    };
+    match s.sessions.create_from(&user, Some(&from)) {
+        Ok(id) => {
+            record_signin(&user, "signin.started", Some("handoff"));
+            signed_in_to(&id, next)
+        }
+        Err(e) => {
+            eprintln!("agent-web: could not store session: {e:#}");
+            denied(
+                &s,
+                &here,
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Could not start a session.",
+                next,
+            )
+        }
     }
 }
 
@@ -100,7 +240,7 @@ fn record_signin(actor: &str, action: &str, method: Option<&str>) {
 
 const KEY_FORM: &str = r#"<form method="post" action="/login/key"><input type="hidden" name="next" value="{{next}}"><input type="password" name="key" autocomplete="current-password" placeholder="Sign-in key" required><button class="btn" type="submit">Sign in with key</button></form>"#;
 
-/// Start the OAuth flow: remember a random state, and the checked `?next=`, in short-lived
+/// Start the OAuth flow (on the front site; another host goes through `via_front`): remember a random state, and the checked `?next=`, in short-lived
 /// cookies and hand the browser to Forgejo. Forgejo shows its own sign-in form if there is no
 /// session there.
 pub(crate) async fn login(
@@ -110,6 +250,9 @@ pub(crate) async fn login(
 ) -> Response {
     let next = next_of(&uri);
     let next = auth::next_path(next.as_deref());
+    if let Some(front) = front_of(&s, &here) {
+        return via_front(&front, &here, next);
+    }
     let Ok(state) = auth::random_hex(16) else {
         return denied(
             &s,

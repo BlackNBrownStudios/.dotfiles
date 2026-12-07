@@ -1376,8 +1376,14 @@ mod hosts {
             ("work.example", "Work"),
             ("kblab.example", "kblab"),
         ] {
-            // Signed out, and a refused callback: both are the sign-in page under the host's name.
-            for path in ["/", "/oauth/callback"] {
+            // A refused callback or handoff is the sign-in page under the host's name (a signed-out
+            // visit to any host but the front goes to the front: `one_sign_in_on_the_front_covers_every_host`).
+            let refused = if host == "kblab.example" {
+                "/oauth/callback"
+            } else {
+                "/oauth/handoff?code=x"
+            };
+            for path in [refused] {
                 let body = send(&app, "GET", Some(host), path, &[]).await.2;
                 assert!(
                     body.contains(&format!("<title>Sign in - {site}</title>"))
@@ -1414,20 +1420,198 @@ mod hosts {
         assert!(body.contains("<title>Sign in - Agents</title>"), "{body}");
     }
 
-    #[tokio::test]
-    async fn the_sign_in_returns_to_the_host_it_started_on() {
-        let (app, _) = app();
-        for (host, want) in [
-            (OPS, "https%3A%2F%2Fops.example%2Foauth%2Fcallback"),
-            (
-                "agents.example:8443",
-                "https%3A%2F%2Fagents.example%2Foauth%2Fcallback",
-            ),
-        ] {
-            let (code, loc, _) = send(&app, "GET", Some(host), "/login", &[]).await;
-            assert_eq!(code, StatusCode::SEE_OTHER);
-            assert!(loc.contains(&format!("redirect_uri={want}")), "{loc}");
+    /// The `Set-Cookie` session id a response sets, if any.
+    async fn session_set(
+        app: &Router,
+        host: &str,
+        path: &str,
+        cookie: &str,
+    ) -> (StatusCode, String, Option<String>) {
+        let mut req = Request::builder()
+            .method("GET")
+            .uri(path)
+            .header("host", host);
+        if !cookie.is_empty() {
+            req = req.header("cookie", cookie);
         }
+        let res = app
+            .clone()
+            .oneshot(req.body(axum::body::Body::empty()).unwrap())
+            .await
+            .unwrap();
+        let loc = res
+            .headers()
+            .get("location")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
+        let id = res
+            .headers()
+            .get_all("set-cookie")
+            .iter()
+            .filter_map(|v| v.to_str().ok())
+            .find_map(|c| c.strip_prefix(&format!("{}=", auth::SESSION_COOKIE)))
+            .map(|c| c.split(';').next().unwrap().to_string())
+            .filter(|id| !id.is_empty());
+        (res.status(), loc, id)
+    }
+
+    #[tokio::test]
+    async fn only_the_front_runs_the_forgejo_flow_and_its_callback_is_the_one_uri() {
+        let (app, _) = app();
+        let (code, loc, _) = send(&app, "GET", Some("kblab.example"), "/login", &[]).await;
+        assert_eq!(code, StatusCode::SEE_OTHER);
+        assert!(
+            loc.contains("redirect_uri=https%3A%2F%2Fkblab.example%2Foauth%2Fcallback"),
+            "{loc}"
+        );
+        for host in [OPS, "agents.example:8443", "work.example"] {
+            let (code, loc, _) = send(&app, "GET", Some(host), "/login?next=%2Fx", &[]).await;
+            assert_eq!(code, StatusCode::SEE_OTHER, "{host}");
+            assert!(
+                loc.starts_with("https://kblab.example/handoff?to="),
+                "{host}: {loc}"
+            );
+            assert!(loc.ends_with("&next=%2Fx"), "{host}: {loc}");
+            assert!(!loc.contains("redirect_uri"), "{host}: {loc}");
+        }
+    }
+
+    #[tokio::test]
+    async fn one_sign_in_on_the_front_covers_every_host() {
+        let (app, cookie) = app();
+        // Signed out on ops: off to the front, which shows its sign-in page and comes back.
+        let (code, loc, _) = send(&app, "GET", Some(OPS), "/?next=%2Fwidget%2Fsetup", &[]).await;
+        assert_eq!(code, StatusCode::SEE_OTHER);
+        assert_eq!(
+            loc,
+            "https://kblab.example/handoff?to=ops&next=%2Fwidget%2Fsetup"
+        );
+        let (code, _, body) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/handoff?to=ops&next=%2Fwidget%2Fsetup",
+            &[],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        assert!(body.contains("<title>Sign in - kblab</title>"), "{body}");
+        assert!(
+            body.contains("/login?next=%2Fhandoff%3Fto%3Dops%26next%3D%252Fwidget%252Fsetup"),
+            "{body}"
+        );
+        // Signed in on the front: a code, bound to ops, back to ops.
+        let (code, loc, _) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/handoff?to=ops&next=%2Fwidget%2Fsetup",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::SEE_OTHER);
+        let (target, rest) = loc.split_once("/oauth/handoff?code=").unwrap();
+        assert_eq!(target, "https://ops.example");
+        let (code_val, next) = rest.split_once("&next=").unwrap();
+        assert_eq!(next, "%2Fwidget%2Fsetup");
+        let path = format!("/oauth/handoff?code={code_val}&next=%2Fwidget%2Fsetup");
+        // Negative control: the code is for ops, so work refuses it, and that try spends it.
+        let (code, _, id) = session_set(&app, "work.example", &path, "").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST);
+        assert!(id.is_none());
+        let (code, _, id) = session_set(&app, OPS, &path, "").await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "a spent code");
+        assert!(id.is_none());
+        // A fresh code works once on ops and sets ops' own session.
+        let (_, loc, _) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/handoff?to=ops&next=%2Fwidget%2Fsetup",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        let path = format!("/oauth/handoff?{}", loc.split_once('?').unwrap().1);
+        let (code, loc, id) = session_set(&app, OPS, &path, "").await;
+        assert_eq!(code, StatusCode::SEE_OTHER);
+        assert_eq!(loc, "/widget/setup");
+        let ops_cookie = format!("{}={}", auth::SESSION_COOKIE, id.expect("ops session"));
+        let (code, ..) = send(
+            &app,
+            "GET",
+            Some(OPS),
+            "/api/agents",
+            &[("cookie", &ops_cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::OK);
+        let (code, _, id) = session_set(&app, OPS, &path, "").await;
+        assert_eq!((code, id), (StatusCode::BAD_REQUEST, None), "a reused code");
+        // Signing out on ops signs the front out too.
+        let (code, ..) = send(
+            &app,
+            "POST",
+            Some(OPS),
+            "/logout",
+            &[("cookie", &ops_cookie), ("origin", "https://ops.example")],
+        )
+        .await;
+        assert_eq!(code, StatusCode::SEE_OTHER);
+        let (code, ..) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/api/agents",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert_eq!(code, StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn the_front_hands_out_only_to_another_listed_site_and_only_from_itself() {
+        let (app, cookie) = app();
+        for (host, path) in [
+            ("kblab.example", "/handoff?to=evil"),
+            ("kblab.example", "/handoff?to=kblab"),
+            ("kblab.example", "/handoff?to=https%3A%2F%2Fevil.example"),
+            ("kblab.example", "/handoff"),
+            (OPS, "/handoff?to=work"),
+        ] {
+            let (code, loc, body) =
+                send(&app, "GET", Some(host), path, &[("cookie", &cookie)]).await;
+            assert_eq!(code, StatusCode::NOT_FOUND, "{host} {path}");
+            assert!(loc.is_empty() && !body.contains("evil"), "{host} {path}");
+        }
+        // An off-site next never leaves the target host.
+        let (_, loc, _) = send(
+            &app,
+            "GET",
+            Some("kblab.example"),
+            "/handoff?to=ops&next=https%3A%2F%2Fevil.example",
+            &[("cookie", &cookie)],
+        )
+        .await;
+        assert!(
+            loc.starts_with("https://ops.example/oauth/handoff?code=")
+                && loc.ends_with("&next=%2F"),
+            "{loc}"
+        );
+        // With no list there is no front: a host signs itself in as before.
+        let (bare, _) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let (code, ..) = send(
+            &bare,
+            "GET",
+            Some("anything.example"),
+            "/handoff?to=ops",
+            &[],
+        )
+        .await;
+        assert_eq!(code, StatusCode::NOT_FOUND);
+        let (code, loc, _) = send(&bare, "GET", Some("anything.example"), "/login", &[]).await;
+        assert_eq!(code, StatusCode::SEE_OTHER);
+        assert!(loc.contains("/login/oauth/authorize"), "{loc}");
     }
 
     #[tokio::test]

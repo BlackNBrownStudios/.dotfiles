@@ -1,7 +1,8 @@
 //! Sign in with Forgejo (OAuth2 authorization-code flow), or with a local sign-in key.
 //!
 //! The page can type into live agent sessions, so the LAN allowlist at the ingress is
-//! not enough on its own. A signed-out visit is sent to Forgejo; on return agent-web
+//! not enough on its own. A signed-out visit is sent to Forgejo (on another host than the front
+//! site, through the front: `Handoffs`); on return agent-web
 //! exchanges the code for the user's login name, checks it against an allowlist, and
 //! hands the browser an opaque session id. Sessions live in
 //! `~/.config/agent-web/sessions.json` (0600) so a restart does not sign anyone out.
@@ -260,8 +261,9 @@ impl OAuth {
         self.allowed.iter().any(|a| a.eq_ignore_ascii_case(login))
     }
 
-    /// The callback of the site at `base`: each host has its own, all four registered on the one
-    /// Forgejo app.
+    /// The callback of the site at `base`. Only the front site (or the one base with no site list)
+    /// runs the Forgejo flow, so its callback is the one redirect URI the Forgejo app lists; every
+    /// other host signs in through it (`Handoffs`).
     fn redirect_uri(base: &str) -> String {
         format!("{base}/oauth/callback")
     }
@@ -353,6 +355,10 @@ async fn curl(config: &str) -> Result<serde_json::Value> {
 struct Entry {
     user: String,
     expires: u64,
+    /// The front site's session this one was handed out from (`Handoffs`): one browser's sessions
+    /// on every host share it, so signing out on any host signs that browser out on all of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    from: Option<String>,
 }
 
 pub struct Sessions {
@@ -377,6 +383,11 @@ impl Sessions {
     }
 
     pub fn create(&self, user: &str) -> Result<String> {
+        self.create_from(user, None)
+    }
+
+    /// A session for `user` handed out from the front site's session `from`.
+    pub fn create_from(&self, user: &str, from: Option<&str>) -> Result<String> {
         let id = random_hex(32)?;
         let mut map = self.map.lock().unwrap();
         let t = now();
@@ -386,6 +397,7 @@ impl Sessions {
             Entry {
                 user: user.to_string(),
                 expires: t + SESSION_TTL_SECS,
+                from: from.map(str::to_string),
             },
         );
         self.save(&map)?;
@@ -399,11 +411,18 @@ impl Sessions {
             .map(|e| e.user.clone())
     }
 
+    /// Ends the browser's sign-in on every host: the session `id`, the front session it was
+    /// handed out from, and every other session handed out from that one.
     pub fn revoke(&self, id: &str) {
         let mut map = self.map.lock().unwrap();
-        if map.remove(id).is_some() {
-            let _ = self.save(&map);
-        }
+        let Some(root) = map
+            .get(id)
+            .map(|e| e.from.clone().unwrap_or_else(|| id.to_string()))
+        else {
+            return;
+        };
+        map.retain(|k, e| *k != root && e.from.as_deref() != Some(root.as_str()));
+        let _ = self.save(&map);
     }
 
     fn save(&self, map: &HashMap<String, Entry>) -> Result<()> {
@@ -411,9 +430,96 @@ impl Sessions {
     }
 }
 
+/// How long a handoff code lives: one redirect from the front site to the host it names.
+const HANDOFF_TTL_SECS: u64 = 60; // mechanism: covers one redirect; a longer life only widens a replay
+
+struct Handoff {
+    site: String,
+    user: String,
+    from: String,
+    expires: u64,
+}
+
+/// One-time codes that carry a sign-in from the front site to another host. The front, signed in,
+/// mints one bound to the target site and redirects there; the target redeems it once, within
+/// `HANDOFF_TTL_SECS`, and sets its own host-only cookie. One process serves every host, so the
+/// codes live in memory: a restart between the two redirects costs one more click.
+#[derive(Default)]
+pub struct Handoffs {
+    map: Mutex<HashMap<String, Handoff>>,
+}
+
+impl Handoffs {
+    /// A code for `user`, from the front session `from`, that only site `site` can redeem.
+    pub fn mint(&self, site: &str, user: &str, from: &str) -> Result<String> {
+        let code = random_hex(32)?;
+        let mut map = self.map.lock().unwrap();
+        let t = now();
+        map.retain(|_, h| h.expires > t);
+        map.insert(
+            code.clone(),
+            Handoff {
+                site: site.to_string(),
+                user: user.to_string(),
+                from: from.to_string(),
+                expires: t + HANDOFF_TTL_SECS,
+            },
+        );
+        Ok(code)
+    }
+
+    /// The user and front session of `code`, if site `site` may redeem it now. A code is gone after
+    /// its first try, right or wrong.
+    pub fn redeem(&self, code: &str, site: &str) -> Option<(String, String)> {
+        let h = self.map.lock().unwrap().remove(code)?;
+        (h.site == site && h.expires > now()).then_some((h.user, h.from))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_handoff_code_is_single_use_for_its_own_site_and_expires() {
+        let h = Handoffs::default();
+        let c = h.mint("ops", "alice", "front-1").unwrap();
+        assert_eq!(
+            h.redeem(&c, "ops"),
+            Some(("alice".into(), "front-1".into()))
+        );
+        assert_eq!(h.redeem(&c, "ops"), None, "a reused code");
+        // A code minted for one site is refused on another, and is spent by the try.
+        let c = h.mint("work", "alice", "front-1").unwrap();
+        assert_eq!(h.redeem(&c, "ops"), None);
+        assert_eq!(h.redeem(&c, "work"), None);
+        let c = h.mint("ops", "alice", "front-1").unwrap();
+        h.map.lock().unwrap().get_mut(&c).unwrap().expires = 1;
+        assert_eq!(h.redeem(&c, "ops"), None, "an expired code");
+        assert_eq!(h.redeem("nope", "ops"), None);
+    }
+
+    #[test]
+    fn signing_out_on_one_host_ends_that_browsers_sessions_on_every_host_only() {
+        let dir = std::env::temp_dir().join(format!("agent-web-test-{}", random_hex(6).unwrap()));
+        let s = Sessions::at(dir.join("sessions.json"));
+        let front = s.create("alice").unwrap();
+        let ops = s.create_from("alice", Some(&front)).unwrap();
+        let work = s.create_from("alice", Some(&front)).unwrap();
+        let phone = s.create("alice").unwrap();
+        let phone_ops = s.create_from("alice", Some(&phone)).unwrap();
+        s.revoke(&ops);
+        for gone in [&front, &ops, &work] {
+            assert_eq!(s.user(gone), None);
+        }
+        // Another browser's sign-in is its own.
+        for kept in [&phone, &phone_ops] {
+            assert_eq!(s.user(kept).as_deref(), Some("alice"));
+        }
+        s.revoke(&phone);
+        assert_eq!(s.user(&phone_ops), None);
+        let _ = fs::remove_dir_all(dir);
+    }
 
     #[test]
     fn a_private_file_is_0600_in_a_0700_dir_and_a_looser_old_one_is_replaced() {
@@ -520,10 +626,6 @@ mod tests {
         assert!(u.starts_with("https://git.example/login/oauth/authorize?client_id=id-1"));
         assert!(u.contains("redirect_uri=https%3A%2F%2Fagents.example%2Foauth%2Fcallback"));
         assert!(u.ends_with("&state=st8"));
-        // Each host's sign-in returns to that host.
-        let ops = oauth().authorize_url("https://ops.example", "st8");
-        assert!(ops.contains("redirect_uri=https%3A%2F%2Fops.example%2Foauth%2Fcallback"));
-        assert!(!ops.contains("agents.example"));
     }
 
     #[test]
