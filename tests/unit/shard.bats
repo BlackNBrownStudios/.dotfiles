@@ -559,6 +559,11 @@ XML
   assert_line --index 2 $'52.5\tunit/b.bats\tcut'
   assert_line --index 3 $'17.5\tunit/c.bats\tcut'
   [ "${#lines[@]}" -eq 4 ]
+  # Past the first <jobs> unfinished files, a file was still queued at the stop: 0 s, a floor that raises nothing.
+  run --separate-stderr "$SUBJECT" --unfinished 50 1 "$j/files" unit/a.bats unit/b.bats unit/c.bats
+  run grep '^<testsuite ' <<<"$output"
+  assert_line --index 0 --partial 'name="unit/b.bats" tests="1" failures="1" errors="0" skipped="0" time="20.0" cut="true"'
+  assert_line --index 1 --partial 'name="unit/c.bats" tests="1" failures="1" errors="0" skipped="0" time="0.0" cut="true"'
   run --separate-stderr "$SUBJECT" --unfinished 50 0 "$j" unit/a.bats
   assert_failure 2
   run --separate-stderr "$SUBJECT" --unfinished 50 2 "$j"
@@ -578,4 +583,15 @@ XML
   printf '# next\n70.0\tunit/a.bats\n' > "$BATS_TEST_TMPDIR/next.tsv"
   run --separate-stderr "$SUBJECT" --merge "$BATS_TEST_TMPDIR/old.tsv" "$BATS_TEST_TMPDIR/run.tsv" "$BATS_TEST_TMPDIR/next.tsv"
   assert_line --index 1 $'70.0\tunit/a.bats'
+}
+
+@test "the fast step's SHARD_GUARD is the fast job's timeout-minutes in seconds, so the deadline stops bats inside the guard" {
+  run python3 -I - "$BATS_TEST_DIRNAME/../../.github/workflows/tests.yml" <<'PY'
+import sys, yaml
+job = yaml.safe_load(open(sys.argv[1]))["jobs"]["fast"]
+env = next(s for s in job["steps"] if s.get("name") == "Fast tier shard")["env"]
+print(int(env["SHARD_GUARD"]) == 60 * int(job["timeout-minutes"]), 0 < int(env["SHARD_STOP_MARGIN"]) < int(env["SHARD_GUARD"]))
+PY
+  assert_success
+  assert_output "True True"
 }

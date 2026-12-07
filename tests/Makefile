@@ -108,16 +108,18 @@ test-integ: $(BATS)
 # one INT, which run-bats.sh hands to bats as it would a Ctrl-C, so bats still writes the JUnit of
 # every file that finished; shard.sh --unfinished then reports each other file as cut, for the
 # gate's weights table. Why: a shard cut at its job timeout uploaded no JUnit, so a file the table
-# underweighed was never timed and was cut again on every run (ar-7879).
+# underweighed was never timed and was cut again on every run (ar-7879). Only with bats --jobs: a
+# serial run keeps a partial suite of the file it stopped in, which would read as that file's time.
+# A stop before the deadline (an OOM kill is also 137) is not reported as cut.
 test-files: $(BATS)
-ifeq ($(SHARD_DEADLINE),)
+ifeq ($(and $(SHARD_DEADLINE),$(FAST_PAR)),)
 	@$(call junit_mk,files) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES)
 else
 	@$(call junit_mk,files) start=$$(date +%s); left=$$(( $(SHARD_DEADLINE) - start )); \
 	timeout --foreground -s INT -k 15 $$(( left > 1 ? left : 1 )) $(RUN_BATS) $(BATS_FLAGS) $(FAST_PAR) $(call junit,files) $(FILES) || { \
-	  rc=$$?; [ $$rc -eq 124 ] || [ $$rc -eq 137 ] || exit $$rc; wall=$$(( $$(date +%s) - start )); \
+	  rc=$$?; { [ $$rc -eq 124 ] || [ $$rc -eq 137 ]; } && [ $$(date +%s) -ge $(SHARD_DEADLINE) ] || exit $$rc; wall=$$(( $$(date +%s) - start )); \
 	  echo "test-files stopped at the shard deadline after $${wall}s" >&2; \
-	  $(if $(junit_on),mkdir -p $(call junit_dir,cut) && $(HERE)shard.sh --unfinished $$wall $(if $(FAST_PAR),$(UNIT_JOBS),1) $(call junit_dir,files) $(FILES) >$(call junit_dir,cut)/report.xml;) \
+	  $(if $(junit_on),mkdir -p $(call junit_dir,cut) && $(HERE)shard.sh --unfinished $$wall $(UNIT_JOBS) $(call junit_dir,files) $(FILES) >$(call junit_dir,cut)/report.xml;) \
 	  exit $$rc; }
 endif
 

@@ -127,11 +127,13 @@ merge() {
 
 # unfinished <wall> <jobs> <dir> <file>...: for a bats run stopped at its deadline, a JUnit report of
 # each <file> no suite under <dir> names (by basename; bats --jobs writes a file's suite only once
-# the file finishes). Each suite is marked cut="true" and holds one failing test. Its time is the
-# run's slot time, <wall> times <jobs>, less the finished suites' time, shared by the unfinished
-# files' @test counts: what they ran before the stop, less any slot left idle, so --merge takes it
-# only as a floor. Why: a shard cut at its job timeout uploaded no JUnit, so a file the table
-# underweighed was never timed and was cut again on every run (ar-7879).
+# the file finishes). Each suite is marked cut="true" and holds one failing test. bats starts the
+# files in the order given (a shard lists them heaviest first), so at the stop the first <jobs>
+# unfinished ones are the ones that can have been running: they share the run's slot time, <wall>
+# times <jobs>, less the finished suites' time, by @test count, and --merge takes that only as a
+# floor. The rest were still queued and get 0 s, which raises nothing. Why: a shard cut at its job
+# timeout uploaded no JUnit, so a file the table underweighed was never timed and was cut again on
+# every run (ar-7879).
 unfinished() {
   [ $# -ge 4 ] || die "--unfinished needs a wall, a job count, a JUnit dir and at least one file"
   local wall=$1 jobs=$2 dir=$3 f
@@ -141,16 +143,16 @@ unfinished() {
     find "$dir" -name report.xml -type f -exec cat {} + 2>/dev/null |
       sed -nE 's/^<testsuite name="([^"]*)".* time="([0-9.]+)".*/done\t\2\t\1/p' || true
     for f in "$@"; do printf 'file\t%s\t%s\n' "$(grep -c '^@test' "$f" 2>/dev/null || true)" "$f"; done
-  } | awk -F'\t' -v slots="$((wall * jobs))" '
+  } | awk -F'\t' -v slots="$((wall * jobs))" -v jobs="$jobs" '
     function base(p) { sub(/.*\//, "", p); return p }
     $1 == "done" { ran += $2; fin[base($3)] = 1; next }
-    !(base($3) in fin) && !($3 in seen) { seen[$3] = 1; u[++k] = $3; n[k] = $2 > 0 ? $2 : 1; tests += n[k] }
+    !(base($3) in fin) && !($3 in seen) { seen[$3] = 1; u[++k] = $3; n[k] = $2 > 0 ? $2 : 1; if (k <= jobs + 0) tests += n[k] }
     END {
       left = slots - ran; if (left < 0) left = 0
       print "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
       print "<testsuites>"
       for (i = 1; i <= k; i++) {
-        s = sprintf("%.1f", left * n[i] / tests)
+        s = sprintf("%.1f", i <= jobs + 0 ? left * n[i] / tests : 0)
         printf "<testsuite name=\"%s\" tests=\"1\" failures=\"1\" errors=\"0\" skipped=\"0\" time=\"%s\" cut=\"true\">\n", u[i], s
         printf "    <testcase classname=\"%s\" name=\"unfinished at the shard deadline\" time=\"%s\"><failure message=\"stopped at the shard deadline before this file finished; its time is an estimate (tests/shard.sh --unfinished)\"/></testcase>\n", u[i], s
         print "</testsuite>"
