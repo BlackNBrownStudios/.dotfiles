@@ -1,6 +1,6 @@
 //! What the waybar and noctalia hovers (the queue and sessions chips) lay out as text: the live
 //! sessions worst first, the items ready to start in agent-queue's order, the top cleared board
-//! candidates, the drain and each machine's share of the sessions. One document, `hub bar --json`, so the chips only lay it out
+//! candidates, the drain and each machine's share of the running work. One document, `hub bar --json`, so the chips only lay it out
 //! (dashboards.md rule 8); `agent-mqtt-publish` sends it retained as `agents/<host>/summary/bar`
 //! from the lease holder, the one host whose state files are current, and on any other machine
 //! `hub bar --json` prints that sent document (`document`). `chain` is the six-stage
@@ -72,6 +72,9 @@ pub struct BarSession {
     pub model: String,
     /// It was started as a trainee run.
     pub trainee: bool,
+    /// Its queue item is in state running: the work the Running chip counts. A hand session, a
+    /// session whose item is done, on a PR or waiting is live but not this.
+    pub running: bool,
     /// What it runs on in one word, the key the Machines line counts by and the chip's model column:
     /// `trainee:<model>` for a trainee run, the model for a claude session (`-` before its first
     /// turn), else the harness (codex, agy, claude-lazer).
@@ -111,6 +114,7 @@ impl From<SessionRow> for BarSession {
             model: r.model,
             trainee: r.trainee,
             runs_on,
+            running: false,
         }
     }
 }
@@ -159,17 +163,18 @@ pub struct Count {
     pub n: usize,
 }
 
-/// One machine's share of the live sessions, a Machines line of the sessions chip. Counted over
-/// `Bar::sessions`, so the fleet's own panes are not in it.
+/// One machine's share of the running work, a Machines line of the Running chip: its sessions whose
+/// queue item is running (`BarSession::running`), so the lines add up to the chip's own count less
+/// the running items no session holds. Hand sessions and finished ones are not in it.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BarHost {
     pub name: String,
-    pub live: usize,
+    pub running: usize,
     /// Per tmux space (the server of its target: `lab`, `hub`), most first.
     pub spaces: Vec<Count>,
     /// Per `BarSession::runs_on`, most first.
     pub models: Vec<Count>,
-    /// Its sessions in the STALLED bucket.
+    /// Its running sessions in the STALLED bucket.
     pub stuck: usize,
     /// A fleet worker's session cap and its free slots, or the lease holder's pace target and its
     /// free run units, from the last dispatch pass's snapshot (`fleet-dispatch` `hosts_write`); None
@@ -312,8 +317,11 @@ pub struct Bar {
     pub candidates: Vec<BarCandidate>,
     /// Whether the queue shrinks or grows (`flow::drain`), None without the stats read.
     pub drain: Option<String>,
-    /// Each machine with a live session or a worker slot, most sessions first, then by name.
+    /// Each machine with a running session or a worker slot, most running first, then by name.
     pub hosts: Vec<BarHost>,
+    /// Running queue items no live session holds, so the Machines lines plus this equal the Running
+    /// count; None when the fleet state was not read (every item would look unheld).
+    pub unheld: Option<usize>,
     /// The work chain, one node per stage with its count, tone and dropdown rows (`chain::Chain`):
     /// what the six stage chips, tmux and the phone read.
     pub chain: crate::chain::Chain,
@@ -354,7 +362,10 @@ pub fn build(
         FLEET_STATE_STALE_SECS,
     );
     match fresh {
-        Reading::Live => bar.sessions = sessions(state, &queue),
+        Reading::Live => {
+            bar.sessions = sessions(state, &queue);
+            bar.unheld = Some(unheld(&queue, &bar.sessions));
+        }
         other => bar.errors.push(other.words("fleet state")),
     }
     bar.errors.extend(session_table::silent(state));
@@ -365,6 +376,16 @@ pub fn build(
     bar.hosts = hosts(&bar.sessions, &slots, now);
     bar.chain = chain_of(&bar, &queue, reads, now);
     bar
+}
+
+/// Running queue items whose slug no running session carries.
+fn unheld(queue: &Queue, sessions: &[BarSession]) -> usize {
+    queue
+        .items
+        .iter()
+        .filter(|i| i.state == queue::State::Running)
+        .filter(|i| !sessions.iter().any(|s| s.running && s.item == i.slug))
+        .count()
 }
 
 /// The cleared candidates the bar sends, or none and why in `errors`.
@@ -428,6 +449,7 @@ fn chain_of(bar: &Bar, queue: &Queue, reads: &ChainReads, now: i64) -> crate::ch
             queue,
             sessions: &bar.sessions,
             hosts: &bar.hosts,
+            unheld: bar.unheld,
             ready: &bar.ready,
             candidates: &bar.candidates,
             merged: reads.merged.as_deref(),
@@ -467,21 +489,23 @@ fn counts<'a>(names: impl Iterator<Item = &'a str>) -> Vec<Count> {
     out
 }
 
-/// The Machines roll-up: every host a session names, and every worker in the slots snapshot, which
-/// gives a worker its `max_live`, `free` and `note` (a worker with no session still shows its slots).
+/// The Machines roll-up: every host a running session names, and every worker in the slots snapshot,
+/// which gives a worker its `max_live`, `free` and `note` (a worker with no session still shows its
+/// slots). Only running sessions are counted.
 fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
-    let mut names: Vec<&str> = sessions.iter().map(|s| s.host.as_str()).collect();
+    let running: Vec<&BarSession> = sessions.iter().filter(|s| s.running).collect();
+    let mut names: Vec<&str> = running.iter().map(|s| s.host.as_str()).collect();
     names.extend(slots.iter().map(|s| s.name.as_str()));
     names.sort_unstable();
     names.dedup();
     let mut out: Vec<BarHost> = names
         .into_iter()
         .map(|name| {
-            let on: Vec<&BarSession> = sessions.iter().filter(|s| s.host == name).collect();
+            let on: Vec<&BarSession> = running.iter().copied().filter(|s| s.host == name).collect();
             let slot = slots.iter().find(|s| s.name == name);
             BarHost {
                 name: name.to_string(),
-                live: on.len(),
+                running: on.len(),
                 spaces: counts(on.iter().map(|s| space(&s.target))),
                 models: counts(on.iter().map(|s| s.runs_on.as_str())),
                 stuck: on.iter().filter(|s| s.bucket == STUCK).count(),
@@ -491,7 +515,7 @@ fn hosts(sessions: &[BarSession], slots: &[Slot], now: i64) -> Vec<BarHost> {
             }
         })
         .collect();
-    out.sort_by_key(|h| std::cmp::Reverse(h.live));
+    out.sort_by_key(|h| std::cmp::Reverse(h.running));
     out
 }
 
@@ -536,6 +560,11 @@ fn sessions(state: &Value, queue: &Queue) -> Vec<BarSession> {
             if s.host.is_empty() {
                 s.host = here.to_string();
             }
+            s.running = !s.item.is_empty()
+                && queue
+                    .items
+                    .iter()
+                    .any(|i| i.slug == s.item && i.state == queue::State::Running);
             s
         })
         .collect()
@@ -905,31 +934,49 @@ mod tests {
         );
     }
 
-    /// The bar over three workstation sessions, two on razer-laptop (one stuck) and a slots snapshot
-    /// written `slots_age` seconds ago naming razer-laptop and hp-victus.
+    /// The bar over three workstation sessions on running items, two on razer-laptop (one stuck),
+    /// and on the workstation a hand session and one whose item is done, which are not running
+    /// work; one more running item has no session. A slots snapshot written `slots_age` seconds
+    /// ago names razer-laptop and hp-victus.
     fn machines_bar(slots_age: i64) -> Bar {
-        let on = |t: &str, bucket: &str, host: Option<&str>, model: &str| {
+        let on = |t: &str, bucket: &str, host: Option<&str>, model: &str, slug: Option<&str>| {
             let mut s = sess(t, bucket, 1, "");
             s["model"] = json!(model);
             if let Some(h) = host {
                 s["host"] = json!(h);
             }
+            if let Some(slug) = slug {
+                s["item"] = json!({"slug": slug, "is": "own"});
+            }
             s
         };
         let razer = Some("razer-laptop");
         let mut st = state(json!([
-            on("lab/a:1", "WORKING", None, "opus"),
-            on("lab/b:1", "NEEDS", None, "opus"),
-            on("hub/c:1", "WORKING", None, "sonnet"),
-            on("razer-laptop@lab/d:1", "STALLED", razer, "opus"),
-            on("razer-laptop@lab/e:1", "WORKING", razer, "sonnet"),
+            on("lab/a:1", "WORKING", None, "opus", Some("a")),
+            on("lab/b:1", "NEEDS", None, "opus", Some("b")),
+            on("hub/c:1", "WORKING", None, "sonnet", Some("c")),
+            on("razer-laptop@lab/d:1", "STALLED", razer, "opus", Some("d")),
+            on(
+                "razer-laptop@lab/e:1",
+                "WORKING",
+                razer,
+                "sonnet",
+                Some("e")
+            ),
+            on("lab/hand:1", "WORKING", None, "opus", None),
+            on("lab/f:1", "NEEDS", None, "opus", Some("f")),
         ]));
         st["host"] = json!("workstation");
         let slots = json!([{"name": "razer-laptop", "max_live": 7, "free": 1},
             {"name": "hp-victus", "max_live": 2, "free": 2}]);
+        let mut items: Vec<queue::Item> = ["a", "b", "c", "d", "e", "orphan"]
+            .iter()
+            .map(|slug| item(slug, "running", "high", "fix(x): a"))
+            .collect();
+        items.push(item("f", "done", "high", "fix(x): f"));
         build(
             &st,
-            Ok(vec![]),
+            Ok(items),
             Ok(Stats::default()),
             Ok(Candidates::default()),
             Ok(workers_at(slots, slots_age)),
@@ -948,8 +995,9 @@ mod tests {
             "most sessions first"
         );
         let ws = &bar.hosts[0];
+        // Negative control: the hand session and the done item's session are live, not running.
         assert_eq!(
-            (ws.live, ws.stuck, ws.max_live, ws.free),
+            (ws.running, ws.stuck, ws.max_live, ws.free),
             (3, 0, None, None)
         );
         let c = |v: &[Count]| {
@@ -961,17 +1009,20 @@ mod tests {
         assert_eq!(c(&ws.models), ["opus 2", "sonnet 1"]);
         let rz = &bar.hosts[1];
         assert_eq!(
-            (rz.live, rz.stuck, rz.max_live, rz.free),
+            (rz.running, rz.stuck, rz.max_live, rz.free),
             (2, 1, Some(7), Some(1))
         );
         assert_eq!(c(&rz.spaces), ["lab 2"], "the host@ prefix is not a space");
         // A worker with no session still shows its slots.
-        assert_eq!((bar.hosts[2].live, bar.hosts[2].free), (0, Some(2)));
-        // The per-host counts add up to the sessions sent: one count, no second source.
+        assert_eq!((bar.hosts[2].running, bar.hosts[2].free), (0, Some(2)));
+        // The per-host counts plus the unheld item add up to the running items: one count.
+        assert_eq!(bar.unheld, Some(1));
         assert_eq!(
-            bar.hosts.iter().map(|h| h.live).sum::<usize>(),
-            bar.sessions.len()
+            bar.hosts.iter().map(|h| h.running).sum::<usize>() + 1,
+            6,
+            "five running items held, one not"
         );
+        assert_eq!(bar.sessions.len(), 7, "every live session is still sent");
         assert!(bar.errors.is_empty(), "{:?}", bar.errors);
         // Negative control: a stale snapshot drops every slot and says so; the live counts stay.
         let old = machines_bar(2 * SNAPSHOT_STALE_SECS);
@@ -1007,15 +1058,16 @@ mod tests {
         assert_eq!(
             lines(&machines_bar(60)),
             [
-                "workstation 3 sessions on lab 2, hub 1 (opus 2, sonnet 1)",
-                "razer-laptop 2 sessions, 1 stuck, 1 free (opus 1, sonnet 1)",
-                "hp-victus 0 sessions, 2 free",
+                "workstation 3 running on lab 2, hub 1 (opus 2, sonnet 1)",
+                "razer-laptop 2 running, 1 stuck, 1 free (opus 1, sonnet 1)",
+                "hp-victus 0 running, 2 free",
+                "1 running with no session",
             ]
         );
         // Negative control: with no slots read, a worker's line names its spaces, never a free count.
         assert_eq!(
             lines(&machines_bar(2 * SNAPSHOT_STALE_SECS))[1],
-            "razer-laptop 2 sessions, 1 stuck on lab 2 (opus 1, sonnet 1)"
+            "razer-laptop 2 running, 1 stuck on lab 2 (opus 1, sonnet 1)"
         );
     }
 
@@ -1239,9 +1291,9 @@ mod tests {
             "{:?}",
             bar.errors
         );
-        // The machine still has its line from the sessions, with no slots.
-        assert_eq!(bar.hosts.len(), 1);
-        assert_eq!((bar.hosts[0].live, bar.hosts[0].max_live), (1, None));
+        // With no queue read no session is known to be running, so no machine line is made up.
+        assert!(bar.hosts.is_empty(), "{:?}", bar.hosts);
+        assert_eq!(bar.unheld, Some(0));
     }
 
     #[test]

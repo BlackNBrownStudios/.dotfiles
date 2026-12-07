@@ -41,7 +41,7 @@ pub struct ChainNode {
     /// Why the tone is not ok, in words.
     pub why: Option<String>,
     /// The lines above the rows that sum the whole stage up, outside the `ROWS_MAX` cap (a surface
-    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 session, 14 free (opus 1)`). Empty on every other node.
+    /// still fits them to its own line cap): the Running node's one line per machine (`razer-laptop 1 running, 14 free (opus 1)`), then `N running with no session` when a running item has none. Empty on every other node.
     pub summary: Vec<String>,
     /// The dropdown rows, worst first, at most `ROWS_MAX`.
     pub rows: Vec<String>,
@@ -107,6 +107,8 @@ pub struct Feeds<'a> {
     pub queue: &'a Queue,
     pub sessions: &'a [BarSession],
     pub hosts: &'a [BarHost],
+    /// `Bar::unheld`: running items no session holds, None when the sessions were not read.
+    pub unheld: Option<usize>,
     pub ready: &'a Ready,
     pub candidates: &'a [BarCandidate],
     pub merged: Option<&'a [String]>,
@@ -199,7 +201,10 @@ fn queued_rows(f: &Feeds) -> Rows {
 }
 
 fn running_rows(f: &Feeds) -> Rows {
-    let live = |s: &&BarSession| !s.done && matches!(s.bucket.as_str(), "STALLED" | "WORKING");
+    // Only the work this stage counts: a hand session or one whose item is done is not running.
+    let live = |s: &&BarSession| {
+        s.running && !s.done && matches!(s.bucket.as_str(), "STALLED" | "WORKING")
+    };
     let row = |s: &BarSession| {
         let idle = s
             .idle_min
@@ -228,8 +233,12 @@ fn running_rows(f: &Feeds) -> Rows {
     // Stuck first, as the old Agents dropdown led with them, then a red PR's session.
     let mut live_rows: Vec<&BarSession> = f.sessions.iter().filter(live).collect();
     live_rows.sort_by_key(|s| (s.bucket != "STALLED", !pr_cell(s).ends_with(" fail")));
+    let unheld = f
+        .unheld
+        .filter(|n| *n > 0)
+        .map(|n| format!("{n} running with no session"));
     Rows {
-        summary: f.hosts.iter().map(machine_line).collect(),
+        summary: f.hosts.iter().map(machine_line).chain(unheld).collect(),
         lead: (closing > 0)
             .then(|| format!("ready to close {closing}"))
             .into_iter()
@@ -241,8 +250,8 @@ fn running_rows(f: &Feeds) -> Rows {
 }
 
 /// A machine's Machines line from hub-core's `BarHost` figures (counted in `bar::hosts`, not here):
-/// its sessions, the stuck ones, a worker's free slots or else its tmux spaces, the count per model.
-/// `cachyos-x8664-main 17 sessions, 1 stuck, 3 free (opus 12, sonnet 5)`.
+/// its running sessions, the stuck ones, a worker's free slots or else its tmux spaces, the count per
+/// model. `cachyos-x8664-main 17 running, 1 stuck, 3 free (opus 12, sonnet 5)`.
 fn machine_line(h: &BarHost) -> String {
     let named = |cs: &[Count]| {
         cs.iter()
@@ -250,8 +259,7 @@ fn machine_line(h: &BarHost) -> String {
             .collect::<Vec<_>>()
             .join(", ")
     };
-    let noun = if h.live == 1 { "session" } else { "sessions" };
-    let mut line = format!("{} {} {noun}", h.name, h.live);
+    let mut line = format!("{} {} running", h.name, h.running);
     if h.stuck > 0 {
         line += &format!(", {} stuck", h.stuck);
     }
@@ -379,6 +387,7 @@ impl Chain {
                 queue,
                 sessions: &[],
                 hosts: &[],
+                unheld: None,
                 ready: &ready,
                 candidates: &[],
                 merged: None,
