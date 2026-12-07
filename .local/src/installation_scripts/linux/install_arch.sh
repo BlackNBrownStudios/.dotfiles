@@ -614,6 +614,48 @@ setup_windows_vm() {
     log_info "Windows VM host ready - see docs/operations/windows-vm.md"
 }
 
+# Battle.net and World of Warcraft through umu and the CachyOS Proton build. The prefix and
+# the launcher install are `battlenet install`, run by hand: it opens a window and sign-in
+# is the human's. Runbook: docs/operations/battlenet.md
+setup_battlenet() {
+    log_section "Setting up Battle.net (umu-launcher + proton-cachyos-slr)"
+
+    local pkgs=(umu-launcher proton-cachyos-slr gamemode lib32-gamemode vulkan-tools lib32-vulkan-radeon)
+    local pkg
+    for pkg in "${pkgs[@]}"; do
+        install_pacman_package "$pkg"
+    done
+    # The install helpers only warn on failure, so stop here rather than report a ready box.
+    local missing=()
+    for pkg in "${pkgs[@]}"; do
+        pacman -Q "$pkg" &>/dev/null || missing+=("$pkg")
+    done
+    if (( ${#missing[@]} )); then
+        log_warn "Battle.net not set up, missing: ${missing[*]}"
+        return 1
+    fi
+
+    # gamemoded renices and sets the CPU governor only for members of its group.
+    local user=${USER:-$(id -un)}
+    if ! getent group gamemode >/dev/null; then
+        log_warn "No gamemode group yet (the package makes it); re-run this step after: sudo systemd-sysusers"
+    elif getent group gamemode | cut -d: -f4 | tr , '\n' | grep -qx "$user"; then
+        log_info "$user already in the gamemode group"
+    elif $SUDO usermod -aG gamemode "$user"; then
+        log_warn "Added $user to gamemode; log out and back in for it to apply"
+    else
+        log_warn "Could not add $user to gamemode: sudo usermod -aG gamemode $user"
+    fi
+
+    # The repo copy, so a run before stow (a fresh clone) still checks the host.
+    local battlenet="$SCRIPT_DIR/../../../bin/battlenet"
+    if "$battlenet" doctor; then
+        log_info "Battle.net host ready: run 'battlenet install', then 'battlenet run --wow'"
+    else
+        log_warn "battlenet doctor has failures; fix them, then run 'battlenet install'"
+    fi
+}
+
 # Install Tailscale VPN
 install_tailscale() {
     log_section "Installing Tailscale VPN"
@@ -905,6 +947,7 @@ workstation_steps() {
     step avd         setup_freerdp_avd
     step fingerprint setup_fingerprint
     step vm          setup_windows_vm
+    step battlenet   setup_battlenet
 }
 
 install_all() {
