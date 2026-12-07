@@ -364,7 +364,7 @@ pub fn sessions(
         Ok(_) => c,
         Err(e) => {
             let why = format!("Need you {}: {e}", crate::reading::NOT_READ);
-            warn_first(c, "Not read", vec![row(why, "", Level::Warn, None)])
+            warn_first(c, "Need you", vec![row(why, "", Level::Warn, None)])
         }
     }
 }
