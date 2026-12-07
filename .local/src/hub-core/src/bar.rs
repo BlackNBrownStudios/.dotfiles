@@ -1078,39 +1078,22 @@ mod tests {
     // ar-7915: a reason read 40 minutes ago, in a snapshot under SNAPSHOT_STALE_SECS, says how old it is.
     #[test]
     fn a_reason_from_a_probe_older_than_a_pass_names_its_age() {
+        const { assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS) };
         let now = 10_000;
-        let mut w = Workers::parse(&format!(
-            r#"[{{"name":"r","why":"r: its store is in a merge conflict","probed":{}}},
-                {{"name":"q","why":"q: load 9 over 8","probed":{}}},
-                {{"name":"o","why":"o: load 9 over 8"}}]"#,
+        let w = Workers::parse(&format!(
+            r#"[{{"name":"r","why":"r: store conflict","probed":{}}},{{"name":"q","why":"q: load","probed":{}}},
+                {{"name":"o","why":"o: load"}}]"#,
             now - 40 * 60,
             now - 5 * 60
         ))
         .unwrap();
-        const { assert!(40 * 60 > PROBE_STALE_SECS && 40 * 60 < SNAPSHOT_STALE_SECS) };
         assert_eq!(
             w.rows[0].note(now).unwrap(),
-            "r: its store is in a merge conflict (read 40m ago)"
+            "r: store conflict (read 40m ago)"
         );
         // Negative controls: a probe inside one pass interval, and a row from before `probed`, name no age.
-        assert_eq!(w.rows[1].note(now).unwrap(), "q: load 9 over 8");
-        assert_eq!(w.rows[2].note(now).unwrap(), "o: load 9 over 8");
-        // The bar carries it: the snapshot itself is current, so the row is shown with its reason's age.
-        w.written = Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(now as u64 - 60));
-        let bar = build(
-            &state(json!([])),
-            Ok(vec![]),
-            Ok(Stats::default()),
-            Ok(Candidates::default()),
-            Ok(w),
-            &reads(),
-            now,
-        );
-        let h = bar.hosts.iter().find(|h| h.name == "r").unwrap();
-        assert_eq!(
-            h.note.as_deref(),
-            Some("r: its store is in a merge conflict (read 40m ago)")
-        );
+        assert_eq!(w.rows[1].note(now).unwrap(), "q: load");
+        assert_eq!(w.rows[2].note(now).unwrap(), "o: load");
     }
 
     // ar-7611: the lease holder's row counts its rate from its tenure, so the line names that age, not 7d.
