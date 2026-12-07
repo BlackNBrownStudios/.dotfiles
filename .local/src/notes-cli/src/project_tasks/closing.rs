@@ -186,7 +186,7 @@ pub fn move_to_project(
 /// its id, tags, details and children, since ids are per project across both lanes; only its
 /// `#v` tag stays too, since the release it aims at is the project's, not the lane's. It is not
 /// intake or a sprint change: the row is already filed and stays in its release, so the intake
-/// hold, a frozen sprint, the twin check and the daily cap do not apply. An active queue item on the
+/// hold, a frozen sprint, the twin check and the backlog mark do not apply. An active queue item on the
 /// row is re-pointed to the new lane (`agent-queue rehome --lane`). Before it, a lane change was
 /// a copy plus a drop under a new id, and the copy was refused while intake was held (ar-7495).
 pub fn move_lane(

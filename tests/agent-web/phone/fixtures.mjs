@@ -310,9 +310,9 @@ const logIntake = {
   rows: rows(INTAKE_SHOWN, (i) => {
     const state = pick(INTAKE_STATES, i);
     const refused = state === "refused";
-    const steps = refused ? [{ phase: "gate", word: "turned away by the daily cap", tone: "bad", n: 2, at: ago(30 + i * 40), last: ago(20 + i * 40), why: "demo has taken its 10 new agent rows for today", by: "fleet-bench", link: null }]
+    const steps = refused ? [{ phase: "gate", word: "turned away by a full board", tone: "bad", n: 2, at: ago(30 + i * 40), last: ago(20 + i * 40), why: "demo's board is full: 10 rows wait to start, at or over its mark of 10", by: "fleet-bench", link: null }]
       : INTAKE_TRAIL.slice(0, state === "landed" ? 10 : 3 + (i % 6)).map(([phase, word, tone], k) => ({ phase, word, tone: tone || null, n: 1, at: ago(30 + i * 40 - k), last: ago(30 + i * 40 - k), why: null, by: "inbox-triage", link: k > 3 ? "#queue?q=de-1" : null }));
-    return { id: `de-${i}`, line: TEXT[i % TEXT.length], project: pick(PROJECTS, i), state, reached: steps[steps.length - 1].phase, when: ago(30 + i * 40), stopped: refused ? "turned away by the daily cap: demo has taken its 10 new agent rows for today" : null, steps };
+    return { id: `de-${i}`, line: TEXT[i % TEXT.length], project: pick(PROJECTS, i), state, reached: steps[steps.length - 1].phase, when: ago(30 + i * 40), stopped: refused ? "turned away by a full board: demo's board is full: 10 rows wait to start, at or over its mark of 10" : null, steps };
   }),
   errors: [],
 };

@@ -46,7 +46,7 @@ pub fn split(p: &Profile, log: &Logger, name: &str, a: &SplitArgs, lane: Lane) -
 ///
 /// Before anything is written each row must pass what any row on the board passes
 /// ([`checked_block`]). A split replaces work already on the board, so it is no new want: the
-/// intake hold and the daily cap pass it by the admission row `notes-cap-split`, and with that row
+/// intake hold and the backlog mark pass it by the admission row `notes-cap-split`, and with that row
 /// off they hold it as any new row. Refused before any write: a row with no id, an epic, and a row
 /// with open children (file or drop them first). A started row is split too, so its shaping item
 /// can split the row it owns.

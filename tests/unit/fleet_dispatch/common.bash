@@ -270,7 +270,7 @@ case "${args[0]}" in
     else cat; fi ;;
   ptask)
     p="${args[1]}"; f="$F/rows.$p.$lane"
-    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the daily cap)
+    # a sheet that refuses the row: touch $F/refuse.<project>, or write notes' exit code in it (6: the gate or the backlog mark)
     # and, on its second line, the reason notes says on stderr
     [ "${args[2]}" != add ] || [ ! -f "$F/refuse.$p" ] || { sed -n 2p "$F/refuse.$p" >&2; exit "$(grep -m1 . "$F/refuse.$p" || echo 1)"; }
     # `inbox --json`: $F/inbox.<project>, one line each (unfile appends there), as notes lists the `## Inbox`

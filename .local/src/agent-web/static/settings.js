@@ -8,8 +8,8 @@
 // asked. Each write posts /api/settings/set or /end, which audit it as agent-web; the server's own
 // words come back on a refusal. A standing override older than the page's stale days is flagged, and
 // Promote (the action table's `promote`) opens the PR that makes it the default.
-// Intake holds the gates on new agent rows: the daily cap and the admission window, and each project's own intake
-// and inbox beside the rows its cap admitted and refused today (`notes ingest cap`). The fleet switch
+// Intake holds the gates on new agent rows: the backlog mark and the admission window, and each project's own intake
+// and inbox beside the rows the gate admitted and refused today (`notes ingest cap`). The fleet switch
 // is the intake stage's hold (`agent-hold set intake`), set on Flow's intake connector.
 // Projects holds each project's dispatch, share and focus. A project switch
 // posts /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
@@ -174,7 +174,7 @@ function settingsProjects(g) {
 
 const intakeCounts = (n) => `${n.admitted} admitted, ${n.refused} refused`;
 
-// Each project's own intake and inbox picks beside the rows its cap admitted and refused today.
+// Each project's own intake and inbox picks beside the rows the gate admitted and refused today.
 function settingsIntakeProjects(d, ik) {
   const g = d.projects;
   if (g.error) return errPanel(g.error, { card: true });
@@ -189,7 +189,7 @@ function settingsIntakeProjects(d, ik) {
   return tblPanel(`<tr><th data-role="lead">project</th>` +
     `<th data-named title="paused: the board takes no new agent row, only your own words">intake</th>` +
     `<th data-named title="off: inbox-triage leaves its inbox lines waiting">inbox</th>` +
-    `<th title="new agent rows its cap admitted today">admitted</th><th title="new agent rows its cap or its pause refused today">refused</th></tr>`, rows, "", {
+    `<th title="new agent rows the gate admitted today">admitted</th><th title="new agent rows a full board or its pause refused today">refused</th></tr>`, rows, "", {
     lead: errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }),
     tail: `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); <code>notes ingest cap</code> counts the rows.</div>`,
   });
@@ -198,7 +198,7 @@ function settingsIntakeProjects(d, ik) {
 function settingsIntake(d) {
   const ik = d.intake || { error: null, rows: [], admitted: 0, refused: 0 };
   const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  const caps = items.map((i) => settingsItem(i, i.key === "intake.daily_cap" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
+  const caps = items.map((i) => settingsItem(i, i.key === "intake.backlog_mark" && !ik.error ? ` <span class="muted">today ${esc(intakeCounts(ik))}</span>` : "")).join("");
   const today = ik.error ? `<div class="set-row"><span class="bad">${NOT_READ}: today's counts: ${esc(ik.error)}</span></div>` : "";
   const fleet = `<div class="muted fold">Every board at once: the intake hold, the intake switch in <a href="${hrefTo("tab", "flow")}">Flow</a> or <code>agent-hold set intake</code>. Only the person's own words (<code>--want</code>) and work already on the board pass while it is held, and only the human releases a hold they set.</div>`;
   return secHead("set-intake", "Intake", d.projects.error ? null : d.projects.rows.length) +

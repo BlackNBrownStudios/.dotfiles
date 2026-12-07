@@ -294,7 +294,7 @@ sandbox_stubs() {
   # The REPO's own bins, on PATH. Not stubs -- the real scripts, which is the point:
   # subjects shell out to `agent-ask` by name, and its whole state lives under $HOME
   # (`ASKS_ROOT="$HOME/.agent/asks"`), which is already sandboxed. There is nothing to fake.
-  # `settings` too: the real notes binary reads `settings get intake.daily_cap` by name, on the fixture
+  # `settings` too: the real notes binary reads `settings get intake.backlog_mark` by name, on the fixture
   # registry (SETTINGS_REGISTRY above) and the sandbox HOME's overrides.
   #
   # Without this a developer's own `~/.local/bin` supplies `agent-ask` on a laptop and

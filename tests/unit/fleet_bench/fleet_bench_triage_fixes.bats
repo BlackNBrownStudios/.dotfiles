@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# fleet-bench, fleet-triage fixes: a red's fix item, what stands for its cause, escalation and asks, failed board writes and the daily cap.
+# fleet-bench, fleet-triage fixes: a red's fix item, what stands for its cause, escalation and asks, failed board writes and the backlog mark.
 # One of the tests/unit/fleet_bench/*.bats files; the setup and fixtures they share are in common.bash.
 # shard-seconds: 26 (estimated at 0.9 s a test, the rate the old fleet_bench_reports.bats measured; tests/shard.sh reads it until main's table lists this file)
 
@@ -920,8 +920,8 @@ final_item() {
   assert_output --partial FAILED
 }
 
-# ar-6158: the board's daily cap turns a check row away with exit 6, which is a held row, not a failed one.
-@test "triage: a check row the board's daily cap refuses is said and left for the next pass, no failure" {
+# ar-6158: the board's backlog mark turns a check row away with exit 6, which is a held row, not a failed one.
+@test "triage: a check row the board's backlog mark refuses is said and left for the next pass, no failure" {
   log_triage_setup
   lock_route
   watch links TRIP -25200 high
@@ -929,11 +929,11 @@ final_item() {
   printf '#!/usr/bin/env bash\n[ "$4" = add ] && [[ "$5" == *"check(watch): links"* ]] && exit 6\nexec notes "$@"\n' > "$SANDBOX/bin/notes-capped"
   chmod +x "$SANDBOX/bin/notes-capped"
   BENCH_NOTES_CMD=notes-capped run "$SUBJECT_TRIAGE" triage
-  assert_output --partial "check(watch): links tripped since: the board's daily cap holds this row; the next pass tries it again"
+  assert_output --partial "check(watch): links tripped since: the board's backlog mark holds this row; the next pass tries it again"
   assert_output --partial '1 queued as red fixes'
   # the exit 1 test above is the control: any other exit is still a failed add
   refute_output --partial 'add failed for check(watch): links'
-  assert_output --partial "1 held by the board's daily cap"
+  assert_output --partial "1 held by the board's backlog mark"
   run outcome
   refute_output --partial FAILED
 }
@@ -969,7 +969,7 @@ final_item() {
   BENCH_NOTES_CMD=notes-twin run "$SUBJECT_TRIAGE" triage
   assert_output --partial "check(watch): links tripped since: the board took it for a twin of another open row, so it has no row"
   assert_output --partial 'board write failed for check(watch): links tripped since'
-  refute_output --partial "held by the board's daily cap"
+  refute_output --partial "held by the board's backlog mark"
   run outcome
   assert_output --partial FAILED
   # negative control: the same red with no twin files its row and fails nothing
@@ -1055,7 +1055,7 @@ final_item() {
   [ ! -s "$PLOG" ]
 }
 
-@test "triage: the daily cap stops a route, and two rows of one cause are one item" {
+@test "triage: the backlog mark stops a route, and two rows of one cause are one item" {
   log_triage_setup
   lock_route
   today=$(date -u -d "@$T0" +%F)

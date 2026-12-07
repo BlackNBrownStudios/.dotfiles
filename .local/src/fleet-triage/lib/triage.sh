@@ -3,7 +3,7 @@
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
 # upsert_why <key> <priority tag> -> the priority reason (priority-reasons.tsv) of a triage row, by
-# its priority: a firing alert at #high is a firing-alert, which the board's daily cap never holds
+# its priority: a firing alert at #high is a firing-alert, which the board's backlog mark never holds
 # (ar-4296); any other red at #high is a runtime fault, at #normal a fault, at #low a minor fault, and
 # a lesson at #low is upkeep. Every row it files carries one, since the nightly priority pass asks a
 # row with a priority but no reason only in its --reasons mode (a #normal watch row filed bare was a
@@ -50,7 +50,7 @@ upsert_split() {
 # condition cleared is triage_retire's. Every row is #size/s. A key upsert_split finds no title for
 # is a failed write. A reopen that fails is said and the key is filed as a new row, and a row whose
 # add or edit fails is said and skipped, so one stuck row never stops the pass (ar-4064: one failed
-# add skipped every red fix promotion after it). An add the board's daily cap refuses (exit 6) is
+# add skipped every red fix promotion after it). An add the board's backlog mark refuses (exit 6) is
 # said, counted in UPSERT_CAPPED and tried again next pass; a firing alert's row and a red marked
 # urgent pass the cap.
 # Each write names its row by id, since `notes ptask edit` refuses a query two open rows match: the
@@ -124,8 +124,8 @@ board_upsert() {
       case $rc in
         0) added=$((added + 1)) ;;
         3) say "$p: the board took it for a twin of another open row, so it has no row"; failed+=("$p") ;;
-        # The board's daily cap (the setting intake.daily_cap, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
-        6) say "$p: the board's daily cap holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
+        # The board's backlog mark (the setting intake.backlog_mark, QUEUE.md "Admission"): the red waits for a later pass, and is no failure.
+        6) say "$p: the board's backlog mark holds this row; the next pass tries it again"; capped=$((capped + 1)) ;;
         4) say "$p: sent to the outbox, where inbox-triage files it" ;;
         *) say "add failed for $p"; failed+=("$p") ;;
       esac
@@ -163,7 +163,7 @@ upsert_report() {
   local did="$UPSERT_ADDED added, $UPSERT_EDITED refreshed"
   [ "${UPSERT_REOPENED:-0}" -eq 0 ] || did+=", $UPSERT_REOPENED reopened"
   [ "${UPSERT_DROPPED:-0}" -eq 0 ] || did+=", $UPSERT_DROPPED twins dropped"
-  [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's daily cap"
+  [ "${UPSERT_CAPPED:-0}" -eq 0 ] || did+=", $UPSERT_CAPPED held by the board's backlog mark"
   did+="${2:+, $2}"
   say "$(grep -c . <<<"$1") rows due: $did"
   if [ -n "${UPSERT_FAILED:-}" ]; then
@@ -267,7 +267,7 @@ row_open() { awk -F'\t' -v p="${2,,}" 'index(tolower($3), p) == 1 { f = 1 } END 
 # lane holds it the old lane's twin on the KPI_BOARD sheet is dropped, with the reason in its marker. A
 # human route's agent-board twin goes first; then each filed key's sheet twin. Read from every pass, so a
 # twin left by an earlier route or a drop that failed is retried. A sheet row is a twin only while the
-# agent board holds its key open: a key whose agent add the daily cap held keeps its sheet row until the
+# agent board holds its key open: a key whose agent add the backlog mark held keeps its sheet row until the
 # add lands (ar-6265). Closing a twin is the only write.
 triage_twins() {
   local key route sheet have agent kpi
@@ -394,7 +394,7 @@ trip_items() {
 }
 
 # triage_kind <key> -> " watch" for a tripped watch's own red, which triage tags `watch` (below), and " alert"
-# for one firing alert's red, tagged `alert`: both are outside the daily cap, bounded by what is red (a
+# for one firing alert's red, tagged `alert`: both are outside the backlog mark, bounded by what is red (a
 # watch, an alert), and only a watch's widens the red floor. Nothing for any other red.
 triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" == 'check(alert): '* ]]; then echo ' alert'; fi; }
 

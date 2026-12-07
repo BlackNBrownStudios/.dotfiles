@@ -724,14 +724,14 @@ notes ptask game --agent done gm-20 --proof item:p2'
   assert_output 0
 }
 
-# ar-6158: a row the board's intake gate or daily cap refuses (notes exit 6) is no row, and an item with no row would run past the cap.
+# ar-6158: a row the board's intake gate or backlog mark refuses (notes exit 6) is no row, and an item with no row would run past the cap.
 @test "a story row the board's cap refuses queues no item; any other failed write still does (the next test)" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
-  echo 'level has taken its 10 new agent rows for today (10 so far, the setting intake.daily_cap), so nothing was added' > "$NOTES_FIXTURE/story.out"
+  echo 'level's board is full: 10 rows wait to start, at or over its mark of 10 (the setting intake.backlog_mark), so nothing was added' > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
-  assert_output --partial "no story row filed on level: level has taken its 10 new agent rows for today"
+  assert_output --partial "no story row filed on level: level's board is full: 10 rows wait to start, at or over its mark of 10"
   assert_output --partial "capped is not queued: its board row was refused"
   [ -z "$(item queued capped)" ]
 }
@@ -1131,7 +1131,7 @@ OUT
   run "$AQ" add --project level --slug own --running "feat(menu): own row"
   assert_success
   assert_called "ptask level --agent add --detail=item: own --origin agent-queue -- feat(menu): own row"
-  # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the daily cap judges it by its writer
+  # NEGATIVE CONTROL: a queued add is new work, so its row names no origin and the backlog mark judges it by its writer
   : > "$NOTES_FIXTURE/calls.log"
   run "$AQ" add --project level --slug later --from human "feat(menu): later row"
   assert_success

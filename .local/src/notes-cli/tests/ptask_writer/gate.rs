@@ -1,5 +1,5 @@
-//! A gated board: what a session files while inbox-triage is off, the daily cap and the follow-ups
-//! it holds.
+//! A gated board: what a session files while inbox-triage is off, the backlog mark and the
+//! follow-ups it holds.
 
 use super::caller::as_writer;
 use super::{add_as, add_from, ids, ok, Home, CHECK, GOAL, HAND, TRIAGE_OFF};
@@ -96,14 +96,14 @@ fn a_gated_board_takes_a_hand_sessions_row_only_as_a_fault_or_the_persons_ask() 
 }
 
 impl Home {
-    /// Set the daily cap: a standing override of `intake.daily_cap` in this HOME's settings store
-    /// (`key|value|from|until|by`, an empty until is standing), as `settings set` writes one.
-    fn daily_cap(&self, n: u32) {
+    /// Set the backlog mark: a standing override of `intake.backlog_mark` in this HOME's settings
+    /// store (`key|value|from|until|by`, an empty until is standing), as `settings set` writes one.
+    fn backlog_mark(&self, n: u32) {
         let dir = self.0.join(".agent/settings");
         fs::create_dir_all(&dir).unwrap();
         fs::write(
             dir.join("overrides"),
-            format!("intake.daily_cap|{n}|0||test\n"),
+            format!("intake.backlog_mark|{n}|0||test\n"),
         )
         .unwrap();
     }
@@ -124,8 +124,10 @@ impl Home {
     }
 }
 
-/// Ten distinct rows from the intake runner `inbox-triage`, so none twins another or needs a shortlist.
-fn fill_the_day(h: &Home) {
+/// Ten distinct rows from the intake runner `inbox-triage`, so none twins another or needs a
+/// shortlist, under a mark of 10: the board is then full.
+fn fill_the_board(h: &Home) {
+    h.backlog_mark(10);
     for (i, w) in [
         "the export stalls",
         "menus flicker",
@@ -151,12 +153,12 @@ fn fill_the_day(h: &Home) {
 }
 
 /// A fault happening now (`#why/` at urgent) is no new want: `notes-cap-urgent` passes it on a
-/// full day, where a high reason waits (the test above), ar-7823.
+/// full board, where a high reason waits (the test above), ar-7823.
 #[test]
-fn an_urgent_red_files_on_a_full_day() {
+fn an_urgent_red_files_on_a_full_board() {
     let h = Home::new("gate-urgent");
     h.gate();
-    fill_the_day(&h);
+    fill_the_board(&h);
     let o = add_as(
         &h,
         &[("AGENTCTL_NAME", "inbox-triage")],
@@ -173,13 +175,13 @@ fn an_urgent_red_files_on_a_full_day() {
 }
 
 #[test]
-fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
+fn a_gated_board_with_ten_rows_waiting_at_a_mark_of_ten_holds_the_eleventh() {
     let h = Home::new("gate-cap");
     h.gate();
-    fill_the_day(&h);
+    fill_the_board(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
     // NEGATIVE CONTROL: the eleventh row of the intake runner and a session's evidenced fault are
-    // all held, with the cap named and nothing written.
+    // all held, with the mark named and nothing written.
     let held = [
         add_as(
             &h,
@@ -205,7 +207,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{err}");
         assert!(
-            err.contains("10 new agent rows") && err.contains("intake.daily_cap"),
+            err.contains("10 rows wait") && err.contains("intake.backlog_mark"),
             "{err}"
         );
     }
@@ -224,7 +226,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         "fix(z1): the eleventh breaks #size/s",
     );
     assert_eq!(again.status.code(), Some(6));
-    // A row that twins an open one joins it (exit 3): it is no new row, so the cap is not asked.
+    // A row that twins an open one joins it (exit 3): it is no new row, so the mark is not asked.
     let twin = add_as(
         &h,
         &[("AGENTCTL_NAME", "inbox-triage")],
@@ -237,7 +239,7 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
         "{}",
         String::from_utf8_lossy(&twin.stderr)
     );
-    // Only the person's own words are admitted on the full day, and work already on the board: a
+    // Only the person's own words are admitted on the full board, and work already on the board: a
     // story row, the board's copy of an item already started, and a plan's phase, each from the
     // session that runs agent-queue while inbox-triage is off (while it is on, they wait for it).
     ok(&add_as(
@@ -264,15 +266,15 @@ fn a_gated_board_takes_ten_new_agent_rows_a_day_and_holds_the_eleventh() {
     ));
     ok(&add_as(&h, &[], &[], "docs(w4): typed by a person #size/s"));
     assert_eq!(ids(&h.board()).len(), 14, "{}", h.board());
-    // The record counts the ten, and the three rows the cap turned away.
+    // The record counts the ten, and the three rows the mark turned away.
     assert_eq!(h.cap_today(), (10, 3));
 }
 
 #[test]
-fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
+fn the_backlog_mark_is_the_settings_number_a_drained_board_takes_rows_again_and_zero_takes_none() {
     let h = Home::new("gate-cap-conf");
     h.gate();
-    h.daily_cap(2);
+    h.backlog_mark(2);
     for (i, w) in ["the export stalls", "menus flicker"].iter().enumerate() {
         ok(&add_as(
             &h,
@@ -293,11 +295,22 @@ fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
-    assert!(String::from_utf8_lossy(&o.stderr).contains("2 new agent rows"));
-    // A cap of 0 holds the first row, and the person's own words still go in.
+    assert!(String::from_utf8_lossy(&o.stderr).contains("2 rows wait"));
+    // The board drains (a row is done): the same day, the held row files at once. A daily count
+    // held it until midnight however empty the board got (the human, 2026-12-07).
+    let board = h.board();
+    assert!(board.contains("- [ ] fix(a0)"), "{board}");
+    fs::write(h.board_path(), board.replacen("- [ ] fix(a0)", "- [x] fix(a0)", 1)).unwrap();
+    ok(&add_as(
+        &h,
+        &[("AGENTCTL_NAME", "inbox-triage")],
+        &[],
+        "fix(a9): saves truncate #size/s",
+    ));
+    // A mark of 0 holds the first row, and the person's own words still go in.
     let off = Home::new("gate-cap-off");
     off.gate();
-    off.daily_cap(0);
+    off.backlog_mark(0);
     let o = add_as(
         &off,
         &[("AGENTCTL_NAME", "inbox-triage")],
@@ -322,9 +335,9 @@ fn the_daily_cap_is_the_settings_number_and_zero_takes_no_row() {
 #[test]
 fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
     let h = Home::new("gate-cap-free");
-    fill_the_day(&h);
+    fill_the_board(&h);
     assert_eq!(ids(&h.board()).len(), 10, "{}", h.board());
-    // NEGATIVE CONTROL: the next ingest row and a session's row are held by the cap alone: the gate
+    // NEGATIVE CONTROL: the next ingest row and a session's row are held by the mark alone: the gate
     // is off for demo, so a session's row with no reason is no evidence-gate refusal.
     let held = [
         add_as(
@@ -344,7 +357,7 @@ fn a_board_off_the_gate_list_is_capped_all_the_same_and_its_gate_stays_off() {
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{err}");
         assert!(
-            err.contains("10 new agent rows") && !err.contains("evidenced fault"),
+            err.contains("10 rows wait") && !err.contains("evidenced fault"),
             "{err}"
         );
     }
@@ -426,7 +439,7 @@ fn a_gated_board_files_a_sessions_follow_up_only_as_a_fault_and_the_persons_line
 }
 
 #[test]
-fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up() {
+fn a_verify_pass_gap_under_its_epic_is_held_by_the_backlog_mark_like_any_follow_up() {
     let h = Home::new("gate-cap-verify");
     h.gate();
     ok(&h.run(&[
@@ -435,7 +448,7 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         "add",
         "epic(ui): the pause menu feels instant",
     ]));
-    fill_the_day(&h);
+    fill_the_board(&h);
     h.verify_item();
     let sheet = h.sheet().replace(
         "## Inbox\n",
@@ -454,7 +467,7 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         as_writer(&mut c, &[("AGENTCTL_NAME", "inbox-triage")]);
         c.output().unwrap()
     };
-    // The verify pass's gap under its epic passes the gate, and the cap holds it, as it holds the
+    // The verify pass's gap under its epic passes the gate, and the mark holds it, as it holds the
     // same pass's row not under its epic and another item's row under the epic.
     for (pick, row) in [
         (
@@ -473,7 +486,7 @@ fn a_verify_pass_gap_under_its_epic_is_held_by_the_daily_cap_like_any_follow_up(
         let o = file(pick, row);
         let err = String::from_utf8_lossy(&o.stderr);
         assert_eq!(o.status.code(), Some(6), "{row}: {err}");
-        assert!(err.contains("10 new agent rows"), "{err}");
+        assert!(err.contains("10 rows wait"), "{err}");
     }
     let board = h.board();
     assert!(

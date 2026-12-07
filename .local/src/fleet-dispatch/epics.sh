@@ -59,6 +59,6 @@ reconcile_epics() {
   done <<<"$landed"
   # One line a reason a pass: the cap holds the same epics on every pass until its day resets (#3975, ar-6520).
   for r in "${!held[@]}"; do
-    say "the board's gate or daily cap held the verify of ${nheld[$r]} landed epic(s) (${held[$r]}): $r"
+    say "the board's gate or backlog mark held the verify of ${nheld[$r]} landed epic(s) (${held[$r]}): $r"
   done
 }

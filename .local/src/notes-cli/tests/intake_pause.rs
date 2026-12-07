@@ -145,7 +145,7 @@ fn a_paused_board_takes_no_new_agent_row_and_reopens_in_one_flip() {
     ok(&h.run(&["projects", "--intake", "demo", "--set", "paused"], &[]));
     assert_eq!(h.intake(), "paused");
     assert!(h.sheet().contains("#intake/paused"), "{}", h.sheet());
-    // The daily cap is nowhere near: the pause alone holds the row, names itself, writes nothing.
+    // The board is far under its backlog mark: the pause alone holds the row, names itself, writes nothing.
     let o = h.add(&MACHINE, &[], ROW);
     let err = String::from_utf8_lossy(&o.stderr);
     assert_eq!(o.status.code(), Some(6), "{err}");

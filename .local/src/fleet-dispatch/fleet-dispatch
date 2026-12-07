@@ -267,7 +267,7 @@ UNOWNED_LOG="$DIR/unowned.jsonl"   # one line a real pass, {ts, board_unowned_ro
 : "${DISPATCH_UNOWNED_KEEP:=2880}"   # the records UNOWNED_LOG keeps, 30 days of 15-minute passes # mechanism: a bound on an append-only log, not an operator choice
 AQ_EX_FINISHED=4   # agent-queue add's exit when the slug's item already finished ok (its finished_ok)
 AQ_EX_HELD=5       # agent-queue add's exit when the board took the add instead (a board-only hold)
-AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or daily cap refused its row (story_refused; a --plan meets neither)
+AQ_EX_GATED=6      # agent-queue add's exit when the board's gate or backlog mark refused its row (story_refused; a --plan meets neither)
 AQ_EX_OWNED=8      # agent-queue add's exit when another live item already works the promoted row (its board_row_owner)
 LOG="$DIR/log.md"
 PR_WAIT_FAILED="$DIR/pr-wait-failed"   # unpark_pr_waits: "<key> <parked> <event>" of each resume that failed
@@ -816,7 +816,7 @@ REPOSED="$DIR/reposed"
 # ("<plan><TAB><n,n><TAB><count><TAB><YYYY-MM-DD>", plan_filed_mark; the day's sum is the DISPATCH_PLAN_RECONCILE_DAY budget),
 # so a plan is filed again only when a phase outside every record of it is open and rows a human dropped
 # stay dropped as the rest land. A held exit with no `held` line filed nothing (its epic: new proposal
-# waits), so that plan is tried again next pass. The daily cap never holds a plan's phases: the plan came in through
+# waits), so that plan is tried again next pass. The backlog mark never holds a plan's phases: the plan came in through
 # a row it already counted (notes `Writer::capped`). One still open after a pass shows in plans_unqueued.
 # `- [-]` is how a human drops a phase. A plan whose orphan line has loose rows (plans_orphaned: an open row one of its
 # items filed that no phase takes; a finished plan claims no row of its epic, one with an open phase is an ordinary orphan)

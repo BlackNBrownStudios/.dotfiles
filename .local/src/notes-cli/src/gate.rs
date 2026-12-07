@@ -1,6 +1,6 @@
 //! Intake is new wants only (the human, 2026-12-06: "I only want the clean necessary rows to come
 //! in for now"). The project `## Inbox` (the human's lines) and the outbox (a session's follow-ups
-//! and improvements) are its one front door, and the daily cap and the intake hold are the valve
+//! and improvements) are its one front door, and the backlog mark and the intake hold are the valve
 //! on that door ([`cap_refusal`]); a row held there waits, nothing is lost. These are not intake and
 //! pass the valve, each by its row of admission.json (`notes-cap-*`):
 //! - the person's own words (`--want` on a human channel, a person at a terminal);
@@ -28,17 +28,19 @@
 //! carried origin) and the person at a terminal each have one.
 //! The table says who, trigger and why; this file holds only the mechanism.
 //!
-//! The daily cap (the setting `intake.daily_cap`) is a separate test from the evidence gate above,
-//! on every row the gate admits and every writer the gate never asks, and on every project's agent
-//! board, gated or not: a board takes at most that many new agent rows a local day, whoever filed
-//! them on whichever host, and 0 takes none. The count reads every host's intake ledger
-//! (`~/.agent/intake/<host>/<day>.jsonl`, [`ledger_note`]), which the agent store syncs: the chain
-//! event log is this machine's own, and a count of it let each host admit a full cap a board a day
-//! (ar-7571). A project paused for intake (`#intake/paused`, set on the Projects tab or by `notes
-//! projects --intake`) is that cap at 0 for its one board. The `intake` stage's hold (`agent-hold
-//! set intake`, the switch flow.json names) is the same for every board at once, read before the
-//! per-project tag. The count leaves out an epic and a `--dup`. An urgent row or a split the hold or cap
-//! would have refused is logged as a [`PASSED`] event, so the count of passes is read from the record.
+//! The backlog mark (the setting `intake.backlog_mark`) is a separate test from the evidence gate
+//! above, on every row the gate admits and every writer the gate never asks, and on every project's
+//! agent board, gated or not: a board whose backlog ([`backlog`]: the rows waiting to start on it
+//! plus its queue items not yet started) is at or over the mark takes no new agent row, and 0 takes
+//! none. Intake follows how much work is waiting, not the clock: a held line waits in its inbox and
+//! inbox-triage files it on the first sheet save that drops the backlog under the mark (the human,
+//! 2026-12-07: a daily count held work back while the board drained). A project paused for intake
+//! (`#intake/paused`, set on the Projects tab or by `notes projects --intake`) takes none on its one
+//! board. The `intake` stage's hold (`agent-hold set intake`, the switch flow.json names) is the same
+//! for every board at once, read before the per-project tag. An urgent row or a split the hold or
+//! mark would have refused is logged as a [`PASSED`] event, so the count of passes is read from the
+//! record. The intake ledger (`~/.agent/intake/<host>/<day>.jsonl`, [`ledger_note`]) stays the
+//! record of what each board took a day (`notes ingest cap`).
 
 use crate::admission::{self, Table};
 use crate::config::Profile;
@@ -48,7 +50,7 @@ use anyhow::Result;
 
 /// What `ptask add` and `ptask file` exit with when the gate refuses a row: nothing was written,
 /// and the reason is on stderr. `agentctl-inbox-triage` keeps a gate refusal as an improvement and
-/// holds a line past the daily cap in its inbox until the board has room.
+/// holds a line past the backlog mark in its inbox until the board has room.
 pub const EXIT_GATED: i32 = 6;
 
 /// The reason levels that admit a row: the evidenced ones.
@@ -373,13 +375,95 @@ fn ledger_events(p: &Profile, from: chrono::NaiveDate, to: chrono::NaiveDate) ->
     out
 }
 
-/// Why `project`'s board takes no more new rows today, or None when `taken` is under `cap`.
-fn cap_why(project: &str, taken: usize, cap: usize) -> Option<String> {
-    (taken >= cap).then(|| {
+/// Why `project`'s board takes no new row now, or None when its `backlog` is under `mark`.
+fn full_why(project: &str, backlog: usize, mark: usize) -> Option<String> {
+    (backlog >= mark).then(|| {
         format!(
-            "{project} has taken its {cap} new agent rows for today ({taken} so far, the setting intake.daily_cap, QUEUE.md \"Admission\"): it takes only the person's own words (--want), a fault happening now (a #why/ at urgent) and work already on the board, so keep this one with `notes improve {project} -- \"<text>\"`, and nothing was added"
+            "{project}'s board is full: {backlog} rows wait to start, at or over its mark of {mark} (the setting intake.backlog_mark, QUEUE.md \"Admission\"): it takes only the person's own words (--want), a fault happening now (a #why/ at urgent) and work already on the board; leave this one in the outbox (`notes outbox add`), where inbox-triage holds it and files it once the board drains under the mark. Nothing was added"
         )
     })
+}
+
+/// The agent rows waiting to start on `project`'s board: its open rows that are no epic and not
+/// started (`- [/]` is a queue item's row, counted by [`queued`] while it waits). A project with no
+/// agent sheet has none.
+fn board_waiting(p: &Profile, project: &str) -> Result<usize> {
+    let Some(sheet) = crate::project_tasks::sheet_of(p, project, crate::agent_sheet::Lane::Agent)?
+    else {
+        return Ok(0);
+    };
+    let content = std::fs::read_to_string(&sheet)?;
+    Ok(waiting_rows(&content))
+}
+
+fn waiting_rows(content: &str) -> usize {
+    crate::sheet::open_rows(content)
+        .into_iter()
+        .filter(|(_, l)| !l.trim_start().starts_with("- [/]") && !crate::epics::is_epic(l))
+        .count()
+}
+
+/// `project`'s queue items not yet started (the queue store's `queued/`, each item's `project:`
+/// header line). No queue dir is none.
+fn queued(project: &str) -> Result<usize> {
+    let dir = agent_core::store::path("queue").join("queued");
+    let Ok(entries) = std::fs::read_dir(&dir) else {
+        return Ok(0);
+    };
+    let mut n = 0;
+    for e in entries {
+        let path = e?.path();
+        if path.extension().is_none_or(|x| x != "md") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path)?;
+        if item_project(&text) == Some(project) {
+            n += 1;
+        }
+    }
+    Ok(n)
+}
+
+/// The `project:` of a queue item's header (the lines before the first blank one).
+fn item_project(text: &str) -> Option<&str> {
+    text.lines()
+        .take_while(|l| !l.trim().is_empty())
+        .find_map(|l| l.strip_prefix("project:"))
+        .map(str::trim)
+}
+
+/// `project`'s backlog: the rows waiting to start on its agent board plus its queue items not yet
+/// started. A read that fails is an error, and the valve then refuses: intake tightens, never loosens.
+pub(crate) fn backlog(p: &Profile, project: &str) -> Result<usize> {
+    Ok(board_waiting(p, project)? + queued(project)?)
+}
+
+/// One board's room under the mark now (`notes ingest room`).
+#[derive(serde::Serialize, Debug, PartialEq)]
+pub struct Room {
+    pub project: String,
+    pub mark: u32,
+    pub backlog: usize,
+    pub room: usize,
+}
+
+/// `notes ingest room`: every indexed project's backlog and its room under the mark now, the read
+/// inbox-triage holds a line by (`held.sh` `cap_load`). A project whose backlog cannot be read has
+/// no room.
+pub fn rooms(p: &Profile) -> Result<Vec<Room>> {
+    let mark = crate::config::intake_backlog_mark()?;
+    Ok(crate::projects::indexed_dirs(p)
+        .into_iter()
+        .map(|(project, _)| {
+            let backlog = backlog(p, &project).unwrap_or(usize::MAX);
+            Room {
+                room: (mark as usize).saturating_sub(backlog),
+                backlog: backlog.min(u32::MAX as usize),
+                mark,
+                project,
+            }
+        })
+        .collect())
 }
 
 /// What a closed or paused board still takes, and where a refused row goes: a row the human asked
@@ -410,7 +494,7 @@ fn closed_why(project: &str, hold: &str) -> String {
     )
 }
 
-/// Why `row` may not be the next new agent row of `project`'s board today, or None when it may.
+/// Why `row` may not be the next new agent row of `project`'s board now, or None when it may.
 /// `pending` is the rows of the same write already counted, so a multi-row filing stops at the cap
 /// too. A refusal is recorded as a [`CAPPED`] event, once a day for the same row.
 pub(crate) fn cap_refusal(
@@ -453,10 +537,8 @@ fn valve(
     } else if crate::projects::intake_paused(p, project) {
         Some(paused_why(project))
     } else {
-        let cap = crate::config::intake_daily_cap()? as usize;
-        let today = chrono::Local::now().date_naive();
-        let fleet = ledger_events(p, today, today);
-        cap_why(project, admitted(&fleet, project) + pending, cap)
+        let mark = crate::config::intake_backlog_mark()? as usize;
+        full_why(project, backlog(p, project)? + pending, mark)
     };
     let Some(w) = why else { return Ok(None) };
     // A fault happening now is no new want: it passes the valve, and the pass is on the record.
@@ -499,12 +581,13 @@ fn note_once(p: &Profile, action: &str, project: &str, row: &str, why: &str) {
     ingest::record(p, &ev);
 }
 
-/// One local day of a board's intake: what the cap admitted, what it turned away, and the cap.
+/// One local day of a board's intake: what it admitted, what the valve turned away, and the
+/// backlog mark it was held to.
 #[derive(serde::Serialize, Debug, PartialEq)]
 pub struct DayCap {
     pub date: String,
     pub project: String,
-    pub cap: u32,
+    pub mark: u32,
     pub admitted: usize,
     pub refused: usize,
 }
@@ -539,7 +622,7 @@ pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
     let fleet = ledger_events(p, today - chrono::Duration::days(days - 1), today);
     let projects = capped_projects(refusals.iter().chain(&fleet));
     let gated = crate::config::intake_gated();
-    let cap = crate::config::intake_daily_cap()?;
+    let mark = crate::config::intake_backlog_mark()?;
     let mut out = Vec::new();
     for back in (0..days).rev() {
         let day = today - chrono::Duration::days(back);
@@ -560,7 +643,7 @@ pub fn cap_days(p: &Profile, days: i64) -> Result<Vec<DayCap>> {
                 admitted,
                 date: date.clone(),
                 project,
-                cap,
+                mark,
             });
         }
     }
@@ -913,16 +996,36 @@ mod tests {
     }
 
     #[test]
-    fn the_cap_holds_the_row_at_the_cap_and_not_before_and_names_it() {
-        assert_eq!(cap_why("agent-runtime", 9, 10), None);
-        let w = cap_why("agent-runtime", 10, 10).expect("row 11 is held");
+    fn a_full_board_holds_the_row_at_the_mark_and_not_before_and_names_where_it_waits() {
+        assert_eq!(full_why("agent-runtime", 19, 20), None);
+        let w = full_why("agent-runtime", 20, 20).expect("a backlog at the mark is full");
         assert!(
-            w.contains("10 new agent rows") && w.contains("intake.daily_cap"),
+            w.contains("20 rows wait") && w.contains("intake.backlog_mark"),
             "{w}"
         );
-        assert!(w.contains("notes improve agent-runtime"), "{w}");
-        // A cap of 0 takes no row at all; it no longer means no cap.
-        assert!(cap_why("agent-runtime", 0, 0).is_some());
+        // NEGATIVE CONTROL: a held row waits in the outbox, it is not parked as an improvement.
+        assert!(w.contains("notes outbox add") && !w.contains("notes improve"), "{w}");
+        // A mark of 0 takes no row at all.
+        assert!(full_why("agent-runtime", 0, 0).is_some());
+    }
+
+    #[test]
+    fn the_backlog_counts_rows_waiting_to_start_and_not_started_or_done_rows_or_epics() {
+        let sheet = "## Tasks\n\
+            - [ ] fix(a): one <!-- id:ar-1 -->\n\
+            - [ ] feat(b): two\n\
+            - [/] fix(c): a queue item's row <!-- id:ar-3 run:1 -->\n\
+            - [x] fix(d): done\n\
+            - [ ] epic(notes): an epic <!-- id:ar-5 -->\n";
+        assert_eq!(waiting_rows(sheet), 2);
+        assert_eq!(waiting_rows("## Tasks\n"), 0);
+    }
+
+    #[test]
+    fn a_queue_items_project_is_its_header_line_and_not_a_body_line() {
+        let item = "slug: ar-215-p3\nproject: home-config\nmode: oneshot\n\nproject: dotfiles\n";
+        assert_eq!(item_project(item), Some("home-config"));
+        assert_eq!(item_project("slug: x\n\nproject: home-config\n"), None);
     }
 
     /// An `added` agent row on `board`, stamped `ts`, as a session's `notes ptask --agent add` records it.
@@ -948,7 +1051,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         let p = crate::config::test_profile(dir.to_str().unwrap());
         let now = chrono::Local::now();
-        let cap = crate::config::intake_daily_cap().unwrap() as usize;
+        let cap = 4;
         // This host files one counted gungan row, a plan phase and a person's row.
         ingest::record(&p, &added("gungan", "chore(ci): one", &now.to_rfc3339()));
         let mut phase = added("gungan", "feat(x): a phase", &now.to_rfc3339());
@@ -978,12 +1081,7 @@ mod tests {
         let local = ingest::on_day(&p, &now.format("%Y-%m-%d").to_string());
         assert_eq!(admitted(&local, "gungan"), 1);
         assert_eq!(admitted(&ledger_events(&p, today, today), "gungan"), cap);
-        let why = cap_refusal(&p, "gungan", "- [ ] chore(ci): one more", None, 0).unwrap();
-        assert!(why.is_some_and(|w| w.contains("has taken its")));
-        assert_eq!(
-            cap_refusal(&p, "other", "- [ ] chore(ci): x", None, 0).unwrap(),
-            None
-        );
+        assert_eq!(admitted(&ledger_events(&p, today, today), "other"), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 

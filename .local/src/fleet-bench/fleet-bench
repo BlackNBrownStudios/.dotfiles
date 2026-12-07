@@ -453,7 +453,7 @@ BENCH_LANE_LOG="${BENCH_LANE_LOG:-$(store_dir model-lane)/runs.jsonl}" || exit 2
 : "${BOARD_OLDEST:=5}"   # mechanism: a display count, the oldest open rows board lists per board; --oldest picks another
 : "${BENCH_DOCTOR_PROJECTS_CMD:=notes doctor --projects}"   # one `<profile>/<project>: <finding>` line each, read by board (about 0.2 s)
 : "${BENCH_CHURN_MERGES_CMD:=git -C $PUB log origin/main --first-parent --since=60.days.ago --format=%cd --date=format-local:%Y-%m-%d}"   # one local date per dotfiles merge (churn_merges_per_day); the CI ledger lags a day behind
-: "${BENCH_INTAKE_CMD:=$BENCH_NOTES_CMD ingest cap --days 60 --json}"   # one JSON line a board a local day: the rows the daily cap admitted and refused (churn_admitted_per_day reads agent-runtime's); notes owns the counting
+: "${BENCH_INTAKE_CMD:=$BENCH_NOTES_CMD ingest cap --days 60 --json}"   # one JSON line a board a local day: the rows the backlog mark admitted and refused (churn_admitted_per_day reads agent-runtime's); notes owns the counting
 : "${CHURN_RUN_DAYS:=3}"   # complete days running that filed must exceed closed for churn --check to trip
 : "${BENCH_INGEST:=$HOME/.local/state/notes/ingest.jsonl}"   # the notes CLI's record of every row it wrote: who, from where
 : "${BENCH_PROFILE:=}"                             # the profile board_open and board_days read; empty asks `notes config`
@@ -1194,7 +1194,7 @@ def cell($label; $v): if $v == null then empty else "\($label)\($v)" end;
 # before the day of $at (a rate is never read from a part day), clipped to the record's first day.
 # filed: a row's first added or filed event, counted once; followups: those no runner or hand wrote, a session's own (its 8-hex id is the writer
 # and no origin); closed: done, or settled with a PR; dropped: dropped or dup, kept apart so one board cut never reads as work closed;
-# admitted and refused: the new agent rows the board's daily cap (intake.daily_cap) let in and turned away, as `notes ingest cap` counts them.
+# admitted and refused: the new agent rows the board's backlog mark (intake.backlog_mark) let in and turned away, as `notes ingest cap` counts them.
 CHURN_JQ='
 def churn_rows($merges; $cap):
   . as $ev

@@ -595,7 +595,7 @@ fn the_humans_own_session_takes_the_one_path_whatever_it_runs_and_a_person_files
 }
 
 #[test]
-fn the_daily_cap_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
+fn the_backlog_mark_holds_every_writer_of_new_work_and_passes_work_already_on_the_board() {
     let run = |name: &str| Writer::of(None, None, Some(name.to_string()), None, &[], false);
     assert!(
         !Writer::of(None, None, None, None, &[], false).capped(),

@@ -21,7 +21,7 @@ pub const STAGES_FILE: &str = concat!(
 );
 
 /// A dir holding only links to this checkout's `settings` and `agent-hold` CLIs, so the binary reads
-/// the daily cap (`intake.daily_cap`) and the intake hold through the worktree's readers and nothing
+/// the backlog mark (`intake.backlog_mark`) and the intake hold through the worktree's readers and nothing
 /// else of `.local/bin` shadows a stub. `agent-hold` reads the test HOME's `.agent/holds`.
 fn settings_bin() -> PathBuf {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("settings-bin");

@@ -151,27 +151,30 @@ pub fn intake_gated() -> Vec<String> {
         .unwrap_or_else(|| GATED.iter().map(|s| s.to_string()).collect())
 }
 
-/// `intake.daily_cap`: the most new agent rows any project's board takes in a local day
-/// (`gate.rs`), gated or not; only the human's own words pass it, and 0 takes none. Its default is
+/// `intake.backlog_mark`: the backlog at which a project's agent board takes no new agent row
+/// (`gate.rs`): the rows waiting to start on the board plus its queue items not yet started. Under
+/// it a board takes new rows at once; at or over it a new row waits in the inbox until the board
+/// drains, so intake follows how much work is waiting, not the clock. Only the human's own words,
+/// a fault happening now and work already on the board pass it, and 0 takes none. Its default is
 /// its row in the settings registry and a live override lays over it (`settings set
-/// intake.daily_cap N`, the Settings tab), so this asks the one reader, the `settings` CLI
+/// intake.backlog_mark N`, the Settings tab), so this asks the one reader, the `settings` CLI
 /// (`.local/src/docs/settings.md`). A value that cannot be read is an error, never a default. Read
 /// once a process: a filing checks it on each row, and the CLI is short-lived.
-pub fn intake_daily_cap() -> Result<u32> {
-    static CAP: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
-    const KEY: &str = "intake.daily_cap";
-    if let Some(cap) = CAP.get() {
-        return Ok(*cap);
+pub fn intake_backlog_mark() -> Result<u32> {
+    static MARK: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    const KEY: &str = "intake.backlog_mark";
+    if let Some(mark) = MARK.get() {
+        return Ok(*mark);
     }
     // A unit test reads the fixture registry's default, as admission's table reads its fixture: no
     // `settings` CLI is on PATH there. A test that spawns the binary puts one on PATH (tests/support/caller.rs).
     #[cfg(test)]
-    let cap = settings_fixture_default(KEY)
+    let mark = settings_fixture_default(KEY)
         .as_u64()
         .expect("an int default") as u32;
     #[cfg(not(test))]
-    let cap = settings_cli_int(KEY)?;
-    Ok(*CAP.get_or_init(|| cap))
+    let mark = settings_cli_int(KEY)?;
+    Ok(*MARK.get_or_init(|| mark))
 }
 
 /// `settings get KEY`, trimmed; a value that cannot be read is an error, never a default.
@@ -718,7 +721,7 @@ pub struct Profile {
     pub search_dirs: Vec<PathBuf>,
     pub state_dir: PathBuf,
     pub log_file: PathBuf,
-    /// The daily cap's per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
+    /// The per-host intake ledger (`gate::ledger_note`): `~/.agent/intake`, in the agent
     /// store (`$AGENT_STORE_DIR`), which store-sync carries to every host so each counts the fleet's rows.
     pub intake_ledger: PathBuf,
 }
@@ -1131,7 +1134,7 @@ pub fn resolve(override_name: Option<&str>) -> Result<Profile> {
     })
 }
 
-/// The daily cap's per-host ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
+/// The per-host intake ledger dir: the `intake` store (`$AGENT_STORE_DIR`, else `~/.agent`).
 fn intake_ledger_dir() -> PathBuf {
     agent_core::store::path("intake")
 }

@@ -129,14 +129,14 @@ gated() {
   chmod +x "$SANDBOX/bin/notes"
 }
 
-@test "a line the daily cap or an intake pause does not take now waits in the Inbox, unrefused" {
+@test "a line the backlog mark or an intake pause does not take now waits in the Inbox, unrefused" {
   sheet '' '- a brand kit for the studio\n'
   leave 'brand kit'
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect"], "checks": ["renders"], "size": "s", "split": []}'
   gated 'scratch is paused for intake'
   run "$PLAN"
   assert_success
-  assert_output --partial "the board's daily cap or intake pause holds it; it waits in the Inbox"
+  assert_output --partial "the board's backlog mark or intake pause holds it; it waits in the Inbox"
   assert_output --partial '1 waiting in the Inbox'
   run record
   refute_output --partial '"action":"refused"'
@@ -160,12 +160,12 @@ gated() {
   inbox | grep -q 'menu lags' || fail "the line left the Inbox"
 }
 
-# agent_sheet <task lines>: scratch's agent board, the lane the daily cap counts.
+# agent_sheet <task lines>: scratch's agent board, the lane the backlog mark counts.
 agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\n## Inbox\n\n## Tasks\n%b' "$1" >"$PROJ/scratch/agent/README.md"; }
 
-@test "the daily cap: a split row the board refuses stays on the plan as a held line, and a full board costs no call (ar-6670)" {
+@test "the backlog mark: a split row the board refuses stays on the plan as a held line, and a full board costs no call (ar-6670)" {
   export AGENT_CALLER_FAKE='{"kind":"machine","unit":"agentctl@inbox-plan.service"}' # the runner's own rows, not a person's
-  settings set intake.daily_cap 2 >/dev/null
+  settings set intake.backlog_mark 2 >/dev/null
   agent_sheet ''
   sheet '' '- a brand kit for the studio #from/ar-1\n- the menu lags #from/ar-1\n'
   leave 'brand kit' agent
@@ -173,7 +173,7 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   answer '{"row": "feat(brand): a brand kit", "goal": "one kit", "approach": ["collect the assets"], "checks": ["the guide renders"], "size": "m", "split": [{"row": "docs(brand): the brand guide #size/m", "goal": "the guide is written", "check": "the guide renders"}, {"row": "feat(brand): the logo set #size/s", "goal": "the logos exist", "check": "the logo page shows them"}]}'
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
-  assert_output --partial "split row held by the board's daily cap: feat(brand): the logo set #size/s"
+  assert_output --partial "split row held by the board's backlog mark: feat(brand): the logo set #size/s"
   assert_output --partial 'planned 1, split into 1 rows, refused 0'
   id="$(planned_id)"
   run cat "$PROJ/scratch/agent/README.md"
@@ -184,12 +184,12 @@ agent_sheet() { mkdir -p "$PROJ/scratch/agent"; printf '# scratch agent board\n\
   assert_output --partial "  split: 1 rows under $id"
   assert_output --partial '  held split: feat(brand): the logo set #size/s'
   run record
-  assert_output --partial '1 held by the daily cap'
+  assert_output --partial '1 held by the backlog mark'
   # The board is full today: the next line waits, and no model is asked.
   leave 'menu lags' agent
   AGENTCTL_NAME=inbox-plan run "$PLAN"
   assert_success
-  assert_output --partial 'the daily cap of board scratch is full today; it waits in the Inbox'
+  assert_output --partial 'the backlog mark of board scratch is full; it waits in the Inbox'
   assert_equal "$(wc -l <"$NOTES_FIXTURE/model.log")" 1
   inbox | grep -q 'the menu lags' || fail "the line left the Inbox"
   # nor does a kick start a pass that could only say so

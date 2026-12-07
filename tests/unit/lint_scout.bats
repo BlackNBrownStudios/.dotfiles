@@ -153,7 +153,7 @@ echo "intake is closed for every board (the intake hold, x): agent-runtime ..." 
 E
   run "$SCOUT"
   assert_success
-  assert_output --partial "held by the board's intake (daily cap, pause or hold), filed again next run"
+  assert_output --partial "held by the board's intake (backlog mark, pause or hold), filed again next run"
   [ ! -s "$LINT_SCOUT_STATE/filed.tsv" ]
   [ "$(cat "$AGENTCTL_STATE_DIR/lint-scout/last-outcome")" = NOOP ]
 }

@@ -205,7 +205,7 @@ bats_require_minimum_version 1.5.0
   assert_output 'plans_unqueued 2 (max 0)'
 }
 
-@test "chain: plans_unqueued counts every orphaned plan, since no daily cap holds a plan's phases" {
+@test "chain: plans_unqueued counts every orphaned plan, since no backlog mark holds a plan's phases" {
   chain_fixture
   export PLAN_LEDGER="$SANDBOX/approved.jsonl" FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   printf '%s\n' plans_unqueued_max=0 >> "$KPI_THRESHOLDS"

@@ -109,7 +109,7 @@ row_brief() {
 }
 
 # file_story <project> <title> <priority> <epic> <want> <body> [<keep>] [<gates>] [<tags>] [<item>] -> "<board><TAB><profile><TAB><id>" of the story row
-# the item closes on merge, or nothing, or `gated` when the board's intake gate or daily cap (the setting intake.daily_cap, QUEUE.md "Admission")
+# the item closes on merge, or nothing, or `gated` when the board's intake gate or backlog mark (the setting intake.backlog_mark, QUEUE.md "Admission")
 # refused the row: a plan's phase or a follow-up past the cap files no row, and its caller files no item either. An item not promoted from the board is still a story on its
 # project's agent board, so a task shows under its feature the moment it is added: one `[/]` row
 # through `notes ptask` (the rows' one writer), `#of/<epic>` when the item names an epic of this
@@ -128,7 +128,7 @@ row_brief() {
 # add `interrupt` to those when they hold it (interrupt_tag), so an open twin joins too.
 # Who files it, for `notes ptask add --origin`: a plan's phases (AQ_ITEM_PLAN) and the row of work already
 # on the ledger (<keep> empty and AQ_STORY_OWED, see story_owed) name their origin, which passes the
-# daily cap, since neither is new work. Any other row names no origin, and the daily cap holds it like
+# backlog mark, since neither is new work. Any other row names no origin, and the backlog mark holds it like
 # any agent row (the human, 2026-11-29: reconcile_epics filed 7 queued verify rows past cap 0). Either
 # way notes files it at once only from the human or an intake runner (its unit): every other writer, a
 # session the human opened included, takes notes' one intake path (ar-7422), so its row goes to the outbox
@@ -137,7 +137,7 @@ row_brief() {
 # ORIGIN_STORY (ingest.rs): the chain event log marks the row a story, which `notes log --steps` leaves
 # out of backlog intake; a want or a plan phase is intake, so its row keeps its own origin.
 # story_owed <running> <from>: prints 1 when an add continues work already on the ledger, so its story
-# row names agent-queue (file_story) and the daily cap passes it: a --running record, agent-land's
+# row names agent-queue (file_story) and the backlog mark passes it: a --running record, agent-land's
 # merge-owed steps (kind land: deploy, after-merge), dispatch's validate or adopt of a PR
 # already open, a queue item's landing of an open PR (under_way, land_step). Nothing else:
 # new work waits for the cap like any row (an add the board holds, a release promotion or a shepherd red, files a kept row, which names no origin either way).
@@ -245,7 +245,7 @@ file_story() {
          [ "${#rt[@]}" = 0 ] || gate_row "$project:$id" "$lab" agent "${rt[@]}" ||
            echo "agent-queue: the open row $id on $project kept its old priority and tags: $GATE_HINT" >&2
        fi ;;
-    6) # The board's intake gate or its daily cap (notes EXIT_GATED): nothing was written, and the reason is the last line.
+    6) # The board's intake gate or its backlog mark (notes EXIT_GATED): nothing was written, and the reason is the last line.
        echo "agent-queue: no story row filed on $project: ${out##*$'\n'}" >&2; printf 'gated\n'; return 0 ;;
     *) echo "agent-queue: no story row filed on $project: ${out##*$'\n'}" >&2; return 0 ;;
   esac

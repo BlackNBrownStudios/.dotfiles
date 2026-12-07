@@ -217,10 +217,10 @@ client_set_guard() {
 }
 
 # story_refused <story> <slug> <project>: an add whose own story row was refused queues nothing and exits:
-# AQ_EX_GATED for the daily cap or a gate (file_story's `gated`).
+# AQ_EX_GATED for the backlog mark or a gate (file_story's `gated`).
 story_refused() {
   case "$1" in
-    gated) echo "agent-queue: $2 is not queued: its board row was refused by the daily cap or the gate (the reason is above)" >&2; exit "$AQ_EX_GATED" ;;
+    gated) echo "agent-queue: $2 is not queued: its board row was refused by the backlog mark or the gate (the reason is above)" >&2; exit "$AQ_EX_GATED" ;;
   esac
 }
 

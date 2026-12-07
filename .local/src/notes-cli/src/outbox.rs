@@ -560,7 +560,7 @@ fn waiting(l: &sheet::InboxLine) -> Option<Waiting> {
 /// `notes outbox file [--dry-run]`: while inbox-triage is off (`stages::triage_off`), file each
 /// automated line waiting in the outbox on its board through `ptask add`'s own path
 /// (`project_tasks::intake::file`, gated and capped as `Writer::self_files` says), and drop the line once
-/// its row is on the board or joined an open twin. A line the gate or the daily cap refuses (exit
+/// its row is on the board or joined an open twin. A line the gate or the backlog mark refuses (exit
 /// 6), or the add refuses, stays, its reason on stderr; the human's own words always stay. While
 /// triage is on the outbox is its own, so this refuses. A dry run prints each line it would file.
 pub fn file_waiting(p: &Profile, log: &Logger, dry: bool) -> Result<i32> {

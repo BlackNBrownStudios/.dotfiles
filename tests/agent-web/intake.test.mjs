@@ -41,8 +41,8 @@ const table = { q: "", state: "", sort: "", dir: "", total: 2, shown: 2, states:
 const step = (o = {}) => ({ phase: "inbox", at: 1764500000, word: "captured from outbox", tone: undefined, by: "x", n: 1, last: 1764500000, ...o });
 const refused = {
   id: "fix <it>", line: "fix <it>", project: "demo", state: "refused", reached: "gate", when: 1764500600,
-  stopped: "turned away by the daily cap: demo has taken its 10 new agent rows for today",
-  steps: [step({ phase: "gate", word: "turned away by the daily cap", tone: "bad", why: "demo has taken its 10 new agent rows for today", n: 3, last: 1764500600 })],
+  stopped: "turned away by a full board: demo's board is full: 10 rows wait to start, at or over its mark of 10",
+  steps: [step({ phase: "gate", word: "turned away by a full board", tone: "bad", why: "demo's board is full: 10 rows wait to start, at or over its mark of 10", n: 3, last: 1764500600 })],
 };
 const landed = {
   id: "de-1", line: "fix the door", project: "demo", state: "landed", reached: "pr", when: 1764501000,
@@ -60,8 +60,8 @@ test("a refused line shows its reason and a repeated step shows its count, escap
   run("intakeTab.render()");
   const h = box.innerHTML;
   assert.match(h, /--c:var\(--b-needs\)">refused<\/span>/);
-  assert.match(h, /stopped: turned away by the daily cap: demo has taken its 10 new agent rows for today/);
-  assert.match(h, /gate: turned away by the daily cap x3/);
+  assert.match(h, /stopped: turned away by a full board: demo's board is full: 10 rows wait to start, at or over its mark of 10/);
+  assert.match(h, /gate: turned away by a full board x3/);
   assert.match(h, /fix &lt;it&gt;/);
   assert.doesNotMatch(h, /fix <it>/);
 });

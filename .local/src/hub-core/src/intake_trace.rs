@@ -271,7 +271,7 @@ fn row_steps(e: &Ev) -> Option<Vec<Step>> {
             toned(step(e, "row", "not promoted"), "warn")
         }
         "refused" => toned(step(e, "gate", "refused"), "bad"),
-        "capped" => toned(step(e, "gate", "turned away by the daily cap"), "bad"),
+        "capped" => toned(step(e, "gate", "turned away by a full board"), "bad"),
         "dropped" => linked(step(e, "row", "dropped"), row_link(e)),
         "done" => linked(toned(step(e, "row", "done"), "ok"), row_link(e)),
         "archived" => step(e, "row", "archived"),
@@ -744,8 +744,8 @@ mod tests {
             ev("10:05:30", r##""action":"started","from":"demo","to":"lab:demo-1","text":"fix the door","why":"sonnet","by":"fleet-dispatch","stage":"dispatch","item":"de-1","session_id":"4eba05fd-ef53-470a-bab8-f8911a8ce3b7""##),
             ev("10:05:31", r##""action":"item-moved","from":"demo","to":"running","text":"fix the door","id":"de-1","why":"queued -> running","by":"s1","stage":"queue","item":"de-1""##),
             ev("10:40:00", r##""action":"merged","from":"demo","text":"fix the door","id":"de-1","by":"s1","stage":"land","item":"de-1","pr":"o/r#9","sha":"0123456789abcdef""##),
-            ev("11:00:00", r##""action":"capped","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo has taken its 10 new agent rows for today","by":"fleet-bench","stage":"intake""##),
-            ev("11:30:00", r##""action":"capped","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo has taken its 10 new agent rows for today","by":"fleet-bench","stage":"intake""##),
+            ev("11:00:00", r##""action":"capped","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo's board is full: 20 rows wait to start","by":"fleet-bench","stage":"intake""##),
+            ev("11:30:00", r##""action":"capped","from":"demo","lane":"agent","text":"check(watch): pool tripped","why":"demo's board is full: 20 rows wait to start","by":"fleet-bench","stage":"intake""##),
             ev("12:00:00", r##""action":"left","from":"outbox","text":"WHERE IS IT!!","why":"can't tell what it asks","by":"inbox-triage","stage":"intake""##),
             ev("12:00:01", r##""action":"sweep","from":"outbox","text":"inbox sweep","why":"moved 1","by":"inbox-triage","stage":"intake""##),
             "not json".to_string(),
@@ -825,7 +825,7 @@ mod tests {
         assert_eq!((s.phase, s.n, s.tone), ("gate", 2, Some("bad")));
         assert_eq!(
             l.stopped.as_deref(),
-            Some("turned away by the daily cap: demo has taken its 10 new agent rows for today")
+            Some("turned away by a full board: demo's board is full: 20 rows wait to start")
         );
         assert!(s.last > s.at);
     }
@@ -872,7 +872,7 @@ mod tests {
     #[test]
     fn the_table_searches_a_reason_and_filters_by_state() {
         let lines = build(&record());
-        let (rows, s) = crate::table::View::new::<Line>("daily cap", "", "", "").summary(&lines);
+        let (rows, s) = crate::table::View::new::<Line>("full board", "", "", "").summary(&lines);
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].state, "refused");
         assert_eq!(s.total, 3);

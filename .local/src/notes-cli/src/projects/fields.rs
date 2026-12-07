@@ -176,7 +176,7 @@ pub fn stages() {
 pub(crate) const PRIOS: [&str; 1] = ["prio/focus"];
 
 /// The head tag of a project whose board takes no new agent row (`notes projects --intake`): the
-/// gate's `cap_refusal` reads it, so it is the daily cap at 0 for one board and no second gate.
+/// gate's `cap_refusal` reads it, so it is the backlog mark at 0 for one board and no second gate.
 pub(crate) const INTAKES: [&str; 1] = ["intake/paused"];
 
 /// The head tag of a project whose `## Inbox` inbox-triage leaves alone (`notes projects --inbox`).

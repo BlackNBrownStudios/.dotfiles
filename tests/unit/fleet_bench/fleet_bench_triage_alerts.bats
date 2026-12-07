@@ -53,7 +53,7 @@ alert_setup() {
   # one cause, so one item, for each of the four alerts
   run bash -c "'$SUBJECT_TRIAGE' triage --causes | grep -c '^red alert cause:'"
   assert_output 4
-  export TRIAGE_FIX_CAP=1   # an alert red is outside the daily cap, bounded by the alerts firing
+  export TRIAGE_FIX_CAP=1   # an alert red is outside the backlog mark, bounded by the alerts firing
   run "$SUBJECT_TRIAGE" triage
   assert_success
   assert_output --partial '4 queued as red fixes'

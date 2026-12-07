@@ -574,7 +574,7 @@ struct ProjectsArgs {
     #[arg(long, value_name = "NAME")]
     prio: Option<String>,
     /// Print `paused` or `open`; with --set paused, the project's board takes no new agent row
-    /// (the daily cap at 0, only the person's own --want passes), --set open takes it back. Dispatch
+    /// (the backlog mark at 0, only the person's own --want passes), --set open takes it back. Dispatch
     /// still works the rows already there
     #[arg(long, value_name = "NAME")]
     intake: Option<String>,
@@ -1059,15 +1059,22 @@ enum IngestCmd {
     Import,
     /// Publish the inbox status page from the record and the outbox (the sweep runs it)
     Page,
-    /// The daily intake cap (the setting `intake.daily_cap`, QUEUE.md "Admission"): per local day and project
-    /// (every gated board, and any other the cap touched), the new agent rows admitted and the rows
-    /// the cap refused, oldest first and today last
-    /// (`--json`: one `{date, project, cap, admitted, refused}` object a line), the one reader
+    /// Intake a day (QUEUE.md "Admission"): per local day and project (every gated board, and any
+    /// other that took or was refused a row), the new agent rows admitted and the rows the valve
+    /// refused, oldest first and today last
+    /// (`--json`: one `{date, project, mark, admitted, refused}` object a line), the one reader
     /// fleet-bench's churn KPIs use
     Cap {
         /// How many local days, today included
         #[arg(long, default_value_t = 7)]
         days: i64,
+        #[arg(long)]
+        json: bool,
+    },
+    /// Every project's backlog now (the rows waiting to start on its agent board plus its queue items
+    /// not yet started) and its room under the setting `intake.backlog_mark` (QUEUE.md "Admission"),
+    /// the read inbox-triage holds a line by (`--json`: one `{project, mark, backlog, room}` object a line)
+    Room {
         #[arg(long)]
         json: bool,
     },
@@ -1120,10 +1127,11 @@ fn ingest_sub(
         IngestCmd::Import => ingest_import(prof)?,
         IngestCmd::Page => daily::publish_inbox_page(prof, log)?,
         IngestCmd::Cap { days, json } => ingest_cap(prof, days, json)?,
+        IngestCmd::Room { json } => ingest_room(prof, json)?,
     })
 }
 
-/// `notes ingest cap`: the cap's admitted and refused rows a day ([`gate::cap_days`]).
+/// `notes ingest cap`: the admitted and refused rows a day ([`gate::cap_days`]).
 fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i32> {
     if days < 1 {
         anyhow::bail!("--days is a whole number of days, at least 1");
@@ -1133,8 +1141,23 @@ fn ingest_cap(prof: &config::Profile, days: i64, json: bool) -> anyhow::Result<i
             println!("{}", serde_json::to_string(&d)?);
         } else {
             println!(
-                "{} {}: {} admitted, {} refused (cap {})",
-                d.date, d.project, d.admitted, d.refused, d.cap
+                "{} {}: {} admitted, {} refused (mark {})",
+                d.date, d.project, d.admitted, d.refused, d.mark
+            );
+        }
+    }
+    Ok(0)
+}
+
+/// `notes ingest room`: every project's backlog and room under the mark now ([`gate::rooms`]).
+fn ingest_room(prof: &config::Profile, json: bool) -> anyhow::Result<i32> {
+    for r in gate::rooms(prof)? {
+        if json {
+            println!("{}", serde_json::to_string(&r)?);
+        } else {
+            println!(
+                "{}: {} waiting, room {} (mark {})",
+                r.project, r.backlog, r.room, r.mark
             );
         }
     }

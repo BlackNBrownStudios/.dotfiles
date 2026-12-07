@@ -25,7 +25,7 @@ scout_row() {
     # Exit 6 (notes EXIT_GATED) is the board's intake refusing the row, told apart by its notes-cli gate.rs
     # wording as agentctl-docs-cleanup does. The gate takes a runner's row only as an evidenced fault, which a
     # scout's row is not, so the row goes where the gate says, `notes improve` (inbox-triage kept these rows
-    # there on 2026-11-28). The daily cap, a paused board or the intake hold is no fault: unstamped, the next
+    # there on 2026-11-28). A full board (the backlog mark), a paused board or the intake hold is no fault: unstamped, the next
     # run files it again. ar-4272: every exit 6 read as a failure, so nightly-measure failed every night after
     # the 11-29 gate.
     if (( rc == 6 )) && grep -qF "takes a session's row only as an evidenced fault" <<<"$err"; then
@@ -34,8 +34,8 @@ scout_row() {
         (( rc == 0 )) && { printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_kept=$((scout_kept + 1)); echo "  kept as an improvement (the intake gate takes no scout row): $title"; return 0; }
         echo "  could not keep the improvement for $key (notes improve exit $rc${err:+: ${err:0:200}})" >&2; scout_bad="${scout_bad:+$scout_bad, }improvement for $key refused (notes improve exit $rc)"; return 0
     fi
-    if (( rc == 6 )) && grep -qE 'intake\.daily_cap|is paused for intake|intake is closed for every board' <<<"$err"; then
-        scout_held=$((scout_held + 1)); echo "  held by the board's intake (daily cap, pause or hold), filed again next run: $title"; return 0
+    if (( rc == 6 )) && grep -qE 'intake\.backlog_mark|is paused for intake|intake is closed for every board' <<<"$err"; then
+        scout_held=$((scout_held + 1)); echo "  held by the board's intake (backlog mark, pause or hold), filed again next run: $title"; return 0
     fi
     case $rc in
         0|3|4) printf '%s\t%s\n' "$key" "$SCOUT_NOW" >> "$SCOUT_FILED"; scout_sent=$((scout_sent + 1)); echo "  row: $title (exit $rc)" ;;   # 3 a twin is open, 4 the outbox has it

@@ -229,7 +229,7 @@ reap_close_ok() {
 # fleet-dispatch runner the row goes to the outbox (exit 4) for inbox-triage while that runner is on, and
 # notes files it on the board itself while it is off (`agentctl enabled inbox-triage` exits 1; ar-7321);
 # from a hand start it is filed. Exit 3 is a twin already open. A refused row is said on stderr here, with the first
-# line of notes' own reason (exit 6 is the intake gate or the daily cap, which only that line tells apart), so no caller has to.
+# line of notes' own reason (exit 6 is the intake gate or the backlog mark, which only that line tells apart), so no caller has to.
 # While intake is held no board is asked: the row waits in stall_row and the answer starts "held:", which each
 # caller takes as filed (its stamp stays), so it is said once and stall_flush files it when intake reopens.
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot

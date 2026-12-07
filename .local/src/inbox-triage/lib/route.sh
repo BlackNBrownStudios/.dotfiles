@@ -17,8 +17,8 @@ file_routed() {
   agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
   # The board's cap, before an epic is made for rows it would refuse; a fault happening now passes it.
   if [ "$new" -gt 0 ] && ! urgent_rows "$raw $text" "${rows[@]}" && cap_full "$p" "$new"; then
-    say "$p: held, its board has room for $(cap_room "$p") new agent rows today (intake.daily_cap): $raw"
-    hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake.daily_cap)"; return 2
+    say "$p: held, its board has room for $(cap_room "$p") new agent rows (intake.backlog_mark): $raw"
+    hold "$src" "$text" "cap $p: no room for $new new agent rows (intake.backlog_mark)"; return 2
   fi
   # Only when a row would go under it (a split's rows all carry their own parent).
   if [ -n "$epic" ] && unparented "${rows[@]}"; then
@@ -40,8 +40,8 @@ file_routed() {
   # Exit 6 is the gate or the cap: a board another writer filled since the pass read it is the cap.
   cap_load
   if [ "$new" -gt 0 ] && cap_full "$p" "$new"; then
-    say "$p: held, its board took its last new agent row today while this pass ran (intake.daily_cap): $raw"
-    hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake.daily_cap)"; return 2
+    say "$p: held, its board filled while this pass ran (intake.backlog_mark): $raw"
+    hold "$src" "$text" "cap $p: no room for $new new agent rows (intake.backlog_mark)"; return 2
   fi
   improve_line "$src" "$raw" "$text" "$p" "intake gate: no evidenced fault, plan phase or ask" && return 2
   return 1

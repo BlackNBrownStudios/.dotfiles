@@ -517,7 +517,7 @@ test("a refused write shows the server's words under its section, and a section 
 const intakePage = (o = {}) => page([item()], {
   groups: [
     { id: "pace", title: { role: "title", text: "Pace" }, items: [item()] },
-    { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.daily_cap", label: "Daily intake cap", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
+    { id: "intake", inner: "intake", title: { role: "title", text: "Intake" }, items: [item({ key: "intake.backlog_mark", label: "Backlog mark", kind: "int", value_text: "10", source: "default", source_text: "default", overridden: false })] },
     { id: "queue", inner: "intake", title: { role: "title", text: "Queue" }, items: [item({ key: "queue.AQ_HELD_DAYS", label: "Admission window", kind: "int", value_text: "7", source: "default", source_text: "default", overridden: false })] },
   ],
   projects: { error: null, focus_hours: [], rows: [{ profile: "personal", name: "demo", stage: "prod", intake: "open", inbox: "on", dispatch: "on", share: null, prio: "normal", focus_until: "" }, { profile: "personal", name: "calm", stage: "prod", intake: "paused", inbox: "off", dispatch: "on", share: null, prio: "normal", focus_until: "" }] },
@@ -525,7 +525,7 @@ const intakePage = (o = {}) => page([item()], {
   ...o,
 });
 
-test("the Intake tab draws the daily cap with today's counts, the admission window, each project's intake and inbox with its own counts, and names the intake hold as the fleet switch", () => {
+test("the Intake tab draws the backlog mark with today's counts, the admission window, each project's intake and inbox with its own counts, and names the intake hold as the fleet switch", () => {
   const h = show(intakePage(), "intake");
   assert.match(h, /id="sec-set-intake">Intake <span class="n">2<\/span>/);
   assert.match(h, /Every board at once: the intake hold, the intake switch in <a href="#flow">Flow<\/a> or <code>agent-hold set intake<\/code>/);
@@ -533,7 +533,7 @@ test("the Intake tab draws the daily cap with today's counts, the admission wind
   assert.doesNotMatch(h, /pace\.PACE_SLACK_PCT/, "a group outside Intake is on Fleet");
   assert.doesNotMatch(show(intakePage()), /id="sec-settings-queue"|data-k="set:queue\.AQ_HELD_DAYS"/, "the queue group sits under Intake, not under a Fleet heading of its own");
   assert.match(h, /data-k="set:queue\.AQ_HELD_DAYS"/);
-  assert.match(h, /intake\.daily_cap<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
+  assert.match(h, /intake\.backlog_mark<\/span> <b>10<\/b> <span class="muted">default<\/span> <span class="muted">today 14 admitted, 42 refused<\/span>/);
   assert.match(h, /<td class="n">personal\/demo<\/td>.*?data-pf="intake" data-pv="paused"[^>]*>open<\/button>.*?<td class="n">14<\/td><td class="n warn">42<\/td>/s);
   assert.match(h, /<td class="n">personal\/calm<\/td>.*?data-pf="intake" data-pv="open" title="intake paused: click for open"><span class="warn">paused<\/span>.*?data-pf="inbox" data-pv="on"[^>]*><span class="warn">off<\/span>.*?<td class="n">0<\/td><td class="n">0<\/td>/s, "a project with no line has zero counts");
 });

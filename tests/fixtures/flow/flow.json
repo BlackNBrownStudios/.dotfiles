@@ -141,7 +141,7 @@
     {"id": "dropped", "from": ["inbox"], "owner": "agentctl-inbox-triage, the human", "ledger": {"stage": "intake", "action": "dropped"}, "governed_by": "intake"},
     {"id": "dup", "from": ["inbox"], "owner": "agentctl-inbox-triage, notes gate", "ledger": {"stage": "intake", "action": "dup"}, "governed_by": "intake"},
     {"id": "refused", "from": ["want"], "owner": "notes gate", "ledger": {"stage": "intake", "action": "refused"}, "governed_by": "intake"},
-    {"id": "capped", "from": ["want"], "owner": "notes gate (admission cap)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
+    {"id": "capped", "from": ["want"], "owner": "notes gate (backlog mark)", "ledger": {"stage": "intake", "action": "capped"}, "governed_by": "intake"},
     {"id": "to-sheet", "from": ["inbox"], "owner": "agentctl-inbox-triage", "ledger": {"stage": "intake", "action": "filed", "where": {"lane": ["human"]}}, "governed_by": "intake"},
     {"id": "cancelled", "from": ["queued", "running", "review", "waiting"], "owner": "agent-queue cancel", "ledger": {"stage": "queue", "action": "item-cancelled", "unless": {"why": ["returned"]}}, "governed_by": null}
   ],

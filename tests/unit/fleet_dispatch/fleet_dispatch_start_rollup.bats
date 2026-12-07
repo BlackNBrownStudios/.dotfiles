@@ -279,7 +279,7 @@ lane_event() {
   [ "$(cat "$out")" = FAILED ] || fail "unread board: $(cat "$out")"
 }
 
-@test "rollup: a row the board's daily cap holds (notes exit 6) is no FAILED pass and is filed again the next night (ar-2940)" {
+@test "rollup: a row the board's backlog mark holds (notes exit 6) is no FAILED pass and is filed again the next night (ar-2940)" {
   rollup_setup
   export AGENTCTL_NAME=rollup
   out="$AGENTCTL_STATE_DIR/rollup/last-outcome"
@@ -287,7 +287,7 @@ lane_event() {
   echo 6 > "$NOTES_FIXTURE/refuse.agent-runtime"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" rollup
   assert_success
-  assert_output --partial "held by the agent-runtime board's daily cap, filed again next night: fix(trainee): nim:glm runs keep stopping with no diff or marker"
+  assert_output --partial "held by the agent-runtime board's backlog mark, filed again next night: fix(trainee): nim:glm runs keep stopping with no diff or marker"
   [ "$(cat "$out")" = NOOP ] || fail "capped pass: $(cat "$out")"
   run grep -c 'keep stopping with no diff or marker' "$FLEET_DISPATCH_DIR/rollup.tsv"
   assert_output 0

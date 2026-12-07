@@ -354,7 +354,7 @@ mod tests {
         "\n",
         r#"{"ts":"2026-11-30T09:00:00-08:00","action":"added","from":"outbox","text":"P6 intake review","by":"human"}"#,
         "\n",
-        r#"{"ts":"2026-11-30T11:00:00-08:00","action":"left","from":"agent-runtime","text":"P6 intake review","why":"daily cap","by":"inbox-triage"}"#,
+        r#"{"ts":"2026-11-30T11:00:00-08:00","action":"left","from":"agent-runtime","text":"P6 intake review","why":"backlog mark","by":"inbox-triage"}"#,
         "\n",
     );
 
@@ -456,7 +456,7 @@ mod tests {
                 None,
                 None,
                 None,
-                Some("left for you: daily cap"),
+                Some("left for you: backlog mark"),
                 Some("inbox off"),
                 Some("agent sheet"),
             ]

@@ -131,7 +131,7 @@ const INBOX_PLAN: &str = "inbox-plan";
 /// runs a script of that basename, and `--origin plan` only when that parent is `agent-queue`
 /// filing a plan's phase row (`AQ_ITEM_PLAN` set, its `file_story`). A vouched name sends no
 /// automated row past the outbox: it labels the `added` event, and passes a plan's phase and a
-/// story row by the evidence gate and the daily cap ([`Writer::gated`], [`Writer::capped`]).
+/// story row by the evidence gate and the backlog mark ([`Writer::gated`], [`Writer::capped`]).
 pub struct Writer {
     /// A queue item, a session or an agentctl runner is writing (the environment names one).
     pub(super) automated: bool,
@@ -463,7 +463,7 @@ pub(super) fn session_line(text: &str) -> bool {
 /// The intake gate's verdict on the one agent row [`intake::file`] is about to write: Some(exit
 /// code) when it refuses (printing why), None when the row may be written. The evidence gate comes
 /// first, for the writers that file their own row while triage is off ([`Writer::gated`]). The
-/// daily cap holds every writer that files new work on any agent board, the intake runners too
+/// backlog mark holds every writer that files new work on any agent board, the intake runners too
 /// ([`Writer::capped`]); a twin was refused earlier, so only a row that would be new counts.
 pub(super) fn intake_refusal(
     p: &Profile,

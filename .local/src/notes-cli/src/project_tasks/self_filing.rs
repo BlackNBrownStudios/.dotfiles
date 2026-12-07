@@ -56,7 +56,7 @@ impl Writer {
     /// the writer that left it is gone, so it files as a runner filing its own row (gated and
     /// capped), named by the line's carried origin (`#origin/`, written only by
     /// [`inbox_followup`] for a vouched writer), else its `#from/` writer, else [`OUTBOX_ORIGIN`]:
-    /// a named `added` is never read as the person's own add by the daily cap's count, whoever
+    /// a named `added` is never read as the person's own add by the backlog mark's count, whoever
     /// runs the pass.
     pub(crate) fn outbox_line(origin: Option<&str>, from: Option<&str>) -> Writer {
         Writer {

@@ -173,7 +173,7 @@ load 'common'
   assert_output 1
 }
 
-@test "triage: a tripped watch's item is outside the daily cap and does not count against it" {
+@test "triage: a tripped watch's item is outside the backlog mark and does not count against it" {
   log_triage_setup
   today=$(date -u -d "@$T0" +%F)
   watch spend TRIP -25200 high

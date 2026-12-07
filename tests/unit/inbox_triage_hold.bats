@@ -1,5 +1,5 @@
 #!/usr/bin/env bats
-# agentctl-inbox-triage file_routed: the board's daily quota (intake.daily_cap)
+# agentctl-inbox-triage file_routed: a full board (intake.backlog_mark)
 # holds a line in its inbox and never sends it to improvements.md; an evidence-gate refusal with room
 # left still does (ar-6777). Sourced with notes stubbed, so it runs without a built notes; the whole
 # sweep against a real notes is tests/integ/inbox_triage/*.bats. The last cases are the watcher waiting on the runners hold and on its stage's.
@@ -17,16 +17,16 @@ setup() {
   left() { printf '%s\n' "$3" >>"$LOG/left"; }
   improve_line() { printf '%s\n' "$5" >>"$LOG/improve"; }
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; return 6; }
-  notes() { [ "$1 $2" = "ingest cap" ] && printf '%s\n' "$CAP_JSON"; return 0; }
-  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":0,"refused":0}'
+  notes() { [ "$1 $2" = "ingest room" ] && printf '%s\n' "$CAP_JSON"; return 0; }
+  CAP_JSON='{"project":"scratch","mark":5,"backlog":0,"room":5}'
 }
 
-@test "a line the board's daily cap refuses is held in its inbox, never sent to improvements (ar-6777)" {
-  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+@test "a line the board's backlog mark refuses is held in its inbox, never sent to improvements (ar-6777)" {
+  CAP_JSON='{"project":"scratch","mark":5,"backlog":5,"room":0}'
   file_routed inbox 'fix(x): a session line #agent' 'fix(x): a session line #agent' scratch '' 0 --lane agent || true
   [ ! -e "$LOG/improve" ] || fail "sent to improvements: $(cat "$LOG/improve")"
   run cat "$LOG/left"
-  assert_output --regexp '^held: cap scratch: no room today for 1 '
+  assert_output --regexp '^held: cap scratch: no room for 1 '
 }
 
 @test "an exit 6 while the board has room is the evidence gate's refusal and goes to improvements (negative control)" {
@@ -46,15 +46,15 @@ setup() {
 }
 
 @test "a line the outbox filed is held by the cap like any machine row (ar-6692)" {
-  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  CAP_JSON='{"project":"scratch","mark":5,"backlog":5,"room":0}'
   file_routed outbox 'fix(x): a line #agent' 'fix(x): a line #agent' scratch '' 0 --lane agent --want outbox || true
   run cat "$LOG/left"
-  assert_output --regexp '^held: cap scratch: no room today for 1 '
+  assert_output --regexp '^held: cap scratch: no room for 1 '
 }
 
 @test "a queue session's plan phase or story row is work already on the board: the cap holds none (ar-7103)" {
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; FILED_ROWS=1; return 0; }
-  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  CAP_JSON='{"project":"scratch","mark":5,"backlog":5,"room":0}'
   cap_load   # a sweep reads the board's room once, before its first line
   for o in plan agent-queue; do
     file_routed outbox "fix(x): phase #from/q1 #origin/$o #agent" "fix(x): phase #origin/$o #agent" scratch '' 0 --lane agent --want outbox
@@ -65,12 +65,12 @@ setup() {
   # NEGATIVE CONTROL: another origin, or one only spelled like it, is new work the cap holds.
   file_routed outbox 'fix(x): a line #origin/planned #agent' 'fix(x): a line #origin/planned #agent' scratch '' 0 --lane agent --want outbox || true
   run cat "$LOG/left"
-  assert_output --regexp '^held: cap scratch: no room today for 1 '
+  assert_output --regexp '^held: cap scratch: no room for 1 '
 }
 
 @test "a session's fault happening now (#why/ at urgent) goes to notes on a full day; a #why/ at high is held (ar-7823)" {
   file_line() { printf '%s\n' "$*" >>"$LOG/filed"; FILED_ROWS=1; return 0; }
-  CAP_JSON='{"date":"2026-11-30","project":"scratch","cap":5,"admitted":5,"refused":1}'
+  CAP_JSON='{"project":"scratch","mark":5,"backlog":5,"room":0}'
   cap_load
   file_routed outbox 'fix(x): the board is down #urgent #why/outage #agent' 'fix(x): the board is down #urgent #why/outage #agent' scratch '' 0 --lane agent --want outbox
   [ ! -e "$LOG/left" ] || fail "held: $(cat "$LOG/left")"
@@ -82,19 +82,19 @@ setup() {
     rm -f "$LOG/left"
     file_routed outbox "$t" "$t" scratch '' 0 --lane agent --want outbox || true
     run cat "$LOG/left"
-    assert_output --regexp '^held: cap scratch: no room today for 1 '
+    assert_output --regexp '^held: cap scratch: no room for 1 '
   done
   # A split is new work only when each row is urgent: one plain row holds both.
   rm -f "$LOG/left"
   file_routed outbox 'two faults' 'two faults' scratch '' 2 'fix(x): down #why/outage #agent' 'fix(y): tidy #agent' --lane agent --want outbox || true
   run cat "$LOG/left"
-  assert_output --regexp '^held: cap scratch: no room today for 2 '
+  assert_output --regexp '^held: cap scratch: no room for 2 '
 }
 
 @test "the planner's cap check plans a fault happening now on a full board; a plain line waits (ar-7823)" {
   run bash -c '
     . "$1"
-    notes() { [ "$1 $2" = "ingest cap" ] && printf "%s\n" "{\"project\":\"scratch\",\"cap\":5,\"admitted\":5}"; return 0; }
+    notes() { [ "$1 $2" = "ingest room" ] && printf "%s\n" "{\"project\":\"scratch\",\"mark\":5,\"backlog\":5,\"room\":0}"; return 0; }
     BACKFILL=0; cap_load
     line() { jq -cn --arg t "$1" "{project: \"scratch\", lane: \"agent\", requested: false, text: \$t}"; }
     cap_blocked "$(line "the board is down #why/outage.")" && echo "urgent blocked"

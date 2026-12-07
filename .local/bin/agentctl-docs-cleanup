@@ -183,7 +183,7 @@ esac
 # The skill is the one this runner's conf names, so a rename is one edit in the conf.
 skill="$(agentctl skill "$NAME" 2>/dev/null)" && [ -n "$skill" ] || fail "no SKILL= in the $NAME conf (agentctl skill $NAME)"
 # What each area came to: filed (a new pass), open (a pass still waiting or working), held (the
-# board's daily cap refused its row, so the next night files it again), gated (the board's intake gate refused it: policy, no fault) or bad (a starved pass or a
+# board's backlog mark refused its row, so the next night files it again), gated (the board's intake gate refused it: policy, no fault) or bad (a starved pass or a
 # failed add). A bad area does not stop the others, and the night reads FAILED.
 filed=() open=() held=() gated=() bad=()
 for a in $AREAS; do
@@ -246,14 +246,14 @@ for a in $AREAS; do
            [ -n "${rid:-}" ] || { bad+=("the board took pass $slug but printed no held line"); continue; }
            keep+=("$rboard"$'\t'"$rid"$'\t'"$(date +%s)"$'\t'"$a")
            filed+=("filed $slug as board row $rid on $rboard") ;;
-        # Exit 6 is the board's intake gate or its daily cap (QUEUE.md "Admission"), each matched on its
-        # notes-cli gate.rs wording. The cap names the setting intake.daily_cap: the pass is held and filed
+        # Exit 6 is the board's intake gate or its backlog mark (QUEUE.md "Admission"), each matched on its
+        # notes-cli gate.rs wording. The cap names the setting intake.backlog_mark: the pass is held and filed
         # again next night, and a cap full for STARVED_DAYS in a row reads FAILED (#3686). The gate says the
         # board takes a session's row only as an evidenced fault: that is the human's standing policy since
         # 11-29 ("docs-cleanup passes included"), which a pass with no #why/ reason can never clear, so it
         # is no fault of this runner (ar-5131: FAILED every night since the outbox door closed). Such a night
         # is NOOP and the drift stays in the baseline and the KPIs. Any other exit 6 text is unknown: bad.
-        6) if grep -qF intake.daily_cap <<<"$out"; then held+=("$slug held by the board's daily cap, filed again next night")
+        6) if grep -qF intake.backlog_mark <<<"$out"; then held+=("$slug held by the board's backlog mark, filed again next night")
            elif grep -qF "takes a session's row only as an evidenced fault" <<<"$out"; then gated+=("$slug refused by the board's intake gate, not filed")
            else bad+=("the board refused pass $slug with an exit 6 that names neither the cap nor the intake gate"); fi ;;
         *) bad+=("could not file pass $slug") ;;
@@ -274,7 +274,7 @@ if [ "${#held[@]}" -gt 0 ] && [ "$DRY" != 1 ]; then
     [ -s "$HELDF" ] || date +%s > "$HELDF"
     held_s="$(cat "$HELDF")"
     [ $(( $(date +%s) - held_s )) -lt $(( STARVED_DAYS * 86400 )) ] ||
-        bad+=("passes held by the board's daily cap every night since $(date -d "@$held_s" +%F)")
+        bad+=("passes held by the board's backlog mark every night since $(date -d "@$held_s" +%F)")
 elif [ "$DRY" != 1 ] && [ "${#gated[@]}" = 0 ]; then rm -f "$HELDF"; fi
 # A FAILED night still names the passes it filed or held, which the verdict would otherwise hide.
 [ "${#bad[@]}" = 0 ] || fail "$(join "${bad[@]}")${filed[0]:+; also $(join "${filed[@]}")}${held[0]:+; also $(join "${held[@]}")}${gated[0]:+; also $(join "${gated[@]}")} ($summary)"

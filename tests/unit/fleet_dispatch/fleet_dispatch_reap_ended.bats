@@ -368,7 +368,7 @@ rm "$NOTES_FIXTURE/origin-close"; agent-queue set fix-crash "pr=o/game#12" "merg
   printf '%s 0\n%s\n' "$(( $(date +%s) - DISPATCH_ORPHAN_HOURS * 3600 ))" "$(sed -n 2p "$FLEET_DISPATCH_DIR/stuck/fix-crash")" > "$FLEET_DISPATCH_DIR/stuck/fix-crash"
   run cmd_reap
   assert_output --partial 'agent row for queue item fix-crash (not filed: the game board did not take the row (notes exit 6))'
-  # notes' own reason rides on the line, since exit 6 is the gate or the daily cap and only it tells which (ar-7558)
+  # notes' own reason rides on the line, since exit 6 is the gate or the backlog mark and only it tells which (ar-7558)
   assert_output --partial 'fleet-dispatch: the game board did not take the row (notes exit 6: game takes a session row only as an evidenced fault): chore(review): reap has not read PR o/game#12'
   # NEGATIVE CONTROL: a refused row is not marked filed, so the next pass tries again
   run cmd_reap

@@ -27,18 +27,18 @@ pub const GATE_VERIFY_GAP: &str = "notes-gate-verify-gap";
 pub const GATE_VERIFY_CHECK: &str = "notes-gate-verify-check";
 /// The evidence gate: a plan's phases or agent-queue's story row, by its carried origin on any writer path.
 pub const GATE_HAND_TOOL: &str = "notes-gate-hand-tool";
-/// The daily cap: the person's `--want` on a human channel.
+/// The backlog mark: the person's `--want` on a human channel.
 pub const CAP_WANT: &str = "notes-cap-want";
-/// The daily cap: a person at a terminal.
+/// The backlog mark: a person at a terminal.
 pub const CAP_PERSON: &str = "notes-cap-person";
-/// The daily cap: agent-queue's story row.
+/// The backlog mark: agent-queue's story row.
 pub const CAP_STORY: &str = "notes-cap-story";
-/// The daily cap: a plan's phase row, whose plan came in through a row the cap counted.
+/// The backlog mark: a plan's phase row, whose plan came in through a row the cap counted.
 pub const CAP_PLAN: &str = "notes-cap-plan";
-/// The daily cap and the intake hold: a row whose `#why/` is a reason at level urgent, a fault
+/// The backlog mark and the intake hold: a row whose `#why/` is a reason at level urgent, a fault
 /// happening now. A `#why/` at high still waits.
 pub const CAP_URGENT: &str = "notes-cap-urgent";
-/// The daily cap and the intake hold: the rows `ptask split` writes in place of a board row.
+/// The backlog mark and the intake hold: the rows `ptask split` writes in place of a board row.
 pub const CAP_SPLIT: &str = "notes-cap-split";
 /// The cap's count: an epic is no new agent row.
 pub const CAP_EPIC: &str = "notes-cap-epic";
