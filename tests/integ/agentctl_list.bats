@@ -100,6 +100,45 @@ setup() {
   assert_output --partial 'agentctl-run --agent judge'
 }
 
+@test "a KIND=call agent's LAST is its newest calls.jsonl row by at, never a last-outcome no call writes (ar-7877)" {
+  for n in judge other quiet off; do
+    printf 'NAME=%s\nKIND=call\nLANE=observe\nROLE=observe\nPRIORITY=low\nDESCRIPTION=\047a judge\047\nEFFECT=shadow\n' "$n" \
+      > "$HOME/.config/agentctl/agents/$n.conf"
+  done
+  # A stale verdict from before the agent was a call: list must not read it.
+  mkdir -p "$AGENTCTL_STATE_DIR/judge" "$AGENTCTL_STATE_DIR/quiet"
+  printf BLOCKED > "$AGENTCTL_STATE_DIR/judge/last-outcome"
+  printf BLOCKED > "$AGENTCTL_STATE_DIR/quiet/last-outcome"
+  # a disabled call agent reads off, and its LAST still comes from calls.jsonl
+  printf 'ENABLED=no\n' >> "$HOME/.config/agentctl/agents/off.conf"
+  mkdir -p "$AGENTCTL_STATE_DIR/off"
+  printf BLOCKED > "$AGENTCTL_STATE_DIR/off/last-outcome"
+  export AGENTCTL_CALLS="$BATS_TEST_TMPDIR/calls.jsonl"
+  local new old
+  new=$(date -Iseconds -d '-5 minutes'); old=$(date -Iseconds -d '-3 days')
+  {
+    printf '{"agent":"judge","at":"%s","exit":0,"is_error":false}\n' "$new"
+    echo 'torn {line'
+    # appended later but started earlier: `at` decides, not file order
+    printf '{"agent":"judge","at":"%s","exit":1}\n' "$old"
+    printf '{"agent":"other","at":"%s","exit":143}\n' "$new"
+    printf '{"agent":"off","at":"%s","exit":0,"is_error":true}\n' "$new"
+  } > "$AGENTCTL_CALLS"
+  run "$AGENTCTL_BIN" list
+  assert_success
+  assert_line --regexp '^  judge +call +OK [0-9]+m[0-9]+s +- +a judge$'
+  assert_line --regexp '^  other +call +EXIT 143 [0-9]+m[0-9]+s +- +a judge$'
+  assert_line --regexp '^  off +off +ERROR [0-9]+m[0-9]+s +- +a judge$'
+  # negative control: no calls.jsonl row reads -, not the stale last-outcome
+  assert_line --regexp '^  quiet +call +- +- +a judge$'
+  refute_output --partial BLOCKED
+  # a runner that is not a call still reads its last-outcome
+  mkdir -p "$AGENTCTL_STATE_DIR/alpha"
+  printf WORKED > "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  run "$AGENTCTL_BIN" list
+  assert_line --regexp '^  alpha +idle +WORKED '
+}
+
 @test "a conf with a ROLE and no PRIORITY, or one outside must|low (off included), is invalid; a conf with no ROLE needs none" {
   printf 'NAME=judge\nKIND=call\nLANE=observe\nROLE=observe\nDESCRIPTION=j\nEFFECT=shadow\n' \
     > "$HOME/.config/agentctl/agents/judge.conf"
