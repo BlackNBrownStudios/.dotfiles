@@ -282,19 +282,21 @@ pass_wake_moved() { [ -n "${wake_at:-}" ] && [ "$(stat -c %y "$DIR/.wake" 2>/dev
 # pass_wake_room <started> -- a pass's main start loop (start_items under WAKE_ROOM) that has used its room reads it
 # again when a wake landed since it last did, as the kick that stood down would have: the pace target, the
 # sessions started since the fleet state document (its own included) and the run units, at most KICK_STARTS
-# more a wake. Not under a gate (RUN_GATED: its floors start past it) and not in a kick, which reads its own
+# more a wake and DISPATCH_PER_PASS a pass. Not under a gate (RUN_GATED: its floors start past it) and not in a kick, which reads its own
 # wakes. Sets the caller's room to <started> plus what fits now; rc 0 when that is more than <started>.
 pass_wake_room() {
   [ "${WAKE_ROOM:-}" = 1 ] && [ "${KICK:-}" != 1 ] && [ "$DRY" != 1 ] && [ "${RUN_GATED:-}" != 1 ] && pass_wake_moved || return 1
-  local words live gap
-  words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
-  wake_seen
+  (( PER_PASS <= 0 || STARTED < PER_PASS )) || return 1
+  local words live gap seen
+  seen=$(stat -c %y "$DIR/.wake" 2>/dev/null || echo none); words=$(head -n 1 "$DIR/.wake" 2>/dev/null | cut -c1-160)
   pace_target
   [ -n "$TOTAL_LIVE" ] || return 1
   fresh_starts
   pass_room
   if [ "$KICK_STARTS" -gt 0 ] && [ "$room" -gt "$KICK_STARTS" ]; then room=$KICK_STARTS; fi
+  if (( PER_PASS > 0 && room > PER_PASS - STARTED )); then room=$(( PER_PASS - STARTED )); fi
   [ "$room" -gt 0 ] || { room=$1; return 1; }
+  wake_at=$seen
   say "a wake landed during the pass's starts ($words): $room more fit ($TOTAL_LIVE of $TARGET live)"
   room=$(( $1 + room ))
 }
@@ -486,7 +488,7 @@ cmd_run() {
   # only (low_water_floors).
   local items rc depth want cgap rgap pgaps lw=$DISPATCH_LOW_WATER only='' WAKE_ROOM=''; items=${NEXT_QUEUED-$(next_items --points)}
   if [ -n "$items" ]; then
-    HELD_FALLS_THROUGH=1; WAKE_ROOM=1 run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0; pass_mark "queue (${STARTED:-0} started)"
+    HELD_FALLS_THROUGH=1 WAKE_ROOM=1; run_queue "$items" "$room"; rc=$?; HELD_FALLS_THROUGH=0 WAKE_ROOM=; pass_mark "queue (${STARTED:-0} started)"
     if [ -z "$QUEUE_HELD$SHARE_HELD" ]; then
       [ "$rc" -eq 0 ] && [ "$RUN_GATED" = 0 ] || return "$rc"
       depth=$(queue_depth)
@@ -504,7 +506,7 @@ cmd_run() {
     PROOF_HELD_KEEP=1 settle_board NOOP "$why, starting nothing"
     [ "$DRY" = 1 ] || return 0
   fi
-  room=$(( room - STARTED ))
+  room=$(( room > STARTED ? room - STARTED : 0 ))
   # Promote to the low water, or to the units this pass can start if that is more.
   want=$(( lw - ${depth:-0} )); [ "$want" -gt "$room" ] || want=$room
   if [ -n "$only" ]; then
@@ -521,7 +523,7 @@ cmd_run() {
   # Past the gates already: what fill promoted starts now, through the same start as any item.
   items=$(next_items --points)
   [ -n "$items" ] || { settle_board NOOP "no row qualifies this pass${FILL_HELD:+; the fill held: $FILL_HELD}${FLOOR_SHORT:+; $FLOOR_SHORT}"; return 0; }
-  SHARE_LET_GO=$let_go WAKE_ROOM=1 start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
+  WAKE_ROOM=1; SHARE_LET_GO=$let_go start_items "$(pass_order "$items")" "$room"   # the one unfiltered start the project share cap may let go in
 }
 
 # share_let_go <floors> <promoted> -> 1 when the project share cap may let go for the pass's start, 0 when
