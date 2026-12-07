@@ -339,11 +339,12 @@ fn home_draws_what_needs_you_and_green_collapses() {
         "{s}"
     );
     let at = |t: &str| s.find(t).unwrap_or_else(|| panic!("{t} missing: {s}"));
-    // The Health card counts the machines from the same read.
+    // Home draws the work site's cards only; Health is the Overview's (`cards::home`).
+    assert!(!s.contains("HEALTH"), "{s}");
     // cc:red_now is agent work: Home routes it to Alerts, so Needs you does not list it (ar-4018).
     assert!(!s.contains("watch gateway-errors"), "{s}");
     assert!(!s.contains("NEEDS YOU (1)"), "{s}");
-    assert!(at("HEALTH") < at("NEEDS YOU"), "the cards lead: {s}");
+    assert!(at("BOARD") < at("NEEDS YOU"), "the cards lead: {s}");
     assert!(
         !s.contains("ci NODATA"),
         "the health chips are Alerts': {s}"
