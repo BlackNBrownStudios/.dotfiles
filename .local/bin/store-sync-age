@@ -13,8 +13,11 @@
 # the watch sees a stuck worker; one that does not answer is fleet-liveness's. --notes also judges
 # this machine's notes store (store-sync --store notes keeps its log outside the vault) the same
 # way: on 2026-11-20 a zero-byte object stopped every notes sync for a day while this read ~/.agent only.
-# --if-peer exits 0 at once, saying nothing, on a machine that never joined the store (no `peer`
-# beside the log): what --peers asks each worker, whose store only it can resolve.
+# With --peers it asks each worker for its notes store too: razer-laptop's notes sat in a merge conflict
+# from 2026-11-25 with no red, since only this machine's notes were read (ar-7897).
+# --if-peer judges only the stores a machine has: it skips the agent store, saying nothing, on a machine
+# that never joined it (no `peer` beside the log), and the notes store on one with no notes sync
+# directory. That is what --peers asks each worker, whose stores only it can resolve.
 # --origin asks only whether this store reaches origin, so a lost side (the sync goes on) is not red:
 # fleet-dispatch reads it before placing on a worker and before counting a worker miss (ar-7271).
 set -uo pipefail
@@ -36,7 +39,12 @@ while [ $# -gt 0 ]; do
   esac
 done
 case "$max_min" in ''|*[!0-9]*) echo "store-sync-age: --max-min wants whole minutes" >&2; exit 2 ;; esac
-[ "$if_peer" = 0 ] || [ -f "$(dirname "$log")/peer" ] || exit 0
+agent_skip=0 notes_skip=0
+if [ "$if_peer" = 1 ]; then
+  [ -f "$(dirname "$log")/peer" ] || agent_skip=1
+  [ "$notes" = 1 ] && [ -d "$(dirname "$notes_log")" ] || notes_skip=1
+  [ "$agent_skip$notes_skip" != 11 ] || exit 0
+fi
 
 # local_age [what]: this machine's verdict line on $log; return 0 current, 1 stuck, stale or
 # unreadable. <what> ("notes ") leads a verdict so two stores' lines tell apart; an unreadable line
@@ -85,7 +93,8 @@ agent_verdict() {
 
   # shellcheck source=../lib/fleet-hosts.sh
   . "${FLEET_HOSTS_LIB:-$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../lib/fleet-hosts.sh}"
-  red=() quiet=()
+  red=() quiet=() peer_notes=()
+  [ "$notes" = 0 ] || peer_notes=(--notes)
   fleet_hosts >/dev/null
   if [ -z "$(fleet_hosts)" ]; then
     # No roster (no home-config checkout, no inventory, no group) checks no worker: say so rather
@@ -98,11 +107,16 @@ agent_verdict() {
   while read -r name; do
     # A worker that never joined the store (no .sync/peer) has no sync to judge; one that joined
     # and cannot be read is as stuck as a stale one. Its last line, stderr too, says why.
-    out="$(fleet_host_run "$name" store-sync-age --if-peer --max-min "$max_min" 2>&1)"
+    # --notes rides along: the worker's notes store is judged beside its agent store (ar-7897).
+    out="$(fleet_host_run "$name" store-sync-age --if-peer --max-min "$max_min" "${peer_notes[@]}" 2>&1)"
     case $? in
       0) ;;
       255) quiet+=("$name") ;;
-      *) out="${out##*$'\n'}"; red+=("$name: ${out:-store-sync-age failed there}") ;;
+      *)
+        # Two stores answer in two lines; name every line that is not a current one.
+        bad="$(grep -v ' current: ' <<<"$out" | paste -sd '|' | sed 's/|/; /g' || true)"
+        [ -n "$bad" ] || bad="${out##*$'\n'}"
+        red+=("$name: ${bad:-store-sync-age failed there}") ;;
     esac
   done < <(fleet_peers)
   if [ "${#red[@]}" -gt 0 ]; then
@@ -116,8 +130,8 @@ agent_verdict() {
   return "$rc"
 }
 
-out="$(agent_verdict)"; rc=$?
-[ "$notes" = 1 ] || { printf '%s\n' "$out"; exit "$rc"; }
+if [ "$agent_skip" = 1 ]; then out="" rc=0; else out="$(agent_verdict)"; rc=$?; fi
+[ "$notes" = 1 ] && [ "$notes_skip" = 0 ] || { [ -z "$out" ] || printf '%s\n' "$out"; exit "$rc"; }
 
 # The notes store's line goes after the agent store's. A real red on one side must not hide behind
 # the other side's unreadable line (the companion reads any `unreadable:` line as could-not-check),
@@ -129,6 +143,6 @@ fi
 if [ "$rc" -ne 0 ] && ! grep -q '^unreadable: ' <<<"$out" && [[ $nline == unreadable:* ]]; then
   nline="notes store: $nline"
 fi
-printf '%s\n%s\n' "$out" "$nline"
+printf '%s%s\n' "${out:+$out$'\n'}" "$nline"
 [ "$rc" -ne 0 ] || rc=$nrc
 exit "$rc"
