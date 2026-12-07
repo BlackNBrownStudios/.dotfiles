@@ -692,6 +692,37 @@ list_hold_lead() {
     [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
 }
 
+# _list_call_last: fill the caller's call_last map with "<at><TAB><verdict>" per agent, from its
+# newest calls.jsonl row by `at` (local ISO time, so a string compare orders it, as budget_spent
+# reads it). The verdict is OK, ERROR (exit 0 with is_error) or EXIT <code>. A line that is not
+# JSON is skipped, so one torn append does not blank every call agent's LAST.
+_list_call_last() {
+    local lib n at verdict
+    lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib"
+    # shellcheck source=../src/agent-run/lib/calls.sh
+    . "$lib/calls.sh"
+    [ -r "$AGENTCTL_CALLS" ] || return 0
+    while IFS=$'\t' read -r n at verdict; do
+        call_last[$n]="$at"$'\t'"$verdict"
+    done < <(jq -Rrn '
+        reduce (inputs | fromjson? | select(type == "object" and (.agent | type) == "string" and (.at | type) == "string")) as $c
+          ({}; if $c.at >= (.[$c.agent].at // "") then .[$c.agent] = {at: $c.at, exit: $c.exit, err: $c.is_error} else . end)
+        | to_entries[]
+        | [.key, .value.at,
+           (if .value.exit == 0 and .value.err != true then "OK" elif .value.exit == 0 then "ERROR"
+            else "EXIT \(.value.exit // "?")" end)]
+        | @tsv' "$AGENTCTL_CALLS" 2>/dev/null)
+}
+
+# _list_call_age "<at><TAB><verdict>" <now> -> "<verdict> <age>", or "<verdict>" when `at` does not parse.
+_list_call_age() {
+    local at verdict t
+    IFS=$'\t' read -r at verdict <<<"$1"
+    t=$(date -d "$at" +%s 2>/dev/null) || { printf '%s' "$verdict"; return 0; }
+    [ "$t" -le "$2" ] || t=$2
+    printf '%s %s' "$verdict" "$(fmt_dur $(( $2 - t )))"
+}
+
 cmd_list() {
     [ "${1:-}" = --md ] && { cmd_list_md; return; }
     [ "${1:-}" = --json ] && { cmd_list_json; return; }
@@ -712,6 +743,15 @@ cmd_list() {
         if conf=$(load_agent "$name" 2>&1); then confs[$name]=$conf; else bad[$name]=$conf; fi
     done
 
+    # A KIND=call agent writes no last-outcome: its caller runs it, and each call is one line in
+    # calls.jsonl (lib/calls.sh), so its LAST is the newest of those lines by `at` (ar-7877).
+    declare -A call_last=()
+    for name in "${!confs[@]}"; do
+        [ "$(kv_get KIND <<<"${confs[$name]}")" = call ] || continue
+        _list_call_last
+        break
+    done
+
     local fmt="  %-${w}s  %-8s %-14s %-13s %s\n" cols="${COLUMNS:-160}"
     # shellcheck disable=SC2059
     printf "$fmt" NAME STATE LAST NEXT PURPOSE
@@ -730,7 +770,9 @@ cmd_list() {
             [ "$(kv_get ENABLED <<<"$conf")" = no ] && [ "$state" != running ] && state=off
             last=-
             out=$(_outcome_file "$name")
-            if [ -s "$out" ]; then
+            if [ "$state" = call ]; then
+                [ -z "${call_last[$name]:-}" ] || last=$(_list_call_age "${call_last[$name]}" "$now")
+            elif [ -s "$out" ]; then
                 age=$(( now - $(stat -c %Y "$out") ))
                 last="$(head -c 12 "$out") $(fmt_dur "$age")"
             fi
