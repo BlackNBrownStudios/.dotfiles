@@ -392,7 +392,12 @@ mod tests {
     #[test]
     fn a_runner_page_sends_each_list_as_a_table_under_its_own_keys() {
         let line = |i: usize| fleet::Outcome {
-            word: if i.is_multiple_of(4) { "FAILED" } else { "WORKED" }.into(),
+            word: if i.is_multiple_of(4) {
+                "FAILED"
+            } else {
+                "WORKED"
+            }
+            .into(),
             ok: Some(!i.is_multiple_of(4)),
             at: Some(i as i64),
             text: String::new(),
@@ -414,9 +419,15 @@ mod tests {
         let rows = a["rows"].as_array().unwrap();
         assert_eq!(rows.len(), RUNNER_ROWS, "a page of the five FAILED lines");
         assert!(rows.iter().all(|x| x["word"] == "FAILED"), "{rows:?}");
-        assert_eq!((a["table"]["shown"].as_u64(), a["table"]["total"].as_u64()), (Some(5), Some(20)));
         assert_eq!(
-            v["tables"]["recent_calls"]["rows"].as_array().unwrap().len(),
+            (a["table"]["shown"].as_u64(), a["table"]["total"].as_u64()),
+            (Some(5), Some(20))
+        );
+        assert_eq!(
+            v["tables"]["recent_calls"]["rows"]
+                .as_array()
+                .unwrap()
+                .len(),
             RUNNER_ROWS,
             "another list's keys leave it whole"
         );
@@ -424,7 +435,10 @@ mod tests {
             assert!(v["tables"][name]["table"].is_object(), "{name}");
         }
         assert!(v.get("activity").is_none() && v.get("runs").is_none());
-        assert!(v["calls"].get("recent").is_none(), "sent once, as its table");
+        assert!(
+            v["calls"].get("recent").is_none(),
+            "sent once, as its table"
+        );
         assert!(v["calls"]["day"].is_object());
     }
 }

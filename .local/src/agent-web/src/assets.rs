@@ -557,7 +557,10 @@ mod tests {
             .copied()
             .filter(|c| runs.contains(c))
             .collect();
-        assert_eq!(runs, job, "every run column is the Job table's, in its order");
+        assert_eq!(
+            runs, job,
+            "every run column is the Job table's, in its order"
+        );
     }
 
     #[test]
@@ -872,10 +875,6 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
-        let prefixes = |t: &[(&str, &str)]| {
-            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
-            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
-        };
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
         [
@@ -887,6 +886,25 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            (
+                "infra.js",
+                "PROV_PRE",
+                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
+        ]
+        .into_iter()
+        .chain(view_keys())
+        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
+        .collect()
+    }
+
+    /// The pages' table-name -> view-key prefix maps, each written once beside its route.
+    fn view_keys() -> [(&'static str, &'static str, String); 4] {
+        let prefixes = |t: &[(&str, &str)]| {
+            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
+            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
+        };
+        [
             ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
             (
                 "infra.js",
@@ -903,15 +921,7 @@ mod tests {
                 "RUNNER_TABLES",
                 prefixes(&crate::fleet::RUNNER_TABLES),
             ),
-            (
-                "infra.js",
-                "PROV_PRE",
-                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
-            ),
         ]
-        .into_iter()
-        .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))
-        .collect()
     }
 
     /// `text` with the declaration of `name` swapped for `new`: from its `const` line to the first

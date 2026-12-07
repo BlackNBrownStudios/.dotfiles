@@ -15,6 +15,15 @@ fn yes(b: bool) -> Val {
     Val::word(if b { "yes" } else { "no" })
 }
 
+/// The live and off chips of a judge's eval row.
+fn live_chip(live: bool, state: &str) -> bool {
+    match state {
+        "live" => live,
+        "off" => !live,
+        _ => false,
+    }
+}
+
 /// One line of the runner's activity log: its outcome word and what it said.
 impl Row for Outcome {
     const COLUMNS: &'static [&'static str] = &["when", "outcome", "text"];
@@ -77,8 +86,14 @@ impl Row for Call {
 
 /// One rule of a judge's eval under its current prompt, judge-eval's numbers as it gives them.
 impl Row for Score {
-    const COLUMNS: &'static [&'static str] =
-        &["rule", "calls", "scored", "precision", "false_defer", "live"];
+    const COLUMNS: &'static [&'static str] = &[
+        "rule",
+        "calls",
+        "scored",
+        "precision",
+        "false_defer",
+        "live",
+    ];
     const STATES: &'static [&'static str] = &["all", "live", "off"];
     const FACETS: &'static [&'static str] = &[];
     const HIDE_EMPTY: bool = true;
@@ -98,18 +113,22 @@ impl Row for Score {
     }
 
     fn in_state(&self, state: &str) -> bool {
-        match state {
-            "live" => self.live,
-            "off" => !self.live,
-            _ => false,
-        }
+        live_chip(self.live, state)
     }
 }
 
 /// The answer judge per type and impact level, judge-eval's cell under its current prompt.
 impl Row for Cell {
     const COLUMNS: &'static [&'static str] = &[
-        "type", "level", "verdicts", "scored", "precision", "pending", "live", "audited", "raised",
+        "type",
+        "level",
+        "verdicts",
+        "scored",
+        "precision",
+        "pending",
+        "live",
+        "audited",
+        "raised",
     ];
     const STATES: &'static [&'static str] = &["all", "live", "off"];
     const FACETS: &'static [&'static str] = &["type", "level"];
@@ -133,11 +152,7 @@ impl Row for Cell {
     }
 
     fn in_state(&self, state: &str) -> bool {
-        match state {
-            "live" => self.live,
-            "off" => !self.live,
-            _ => false,
-        }
+        live_chip(self.live, state)
     }
 }
 
