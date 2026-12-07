@@ -107,14 +107,13 @@ bats_require_minimum_version 1.5.0
   assert_called 'wt new'
   assert_not_called 'agentctl start fleet-dispatch-kick --no-block'
   agent-queue add --project game --slug fix-more "fix more"
-  echo "2 item-moved during" > "$FLEET_DISPATCH_DIR/.wake"   # the add's own wake, in words the line below names
   # The start writes a wake, as a close landing during the pass's starts would.
   stub wt 'echo "wt $*" >> "$NOTES_FIXTURE/calls.log"; touch -d "+1 second" "$FLEET_DISPATCH_DIR/.wake"; echo "game-agent-1"'
   : > "$NOTES_FIXTURE/calls.log"
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_called 'wt new'
-  assert_output --partial 'dispatch_kick_start: a wake landed while this pass was starting (2 item-moved during)'
+  assert_output --partial 'dispatch_kick_start: a wake landed while this pass was starting ('   # the words are the reap's close
   assert_called 'agentctl start fleet-dispatch-kick --no-block'
 }
 
