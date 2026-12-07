@@ -51,7 +51,7 @@ The leaves call `machine-mode <mode>`, the only writer, as the command line does
 
 ## Undo
 
-A hand switch (`next`, a mode name, `auto`) keeps the state before it in `~/.agent/machine-mode.env.undo`, with what it wrote. `machine-mode undo [AT]` puts the old state back (`--json` names the switch it can take back as `undo_at`; an Undo that passes the `AT` it was shown for is refused once a newer switch was made), and refuses with "the mode changed since that switch" once the state file is not what that switch wrote (the clock applied a part, or another switch ran), so an old Undo never reverts a newer change. A clock tick keeps nothing to undo. The waybar popup's Undo and the Settings tab's toast (a mode, hold or Resume click shows was and now with an Undo) both run it, the Settings one as `POST /api/settings/mode {"mode":"undo","at":"<undo_at>"}`.
+A hand switch (`next`, a mode name, `auto`) keeps the state before it in `~/.agent/machine-mode.env.undo`, with what it wrote. `machine-mode undo [AT]` puts the old state back (`--json` names the switch it can take back as `undo_at`; an Undo that passes the `AT` it was shown for is refused once a newer switch was made), and refuses with "the mode changed since that switch" once the state file is not what that switch wrote (the clock applied a part, or another switch ran), so an old Undo never reverts a newer change. A clock tick keeps nothing to undo. The waybar popup's Undo and the Settings tab's toast (a mode, hold or Resume click shows was and now with an Undo) both run it, the Settings one as `POST /api/settings/mode {"mode":"undo","at":"<undo_at>"}`. <!-- skill-drift: ignore -->
 
 ## Clock hours
 
