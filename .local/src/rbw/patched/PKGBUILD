@@ -1,0 +1,44 @@
+# rbw 1.15.0 plus upstream PR doy/rbw#386, until a tagged release carries it. Why, and when to
+# delete this directory: README.md beside this file. Build steps follow Arch's extra/rbw 1.15.0-2;
+# pkgrel sits above CachyOS's 1.15.0-2.1, so pacman keeps this one and a real 1.15.1 replaces it.
+pkgname=rbw
+pkgver=1.15.0
+pkgrel=2.2
+pkgdesc='Unofficial Bitwarden CLI, sending encryptedFor for Vaultwarden 1.37.4+'
+arch=(x86_64)
+url='https://git.tozt.net/rbw'
+license=(MIT)
+depends=(glibc libgcc pinentry)
+makedepends=(git rust)
+options=(!lto)
+source=("$pkgname::git+https://github.com/doy/rbw.git#commit=e673049e1fe58a1d266ce64722ea467e2edb9c2a"
+        encrypted-for.patch)
+# the commit is tag 1.15.0, pinned so a moved tag cannot change what gets built
+sha256sums=('SKIP'
+            'a5421c2196bae6a282f6c124650337cc69831e8711ba11a1a9262d99d0c2130c')
+
+prepare() {
+  cd "$pkgname"
+  patch -p1 < ../encrypted-for.patch
+  cargo fetch --locked --target "$(rustc --print host-tuple)"
+}
+
+build() {
+  cd "$pkgname"
+  cargo build --frozen --release --all-features
+  for completion in bash elvish fish nushell zsh; do
+    cargo run --frozen --release --bin rbw -- gen-completions "$completion" > "$completion-completions"
+  done
+}
+
+package() {
+  cd "$pkgname"
+  install -vDm755 -t "$pkgdir/usr/bin" target/release/rbw{,-agent}
+  install -vDm644 -t "$pkgdir/usr/share/licenses/$pkgname" LICENSE
+  install -vDm644 -t "$pkgdir/usr/share/doc/$pkgname" README.md CHANGELOG.md
+  install -vDm644 bash-completions "$pkgdir/usr/share/bash-completion/completions/rbw"
+  install -vDm644 elvish-completions "$pkgdir/usr/share/elvish/lib/rbw.elv"
+  install -vDm644 fish-completions "$pkgdir/usr/share/fish/vendor_completions.d/rbw.fish"
+  install -vDm644 nushell-completions "$pkgdir/usr/share/nushell/vendor/autoload/rbw.nu"
+  install -vDm644 zsh-completions "$pkgdir/usr/share/zsh/site-functions/_rbw"
+}

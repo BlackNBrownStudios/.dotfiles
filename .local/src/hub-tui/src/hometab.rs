@@ -1,4 +1,4 @@
-//! The Home tab: the work site's status cards (`hub_core::cards::home`), what needs you, what
+//! The Home tab: the work site's status cards (`hub_core::cards::site`), what needs you, what
 //! changed since last night and what analysis proposes, one row per stream, from `hub_core::home`
 //! and `hub_core::briefing` (the readers agent-web's Home uses too). What is running is the Queue
 //! tab's. The machines, pools and CI that sat under it until phase 4 are the Infra tab's
@@ -507,7 +507,7 @@ mod tests {
 
     fn viewed_at(h: &Home, view: &HomeView, n: Option<&Night>, fixes: &Fixes, w: usize) -> String {
         let v = NightView { night: n, fixes };
-        let grid = hub_core::cards::home(hub_core::cards::grid(&Default::default()));
+        let grid = hub_core::cards::site(&hub_core::cards::grid(&Default::default()), "work");
         page(
             h,
             (None, &grid),

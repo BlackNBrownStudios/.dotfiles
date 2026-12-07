@@ -1370,41 +1370,35 @@ pub struct Section {
     pub cards: Vec<Card>,
 }
 
-/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards from
-/// `SECTION`, red first, then amber and no data, then green (dashboards rule 4), `ORDER` within a
-/// level. A card `all` lacks is left out, never drawn empty.
+/// The Overview's sections over `all` (every card, any order): each `OVERVIEW` site's cards
+/// (`site`), under its title.
 pub fn overview(all: Vec<Card>) -> Vec<Section> {
+    OVERVIEW
+        .iter()
+        .map(|id| Section {
+            site: id,
+            title: crate::layout::site(id).map_or(id, |s| s.title),
+            cards: site(&all, id),
+        })
+        .collect()
+}
+
+/// The headline cards of the site `id` from `all` (every card, any order): its Overview section's
+/// cards (`SECTION`), red first, then amber and no data, then green (dashboards rule 4), `ORDER`
+/// within a level. A site's root page draws these (Home, the Agents and Ops roots) and the
+/// Overview draws each as that site's section, so the two never disagree. A card `all` lacks is
+/// left out, never drawn empty.
+pub fn site(all: &[Card], id: &str) -> Vec<Card> {
     let rank = |l: &Level| match l {
         Level::Red => 0,
         Level::Warn | Level::Nodata => 1,
         Level::Ok => 2,
     };
-    OVERVIEW
-        .iter()
-        .map(|site| {
-            let mut cards: Vec<Card> = in_section(site)
-                .filter_map(|id| all.iter().find(|c| c.tab == id).cloned())
-                .collect();
-            cards.sort_by_key(|c| rank(&c.level));
-            Section {
-                site,
-                title: crate::layout::site(site).map_or(site, |s| s.title),
-                cards,
-            }
-        })
-        .collect()
-}
-
-/// The cards Home draws from `all`, in its order: only those in Home's own site's Overview section
-/// (`SECTION`), so the work site's page holds work's headline cards and every other site's cards
-/// stay on the Overview and that site's tabs. Main red is an ops card, so the page leaves it out.
-pub fn home(all: Vec<Card>) -> Vec<Card> {
-    let Some(home) = crate::layout::resolve("home") else {
-        return Vec::new();
-    };
-    all.into_iter()
-        .filter(|c| section(c.tab) == Some(home.site))
-        .collect()
+    let mut cards: Vec<Card> = in_section(id)
+        .filter_map(|c| all.iter().find(|x| x.tab == c).cloned())
+        .collect();
+    cards.sort_by_key(|c| rank(&c.level));
+    cards
 }
 
 /// Old card ids and the card each now names, so a saved `?cards=` list keeps its card
