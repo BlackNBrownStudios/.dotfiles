@@ -287,23 +287,18 @@ fn alerts_sits_just_before_infra_and_leads_with_what_is_firing() {
 fn the_sites_are_overview_work_agents_ops_one_subject_each() {
     // One subject per site (P1 of i-want-to-fully-distributed-anchor.md): the overview of
     // everything, the human's own work, the agents, and ops, Alerts leading it.
-    let sites: Vec<(&str, Vec<&str>)> = SITES
+    let tabs = |site| site_tabs(site).map(|t| t.id).collect::<Vec<_>>().join(" ");
+    let sites: Vec<String> = SITES
         .iter()
-        .map(|s| (s.id, site_tabs(s.id).map(|t| t.id).collect()))
+        .map(|s| format!("{}: {}", s.id, tabs(s.id)))
         .collect();
     assert_eq!(
         sites,
         [
-            ("kblab", vec!["kblab"]),
-            ("work", vec!["home", "daily", "reports", "projects"]),
-            (
-                "agents",
-                vec!["agents", "flow", "sessions", "log", "costs", "stack", "settings"]
-            ),
-            (
-                "ops",
-                vec!["ops", "alerts", "infra", "releases", "schedules"]
-            ),
+            "kblab: kblab",
+            "work: home daily reports projects",
+            "agents: agents flow sessions log costs stack settings",
+            "ops: ops alerts infra releases schedules",
         ]
     );
     // The number row: Overview 1, Home 2, Reports 3, Projects 4, Flow 5, Sessions 6, Log 7,
