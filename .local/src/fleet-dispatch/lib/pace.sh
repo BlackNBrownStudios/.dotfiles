@@ -704,27 +704,28 @@ short_floor_start() {
 # (the `started` lines the log already holds) and the load they have
 # not yet put on the pace's reading. A start's load arrives minutes late on the 1-min average, so a loop of starts that
 # each read the load sees the same low number; counting the starts closes that. Hand starts and a
-# pass's own earlier starts are in the log the moment cmd_start returns. A resume counts too: a
-# restored session boots and loads like a new one. A dry run writes no log line, so its own would-starts
-# count instead, and it stops where the real pass would. An unreadable window refuses, like every gate.
+# pass's own earlier starts are dispatch `started` events on the chain record the moment cmd_start returns. A resume
+# counts too (its event's why opens origin=resume): a restored session boots and loads like a new one. A dry run
+# writes no event, so its own would-starts count instead, and it stops where the real pass would.
 # When the cores busy now are the lower reading (pace_load), a start counts only until that reading
 # shows it: the busy reading averages the CPU over its last <span> seconds, so a start <age> seconds
 # old is in it for age/span of its load, and counts the rest (1 - age/span), nothing once older than
 # the span. Counted whole for the window on top of the busy reading it was counted twice, and the
-# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). The log keeps a start
-# to its minute, so its age is taken as the least it can be (the minute's end), counting a start in the
-# last minute whole rather than short. A start whose time cannot be parsed counts whole too.
+# double count capped starts at 28 of 35 on an idle machine (2026-12-01, ar-7228). A start whose time cannot be
+# parsed counts whole.
 pending_load() {
-  local cores=${1:-$(pace_cores)} lines eps unparsed busy span load1 decay=0
+  local cores=${1:-$(pace_cores)} now eps busy span load1 decay=0
   [ "$DISPATCH_START_LOAD" != 0 ] || { echo "0 0.0"; return; }
-  lines=$(awk -v c="$(date -d "-$WAKE_SETTLE_MIN min" '+%Y-%m-%d %H:%M')" '$4 == "started" && ($2 " " $3) >= c { print $2 " " $3 }' "$LOG" 2>/dev/null)
-  eps=$(date -f - +%s 2>/dev/null <<<"$lines" || true)
-  unparsed=$(( $(grep -c . <<<"$lines" || true) - $(grep -c . <<<"$eps" || true) ))
+  now=$(date +%s)
+  eps=$(notes log --from "$(date -d "@$(( now - WAKE_SETTLE_MIN * 60 ))" --iso-8601=seconds)" --json 2>/dev/null |
+    jq -r --argjson now "$now" --argjson c "$(( now - WAKE_SETTLE_MIN * 60 ))" "$JQ_EPOCH"'
+      select(.stage == "dispatch" and .action == "started") | ((try (.ts | epoch) catch null) // $now) | select(. >= $c)' 2>/dev/null)
   read -r busy span < <(cpu_busy "$cores") || true
   load1=$(cut -d' ' -f1 "$DISPATCH_LOADAVG" 2>/dev/null)
   if [ -n "${busy:-}" ] && awk -v b="$busy" -v l="${load1:-0}" 'BEGIN { exit !(b < l) }'; then decay=1; fi
-  LC_ALL=C awk -v now="$(date +%s)" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$(( $([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}") + unparsed ))" '
-    NF { age = now - $1 - 59; if (age < 0) age = 0
+  LC_ALL=C awk -v now="$now" -v l="$DISPATCH_START_LOAD" -v decay="$decay" -v span="${span:-0}" -v dry="$([ "${DRY:-0}" != 1 ] || echo "${STARTED:-0}")" '
+    BEGIN { dry += 0 }
+    NF { age = now - $1; if (age < 0) age = 0
          w = (decay && span > 0) ? 1 - age / span : 1
          if (w > 0) { n++; s += w } }
     END { n += dry; s += dry; printf "%d %.1f\n", n, s * l }' <<<"$eps"

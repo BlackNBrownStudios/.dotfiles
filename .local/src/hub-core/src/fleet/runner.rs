@@ -330,7 +330,7 @@ fn runner_with(
     let extras = match detail.as_str() {
         "" => Extras::None,
         "dispatch-verdicts" => {
-            let mut dispatch = read_dispatch(&paths.dispatch, at, &mut errors);
+            let mut dispatch = read_dispatch(paths, at, &mut errors);
             dispatch.recent.truncate(PAGE_ROWS);
             Extras::DispatchVerdicts { dispatch }
         }

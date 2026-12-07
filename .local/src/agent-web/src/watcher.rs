@@ -195,7 +195,7 @@ pub(super) fn watch(tx: broadcast::Sender<String>, off: WatchOff) -> Result<()> 
         boards::fleet_state().parent().map(Path::to_path_buf),
         Some(boards::shepherd_dir()),
         Some(boards::daylog_dir()),
-        // Sessions' Runners run ledger, and fleet-dispatch's verdicts and log.
+        // Sessions' Runners run ledger, and fleet-dispatch's verdicts.
         Some(hub_core::jobs::Paths::from_env().agentctl),
         Some(boards::dispatch_dir()),
         // agent-notify's ledger, for Log's Actions section.
@@ -395,8 +395,8 @@ pub(super) fn classify(p: &Path) -> Option<String> {
         return Some(r#"{"kind":"shepherd"}"#.to_string());
     }
     // Log's Actions section's own ledgers: the shepherd's log, agent-notify's (which has no
-    // extension) and the audit log. The dispatch log, the run ledger and the queue reach it as
-    // their own kinds.
+    // extension) and the audit log. Dispatch's events (the chain record), the run ledger and the queue
+    // reach it as their own kinds.
     if (parent == "shepherd" && name == "log.md")
         || (parent == "agent-notify" && name == "log")
         || (parent == "audit" && name == "actions.jsonl")
@@ -410,7 +410,7 @@ pub(super) fn classify(p: &Path) -> Option<String> {
     }
     let ext = p.extension()?.to_str()?;
     if (parent == "agentctl" && name == "runs.jsonl")
-        || (parent == "dispatch" && matches!(name, "verdicts.jsonl" | "log.md"))
+        || (parent == "dispatch" && name == "verdicts.jsonl")
     {
         return Some(r#"{"kind":"fleet"}"#.to_string());
     }

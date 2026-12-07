@@ -222,8 +222,6 @@ floor_shortfall() {
       line="$p still $short under its min_live, this fill promoted $have for its class: $why"
       FLOOR_SHORT+="${FLOOR_SHORT:+; }$line"
       say "$line"
-      # one log line a project while it stays short, not one a pass
-      [ "$DRY" = 1 ] || tail -n 100 "$LOG" 2>/dev/null | grep -qF -- "$line" || logline "$line"
     done
   done <<<"$pgaps"
 }

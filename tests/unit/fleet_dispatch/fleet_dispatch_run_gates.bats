@@ -39,7 +39,7 @@ load 'common'
   assert_success
   assert_equal "$(grep -c 'wt new' "$NOTES_FIXTURE/calls.log")" 2
   assert_equal "$(outcome)" WORKED
-  refute grep -q 'present start' "$LOG"
+  refute grep -q 'present start' "$FLEET_DISPATCH_JOURNAL"
 }
 
 @test "run counts unreadable presence as here: the present pace target holds, not the away one" {
@@ -200,7 +200,7 @@ load 'common'
   run "$REPO_ROOT/.local/bin/fleet-dispatch" run
   assert_success
   assert_output --partial 'under-used: started 1, DISPATCH_PER_PASS is the limit while 2 runnable wait'
-  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_DIR/log.md" || fail "the log records it"
+  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_JOURNAL" || fail "the log records it"
   assert_equal "$(outcome)" WORKED
 }
 
@@ -216,7 +216,7 @@ load 'common'
   assert_output --partial 'started queue item sp-urg on the sprint floor'
   assert_output --partial 'under-used: started 1, DISPATCH_PER_PASS is the limit while 2 runnable wait'
   refute_output --partial 'under-used: started 1, the '
-  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_DIR/log.md" || fail "the log records it"
+  grep -q 'under-used: started 1, DISPATCH_PER_PASS is the limit, 2 runnable left' "$FLEET_DISPATCH_JOURNAL" || fail "the log records it"
 }
 
 @test "a pass's own earlier start counts against the load room too" {

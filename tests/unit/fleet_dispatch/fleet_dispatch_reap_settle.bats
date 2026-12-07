@@ -40,7 +40,7 @@ load 'common'
   assert_success
   [ -n "$(qitem running fix-crash)" ] || fail "moved a working session's item"
   # 2026-11-04: the weight field after state read as "runningheavy", and every pass re-moved every live item.
-  ! grep -q reaped "$FLEET_DISPATCH_DIR/log.md" 2>/dev/null || fail "reaped an item already in its state: $(cat "$FLEET_DISPATCH_DIR/log.md")"
+  ! grep -q reaped "$FLEET_DISPATCH_JOURNAL" 2>/dev/null || fail "reaped an item already in its state: $(cat "$FLEET_DISPATCH_JOURNAL")"
   assert_not_called 'start'
 }
 
@@ -163,7 +163,7 @@ load 'common'
   codex_run cxlive claudeitem   # a process that is not the launcher's would not be listed; the slug decides
   run cmd_reap
   [ -n "$(qitem running cxgone)" ] || fail "one reap is one witness, and it settled"
-  grep -q "queue item cxgone's Codex run is not live" "$FLEET_DISPATCH_DIR/log.md" || fail "no miss logged: $(cat "$FLEET_DISPATCH_DIR/log.md")"
+  grep -q "queue item cxgone's Codex run is not live" "$FLEET_DISPATCH_JOURNAL" || fail "no miss logged: $(cat "$FLEET_DISPATCH_JOURNAL")"
   echo $(( $(date +%s) - DISPATCH_REAP_CONFIRM - 1 )) > "$FLEET_DISPATCH_DIR/reap-miss/cxgone"
   run cmd_reap
   assert_success
@@ -224,7 +224,7 @@ load 'common'
   assert_success
   [ -n "$(ls "$AGENT_QUEUE_DIR"/done/*/*-hubgone.md 2>/dev/null)" ] || fail "a hub item with no live session stayed active"
   [ -n "$(qitem running hublive)" ] || fail "reaped a hub item whose session is live"
-  grep -q 'reaped h2' "$FLEET_DISPATCH_DIR/log.md" || fail "the log does not name the session: $(cat "$FLEET_DISPATCH_DIR/log.md")"
+  grep -q 'reaped h2' "$FLEET_DISPATCH_JOURNAL" || fail "the log does not name the session: $(cat "$FLEET_DISPATCH_JOURNAL")"
   stub agent-panel 'exit 0'
   started_item hubblind ''
   sed -i '/^session: *$/d; s/^agent: claude/agent: claude\nsessions: h9/' "$AGENT_QUEUE_DIR"/running/*-hubblind.md
@@ -252,7 +252,7 @@ load 'common'
   assert_equal "$(qfield "$(qitem waiting nopr)" note)" 'no session recorded: nothing watches this item; agent-queue claim it from a session, or close it'
   run cmd_reap
   refute_output --partial 'flagged queue item nopr'
-  run grep -c 'queue item nopr: no session recorded' "$FLEET_DISPATCH_DIR/log.md"
+  run grep -c 'queue item nopr: no session recorded' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
   run live_runs
   assert_output ''
@@ -309,7 +309,7 @@ load 'common'
   refute_output --partial 'failed queue item fix-crash'
   [ -n "$(qitem review fix-crash)" ] || fail "a gone session's open_pr: did not park it in review"
   assert_equal "$(agent-queue show fix-crash --json | jq -r .pr)" "o/game#12"
-  grep -qF "its open_pr: PR o/game#12 recorded" "$FLEET_DISPATCH_DIR"/log.md || fail "recorded PR not logged"
+  grep -qF "its open_pr: PR o/game#12 recorded" "$FLEET_DISPATCH_JOURNAL" || fail "recorded PR not logged"
 }
 
 @test "reap: an open_pr: never replaces the pr: an item already records (ar-4551)" {
@@ -375,8 +375,8 @@ load 'common'
   assert_success
   for s in lp-p13 lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s moved while #12 is open"; done
   run cmd_reap
-  assert_equal "$(grep -c 'queue item lp-p13: its phases are ticked as landed by other work, but PR o/game#12 OPEN, not merged' "$FLEET_DISPATCH_DIR/log.md")" 1
-  grep -q 'queue item lp-p2:\|queue item lp-p4:\|queue item noplan:' "$FLEET_DISPATCH_DIR/log.md" && fail "logged an item whose lines are not all ticked with a PR"
+  assert_equal "$(grep -c 'queue item lp-p13: its phases are ticked as landed by other work, but PR o/game#12 OPEN, not merged' "$FLEET_DISPATCH_JOURNAL")" 1
+  grep -q 'queue item lp-p2:\|queue item lp-p4:\|queue item noplan:' "$FLEET_DISPATCH_JOURNAL" && fail "logged an item whose lines are not all ticked with a PR"
   printf 'MERGED %s\n' "$OID" > "$NOTES_FIXTURE/pr.state"
   run cmd_reap
   assert_success
@@ -387,7 +387,7 @@ load 'common'
   for s in lp-p2 lp-p4 lp-own noplan; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
   assert_equal "$(agent-queue show lp-own --json | jq -r '.pr // ""')" ""
   run cmd_reap
-  assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_DIR/log.md")" 1
+  assert_equal "$(grep -c 'queue item lp-own: .*it records a PR of its own, o/game#12' "$FLEET_DISPATCH_JOURNAL")" 1
 }
 
 # ar-4554: a hand tick that lists more than one ref, `(#N, unity-core #M)`, read as no PR, so a done phase sat queued
@@ -413,7 +413,7 @@ load 'common'
   [[ "$(qfield "$f" pr)" == *'#12' ]] || fail "pr is not #12: $(qfield "$f" pr)"
   grep -q 'view 77 ' "$NOTES_FIXTURE/calls.log" && fail "a ref after a name was read as a PR"
   for s in ll-p2 ll-p3 ll-p4 ll-p5; do [ -n "$(qitem queued "$s")" ] || fail "$s closed"; done
-  grep -q 'queue item ll-p4: .*PR o/game#34 OPEN, not merged' "$FLEET_DISPATCH_DIR/log.md" || fail "ll-p4 did not wait on #34"
+  grep -q 'queue item ll-p4: .*PR o/game#34 OPEN, not merged' "$FLEET_DISPATCH_JOURNAL" || fail "ll-p4 did not wait on #34"
 }
 
 @test "reap leaves an item with no session alone inside its start grace" {
@@ -515,7 +515,7 @@ load 'common'
   for _ in 1 2 3 4; do cmd_reap >/dev/null; done
   [ -n "$(qitem review fix-crash)" ] || fail "the item did not park in review"
   [ -e "$FLEET_DISPATCH_DIR/reap-miss/fix-crash" ] || fail "the confirmed mark was dropped"
-  run grep -c 'is not on agent-panel' "$FLEET_DISPATCH_DIR/log.md"
+  run grep -c 'is not on agent-panel' "$FLEET_DISPATCH_JOURNAL"
   assert_output 1
 }
 

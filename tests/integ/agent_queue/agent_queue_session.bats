@@ -466,19 +466,21 @@ load 'common'
   [ -z "$(item queued tw)" ]
 }
 
-@test "start_at_add logs each outcome that is not a start: a low item, a dispatch hold and a failed start (ar-4452)" {
+@test "start_at_add says each outcome that is not a start: a low item and a failed start (ar-4452)" {
   story_notes; unset AGENT_CALLER_FAKE # the human at a terminal
   export FLEET_DISPATCH_DIR="$SANDBOX/dispatch"
   run "$AQ" add --project game --want human --priority low --slug l1 "a low want"
   assert_success
-  grep -qF 'start now: l1 is low priority' "$FLEET_DISPATCH_DIR/log.md" || fail "low not logged"
+  assert_output --partial 'l1 is low priority'
   FD_EXIT=1 run "$AQ" add --project game --want human --slug f1 "a start that fails"
-  grep -qF 'start now: f1 could not start now' "$FLEET_DISPATCH_DIR/log.md" || fail "failure not logged"
-  # NEGATIVE CONTROL: a start that works adds no line of its own (fleet-dispatch start logs it).
-  : > "$FLEET_DISPATCH_DIR/log.md"
+  assert_output --partial 'f1 could not start now'
+  # NEGATIVE CONTROL: a start that works says no line of its own (fleet-dispatch start records it).
   run "$AQ" add --project game --want human --slug ok1 "a start that works"
   assert_called 'fleet-dispatch start --item ok1'
-  [ ! -s "$FLEET_DISPATCH_DIR/log.md" ] || fail "a start logged a waiting line"
+  refute_output --partial 'could not start now'
+  refute_output --partial 'waits its turn'
+  # The dispatch log is gone: nothing writes it.
+  [ ! -e "$FLEET_DISPATCH_DIR/log.md" ] || fail "agent-queue wrote the retired dispatch log"
 }
 
 @test "add --plan starts each urgent or high phase whose wait is met once the chain is written; a low plan, a machine filer's, a dry run and AGENT_QUEUE_START=0 only queue (ar-2944)" {

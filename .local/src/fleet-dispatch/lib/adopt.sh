@@ -368,10 +368,10 @@ unpark_pr_waits() {
     if [ "$DRY" = 1 ]; then say "would unpark $key: PR $pr $ev"; continue; fi
     wake_take pr "$key" || { say "unpark $key (PR $pr $ev) waits for the wake budget"; break; }
     if out=$(claude-acct unpark "$key" --event "$ev" 2>&1); then
-      say "unparked $key: PR $pr $ev"; logline "unparked $key: PR $pr $ev"
+      say "unparked $key: PR $pr $ev"
     else
-      out=$(tail -n 1 <<<"$out"); say "unpark $key (PR $pr $ev) failed: $out"; logline "unpark $key (PR $pr $ev) failed: $out"
-      echo "$tried" >> "$PR_WAIT_FAILED"
+      out=$(tail -n 1 <<<"$out"); say "unpark $key (PR $pr $ev) failed: $out"
+      mkdir -p "$DIR" && echo "$tried" >> "$PR_WAIT_FAILED"
     fi
   done <<<"$ledgers"
   return 0

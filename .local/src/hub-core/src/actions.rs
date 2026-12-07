@@ -5,14 +5,13 @@
 //! | source         | written by                         | read for                                  |
 //! |----------------|------------------------------------|-------------------------------------------|
 //! | `shepherd-log` | `fleet-shepherd log` and `skip`    | nudges, escalations, skips, overdue, ...  |
-//! | `dispatch-log` | `fleet-dispatch`                   | sessions started and items reaped         |
 //! | `notify`       | `agent-notify`                     | every page, with its priority             |
 //! | `runs`         | agentctl (`runs.jsonl`)            | runner runs that FAILED or STALLED        |
 //! | `queue`        | `agent-queue` (through `queue::list`) | items queued and finished              |
-//! | `ingest`       | the notes CLI (`ingest.jsonl`)     | what intake did with each line, and why   |
+//! | `ingest`       | the notes CLI (`ingest.jsonl`)     | what intake did with each line, and why; dispatch's starts, reaps and skips |
 //! | `audit`        | agent-web, the hub TUI, agent-hold, claude-acct park (`crate::audit`) | who changed what, and how it went |
 //!
-//! Queue starts are not read from the queue: the dispatch log already records them. Holds, go's
+//! Queue starts are not read from the queue: dispatch's `started` events on the record already carry them. Holds, go's
 //! and parks are read from the audit log, not from the titles of the pages that announce them.
 //!
 //! `read` also joins each Sentinel trip to how it was triaged (`triage`): its route from
@@ -174,10 +173,9 @@ pub type Counts = BTreeMap<String, BTreeMap<String, u64>>;
 #[derive(Clone, Debug)]
 pub struct Paths {
     pub shepherd_log: PathBuf,
-    pub dispatch_log: PathBuf,
     pub notify_log: PathBuf,
     pub runs: PathBuf,
-    /// The notes ingest record: intake's moves, filings and the reasons for them.
+    /// The notes ingest record: intake's moves, filings and the reasons for them, and dispatch's steps.
     pub ingest: PathBuf,
     /// The operator audit log (`crate::audit`).
     pub audit: PathBuf,
@@ -188,7 +186,6 @@ impl Paths {
         let notify_log = agent_core::paths::home_state_dir("AGENT_NOTIFY_LOG", "agent-notify/log");
         Paths {
             shepherd_log: crate::boards::shepherd_dir().join("log.md"),
-            dispatch_log: crate::boards::dispatch_dir().join("log.md"),
             notify_log,
             runs: crate::jobs::Paths::from_env().agentctl.join("runs.jsonl"),
             ingest: crate::fleet::Paths::from_env()
@@ -326,15 +323,9 @@ fn unjoined(t: &Option<Triage>) -> bool {
     t.as_ref().is_none_or(|t| t.word.is_empty())
 }
 
-/// Every action at or after `since` (epoch seconds), with the dispatch log's times read as this
-/// host's local time.
+/// Every action at or after `since` (epoch seconds).
 pub fn gather(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    gather_in(paths, since, items, &chrono::Local)
-}
-
-/// `gather`, with the dispatch log's local times read in `tz`.
-pub fn gather_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &Tz) -> Gathered {
-    let mut g = window_in(paths, since, items, tz);
+    let mut g = window(paths, since, items);
     g.actions.truncate(MAX_ACTIONS);
     g.rejects.truncate(MAX_ACTIONS);
     g
@@ -342,11 +333,6 @@ pub fn gather_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
 
 /// Every action and reject at or after `since`, none dropped: what `hub actions --records` streams.
 pub fn window(paths: &Paths, since: i64, items: &[Item]) -> Gathered {
-    window_in(paths, since, items, &chrono::Local)
-}
-
-/// `window`, with the dispatch log's local times read in `tz`.
-pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &Tz) -> Gathered {
     let mut errors = vec![];
     let mut read = |p: &PathBuf| {
         read_or_empty(p).unwrap_or_else(|e| {
@@ -354,9 +340,8 @@ pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
             String::new()
         })
     };
-    let (shepherd, dispatch, notify, runs, ingest, audit) = (
+    let (shepherd, notify, runs, ingest, audit) = (
         read(&paths.shepherd_log),
-        read(&paths.dispatch_log),
         read(&paths.notify_log),
         read(&paths.runs),
         read(&paths.ingest),
@@ -369,15 +354,13 @@ pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
             paths.runs.display()
         ));
     }
-    let ((sa, sr), (da, dr), (na, nr), (aa, ar)) = (
+    let ((sa, sr), (na, nr), (aa, ar)) = (
         parse_shepherd(&shepherd),
-        parse_dispatch(&dispatch, tz),
         parse_notify(&notify),
         parse_audit(&audit),
     );
     let mut all: Vec<Action> = [
         sa,
-        da,
         na,
         aa,
         failed,
@@ -388,7 +371,7 @@ pub fn window_in<Tz: TimeZone>(paths: &Paths, since: i64, items: &[Item], tz: &T
     .flatten()
     .filter(|a| a.at >= since)
     .collect();
-    let mut rejects: Vec<Reject> = [sr, dr, nr, ar]
+    let mut rejects: Vec<Reject> = [sr, nr, ar]
         .into_iter()
         .flatten()
         .filter(|r| r.at >= since)
@@ -519,35 +502,6 @@ pub fn parse_shepherd(text: &str) -> (Vec<Action>, Vec<Reject>) {
         ));
     }
     (out, rejects)
-}
-
-/// `fleet-dispatch`'s `log.md`: `- YYYY-MM-DD HH:MM <verb> <rest>`, in the host's local time.
-/// Any other non-blank line is a reject.
-pub fn parse_dispatch<Tz: TimeZone>(text: &str, tz: &Tz) -> (Vec<Action>, Vec<Reject>) {
-    let entry = |l: &str| {
-        let e = l.strip_prefix("- ")?;
-        let t = NaiveDateTime::parse_from_str(e.get(..16)?, "%Y-%m-%d %H:%M").ok()?;
-        let body = e.get(16..)?.trim();
-        let word = body.split_whitespace().next()?;
-        // A labelled line (`reap: queue item ...`) names its verb once: the label, not the text.
-        let (word, body) = match word.strip_suffix(':') {
-            Some(w) if !w.is_empty() => (w, body[word.len()..].trim_start()),
-            _ => (word, body),
-        };
-        let verb = match word {
-            "started" => "start",
-            "reaped" => "reap",
-            w => w,
-        };
-        let at = tz.from_local_datetime(&t).earliest()?.timestamp();
-        Some(Action::new(at, "dispatch", verb, body, "dispatch-log"))
-    };
-    read_lines(
-        text,
-        "dispatch-log",
-        "a line not in the shape - YYYY-MM-DD HH:MM <verb> <rest>",
-        entry,
-    )
 }
 
 /// Each non-blank line through `entry`; a line it cannot read is a reject, dated by the line
@@ -763,51 +717,89 @@ const INTAKE: [&str; 13] = [
     "sweep-stopped",
 ];
 
-/// An ingest event with its stage, which Daily's [`crate::outbox::Step`] does not need.
+/// An ingest event with its stage and queue item, which Daily's [`crate::outbox::Step`] does not need.
 #[derive(serde::Deserialize)]
 struct Staged {
     #[serde(flatten)]
     step: crate::outbox::Step,
     stage: Option<String>,
+    item: Option<String>,
 }
 
-/// Intake's steps from the chain event log, its writer as the actor (`inbox-triage`, a session,
-/// `human`) and its `why` (how the sweep decided, or why a line stayed) in the text. A line that
-/// is no intake step is passed over before it is parsed: the record is mostly row and queue writes,
-/// and the notes CLI writes it compact, so the stage reads as written; the parsed stage decides.
+/// Intake's and dispatch's steps from the chain event log. The record is mostly row and queue writes,
+/// and the notes CLI writes it compact, so a line of neither stage is passed over before it is parsed;
+/// the parsed stage decides.
 pub fn parse_ingest(text: &str) -> Vec<Action> {
     text.lines()
-        .filter(|l| !l.contains(r#""stage":""#) || l.contains(r#""stage":"intake""#))
+        .filter(|l| {
+            !l.contains(r#""stage":""#)
+                || l.contains(r#""stage":"intake""#)
+                || l.contains(r#""stage":"dispatch""#)
+        })
         .filter_map(|l| serde_json::from_str::<Staged>(l).ok())
-        .filter(|e| e.stage.as_deref().is_none_or(|s| s == "intake"))
-        .map(|e| e.step)
-        .filter(|e| INTAKE.contains(&e.action.as_str()))
-        // A row put on the outbox is a capture; one added anywhere else is a row write.
-        .filter(|e| e.action != "added" || e.from == "outbox")
-        .filter_map(|e| {
-            let at = crate::fleet::ts(&e.ts)?;
-            let place = match e.to.as_str() {
-                t if t.is_empty() || t == e.from => e.from.clone(),
-                t => format!("{} -> {t}", e.from),
-            };
-            let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
-            let row = e
-                .row
-                .as_deref()
-                .filter(|r| *r != e.text)
-                .map(|r| format!(" => {r}"))
-                .unwrap_or_default();
-            let why = e
-                .why
-                .as_deref()
-                .filter(|w| !w.is_empty())
-                .map(|w| format!(" (why: {w})"))
-                .unwrap_or_default();
-            let actor = if e.by.is_empty() { "intake" } else { &e.by };
-            let text = format!("{place}{id}: {}{row}{why}", e.text);
-            Some(Action::new(at, actor, &e.action, &text, "ingest"))
+        .filter_map(|e| match e.stage.as_deref() {
+            None | Some("intake") => intake_action(e.step),
+            Some("dispatch") => dispatch_action(e.step, e.item.as_deref()),
+            Some(_) => None,
         })
         .collect()
+}
+
+/// An intake step, its writer as the actor (`inbox-triage`, a session, `human`) and its `why` (how
+/// the sweep decided, or why a line stayed) in the text.
+fn intake_action(e: crate::outbox::Step) -> Option<Action> {
+    // A row put on the outbox is a capture; one added anywhere else is a row write.
+    if !INTAKE.contains(&e.action.as_str()) || (e.action == "added" && e.from != "outbox") {
+        return None;
+    }
+    let at = crate::fleet::ts(&e.ts)?;
+    let place = match e.to.as_str() {
+        t if t.is_empty() || t == e.from => e.from.clone(),
+        t => format!("{} -> {t}", e.from),
+    };
+    let id = e.id.as_deref().map(|i| format!(" {i}")).unwrap_or_default();
+    let row = e
+        .row
+        .as_deref()
+        .filter(|r| *r != e.text)
+        .map(|r| format!(" => {r}"))
+        .unwrap_or_default();
+    let why = e
+        .why
+        .as_deref()
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" (why: {w})"))
+        .unwrap_or_default();
+    let actor = if e.by.is_empty() { "intake" } else { &e.by };
+    let text = format!("{place}{id}: {}{row}{why}", e.text);
+    Some(Action::new(at, actor, &e.action, &text, "ingest"))
+}
+
+/// A dispatch step (`fleet-dispatch`'s start, reap, requeue, rerun, park or skip) as the `dispatch`
+/// actor: `<project>: <item or row>: <text>[ on <session>][ (<why>)]`, a start's verb `start` and a reap's `reap`.
+fn dispatch_action(e: crate::outbox::Step, item: Option<&str>) -> Option<Action> {
+    let at = crate::fleet::ts(&e.ts)?;
+    let verb = match e.action.as_str() {
+        "started" => "start",
+        "reaped" => "reap",
+        a => a,
+    };
+    let what = item
+        .or(e.id.as_deref())
+        .map(|w| format!("{w}: "))
+        .unwrap_or_default();
+    let on = Some(e.to.as_str())
+        .filter(|t| !t.is_empty())
+        .map(|t| format!(" on {t}"))
+        .unwrap_or_default();
+    let why = e
+        .why
+        .as_deref()
+        .filter(|w| !w.is_empty())
+        .map(|w| format!(" ({w})"))
+        .unwrap_or_default();
+    let text = format!("{}: {what}{}{on}{why}", e.from, e.text);
+    Some(Action::new(at, "dispatch", verb, &text, "ingest"))
 }
 
 /// Verbs a digest lists one by one, not only counts.

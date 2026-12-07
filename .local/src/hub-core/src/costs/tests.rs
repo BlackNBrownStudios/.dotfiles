@@ -10,7 +10,7 @@ fn the_file_read_sums_the_snapshots_into_tokens_and_names_one_that_does_not_pars
     let paths = Paths {
         calls: d.join("calls.jsonl"),
         tokens: d.clone(),
-        dispatch_log: d.join("log.md"),
+        notes_state: d.clone(),
         headroom: d.join("headroom.json"),
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),
@@ -870,7 +870,7 @@ fn the_fleet_block_reads_its_file_and_history_reads_the_snapshots() {
     let paths = Paths {
         calls: d.join("calls.jsonl"),
         tokens: d.clone(),
-        dispatch_log: d.join("log.md"),
+        notes_state: d.clone(),
         headroom: d.join("headroom.json"),
         fleet_cost: d.join("fleet-cost.json"),
         budget: d.join("budget.json"),

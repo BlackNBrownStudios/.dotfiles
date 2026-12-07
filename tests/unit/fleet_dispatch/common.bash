@@ -124,6 +124,9 @@ setup() {
   mkdir -p "$SANDBOX/repos/game" "$SANDBOX/repos/app" "$SANDBOX/sheets"
   : > "$NOTES_FIXTURE/tmux.sessions.lab"
   stub_notes
+  # logline's journal (`logger -t fleet-dispatch`): each line to $FLEET_DISPATCH_JOURNAL.
+  export FLEET_DISPATCH_JOURNAL="$SANDBOX/journal"
+  stub logger 'printf "%s\n" "${@: -1}" >> "$FLEET_DISPATCH_JOURNAL"'
   stub agent-hold 'exit 0'
   stub store-sync 'exit 0'   # reap reads a peer host's items from origin (store_fresh); this one is current
   stub store-sync-age 'exit 0'
@@ -203,7 +206,7 @@ started_item() {
 # out on its own line, unless the fixture says the project has no code (nocode.<project>).
 # `board --json` lists each row with its #tags, an [x] one under `done` as the real board does, `open_of` its open rows by #of/ parent (none with $F/board.no_open_of, as an old notes), and
 # `--id` those rows by id ($F/board.id.fail fails that read with its text);
-# `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists.
+# `tag (--add|--remove <tag>)... <id>` edits the row's tags; `log` prints log.jsonl, or fails once log.fail exists, and `ingest record` appends to it.
 # `ptask <project> inbox --json` lists $F/inbox.<project>, and `board --json` counts each such file under `projects`.
 stub_notes() {
   cat > "$SANDBOX/bin/notes" <<'EOF'
@@ -214,7 +217,15 @@ while [ $# -gt 0 ]; do
   case "$1" in --profile) shift 2 ;; --agent) lane=agent; shift ;; --exact) exact=1; shift ;; --) shift ;; *) args+=("$1"); shift ;; esac
 done
 case "${args[0]}" in
-  log) [ ! -f "$F/log.fail" ] || exit 2; cat "$F/log.jsonl" 2>/dev/null ;;
+  log)   # --stage and --action filter as notes does; the window and the other filters are the reader's own
+    [ ! -f "$F/log.fail" ] || exit 2; [ -f "$F/log.jsonl" ] || exit 0
+    st=''; ac=''; for ((i = 1; i < ${#args[@]}; i++)); do case "${args[i]}" in --stage) st="${args[i+1]}" ;; --action) ac="${args[i+1]}" ;; esac; done
+    jq -c --arg s "$st" --arg a "$ac" 'select(($s == "" or .stage == $s) and ($a == "" or .action == $a))' "$F/log.jsonl" ;;
+  ingest)   # `ingest record --<field> <value>... -- <text>`: one event, stamped now, appended to log.jsonl
+    [ "${args[1]}" = record ] || exit 0
+    set -- "${args[@]:2}"; j=$(jq -nc --arg ts "$(date --iso-8601=seconds)" '{ts: $ts}')
+    while [ $# -gt 1 ]; do j=$(jq -c --arg k "${1#--}" --arg v "$2" '.[$k] = $v' <<<"$j"); shift 2; done
+    jq -c --arg t "${1:--}" '.text = $t' <<<"$j" >> "$F/log.jsonl" ;;
   projects)   # $F/projects.fail fails the plain list (the project read), as a lock or timeout would
     [[ " ${args[*]} " == *" --"* ]] || [ ! -f "$F/projects.fail" ] || exit 1
     case " ${args[*]} " in
@@ -343,6 +354,18 @@ case "${args[0]}" in
 esac
 EOF
   chmod +x "$SANDBOX/bin/notes"
+}
+
+# dispatch_started <date -d time> <item> [origin] -- a dispatch `started` event at that time in the record `notes log` prints.
+dispatch_started() {
+  jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg o "${3:-hand}" \
+    '{ts: $ts, stage: "dispatch", action: "started", from: "app", item: $i, to: "agents:s", why: "origin=\($o) opus on agents", by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
+}
+
+# queue_moved <date -d time> <item> <from> <to> -- a fleet-dispatch move of that queue item at that time in the same record.
+queue_moved() {
+  jq -nc --arg ts "$(date -d "$1" --iso-8601=seconds)" --arg i "$2" --arg w "$3 -> $4" --arg to "$4" \
+    '{ts: $ts, stage: "queue", action: "item-moved", from: "game", item: $i, to: $to, why: $w, by: "fleet-dispatch", text: $i}' >> "$NOTES_FIXTURE/log.jsonl"
 }
 
 # project <name> <stage> <repo-dir|-> : a project dir, a registry entry, and a projects line. The

@@ -5,7 +5,7 @@
 //! textfile (`claude_account_*{kind}`, and the fleet sum `claude_fleet_*`); this reads them,
 //! divides for the OVER ratio and the sessions carried, and words them, so the hub TUI and
 //! agent-web print the same section and no second formula exists.
-//! The drip is the `started` lines of fleet-dispatch's `log.md`.
+//! The drip is dispatch's `started` events on the chain record (`fleet::dispatch_counts`).
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -321,7 +321,7 @@ pub struct Total {
     pub cost_24h: Option<f64>,
 }
 
-/// Dispatch starts, counted from log.md.
+/// Dispatch starts, counted from the chain record.
 #[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct Drip {
     pub hour: u32,
@@ -762,10 +762,10 @@ impl Burn {
     }
 }
 
-/// Dispatch starts in the last hour and day from log.md's text (`- YYYY-MM-DD HH:MM started ...`).
-pub fn drip(log: &str, at: i64, held: Option<String>) -> Drip {
+/// Dispatch starts in the last hour and day from the chain record's text (`ingest.jsonl` lines).
+pub fn drip(record: &str, at: i64, held: Option<String>) -> Drip {
     let started = |since: i64| {
-        crate::fleet::log_counts(log, &crate::fleet::local_minute(since))
+        crate::fleet::dispatch_counts(record, since)
             .get("started")
             .copied()
             .unwrap_or(0)
@@ -1149,16 +1149,20 @@ mod tests {
     }
 
     #[test]
-    fn the_drip_counts_started_lines_in_the_last_hour_and_day() {
+    fn the_drip_counts_dispatch_starts_in_the_last_hour_and_day() {
         let at = 1_800_000_000;
-        let stamp = |ago: i64| crate::fleet::local_minute(at - ago);
-        let log = format!(
-            "- {} started a for x\n- {} reaped b\n- {} started c for y\n- {} started d for z\n",
-            stamp(600),
-            stamp(900),
-            stamp(7200),
-            stamp(3 * 86400)
-        );
+        let ev = |ago: i64, stage: &str, action: &str| {
+            let ts = chrono::DateTime::from_timestamp(at - ago, 0).unwrap().to_rfc3339();
+            format!(r#"{{"ts":"{ts}","action":"{action}","from":"x","stage":"{stage}"}}"#)
+        };
+        let log = [
+            ev(600, "dispatch", "started"),
+            ev(900, "dispatch", "reaped"),
+            ev(1000, "queue", "item-moved"),
+            ev(7200, "dispatch", "started"),
+            ev(3 * 86400, "dispatch", "started"),
+        ]
+        .join("\n");
         let d = drip(&log, at, None);
         assert_eq!((d.hour, d.day), (1, 2));
     }
