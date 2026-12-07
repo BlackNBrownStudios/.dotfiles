@@ -18,6 +18,49 @@ fn every_tab_is_on_one_site_and_each_site_is_one_run_of_the_tabs() {
     );
 }
 
+/// Why `groups` (one site's tab groups, in order) is not one unbroken run per group with the
+/// ungrouped tabs first, or None when it is.
+fn group_runs_fault(groups: &[&str]) -> Option<String> {
+    let mut seen: Vec<&str> = Vec::new();
+    for (i, g) in groups.iter().enumerate() {
+        if seen.last() != Some(g) {
+            if seen.contains(g) {
+                return Some(format!("tab {i} splits group {g:?}"));
+            }
+            if g.is_empty() && !seen.is_empty() {
+                return Some(format!("tab {i} is ungrouped after a heading"));
+            }
+            seen.push(g);
+        }
+    }
+    None
+}
+
+#[test]
+fn each_group_is_one_run_inside_its_site() {
+    // dashboards.md Sidebar: a category heading never splits the order or moves a digit, and a
+    // site's ungrouped tabs (its root) come before its first heading.
+    for s in &SITES {
+        let groups: Vec<&str> = site_tabs(s.id).map(|t| t.group).collect();
+        assert_eq!(group_runs_fault(&groups), None, "{}", s.id);
+    }
+    assert!(group_runs_fault(&["Live", "Record", "Live"]).is_some());
+    assert!(group_runs_fault(&["", "Live", ""]).is_some());
+    assert_eq!(
+        site_tabs("agents")
+            .map(|t| (t.group, t.id))
+            .collect::<Vec<_>>(),
+        [
+            ("Live", "flow"),
+            ("Live", "sessions"),
+            ("Record", "log"),
+            ("Record", "costs"),
+            ("Setup", "stack"),
+            ("Setup", "settings"),
+        ]
+    );
+}
+
 #[test]
 fn ids_are_unique_and_a_retired_name_is_never_a_live_id() {
     let mut ids: Vec<&str> = TABS.iter().map(|t| t.id).collect();

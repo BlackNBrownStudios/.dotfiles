@@ -22,6 +22,11 @@ pub struct Tab {
     /// serves the tab once the hosts split. Each site is one run of `TABS`, so a heading never
     /// splits the order or moves a digit.
     pub site: &'static str,
+    /// The sidebar heading over the tab inside its site (agent-web's category, "Live", "Health"),
+    /// empty for a site's root tab, which sits first under no heading. Each group is one unbroken
+    /// run of its site's tabs (`each_group_is_one_run_inside_its_site`), so a heading never splits
+    /// the order or moves a digit. The TUI bar does not draw groups.
+    pub group: &'static str,
     pub title: &'static str,
     pub question: &'static str,
     pub sections: &'static [&'static str],
@@ -79,6 +84,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "kblab",
         site: "kblab",
+        group: "",
         title: "Overview",
         question: "Is everything OK?",
         sections: &["work", "agents", "vitals", "ops", "directory"],
@@ -88,6 +94,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "home",
         site: "work",
+        group: "",
         title: "Home",
         question: "What needs me?",
         sections: &["needs", "proposals"],
@@ -99,6 +106,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "daily",
         site: "work",
+        group: "Today",
         title: "Daily",
         question: "What is my day?",
         sections: &["nav", "lanes", "briefing", "rollup", "sections", "outbox"],
@@ -110,6 +118,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "reports",
         site: "work",
+        group: "Today",
         title: "Reports",
         question: "What did agents report to me?",
         sections: &["needs", "stream", "digests", "captures", "archive"],
@@ -129,6 +138,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "projects",
         site: "work",
+        group: "Plan",
         title: "Projects",
         question: "Where is each project, and its tasks?",
         sections: &[
@@ -181,6 +191,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "flow",
         site: "agents",
+        group: "Live",
         title: "Flow",
         question: "Where is work, and what moves it?",
         // The rail, then the picked state's panel: its one table (`state`, under that state's
@@ -197,6 +208,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "sessions",
         site: "agents",
+        group: "Live",
         title: "Sessions",
         question: "What is each agent doing, and who is working?",
         sections: &["sessions", "detail", "fleet", "shepherd"],
@@ -221,6 +233,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "log",
         site: "agents",
+        group: "Record",
         title: "Log",
         question: "What happened?",
         sections: &[
@@ -278,6 +291,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "costs",
         site: "agents",
+        group: "Record",
         title: "Costs",
         question:
             "How fast are the limits burning, what does the fleet cost, and is each model worth it?",
@@ -328,6 +342,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "stack",
         site: "agents",
+        group: "Setup",
         title: "Stack",
         question: "What is the agent system made of, and is each part wired?",
         sections: &["flows", "skills", "agents", "hooks", "rules"],
@@ -372,6 +387,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "settings",
         site: "agents",
+        group: "Setup",
         title: "Settings",
         question: "What can I change on the fleet, and what is changed from its default?",
         sections: &["settings", "set-projects", "switches", "watches"],
@@ -401,6 +417,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "alerts",
         site: "ops",
+        group: "Health",
         title: "Alerts",
         question: "What is firing, who owns it, and what fired lately?",
         // hub_core::alerts: one inner tab a question: the health chips and what fires with its
@@ -432,6 +449,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "infra",
         site: "ops",
+        group: "Health",
         title: "Infra",
         question: "Is the machinery healthy?",
         sections: &[
@@ -497,6 +515,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "releases",
         site: "ops",
+        group: "Delivery",
         title: "Releases",
         question: "What is deployed where, and which builds made it?",
         sections: &["table", "detail", "swimlanes", "flags"],
@@ -526,6 +545,7 @@ pub const TABS: [Tab; 15] = [
     Tab {
         id: "schedules",
         site: "ops",
+        group: "Delivery",
         title: "Schedules",
         question: "What runs on its own, and why?",
         sections: &["table", "detail"],

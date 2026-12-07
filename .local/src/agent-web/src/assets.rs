@@ -179,22 +179,27 @@ fn page(nav: &str, brand: &str, meta: &str, title: &str) -> String {
         .replace(TITLE_MARK, title)
 }
 
-/// The sidebar's tabs under their site headings, from `hub_core::layout`; a site of one tab (the
-/// Overview) has no heading above itself. Four tabs carry a count that their own script fills in.
-/// With `only` a site id, the tabs of the other sites stay in the page (app.js wires every tab)
-/// but hidden, and have no heading: each host shows its own site's tabs and no other. The site
-/// switcher above them names `only` already, so a site of one tab hides that tab too, rather than
-/// list the same name twice.
+/// The sidebar's tabs, from `hub_core::layout`; four carry a count that their own script fills in.
+/// With `only` a site id (a host of the site list), the switcher above names the site, so its tabs
+/// sit under their category headings (`Tab.group`, a site's root tab first and under none), and the
+/// tabs of the other sites stay in the page (app.js wires every tab) but hidden, with no heading.
+/// A site of one tab (the Overview) hides that tab too, rather than list the same name twice.
+/// With no site (a bare router, no switcher) every tab shows under its site's heading.
 fn nav_html(only: Option<&str>) -> String {
     let mut html = String::new();
-    let mut site = "";
+    let (mut site, mut group) = ("", "");
     for t in &hub_core::layout::TABS {
         let shown = only.is_none_or(|o| o == t.site && site_heading(o).is_some());
-        if t.site != site {
-            site = t.site;
-            if let Some(h) = site_heading(site).filter(|_| shown) {
-                html += &format!("<div class=\"kb-group\">{h}</div>\n");
+        let head = match only {
+            None if t.site != site => site_heading(t.site),
+            Some(_) if shown && (t.site != site || t.group != group) => {
+                Some(t.group).filter(|g| !g.is_empty())
             }
+            _ => None,
+        };
+        (site, group) = (t.site, t.group);
+        if let Some(h) = head {
+            html += &format!("<div class=\"kb-group\">{h}</div>\n");
         }
         let hidden = if shown { "" } else { " hidden" };
         let badge = match t.id {
@@ -704,6 +709,43 @@ mod tests {
                 .find(&id)
                 .unwrap_or_else(|| panic!("{id} missing or out of order"));
         }
+    }
+
+    #[test]
+    fn a_site_page_lists_its_tabs_under_their_category_headings() {
+        // docs/dashboards.md Sidebar: on a site's host the switcher names the site, then its tabs
+        // follow under their `Tab.group` headings in layout order, with no heading repeating the
+        // site's name and no heading for another site's hidden tabs.
+        let list = crate::sites::SiteList::parse(crate::sites::TEST_LIST, "https").unwrap();
+        let page = index_for(&list, "agents", None);
+        let nav = &page[page
+            .find("aria-current=\"true\">Agents</a>")
+            .expect("switcher")..];
+        assert!(
+            !nav.contains(">Agents</div>"),
+            "the site's name repeats as a heading"
+        );
+        assert!(!nav.contains(">Today</div>") && !nav.contains(">Health</div>"));
+        let mut at = 0;
+        let mut group = "";
+        for t in hub_core::layout::site_tabs("agents") {
+            if t.group != group {
+                group = t.group;
+                let head = format!(
+                    "<div class=\"kb-group\">{group}</div>\n<button id=\"tab-{}\">",
+                    t.id
+                );
+                at += nav[at..]
+                    .find(&head)
+                    .unwrap_or_else(|| panic!("{head} missing or out of order"));
+            }
+            let id = format!("<button id=\"tab-{}\">", t.id);
+            at += nav[at..]
+                .find(&id)
+                .unwrap_or_else(|| panic!("{id} missing or out of order"));
+        }
+        // The other sites' tabs stay in the page, hidden.
+        assert!(nav.contains("<button id=\"tab-alerts\" hidden>"));
     }
 
     /// The view a moved section opens under: a chip opens its table under that state
