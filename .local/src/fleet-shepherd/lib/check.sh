@@ -50,7 +50,7 @@ cmd_due() {
   verdict="$(fleet-assess 2>/dev/null | sed -n 's/^verdict: \([A-Z]*\).*/\1/p')"
   # Every machine, not only this one: a host over its busy mark, or an agent host with a unit
   # outside its CPU cap (home-config agent-host-budget), is a pace line of its own, cut to the
-  # hosts so the line stays the same while they do (a skip matches its text; NOT deployed is its own); the numbers and
+  # hosts so the line stays the same while they do (a skip matches its text, so NOT live and NOT deployed are two lines); the numbers and
   # units are in `fleet-assess --fleet`, which the pace check reads.
   local fleet
   if ! fleet="$(fleet-assess --fleet 2>/dev/null)"; then

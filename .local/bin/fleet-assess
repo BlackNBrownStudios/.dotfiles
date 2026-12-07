@@ -9,7 +9,7 @@
 #   fleet-assess --gh-callers [SINCE_EPOCH] gh call log: user:deferred rows by caller, reserve-granted reads by granting ancestor
 #   fleet-assess --gate          one line: slots busy and queued, recent results, branches the gate keeps re-running unmerged
 #   fleet-assess --fleet         every host's busy share and whether each agent host's CPU cap is live, over Prometheus and ssh
-#                                (so only on this flag); exit 1 on OVER or NOT live
+#                                (so only on this flag); exit 1 on OVER, NOT live or NOT deployed
 #   fleet-assess --textfile [DIR] write DIR/fleet_local.prom for node_exporter (the local gates; default: the collector's dir)
 #   fleet-assess --blocked       one tab-separated row per process stuck on I/O, nothing else
 #
@@ -475,9 +475,11 @@ busy_line() {
 # manager has no cpuset controller and nothing is pinned (razer-laptop, 2026-11-18). A user
 # manager it cannot reach (no user bus over ssh) exits 1, so the host reads unconfirmed.
 # The last line, "dropin <AllowedCPUs>...", is each distinct value the role's drop-ins on disk
-# hold (home-config agent_cpus_dropin, 50-agent-cpus.conf): every user manager reload re-applies
-# them, so a unit is only ever held to what they say (ar-7902).
-CAP_PROBE='set -o pipefail; units=$(systemctl --user list-units --no-legend --plain --state=active '"$(printf '"%s" ' "${AGENT_PANE_SCOPES[@]}")"'app-agentctl.slice "fleet-*.service" "agent-*.service" "claude-acct-*.service" schedules-sync.service store-sync.service | awk "{print \$1}") || exit 1; for u in $units; do printf "%s %s\n" "$u" "$(systemctl --user show "$u" -p EffectiveCPUs --value)"; done; printf "dropin %s\n" "$(cat /etc/systemd/user/*.d/50-agent-cpus.conf 2>/dev/null | sed -n "s/^AllowedCPUs=//p" | sort -u | paste -sd" ")"'
+# hold (home-config agent-host-budget: /etc/systemd/user/<unit>.d/<agent_cpus_dropin>, which is
+# 50-agent-cpus.conf): every user manager reload re-applies them, so a unit is only ever held to
+# what they say (ar-7902). FLEET_CAP_DROPIN_DIR moves the directory, for the tests.
+: "${FLEET_CAP_DROPIN_DIR:=/etc/systemd/user}"
+CAP_PROBE='set -o pipefail; units=$(systemctl --user list-units --no-legend --plain --state=active '"$(printf '"%s" ' "${AGENT_PANE_SCOPES[@]}")"'app-agentctl.slice "fleet-*.service" "agent-*.service" "claude-acct-*.service" schedules-sync.service store-sync.service | awk "{print \$1}") || exit 1; for u in $units; do printf "%s %s\n" "$u" "$(systemctl --user show "$u" -p EffectiveCPUs --value)"; done; printf "dropin %s\n" "$(cat '"$FLEET_CAP_DROPIN_DIR"'/*.d/50-agent-cpus.conf 2>/dev/null | sed -n "s/^AllowedCPUs=//p" | sort -u | paste -sd" ")"'
 
 # cap_units <cap host line> -> that host's CAP_PROBE lines; rc non-zero when it cannot be read.
 # Only the host named FLEET_HOST is probed here; a row's `local` flag is the same on every machine, so it never means here.
@@ -498,7 +500,7 @@ cap_units() {
 # Drop-ins on disk that hold another set than agent_cpus read NOT deployed: the role has not run
 # since agent_cpus changed, and only its play holds; a `set-property --runtime` cap writes
 # 50-AllowedCPUs.conf, which sorts before 50-agent-cpus.conf, so the next reload undoes it (ar-7902).
-# A probe with no dropin line (an older probe) is judged on its units alone.
+# Output with no dropin line reads as no drop-in, so a probe that stops printing it fails loudly.
 cap_line() {
   awk -v name="$1" -v want="$2" '
     function set(spec, out,   parts, n, i, ab, c, k) {
@@ -512,14 +514,15 @@ cap_line() {
       return 1 }
     BEGIN { nw = set(want, W) }
     NF == 0 { next }
-    $1 == "dropin" { probed = 1; for (i = 2; i <= NF; i++) if (!same($i)) stale = stale (stale ? " " : "") $i
+    $1 == "dropin" { seen = 1; for (i = 2; i <= NF; i++) if (!same($i)) stale = stale (stale ? " " : "") $i
       if (NF < 2) stale = "no 50-agent-cpus.conf drop-in"; else if (stale != "") stale = "drop-ins hold " stale
       next }
     { n++; u = $1; $1 = ""; delete G; outside = (set($0, G) == 0)
       for (c in G) if (!(c in W)) outside = 1
       if (outside) { bad++; out = out (bad > 1 ? ", " : "") u " on" ($0 ~ /[0-9]/ ? $0 : " no cpuset") } }
     END {
-      if (probed && stale != "") {
+      if (!seen) stale = "no 50-agent-cpus.conf drop-in"
+      if (stale != "") {
         printf "cap: %s NOT deployed: %s, agent_cpus is %s (%d of %d units outside)\n", name, stale, want, bad, n; exit 1 }
       if (bad) { printf "cap: %s NOT live: %d of %d units outside %s (%s)\n", name, bad, n, want, out; exit 1 }
       if (!n) { printf "cap: %s %s set, no agent unit running\n", name, want; exit 0 }
