@@ -127,6 +127,41 @@ test("a dangerous row asks twice, and a bar posts only its row's params with wha
   } finally { delete ctx.CSS; }
 });
 
+test("an open session's rows run on /api/action with the table's confirm and only the params each declares", async () => {
+  // actbar.js reads the rows once at load; let that read land first, or its empty answer replaces these rows.
+  for (let i = 0; i < 20 && run("AB.loading"); i++) await new Promise((r) => setImmediate(r));
+  setup();
+  const on = (name, label, confirm, danger, more = []) => ({ name, label, describe: `${name} it`, danger, confirm, on: "session", params: [{ name: "target", kind: "target", required: true }, ...more] });
+  run(`AB.rows = AB.rows.concat(__d)`, [on("park", "Park", "once", false), on("stop", "Stop session", "twice", true), on("approve-plan", "Approve plan", "no", false),
+    on("move", "Move", "once", false, [{ name: "account", kind: "word", required: true }])]);
+  const sent = [];
+  run(`var __sent = __d; api = async (p, o) => { if (p.startsWith("/api/action/")) __sent.push([p, o && o.body]); return p === "/api/action" ? AB.rows : p === "/api/agents" ? [] : { output: "" }; }`, sent);
+  ctx.CSS = { escape: (x) => x };
+  try {
+    run(`st.accounts = ["a", "bnb"]; st.sel = __d; renderActs()`, { target: "lab/x:1", account: "a", actions: ["park", "stop", "approve-plan", "move"] });
+    const key = "session:lab/x:1", press = (d) => run(`abPress(__d.k, __d.d)`, { k: key, d });
+    assert.match(boxes.acts.innerHTML, /^<details class="pfold" data-pf="acts" open><summary>Actions<\/summary><div class="actrow"><span class="abar" data-abar="session:lab\/x:1"><button class="btn sm" data-abn="park"/, "the session's rows are one action bar in one fold");
+    press({ abn: "park" });
+    assert.equal(sent.length, 0, "a once row arms");
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    press({ abn: "stop" }); press({ abgo: "" });
+    assert.equal(sent.length, 1, "a twice row's first Yes only asks again");
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    press({ abn: "approve-plan" });
+    await new Promise((r) => setImmediate(r));
+    assert.equal(sent.length, 3, "a row that asks nothing runs on the press");
+    press({ abn: "move" });
+    assert.match(run(`abInner(__d)`, key), /<select class="abin" data-abin="account"><option value="">account<\/option><option>bnb<\/option><\/select>/, "a move picks from the other accounts");
+    run(`AB.vals[__d] = { account: "bnb" }`, key);
+    press({ abgo: "" });
+    await new Promise((r) => setImmediate(r));
+    const body = (o) => JSON.stringify({ confirm: true, target: "lab/x:1", ...o });
+    assert.deepEqual(plain(sent), [["/api/action/park", body()], ["/api/action/stop", body()], ["/api/action/approve-plan", body()], ["/api/action/move", body({ account: "bnb" })]]);
+  } finally { delete ctx.CSS; run(`st.sel = null`); }
+});
+
 test("the table is the server's rows in its order, with the overview tiles and the facet", () => {
   setup();
   run("sst.render()");

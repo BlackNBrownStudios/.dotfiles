@@ -9,8 +9,9 @@
 // (`runner:inbox-triage`), names its rows, fixed the params the record supplies ({target}), after
 // what re-reads the record once a run ends. opts.ask is the confirm's words in place of the row's
 // own; opts.label a button's in place of its row's; opts.on keeps only the rows on that record
-// (a page that names a state's rows before they are read). A row's other params are inputs while
-// it is armed. The bar keeps its state by key, so a page that redraws it mid-confirm keeps the confirm.
+// (a page that names a state's rows before they are read); opts.pick a param's choices, drawn as a
+// select in place of its input (a move's accounts). A row's other params are inputs while it is
+// armed. The bar keeps its state by key, so a page that redraws it mid-confirm keeps the confirm.
 
 const AB = { rows: null, loading: false, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
 // The rows, read once; a failed read (a restart, a 401 before sign-in) is read again by the next
@@ -40,7 +41,9 @@ function abInner(key) {
   if (a) {
     const r = abRow(a.name);
     const vals = AB.vals[key] || {};
-    const inputs = r.params.filter((p) => !(p.name in b.fixed)).map((p) =>
+    const pick = (p, vs) => `<select class="abin" data-abin="${esc(p.name)}"><option value="">${esc(p.name)}</option>${vs.map((v) =>
+      `<option${vals[p.name] === v ? " selected" : ""}>${esc(v)}</option>`).join("")}</select>`;
+    const inputs = r.params.filter((p) => !(p.name in b.fixed)).map((p) => b.opts.pick?.[p.name] ? pick(p, b.opts.pick[p.name]) :
       `<input class="abin" data-abin="${esc(p.name)}" value="${esc(vals[p.name] || "")}" placeholder="${esc(p.name)}${p.required ? "" : " (optional)"}">`).join(" ");
     const ask = b.opts.ask ? esc(b.opts.ask) : `${label(r)}? This will ${esc(r.describe)}.`;
     h = `<span class="capask">${[(a.twice ? "Sure? " : "") + ask, inputs,
