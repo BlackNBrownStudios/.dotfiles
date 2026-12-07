@@ -905,7 +905,7 @@ pub fn costs(k: &crate::costs::Costs) -> Card {
         .map(|n| row(n.clone(), "budget", Level::Warn, None));
     let head = (!k.burn.head.is_empty())
         .then(|| row(k.burn.head.clone(), k.burn.stale.unwrap_or(""), burn, None));
-    c.error = costs_error(k, &fc);
+    c.error = costs_error(k, fc);
     // A cost that could not be read is no data, and a partial read is never green.
     if fc.why.is_some() {
         c.level = Level::Nodata;
