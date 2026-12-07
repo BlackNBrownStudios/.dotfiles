@@ -48,6 +48,12 @@ pub struct Cache {
 }
 
 impl Cache {
+    /// Its kept stats survive a restart (`cache/kept.rs`); the list's items do not read back
+    /// the same, so it is read again.
+    pub fn keep_across_restarts(&self) {
+        self.stats.keep_across_restarts();
+    }
+
     pub fn new(events: &broadcast::Sender<String>) -> Self {
         Cache {
             list: EventCache::new(events.subscribe(), &KINDS, "queue"),

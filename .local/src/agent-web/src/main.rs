@@ -278,6 +278,7 @@ async fn serve() -> Result<()> {
         stopping,
         watch_off,
     ));
+    warm::keep_across_restarts(&state);
     tokio::spawn(warm::rest(state.clone()));
     tokio::spawn(keep_tests(state.clone(), state.events.subscribe()));
     tokio::spawn(push::run(state.clone()));
@@ -449,6 +450,7 @@ async fn serve_until(
     .with_graceful_shutdown(async move {
         signal.await;
         eprintln!("agent-web: stopping; answering the requests in flight first");
+        cache::save_on_stop();
         let _ = stop.send(true);
     });
     tokio::select! {

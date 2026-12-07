@@ -20,6 +20,9 @@ use tokio::sync::broadcast::{self, error::TryRecvError};
 use tokio::sync::Mutex;
 use tokio::time::Instant;
 
+mod kept;
+pub use kept::save_on_stop;
+
 /// A refresh that takes longer than this writes a journal line: the request no longer waits on
 /// it, so reqlog cannot see it, and a source that slows down must still show.
 pub const SLOW_REFRESH: Duration = crate::reqlog::SLOW;
@@ -67,6 +70,8 @@ struct Inner<T, K> {
     cleared: AtomicU64,
     /// One refresh at a time; a guard resets it, so a refresh that panics does not wedge it.
     refreshing: AtomicBool,
+    /// Writes each landed read to disk, for a cache kept across restarts (`kept.rs`).
+    save: OnceLock<kept::Save<T, K>>,
 }
 
 /// The last read, kept for `TTL_SECS` and for the key it was read for (`()` when a module has
@@ -95,6 +100,7 @@ impl<T, const TTL_SECS: u64, K> ReadCache<T, TTL_SECS, K> {
                     kept: Mutex::new(None),
                     cleared: AtomicU64::new(0),
                     refreshing: AtomicBool::new(false),
+                    save: OnceLock::new(),
                 })
             })
             .clone()
@@ -173,6 +179,7 @@ where
             cleared: now_cleared,
             settled,
         });
+        inner.landed(&kept);
         Ok(value)
     }
 }
@@ -232,6 +239,7 @@ async fn refresh<T, K: PartialEq, E: Debug>(
         cleared,
         settled,
     });
+    inner.landed(&kept);
     drop(kept);
     // An unsettled answer is read again on the next request; announcing it would have the page
     // ask again at once, and again, for as long as the source stays down.
@@ -641,7 +649,7 @@ mod tests {
     }
 
     /// The announcements, from one channel every test shares (the sink is set once).
-    fn announced() -> broadcast::Receiver<String> {
+    pub(super) fn announced() -> broadcast::Receiver<String> {
         static TX: OnceLock<broadcast::Sender<String>> = OnceLock::new();
         let tx = TX.get_or_init(|| {
             let (tx, _) = broadcast::channel(64);
@@ -652,7 +660,7 @@ mod tests {
     }
 
     /// Wait for `name`'s next `ready`, skipping other tests' announcements.
-    async fn landed(rx: &mut broadcast::Receiver<String>, name: &str) {
+    pub(super) async fn landed(rx: &mut broadcast::Receiver<String>, name: &str) {
         while !is_ready(&rx.recv().await.unwrap(), name) {}
     }
 
