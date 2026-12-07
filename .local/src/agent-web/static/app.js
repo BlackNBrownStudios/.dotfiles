@@ -134,7 +134,7 @@ async function load() {
   const a = st.sel, still = () => st.sel === a && st.view === "transcript";
   let page;
   try { page = await api(`/api/transcript?t=${encodeURIComponent(a.target)}`); }
-  catch (e) { if (still()) $("scroll").innerHTML = `<div class="empty">${esc(e.message)}</div>`; return; }
+  catch (e) { if (still()) $("scroll").innerHTML = errPanel(e.message, { card: true }); return; }
   if (!still()) return;
   st.start = page.start; st.end = page.end;
   convoReset();
@@ -582,8 +582,9 @@ for (const n of TAB_NAMES) $("tab-" + n).onclick = () => setTab(n);
 
 // The live line beside the dot, the worst of: the event stream is down (since when, and a Retry),
 // the page is catching up after a drop or a hidden spell, or the server could not watch some
-// paths (the user's inotify limit, usually; it retries). Nothing to say hides it.
-const conn = { open: false, down: 0, catching: false, retrying: false, off: [], html: "" };
+// paths (the user's inotify limit, usually; it retries). Nothing to say hides it. `lost` is why the
+// last frame was not read, said while the page catches up from it.
+const conn = { open: false, down: 0, catching: false, retrying: false, off: [], html: "", lost: "" };
 function showConn() {
   const off = conn.off, el = $("live-off");
   $("conn").classList.toggle("live", conn.open && !conn.down);
@@ -593,7 +594,7 @@ function showConn() {
   el.hidden = !conn.down && !conn.catching && !off.length;
   el.title = conn.down ? "" : off.join("\n");
   const html = conn.down ? `offline since ${clock(conn.down)} <button class="btn sm" id="live-retry"${conn.retrying ? " disabled>Retrying" : ">Retry"}</button>`
-    : conn.catching ? "catching up"
+    : conn.catching ? (conn.lost ? `update not read (${esc(conn.lost)}), catching up` : "catching up")
     : off.length ? "live updates off, reload to refresh" : "";
   // Only a change redraws, so an event landing mid-click never swaps the Retry button out.
   if (html !== conn.html) el.innerHTML = conn.html = html;
@@ -606,7 +607,7 @@ function showLive(ev) {
 function catchUp(read) {
   conn.catching = true;
   showConn();
-  Promise.resolve(read).then(() => { conn.catching = false; showConn(); });
+  Promise.resolve(read).then(() => { conn.catching = false; conn.lost = ""; showConn(); });
 }
 
 // Returns the sessions read the event started, if any, which a catch-up waits on.
@@ -666,10 +667,15 @@ function connect() {
     drawnCheck();
   };
   es.onerror = () => { Object.assign(conn, { down: conn.down || Date.now(), retrying: false }); showConn(); };
+  // A frame that does not parse is an event lost: the line says so and the page reads everything
+  // again, as after a drop, rather than throw and miss it without a word.
   es.onmessage = (m) => {
-    const ev = JSON.parse(m.data);
+    let ev;
+    try { ev = JSON.parse(m.data); } catch (e) { ev = { lost: e.message }; }
     if (ev.kind === "live") { showLive(ev); return; }
     if (document.hidden) { behind = true; return; }
+    // A frame that did not parse: say so, and read everything again in place of what it carried.
+    if (ev.lost) { conn.lost = ev.lost; catchUp(dispatch({ kind: "resync" })); return; }
     dispatch(ev);
   };
 }

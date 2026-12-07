@@ -207,7 +207,7 @@ function settingsRender() {
   if (!el || st.tab !== "settings") return;
   const f = settingsFocus();
   const reg = (draw) => (!sset.data ? readPanel(sset.err, "Reading the settings...")
-    : (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)) + (sset.err ? errPanel(sset.err, { card: true }) : ""));
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
     projects: () => innerWrap("settings", "set-projects", reg((d) => settingsProjects(d.projects))),

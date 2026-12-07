@@ -18,18 +18,17 @@ const intakeHourOf = (at) => { const d = new Date(at * 1000); return `${String(d
 
 // Newest hour first; the head row sums the hours shown.
 function intakeHours() {
-  if (fin.err) return errPanel(fin.err, { card: true });
-  if (!fin.hours) return readPanel(null, "Reading the intake record...");
+  if (!fin.hours) return readPanel(fin.err, "Reading the intake record...");
   const cols = ["came_in", "admitted", "refused", "started", "done"];
   const sum = Object.fromEntries(cols.map((c) => [c, fin.hours.hours.reduce((n, h) => n + h[c], 0)]));
   const cell = (h, c) => `<td class="n${c === "refused" && h[c] ? " warn" : h[c] ? "" : " muted"}">${h[c]}</td>`;
   const rows = fin.hours.hours.map((h) => `<tr><td class="n">${intakeHourOf(h.at)}</td>${cols.map((c) => cell(h, c)).join("")}</tr>`).join("");
   const n = fin.hours.hours.length;
-  return secHead("", `Last ${n} hours`, `${sum.came_in} in, ${sum.done} done`, sum.refused ? "warn" : "", "h3") +
+  return stalePanel(fin.err) + secHead("", `Last ${n} hours`, `${sum.came_in} in, ${sum.done} done`, sum.refused ? "warn" : "", "h3") +
     tblPanel(`<tr><th data-role="lead">hour</th><th title="new lines: captured in the outbox or filed as a row">came in</th>` +
     `<th title="new agent rows the gate let onto a board">admitted</th><th title="turned away by a full board or its pause">refused</th>` +
     `<th title="dispatch started a session on it">started</th><th title="its row done or its PR merged">done</th></tr>`, rows, "", {
-      lead: (fin.hours.errors || []).map((e) => errPanel(e)).join(""),
+      lead: errPanels(fin.hours.errors),
       tail: `<div class="muted fold">Each line counts once per column, in the hour it first did that. Every line: <a href="${hrefTo("section", "log/intake")}">Log, Intake</a>.</div>`,
     });
 }
@@ -59,7 +58,7 @@ function intakeGates(d) {
 
 function intakeInner() {
   const gates = !sset.data ? readPanel(sset.err, "Reading the settings...")
-    : (sset.data.error ? errPanel(sset.data.error, { card: true }) : intakeGates(sset.data)) + (sset.err ? errPanel(sset.err, { card: true }) : "");
+    : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : intakeGates(sset.data));
   return intakeHours() + gates;
 }
 
