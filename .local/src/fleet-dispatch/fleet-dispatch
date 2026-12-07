@@ -59,7 +59,7 @@
 #   fleet-dispatch record-end SLUG H SID...   item-end, written to the item's end_reason: the canary tail's one classification, which canary score reads
 #   fleet-dispatch canary-close SLUG [--no-start OUT]  the canary tail's close: the item done by the oracle verdict (failed on a fail, else ok), queued again once when its run ended outside the model (timeout, provider), or cancelled with OUT when its canary start failed
 #   fleet-dispatch run-log H SID...   the lines of this machine's H opencode log that the run claiming those ids wrote (canary score keeps them beside its log)
-#   (run, kick, reap, start, fill, promote, pull-after, exits and route do nothing on a machine that does not hold the fleet lease: lease_guard)
+#   (run, kick, reap, start, fill, promote, pull-after and route do nothing on a machine that does not hold the fleet lease: lease_guard)
 #   fleet-dispatch record [--here]   keep each world's pane record, then (on the lease holder) each fleet worker's, and take their events into this chain record (worker_records); page when a world's server died
 #   fleet-dispatch restore [--server S] [--dry-run] [--here] [--defer]  reopen a lost server's conversations as windows, here and (on the lease holder) on each fleet worker; one a queue item prompts wakes in a batch of the wake budget (wake-pace.sh), the rest under the `restore` hold; --defer hands the walk to fleet-restore.service and returns at once
 #
