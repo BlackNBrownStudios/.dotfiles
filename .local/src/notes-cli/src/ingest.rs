@@ -31,9 +31,10 @@ pub struct Event {
     pub lane: String,
     /// The line's words.
     pub text: String,
-    /// The join key of an intake event: the line's words folded ([`agent_core::lines::fold_line`]),
-    /// stamped once on write ([`append`]), so a capture, its move and its filing join by one field
-    /// before the line has a row id. [`Event::line_key`] reads it.
+    /// The join key of an intake or row-write event ([`Event::is_intake`]): the line's words folded
+    /// ([`agent_core::lines::fold_line`]), stamped once on write ([`append`]), so a capture, its
+    /// move and its filing join by one field before the line has a row id. Chain steps join by row
+    /// id or item and carry none. [`Event::line_key`] reads it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
     /// The row id it was filed as, or the open row it joined.
@@ -235,11 +236,11 @@ pub fn record_splits(p: &Profile, from: &str, lists: &[(String, usize)]) {
 }
 
 /// Append `ev` to the JSONL file `path` as one line, making its directory, and return the file's size
-/// after. One write, so two sessions appending at once cannot interleave within a line. An intake
-/// event with no [`Event::key`] has it stamped here, so every writer's events carry it.
+/// after. One write, so two sessions appending at once cannot interleave within a line. An intake or
+/// row-write event with no [`Event::key`] has it stamped here, so every writer's events carry it.
 pub(crate) fn append(path: &std::path::Path, ev: &Event) -> std::io::Result<u64> {
     let keyed;
-    let ev = if ev.key.is_none() && ev.stage.as_deref().is_none_or(|s| s == "intake") {
+    let ev = if ev.key.is_none() && ev.is_intake() {
         keyed = Event {
             key: Some(agent_core::lines::fold_line(&ev.text)),
             ..ev.clone()
@@ -960,7 +961,7 @@ mod tests {
     }
 
     #[test]
-    fn a_capture_its_move_and_its_filing_share_one_key_and_a_chain_step_has_none() {
+    fn a_capture_its_move_its_filing_and_a_row_write_share_one_key_and_a_chain_step_has_none() {
         let dir = std::env::temp_dir().join(format!("ingest-key-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         let p = crate::config::test_profile(dir.to_str().unwrap());
@@ -982,6 +983,14 @@ mod tests {
         record(
             &p,
             &Event {
+                id: Some("ar-1".into()),
+                stage: Some("backlog".into()),
+                ..Event::new("refused", "ar", "", "Fix the flaky test")
+            },
+        );
+        record(
+            &p,
+            &Event {
                 stage: Some("queue".into()),
                 ..Event::new("item-added", "ar", "running", "fix the flaky test")
             },
@@ -994,11 +1003,12 @@ mod tests {
                 Some("fix the flaky test"),
                 Some("fix the flaky test"),
                 Some("fix the flaky test"),
+                Some("fix the flaky test"),
                 None
             ]
         );
         assert_eq!(
-            evs[3].line_key(),
+            evs[4].line_key(),
             "fix the flaky test",
             "an unkeyed event folds its text"
         );
