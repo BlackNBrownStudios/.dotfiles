@@ -302,16 +302,18 @@ exits_pass() {
 # (promote, its slug the row id: the row stays on the board, started, and the item's session splits it into rows S or
 # M with a brief, or rewrites it so in place when an open row gates #after/ on it, since a split drops the id that
 # gate reads, ar-1380), `sheet` puts it on its board's one open decision sheet (sheet_join, recommended sheet, the
-# capability the judge named kept on its line), `gate` tags it with the gate its waits skip named, `link` links an
-# open item's story row to that item (agent-queue link, ar-7563), and `project` puts every such row of a project
-# dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no ask of
-# its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
+# capability the judge named kept on its line), `gate` tags it with the gate its waits skip named, `ungate` takes off
+# each #after/ on a row dropped or never filed, so the judge reads the row again, or, where the dropped row's work moved
+# to open rows, gates it on those instead, as reap's follow_moved_gates does (moved_copy; plan mighty-dawn P13, ar-7842),
+# `link` links an open item's story row to that item (agent-queue link, ar-7563), and `project` puts every row of a
+# project dispatch does not list on one line of its board's sheet (project_join, plan mighty-dawn P14). It posts no
+# ask of its own per row: a start-or-drop ask per row held every start of a pass and let the judge of asks drop rows (2026-12-06). A row the board no longer has open on the agent lane is left. At most
 # DISPATCH_EXIT_MAX moves a run (0 is no cap). --dry-run prints `<move> TAB <project> TAB <id> TAB <why>` per row and
 # moves nothing.
 route_rows() {
-  local dry='' board rows mv prof p id gate cap item gated why raw rec moved=0 k
-  local -a ids
-  local -A sheet_of=() proj_ids=() proj_why=()
+  local dry='' board rows mv prof p id gate cap item gated why raw rec g c to end dead_json copy_json moved=0 k
+  local -a untag dead_ids ids
+  local -A sheet_of=() copy_of=() proj_ids=() proj_why=()
   [ "${2:-}" != --dry-run ] || dry=1
   board=$(notes board --json 2>/dev/null) || { say "route: notes board --json failed"; return 1; }
   # raw last: read hands it the rest of the line; no field is empty, since read folds an empty one into its neighbour
@@ -320,7 +322,7 @@ route_rows() {
       | map({key: "\(.project)\t\(.id)", value: .}) | from_entries) as $by
     | ([$b[0].rows[]? | select(.state == "open" or .state == "doing") | (.tags_cased // .tags // [])[] | select(startswith("after/"))
         | {key: .[6:], value: true}] | from_entries) as $gated
-    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
+    | .rows[]? | select((.live | not) and (.move // "" | IN("shape", "sheet", "gate", "ungate", "link", "project"))) | $by["\(.project)\t\(.key)"] as $row
     | select($row != null)
     | [.move, (if ($row.profile // "") == "" then "-" else $row.profile end), .project, .key, (.gate // "-"),
        (if (.cap // "") == "" then "-" else .cap end), (.item // "-"), (if $gated[.key] then "1" else "-" end),
@@ -343,6 +345,16 @@ route_rows() {
           { say "route: $p $id did not join its board's decision sheet"; continue; } ;;
       gate)
         np "$prof" ptask "$p" --agent tag --add "$gate" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not gate $p $id #$gate"; continue; } ;;
+      ungate)
+        untag=() copy_of=() dead_json='' copy_json=''
+        read -ra dead_ids <<<"${gate//after\//}"
+        moved_copies_load "${dead_ids[@]}" || { say "route: could not read where the rows $p $id waits on went"; continue; }
+        for g in $gate; do
+          moved_copy "${g#after/}" "$id"
+          untag+=(--remove "$g")
+          for c in $to; do untag+=(--add "after/$c"); done
+        done
+        np "$prof" ptask "$p" --agent tag "${untag[@]}" "$id" </dev/null >/dev/null 2>&1 || { say "route: could not retag $p $id (${untag[*]})"; continue; } ;;
       link)
         agent-queue link "$item" "$p:$id" "profile=$prof" </dev/null >/dev/null 2>&1 ||
           { say "route: $p agent row $id names queue item $item, which has no row, but would not link"; continue; } ;;

@@ -216,8 +216,9 @@ starved_side() {
 
 # stuck_rows -> one `<id> (<project>, <state>): <why>` line per open agent row the last pass's row-state record
 # ($ROW_STATE, row_state_write) reads as unowned and that nothing will move: a row behind a gate `agent-queue gate`
-# calls dead (load_gates: an #after/ on a row dropped or never filed, an #ask/ cancelled, gone or answered with another
-# option), which nothing promotes, and a row carrying a move that was unowned in the record before ($ROW_STATE_PREV)
+# calls dead (load_gates: an #ask/ cancelled, gone or answered with another option, an #after/ whose why names the gate
+# it should be), which nothing promotes, and a row carrying a move (an #after/ on a row dropped or never filed is
+# route's ungate) that was unowned in the record before ($ROW_STATE_PREV)
 # too, when route had room to take every move of that record (no promote hold, and no more moves than
 # DISPATCH_EXIT_MAX), so it tried and did not move it. A backlog route drains over several passes is not a trip, nor is
 # a row no route moves (no worker, a project dispatch does not list): that is the row-state report's. Nothing with no
@@ -399,13 +400,15 @@ cmd_requested_stalled() {
 # run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $unl (unlisted_projects), $profs the profiles read,
 # $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
 # agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started, parent,
-# project off, a row of a project dispatch does not list (unlisted: its project's sheet line), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
+# project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
+# agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
+# plan mighty-dawn P13, ar-7842), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
 # human-merge, the judge's skip where it names the sheet or a gate, a kind off, shaping, waits (a gate or a scope
 # hold), human (a failed-run hold), the judge's other skips and ready; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, project, gate or link) and reads not live until it has moved; a shaping or sheet row that is an open
+# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
 # item's unlinked story row (its last `item: <slug>` line, $story) is linked to it in place (story, ar-7563). A row
 # fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
 # gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
@@ -462,6 +465,7 @@ def row_state:
       elif (.t | startswith("hold/row-")) then "#\(.t) holds this one row, and no ask puts it to the human"
       elif (.t | startswith("rbw/")) and ($aw[.t | split("/") | last] | not) then "#\(.t) has no open ask for the human to add it"
       else empty end] as $bad
+  | [$open[] | select(.st == "dead" and (.t | startswith("after/")) and (.why | test(": that row was dropped, |: no board row has that id$"))) | .t] as $ungate
   | def gated_state:
       (if any($open[]; .t | test("^(ask|rbw|hold/row-)")) then human(true; "") else st("waits"; "the clearer of its gate"; true; "") end)
       + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
@@ -482,6 +486,8 @@ def row_state:
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
     elif $r == null and $unl[.project] != null then unlisted("dispatch does not list project \(.project): \($unl[.project])")
     elif $r == null then st("none"; "none"; false; "dispatch does not list it, though it lists its project")
+    elif ($ungate | length) > 0 then
+      st("waits"; "the judge, by route"; false; "\($ungate | map("#\(.)") | join(", ")) waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
     elif ($shape | length) > 0 and any($open[]; .t | startswith("ask/")) then
       human(($bad | length) == 0; if ($bad | length) > 0 then $bad | join("; ")
         else "needs shaping (\($shape | join(", "))), which its open ask decides: \([$open[] | "#\(.t)"] | join(", "))" end)
