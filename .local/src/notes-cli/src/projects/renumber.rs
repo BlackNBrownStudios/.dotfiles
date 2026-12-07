@@ -22,10 +22,10 @@ pub(super) fn numbered(
     name: &str,
     content: String,
     cur: V,
-    ix: crate::epics::Index,
     how: (Option<Bump>, Option<&str>, bool, Option<V>),
 ) -> Result<Numbered> {
     let (level, next_at, renumber, tag) = how;
+    let ix = crate::epics::Index::of(dir, Some(cur));
     let named = level.is_some() || next_at.is_some() || renumber || tag.is_some();
     let (cut, feature) = if named {
         (cur, None)

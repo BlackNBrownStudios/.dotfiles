@@ -656,15 +656,8 @@ pub fn release(
         refuse_unplanned_rolls(t, cur, level.is_some() || next_at.is_some() || carry)?;
         return record_unplanned_tag(log, &dir, name, &content, t, cur);
     }
-    let ix = crate::epics::Index::of(&dir, Some(cur));
-    let how = (level, next_at, renumber, tag);
-    let Numbered {
-        content,
-        cur,
-        next,
-        ix,
-        renumbered,
-    } = numbered(&dir, name, content, cur, ix, how)?;
+    let n = numbered(&dir, name, content, cur, (level, next_at, renumber, tag))?;
+    let (content, cur, next, ix) = (n.content, n.cur, n.next, n.ix);
     // The note's name: the tag that shipped the version, else the version itself.
     let shipped = tag.unwrap_or(cur);
     let today = chrono::Local::now().date_naive();
@@ -693,7 +686,7 @@ pub fn release(
 
     // 2. the freeze
     let (frozen, append) = frozen_note_path(&dir, shipped, carry)?;
-    renumbered.map(|r| r.apply(&sheet)).transpose()?;
+    n.renumbered.map(|r| r.apply(&sheet)).transpose()?;
     // The window's score, read under the version's own number before anything below moves a row.
     let score = crate::window::scored(&dir, cur, &ix, today, promised)?;
     // Rows an earlier tag shipped go to that tag's version, notes first: a failure before the
