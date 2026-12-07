@@ -22,7 +22,22 @@ use hub_core::tasks::{self, Feed, Row, Verb, Write};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
+use crate::cache::{off, ReadCache};
 use crate::{bad, ApiResult, Shared};
+
+/// The board feed Home and the cards draw, kept this long: `notes board` pushes no event, so this
+/// bounds how stale it reads, and a write through this server clears it (`wrote`). Home read it
+/// again on every sessions, asks and watch event, and on the lease holder it took 1.3 s of
+/// Home's 2.9 s average refresh (2553 slow ones in 7 days, agent-web-bug-bash-1207).
+// mechanism: the staleness bound Home already had for the board, no operator choice
+const KEPT_SECS: u64 = 30;
+pub static KEPT: ReadCache<Result<Feed, String>, KEPT_SECS> = ReadCache::new("board");
+
+/// The kept board feed; a failed read is answered and read again on the next request.
+pub async fn kept() -> Result<std::sync::Arc<Result<Feed, String>>, String> {
+    KEPT.get_if((), off(|| tasks::feed(&System)), Result::is_ok)
+        .await
+}
 
 /// Whose rows (`scope=<profile>/<project>`, blank for every project) and the table view over
 /// them (`q`, `s`, `sort`, `dir`, `pg`, as hub_core::table reads them).

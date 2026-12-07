@@ -162,7 +162,7 @@ const AGENTS_KINDS: [&str; 3] = ["sessions", "watch", "asks"];
 const AGENTS_SECS: u64 = 15;
 /// Home's own sources (`HomeParts`); the queue and infra parts are their own caches.
 const HOME_KINDS: [&str; 4] = ["watch", "sessions", "asks", "proposals"];
-/// The board (`notes board`) pushes no event, so Home's parts are not kept past this.
+/// The fleet state's sessions move without an event too, so Home's parts are not kept past this.
 const HOME_SECS: u64 = 30;
 /// The Watch tab's sources: the fleet state and shepherd log (`classify`), and asks.
 const WATCH_KINDS: [&str; 2] = ["watch", "asks"];
@@ -483,6 +483,7 @@ async fn wrote(State(s): State<Shared>, req: Request, next: Next) -> Response {
         s.home.clear();
         s.watch.clear();
         projects::GATHERED.clear();
+        board::KEPT.clear();
     }
     res
 }
@@ -1001,18 +1002,20 @@ async fn home_read(s: &Shared) -> Result<Home, String> {
 async fn home_inputs(
     s: Shared,
 ) -> Result<(Home, serde_json::Value, hub_core::queue::Queue), String> {
-    let (infra, queue, parts) = tokio::join!(
+    let (infra, queue, parts, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
-        s.home.get((), HomeParts::read)
+        s.home.get((), HomeParts::read),
+        board::kept()
     );
     let p = parts?;
+    let feed = feed?;
     // The build walks every row of the state, board and queue: off the async workers.
     cache::off(move || {
         let mut home = hub_core::home::build(
             Some(&p.state),
             Some(&queue),
-            Some(&p.board),
+            Some(&*feed),
             Some(&infra),
             hub_core::jobs::now(),
         );
@@ -1022,12 +1025,11 @@ async fn home_inputs(
     .await
 }
 
-/// Home's reads that no other tab keeps: the fleet state with its live asks, the board and the
-/// open proposals. `home_read` joins them with the queue and infra caches on each request, so
+/// Home's reads that no other tab keeps: the fleet state with its live asks and the open
+/// proposals. `home_read` joins them with the queue, infra and board caches on each request, so
 /// Home is as fresh as the freshest of them and never caches another cache.
 struct HomeParts {
     state: serde_json::Value,
-    board: Result<hub_core::tasks::Feed, String>,
     open: Result<Vec<hub_core::proposals::Proposal>, String>,
 }
 
@@ -1035,7 +1037,6 @@ impl HomeParts {
     fn read() -> Self {
         HomeParts {
             state: boards::state(&boards::fleet_state(), &actions::System),
-            board: hub_core::tasks::feed(&actions::System),
             open: hub_core::proposals::read(&actions::System),
         }
     }

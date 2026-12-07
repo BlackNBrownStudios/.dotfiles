@@ -5,7 +5,7 @@
 //! grid, one card per tab and Done today, ten readers). It is its own read beside `/api/home`
 //! because it adds a Home build (`home_read`, the build `/api/home` and the badge each run) and
 //! the projects gather, and Home's Needs you table must not wait on them. The Board card maps the
-//! board Home itself keeps (`HomeParts`), so the grid adds no `notes board` read.
+//! board Home itself keeps (`board::KEPT`), so the grid adds no `notes board` read.
 
 use axum::extract::State;
 use axum::Json;
@@ -13,6 +13,9 @@ use hub_core::cards::{self, Card};
 use hub_core::projects;
 use hub_core::releases::{self, Releases};
 use hub_core::session_actions::System;
+
+use hub_core::tasks::Feed;
+use std::sync::Arc;
 
 use crate::cache::{off, ReadCache};
 use crate::Shared;
@@ -29,21 +32,26 @@ fn got<T: ?Sized, P: std::ops::Deref<Target = T>>(r: &Result<P, String>) -> card
 /// Home's cards, reading only what they take: Home's read for Needs you, the board Home keeps and
 /// the projects gather. Every other site's reader is the Overview's and the widget's (`read`).
 pub async fn get(State(s): State<Shared>) -> Json<Vec<Card>> {
-    let (home, parts, projects) = tokio::join!(
+    let (home, feed, projects) = tokio::join!(
         crate::home_read(&s),
-        s.home.get((), crate::HomeParts::read),
+        crate::board::kept(),
         crate::projects::GATHERED.get((), off(projects::gather)),
     );
-    let board = match &parts {
-        Ok(p) => p.board.as_ref().map_err(String::as_str),
-        Err(e) => Err(e.as_str()),
-    };
+    let board = board(&feed);
     Json(
         page(home, board, got(&projects))
             .into_iter()
             .map(Card::drawn)
             .collect(),
     )
+}
+
+/// The kept board feed as the grid takes it: a failed read, or a feed that failed, is its error.
+fn board(r: &Result<Arc<Result<Feed, String>>, String>) -> Result<&Feed, &str> {
+    match r {
+        Ok(f) => f.as_ref().as_ref().map_err(String::as_str),
+        Err(e) => Err(e.as_str()),
+    }
 }
 
 /// Home's page cards over the reads its work cards take; a card whose read is not here would say
@@ -123,7 +131,7 @@ fn home_cards(home: Result<hub_core::home::Home, String>) -> Vec<Card> {
 
 /// The grid, a card per tab after the two Home cards.
 async fn grid(s: &Shared) -> Vec<Card> {
-    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, home) = tokio::join!(
+    let (infra, mut queue, verdict, sessions, alerts, costs, schedules, projects, feed) = tokio::join!(
         s.infra.infra(),
         s.queue.queue(),
         crate::queue::verdict(),
@@ -132,12 +140,9 @@ async fn grid(s: &Shared) -> Vec<Card> {
         crate::costs::read(),
         s.schedules.read(&s.alerts),
         crate::projects::GATHERED.get((), off(projects::gather)),
-        s.home.get((), crate::HomeParts::read),
+        crate::board::kept(),
     );
-    let board = match &home {
-        Ok(p) => p.board.as_ref().map_err(String::as_str),
-        Err(e) => Err(e.as_str()),
-    };
+    let board = board(&feed);
     // The Queue card's Flow rows and room parts.
     queue.verdict = Some(verdict);
     let items = queue.items.clone();
