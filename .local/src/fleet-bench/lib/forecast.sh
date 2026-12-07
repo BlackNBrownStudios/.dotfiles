@@ -367,6 +367,17 @@ epics_read_forecast() {
   printf '%s\n' "${fc:-null}"
 }
 
+# epics_json's keyed lookups, made once and not scanned per epic or per item: a scan per epic of every row and
+# plan, and of every plan per active item, was most of the 1.3 s join over 335 epics and 655 plans (ar-7871).
+# by_epic: rows or plans in -> {<epic>: [them]}; plan_files: plans in -> the set of their file names;
+# unlinked_plans($plans; $PB): active items in -> the plans they name that no read plan is
+EPICS_JQ='
+def by_epic: reduce (.[] | select(.epic != null)) as $x ({}; .[$x.epic] += [$x]);
+def plan_files: map({key: (.file | split("/") | last), value: true}) | from_entries;
+def unlinked_plans($plans; $PB): map(select((.plan // "") != "") | . as $i
+  | select(($PB[.plan | split("/") | last] | not) and all($plans[]; . as $pl | $i | names_plan($pl.file) | not)) | .plan) | unique;
+'
+
 # epics_json <now> [project] -> one object: per project (only the named one when given) its flow counts, unlinked lists, ETA accuracy and
 # epics; per epic its brief, plans and phases, leaf rows, items, PRs, the derived step, an ETA
 # for open work, the newest frozen baseline, on track or behind, and its score once landed.
@@ -407,7 +418,7 @@ epics_json() {
   jq -cn --argjson t "$t" --slurpfile pj <(printf '%s\n' "$pj") --slurpfile items <(printf '%s\n' "$items") \
      --slurpfile plans <(printf '%s\n' "$plans") \
      --slurpfile fc <(printf '%s\n' "${fc:-null}") --slurpfile map "$map" --slurpfile base <(cat "$EPIC_BASELINES" 2>/dev/null) \
-     --slurpfile sc <(epic_scores) "${CAL_ARGS[@]}" "$JQ_LIB$PLAN_ITEMS_JQ"'
+     --slurpfile sc <(epic_scores) "${CAL_ARGS[@]}" "$JQ_LIB$PLAN_ITEMS_JQ$EPICS_JQ"'
     ($map[0] // {}) as $map | $pj[0] as $pj | $items[0] as $items | $plans[0] as $plans
     | $fc[0] as $fc
     | ($base | group_by([.project, .epic]) | map({key: "\(.[0].project)/\(.[0].epic)",
@@ -416,10 +427,7 @@ epics_json() {
     | ($sc | accuracy($minn; $lo; $hi) | INDEX(.basis)) as $acc
     | ($items | map(select((.row // "") | test(":"))) | group_by(.row) | map({key: .[0].row, value: .}) | from_entries) as $byrow
     | ($items | map(select(.state != "done"))) as $act
-    # keyed once, not scanned per epic or per item: a scan per epic of every row and plan, and of every
-    # plan per active item, was most of the 1.3 s join over 335 epics and 655 plans (ar-7871)
-    | (reduce $plans[] as $pl ({}; .[$pl.epic] += [$pl])) as $PE
-    | ($plans | map({key: (.file | split("/") | last), value: true}) | from_entries) as $PB
+    | ($plans | by_epic) as $PE | ($plans | plan_files) as $PB
     | {made_epoch: $t, made_at: ($t | iso),
        projects: [$pj[] | . as $P
       | ([$P.rm[].epics[]] | unique_by(.id) | map(. + {state: "open"})) as $open
@@ -430,8 +438,7 @@ epics_json() {
       # a leaf climbs its #of/ links to the epic above it, three levels at most (story, subtask)
       | def up($id; $n): ($R[$id].parent // "") as $p
           | if $p == "" then null elif $E[$p] then $p elif $n > 0 then up($p; $n - 1) else null end;
-      ($rows | map(. + {epic: up(.id; 2)})) as $lv
-      | (reduce ($lv[] | select(.epic != null)) as $r ({}; .[$r.epic] += [$r])) as $LV
+      ($rows | map(. + {epic: up(.id; 2)})) as $lv | ($lv | by_epic) as $LV
       | (($map.trackers // {})[$P.name].repo // $P.name) as $repo
       | (if $fc == null then null else ($fc.pace.repos[$repo] // $fc.pace.fleet) end) as $pace
       | [($open + $closed)[] | . as $e | "\($P.name)/\($e.id)" as $k
@@ -480,9 +487,7 @@ epics_json() {
                 rows: ($lv | map(select(.epic != null)) | length),
                 landed: ($eps | map(select(.step == "landed")) | length), verified: ($eps | map(select(.step == "verified")) | length)},
          unlinked: {rows: ($lv | map(select(.epic == null and .state != "done") | .id)),
-                    plans: ($act | map(select(.project == $P.name and (.plan // "") != "") | . as $i
-                                        | select($PB[.plan | split("/") | last] | not)
-                                        | select(all($plans[]; . as $pl | $i | names_plan($pl.file) | not)) | .plan) | unique)},
+                    plans: ($act | map(select(.project == $P.name)) | unlinked_plans($plans; $PB))},
          accuracy: {scored: ($ps | length), median_ratio: ($ps | map(.ratio) | median),
                     on_time: ($ps | map(select(.verdict == "ahead")) | length), within_slow: ($ps | map(select(.within_slow)) | length)},
          epics: $eps}]}'
