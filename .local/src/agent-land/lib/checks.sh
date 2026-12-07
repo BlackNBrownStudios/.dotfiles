@@ -178,6 +178,17 @@ checks_by_conclusion() {
   esac
 }
 
+# land_waited: the seconds this landing has run; fails, saying why, when AGENT_LAND_CLOCK names no file
+# holding a number. That file stands in for the clock in a test: a stub cannot move agent-land's SECONDS,
+# and a stub's sleep meant to outlast a window loses to a loaded runner's slow start.
+land_waited() {
+  local t
+  [ -n "${AGENT_LAND_CLOCK:-}" ] || { echo $((SECONDS - LAND_T0)); return 0; }
+  t="$(cat -- "$AGENT_LAND_CLOCK" 2>/dev/null)"
+  [[ "$t" =~ ^[0-9]+$ ]] || { echo "agent-land: AGENT_LAND_CLOCK $AGENT_LAND_CLOCK holds no seconds" >&2; return 1; }
+  echo "$t"
+}
+
 # wait_handoff: a dispatched session's wait on checks must not outlast the prompt cache TTL (1h), or its
 # next call rewrites the whole context (telemetry lever 1, ar-6496). After HANDOFF_AFTER s of this
 # landing, the item is handed off to review awaiting the PR (agent-queue handoff --await) with a note
@@ -186,17 +197,12 @@ checks_by_conclusion() {
 # item and one agent-queue refuses (not running, AGENT_HANDOFF_MAX spent, a dirty tree) keep waiting;
 # a refusal sets handoff_off, so it is asked once. An outage wait keeps waiting too: own_parked_pr starts a
 # lander only once checks finish, and a PR with no run coming would sit in review (outage_wait).
-# land_waited: the seconds this landing has run. AGENT_LAND_CLOCK, a file holding that number, stands in for
-# the clock in a test: a stub cannot move agent-land's SECONDS, and a sleep that should outlast a window
-# lost to a loaded runner's slow start (agent_land_outage.bats, PR #4866's run 47881893288).
-land_waited() {
-  if [ -n "${AGENT_LAND_CLOCK:-}" ]; then cat -- "$AGENT_LAND_CLOCK"; else echo $((SECONDS - LAND_T0)); fi
-}
-
 wait_handoff() {
   [ "$HANDOFF_AFTER" -gt 0 ] && [ "${handoff_off:-0}" -eq 0 ] && [ "$dry" -eq 0 ] && [ -n "$item" ] && [ "${AGENT_QUEUE_ITEM:-}" = "$item" ] || return 0
   [ -z "$outage_open" ] || return 0
-  [ "$(land_waited)" -ge "$HANDOFF_AFTER" ] || return 0
+  local waited
+  waited="$(land_waited)" || exit 2
+  [ "$waited" -ge "$HANDOFF_AFTER" ] || return 0
   local note out
   note="$(store_dir handoffs --write)" || { handoff_off=1; echo "wait: not handed off (no handoffs store, store_dir says why above), waiting on" >&2; return 0; }
   note="$note/$item-land-${pr_ref//[\/#]/-}.md"
@@ -207,7 +213,7 @@ wait_handoff() {
     return 0
   }
   echo "$out"
-  echo "agent-land: waited $(land_waited)s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
+  echo "agent-land: waited ${waited}s on #$pr's checks, past the cache TTL: $item is handed off, end this session now (/wind-down, not auto)" >&2
   exit 6
 }
 

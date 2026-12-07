@@ -141,7 +141,7 @@ no_checks_then() {
   handoff_stub 0
   no_checks_then 4 green
   printf '%s\n' "$INCIDENT" "$INCIDENT" >"$NOTES_FIXTURE/provider.seq"
-  # the land's clock (AGENT_LAND_CLOCK) reads 0 up to the first incident read and 5 from it on, so every check
+  # the land's clock (AGENT_LAND_CLOCK) reads 0 up to the first provider-status read and 5 from it on, so every check
   # after that read is past HANDOFF_AFTER=4, however slowly a loaded runner starts the land
   echo 0 >"$NOTES_FIXTURE/clock"
   mv "$SANDBOX/bin/provider-status" "$SANDBOX/bin/provider-status.real"
@@ -152,6 +152,7 @@ no_checks_then() {
   # two incident reads held it; the re-trigger starts a run, which own_parked_pr can land
   assert_failure 6
   assert_line --partial "outage: GitHub: Actions delayed (major)"
+  assert_line --partial "waited 5s on #42's checks"
   [ "$(grep -n '^outage: closed and reopened #42' <<<"$output" | cut -d: -f1)" -lt "$(grep -n 'handed off' <<<"$output" | head -1 | cut -d: -f1)" ]
   run grep -c . "$SANDBOX/handoff.log"
   assert_output 1
