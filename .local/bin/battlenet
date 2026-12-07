@@ -17,7 +17,7 @@ CONF=${BATTLENET_CONF:-${XDG_CONFIG_HOME:-$HOME/.config}/battlenet/battlenet.con
 
 PREFIX=$HOME/Games/battlenet
 PROTONPATH=/usr/share/steam/compatibilitytools.d/proton-cachyos-slr
-GPU_FILTER="7800 XT"
+GPU_FILTER="7700 XT"
 MIN_FREE_GB=120
 UMU_RUN=umu-run
 VK32_LIB=/usr/lib32/libvulkan_radeon.so
