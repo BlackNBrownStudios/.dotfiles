@@ -65,8 +65,8 @@ Verbs
                  "<tool>, TAB, <watch>,<watch>..." for each tool of the dotfiles or the private overlay (a file in
                  either .local/bin) that a live command watch without `lease: tools` names and that is not
                  executable in ~/.local/bin here: the watches this machine cannot run if it holds `fleet`.
-                 `fleet-node ready` reads it. Empty output when every one is there; exit 1 with the reason
-                 when DIR cannot be read.
+                 `fleet-node ready` reads it. Empty output when every one is there; exit 3 when DIR does not exist,
+                 1 with the reason when it cannot be read.
   tags [DIR]     "<watch>, TAB, <part>" for each name in each manifest's `flows:` list (DIR
                  is the `watches` store by default). `fleet-bench health` joins these with the
                  watch state; an unreadable manifest tags nothing, so its parts show
@@ -550,7 +550,7 @@ def cmd_runs_here(directory):
         names = os.listdir(directory)
     except OSError as exc:
         print(f"sentinel-manifest: unreadable: {exc}", file=sys.stderr)
-        return 1
+        return 3 if isinstance(exc, FileNotFoundError) else 1
     tools = managed_tools()
     bin_dir = os.path.join(os.path.expanduser("~"), ".local", "bin")
     lacking = {}

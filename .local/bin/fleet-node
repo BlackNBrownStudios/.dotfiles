@@ -23,7 +23,7 @@
 #       still reports WORKED (razer-laptop, 2026-12-02 to 12-07: no model-lane key, so every dispatch routed to Opus).
 #       With FLEET_READY_OWNERS=1 it also reads what the holder runs from its owners: each tool the installer
 #       links (LOCAL_RUST_TOOLS), the Sentinel dead-man URL file, each tool a watch without `lease: tools`
-#       runs (sentinel-manifest runs-here) and MemAvailable over FLEET_READY_MEM_FLOOR_MB (5120). Off by default
+#       runs (sentinel-manifest runs-here) and total memory over FLEET_READY_MEM_FLOOR_MB (16384). Off by default
 #       until every lease home passes it.
 #   fleet-node files
 #       the path of each key file `ready` checks, one a line, each asked of the tool that reads it, so a play
@@ -284,10 +284,11 @@ web_needs() {
 # move the lease while a home is still being brought up to them; P4 of the plan turns it on.
 # mechanism: a rollout switch (0 or 1) that P4 deletes, not a tunable
 : "${FLEET_READY_OWNERS:=0}"
-# Room agent-web and the singleton lanes need beside the sessions, in MiB of MemAvailable. A starting
-# value: agent-web's cap (its own phase) plus about 2 GiB for Sentinel, dispatch and the lane runners.
+# Memory a lease home has in all, in MiB: agent-web's cap (its own phase), about 2 GiB for Sentinel,
+# dispatch and the lane runners, and the sessions the holder cap leaves it. A starting value, re-derived
+# with agent-web's cap.
 # mechanism: a size derived from what the holder runs, to be re-derived with agent-web's cap, not an operator choice
-: "${FLEET_READY_MEM_FLOOR_MB:=5120}"
+: "${FLEET_READY_MEM_FLOOR_MB:=16384}"
 # The file Sentinel's companion pings the off-site dead-man from (watch-companion-loop reads the same name).
 : "${SENTINEL_DEADMAN_URL_FILE:=$HOME/.config/sentinel/deadman-url}"
 
@@ -313,28 +314,36 @@ deadman_needs() {
 }
 
 # watch_needs -> one line per tool a live Sentinel watch runs here (one without `lease: tools`) that this
-# machine lacks. sentinel-manifest owns the manifests; it prints "<tool> TAB <watch>,<watch>".
+# machine lacks, or one when the watches are not here: a lease home runs the holder's watches, which reach it
+# through the agent store. sentinel-manifest owns the manifests; it prints "<tool> TAB <watch>,<watch>" and
+# exits 3 when the watches directory does not exist.
 watch_needs() {
-  local out tool watches rc=0
-  out=$("$here/sentinel-manifest" runs-here 2>&1) || rc=$?
-  if [ "$rc" -ne 0 ]; then
-    # No watches dir is a node the store has not reached: store_unreachable names that.
-    [[ "$out" == *"No such file"* ]] || echo "cannot read the Sentinel watches here: ${out%%$'\n'*}"
-    return 0
-  fi
+  local out tool watches rc=0 err
+  err=$(mktemp)
+  out=$("$here/sentinel-manifest" runs-here 2>"$err") || rc=$?
+  case "$rc" in
+    0) ;;
+    3) echo "the Sentinel watches are not here ($(head -n 1 "$err" | cut -c1-200)): the agent store has not synced them, and the holder runs them all" ;;
+    *) echo "cannot read the Sentinel watches here: $(head -n 1 "$err" | cut -c1-200)" ;;
+  esac
+  rm -f "$err"
+  [ "$rc" -eq 0 ] || return 0
   while IFS=$'\t' read -r tool watches; do
     [ -z "$tool" ] || echo "$tool is not in ~/.local/bin, and the Sentinel watches ${watches//,/, } run it here: stow the dotfiles, or mark each watch lease: tools"
   done <<<"$out"
   return 0
 }
 
-# memory_needs -> one line when MemAvailable is under the floor.
+# memory_needs -> one line when this machine's total memory is under the floor. Total, not MemAvailable:
+# the holder carries the sessions, so its available memory falls with the load the lease is meant to
+# carry, and a gate on it would hand the lease away from the busy holder and back again.
 memory_needs() {
   local kb
-  kb=$(awk '/^MemAvailable:/ {print $2}' /proc/meminfo 2>/dev/null) || kb=''
+  kb=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo 2>/dev/null) || kb=''
   [[ "$kb" =~ ^[0-9]+$ ]] || return 0
+  [[ "$FLEET_READY_MEM_FLOOR_MB" =~ ^[0-9]+$ ]] || { echo "FLEET_READY_MEM_FLOOR_MB is '$FLEET_READY_MEM_FLOOR_MB', not a number of MiB"; return 0; }
   [ "$kb" -ge $((FLEET_READY_MEM_FLOOR_MB * 1024)) ] ||
-    echo "only $((kb / 1024)) MiB of memory is available, under the $FLEET_READY_MEM_FLOOR_MB MiB agent-web and the singleton lanes need beside the sessions (FLEET_READY_MEM_FLOOR_MB)"
+    echo "this machine has $((kb / 1024)) MiB of memory, under the $FLEET_READY_MEM_FLOOR_MB MiB agent-web, the singleton lanes and the sessions need (FLEET_READY_MEM_FLOOR_MB)"
   return 0
 }
 

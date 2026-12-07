@@ -904,8 +904,8 @@ watch_cmd() {
   assert_output ''
 }
 
-@test "runs-here exits 1 when the watches directory cannot be read" {
+@test "runs-here exits 3 when the watches directory does not exist" {
   run "$SM" runs-here "$BATS_TEST_TMPDIR/none"
-  assert_failure 1
+  assert_failure 3
   assert_output --partial 'unreadable'
 }

@@ -789,7 +789,7 @@ tools_all() {
 # naming a missing tool, and the memory floor at 1 MiB. Run after lease_ready_all.
 owners_all() {
   local name
-  for name in $(sed -n '/^LOCAL_RUST_TOOLS=(/,/^)/s/^ *"\([^:"]*\):.*/\1/p' "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"); do
+  for name in $(bash -c '. "$1" >/dev/null 2>&1; printf "%s\n" "${LOCAL_RUST_TOOLS[@]%%:*}"' _ "$REPO_ROOT/.local/src/installation_scripts/base_functions.sh"); do
     printf '#!/bin/sh\nexit 0\n' >"$HOME/.local/bin/$name"
     chmod +x "$HOME/.local/bin/$name"
   done
@@ -851,10 +851,22 @@ owners_all() {
   assert_output ''
 }
 
-@test "memory under the floor is a need, and peers reads the home not ready" {
+@test "total memory under the floor is a need, and a floor that is no number is named, not a crash" {
   lease_ready_all
   owners_all
   FLEET_READY_MEM_FLOOR_MB=999999999 run "$FLEET_NODE" ready
   assert_failure 1
-  assert_output --partial 'MiB of memory is available, under the 999999999 MiB'
+  assert_output --partial 'MiB of memory, under the 999999999 MiB'
+  FLEET_READY_MEM_FLOOR_MB=5G run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial "FLEET_READY_MEM_FLOOR_MB is '5G', not a number of MiB"
+}
+
+@test "a home with no Sentinel watches store is a need, not a pass" {
+  lease_ready_all
+  owners_all
+  rmdir "$HOME/.agent/watches"
+  run "$FLEET_NODE" ready
+  assert_failure 1
+  assert_output --partial 'the Sentinel watches are not here'
 }
