@@ -46,3 +46,21 @@ written() { printf 'filed feat(menu): menus\n  - [ ] feat(menu): menus #size/s <
   run cat "$LOG/said"
   assert_output --partial 'lv-9 not linked to item menus (agent-queue: no item: menus): agent-queue link menus level:lv-9 profile=bnb'
 }
+
+# ar-7957: a line filed with #from/<slug> is what a returned row gated #outbox/<slug> waits on.
+@test "a filed line with a #from writer moves the rows gated #outbox/<writer> to #after/<its row>, on the project's profile (ar-7957)" {
+  regate_outbox level '- [ ] #agent #from/menus feat(menu): menus #size/s' lv-9
+  run cat "$LOG/aq"
+  assert_output 'outbox-filed menus level:lv-9 profile=bnb'
+}
+
+@test "a line with no #from writer or no row changes nothing, and a failed move never fails the filing (ar-7957)" {
+  regate_outbox level '- [ ] feat(menu): menus #size/s' lv-9
+  regate_outbox level '- [ ] #from/menus feat(menu): menus #size/s' ""
+  [ ! -e "$LOG/aq" ]
+  agent-queue() { echo "row lv-3 did not move" >&2; return 1; }
+  run regate_outbox level '- [ ] #from/menus feat(menu): menus' lv-9
+  assert_success
+  run cat "$LOG/said"
+  assert_output --partial 'not moved to #after/lv-9'
+}

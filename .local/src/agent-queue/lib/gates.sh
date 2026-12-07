@@ -413,6 +413,12 @@ cmd_gate() {
         *) if [ -z "$unread" ]; then st=dead why="after ${t#after/}$via: no board row has that id$(after_fix "$id")"
            else st=pending why="after ${t#after/} (notes board --json failed)"; fi ;;
       esac
+    elif [[ "$t" == outbox/?* ]]; then
+      id="${t#outbox/}"
+      if [ -z "$board" ]; then board="$(notes board --json 2>/dev/null)" || board=""; fi
+      if [ -z "$board" ]; then st=pending why="outbox $id (notes board --json failed)"
+      elif grep -qxF -- "${id,,}" < <(outbox_writers "$board"); then st=pending why="outbox $id (a follow-up from $id waits in the outbox or an inbox for triage)"
+      else st=dead why="outbox $id: no line from $id waits any more; triage filed it and rewrites this gate to #after/<its row> (agent-queue outbox-filed), or it was dropped with no row; take the tag off the row"; fi
     elif gate_queue_tag "$t"; then
       q="$GQ"
       # A tag check_tags refuses (a bad time, an ask that can never release) is dead, as a board gate (AQ_BOARD_GATE); the rest hold_for answers.
@@ -435,6 +441,38 @@ cmd_gate() {
     gate_line "$t" "$st" "$why" "$q" "$stack" ""
   done
   [ -z "$all" ] || [ "${#held[@]}" -eq 0 ] || gate_grants "$board" "${held[@]}"
+  return "$rc"
+}
+
+# outbox_writers <board json> -> the `#from/<writer>` of every line waiting in the outbox or a project's `## Inbox`
+# (the board's `.inbox.lines`, the one count of what waits untriaged), lower-cased, one a line: the writer is the
+# queue item a session's follow-up came from. The state of an #outbox/<slug> gate.
+outbox_writers() {
+  jq -r '.inbox.lines[]? | .raw // "" | [scan("(?i)(?:^|[[:space:]])#from/([A-Za-z0-9._-]+)")[]] | .[] | ascii_downcase' <<<"$1" | sort -u
+}
+
+# cmd_outbox_filed <slug> <board>:<id> [profile=<p>] -- triage filed the follow-up line `#from/<slug>` as row <id>: every
+# open row gated #outbox/<slug> (a row its session returned on that line, `return --gate outbox/<slug>`) takes
+# #after/<id> in its place, so it starts once the prerequisite's row closes. A row never waits on its own id. Prints
+# `<board>:<row> after/<id>` for each row it moved; exits 1 when one could not be moved (the gate reads dead until it is).
+cmd_outbox_filed() {
+  local usage="usage: agent-queue outbox-filed <slug> <board>:<id> [profile=<p>]"
+  local slug="${1:?$usage}" ref="${2:?$usage}" prof="" a rc=0 p l i rp
+  shift 2
+  for a in "$@"; do case "$a" in profile=?*) prof="${a#profile=}" ;; *) die "$usage" ;; esac; done
+  [[ "$ref" == ?*:?* && "$slug" =~ ^[A-Za-z0-9._-]+$ ]] || die "$usage"
+  command -v notes >/dev/null || die "outbox-filed: no notes on PATH"
+  local board; board="$(notes ${prof:+--profile "$prof"} board --json 2>/dev/null)" && [ -n "$board" ] || die "outbox-filed: notes board --json failed"
+  while IFS=$'\t' read -r p l i rp; do
+    [ -n "$i" ] && [ "$i" != "${ref#*:}" ] || continue
+    local fl=(); [ "$l" = agent ] && fl=(--agent)
+    if notes ${rp:+--profile "$rp"} ptask "$p" "${fl[@]}" tag --add "after/${ref#*:}" --remove "outbox/$slug" "$i" >/dev/null 2>&1; then
+      printf '%s:%s after/%s\n' "$p" "$i" "${ref#*:}"
+    else
+      echo "agent-queue: row $i on $p did not move from #outbox/$slug to #after/${ref#*:}: notes ${rp:+--profile $rp }ptask $p ${fl[*]} tag --add after/${ref#*:} --remove outbox/$slug $i" >&2; rc=1
+    fi
+  done < <(jq -r --arg g "outbox/${slug,,}" "$ROW_TAGS_JQ"'.rows[]? | select((.state == "open" or .state == "doing") and .id != null)
+    | select(row_tags | map(ascii_downcase) | index($g)) | "\(.project)\t\(.lane)\t\(.id)\t\(.profile // "")"' <<<"$board")
   return "$rc"
 }
 
