@@ -33,6 +33,16 @@ show() { printf '%s\n' "$3" > "$NOTES_FIXTURE/systemctl.show.$1.$2"; }
 stamp() { printf '@%s' "$((NOW - $1))"; }
 # streak <name> <n> - proof_report's count of bad passes in a row
 streak() { printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/bad_streak"; }
+# liveness_run - the probe's second pass in a row: a runner-level fault pages from its second pass
+# (LIVENESS_FAULT_STREAK), so a test of the fault line itself runs one pass, ages its count past
+# LIVENESS_PASS_GAP_S, and asserts on the next. The one-pass cases below call the probe directly.
+liveness_run() {
+  "$AGENTCTL_BIN" liveness >/dev/null 2>&1 || :
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+}
+# age_faults - move every fault_streak count to an earlier pass of the watch.
+age_faults() { find "$AGENTCTL_STATE_DIR" -name fault_streak -exec touch -d "@$((NOW - 3600))" {} +; }
 # outcome <name> <verdict> <seconds ago>
 outcome() {
   printf '%s' "$2" > "$AGENTCTL_STATE_DIR/$1/last-outcome"
@@ -42,14 +52,14 @@ outcome() {
 @test "a runner that ran after its last fire is live" {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   outcome alpha WORKED 590
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   assert_output ''
 }
 
 @test "a scheduled runner whose timer is not armed is a fault, whatever its last verdict" {
   show agentctl-alpha.timer ActiveState inactive
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'alpha: timer not armed'
 }
@@ -58,7 +68,7 @@ outcome() {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   show agentctl@alpha.service Result start-limit-hit
   outcome alpha WORKED 90000
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'alpha: timer fired'
   assert_output --partial 'result=start-limit-hit'
@@ -68,7 +78,7 @@ outcome() {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 30)"
   show agentctl@alpha.service ActiveState activating
   outcome alpha WORKED 90000
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
 }
 
@@ -78,17 +88,17 @@ outcome() {
   outcome alpha WORKED 200000
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 90000)"
   sandbox_hold_runners
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   refute_output --partial 'alpha:'
   # Negative control: released, the same day-old skipped fire is the missed run.
   sandbox_release_runners
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'alpha: timer fired'
   # This machine's hold (session-snapshot's, before a reboot) excuses it the same way.
   "$REPO_ROOT/.local/bin/agent-hold" set "runners.$(uname -n | cut -d. -f1)" --by test "reboot" >/dev/null
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
 }
 
@@ -97,10 +107,10 @@ outcome() {
   show agentctl@weekly.service Result exec-condition
   outcome weekly WORKED 700000
   show agentctl-weekly.timer LastTriggerUSec "$(stamp 3600)"
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   show agentctl-weekly.timer LastTriggerUSec "$(stamp 90000)"
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'weekly: timer fired'
   assert_output --partial 'result=exec-condition'
@@ -111,7 +121,7 @@ outcome() {
   show agentctl@alpha.service ActiveState activating
   show agentctl@alpha.service SubState auto-restart
   outcome alpha WORKED 90000
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'alpha: timer fired'
 }
@@ -124,7 +134,7 @@ outcome() {
   outcome beta FAILED 0
   streak beta 3
   outcome gamma PENDING 0
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_line 'alpha: STALLED'
   assert_line 'beta: FAILED'
@@ -139,7 +149,7 @@ outcome() {
   streak alpha 1
   outcome beta STALLED 0
   streak beta 1
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   assert_output ''
 }
@@ -147,14 +157,14 @@ outcome() {
 @test "a second bad pass in a row is a fault" {
   outcome alpha FAILED 0
   streak alpha 2
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output 'alpha: FAILED'
 }
 
 @test "a bad verdict with no streak on file pages: a writer other than proof_report fails closed" {
   outcome alpha STALLED 0
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output 'alpha: STALLED'
 }
@@ -163,7 +173,7 @@ outcome() {
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
   outcome alpha FAILED 90000
   streak alpha 1
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'alpha: timer fired'
 }
@@ -172,7 +182,7 @@ outcome() {
   runner beta 'SCHEDULE=hourly'
   outcome alpha BLOCKED 0
   outcome beta NOOP 0
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   assert_output ''
 }
@@ -181,11 +191,11 @@ outcome() {
   runner delta 'AUTOSTART=yes'
   sed -i 's/^KIND=oneshot/KIND=persistent/' "$AGENTCTL_CONF_DIR/delta.conf"
   show agentctl@delta.service ActiveState failed
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'delta: persistent runner not running'
   show agentctl@delta.service ActiveState active
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
 }
 
@@ -193,10 +203,10 @@ outcome() {
   rm "$AGENTCTL_STATE_DIR/alpha/last-outcome"
   show agentctl-alpha.timer ActiveEnterTimestamp "$(stamp 3600)"
   runner beta 'SCHEDULE=hourly'
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 60)"
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_line 'alpha: never reported an outcome'
 }
@@ -210,16 +220,16 @@ outcome() {
   mkdir -p "${st%/*}"
   : > "$st"
   [ "$(stat -c %W "$st")" != 0 ] || skip 'no birth time on this filesystem'
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   # A run on file under a seeded stamp is no fire without a run either.
   outcome alpha WORKED 600
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   rm "$AGENTCTL_STATE_DIR/alpha/last-outcome"
   # A fire touches the stamp past its birth: then it is a fire that never became a run.
   touch -d "@$(($(stat -c %W "$st") + 120))" "$st"
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_line 'alpha: never reported an outcome'
 }
@@ -229,7 +239,7 @@ outcome() {
   echo 'CRITICAL=maybe' >> "$AGENTCTL_CONF_DIR/alpha.conf"
   show agentctl-alpha.timer ActiveState inactive
   printf 'NAME=judge\nKIND=call\nLANE=deliver\nROLE=distill\nPRIORITY=low\nDESCRIPTION=\047a judge\047\nEFFECT=shadow\n' > "$AGENTCTL_CONF_DIR/judge.conf"
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'fleet: no enabled runner on the roster'
   refute_output --partial 'judge'
@@ -237,7 +247,7 @@ outcome() {
 
 @test "an invalid conf is a fault: reload gives it no timer" {
   runner beta 'SCHEDULE=hourly' 'CRITICAL=maybe'
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'beta: invalid conf (invalid CRITICAL=maybe'
 }
@@ -255,13 +265,13 @@ outcome() {
 @test "only an EFFECT=none runner can be CRITICAL: the runners holds must stop model work" {
   for effect in draft shadow acts; do
     runner beta 'SCHEDULE=hourly' 'CRITICAL=yes' "EFFECT=$effect"
-    run "$AGENTCTL_BIN" liveness
+    liveness_run
     assert_failure
     assert_output --partial "beta: invalid conf (CRITICAL=yes needs EFFECT=none, not $effect"
   done
   # Negative control: the model effects are refused only with CRITICAL=yes.
   runner beta 'SCHEDULE=hourly' 'EFFECT=acts'
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
 }
 
@@ -274,17 +284,17 @@ outcome() {
     outcome "$u" WORKED 300000
   done
   export FLEET_LEASE_STUB_RC=1
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   refute_output --partial 'alpha:'
   assert_output --partial 'beta: timer fired'
   # The negative control: on the holder the singleton's missed fire is the fault.
   export FLEET_LEASE_STUB_RC=0
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_output --partial 'alpha: timer fired'
   # No holder known: one fault says so, and the singleton's own line still waits on the lease.
   export FLEET_LEASE_STUB_RC=2 FLEET_LEASE_STUB_OUT='fleet-lease: no machine is known to hold the fleet lease: fleet-lease status'
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_line 'fleet: no machine is known to hold the fleet lease: fleet-lease status'
   refute_output --partial 'alpha:'
@@ -297,25 +307,25 @@ outcome() {
   skips() { printf '%s' "$1" > "$AGENTCTL_STATE_DIR/alpha/skip_streak"; }
   # Two skips is a lock that was busy once: today's forgiveness stands.
   skips 2
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   skips 3
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_output --partial 'alpha: 3 starts in a row skipped on the lease holder with the runners holds free'
   assert_output --partial 'alpha.stderr.log'
   # A count left from before a run that was not a skip reads nothing.
   show agentctl@alpha.service Result success
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   refute_output --partial 'starts in a row skipped'
   show agentctl@alpha.service Result exec-condition
   # The hold skips every start on purpose; on another machine the lease skips a singleton.
   sandbox_hold_runners
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   sandbox_release_runners
   # Off the holder the singleton is out of scope, so only the fail-closed "no runner" line is left.
-  FLEET_LEASE_STUB_RC=1 run "$AGENTCTL_BIN" liveness
+  FLEET_LEASE_STUB_RC=1 liveness_run
   refute_output --partial 'starts in a row skipped'
 }
 
@@ -334,12 +344,12 @@ outcome() {
   lease_skip gamma 199995
   # One runner that ran here, so the fail-closed "no runner has reported" line stays out of it.
   runner delta 'SCHEDULE=hourly'
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_success
   # Negative control: a fire after the lease skip never became a run here.
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 60)"
   show agentctl-gamma.timer LastTriggerUSec "$(stamp 60)"
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_failure
   assert_line 'alpha: never reported an outcome'
   assert_output --partial 'gamma: timer fired'
@@ -348,16 +358,103 @@ outcome() {
   show agentctl-beta.timer LastTriggerUSec "$(stamp 600)"
   outcome beta WORKED 90000
   lease_skip beta 595
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_output --partial 'beta: timer fired'
   # A stamp from well after the fire is a later skip (a hand start), and excuses no missed fire.
   show agentctl-alpha.timer LastTriggerUSec "$(stamp 4000)"
   lease_skip alpha 600
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_line 'alpha: never reported an outcome'
   # A timer that is not armed stays a fault, whatever the stamp.
   show agentctl-gamma.timer LastTriggerUSec "$(stamp 200000)"
   show agentctl-gamma.timer ActiveState inactive
-  run "$AGENTCTL_BIN" liveness
+  liveness_run
   assert_output --partial 'gamma: timer not armed'
+}
+
+# ar-7908: six urgent trips in 7 hours (ar-7120), each back to normal on the next 15-minute pass.
+@test "each runner-level fault line pages on its second pass in a row, not its first" {
+  runner beta 'SCHEDULE=hourly'
+  runner gamma 'SCHEDULE=hourly'
+  runner delta 'AUTOSTART=yes'
+  sed -i 's/^KIND=oneshot/KIND=persistent/' "$AGENTCTL_CONF_DIR/delta.conf"
+  show agentctl-alpha.timer ActiveState inactive
+  show agentctl-beta.timer LastTriggerUSec "$(stamp 600)"
+  outcome beta WORKED 90000
+  outcome gamma PENDING 0
+  show agentctl@delta.service ActiveState failed
+  rm "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  runner eps 'SCHEDULE=hourly'
+  show agentctl-eps.timer LastTriggerUSec "$(stamp 60)"
+  rm "$AGENTCTL_STATE_DIR/eps/last-outcome"
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  assert_output ''
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
+  assert_line --partial 'beta: timer fired'
+  assert_line 'gamma: PENDING but not running'
+  assert_line --partial 'delta: persistent runner not running'
+  assert_line 'eps: never reported an outcome'
+}
+
+@test "a fault seen on one pass and gone on the next clears its count: the third pass is a first" {
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 600)"
+  show agentctl@alpha.service Result start-limit-hit
+  outcome alpha WORKED 90000
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  outcome alpha WORKED 0
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  [ ! -e "$AGENTCTL_STATE_DIR/alpha/fault_streak" ]
+  outcome alpha WORKED 90000
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+}
+
+@test "a second liveness run within LIVENESS_PASS_GAP_S is the same pass, and a different fault restarts the count" {
+  runner beta 'SCHEDULE=hourly'
+  show agentctl-alpha.timer ActiveState inactive
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  age_faults
+  # The timer is armed again but the unit is never reported: another fault, so a first pass.
+  show agentctl-alpha.timer ActiveState active
+  show agentctl-alpha.timer LastTriggerUSec "$(stamp 60)"
+  rm "$AGENTCTL_STATE_DIR/alpha/last-outcome"
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  age_faults
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line 'alpha: never reported an outcome'
+}
+
+@test "the count is per runner: one runner's second pass does not page another's first" {
+  runner beta 'SCHEDULE=hourly'
+  show agentctl-alpha.timer ActiveState inactive
+  run "$AGENTCTL_BIN" liveness
+  assert_success
+  age_faults
+  show agentctl-beta.timer ActiveState inactive
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
+  refute_output --partial 'beta:'
+}
+
+@test "a count that cannot be written pages: liveness fails closed" {
+  runner beta 'SCHEDULE=hourly'
+  show agentctl-alpha.timer ActiveState inactive
+  mkdir "$AGENTCTL_STATE_DIR/alpha/fault_streak"
+  run "$AGENTCTL_BIN" liveness
+  assert_failure
+  assert_line --partial 'alpha: timer not armed'
 }

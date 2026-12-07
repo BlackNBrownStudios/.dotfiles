@@ -69,3 +69,31 @@ _outcome_standing() {
     [[ "$s" =~ ^[0-9]+$ ]] || return 0
     [ "$s" -ge "$LIVENESS_BAD_STREAK" ]
 }
+
+# _fault_load NAME - read NAME's fault_streak (a "<fault> <passes>" line) into FAULT_KEY, FAULT_N and
+# FAULT_T (its mtime, the last counted pass), then remove it. cmd_liveness calls this first for each
+# runner: a pass whose checks name no fault for it leaves the file gone, which is how the count clears.
+_fault_load() {
+    local f="$STATE_DIR/$1/fault_streak"
+    FAULT_KEY=""; FAULT_N=0; FAULT_T=0
+    [ -e "$f" ] || return 0
+    read -r FAULT_KEY FAULT_N < "$f" 2>/dev/null || :
+    [[ "$FAULT_N" =~ ^[0-9]+$ ]] || FAULT_N=0
+    FAULT_T=$(stat -c %Y "$f" 2>/dev/null) || FAULT_T=0
+    rm -f "$f" 2>/dev/null || :
+}
+
+# _fault_standing NAME FAULT NOW - exit 0 when NAME showed FAULT on LIVENESS_FAULT_STREAK passes in a
+# row, counting this one. A different fault restarts the count at one, and a run within
+# LIVENESS_PASS_GAP_S of the last counted pass is that pass again. A count that cannot be written
+# stands: liveness fails closed.
+_fault_standing() {
+    local f="$STATE_DIR/$1/fault_streak" n=1 t=$3
+    if [ "$FAULT_KEY" = "$2" ] && [ "$FAULT_N" -gt 0 ]; then
+        n=$FAULT_N; t=$FAULT_T
+        [ $(($3 - FAULT_T)) -ge "$LIVENESS_PASS_GAP_S" ] && { n=$((n + 1)); t=$3; }
+    fi
+    if mkdir -p "${f%/*}" 2>/dev/null && printf '%s %s\n' "$2" "$n" > "$f" 2>/dev/null && touch -d "@$t" "$f" 2>/dev/null; then
+        [ "$n" -ge "$LIVENESS_FAULT_STREAK" ]
+    fi
+}
