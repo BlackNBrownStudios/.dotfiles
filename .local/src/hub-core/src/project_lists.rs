@@ -40,6 +40,20 @@ pub fn prefix(kind: &str) -> Option<&'static str> {
     LISTS.iter().find(|(k, _)| *k == kind).map(|(_, p)| *p)
 }
 
+/// The phone layout of each row type a project page list draws (`table::phone_tables`).
+pub fn phone_tables() -> Vec<crate::table::PhoneTable> {
+    use crate::table::phone_table;
+    vec![
+        phone_table::<System>(),
+        phone_table::<Version>(),
+        phone_table::<AppLine>(),
+        phone_table::<DocRow>(),
+        phone_table::<Item>(),
+        phone_table::<Check>(),
+        phone_table::<Pipe>(),
+    ]
+}
+
 /// A system: its percent and counts as columns; a project type that lists none leaves the cell blank.
 impl Row for System {
     const FACETS: &'static [&'static str] = &[];

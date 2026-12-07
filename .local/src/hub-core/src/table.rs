@@ -392,7 +392,7 @@ pub fn role_of(key: &str, lead: &str, glance: &[&str]) -> &'static str {
     }
 }
 
-fn phone_table<R: Row>() -> PhoneTable {
+pub(crate) fn phone_table<R: Row>() -> PhoneTable {
     PhoneTable {
         columns: R::COLUMNS,
         lead: R::LEAD,
@@ -452,15 +452,11 @@ pub fn phone_tables() -> Vec<PhoneTable> {
         phone_table::<crate::ci::Slot>(),
         phone_table::<crate::ci::Queued>(),
         phone_table::<crate::providers::Provider>(),
-        phone_table::<crate::page::System>(),
-        phone_table::<crate::project_releases::Version>(),
-        phone_table::<crate::project_releases::AppLine>(),
-        phone_table::<crate::project_lists::DocRow>(),
-        phone_table::<crate::outbound::Item>(),
-        phone_table::<crate::departments::Check>(),
-        phone_table::<crate::departments::Pipe>(),
     ];
-    rows.into_iter().chain(cuts).collect()
+    rows.into_iter()
+        .chain(cuts)
+        .chain(crate::project_lists::phone_tables())
+        .collect()
 }
 
 /// One dropdown value: how many rows it adds, its share of the rows the other filters leave
