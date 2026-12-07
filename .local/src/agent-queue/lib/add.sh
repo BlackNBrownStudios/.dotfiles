@@ -580,6 +580,7 @@ add_item_text() {
   [ -n "$sid" ] && printf 'sessions: %s\naccount: %s\n' "$sid" "$(claude_account)"
   [ -n "$story" ] && printf 'row: %s:%s\nlane: agent\nprofile: %s\n' "$sboard" "$srow" "$sprof"
   [ -n "$takes" ] && printf 'takes: %s\n' "$takes"
+  [ -n "$shape_sig" ] && printf 'shape_sig: %s\n' "$shape_sig"
   printf -- '---\n%s\n' "$text"
 }
 
@@ -828,6 +829,15 @@ add_story() {
   fi
 }
 
+# add_shape_sig: a shaping item (tag `shaping`, fleet-dispatch route_rows) of a board row records how its row reads
+# now (row_sig) as shape_sig:, so its return can tell a row it rewrote from one it left as it was (cmd_return, ar-8042).
+# Run with the lock let go, as add_story is: it reads notes. A failed read records none, and the return then needs a gate.
+add_shape_sig() {
+  [[ " $tags " == *" shaping "* ]] && [[ "$from" == board:*:* ]] || return 0
+  local k="${from##*:}" p="${from#board:}"; p="${p%:*}"
+  shape_sig="$(row_sig "$p" "$k")" || shape_sig=''
+}
+
 # self_door <project> <title> <row> <slug> -- a --running --row record is the board's one other door to the queue besides
 # promote (row_door): the promote stage's step on the chain log, with why door=self, so the ledger counts every row that
 # reached the queue, not only dispatch's (ar-7277). Written once the item has its row:, as item-added is, and best effort
@@ -906,7 +916,7 @@ cmd_add() {
   local running="" session="" task=() tag planf="" dry="" check="" weight="" title="" epic="" repeat="" from_given="" want="" row="" takes="" priority_given="" pr="" job_run=""
   # What the steps below share, declared here so each reads and sets cmd_add's own (bash scope is dynamic).
   local text resolved window host named named_project slug_from_text GATES AFTER_ITEMS AFTER_ROWS ADD_HOLD under_way AQ_ADD_STACKS AQ_ADD_REPEAT AQ_ADD_PROJECT ctype carea parsed ok
-  local why hold_title state now sid story sboard sprof srow linked_row linked overlap=''
+  local why hold_title state now sid story sboard sprof srow linked_row linked overlap='' shape_sig=''
   caller_load   # once here: a $(caller_item) below runs in a subshell, which would derive it again
   add_parse_args "$@"
   after="$(word_list "$after")"
@@ -923,6 +933,7 @@ cmd_add() {
   add_hold
   add_takes
   add_story
+  add_shape_sig
   add_overlap
   takes_warn
   add_write
