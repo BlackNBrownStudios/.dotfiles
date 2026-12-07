@@ -553,3 +553,20 @@ SH
   run "$AGENT_ASK" precedents 2030-01-01T00:00:00+0000
   assert_output --partial "$c (demo): park the flake? | recommended: wait (park until the row is fixed) | the human chose: fix"
 }
+
+@test "line appends one line to a pending ask's context; an answered or missing ask takes none, rc 1 (plan naur P4)" {
+  local id; id="$("$AGENT_ASK" post --project demo --kind approval --options 'recs=each line|leave-all=leave' --context 'Lines: - gm-1 (start): a' 'Decision sheet: start or leave?')"
+  run "$AGENT_ASK" line "$id" 'gm-2 (sheet): b'
+  assert_success
+  assert_equal "$(sed -n 's/^context: //p' "$(ask_file "$id")")" 'Lines: - gm-1 (start): a - gm-2 (sheet): b'
+  run "$AGENT_ASK" line "$id"
+  assert_failure 2
+  # NEGATIVE CONTROL: once answered, the ask takes no line, so the caller posts a new sheet
+  "$AGENT_ASK" answer "$id" recs >/dev/null 2>&1
+  grep -qx 'status: answered' "$(ask_file "$id")" || fail "the answer did not land: $(cat "$(ask_file "$id")")"
+  run "$AGENT_ASK" line "$id" 'gm-3 (leave): c'
+  assert_failure 1
+  ! grep -q 'gm-3' "$(ask_file "$id")" || fail "an answered ask took a line"
+  run "$AGENT_ASK" line nope99 'gm-4 (leave): d'
+  assert_failure 1
+}

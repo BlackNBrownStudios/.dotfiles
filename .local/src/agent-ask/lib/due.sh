@@ -516,3 +516,22 @@ cmd_recommend() {
   [ "$(field "$f" status)" = pending ] && [ -n "$(field "$f" assume_at)" ] && drop_arm "$f"
   echo "recommend $id: $opt${*:+ ($*)}" >&2
 }
+
+# line <id> <text...>: append one line to a pending ask's context, " - <text>", under the ask's lock, so a
+# later item joins an open ask instead of posting a second one (fleet-dispatch's decision sheet, one per
+# board). rc 1, nothing written, when the ask is gone or no longer pending: the caller posts a new one.
+cmd_line() {
+  local id="${1:-}" f text
+  [ -n "$id" ] && [ $# -ge 2 ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
+  shift
+  text="$(oneline "$*")"
+  [ -n "$text" ] || { echo "usage: agent-ask line <id> <text...>" >&2; return 2; }
+  f="$(find_ask "$id")"
+  [ -n "$f" ] || { echo "agent-ask: no ask '$id'" >&2; return 1; }
+  (
+    command -v flock >/dev/null 2>&1 && flock 9
+    [ "$(field "$f" status)" = pending ] || exit 1
+    FM_LOCKED=1 fm_set "$f" context "$(field "$f" context) - $text"
+  ) 9>"$(dirname "$f")/.lock" || { echo "agent-ask: $id is not pending; nothing added" >&2; return 1; }
+  queue_changed
+}
