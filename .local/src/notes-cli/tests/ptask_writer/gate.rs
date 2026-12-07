@@ -217,6 +217,22 @@ fn a_gated_board_with_ten_rows_waiting_at_a_mark_of_ten_holds_the_eleventh() {
         "nothing more filed: {}",
         h.board()
     );
+    // The record counts the ten, and the three rows the mark turned away.
+    assert_eq!(h.cap_today(), (10, 3));
+}
+
+#[test]
+fn a_held_row_retried_is_held_again_and_a_twin_of_an_open_row_joins_it() {
+    let h = Home::new("gate-cap-retry");
+    h.gate();
+    fill_the_board(&h);
+    let first = add_as(
+        &h,
+        &[("AGENTCTL_NAME", "inbox-triage")],
+        &[],
+        "fix(z1): the eleventh breaks #size/s",
+    );
+    assert_eq!(first.status.code(), Some(6));
     // A retry of the same row (triage tries its line every sweep) is held again, and the record
     // keeps one refusal for it.
     let again = add_as(
@@ -239,8 +255,7 @@ fn a_gated_board_with_ten_rows_waiting_at_a_mark_of_ten_holds_the_eleventh() {
         "{}",
         String::from_utf8_lossy(&twin.stderr)
     );
-    // The record counts the ten, and the three rows the mark turned away.
-    assert_eq!(h.cap_today(), (10, 3));
+    assert_eq!(h.cap_today(), (10, 1));
 }
 
 #[test]
