@@ -100,7 +100,6 @@ struct Buckets {
     /// an authored heading or comment in Focus.
     open: Vec<Vec<String>>,
     done: Vec<String>,
-    placeholder: Option<String>,
 }
 
 /// Rebuild one list body, grouped under a `### <Lane>` heading each, with a trailing
@@ -130,13 +129,12 @@ fn rebuild(body: &[&str]) -> Vec<String> {
 pub(crate) type Block = Vec<String>;
 
 /// A `## Tasks` body taken apart for `project_sweep` to lay out: the prose lines, the open and
-/// closed row blocks, and the empty `- [ ] ` slot if it had one. Open blocks come out grouped
+/// closed row blocks; an empty `- [ ] ` slot is dropped. Open blocks come out grouped
 /// by priority and in file order within one, which a stable sort by [`crate::rank`] keeps.
 pub(crate) struct TaskBody {
     pub prose: Vec<String>,
     pub open: Vec<Block>,
     pub done: Vec<Block>,
-    pub placeholder: Option<String>,
 }
 
 /// `retag` gives an untagged row the default priority; without it every row keeps its bytes.
@@ -150,7 +148,6 @@ pub(crate) fn task_body(body: &[&str], retag: bool) -> TaskBody {
         prose,
         open,
         done: blocks(b.done),
-        placeholder: b.placeholder,
     }
 }
 
@@ -239,7 +236,6 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
     };
     let mut open: Vec<Vec<String>> = vec![Vec::new(); LANES + 1];
     let mut done: Vec<String> = Vec::new();
-    let mut placeholder: Option<String> = None;
     let mut cur_lane: Option<usize> = None;
     // Where the last top-level line went, so its indented children follow it.
     let mut last: Option<Bucket> = None;
@@ -308,7 +304,6 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
             done.push(l.to_string());
             last = Some(Bucket::Done);
         } else if md::is_empty_unchecked(l) {
-            placeholder = Some(l.to_string());
             last = None;
         } else if md::is_task(l) {
             let (i, row) = match md::task_priority(l) {
@@ -340,11 +335,7 @@ fn bucket(body: &[&str], layout: Layout, retag: bool) -> Buckets {
             last = Some(Bucket::Open(i));
         }
     }
-    Buckets {
-        open,
-        done,
-        placeholder,
-    }
+    Buckets { open, done }
 }
 
 /// Sweep the one `## <heading>` section `pred` accepts, leaving the rest of `content` alone.
