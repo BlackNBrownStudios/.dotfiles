@@ -256,7 +256,7 @@ class_gap() {
 #  3. the board: its agent-lane leaves stay there, and dispatch takes them leaf by leaf. The human's
 #     own Start ([repeat], cmd_promote) tags each open s or m one whose kind dispatches
 #     (kind_off) #requested, so the requested floor takes them first; an l or xl leaf is named
-#     as needing a plan (skip_exits plans it as it does any l row).
+#     as needing a plan (row-state shapes it as it does any l row).
 # rc 1, the why said, when nothing is taken; else rc 0 with nothing for the caller to start, and what
 # was taken in EPIC_TOOK (cmd_start --brief says it).
 take_epic() {

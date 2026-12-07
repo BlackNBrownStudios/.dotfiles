@@ -35,7 +35,7 @@ load 'main'
   kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
-  assert_output --partial 'board rows gated on what can never clear:'
+  assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
   assert_output --partial 'gm-8 (game, human): #ask/dead1 never clears: '
   refute_output --partial 'gm-9'
 }
@@ -51,7 +51,7 @@ load 'main'
   kpi_bar 99; run row_state_write; assert_success
   run cmd_starved
   assert_failure
-  assert_output --partial 'board rows gated on what can never clear:'
+  assert_output --partial 'board rows gated on what can never clear, or that route did not move on two passes in a row:'
   assert_output --partial 'gm-3 (game, waits): #after/gm-404 never clears: after gm-404: no board row has that id'
   assert_output --partial 'gm-4 (game, waits): #after/gm-5 never clears: after gm-5: that row was dropped'
   refute_output --partial 'gm-2 ('

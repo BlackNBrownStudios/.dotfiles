@@ -569,8 +569,8 @@ struct FeedRow {
     /// not start it before then, so a view shows it held, not open ([`crate::at_gate::held_until`]).
     /// Derived from the tag on each read, never written.
     held_until: Option<String>,
-    /// An open row dispatch will not take and nobody is working: its latest verdict is a held exit
-    /// ([`crate::dispatch_hold`]), or the human's `#hold/row-<id>` is on it. Never a started row.
+    /// An open row dispatch will not take and nobody is working: the human's `#hold/row-<id>` is on
+    /// it ([`crate::dispatch_hold`]). Never a started row.
     /// Neither the AGENTS chip nor its count lists it, since it cannot move.
     parked: bool,
     /// `<!-- id:<code>-<n> -->`: the row's stable id, which every `ptask` verb takes as a query.
@@ -1204,11 +1204,7 @@ fn feed_for_dir(
             aim: aim.as_ref(),
         };
         for r in w.rows {
-            let mut row = feed_row(&o, (r.line, &r.text), r.details, today);
-            if name == "agent" {
-                let at = (project, row.id.as_deref(), row.state == "open");
-                crate::dispatch_hold::park_row(&mut row.parked, at, crate::dispatch_hold::held());
-            }
+            let row = feed_row(&o, (r.line, &r.text), r.details, today);
             if row.r#type.as_deref() != Some("epic") {
                 rows.push(row);
                 continue;

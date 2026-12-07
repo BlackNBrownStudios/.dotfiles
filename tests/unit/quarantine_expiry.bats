@@ -109,7 +109,7 @@ soon() { printf '%s\n' "$@" > "$SANDBOX/soon.tsv"; }
   assert_line --index 1 'ucp-32 ucp-51 ucp-99'
 }
 
-@test "an owner skip_exits sent to the human sheet hands its entries to that row, through a dup too" {
+@test "an owner the retired skip exits sent to the human sheet hands its entries to that row, through a dup too" {
   # ucp-60 was dropped to the sheet as ucp-61; ucp-62 closed into ucp-63, which went to the sheet as
   # ucp-64; ucp-65 was dropped and its sheet copy is closed, so no open row owns it
   jq '.rows += [

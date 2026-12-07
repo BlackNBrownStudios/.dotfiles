@@ -102,7 +102,7 @@ The caps and switches dispatch and intake read are rows too, so the Settings tab
 | Group | Default from | Reader |
 | --- | --- | --- |
 | `dispatch.<NAME>` | the `DISPATCH_<NAME>=` line of `~/.config/agentctl/agents/fleet-dispatch.conf` | `dispatch_conf_pairs` (`.local/lib/dispatch-conf.sh`) puts each live override ahead of the conf lines, for fleet-dispatch's `dispatch_conf_load` and every `dispatch_conf_value` caller; a `DISPATCH_*` variable beats both |
-| `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` and `skip_exits` read the file through `settings_json_overlay kinds`, and the hub's Ladder through `settings::read` |
+| `kinds.<kind>.enabled` | `.config/fleet-dispatch/kinds.json` | fleet-dispatch's `load_kinds` reads the file through `settings_json_overlay kinds`, and the hub's Ladder through `settings::read` |
 | `classes.on`, `classes.window_days`, `classes.starve_days`, `classes.<class>.share`, `classes.<class>.min_live` | `.config/fleet-dispatch/classes.json` | agent-queue's `class_cfg` (pick, mix) reads the file through `settings_json_overlay classes`; a class row's `path` names the class by its `name` (`classes.bug.share`), a class that sets no `min_live` has no row for it, and `starve_days` must stay at or under `window_days` or `agent-queue mix` refuses the file |
 | `workers.<name>.max_tier` | `.config/fleet-dispatch/workers.json` | fleet-dispatch's `workers` reads the file through `settings_json_overlay workers`; the unattended tier ceiling still caps it |
 | `queue.cap` | its row | agent-queue's `aq_cap` (admission, make_room, trim); `AGENT_QUEUE_CAP` wins |
@@ -200,7 +200,7 @@ Each stage of the work flow's registry (`~/.config/agentctl/flow.json`, its fixt
 | Stage | Hold | What stops while it is held | What still passes |
 | --- | --- | --- | --- |
 | intake | `intake` | every new agent row on every board (`notes` gate, "intake is closed for every board"), and the inbox runners: the unit skips a runner whose conf names `STAGE=intake` (`agentctl stage-free`, inbox-plan), and the persistent inbox-triage watcher skips its sweeps until the hold's release wakes it | the person's own words (`--want` with a human channel: a session files an ask the human made in it with `--want human`), a story row of an item already started, a plan phase; a session's own follow-up is refused (`notes improve` keeps it) |
-| promote | `promote` | every automatic board -> queue move: the run's fill, adopt and judge, a hand `fleet-dispatch fill`, pull-after, the trainee floor, skip_exits; each skipped row is one `promote held` ledger event | the human's own Start or promote (`fleet-dispatch start`/`promote` under the human's caller, `caller_start`), logged as passing |
+| promote | `promote` | every automatic board -> queue move: the run's fill, adopt and judge, a hand `fleet-dispatch fill`, pull-after, the trainee floor, route; each skipped row is one `promote held` ledger event | the human's own Start or promote (`fleet-dispatch start`/`promote` under the human's caller, `caller_start`), logged as passing |
 | dispatch | `dispatch` | starts only: run, kick, unpark and `start_jobs` start nothing; the pass still tops the queue up to the low water (`top_up_fill`) unless promote is held too | a hand `fleet-dispatch start`, which reads no dispatch hold |
 | land | `land` | `agent-land` merges nothing (a granted item still lands), and settle closes no row and hands none back (the registry folds settle into land); a later pass picks them up | nothing |
 

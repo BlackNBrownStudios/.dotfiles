@@ -18,6 +18,7 @@
         "custom/machines",
         "group/status",
         "custom/fleet",
+        "custom/trader",
         "custom/timebox",
         "custom/load",
         "memory",

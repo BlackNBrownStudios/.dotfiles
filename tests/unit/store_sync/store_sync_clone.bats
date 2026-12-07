@@ -303,6 +303,39 @@ SH
   assert_equal "$(show "$ORIGIN" quarantine/w.quarantine)" ''
 }
 
+# ar-5591: the lease holder's schedules-sync pass rewrote every repo's PR store entry, a worker's agent-land
+# `sync-prs` rewrote one, and the tracked `derived` line kept the worker's copy whole, so release-links read the
+# holder's 25 fresh repos as 45 minutes unsynced (2026-12-06). The holder's copy now wins, on both machines.
+@test "a worker's one-repo PR store write does not drop the lease holder's pass (ar-5591)" {
+  printf '#!/bin/sh\nexit "${LEASE_RC:-0}"\n' > "$SANDBOX/bin/fleet-lease"; chmod +x "$SANDBOX/bin/fleet-lease"
+  peer a; peer b
+  mkdir -p "$SANDBOX/a/prs"
+  echo 'prs/sync.json merge=derived' >> "$SANDBOX/a/.gitattributes"
+  printf '{"repos":{"o/x":"t0","o/y":"t0"}}\n' > "$SANDBOX/a/prs/sync.json"
+  on a >/dev/null
+  LEASE_RC=1 on b >/dev/null
+  printf '{"repos":{"o/x":"t1","o/y":"t1"}}\n' > "$SANDBOX/a/prs/sync.json"
+  printf '{"repos":{"o/x":"t0","o/y":"t2"}}\n' > "$SANDBOX/b/prs/sync.json"
+  on a >/dev/null
+  # Negative control: under the tracked `derived` line alone the worker keeps its own copy whole.
+  git -C "$SANDBOX/b" commit -qam "b sync-prs"
+  git -C "$SANDBOX/b" fetch -q origin
+  git -C "$SANDBOX/b" config --unset-all merge.lease.driver || :
+  git -C "$SANDBOX/b" config merge.derived.driver true
+  sed -i '/^prs\/sync.json /d' "$SANDBOX/b/.git/info/attributes"
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: derived"
+  run git -C "$SANDBOX/b" merge-tree --write-tree HEAD origin/master
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/b" show "${lines[0]}:prs/sync.json")" '{"repos":{"o/x":"t0","o/y":"t2"}}'
+  # With the lease driver the worker takes the holder's pass, and so does the store.
+  LEASE_RC=1 run on b
+  assert_success
+  assert_equal "$(git -C "$SANDBOX/b" check-attr merge -- prs/sync.json)" "prs/sync.json: merge: lease"
+  [ ! -e "$SANDBOX/b/.sync/conflict" ]
+  assert_equal "$(show "$ORIGIN" prs/sync.json)" '{"repos":{"o/x":"t1","o/y":"t1"}}'
+  assert_equal "$(cat "$SANDBOX/b/prs/sync.json")" '{"repos":{"o/x":"t1","o/y":"t1"}}'
+}
+
 @test "a derived anchor keeps the other machine's hand edits, even beside the auto block both rewrote" {
   peer a; peer b
   sed -i -e 's/^- d1$/- d1\n- d2/' -e 's/^hand$/hand\nhand a/' -e 's/^gen 0$/gen a/' "$SANDBOX/a/anchors/p.md"

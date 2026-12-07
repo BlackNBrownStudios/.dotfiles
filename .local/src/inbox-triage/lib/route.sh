@@ -15,8 +15,8 @@ file_routed() {
   local -a rows=("${@:1:k}") as=(); shift "$k"
   HELD_WHY=""
   agent_new "$raw $text ${rows[*]}" "$@" && new=$((k > 0 ? k : 1))
-  # The board's cap, before an epic is made for rows it would refuse.
-  if [ "$new" -gt 0 ] && cap_full "$p" "$new"; then
+  # The board's cap, before an epic is made for rows it would refuse; a fault happening now passes it.
+  if [ "$new" -gt 0 ] && ! urgent_rows "$raw $text" "${rows[@]}" && cap_full "$p" "$new"; then
     say "$p: held, its board has room for $(cap_room "$p") new agent rows today (intake.daily_cap): $raw"
     hold "$src" "$text" "cap $p: no room today for $new new agent rows (intake.daily_cap)"; return 2
   fi

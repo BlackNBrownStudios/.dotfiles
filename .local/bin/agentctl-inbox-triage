@@ -86,7 +86,7 @@ INBOX_TRIAGE_MAX="$(settings_require runner.inbox-triage.INBOX_TRIAGE_MAX)" || e
 # shellcheck source=../lib/fmt.sh
 . "$LIB/fmt.sh"   # JQ_EPOCH: held.sh record_seen reads a record time with its offset
 # shellcheck source=../src/inbox-triage/lib/held.sh
-. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, record_seen: a daily quota holds a line
+. "$HERE/../src/inbox-triage/lib/held.sh"   # hold, cap_load, cap_full, urgent_rows, reason_priority, record_seen: a daily quota holds a line
 # shellcheck source=../../.config/shared-hooks/project-name.sh
 . "${PROJECT_NAME_LIB:-$HERE/../../.config/shared-hooks/project-name.sh}"
 # The passes' functions, by concern (they read this file's globals and are called from pass, sweep and main).
@@ -158,7 +158,7 @@ SESSION_RE='(^|[[:space:]])#from/[^[:space:]]'
 : "${INBOX_SIMILAR_TOP:=10}"
 
 # shellcheck source=../src/inbox-triage/lib/priority.sh
-. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, reason_priority, PRIORITY_JQ
+. "$(dirname "$(realpath "${BASH_SOURCE[0]}")")/../src/inbox-triage/lib/priority.sh"   # priority_pass, priority_batch, PRIORITY_JQ
 
 # One --link answer line -> n, system, of, epic, split by US.
 # shellcheck disable=SC2016 # jq source, not shell

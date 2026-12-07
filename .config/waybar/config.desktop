@@ -19,6 +19,7 @@
         "custom/bluetooth",
         "network",
         "custom/fleet",
+        "custom/trader",
         "group/cpu-temp",
         "temperature#gpu",
         "memory",
