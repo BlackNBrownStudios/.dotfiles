@@ -59,6 +59,17 @@ _test_pick_aliases() {
   _TEST_PICK_ALIAS_RE="$(awk 'NF {o=o (o==""?"":"|") $1} END {if (o!="") printf "\\$\\{?(%s)([^A-Za-z0-9_]|$)", o}' <<<"$_TEST_PICK_ALIASES")"
 }
 
+# _test_pick_depth <changed libs>: 1 when every one of them is sourced by more than _TEST_PICK_HOT
+# files, so a change to it is followed to its direct callers only; else 99, no limit. One small lib
+# in the change keeps the whole closure (ar-8039).
+_test_pick_depth() {
+  local l
+  while read -r l; do
+    [ -z "$l" ] || [ "$(_test_pick_fanout "$l" | grep -c .)" -gt "$_TEST_PICK_HOT" ] || { echo 99; return 0; }
+  done <<<"$1"
+  echo 1
+}
+
 # _test_pick_expand <changed paths>: the list with the scripts that source a changed .sh file (a
 # lib, wherever it sits) added, to any depth (a lib that sources a lib), plus each .local/bin link
 # to a tool's entry point among them: a test names release-state, not store-auth.sh, so a change to
@@ -112,9 +123,7 @@ _test_pick_expand() {
     # code calls reconcile.sh's epic_verify_task).
     deps="$(_test_pick_fanout "$funcs")"
     scope="$(printf '%s\n%s\n%s\n' "$funcs" "$deps" "$(_test_pick_sourced "$funcs$deps")" | grep -v '^$' | sort -u)"
-    # A lib that many files source is followed to its direct callers only (_TEST_PICK_HOT).
-    depth=99
-    [ "$(grep -c . <<<"$deps")" -le "$_TEST_PICK_HOT" ] || depth=1
+    depth="$(_test_pick_depth "$funcs")"
     close="$(_test_pick_close "$touched" "$scope" "$funcs" "$depth")"
     _TEST_PICK_CALLS="$(sed -n 's/^N //p' <<<"$close")"
     # A file whose top-level code calls a touched function runs it for every script that sources it.
@@ -426,7 +435,7 @@ _TEST_PICK_CLOSE_AWK='
     }
     # A name queues once per file that defines it ("" for the touched names of the changed libs,
     # which every file sees).
-    function add(n, sc, d,   q) { q = n SUBSEP sc; if (!(q in T)) { T[q]; QN[++qn] = n; QS[qn] = sc; QD[qn] = d } }
+    function add(n, sc, d,   q) { q = n SUBSEP sc; if (!(q in T)) { T[q]; QN[++qn] = n; QS[qn] = sc; QD[qn] = d; if (d > maxq) maxq = d } }
     function names(id, d,   m, nm) { m = split(fname[id], nm, " "); while (m) add(nm[m--], ffile[id], d) }
     # sees(f, g): whether file g shares a process with f: g is in what some file that is f or sources
     # f, to any depth, sources, to any depth. Read once per f.
@@ -474,7 +483,9 @@ _TEST_PICK_CLOSE_AWK='
     $0 !~ /^[[:space:]]*#/ || (FILENAME, FNR) in H { index_line(((FILENAME, FNR) in sid) ? sid[FILENAME, FNR] : "T" FILENAME, $0, (FILENAME, FNR) in H) }
     END {
       finish()
-      for (qi = 1; qi <= qn; qi++) {
+      # Shortest depth first, so a body reached by two paths counts at the nearer one (a plain queue
+      # reaches a name one file out before a later name in the same file).
+      for (lv = 0; lv <= maxq; lv++) for (qi = 1; qi <= qn; qi++) if (QD[qi] == lv) {
         n = QN[qi]; sc = QS[qi]; d = QD[qi]; if (n in idx) hitlist(idx[n], sc, d)
         split("", P); prefixes(n, P); for (p in P) if (p in pidx) hitlist(pidx[p], sc, d)
       }
@@ -482,22 +493,14 @@ _TEST_PICK_CLOSE_AWK='
       for (f in reach) print "R " f
       for (f in top) print "F " f
     }'
-# _test_pick_close <touched names> <files> [<changed libs> [<depth>]]: the names closed over calls
-# through the function bodies of <files>, since bash functions are global: a function whose body
-# calls a touched one (scan) is touched too. Prints `N <name>` for each touched name a test can call,
-# `R <file>` for each file with a body or top-level code that calls a touched name it can see, then
-# `F <file>` for each file whose top-level code calls one. A file span() cannot read counts as one
-# body. Each file is read once into an index from a word to the bodies that call it, walked from the
-# touched names (a regex of every name, rebuilt per round, took 16 s on #4301's 797 names).
-# A name a body defines is visible only to the files that share a process with its file
-# (_test_pick_edges: a file and the files a script that sources it sources): two tools' `main`,
-# `settle` or `cmd_list` are not one function, and counted as one they made a one-function change to
-# origin-repo.sh pick 235 of 363 unit files (ar-8039). A word in a trailing comment is not a call. Only
-# a name defined in a file something sources is printed as `N`: a test can call it, and a name of a
-# script nothing sources is no test's. <depth> (default no limit) is how many files out a call is
-# followed: a body in another file than the one that defines the name it calls is one file out, and its
-# own names go no further than <depth>. Limit: a name held whole in a variable set elsewhere, or
-# built for eval, is not seen.
+# _test_pick_close <touched names> <files> [<changed libs> [<depth>]]: the touched names closed over
+# calls through the function bodies of <files>. Prints `N <name>` for each touched name a test can
+# call, `R <file>` for each file with code that calls a touched name it can see, and `F <file>` for
+# each whose top-level code does. A name is visible only to the files that share a process with its
+# file (_test_pick_edges), so two tools' `main` are two functions; a word in a trailing comment is not
+# a call. <depth> is how many files out a call is followed (default no limit). Limit: a name held in
+# a variable set elsewhere, or built for eval, is not seen. Why: ar-8039 (a one-function change to
+# origin-repo.sh picked 235 of 363 unit files).
 _test_pick_close() {
   local -a libs=()
   local f

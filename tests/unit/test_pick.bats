@@ -662,3 +662,36 @@ _file_change() {
   run test_picked .local/lib/l.sh tests/unit/my_tool/x.bats <<<'run plain'
   assert_failure
 }
+
+# nocomment() is hand-rolled: a `#` inside a quote, after a backslash, in `$#` or `${#a[@]}` is not a
+# comment, so the call after it is still a call.
+@test "picker: a '#' that is not a comment start does not hide the call after it (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/v.sh '. "$D/l.sh"' 'v_a() {' '  echo "a # b" && l_two' '}' 'v_b() {' '  echo $# ${#x[@]} \# && l_two' '}' 'v_c() {' '  echo "it'"'"'s" # l_two' '}'
+  _lib_add .local/bin/nu-tool '. "$D/../lib/v.sh"' 'v_a'
+  _lib_add .local/bin/xi-tool '. "$D/../lib/v.sh"' 'v_b'
+  _lib_add .local/bin/omi-tool '. "$D/../lib/v.sh"' 'v_c'
+  _lib_change 's/echo two/echo TWO/'
+  run _lib_picks nu-tool xi-tool omi-tool
+  assert_output $'nu-tool\nxi-tool'
+}
+
+# A lib in the change that few files source keeps the whole closure, even next to a hot one.
+@test "picker: one small lib among the changed libs keeps every depth (ar-8039)" {
+  . "$REPO_ROOT/.local/lib/test-pick.sh"
+  _lib_repo
+  _TEST_PICK_REPO=$R
+  _lib_add .local/lib/z.sh 'z_one() {' '  echo z' '}'
+  _lib_add .local/bin/pi-tool '. "$D/../lib/z.sh"' 'z_one'
+  TEST_PICK_BASE=$BASE
+  sed -i 's/echo two/echo TWO/' "$R/.local/lib/l.sh"
+  sed -i 's/echo z/echo Z/' "$R/.local/lib/z.sh"
+  git -C "$R" -c user.name=t -c user.email=t@t commit -qam change
+  _TEST_PICK_HOT=1
+  run test_picked $'.local/lib/l.sh\n.local/lib/z.sh' tests/x.bats <<<'run gamma-tool'
+  assert_success
+  run test_picked .local/lib/l.sh tests/x.bats <<<'run gamma-tool'
+  assert_failure
+}
