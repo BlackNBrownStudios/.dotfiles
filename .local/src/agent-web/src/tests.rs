@@ -1356,6 +1356,33 @@ mod hosts {
     }
 
     #[tokio::test]
+    async fn the_sign_in_page_names_its_own_site_on_each_host() {
+        let (app, _) = app();
+        for (host, site) in [
+            (OPS, "Ops"),
+            ("agents.example", "Agents"),
+            ("work.example", "Work"),
+            ("kblab.example", "kblab"),
+        ] {
+            // Signed out, and a refused callback: both are the sign-in page under the host's name.
+            for path in ["/", "/oauth/callback"] {
+                let body = send(&app, "GET", Some(host), path, &[]).await.2;
+                assert!(
+                    body.contains(&format!("<title>Sign in - {site}</title>"))
+                        && body.contains(&format!("<h1>{site}</h1>")),
+                    "{host} {path}: {body}"
+                );
+            }
+        }
+        // With no list the page keeps the bare name.
+        let (bare, _) = phone_routes::app_on(None, "ok", Arc::new(sites::Sites::none()));
+        let body = send(&bare, "GET", Some("anything.example"), "/", &[])
+            .await
+            .2;
+        assert!(body.contains("<title>Sign in - Agents</title>"), "{body}");
+    }
+
+    #[tokio::test]
     async fn the_sign_in_returns_to_the_host_it_started_on() {
         let (app, _) = app();
         for (host, want) in [
