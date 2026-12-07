@@ -796,7 +796,8 @@ impl App {
                 hub_core::schedules::read_with(&paths, runner, || read_reds().map(|r| r.open))
             });
             let releases = s.spawn(|| hub_core::releases::read(runner, &items));
-            let projects = s.spawn(|| projtab::load(runner));
+            let daylog = &self.files.daylog;
+            let projects = s.spawn(move || projtab::load(runner, daylog));
             // `--once` with no tab has read Alerts already; it is not read twice.
             let alerts = self
                 .infra

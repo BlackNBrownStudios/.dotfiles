@@ -869,7 +869,7 @@ fn print_releases(a: &mut App, section: Option<String>, w: usize, out: &mut impl
 /// epics, the longest read) runs beside them; the open itself waits for them (ar-1140).
 fn read_projects_once(a: &mut App, section: Option<String>) {
     let sys = hub_core::session_actions::System;
-    a.projects = Some(projtab::load(&sys));
+    a.projects = Some(projtab::load(&sys, &a.files.daylog));
     a.tab = Tab::Projects;
     let card = section.as_deref().and_then(|q| a.card_for(q));
     let files = &a.files;
