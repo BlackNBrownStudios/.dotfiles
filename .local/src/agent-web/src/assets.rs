@@ -781,7 +781,7 @@ mod tests {
     /// The `const NAME = ...;` declarations the page mirrors from hub-core, as `(file, name, text)`:
     /// the text is the whole declaration, from `const` to its closing `;`. Rule 8: the layout, the
     /// link shapes, the health words and the tile labels are written once, in hub_core, and these
-    /// are what it writes.
+    /// are what it writes. Infra's view-key prefixes are written once in infra.rs.
     fn generated() -> Vec<(&'static str, &'static str, String)> {
         let tabs = |f: fn(&hub_core::layout::Tab) -> String| {
             hub_core::layout::TABS
@@ -805,6 +805,10 @@ mod tests {
             .map(|(name, tpl)| format!("\"{name}\": \"{tpl}\""))
             .collect::<Vec<_>>()
             .join(", ");
+        let prefixes = |t: &[(&str, &str)]| {
+            let pairs = t.iter().map(|(name, pre)| format!("{name}: \"{pre}\""));
+            format!("{{ {} }}", pairs.collect::<Vec<_>>().join(", "))
+        };
         let tone_word = tone_words(hub_core::home::Level::word);
         let alert_word = tone_words(hub_core::alerts::head_word);
         [
@@ -816,6 +820,22 @@ mod tests {
             ("ui.js", "TONE_WORD", format!("{{ {tone_word} }}")),
             ("ui.js", "TILE_WORD", format!("{{ {} }}", tile_words())),
             ("alerts.js", "ALERT_WORD", format!("{{ {alert_word} }}")),
+            ("infra.js", "INFRA_TABLES", prefixes(&crate::infra::TABLES)),
+            (
+                "infra.js",
+                "MACHINE_TABLES",
+                prefixes(&crate::infra::MACHINE_TABLES),
+            ),
+            (
+                "infra.js",
+                "POOL_TABLES",
+                prefixes(&crate::infra::POOL_TABLES),
+            ),
+            (
+                "infra.js",
+                "PROV_PRE",
+                format!("\"{}\"", crate::infra::PROVIDERS_PRE),
+            ),
         ]
         .into_iter()
         .map(|(file, name, body)| (file, name, format!("const {name} = {body};")))

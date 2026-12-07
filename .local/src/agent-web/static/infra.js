@@ -73,12 +73,13 @@ function spaceSection(sp) {
   return `${secHead("", "Space", null, "", "h3")}${head}` + tblPanel(`<tr>${th}<th data-label="note"></th></tr>`, rows) + no;
 }
 
-// The tab's tables, each with its view keys' prefix in the URL; agent-web infra.rs TABLES names the
-// same. The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
+// The tab's tables, each with its view keys' prefix in the URL, written from agent-web infra.rs TABLES.
+// The rows, their order, chips, facets and links are hub_core's (machines.rs, ci.rs), which the
 // TUI draws too; this file only draws the cells.
 const INFRA_TABLES = { machines: "m", pools: "p", runners: "r", queued: "w" };
 // The Providers table's prefix (infra.rs PROVIDERS_PRE), and the lists of a machine's and a pool's
 // page with theirs (infra.rs MACHINE_TABLES, POOL_TABLES), each beside the tab's in the one URL.
+// All four are written from infra.rs by agent-web's assets.rs test (AGENT_WEB_REGEN=1).
 const PROV_PRE = "v";
 const MACHINE_TABLES = { devices: "hd", slots: "hs", running: "hr", pods: "hp", containers: "hc", processes: "hx", sessions: "ha", down: "hw", recent: "hj", alerts: "hl" };
 const POOL_TABLES = { machines: "om", waiting: "ow" };
@@ -218,7 +219,7 @@ function tableRows(d, labels, cells, empty) {
 // A table of the tab or of an open page: `read()` is its rows and summary, under the view keys
 // `pre`, read again with `refresh`. `empty` is said when it has no row at all.
 const infraTab = (pre, read, refresh, labels, cells, hint, empty) => tblTab({
-  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre, empty },
+  tab: "infra", id: "infra-" + pre, el: "infra-main", pre, hint, state: { id: "infra-" + pre },
   refresh, render: () => renderInfra(), table: () => read()?.table,
   wrap: (h) => `<div data-tbl="${pre}">${h}</div>`,
   body: () => tableRows(read(), labels, cells, empty),
@@ -476,10 +477,9 @@ const PAGE_LISTS = {
     waiting: [QUEUED_COLS, QUEUED_CELLS, "Nothing waits for it."],
   },
 };
-const PAGE_PRE = { machines: MACHINE_TABLES, pools: POOL_TABLES };
-const PAGE_T = Object.fromEntries(Object.entries(PAGE_LISTS).map(([word, lists]) => [word, Object.fromEntries(
-  Object.entries(lists).map(([name, [cols, cells, empty]]) => [name,
-    infraTab(PAGE_PRE[word][name], () => pgst.data?.tables?.[name], () => refreshPage(), cols, cells, "search", empty)]))]));
+const PAGE_T = Object.fromEntries(INFRA_PAGES.map(({ word, tables }) => [word, Object.fromEntries(
+  Object.entries(PAGE_LISTS[word]).map(([name, [cols, cells, empty]]) => [name,
+    infraTab(tables[name], () => pgst.data?.tables?.[name], () => refreshPage(), cols, cells, "search", empty)]))]));
 // A page list: its table, or only its empty text when it holds no row at all (no bar over nothing).
 function pageList(d, word, name) {
   const v = d.tables[name];
@@ -611,7 +611,11 @@ function overallPill(cc) {
 // A table's search or dropdown in use keeps focus: only that table's rows and chips repaint, and
 // the others redraw around it (home.js renderHome).
 // An open page's lists stand in for the tab's tables and Providers.
-const infraTabs = () => { const o = infraPage(); return o ? (pgst.data ? Object.values(PAGE_T[o.p.word]) : []) : ist.data ? [...Object.values(INFRA_T), PROV_T] : []; };
+function infraTabs() {
+  const o = infraPage();
+  if (o) return pgst.data ? Object.values(PAGE_T[o.p.word]) : [];
+  return ist.data ? [...Object.values(INFRA_T), PROV_T] : [];
+}
 function renderInfra() {
   const tabs = infraTabs(), busy = tabs.find((t) => t.repaint());
   if (busy) { for (const t of tabs) if (t !== busy && $(`${t.id}-body`)) t.redraw(); return; }

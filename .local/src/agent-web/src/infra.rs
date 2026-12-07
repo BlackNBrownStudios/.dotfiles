@@ -24,7 +24,7 @@ use crate::cache::{off, within, ReadCache};
 const CACHE_SECS: u64 = 30;
 
 /// The tables on the tab and the prefix of each one's view keys in the URL (`mq`, `ms`, `msort`,
-/// `mdir` for Machines); infra.js `INFRA_TABLES` names the same. Jobs keeps the plain keys.
+/// `mdir` for Machines); infra.js `INFRA_TABLES` is written from it (assets.rs `generated`). Jobs keeps the plain keys.
 pub const TABLES: [(&str, &str); 4] = [
     ("machines", "m"),
     ("pools", "p"),
@@ -33,7 +33,7 @@ pub const TABLES: [(&str, &str); 4] = [
 ];
 
 /// The machine page's tables (`#infra/machines/<host>`) and the prefix of each one's view keys in
-/// the URL, beside the tab's own; infra.js `MACHINE_TABLES` names the same.
+/// the URL, beside the tab's own; infra.js `MACHINE_TABLES` is written from it.
 pub const MACHINE_TABLES: [(&str, &str); 10] = [
     ("devices", "hd"),
     ("slots", "hs"),
@@ -47,10 +47,10 @@ pub const MACHINE_TABLES: [(&str, &str); 10] = [
     ("alerts", "hl"),
 ];
 
-/// The pool page's tables (`#infra/pools/<pool>`) and their prefixes; infra.js `POOL_TABLES`.
+/// The pool page's tables (`#infra/pools/<pool>`) and their prefixes; infra.js `POOL_TABLES` is written from it.
 pub const POOL_TABLES: [(&str, &str); 2] = [("machines", "om"), ("waiting", "ow")];
 
-/// The Providers table's view-key prefix; infra.js `PROV_PRE`.
+/// The Providers table's view-key prefix; infra.js `PROV_PRE` is written from it.
 pub const PROVIDERS_PRE: &str = "v";
 
 /// provider-status's answer for the Providers section (`hub_core::providers`), read beside the
