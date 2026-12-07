@@ -17,6 +17,14 @@ EPIC_LANDED_JQ="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../../lib/epic-l
 # The board's daily intake cap does hold that story row (agent-queue story_owed, #3975), and then nothing
 # is queued: the pass logs the held epics by reason once, and the next pass tries again. A gated board's
 # evidence gate admits the row from this runner alone (notes-gate-verify-check, ar-7586).
+# epic_homes -> {"<row code>": "<project>"} for every code the map names (project_codes, project_of_code):
+# the home project landed_epics prefers for an epic several rollups list.
+epic_homes() {
+  local c
+  for c in $(project_codes | tr '|' ' '); do printf '%s\t%s\n' "$c" "$(project_of_code "$c")"; done |
+    jq -Rn '[inputs | split("\t") | select(.[1] != "") | {key: .[0], value: .[1]}] | from_entries'
+}
+
 reconcile_epics() {
   [ "$DISPATCH_EPIC_VERIFY" = 1 ] || return 0
   local board lib landed prof project id done_ title slug try out rc it why r
@@ -26,7 +34,7 @@ reconcile_epics() {
   lib=$(grep -v '^#' "$EPIC_LANDED_JQ") || return 1
   # one line per epic, on its home project, however many rollups list it (landed_epics, ar-8037)
   landed=$(notes projects --stats --json 2>/dev/null | jq -r --slurpfile b <(printf '%s' "$board") \
-    --slurpfile home <(project_code_index_json) "$lib"'
+    --slurpfile home <(epic_homes) "$lib"'
     ($b[0] | kidsof) as $kidsof
     | [.[] | select(.automation != false)] | landed_epics($kidsof; $home[0])
     | [.profile, .project, .id, .done, (.title | gsub("[\t\n]"; " "))] | join("\u001f")') || return 0
