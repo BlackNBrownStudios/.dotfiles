@@ -1074,6 +1074,27 @@ gate_ledger() {
   assert_output 'cap: razer NOT live: 2 of 3 units outside 1-7,9-15 (tmux-spawn-b.scope on 0-15, tmux-spawn-c.scope on no cpuset)'
 }
 
+@test "cap_line: drop-ins on disk that hold another set than agent_cpus are NOT deployed, even with every unit inside (ar-7902)" {
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\nagent-b.scope 2-15 18-31\ndropin 2-15,18-31'
+  assert_failure
+  assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (1 of 2 units outside)'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\ndropin 2-11,18-27 2-15,18-31'
+  assert_failure
+  assert_output 'cap: ws NOT deployed: drop-ins hold 2-15,18-31, agent_cpus is 2-11,18-27 (0 of 1 units outside)'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\ndropin '
+  assert_failure
+  assert_output 'cap: ws NOT deployed: no 50-agent-cpus.conf drop-in, agent_cpus is 2-11,18-27 (0 of 1 units outside)'
+}
+
+@test "cap_line: drop-ins that match agent_cpus in another spelling are deployed; a stray unit is still NOT live" {
+  run cap_line ws 2-7,8-11,18-27 <<<$'tmux-spawn-a.scope 2-11 18-27\ndropin 2-11,18-27'
+  assert_success
+  assert_output 'cap: ws 2-7,8-11,18-27 live on 1 of 1 units'
+  run cap_line ws 2-11,18-27 <<<$'tmux-spawn-a.scope 0-31\ndropin 2-11,18-27'
+  assert_failure
+  assert_output 'cap: ws NOT live: 1 of 1 units outside 2-11,18-27 (tmux-spawn-a.scope on 0-31)'
+}
+
 @test "cap_line: a host with no agent unit running says so and passes" {
   run cap_line razer 1-7,9-15 <<<''
   assert_success
