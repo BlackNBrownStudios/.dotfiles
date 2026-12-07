@@ -17,21 +17,29 @@
 // its state by key (a stable id of the record, never its changing text), so a page that redraws it
 // mid-confirm keeps the confirm, and a refused run keeps it too, with what was typed.
 
-const AB = { rows: null, err: null, loading: false, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
-// The rows, read once. A failed read (a restart, a 401 before sign-in) says so on every bar with a
-// Retry, and is read again by the next bar drawn, so bars come back with the page's next refresh.
+const AB = { rows: null, err: null, read: null, bars: {}, armed: {}, vals: {}, busy: {}, msg: {} };
+// The rows, read once a page, here and nowhere else: every page that names a row (a bar, Daily's
+// capture bar, Alerts' buttons) asks abLoad and abRow, so no second copy can disagree. A failed
+// read (a restart, a 401 before sign-in) says so on every bar with a Retry (abErr), and is read
+// again by the next bar drawn, so bars come back with the page's next refresh. The promise never
+// throws: it gives the rows, or null with the reason in AB.err. The bars redraw off a branch of it,
+// so a throw in a redraw is its own error in the console, never this promise's.
 function abLoad() {
-  if (AB.rows || AB.loading) return;
-  AB.loading = true;
-  api("/api/action").then((r) => {
+  if (AB.rows) return Promise.resolve(AB.rows);
+  if (AB.read) return AB.read;
+  AB.read = api("/api/action").then((r) => {
     if (!Array.isArray(r)) throw new Error("the answer is not a list of rows");
     AB.rows = r; AB.err = null;
   }).catch((e) => { AB.err = e.message; })
-    .finally(() => { AB.loading = false; abRedrawAll(); });
+    .then(() => { AB.read = null; return AB.rows; });
+  AB.read.then(abRedrawAll);
+  return AB.read;
 }
 abLoad();
 
 const abRow = (n) => (AB.rows || []).find((r) => r.name === n);
+// The failed read of the rows, for a page that draws them outside a bar; nothing once they are read.
+const abErr = () => (!AB.rows && AB.err ? errPanel(`Actions not read: ${AB.err}`, { cls: "msg" }) : "");
 const abLabel = (b, r) => { const l = b.opts.label; return (l && typeof l === "object" ? l[r.name] : l) || r.label; };
 // The armed row's required params the record does not give and the reader has not typed.
 function abMissing(key) {
@@ -49,8 +57,7 @@ function abInner(key) {
   const b = AB.bars[key];
   if (!b) return "";
   if (!AB.rows) {
-    return AB.err ? errPanel(`Actions not read: ${AB.err}`, { cls: "msg" }) +
-      `<button class="btn sm" data-abretry${AB.loading ? " disabled>Retrying" : ">Retry"}</button>` : "";
+    return AB.err ? abErr() + `<button class="btn sm" data-abretry${AB.read ? " disabled>Retrying" : ">Retry"}</button>` : "";
   }
   const busy = !!AB.busy[key], a = AB.armed[key], m = AB.msg[key];
   const label = (r) => esc(abLabel(b, r));

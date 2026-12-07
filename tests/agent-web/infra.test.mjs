@@ -67,7 +67,7 @@ test("Runners' head links the runs that failed in 24h to Runs' red chip, once th
   const c = { hosts: 1, slots: 1, busy: 0, queued: 0, oldest: 0, rows: [], queue: [], red: [], local: LOCAL_OK };
   assert.match(section(c), /^<h2 class="sec warn" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div class="cline warn"><a href="#infra\/runs\?bs=red" [^>]*>2 failed in 24h<\/a><\/div>/);
   bld.data = { counts: { total: 9, running: 0, queued: 0, red: 0, recent_red: 0 } };
-  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div data-tbl/, "none failed: a plain head and no line");
+  assert.match(section(c), /^<h2 class="sec" id="sec-ci">Runners <span class="n">0<\/span><\/h2><div id="infra-r-stale"><\/div><div data-tbl/, "none failed: a plain head and no line");
   bld.data = was;
 });
 
@@ -126,7 +126,7 @@ test("CI runners: a job nobody can take is a red line naming the missing label, 
   Object.assign(ist, { open: {} });
   const h = section(ci);
   assert.match(h, /^<h2 class="sec bad" id="sec-ci">Runners <span class="n">3<\/span><\/h2>/, "a job nobody can take hues the head red");
-  assert.match(h, /<div class="panel down">[\s\S]*HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
+  assert.match(h, /<div class="pr"><span class="chip sm" style="--c:var\(--b-needs\)">red<\/span><span class="pt">HD tests \(unity\) needs \[unity-full, hd-library\]: no online runner holds hd-library/);
   assert.match(h, /<td class="n warn">1h56m!<\/td>/);
   assert.ok(!/<td class="(bad|muted)">(off|idle)<\/td>/.test(h), "a runner with no job has no row");
   assert.match(h, /<td class="bad">HD tests<\/td>/, "a stuck queued job is red");
@@ -137,7 +137,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
   Object.assign(ist, { open: {} });
   const job = { pool: "personal", hosted: true, needs: ["ubuntu-24.04"], missing: [], stuck: false };
   const h = section({ ...ci, red: [], queue: [queued(job)] });
-  assert.ok(!h.includes('class="panel down"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /<td class="wrap">GitHub<\/td>/);
   assert.ok(!h.includes(">nobody<"));
   // Negative control: the same kind and labels off GitHub's runners is nobody's.
@@ -148,7 +148,7 @@ test("CI runners: a GitHub-hosted job waits on GitHub, not on nobody", () => {
 test("CI runners: a queued job some host can take names it, and is not red", () => {
   Object.assign(ist, { open: {} });
   const h = section({ ...ci, red: [], queue: [queued({ can: [{ host: "razer", state: "idle" }], missing: [], stuck: false })] });
-  assert.ok(!h.includes('class="panel down"'), "no red panel");
+  assert.ok(!h.includes(">RED<"), "no red row");
   assert.match(h, /razer <span class="muted">idle<\/span>/);
 });
 
@@ -328,7 +328,7 @@ const drawPage = (page, d, err) => {
 
 test("a machine page for a name no machine has says so, from the server's 404", () => {
   const h = drawPage("machines/nope", null, "Could not read infra (HTTP 404): no machine named nope. Retry, or check the agent-web log.");
-  assert.match(h, /<div class="panel down">[^<]*no machine named nope/);
+  assert.match(h, /<div class="kb-card err">[^<]*no machine named nope/);
   assert.match(h, /href="#infra\/machines">All machines<\/a>/);
 });
 
@@ -407,7 +407,7 @@ test("a machine page draws its sensors hot in amber, its pods, containers, proce
 
 test("a failed refresh keeps the page on screen and says so", () => {
   const h = drawPage("machines/aws-burst-1", machinePage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /refresh failed, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /Sensors/, "the page is still drawn");
 });
 
@@ -422,7 +422,7 @@ const drawPool = (name, d, err) => drawPage("pools/" + name, d, err);
 
 test("a pool page for a name no pool has says so, from the server's 404", () => {
   const h = drawPool("nope", null, "Could not read infra (HTTP 404): no pool named nope. Retry, or check the agent-web log.");
-  assert.match(h, /<div class="panel down">[^<]*no pool named nope/);
+  assert.match(h, /<div class="kb-card err">[^<]*no pool named nope/);
   assert.match(h, /href="#infra\/machines">All pools<\/a>/);
 });
 
@@ -447,7 +447,7 @@ test("a pool page draws its parts, its machines and waiting jobs with their link
 
 test("a failed pool refresh keeps the page on screen and says so", () => {
   const h = drawPool("unity", poolPage(), "Could not read infra (HTTP 502)");
-  assert.match(h, /refresh failed, showing the last read: Could not read infra \(HTTP 502\)/);
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read infra \(HTTP 502\)/);
   assert.match(h, /No machine runs its jobs now\./);
   assert.match(h, /Nothing waits for it\./);
 });

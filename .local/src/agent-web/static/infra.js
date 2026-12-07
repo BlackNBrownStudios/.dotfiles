@@ -250,8 +250,9 @@ function runnersSection(ci) {
   // The head the TUI and the waybar hover read too (hub_core::ci::Glance): each slot once.
   const g = ci.glance, head = g ? `<div class="cline">${esc(g.head)}</div>` : "";
   let html = secHead("ci", "Runners", infraN("runners"), ci.red.length ? "bad" : bld.data?.counts?.recent_red ? "warn" : "") + head + poolSection(g && g.units) + failed24h();
-  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces.
-  if (ci.red.length) html += `<div class="panel down">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
+  // A waiting job no online runner can take: hub_core::ci words the line, once for both surfaces. It
+  // is a live fault, a red row, never the look of a failed read.
+  if (ci.red.length) html += `<div class="panel">${ci.red.map((r) => `<div class="pr"><span class="chip sm" style="--c:var(--b-needs)">${TONE_WORD.bad}</span><span class="pt">${esc(r)}</span></div>`).join("")}</div>`;
   return html + INFRA_T.runners.html();
 }
 // A queue row is a group of jobs (one workflow of a repo and kind, hub_core::ci::Queued), its `n` the
@@ -312,9 +313,7 @@ function infraPageHtml() {
   const d = pgst.data;
   if (!d) return `<div class="bhead"><span>${esc(o.name)}</span>${back}</div>${readPanel(pgst.err, "Loading...")}`;
   let h = `<div class="bhead"><span>${esc(d.head)}</span>${back}</div>`;
-  const errs = pgst.err ? [`refresh failed, showing the last read: ${pgst.err}`, ...d.errors] : d.errors;
-  if (errs.length) h += `<div class="panel down">${errs.map((e) => `<div>${esc(e)}</div>`).join("")}</div>`;
-  return h + o.p.body(d);
+  return h + stalePanel(pgst.err) + errPanels(d.errors) + o.p.body(d);
 }
 // Each pool one slot colour on the history chart, by name.
 function poolColors(d) {
@@ -540,11 +539,11 @@ function drawInfra() {
   // A run's own page stands in for the Runs table, as a machine's does for Machines.
   if (ciRunId()) { $("ci-runs").hidden = true; paint(el, strip + runPage()); return; }
   const head = (action) => pageHead("", "Infra", null, action);
-  if (!d) { paint(el, strip + head() + `<div class="empty">${ist.err ? esc(ist.err) : "Loading..."}</div>`); return; }
+  if (!d) { paint(el, strip + head() + readPanel(ist.err, "Loading...")); return; }
   const links = `${gLink("kb-command-center", "Command Center")} ${gLink("kb-ci-runners", "CI / Runners")} ${gLink("kb-fleet", "Machines")} ${gLink("kb-agents-overview", "Agents")}`;
   // As the board blanks: a failed read never leaves the last (maybe green) numbers up.
   const grafana = pfold("infra-links", "Grafana", links);
-  if (!d.ok) { paint(el, strip + head(grafana) + `<div class="panel down">${esc(d.error || "Prometheus did not answer")}</div>` + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
+  if (!d.ok) { paint(el, strip + head(grafana) + errPanel(d.error || "Prometheus did not answer", { card: true }) + innerWrap("infra", "providers", providersSection(d.providers))); seekSection(); return; }
   const cc = ccIndex(d.instant.cc), t1 = d.at * 1e3;
   // Home owns what waits on you; Infra shows its count (Home::waiting, the badge's number) as a link to it.
   const w = st.waiting;

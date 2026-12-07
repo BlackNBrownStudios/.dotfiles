@@ -591,6 +591,17 @@ test("a failed hours read says so and still draws the gates", () => {
   run("fin.err = null");
 });
 
+test("a failed hours re-read keeps the last hours under a stale panel, and the record's own errors are card panels", () => {
+  const read = { ...hoursRead([[3600, 1, 1, 0, 0, 0]]), errors: ["intake.jsonl line 4: bad json"] };
+  showGates(intakePage(), read);
+  run("st.tab = 'flow'"); run("fin.err = 'notes log: boom'"); run("intakePaint()"); run("st.tab = 'settings'");
+  const h = gates.innerHTML;
+  assert.match(h, /kb-card err">Last read kept, not read again: notes log: boom/);
+  assert.match(h, /Last 1 hours/, "the hours read before stay drawn");
+  assert.match(h, /kb-card err">intake\.jsonl line 4: bad json/);
+  run("fin.err = null");
+});
+
 
 test("Promote runs the action table's promote once confirmed and shows what it printed; a no runs nothing", async () => {
   show(page([item()]));
@@ -631,4 +642,23 @@ test("a quarantine with no reason typed posts nothing and says so under the watc
   assert.deepEqual(posted(), [], "a blank reason is not sent");
   assert.match(box.innerHTML, /id="live-msg-watch">Say what the red waits on\./);
   assert.equal(run("slive.qopen"), "disk", "the form stays open");
+});
+
+test("a failed re-read of the switches keeps them and says above them that they were not read", () => {
+  showLive(live());
+  run(`slive.err = "Could not read settings (HTTP 502)."; settingsRender()`);
+  const h = box.innerHTML;
+  assert.match(h, /<div class="kb-card err">Last read kept, not read again: Could not read settings \(HTTP 502\)\.<\/div>/);
+  assert.ok(h.indexOf("Last read kept") < h.indexOf("Machine mode"), "above the switches it kept");
+  run("slive.err = null");
+});
+
+test("a mode write whose re-read fails toasts with no Undo and says why", async () => {
+  showLive(live({ mode: { ...live().mode, undo_at: "1764" } }));
+  const real = ctx.fetch;
+  ctx.fetch = async (url, init) => (url === "/api/settings/live"
+    ? { ok: false, status: 502, statusText: "", headers: { get: () => "text/plain" }, text: async () => "gone" } : real(url, init));
+  try { lclick("mode", "quiet"); await tick(); await tick(); await tick(); } finally { ctx.fetch = real; }
+  assert.match(box.innerHTML, /Machine mode quiet \(was full, set by the clock\)\. No Undo: the mode was not read again: Could not read settings \(HTTP 502\): gone\./);
+  assert.doesNotMatch(box.innerHTML, /data-undo/);
 });

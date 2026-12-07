@@ -308,7 +308,9 @@ mod tests {
         };
         let a: Args = [("target".to_string(), "- [ ] a".to_string())].into();
         assert_eq!(
-            run(&find("focus-ingest").unwrap(), &a, false, &ctx).unwrap_err(),
+            run(&find("focus-ingest").unwrap(), &a, false, &ctx)
+                .unwrap_err()
+                .words,
             "focus-ingest needs a confirm"
         );
         assert!(fake.0.borrow().is_empty());

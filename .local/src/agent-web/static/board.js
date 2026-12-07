@@ -219,11 +219,10 @@ function bBody() {
   const parts = [esc(bst.feed.count || ""), esc(bst.feed.tiers || ""), waiting ? `${waiting} waiting in inboxes` : "", daily].filter(Boolean);
   const said = bst.msg ? (bst.bad ? errPanel(bst.msg, { id: "b-msg" }) : `<div class="cline muted" id="b-msg">${esc(bst.msg)}</div>`) : "";
   return said + `<div class="muted qstats">${parts.join(" | ")}</div>` +
-    (bst.err ? `<div class="panel down">${esc(bst.err)}</div>` : "") +
-    (bst.feed.errors || []).map((e) => `<div class="panel down">no forecast or queue state: ${esc(e)}</div>`).join("") +
+    errPanels((bst.feed.errors || []).map((e) => `no forecast or queue state: ${e}`)) +
     (rows.length
       ? bEpics() && bEpicGap(t)
-        ? `<div class="panel down">The board feed has no ${esc(bEpicGap(t))} column: restart agent-web to match this page.</div>`
+        ? errPanel(`The board feed has no ${bEpicGap(t)} column: restart agent-web to match this page.`, { card: true })
         : tblPanel(bEpics() ? tblHead(bEpicTable(t), E_COLS) : tblHead(t, B_COLS), rows.map(bEpics() ? bEpicLine : bLine))
       : tblEmpty(t, "No rows."));
 }
