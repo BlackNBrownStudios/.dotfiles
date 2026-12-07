@@ -873,6 +873,12 @@ assert not c.setup_only(run, rec(job("Fast tier shard")))
 assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), job("Fast tier shard")))
 assert not c.setup_only(run, rec(job("Run actions/checkout@v4", "Fast tier shard")))
 assert not c.setup_only(run, rec(job("Every gating job passed")))
+# a test step a job timeout cancelled, then an artifact step that failed for want of its output
+timed = job("Upload JUnit"); timed["steps"].insert(1, {"name": "Fast tier shard", "conclusion": "cancelled"})
+assert not c.setup_only(run, rec(timed))
+# a cancelled setup step beside a failed one is still setup
+post = job("Run actions/checkout@v4"); post["steps"].append({"name": "Post Run actions/checkout@v4", "conclusion": "cancelled"})
+assert c.setup_only(run, rec(post))
 assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), job()))
 assert not c.setup_only(run, rec(job("Run actions/checkout@v4"), complete=False))
 assert not c.setup_only(run, None)

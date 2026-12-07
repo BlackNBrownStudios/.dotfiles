@@ -23,9 +23,9 @@ complete or empty, or any one job of it has no minutes (or, for the dollars, no 
 as a whole one.
 
 A run row also carries `setup_only`: true when the run failed and its complete job record shows every
-failed step of every failed job in the file's `[setup]` lists, at least one of them a `steps` glob (a
+failed or cancelled step of every failed job in the file's `[setup]` lists, at least one of them a `steps` glob (a
 checkout fetch, a runner or container hook) and the rest `verdict` globs (a job that only restates
-other jobs' results). Such a run says nothing about the code, so a reader of a branch's state passes over
+other jobs' results). A cancelled step outside them (a test step a job timeout ended) keeps the run red. Such a run says nothing about the code, so a reader of a branch's state passes over
 it as it does a cancelled run (main-state.sh, ar-8046). A failed job with no failed step, a step no
 glob names, or a record that is not the whole run reads false: a real red is never hidden.
 """
@@ -190,12 +190,14 @@ class RunClasses:
         for j in rec.get("jobs") or []:
             if j.get("conclusion") not in FAILED:
                 continue
-            failed = [s.get("name") for s in j.get("steps") or [] if s.get("conclusion") in FAILED]
-            if not failed:  # red with no step to read: the job's own verdict stands
+            # A step that ended red or cancelled; a cancelled test step (a job timeout) is a real red,
+            # whatever setup step failed after it for want of its output.
+            ended = [(s.get("name"), s.get("conclusion")) for s in j.get("steps") or [] if s.get("conclusion") in (*FAILED, "cancelled")]
+            if not any(c in FAILED for _, c in ended):  # red with no failed step to read: the job's own verdict stands
                 return False
-            for n in failed:
+            for n, c in ended:
                 if hit(n, "steps"):
-                    setup = True
+                    setup |= c in FAILED
                 elif not hit(n, "verdict"):
                     return False
         return setup
