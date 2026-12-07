@@ -250,7 +250,13 @@ function tblTab(o) {
   const tiles = (v) => tblTiles(v, extra());
   const facets = (v) => tblFacets(v) + days();
   const body = o.body && (() => o.body(t) + tblPager(table()));
-  const around = () => { if (o.head) paint($(id + "-head"), o.head(t), open()); if (o.tail) paint($(id + "-tail"), o.tail(t), open()); };
+  // A re-read that failed over a table already drawn: the table stays, and this says so above it.
+  const stale = () => `<div id="${id}-stale">${stalePanel(t.err)}</div>`;
+  const around = () => {
+    if (o.head) paint($(id + "-head"), o.head(t), open());
+    if ($(id + "-stale")) paint($(id + "-stale"), stalePanel(t.err));
+    if (o.tail) paint($(id + "-tail"), o.tail(t), open());
+  };
   t.refresh = o.refresh || coalesce(async () => {
     const p = tblParams(st.views[o.tab], pre);
     if (o.params) o.params(p, t);
@@ -285,7 +291,7 @@ function tblTab(o) {
   // What the table's state words mean (the summary's `legend`, hub_core::vocab), folded shut under
   // it (rule 3): a phone has no hover for a tile's meaning.
   const legend = (v) => (v.legend ? cfold(id + "-legend", "Legend", `<div class="muted">${esc(v.legend)}</div>`, open()) : "");
-  t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + wrap(tblBar(id, v, o.hint, extra(), days()) + rows + legend(v)) + part("tail", o.tail); };
+  t.html = () => { const v = table(), rows = tblBodyFirst(v, () => part("body", body)); return part("head", o.head) + stale() + wrap(tblBar(id, v, o.hint, extra(), days()) + rows + legend(v)) + part("tail", o.tail); };
   t.render = o.render || (() => {
     const el = $(elId), m = open();
     if (!el || !shown()) return;

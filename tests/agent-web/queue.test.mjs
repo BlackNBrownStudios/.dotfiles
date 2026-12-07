@@ -645,7 +645,7 @@ test("the agent backlog's panel is the Candidates table: urgent blocked a warn l
     assert.match(h, /<button class="btn sm" data-cact="start" data-rank="2">Start<\/button> <button class="btn sm" data-cact="promote" data-rank="2">Sooner<\/button> <button class="btn sm" data-cact="demote" data-rank="2">Later<\/button> <select data-cprio="2" title="priority">/, "the backlog's verbs, in its registry order, name the row by its rank");
     assert.match(h, /<span class="muted" aria-live="polite">rows 1-30 of 41<\/span><\/nav>/, "the pager sits under the rows");
     assert.doesNotMatch(run(`qcd.data = ${JSON.stringify(cands({ urgent_blocked: 0 }))}; qCandFold()`), /urgent blocked/, "the control: no blocked urgent row, no line");
-    assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="panel down">No candidates: boom<\/div>$/);
+    assert.match(run("qcd.data = null; qcd.err = 'boom'; qCandFold()"), /^<div class="kb-card err">Candidates not read: boom<\/div>$/);
     assert.match(run("qcd.err = null; qCandFold()"), /Reading candidates\.\.\./);
     const held = run(`qCandRow(${JSON.stringify(cand(3, { held: true }))}, {})`);
     assert.doesNotMatch(held, /data-cact="start"/, "a held row does not start, as the board's own row says");
@@ -870,7 +870,7 @@ test("an opened row's History fold starts shut, reads on opening, once, and drop
   run(`readHist("w1")`);
   await settle(); await settle();
   run(`qst.open["hist:w1"] = true`);
-  assert.match(draw(), /<div class="panel down">No history: notes: no record<\/div>/);
+  assert.match(draw(), /<div class="kb-card err">History not read: notes: no record<\/div>/);
   run(`qst.hist.w1 = { data: { attempts: 0, steps: 0, lines: [], days: 30 } }`);
   assert.match(draw(), /History, 0 attempts \(0 steps\)<\/summary><div class="muted">No steps in the last 30 days\.<\/div>/);
   // Shutting the row (a click on it again) drops its History, read and fold both, so a reopen
@@ -1181,4 +1181,17 @@ test("a linked Flow view reads once with its view, and another tab reads once fo
   assert.equal(linked.length, 1, linked.join(" "));
   assert.match(linked[0], /s=running/);
   assert.equal((await loadAt("#board")).length, 1);
+});
+
+test("a failed read of the projects says so in the add dialog, and Add says it too in place of Pick a project", async () => {
+  load(data, {}, "");
+  run("qst.projects = []; qst.projectsErr = null");
+  const real = ctx.fetch;
+  ctx.fetch = async (url, o) => (url.startsWith("/api/queue/projects")
+    ? { ok: false, status: 500, statusText: "", headers: { get: () => "text/plain" }, text: async () => "no map" } : real(url, o));
+  try { await run("TABS.flow.show()"); } finally { ctx.fetch = real; }
+  assert.match(run("qFields()"), /Projects not read: Could not read queue \(HTTP 500\): no map\./);
+  // A show that reads them takes it off.
+  await run("TABS.flow.show()");
+  assert.doesNotMatch(run("qFields()"), /not read/);
 });

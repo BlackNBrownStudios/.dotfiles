@@ -64,6 +64,20 @@ test("no answer yet waits, a failed first read says why as an error", async () =
   assert.equal(box("tt").innerHTML, `<div class="kb-card err">502 bad gateway</div>`);
 });
 
+test("a failed re-read keeps the last table and says above it that it was not read, and why", async () => {
+  run(`one.err = null; one.data = { table: input, rows: ["a", "b", "c"] }`.replace("input", JSON.stringify(summary)));
+  const real = ctx.fetch;
+  ctx.fetch = async () => ({ ok: false, status: 502, statusText: "Bad Gateway", headers: { get: () => "text/plain" }, text: async () => "upstream gone" });
+  try { await run("one.refresh()"); } finally { ctx.fetch = real; }
+  const h = box("tt").innerHTML;
+  assert.match(h, /rows a,b,c/, "the last table stays");
+  assert.match(h, /<div id="tt-stale"><div class="kb-card err">Last read kept, not read again: Could not read one \(HTTP 502\): upstream gone\./);
+  assert.ok(h.indexOf("tt-stale") < h.indexOf("rows a,b,c"), "the error sits above the stale table");
+  body = { table: summary, rows: ["a", "b", "c"] };
+  try { await run("one.refresh()"); } finally { body = {}; }
+  assert.match(box("tt").innerHTML, /<div id="tt-stale"><\/div>/, "a good read takes it off");
+});
+
 test("a whole draw keeps the scroller where the reader left it", () => {
   run(`one.err = null; one.data = { table: input, rows: ["a", "b", "c"] }`.replace("input", JSON.stringify(summary)));
   box("tscroll").scrollTop = 40;

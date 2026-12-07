@@ -472,29 +472,37 @@ propose() {
   grep -qE '\[sc-4\] \(keeps #high: [a-z, -]+\) the save is slow' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
   refute grep -qE 'keeps #high: ([a-z-]+, )*(fault|upkeep|feature)[,)]' "$NOTES_FIXTURE/prompt.1.txt"
   grep -qF '[sc-8] (started, never below #normal) the logo is off' "$NOTES_FIXTURE/prompt.1.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.1.txt")"
-  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said
+  # sc-6, answered at another level, is asked once more on its own, and its second wrong answer is said and written with its own level's closest reason
   grep -qE '^1\. \[sc-6\] \(keeps #high: ' "$NOTES_FIXTURE/prompt.2.txt" || fail "$(cat "$NOTES_FIXTURE/prompt.2.txt")"
   refute grep -q 'save is slow' "$NOTES_FIXTURE/prompt.2.txt"
   assert_output --partial 'sc-6 would go #high -> #low (#why/upkeep)'
 
   run tasks
   assert_output --regexp 'the save is slow .*#why/runtime-fault.*id:sc-4|the save is slow .*#high.*#why/runtime-fault.*id:sc-4'
-  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7).
-  assert_output --regexp '\[/\] the plan phase in flight #high <!-- id:sc-6 -->'
+  # NEGATIVE CONTROL: no priority moves (sc-6 high -> low, untagged sc-8 low); a row whose answer matches its priority gains its reason (sc-7), and sc-6 gains its own level's closest reason.
+  assert_output --regexp '\[/\] the plan phase in flight .*#high.*#why/blocks-work.*id:sc-6|\[/\] the plan phase in flight .*#why/blocks-work.*#high.*id:sc-6'
+  refute_output --regexp 'the plan phase in flight [^<]*#low'
   assert_output --regexp 'the jump is floaty .*#normal.*#why/fault.*id:sc-7|the jump is floaty .*#why/fault.*#normal.*id:sc-7'
   assert_output --regexp '\[/\] the logo is off <!-- id:sc-8 -->'
 }
 
-@test "--priority --reasons asks a row answered at another level once more, then says it and writes nothing" {
+@test "--priority --reasons asks a row answered at another level once more, then writes its own level's closest reason and leaves it unasked" {
   export INBOX_PRIORITY_CMD=model-stub
   sheet '' '- [ ] the menu flickers #high <!-- id:sc-5 -->\n'
   answer '{"n": 1, "priority": "normal", "why": "fault"}'
   run "$TRIAGE" --backlog --priority --reasons --project scratch
   assert_success
   [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "asked $(wc -l < "$NOTES_FIXTURE/model.log") times, want 2"
-  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority'
+  assert_output --partial 'sc-5 would go #high -> #normal (#why/fault): --reasons keeps a row'"'"'s own priority, written #high #why/runtime-fault'
   run tasks
-  assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
+  assert_output --regexp 'the menu flickers .*#high.*#why/runtime-fault.*id:sc-5|the menu flickers .*#why/runtime-fault.*#high.*id:sc-5'
+  refute_output --regexp 'the menu flickers [^<]*#normal'
+  # Subsequent nightly passes leave the row unasked.
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  run "$TRIAGE" --backlog --priority --reasons --project scratch
+  assert_success
+  [ "$(wc -l < "$NOTES_FIXTURE/model.log")" -eq 2 ] || fail "re-asked on subsequent pass: $(wc -l < "$NOTES_FIXTURE/model.log") calls"
 }
 
 @test "--priority --reasons writes a reason of the kept level, at that level, from either ask (ask 90S7AX)" {
@@ -549,8 +557,8 @@ propose() {
   assert_output --partial 'lowering a person'"'"'s row needs the person'
   run tasks
   assert_output --regexp 'the menu flickers #high <!-- id:sc-5 -->'
-  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too.
-  assert_output --regexp 'the save is slow #normal <!-- id:sc-4 -->'
+  # NEGATIVE CONTROL: sc-4 is #normal, not the retagged #high, so its raise is refused too; it keeps #normal with that level's closest reason (ar-7896).
+  assert_output --regexp 'the save is slow #why/fault #normal <!-- id:sc-4 -->'
 }
 
 @test "--reasons without --priority is refused and asks no model" {

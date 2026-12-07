@@ -99,7 +99,8 @@ function triHead(d) {
   const n = tri.approved.size;
   const btn = (t, label, on) => `<button type="button" class="btn" data-t="${t}"${on && !tri.busy ? "" : " disabled"}>${esc(label)}</button>`;
   const sw = (d?.inboxes || []).map(triSwitch).join(" ");
-  const errs = [tri.err, ...(d?.errors || []).map((e) => `${NOT_READ}: ${e}`)].filter(Boolean).map((e) => errPanel(e)).join("");
+  // A failed re-read over kept rows is tblTab's stale part; these are the parts the review could not read.
+  const errs = errPanels((d?.errors || []).map((e) => `${NOT_READ}: ${e}`));
   const said = tri.said ? (tri.said.ok ? `<div class="cline muted">${esc(tri.said.text)}</div>` : errPanel(tri.said.text)) : "";
   return `<div class="cline"><span class="muted">runner <a class="wl" href="${hrefTo("runner", "inbox-triage")}">inbox-triage</a>: ${runner}</span> ` +
     `${btn("propose", "Propose", true)} ${btn("apply", `Apply ${n} approved`, n > 0)}</div>` +
@@ -109,8 +110,7 @@ function triHead(d) {
 
 // The panel's html: queue.js puts it under the rail, and triRender repaints it in place.
 function triHtml() {
-  if (tri.data) return tri.html();
-  return tri.err ? errPanel(tri.err, { card: true }) : `<div class="muted">Reading the waiting lines...</div>`;
+  return tri.data ? tri.html() : readPanel(tri.err, "Reading the waiting lines...");
 }
 
 // A read repaints the panel alone, so the queue's search box and a reply half typed in an answer

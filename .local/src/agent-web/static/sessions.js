@@ -55,9 +55,9 @@ function capPart(p, i) {
 function sessionsHead() {
   const c = sst.cap;
   const line = c ? c.parts.map(capPart).join(" | ") : '<span class="muted">Reading capacity.</span>';
-  const bad = [sst.err, sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])].filter(Boolean);
+  const bad = [sst.capErr, sst.snapErr, ...(sst.data?.errors || []), ...(c?.errors || [])];
   const unlinked = c && c.unlinked ? `<div class="capline muted">${c.unlinked} of ${c.live} live sessions have no queue item <button class="btn sm" data-unlinked>Show</button></div>` : "";
-  return `<div class="capline">${line}</div>${unlinked}` + snapLine() + bad.map((e) => errPanel(e, { card: true })).join("");
+  return `<div class="capline">${line}</div>${unlinked}` + snapLine() + errPanels(bad);
 }
 
 // New output: a session that wrote since this browser last had it open carries an accent dot. Per
@@ -187,7 +187,7 @@ function renderSide(scroll = false) {
   const el = $("side");
   if (!st.sel || !SPLIT.matches) { el.innerHTML = ""; return; }
   const d = sst.data;
-  if (!d || !d.table) { el.innerHTML = `<div class="empty">${esc(sst.err || "Loading the sessions.")}</div>`; return; }
+  if (!d || !d.table) { el.innerHTML = readPanel(sst.err, "Loading the sessions."); return; }
   // The list scrolls in its own column over the table's page, with the table's pager under it.
   const rows = d.rows || [];
   paint(el, `<div class="seg fseg">${tblChips(d.table)}</div>` + (rows.length ? rows.map(sideRow).join("") + tblPager(d.table) : '<div class="muted">No sessions match.</div>'));
@@ -217,7 +217,7 @@ function pageHtml(p) {
   const s = sessionsOf().find((x) => (p.session_id && x.session_id === p.session_id) || (p.target && x.target === p.target));
   const outcome = p.outcome ? ovFold("page-outcome", "Outcome card", `<pre class="joblog">${esc(p.outcome)}</pre>`) : pageRow("Outcome card", "after it ends");
   return `<div class="pghead"><span class="chip" style="--c:${bucketColor(p.bucket)}">${esc(pillWord(p.bucket))}</span> <span class="muted">${esc(p.idle)}</span> ${esc(p.task)}</div>` +
-    p.errors.map((e) => errPanel(e, { card: true })).join("") +
+    errPanels(p.errors) +
     p.parts.map(pagePart).join("") +
     outcome + (s ? ovFold("page-state", "Fleet state", card(s, Date.now())) : "") + pageActs(p);
 }

@@ -16,7 +16,7 @@ use axum::routing::get as read;
 use axum::{Json, Router};
 use hub_core::intake_review::{self, Line, Review};
 use hub_core::outbox::{self, View};
-use hub_core::session_actions::System;
+use hub_core::session_actions::{argv, System};
 use hub_core::table::{self, Keys};
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -139,8 +139,7 @@ pub async fn save(Json(b): Json<Body>) -> Response {
     let base = b.base;
     match tokio::task::spawn_blocking(move || {
         cli::put(
-            "notes outbox put",
-            &["outbox", "put", "--base", &base],
+            &argv(&["notes", "outbox", "put", "--base", &base]),
             &t,
             outbox::parse_doc,
         )
