@@ -5,6 +5,7 @@
 # shard-seconds: 82 (estimated at 2 s a test; tests/shard.sh reads it until main's table lists this file)
 
 load 'common'
+export BATS_TEST_TIMEOUT=120   # TEMP ar-7876: names the test that held shard 23 for 10m; removed before landing
 
 # takeover_item -- a running item on a gone session with no PR, whose Stop hook pushed branch work to
 # origin at a commit main lacks (WORK); BASE is main's head. The branch is gone from the checkout.
