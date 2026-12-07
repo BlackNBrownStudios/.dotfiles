@@ -142,11 +142,16 @@ mod tests {
     }
 
     #[test]
-    fn each_session_is_named_by_its_plans_heading_else_its_plans_file_name_and_runs_costliest_first() {
+    fn each_session_is_named_by_its_plans_heading_else_its_plans_file_name_and_runs_costliest_first(
+    ) {
         let dir = std::env::temp_dir().join(format!("hub-core-bench-names-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let plan = dir.join("ucp-145.md");
-        std::fs::write(&plan, "# ucp-145: first premium sets, Legends and own heroes\n").unwrap();
+        std::fs::write(
+            &plan,
+            "# ucp-145: first premium sets, Legends and own heroes\n",
+        )
+        .unwrap();
         let p = plan.to_str().unwrap();
         let ss = sessions(&json!({"bench": {"sessions": [
             {"plan": "/nowhere/quiet-ocean", "cost_usd": 1.0}, {"plan": p, "cost_usd": 5.0}, {"target": "a/b:1"}]}}));
@@ -155,7 +160,10 @@ mod tests {
             ["ucp-145: first premium sets", "quiet-ocean", ""]
         );
         assert_eq!(ss[2].what(), "b:1", "no plan: the target's last part");
-        assert!(sessions(&json!({})).is_empty(), "a record with no bench has no sessions");
+        assert!(
+            sessions(&json!({})).is_empty(),
+            "a record with no bench has no sessions"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -167,11 +175,19 @@ mod tests {
             (what(&rows.iter().map(|r| *r).collect::<Vec<_>>()), t.shown)
         };
         assert_eq!(ask("", "").1, 3);
-        assert_eq!(ask("", "red").0, ["loud-river"], "the red chip keeps the session with CI reds");
+        assert_eq!(
+            ask("", "red").0,
+            ["loud-river"],
+            "the red chip keeps the session with CI reds"
+        );
         assert_eq!(ask("", "merged").0, ["quiet-ocean"]);
         assert_eq!(ask("", "stalled").0, ["loud-river"]);
         assert_eq!(ask("phase:2/4", "").0, ["quiet-ocean"]);
-        assert_eq!(ask("river", "").0, ["loud-river"], "a bare word finds the plan's name");
+        assert_eq!(
+            ask("river", "").0,
+            ["loud-river"],
+            "a bare word finds the plan's name"
+        );
         assert_eq!(ask("notes-agent", "").1, 1, "and the target");
     }
 }

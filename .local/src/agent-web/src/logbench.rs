@@ -48,7 +48,12 @@ impl Cache {
 /// The page of sessions the view keeps, one page at `layout::page_rows("bench")`.
 fn shown(ss: &[BenchSession], k: Keys) -> Value {
     let (mut rows, mut t) = k.view::<BenchSession>().summary(ss);
-    table::page(&mut rows, &mut t, k.page(), hub_core::layout::page_rows("bench"));
+    table::page(
+        &mut rows,
+        &mut t,
+        k.page(),
+        hub_core::layout::page_rows("bench"),
+    );
     json!({ "rows": rows, "table": t })
 }
 

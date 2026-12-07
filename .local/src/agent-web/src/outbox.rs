@@ -82,7 +82,12 @@ impl StepsCache {
 /// every step, whatever the view keeps.
 fn handled_shown(steps: &[Step], k: Keys) -> Value {
     let (mut rows, mut t) = k.view::<Step>().summary(steps);
-    table::page(&mut rows, &mut t, k.page(), hub_core::layout::page_rows("handled"));
+    table::page(
+        &mut rows,
+        &mut t,
+        k.page(),
+        hub_core::layout::page_rows("handled"),
+    );
     json!({ "rows": rows, "table": t })
 }
 
@@ -233,7 +238,14 @@ mod tests {
             step("filed", "game", "a game line"),
         ];
         let n = |q: &str, s: &str| {
-            let v = handled_shown(&steps, Keys { q, s, ..Keys::default() });
+            let v = handled_shown(
+                &steps,
+                Keys {
+                    q,
+                    s,
+                    ..Keys::default()
+                },
+            );
             assert_eq!(v["table"]["total"], 3);
             v["rows"].as_array().unwrap().len()
         };

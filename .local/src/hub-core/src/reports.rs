@@ -116,7 +116,10 @@ impl table::Row for Row {
     const GLANCE: &'static [&'static str] = &["state", "when"];
     const LEGEND: &'static [(&'static str, &'static str)] = &[
         ("needs you", "unread, and its filer says it needs you"),
-        ("unread", "filed and not opened yet: opening it marks it read"),
+        (
+            "unread",
+            "filed and not opened yet: opening it marks it read",
+        ),
         ("read", "opened"),
         ("digest", "a generated file, such as the briefing"),
         ("capture", "a note of your own, pasted or dictated"),
@@ -614,11 +617,7 @@ mod tests {
         );
         assert_eq!(
             ids(&l.archive),
-            [
-                "2026-11-23-old-digest",
-                "2026-11-10-old",
-                "2026-11-10-lost"
-            ],
+            ["2026-11-23-old-digest", "2026-11-10-old", "2026-11-10-lost"],
             "the archive is every day, not the first ARCHIVE_DAYS"
         );
         assert_eq!(l.today.len() + l.archive.len(), all.len());
@@ -632,7 +631,11 @@ mod tests {
         assert_eq!(n("", ""), 6);
         assert_eq!(n("from:ar-1", ""), 1);
         assert_eq!(n("", "needs you"), 1);
-        assert_eq!(n("", "unread"), 2, "the stream's unread, a needs-you one apart");
+        assert_eq!(
+            n("", "unread"),
+            2,
+            "the stream's unread, a needs-you one apart"
+        );
         assert_eq!(n("", "read"), 1);
         assert_eq!(n("", "digest"), 1);
         assert_eq!(n("", "capture"), 1);

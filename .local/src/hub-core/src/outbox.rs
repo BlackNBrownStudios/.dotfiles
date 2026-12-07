@@ -59,9 +59,11 @@ pub struct Step {
 /// step's action, and a bare word searches the line, its why and who wrote it. A `left` or
 /// `refused` step is the warm one, the lines a person has to look at.
 impl Row for Step {
-    const COLUMNS: &'static [&'static str] =
-        &["when", "action", "project", "id", "line", "why", "lane", "by"];
-    const STATES: &'static [&'static str] = &["all", "filed", "dup", "planned", "left", "asked", "refused"];
+    const COLUMNS: &'static [&'static str] = &[
+        "when", "action", "project", "id", "line", "why", "lane", "by",
+    ];
+    const STATES: &'static [&'static str] =
+        &["all", "filed", "dup", "planned", "left", "asked", "refused"];
     const FACETS: &'static [&'static str] = &["project", "lane", "by"];
     const HIDE_EMPTY: bool = true;
     const LEAD: &'static str = "line";

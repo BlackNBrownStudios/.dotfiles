@@ -60,7 +60,12 @@ pub async fn get() -> ApiResult<Json<Value>> {
 /// (static/table.js `pre`), paged by the section's `layout::page_rows`.
 fn shown(rows: &[Row], k: Keys, section: &str) -> Value {
     let (mut page, mut t) = k.view::<Row>().summary(rows);
-    table::page(&mut page, &mut t, k.page(), hub_core::layout::page_rows(section));
+    table::page(
+        &mut page,
+        &mut t,
+        k.page(),
+        hub_core::layout::page_rows(section),
+    );
     json!({ "rows": page, "table": t })
 }
 
@@ -130,9 +135,16 @@ mod tests {
     #[test]
     fn each_list_narrows_by_its_own_view_keys_and_carries_a_summary() {
         let line = |id: &str, date: &str, from: &str, stream: bool| {
-            format!(r#"{{"id":"{id}","kind":"report","date":"{date}","slug":"x","title":"T {id}","summary":"s","from":"{from}","needs_you":false,"created":"{date}T10:00:00-08:00","updated":"","read":null,"stream":{stream},"target":"journal/refs/{date}/x"}}"#)
+            format!(
+                r#"{{"id":"{id}","kind":"report","date":"{date}","slug":"x","title":"T {id}","summary":"s","from":"{from}","needs_you":false,"created":"{date}T10:00:00-08:00","updated":"","read":null,"stream":{stream},"target":"journal/refs/{date}/x"}}"#
+            )
         };
-        let out = [line("2026-11-24-a", "2026-11-24", "ar-1", true), line("2026-11-24-b", "2026-11-24", "ar-2", true), line("2026-11-23-c", "2026-11-23", "ar-1", false)].join("\n");
+        let out = [
+            line("2026-11-24-a", "2026-11-24", "ar-1", true),
+            line("2026-11-24-b", "2026-11-24", "ar-2", true),
+            line("2026-11-23-c", "2026-11-23", "ar-1", false),
+        ]
+        .join("\n");
         let l = reports::lists(&reports::parse(&out).unwrap(), "2026-11-24");
         let q = |k: &str, v: &str| HashMap::from([(k.to_string(), v.to_string())]);
         let v = shown(&l.today, Keys::of(&q("tq", "from:ar-2"), "t"), "reports");
