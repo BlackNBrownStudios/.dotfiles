@@ -815,8 +815,8 @@ trainee_land_items() {
 
 # trainee_land_start -- start one queued lander or fix-ci session of a trainee's PR, the first nothing
 # holds (own_parked_pr requeued it), on the trainee floor, past the pace target as the batch review is,
-# while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the
-# then queue cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
+# while no trainee review runs (trainee_review_live): #2639, a green trainee PR, waited a day behind the old
+# queue cap and the target, and no trainee run counts until its PR lands. Rc FLOOR_SHUT when none starts.
 trainee_land_start() {
   local items live
   items=$(trainee_land_items)
