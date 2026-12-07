@@ -35,6 +35,7 @@ mod intake;
 mod jobs;
 mod outbox;
 mod outcomes;
+mod parked_asks;
 mod phone;
 mod pipelines;
 mod projects;
@@ -328,7 +329,7 @@ fn router(state: Shared) -> Router {
         .route("/api/sessions/page", get(sessions_page))
         .route("/api/sessions/capacity", get(sessions_capacity))
         .route("/api/asks/answer", post(answer))
-        .route("/api/asks/parked", get(parked_asks))
+        .route("/api/asks/parked", get(parked_asks::get))
         .route("/api/asks/park", post(park))
         .route("/api/asks/{id}/trace", get(ask_trace))
         .route("/api/asks/{id}/preview/{n}", get(ask_preview))
@@ -712,21 +713,6 @@ async fn ask_write(args: Vec<String>) -> ApiResult<StatusCode> {
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map(|_| StatusCode::NO_CONTENT)
         .map_err(failed)
-}
-
-/// The asks `set` names, from the one reader (`boards::ask_list`). A failed `agent-ask` is a 502
-/// the page says, never an empty list it would draw as nothing waiting.
-async fn read_asks(set: boards::AskSet) -> ApiResult<Json<Vec<boards::Ask>>> {
-    cache::off(move || boards::ask_list(&actions::System, set))
-        .await
-        .and_then(|r| r)
-        .map(Json)
-        .map_err(|e| bad(StatusCode::BAD_GATEWAY, e))
-}
-
-/// The parked asks, for Home's Parked fold.
-async fn parked_asks() -> ApiResult<Json<Vec<boards::Ask>>> {
-    read_asks(boards::AskSet::Parked).await
 }
 
 #[derive(Deserialize)]

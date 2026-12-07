@@ -536,12 +536,12 @@ pub const FOLD_ROWS: usize = 50;
 /// pages at `FOLD_ROWS`. Page size is never cut to fit a page's height: a shared table's rows
 /// scroll inside its own panel on a desk (app.css `.tbl-body`), so a tab stays under three screens
 /// at 1400x900 at any page size (render.mjs, dashboards.md rule 4). The server pages each with its
-/// section's data (`table::page`, and `table::page_of` for Log's rundown cards and the dispatch
-/// judge's list), so the page holds no copy. Why each size:
+/// section's data (`table::page`, and `table::page_of` for Log's rundown cards), so the page holds
+/// no copy. Why each size:
 /// - A rundown is a card, not a table row, so it does not scroll in a panel: Rundowns was 6,362 px
 ///   unpaged (2026-11-12).
-/// - Judges' two verdict tables are drawn on Log outside the shared table: at 20 each the fixture
-///   drew 2,707 px (2026-11-18), so 18.
+/// - Judges' two verdict tables share Log's tab: at 20 each the fixture drew 2,707 px
+///   (2026-11-18), so 18.
 /// - Candidates page at the TUI fold, `queue::CANDIDATES_SHOWN` (30).
 /// - Jobs' rows are one line and Unity gates alone finish about a thousand runs a day: 200.
 /// - Infra's CI runs, a run's suites, the quarantine (and the flake cases under it) are one line a row: 100;

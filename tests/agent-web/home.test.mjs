@@ -18,7 +18,8 @@ const box = Object.assign(el(), { innerHTML: "", scrollTop: 0, querySelectorAll:
 const parts = {};
 const on = {};
 box.addEventListener = (t, f) => { (on[t] ??= []).push(f); };
-const doc = { getElementById: (id) => (id === "home" ? box : (parts[id] ??= el())), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
+// No parked ask is read here, so the Parked fold is not on the page (waiting.js parkedSection).
+const doc = { getElementById: (id) => (id === "home" ? box : id === "home-parked-body" ? null : (parts[id] ??= el())), addEventListener() {}, querySelector: el, querySelectorAll: () => [] };
 const reads = [];
 const ctx = vm.createContext({
   console,
@@ -66,9 +67,12 @@ const streamsOf = (rows) => [...new Set(rows.map((p) => p.stream))].map((stream)
   const of = rows.filter((p) => p.stream === stream);
   return { stream, project: of[0].project, count: of.length, newest: now() - 600, oldest: now() - 86400 };
 });
+// The streams table's summary (hub_core::proposals::StreamRow): the same controls over its own columns.
+const stable = (n) => ({ ...table(n), columns: ["stream", "project", "newest", "oldest", "count"].map((key) => ({ key, sort: null, next_sort: key, next_dir: "desc" })) });
 const home = (o = {}) => {
   const needs = ranked(o.needs || []);
-  return { proposals: [], proposals_head: "", proposals_table: table(0), streams: streamsOf(o.proposals || []), health: [], errors: [], ...o, needs, table: ntable(needs, o.table) };
+  const streams = streamsOf(o.proposals || []);
+  return { proposals: [], proposals_head: "", proposals_table: table(0), streams, streams_table: stable(streams.length), health: [], errors: [], ...o, needs, table: ntable(needs, o.table) };
 };
 const live = (target, kind) => ({ target, short: target, session: target, project: "p", summary: target, items: [], actions: [], question: { kind, text: "Run it?" } });
 const shipIt = { id: "a1", project: "p", kind: "question", question: "Ship it?", title: { role: "title", text: "Ship it?" }, body: "", options: ["yes", "no"], recommend: "yes", session: "x", claude_session: "", judge: "", judge_line: "", created: now() - 120 };
@@ -290,6 +294,9 @@ test("Proposals is one row per stream with its count and ages; a click searches 
   const html = draw(home({ proposals: rows, proposals_head: "3 from 2 streams", proposals_table: table(3) }));
   assert.equal((html.match(/<tr class="jr pstream/g) || []).length, 2, "two streams, two rows");
   assert.match(html, /<tr class="jr pstream" data-stream="dream"><td>dream<\/td><td>dotfiles<\/td><td class="n">10m<\/td><td class="n">1d0h<\/td><td class="n">2<\/td><\/tr>/);
+  assert.match(html, /<div data-tbl="t"><div id="home-str-tiles">/, "the streams are the shared table under the t keys: a bar, tiles and sortable headers");
+  assert.match(html, /<input id="home-str-q" data-tsearch/);
+  assert.match(html, /data-tsort="count"/);
   assert.doesNotMatch(html, /data-accept=/, "the records open from a row, not before");
   assert.doesNotMatch(html, /home-prop-q/, "no search bar until one is asked for");
   const open = draw(home({ proposals: rows, proposals_head: "3 from 2 streams", proposals_table: { ...table(3), q: "stream:=dream" } }));
@@ -505,7 +512,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
   // A red one leads the sections after Needs you, ahead of Parked; the cards and the Needs
   // you head stay above it, inside the first phone screen.
   ctx.list = cards();
-  vm.runInContext("hst.cards = list; hst.cardsErr = null; st.parked = [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }]", ctx);
+  vm.runInContext("hst.cards = list; hst.cardsErr = null; pkd.data = { rows: [{ id: 'p1', project: 'dotfiles', parked_until: '2026-12-01', title: { role: 'title', text: 'later' } }], table: { total: 1, shown: 1, state: 'all', states: [], facets: [], columns: [], sort: 'back', dir: 'asc', page: 1, pages: 1, from: 1 } }", ctx);
   drawNight(night({ rows: [area("Workers overnight", "bad")] }));
   const red = draw(home());
   const at = (t) => red.indexOf(t);
@@ -514,7 +521,7 @@ test("Since last night shows only what is not ok, links each row and folds the o
   // Negative control: a night with no red area keeps its place, after Parked and before Proposals.
   const warn = drawNight(night({ rows: [area("Sessions", "warn")] }));
   assert.ok(warn.indexOf("Parked <span") > -1 && warn.indexOf("Parked <span") < warn.indexOf("Since last night") && warn.indexOf("Since last night") < warn.indexOf("Proposals"), "a warn night stays after Parked");
-  vm.runInContext("st.parked = []", ctx);
+  vm.runInContext("pkd.data = null", ctx);
 });
 
 test("a failed briefing read says why instead of an all-clear", () => {
