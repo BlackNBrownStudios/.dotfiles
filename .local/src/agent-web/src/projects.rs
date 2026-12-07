@@ -6,7 +6,7 @@
 //! `/api/projects/{name}/page` is one project's page (`hub_core::page`: its flow, what needs the
 //! human, epics by system, next stage and shipped versions), for a card to read when it is
 //! opened, never for every card. Its chain is the Deliverables' kept read (`crate::epics`).
-//! A project's intake pause is set in Settings, Projects (`settings::set_project`), not here.
+//! A project's intake pause is set on Flow's intake panel (`settings::set_project`), not here.
 //! `POST /api/projects/prio {profile, name, prio, hours}` sets or clears a project's focus
 //! (`focus` or `normal`) through `projects::set_prio`, the one writer: a focus lasts `hours`
 //! (notes' default when absent).
