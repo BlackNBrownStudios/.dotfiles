@@ -193,21 +193,17 @@ apply_merge_drivers() {
     grep -vxF "$a" "$attrs" > "$attrs.new"; mv -f "$attrs.new" "$attrs"
     g config --unset merge.close.driver
   fi
-  # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover
-  # makes two holders in a row, and both copies met in a text merge (razer-laptop's 10:15 sync on 2026-11-19 stopped on
-  # bench/findings.last, dispatch/headroom.json, dispatch/idle). bench/chain.* are caches any host writes, so the holder's
-  # copy serves (ar-7590, ar-7663). A Sentinel quarantine too (ar-7628): a session anywhere takes one, the holder's pass
-  # ends it by emptying it, never deleting, as an edit against a delete still conflicts. This file outranks the tracked
-  # one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
-  # The PR store's prs/sync.json too (ar-5591): the holder's schedules-sync pass rewrites every repo's entry, while
-  # agent-land's `sync-prs` on any machine rewrites one; under `derived` a worker kept its own copy whole, so the
-  # holder's pass was lost and release-links read 17 repos as unsynced for 45m (2026-12-06).
-  # A worker's one-repo entry is dropped whole and redone by the holder's next pass; the rows, prs/*.jsonl, stay union.
+  # Fleet-home singleton state merge=lease (ar-3625): only the fleet lease holder's lanes write it, but a handover makes
+  # two holders in a row, and both copies met in a text merge (razer-laptop, 2026-11-19 10:15). bench/chain.* are caches
+  # any host writes, so the holder's copy serves (ar-7590, ar-7663). A Sentinel quarantine (ar-7628): the holder's pass ends
+  # it by emptying it, as an edit against a delete still conflicts. prs/sync.json (ar-5591): the holder's pass rewrites every
+  # entry, a worker's `sync-prs` one, which that pass redoes; its rows, prs/*.jsonl, stay union. This file outranks the
+  # tracked one and the last match wins, so the shepherd logs go back to union after `shepherd/*`, its orders to a text merge.
   local agent_attrs=()
   [ "$STORE_NAME" = agent ] && agent_attrs=('shepherd/* merge=lease' 'shepherd/.* merge=lease'
     'dispatch/headroom.json merge=lease' 'dispatch/idle merge=lease' 'bench/*.last merge=lease' 'quarantine/* merge=lease'
-    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease' 'shepherd/*.jsonl merge=union'
-    'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
+    'bench/chain.*.counts merge=lease' 'bench/chain.orphans.tsv merge=lease' 'releases/state.json merge=lease' 'prs/sync.json merge=lease'
+    'shepherd/*.jsonl merge=union' 'shepherd/*.log merge=union' 'shepherd/log.md merge=union' 'shepherd/orders.md !merge')
   # A day's wind-down note merge=note (ar-4023), set the same way: this file outranks the tracked
   # `merge=union` line, which folded two machines' wrap-ups into one. A peer whose dotfiles predate
   # this still merges by that union line until it updates.
