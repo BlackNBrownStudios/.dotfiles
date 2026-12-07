@@ -252,9 +252,11 @@ sheet_rejoin() {
 }
 
 # settle_other_answer <profile> <project> <id> <gate> <ask id> <ask text> <board json>: an answered ask that is
-# no decision sheet, its gate still dead: a skip drops the row, any other answer puts it on the sheet.
+# no decision sheet, its gate still dead: the human's skip drops the row, any other answer puts it on the sheet. A
+# skip from the judge, an agent or a hold is no drop: only the human drops a row (P15, ar-7844), so it goes on the
+# sheet with the rest, the skip as its why.
 settle_other_answer() {
-  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans who why skip pick i
+  local prof=$1 p=$2 id=$3 g=$4 aid=$5 ask=$6 board=$7 ans by who why skip pick i
   local -a os ns
   ans=$(sed -n '/^answer: */{s///p;q;}' <<<"$ask")
   skip=; grep -Eiq "$SETTLE_SKIP_RE" <<<"$ans" && skip=1
@@ -274,9 +276,10 @@ settle_other_answer() {
   fi
   # The answer goes into a drop or sheet why: one line of plain ASCII, no # (a tag) or <> (a marker end).
   ans=$(tr -cd ' -~' <<<"$ans" | tr -d '#<>' | cut -c1-160)
-  who=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$who" in ''|human) who="the human" ;; *) who="the $who" ;; esac
+  # Unset is the human, as the judge reads it (agent-ask judge.sh).
+  by=$(sed -n '/^answered_by: */{s///p;q;}' <<<"$ask"); case "$by" in ''|human) who="the human" by=human ;; *) who="the $by" ;; esac
   why="$who answered \"$ans\" to ask $aid, and #$g waited on another answer"
-  if [ -n "$skip" ]; then
+  if [ -n "$skip" ] && [ "$by" = human ]; then
     if np "$prof" ptask "$p" --agent drop "$id" --why "$why" </dev/null >/dev/null 2>&1; then
       logline "dropped $p row $id: $why"
     else
@@ -284,8 +287,9 @@ settle_other_answer() {
     fi
     return 0
   fi
-  # Any other answer is no start and no drop: the row joins its board's decision sheet, recommended leave, its
-  # dead gate off in the same write, so the human decides it with the rest (plan naur P4: no unfile on an answer).
+  # Any other answer, or a skip not the human's, is no start and no drop: the row joins its board's decision sheet,
+  # recommended leave, its dead gate off in the same write, so the human decides it with the rest (plan naur P4: no
+  # unfile on an answer).
   if sheet_join "$prof" "$p" "$id" leave "$why" "$board" "$g"; then
     logline "put $p row $id on decision sheet ${sheet_of[$prof/$p]}: $why"
   else
