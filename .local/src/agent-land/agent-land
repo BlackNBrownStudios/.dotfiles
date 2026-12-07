@@ -91,14 +91,14 @@ SPLIT_BIN=$SPLIT_DIR/../../bin
 . "$SPLIT_DIR/lib/item.sh"
 # shellcheck source=/dev/null
 . "$SPLIT_DIR/lib/outage.sh"
-# shellcheck source=/dev/null
-. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"
 # <<< fleet-split
 
 set -euo pipefail
 
 # .local/bin: where the sibling tools and ../lib are. A split tool folder gets it from SPLIT_BIN (fleet-split).
 LAND_BIN=${SPLIT_BIN:-$(dirname "$(readlink -f "$0")")}
+# shellcheck source=../agent-queue/lib/row-parent.sh
+. "$SPLIT_DIR/../agent-queue/lib/row-parent.sh"   # row_parent_unstart: a parent waits on its children (agent-queue's, outside the block: not this tool's lib)
 
 # shellcheck source=../lib/chain-event.sh
 . "${CHAIN_EVENT_LIB:-$LAND_BIN/../lib/chain-event.sh}"
