@@ -754,19 +754,20 @@ if [ "$1" = api ]; then id=${2#*check-runs/}; id=${id%%/*}; [ -f "$NOTES_FIXTURE
 }
 # steps_gh -- pr_item's gh, plus the PR's rollup ($NOTES_FIXTURE/rollup.json, `pr view --json statusCheckRollup -q .`)
 # and `gh api .../actions/jobs/<id> --jq <filter>` answering $NOTES_FIXTURE/job.<id>; a job with no file is one gh cannot read.
-# lost_rollup <step conclusions of job 11>... writes both: shard job 11 and the aggregate gate job 13 of run 101 failed,
+# lost_rollup <head> <step conclusions of job 11>... writes both, the rollup at <head>: shard job 11 and the aggregate gate job 13 of run 101 failed,
 # lint passed; job 11 ran those steps (none: its runner was lost before it began), the gate ran two.
 steps_gh() {
   gh_script 'printf "gh %s\n" "$*" >> "$NOTES_FIXTURE/calls.log"
 case "$*" in
 api\ */actions/jobs/*) id=${2##*/}; [ -f "$NOTES_FIXTURE/job.$id" ] || exit 1; jq -r "$4" "$NOTES_FIXTURE/job.$id" ;;
-*"--json statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
+*"--json headRefOid,statusCheckRollup -q ."*) cat "$NOTES_FIXTURE/rollup.json" ;;
 *) [ -s "$NOTES_FIXTURE/pr.state" ] || exit 1; cat "$NOTES_FIXTURE/pr.state" ;;
 esac'
 }
 lost_rollup() {
-  jq -cn '[["fast (1/2)", "FAILURE", 11, "10:00:00", "10:10:00"], ["lint", "SUCCESS", 12, "10:00:00", "10:01:00"], ["gate", "FAILURE", 13, "10:10:05", "10:10:09"]]
-    | {statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
+  local head=$1; shift
+  jq -cn --arg h "$head" '[["fast (1/2)", "FAILURE", 11, "10:00:00", "10:10:00"], ["lint", "SUCCESS", 12, "10:00:00", "10:01:00"], ["gate", "FAILURE", 13, "10:10:05", "10:10:09"]]
+    | {headRefOid: $h, statusCheckRollup: map({__typename: "CheckRun", name: .[0], workflowName: "shell tests", status: "COMPLETED", conclusion: .[1],
         startedAt: "2026-12-07T\(.[3])Z", completedAt: "2026-12-07T\(.[4])Z", detailsUrl: "https://github.com/o/game/actions/runs/101/job/\(.[2])"})}' > "$NOTES_FIXTURE/rollup.json"
   jq -cn '{conclusion: "failure", steps: [$ARGS.positional[] | {name: "s", conclusion: .}]}' --args "$@" > "$NOTES_FIXTURE/job.11"
   jq -cn '{conclusion: "failure", steps: [{name: "s", conclusion: "success"}, {name: "t", conclusion: "failure"}]}' > "$NOTES_FIXTURE/job.13"

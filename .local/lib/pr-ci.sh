@@ -27,7 +27,8 @@
 # #3538 and #3576 read red with every job cancelled at ~617s on starved ARC runners, spent two fix-ci
 # tries each and sat escalated with nothing to fix (fleet-dispatch own_parked_pr reruns them now).
 # A FAILURE that carries stepCount 0 (pr_ci_steps adds it; the rollup itself has no steps) is a cut too:
-# GitHub failed the job having run no step, so its runner was lost before the job began (ar-8164).
+# GitHub failed the job having run no step, most often a runner lost before the job began (ar-8164); a
+# container or services image that cannot start looks the same and costs its head's one rerun first.
 # red_runs -> the Actions run ids of the red checks, comma-separated, - for none (what a rerun reruns).
 # PR_CI_NO_VERDICT: an ERE over workflow names whose checks say nothing about the PR's own branch, left
 # out of ci and red; empty: off. unity-core-playground's Drop closed gates runs on a PR's close or

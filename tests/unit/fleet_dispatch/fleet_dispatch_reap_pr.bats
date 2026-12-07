@@ -511,7 +511,14 @@ OUT
   pr_item OPEN
   run cmd_reap
   steps_gh
-  lost_rollup
+  # a push since reap read the head: the rollup is another head's, so no verdict, no stamp, a fix try as before
+  lost_rollup "$h2"
+  fix_ended "$h1" FAIL MERGEABLE 101 11,13
+  run cmd_reap
+  assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h1:0:12}, try 1 of 2)"
+  assert_equal "$(agent-queue show fix-crash --json | jq -r '.steps_read // "-"')" -
+  agent-queue set fix-crash fix_tries= pr_owner= >/dev/null
+  lost_rollup "$h1"
   fix_ended "$h1" FAIL MERGEABLE 101 11,13
   run cmd_reap
   assert_success
@@ -520,7 +527,7 @@ OUT
   assert_called "gh run rerun 101 --failed -R o/game"
   assert_equal "$(agent-queue show fix-crash --json | jq -r '[.state, .rerun_tries, .fix_tries // "", .pr_owner // ""] | join("|")')" "review|1 $h1||"
   # NEGATIVE CONTROL: the shard ran and failed a step, so the red is the code's, and the verdict is stamped
-  lost_rollup success failure
+  lost_rollup "$h2" success failure
   fix_ended "$h2" FAIL MERGEABLE 102 11,13
   run cmd_reap
   assert_output --partial "fix-ci queue item fix-crash (PR o/game#12 red at ${h2:0:12}, try 1 of 2)"
@@ -528,6 +535,7 @@ OUT
   assert_equal "$(agent-queue show fix-crash --json | jq -r .steps_read)" "$h2 11,13"
   # an escalated head stays parked pass after pass, and its jobs are read once
   agent-queue set fix-crash "fix_human=$h3 fix" "fix_tries=2 $h3" >/dev/null
+  lost_rollup "$h3" success failure
   fix_ended "$h3" FAIL MERGEABLE 103 11,13
   : > "$NOTES_FIXTURE/calls.log"
   run cmd_reap

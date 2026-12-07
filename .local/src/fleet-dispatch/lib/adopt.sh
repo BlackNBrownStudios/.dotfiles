@@ -65,18 +65,20 @@ infra_rerun() {
 # read as a code red and spent a fix-ci try (ar-8164). Read only while some red is a job and this head's one
 # rerun (infra_rerun) is left, and once per head and set of red jobs: a read that finds a code red is stamped
 # `steps_read: <head> <jobs>`, so an escalated or re-gate red parked here costs no read each pass. A pr: of
-# several PRs, or a read that fails, is no verdict (1, nothing stamped) and the red counts as before.
+# several PRs, a read that fails, or one whose head is no longer <head> (a push since reap read it) is no
+# verdict (1, nothing stamped) and the red counts as before.
 unstarted_cut() {
-  local pr project dir repo rc
+  local pr project dir repo rc json
   [ "${4:--}" != - ] && [ "$(jq -r '.rerun_tries // "" | split(" ")[1] // ""' <<<"$2")" != "$3" ] &&
     [ "$(jq -r '.steps_read // ""' <<<"$2")" != "$3 $4" ] || return 1
   IFS=$'\x1f' read -r pr project < <(jq -r '[.pr // "", .project // ""] | join("\u001f")' <<<"$2")
   [ -n "$pr" ] && [[ "$pr" != *" "* ]] || return 1
   if [[ "$pr" == */*#* ]]; then repo=${pr%#*} dir=$(so_pr_dir "$pr" "$project")
   else repo='{owner}/{repo}' dir=$(project_repo_path "$project") || return 1; fi
-  # jq -e: 0 infra, 1 a code red, 4 or 5 when the read before it printed nothing (gh, not a PR's JSON).
-  so_pr_view "$pr" "$dir" statusCheckRollup . 2>/dev/null | (cd "${dir:-.}" && pr_ci_steps "$repo") |
-    jq -e "$CI_JQ"' infra' >/dev/null 2>&1
+  json=$(so_pr_view "$pr" "$dir" headRefOid,statusCheckRollup . 2>/dev/null) &&
+    jq -e --arg h "$3" '.headRefOid == $h' <<<"$json" >/dev/null 2>&1 || return 1
+  # jq -e: 0 infra, 1 a code red, 4 or 5 when pr_ci_steps printed nothing (gh could not read a job).
+  printf '%s\n' "$json" | (cd "${dir:-.}" && pr_ci_steps "$repo") | jq -e "$CI_JQ"' infra' >/dev/null 2>&1
   rc=$?
   [ "$rc" != 0 ] || return 0
   [ "$rc" != 1 ] || agent-queue set "$1" "steps_read=$3 $4" >/dev/null
