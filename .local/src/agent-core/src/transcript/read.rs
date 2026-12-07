@@ -1,7 +1,7 @@
 //! Reading a transcript: its whole text, its tail, and the entry helpers every rule shares.
 
 use std::fs::{self, File};
-use std::io::{Read, Seek, SeekFrom};
+use std::io::{BufRead, BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
 
 use serde_json::Value;
@@ -22,23 +22,55 @@ pub(super) fn tail_lines(text: &str, n: usize) -> Vec<&str> {
     lines[lines.len().saturating_sub(n)..].to_vec()
 }
 
+/// How many of a transcript's last lines `turns` reads.
+pub(super) const TURNS_TAIL: usize = 200; // mechanism: the summary rule, which the streamed row matches
+
 /// Parse JSONL lines, keeping only assistant/user events in order.
 pub(super) fn turns(text: &str) -> Vec<Value> {
-    tail_lines(text, 200)
-        .iter()
-        .filter_map(|l| serde_json::from_str::<Value>(l).ok())
-        .filter(|v| {
-            matches!(
-                v.get("type").and_then(Value::as_str),
-                Some("assistant") | Some("user")
-            )
-        })
+    tail_lines(text, TURNS_TAIL)
+        .into_iter()
+        .filter_map(turn)
         .collect()
+}
+
+/// Line `l` as an assistant or user event, None for any other line.
+pub(super) fn turn(l: &str) -> Option<Value> {
+    serde_json::from_str::<Value>(l).ok().filter(|v| {
+        matches!(
+            v.get("type").and_then(Value::as_str),
+            Some("assistant") | Some("user")
+        )
+    })
 }
 
 /// Whole transcript text. Empty on any read error.
 pub(super) fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap_or_default()
+}
+
+/// Each line of the transcript as `read(path).lines()` gives it, one at a time,
+/// so no more than the longest line is held. False when the file cannot be read or a line is not
+/// UTF-8, where `read` gives the empty text.
+pub(super) fn each_line(path: &Path, mut f: impl FnMut(&str)) -> bool {
+    let Ok(file) = File::open(path) else {
+        return false;
+    };
+    let mut r = BufReader::new(file);
+    let mut buf = Vec::new();
+    loop {
+        buf.clear();
+        match r.read_until(b'\n', &mut buf) {
+            Ok(0) => return true,
+            Ok(_) => {}
+            Err(_) => return false,
+        }
+        let line = buf.strip_suffix(b"\n").unwrap_or(&buf);
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let Ok(l) = std::str::from_utf8(line) else {
+            return false;
+        };
+        f(l);
+    }
 }
 
 /// The transcript's last `bytes`, from the first whole line in them. Empty on any read error.

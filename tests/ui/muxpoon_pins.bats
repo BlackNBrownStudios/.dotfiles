@@ -55,14 +55,20 @@ teardown() {
 active() { tmux -L "$SRV" display-message -p -t '=s:' '#{window_id}'; }
 pinned() { awk 'END { print NR }' "$PINS" 2>/dev/null || echo 0; }
 press() { tmux -L "$OUT" send-keys -t o "$@"; }
+# bind_of <table> <key>: the key's bind line. Not `list-keys -T <table> <key>`: tmux 3.7b shows a
+# listing of one bind as a status message, so stdout is empty.
+bind_of() {
+  tmux -L "$SRV" list-keys -T "$1" |
+    awk -v k="$2" '{ for (i = 1; i < NF; i++) if ($i == "-T") { if ($(i + 2) == k) print; break } }'
+}
 
 @test "the real config binds Prefix+a and M-1/M-2 to muxpoon, through the keys wrap" {
-  run tmux -L "$SRV" list-keys -T prefix a
+  run bind_of prefix a
   assert_output --partial 'muxpoon toggle'
   assert_output --partial 'hit tmux'
-  run tmux -L "$SRV" list-keys -T root M-1
+  run bind_of root M-1
   assert_output --partial 'muxpoon jump 1'
-  run tmux -L "$SRV" list-keys -T root M-2
+  run bind_of root M-2
   assert_output --partial 'muxpoon jump 2'
 }
 
