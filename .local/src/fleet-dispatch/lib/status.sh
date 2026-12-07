@@ -225,12 +225,12 @@ starved_items() {
 # starved_side <stuck_rows lines> [<unowned_streak lines>] -> those rows under their header, then the KPI lines, and rc 1
 # when there is either: what trips cmd_starved on a return nothing else trips.
 starved_side() {
-  [ -n "$1$2" ] || return 0
+  [ -n "$1${2:-}" ] || return 0
   if [ -n "$1" ]; then
     echo "board rows gated on what can never clear, or that route did not move on two passes in a row: (fleet-dispatch row-state --dry-run says why; a dead gate: notes ptask <project> --agent tag --remove <gate> <id>, plus --add the gate that replaced it, or drop the row)"
     sed 's/^/  /' <<<"$1"
   fi
-  [ -z "$2" ] || echo "$2"
+  [ -z "${2:-}" ] || echo "$2"
   return 1
 }
 
