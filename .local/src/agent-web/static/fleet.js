@@ -119,13 +119,18 @@ function dispatchTiles(d) {
 // A runner page list's first `cap` rows, or all of them when cap is null (its "+N more" was pressed).
 const firstRows = (list, cap) => (cap == null ? list : list.slice(0, cap));
 
-// The dispatch judge's verdicts the server sent, newest first.
-function dispatchList(d) {
+const DISPATCH_COLS = { when: ["when", "n"], project: ["project"], lane: ["lane"], row: ["row"], verdict: ["verdict"], tier: ["tier", "n"], defined: ["defined"], reason: ["reason"] };
+
+// The dispatch judge's verdicts the server kept (Dispatch::view), newest first. Log's tblTab draws
+// the pager under it; the runner page's first few end in a link to Log, and their head is fixed
+// (`fixed`): it has no view to change there.
+function dispatchList(d, fixed = false) {
+  const t = d.table;
   const rows = d.recent.map((v) => `<tr><td class="n">${when(v.ts)}</td><td>${esc(v.project)}</td><td>${esc(v.lane || "-")}</td><td>${cut(v.key)}</td>` +
     `<td><span class="chip sm" style="--c:${verdictColor(v.verdict)}">${esc(v.verdict)}</span></td><td class="n">${v.tier ?? "-"}</td>` +
     `<td>${v.clear == null ? "-" : v.clear ? "yes" : "no"}</td><td class="wrap muted">${clamp2(esc(v.reason), v.reason)}</td></tr>`).join("");
-  return rows ? tblPanel('<tr><th class="n" data-role="glance">when</th><th>project</th><th>lane</th><th data-role="lead">row</th><th data-role="glance">verdict</th><th class="n">tier</th><th>defined</th><th data-role="glance">reason</th></tr>', rows, "", { data: { list: "dispatch" } })
-    : `<div class="panel kb-scroll" data-list="dispatch"><div class="empty">No verdicts yet.</div></div>`;
+  return rows ? tblPanel(tblHead(t, DISPATCH_COLS, fixed), rows, "", { data: { list: "dispatch" } })
+    : `<div class="panel kb-scroll" data-list="dispatch"><div class="empty">${t.total ? "No verdict matches." : "No verdicts yet."}</div></div>`;
 }
 
 // The runner whose page draws a judge's tiles is the one whose conf names that extras block
@@ -200,8 +205,8 @@ function runnerExtras(x) {
   switch (x.kind) {
     case "dispatch-verdicts":
       return secHead("", "Dispatch judge") + dispatchTiles(x.dispatch) +
-        dispatchList({ ...x.dispatch, recent: firstRows(x.dispatch.recent, rst.data.shown) }) +
-        (x.dispatch.recent.length > rst.data.shown ? onLog(hrefTo("section", "log/verdicts")) : "");
+        dispatchList(x.dispatch, true) +
+        (x.dispatch.table.shown > x.dispatch.recent.length ? onLog(hrefTo("section", "log/verdicts")) : "");
     case "ask-judge": {
       const t = x.judge.table, v = tblParams(st.views.sessions, VERDICTS_PRE).toString();
       return secHead("", "Answer judge") + judgeTiles(x.judge) + judgeCells({ ...x.judge, cells: pageRows(x.judge.cells, "cells") }) +
@@ -297,24 +302,27 @@ function renderRunner(el) {
   paint(el, h, rst.folds);
 }
 
-// Log's Judges' verdicts section: the dispatch judge's newest verdicts, then everything the answer
-// judge said, with why and what you did, under its tiles and search. The server pages each at the
-// verdicts size: the answer judge's under its tiles (`v` keys), the dispatch list in the head (`d`).
+// Log's Judges' verdicts section: the dispatch judge's verdicts, then everything the answer judge
+// said, with why and what you did, each a table of its own under its tiles and search. The server
+// pages each at the verdicts size: the dispatch list under the `d` keys (`dspT`), the answer judge's
+// under the `v` keys (`vst`). Both read /api/fleet, so `vst` asks with the dispatch keys too and
+// `dspT` draws the answer it got.
 const DISPATCH_PRE = "d";
 const vst = tblTab({
   tab: "log", id: "verd", el: "log-verdicts", pre: VERDICTS_PRE, api: "/api/fleet", wait: "Loading.",
-  params: (p) => { const g = new URLSearchParams(st.views.log || "").get(DISPATCH_PRE + "pg"); if (g) p.set(DISPATCH_PRE + "pg", g); },
+  params: (p) => { for (const [k, v] of tblParams(st.views.log, DISPATCH_PRE)) p.set(k, v); },
   shown: () => logShows("verdicts"), hint: "search a question, project, rule or answer",
   table: (t) => t.data?.judge?.table,
+  after: (t) => { dspT.err = t.err; dspT.render(); },
   head: (t) => verdictsHead(t.data), body: (t) => judgeRows(t.data.judge),
   wrap: (h) => `<div data-tbl="${VERDICTS_PRE}">${h}</div>`,
 });
-
-// The dispatch list's pager sits in the head, outside the verdicts' block, so tblTab leaves it here.
-$("log-verdicts").addEventListener("click", (e) => {
-  if (tblOf(e) !== DISPATCH_PRE) return;
-  const v = tblPatch(e);
-  if (v) { setQuery(tblSet(st.views.log, v, DISPATCH_PRE)); vst.refresh(); }
+const dspT = tblTab({
+  tab: "log", id: "disp", el: "log-dispatch", pre: DISPATCH_PRE, refresh: () => vst.refresh(), wait: "Loading.",
+  shown: () => logShows("verdicts"), hint: "search, or verdict:skip project:dotfiles",
+  table: () => vst.data?.dispatch?.table,
+  head: () => dispatchHead(vst.data), body: () => dispatchList(vst.data.dispatch),
+  wrap: (h) => `<div data-tbl="${DISPATCH_PRE}">${h}</div>`,
 });
 
 // Every lane whose runner page carries its instructions (hub-core Conf::instructed), one link each.
@@ -323,11 +331,9 @@ function instructedLine(d) {
   return ws.length ? `<div class="cline">Each one's instructions, on its runner page: ${ws.map((w) => pageLink(w.name, esc(w.name))).join(", ")}</div>` : "";
 }
 
-function verdictsHead(d) {
-  return instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="muted">newest ${d.dispatch_table.shown}</span></h3>` +
-    `<div data-tbl="${DISPATCH_PRE}">${dispatchList(d.dispatch)}${tblPager(d.dispatch_table)}</div>` +
-    `<h3 class="sub">${pageLink(pageFor(d, "ask-judge"), "Answer judge")} <span class="n">${tblCount(d.judge.table)}</span></h3>${judgeWeek(d.judge)}`;
-}
+const dispatchHead = (d) => instructedLine(d) + `<h3 class="sub">${pageLink(pageFor(d, "dispatch-verdicts"), "Dispatch judge")} <span class="n">${tblCount(d.dispatch.table)}</span></h3>`;
+
+const verdictsHead = (d) => `<h3 class="sub">${pageLink(pageFor(d, "ask-judge"), "Answer judge")} <span class="n">${tblCount(d.judge.table)}</span></h3>${judgeWeek(d.judge)}`;
 
 $("scroll").addEventListener("click", (e) => {
   const t = e.target;
@@ -348,7 +354,7 @@ $("scroll").addEventListener("click", (e) => {
 });
 
 const logFleetFeed = pushed("log", ["fleet", "asks", "sessions"], vst.refresh, () => logShows("verdicts"));
-LOG_PARTS.push({ sec: "verdicts", show() { vst.render(); logFleetFeed.show(!vst.data || vst.moved()); }, onEvent: logFleetFeed.onEvent });
+LOG_PARTS.push({ sec: "verdicts", show() { vst.render(); dspT.render(); logFleetFeed.show(!vst.data || vst.moved()); }, onEvent: logFleetFeed.onEvent });
 // TABS.sessions (sessions.js) calls these for the Runners inner tab.
 function runnersShow() {
   const name = runnerName();
