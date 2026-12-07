@@ -454,9 +454,10 @@ kinds() {
 # notes binary) that no NOTES_BIN step of <wf> names in its FILES. The fast tier skips those cases, so
 # an unlisted one runs nowhere: agent_queue_story_row.bats's end to end and credit_backfill.bats's FAIL criteria
 # case never ran in CI (ar-3030). It checks files, not cases: a new NOTES_BIN case its step's --filter
-# drops still runs nowhere, so name it to match that filter.
+# drops still runs nowhere, so name it to match that filter. The guard is matched at a line's start,
+# as the weights job matches it: a fixture that prints the guard (fail_before.bats) is not a case.
 notes_bin_unlisted() {
-  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '\|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
+  comm -23 <(cd "$2" && shopt -s nullglob && grep -lE '^ *\[ -n "\$\{NOTES_BIN:-\}" \] \|\| skip "NOTES_BIN' -- */*.bats */*/*.bats | sort) \
     <(grep -oE 'NOTES_BIN=[^ ]+ FILES="[^"]+"' "$1" | sed -E 's/.*FILES="//; s/"$//' | tr ' ' '\n' | sort -u)
 }
 
