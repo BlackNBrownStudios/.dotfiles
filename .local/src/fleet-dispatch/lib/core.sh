@@ -297,10 +297,15 @@ session_live() {
 # that `wt new` started under the start lock (fd 7; a pass also holds .lock and .beside) held that lock until it died,
 # and every later start and kick waited DISPATCH_START_WAIT and failed (razer-laptop, 2026-12-05). store-sync's
 # --bg fork closes its descriptors the same way. ssh needs none: it closes them itself, so a ControlPersist master
-# holds no lock. <command> is an executable on PATH, never a function: the subshell execs it.
+# holds no lock. Under systemd it also starts in a scope of its own: a tmux server left in the unit's cgroup dies
+# with every session on it when that unit stops (razer-laptop 2026-12-07: a kick's `wt new` started the lab server
+# in agentctl@fleet-dispatch-kick.service, and each kick's end killed every session on razer), and makes every human
+# shell in it a machine caller (agent-panel caller). <command> is an executable on PATH, never a function: the
+# subshell execs it.
 no_inherit() {
   (
     for f in /dev/fd/*; do f=${f##*/}; [[ "$f" =~ ^[0-9]+$ ]] && [ "$f" -gt 2 ] && eval "exec $f>&-"; done
+    [ -z "${INVOCATION_ID:-}" ] || set -- systemd-run --user --scope --quiet --collect "$@"
     exec "$@"
   )
 }
