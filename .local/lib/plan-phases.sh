@@ -103,7 +103,8 @@ plan_phase_key() {
 # A jq def: does this queue item (agent-queue list --json) carry phases of plan $p? By file name,
 # since a plan is read from ~/.claude*/plans/ and its cache in ~/.agent/plans/<project>/: its
 # `plan:` field (agent-queue add --plan), or a task that names the plan's file (queued by hand). A canary
-# replays a landed phase's task word for word and owns no phase, so its task never names the plan.
+# replays a landed phase's task word for word and owns no phase, so its task never names the plan
+# (a canary is filed with no `plan:` field, so that branch needs no guard).
 # shellcheck disable=SC2016,SC2034  # literal jq; read by the scripts that source this file
 PLAN_ITEMS_JQ='def replay: (.from // "") == "canary";
   def names_plan($p): ($p | split("/") | last) as $b

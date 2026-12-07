@@ -435,6 +435,9 @@ EOF
   run "$AQ" add --plan "$SANDBOX/my-plan.md" --project game --dry-run
   assert_failure
   assert_output --partial "already queued or filed: by-hand"
+  # holds_plan (fleet-sessions) reads the same: a canary's replay holds no phase, a hand item and a plan: field do
+  source "$BATS_TEST_DIRNAME/../../../.local/lib/plan-phases.sh"
+  assert_equal "$(jq -nc "$PLAN_ITEMS_JQ"' [{from:"canary",task:"Phase 1 of /a/my-plan.md"}, {from:"session",task:"Phase 1 of /a/my-plan.md"}, {from:"canary",plan:"/a/my-plan.md"}] | map(holds_plan("/b/my-plan.md"))')" '[false,true,true]'
 }
 
 @test "add --plan resumes a chain an earlier add left part way, and still refuses a chain already whole" {
