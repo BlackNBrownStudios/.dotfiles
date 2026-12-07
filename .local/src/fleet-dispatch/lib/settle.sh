@@ -222,7 +222,7 @@ reap_close_ok() {
   return 1
 }
 
-# file_row <human|agent> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
+# file_row <human|agent|escalate> <item json> <row text> [<detail line>...] -> where the row went: that side (the human sheet or
 # the agent board) of the board the item came from, else of the board project_board names for its
 # project (dotfiles-private -> agent-runtime), else of its project's own, with the new row's id ("on the <sheet> sheet as <id>", the form
 # follow_moved_gates reads from a drop reason). Each caller's stamp files a row once; from the
@@ -235,6 +235,9 @@ reap_close_ok() {
 # Each non-empty detail line goes under the row (--detail). An agent row is an item reap or adopt cannot
 # settle, stuck work, so it carries `--why runtime-fault` (notes writes the reason and its #high): a gated
 # board (intake_gated, agent-runtime) refuses a row with no evidenced reason (notes exit 6, ar-7558).
+# An escalation (escalate: a stuck PR whose fix or land tries are spent) is an agent row the agent board's
+# valve may refuse (exit 6: its daily cap, a paused board), and then it goes to the human sheet, which no
+# valve gates, so it reaches an owner once, not "not filed" every pass (ar-8163: dotfiles#4542, 2026-12-04).
 file_row() {
   local prof sheet row b out re id='' rc=0 lane=() why=() what=sheet det=() l ef err=''
   [ "$1" = human ] || lane=(--agent) why=(--why runtime-fault) what=board
@@ -256,6 +259,11 @@ file_row() {
     0) echo "on the $sheet $what${id:+ as $id}" ;;
     3) echo "joined its twin on the $sheet $what" ;;
     4) echo "in the outbox for the $sheet $what" ;;
+    6) if [ "$1" = escalate ]; then
+         say "the $sheet board did not take the escalation (notes exit 6${err:+: ${err:0:300}}), so it goes to the human sheet: $3"
+         echo "$(file_row human "${@:2}") (the $sheet board refused it: notes exit 6)"
+         return
+       fi ;;&
     *) echo "not filed: the $sheet $what did not take the row (notes exit $rc)"; say "the $sheet $what did not take the row (notes exit $rc${err:+: ${err:0:300}}): $3" ;;
   esac
 }
