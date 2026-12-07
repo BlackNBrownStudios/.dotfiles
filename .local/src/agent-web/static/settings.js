@@ -1,6 +1,6 @@
 "use strict";
-// The Settings tab, in six inner tabs, each drawn and read only while it shows. Fleet, Intake and
-// Projects are the registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
+// The Settings tab, in its inner tabs, each drawn and read only while it shows. Fleet and Projects
+// are the registry, from /api/settings (hub_core::settings_page, the page the hub TUI draws
 // too): every setting, its value in force, where that came from, and the one place to change it. A
 // locked row (a safety switch) opens to its reason, file and rule with no editor; a who: human row
 // carries a human pill. A row opens to its editor (typed by the registry), how long it lasts (until
@@ -8,9 +8,9 @@
 // asked. Each write posts /api/settings/set or /end, which audit it as agent-web; the server's own
 // words come back on a refusal. A standing override older than the page's stale days is flagged, and
 // Promote (the action table's `promote`) opens the PR that makes it the default.
-// Intake holds the gates on new agent rows: the daily cap and the admission window, and each project's own intake
-// and inbox. The rows the cap admitted and refused today are on Flow's intake connector. The fleet switch
-// is the intake stage's hold (`agent-hold set intake`), set on that connector too.
+// Intake's gates (the daily cap, the admission window, each project's intake and inbox) are drawn on
+// Flow's intake link (flow-intake.js) from this page's read, with these editors; while Flow shows,
+// settingsRender repaints that panel.
 // Projects holds each project's dispatch, share and focus. A project switch
 // posts /api/settings/project, which `notes projects` writes. The app flags moved to Releases, Flags.
 // Switches and Watches are settings-live.js.
@@ -21,7 +21,7 @@ const SETTINGS_REFRESH_MS = 300e3;
 const SETTINGS_LASTS = [["", "until I end it"], ["3600", "1 hour"], ["14400", "4 hours"], ["86400", "1 day"], ["259200", "3 days"], ["604800", "7 days"], ["until", "from and until..."]];
 const SETTINGS_SOURCE = { override: "ok", window: "warn", unreadable: "bad", default: "muted" };
 // The inner tabs each source feeds: the registry, and settings-live.js's switches.
-const SETTINGS_REG = ["fleet", "intake", "projects"], SETTINGS_LIVE = ["switches", "watches"];
+const SETTINGS_REG = ["fleet", "projects"], SETTINGS_LIVE = ["switches", "watches"];
 const settingsPart = () => innerOf("settings", st.arg)[0];
 const settingsShows = (parts) => st.tab === "settings" && parts.includes(settingsPart());
 
@@ -166,33 +166,8 @@ function settingsProjects(g) {
     `<th data-named title="off: dispatch starts none of its rows">dispatch</th>` +
     `<th data-named title="the most of the starts dispatch gives it">share</th><th data-named title="a project on focus runs its release windows as sprints until it ends">focus</th></tr>`, rows, "", {
       lead: errPanel(msg, { id: "set-msg-projects" }),
-      tail: `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are under Intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div>`,
+      tail: `<div class="muted fold">Each switch is a tag on the project's page (<code>#dispatch/off</code>, <code>#dispatch/share/N</code>; intake and inbox are on Flow, intake); <code>notes projects --switches</code> lists them. Focus (<code>#prio/focus</code>) is the Projects tab's own control, posted to the same route.</div>`,
     });
-}
-
-// ---- Intake: every gate on new agent rows ----
-
-// Each project's own intake and inbox picks.
-function settingsIntakeProjects(d) {
-  const g = d.projects;
-  if (g.error) return errPanel(g.error, { card: true });
-  const rows = g.rows.map((r) => `<tr><td class="n">${esc(`${r.profile}/${r.name}`)}</td>` +
-    settingsToggle(r, "intake", ["open", "paused"]) +
-    settingsToggle(r, "inbox", ["on", "off"]) + "</tr>").join("");
-  return tblPanel(`<tr><th data-role="lead">project</th>` +
-    `<th data-named title="paused: the board takes no new agent row, only your own words">intake</th>` +
-    `<th data-named title="off: inbox-triage leaves its inbox lines waiting">inbox</th></tr>`, rows, "", {
-    lead: errPanel(sset.msg["p:intake"], { id: "set-msg-intake-projects" }),
-    tail: `<div class="muted fold">Intake and inbox are tags on the project's page (<code>#intake/paused</code>, <code>#inbox/off</code>); the rows the cap admitted and refused today are on <a href="${hrefTo("tab", "flow")}">Flow</a>'s intake connector.</div>`,
-  });
-}
-
-function settingsIntake(d) {
-  const items = d.groups.filter((g) => g.inner === "intake").flatMap((g) => g.items);
-  const caps = items.map((i) => settingsItem(i, "")).join("");
-  const fleet = `<div class="muted fold">Every board at once: the intake hold, the intake switch in <a href="${hrefTo("tab", "flow")}">Flow</a> or <code>agent-hold set intake</code>. Only the person's own words (<code>--want</code>) and work already on the board pass while it is held, and only the human releases a hold they set.</div>`;
-  return secHead("set-intake", "Intake", d.projects.error ? null : d.projects.rows.length) +
-    `<div class="panel">${caps}${fleet}</div>` + settingsIntakeProjects(d);
 }
 
 // Promote: the action table's `promote` (`settings promote KEY`), which opens a PR; its words (the PR) show on the key.
@@ -210,6 +185,7 @@ async function settingsPromote(key) {
   settingsRefresh();
 }
 
+// The intake groups are Flow's (flow-intake.js).
 function settingsBody(d) {
   return settingsTally(d) + d.groups.filter((g) => g.inner !== "intake").map((g) =>
     secHead("settings-" + g.id, g.title.text, g.items.length) + `<div class="panel">${g.items.map((i) => settingsItem(i)).join("")}</div>`).join("");
@@ -226,6 +202,7 @@ const settingsFocus = () => {
 
 // The strip, the toast, and the one inner tab that shows; the others are drawn when they show.
 function settingsRender() {
+  if (st.tab === "flow") { intakePaint(); return; }
   const el = $("settings");
   if (!el || st.tab !== "settings") return;
   const f = settingsFocus();
@@ -233,7 +210,6 @@ function settingsRender() {
     : stalePanel(sset.err) + (sset.data.error ? errPanel(sset.data.error, { card: true }) : draw(sset.data)));
   const parts = {
     fleet: () => innerWrap("settings", "settings", reg(settingsBody)),
-    intake: () => innerWrap("settings", "set-intake", reg(settingsIntake)),
     projects: () => innerWrap("settings", "set-projects", reg((d) => settingsProjects(d.projects))),
     switches: () => innerWrap("settings", "switches", settingsLiveBody(settingsSwitches)),
     watches: () => innerWrap("settings", "watches", settingsLiveBody(settingsWatches)),
@@ -316,7 +292,8 @@ const settingsOnEdit = (e) => {
 };
 $("settings").addEventListener("input", settingsOnEdit);
 $("settings").addEventListener("change", settingsOnEdit);
-$("settings").addEventListener("click", (e) => {
+// Flow's intake panel (flow-intake.js) takes these same handlers.
+function settingsOnClick(e) {
   const t = e.target, b = t.closest?.("button");
   if (!b) return;
   if (b.dataset.pp) settingsProjectSet(b.dataset.pp, b.dataset.pf, b.dataset.pv);
@@ -324,7 +301,8 @@ $("settings").addEventListener("click", (e) => {
   else if (b.dataset.end) settingsAct(b.dataset.end, "/api/settings/end", b.dataset.from ? { key: b.dataset.end, from: Number(b.dataset.from) } : { key: b.dataset.end });
   else if (b.dataset.hist) settingsHistoryLoad(b.dataset.hist);
   else if (b.dataset.promote) settingsPromote(b.dataset.promote);
-});
+}
+$("settings").addEventListener("click", settingsOnClick);
 
 // Each source is read while an inner tab it feeds shows, and its poll stops once none does.
 const pollSettings = poll("settings", settingsRefresh, SETTINGS_REFRESH_MS, () => settingsShows(SETTINGS_REG));
