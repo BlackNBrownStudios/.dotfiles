@@ -362,14 +362,7 @@ fn router(state: Shared) -> Router {
         .layer(middleware::from_fn_with_state(state.clone(), wrote))
         .layer(middleware::from_fn_with_state(state.clone(), require_auth));
 
-    let app = Router::new()
-        .route("/", get(signin::index))
-        .route("/login", get(signin::login))
-        .route("/login/key", post(signin::login_key))
-        .route("/oauth/callback", get(signin::callback))
-        .route("/handoff", get(signin::handoff))
-        .route("/oauth/handoff", get(signin::redeem))
-        .route("/logout", post(signin::logout))
+    let app = signin::routes()
         .route("/healthz", get(|| async { "ok" }))
         // The assets are this public repo's code and carry no data, so they load with no cookie;
         // every read of data stays behind sign-in or the widget key.

@@ -10,12 +10,25 @@
 use axum::extract::{Form, Query, State};
 use axum::http::{header, HeaderMap, StatusCode};
 use axum::response::{Html, IntoResponse, Response};
-use axum::Extension;
+use axum::routing::{get, post};
+use axum::{Extension, Router};
 use serde::Deserialize;
 
 use crate::assets::{self, LOGIN};
 use crate::hosts::Here;
 use crate::{auth, cookie_header, signed_in, AppState, Shared};
+
+/// The sign-in routes: the page, both ways in, the front's handoff and its redemption, sign-out.
+pub(crate) fn routes() -> Router<Shared> {
+    Router::new()
+        .route("/", get(index))
+        .route("/login", get(login))
+        .route("/login/key", post(login_key))
+        .route("/oauth/callback", get(callback))
+        .route("/handoff", get(handoff))
+        .route("/oauth/handoff", get(redeem))
+        .route("/logout", post(logout))
+}
 
 /// `?next=<path>`: the page a sign-in returns to (`auth::next_path` checks it).
 #[derive(Deserialize)]
