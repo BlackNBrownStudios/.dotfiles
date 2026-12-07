@@ -38,7 +38,8 @@ pub struct SiteList {
 }
 
 /// The scheme and `:<port>` of `base` (`AGENT_WEB_BASE_URL`, or a bare `http`/`https`): http only
-/// when it says so, and a port only when it names one of digits.
+/// when it says so, and a port only when it names one (`split_port`) other than the scheme's
+/// default, which browsers leave out of `Origin` (`hosts::same_origin` compares it exactly).
 fn shape(base: &str) -> (&'static str, String) {
     let scheme = if base == "http" || base.starts_with("http://") {
         "http"
@@ -48,18 +49,27 @@ fn shape(base: &str) -> (&'static str, String) {
     let authority = base
         .split_once("://")
         .map_or("", |(_, rest)| rest.split('/').next().unwrap_or(""));
-    let port = match authority.rsplit_once(':') {
-        Some((h, p))
-            if !h.is_empty()
-                && !h.ends_with(':')
-                && !p.is_empty()
-                && p.bytes().all(|b| b.is_ascii_digit()) =>
-        {
+    let port = match split_port(authority).1 {
+        Some(p) if !(scheme == "https" && p == "443" || scheme == "http" && p == "80") => {
             format!(":{p}")
         }
         _ => String::new(),
     };
     (scheme, port)
+}
+
+/// `authority` (a `Host` header or a URL's host part) split into its host and its port of digits:
+/// `[::1]:8799` keeps its brackets' colons and only the port is cut; a bare `::1` has no port.
+/// The one port rule `host_only` and `shape` share.
+fn split_port(authority: &str) -> (&str, Option<&str>) {
+    match authority.rsplit_once(':') {
+        Some((h, p))
+            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && !h.ends_with(':') =>
+        {
+            (h, Some(p))
+        }
+        _ => (authority, None),
+    }
 }
 
 impl SiteList {
@@ -120,17 +130,10 @@ impl SiteList {
 
 /// A `Host` header without its port, lowercased.
 pub fn host_only(host: &str) -> String {
-    let h = match host.rsplit_once(':') {
-        // `[::1]:8799` keeps its brackets' colons and only the port is cut; a bare `::1` has no
-        // port to cut.
-        Some((h, p))
-            if !p.is_empty() && p.bytes().all(|b| b.is_ascii_digit()) && !h.ends_with(':') =>
-        {
-            h
-        }
-        _ => host,
-    };
-    h.trim_end_matches('.').to_ascii_lowercase()
+    split_port(host)
+        .0
+        .trim_end_matches('.')
+        .to_ascii_lowercase()
 }
 
 /// The list in use, and whether the last read of it failed.
@@ -309,12 +312,16 @@ mod tests {
             "http://work.example:8799"
         );
         assert_eq!(dev.site_for("work.example:8799").unwrap().id, "work");
-        // Negative controls: no port, a path, an IPv6 base without one, a port that is not digits.
+        // Negative controls: no port, a path, an IPv6 base without one, a port that is not digits,
+        // and the scheme's default port, which a browser's `Origin` leaves out.
         for (base, want) in [
             ("https://a.example/x:9", "https://work.example"),
             ("http://[::1]", "http://work.example"),
             ("http://[::1]:8799", "http://work.example:8799"),
             ("http://a.example:x", "http://work.example"),
+            ("https://a.example:443", "https://work.example"),
+            ("http://a.example:80", "http://work.example"),
+            ("http://a.example:443", "http://work.example:443"),
         ] {
             let l = SiteList::parse(TEST_LIST, base).unwrap();
             assert_eq!(l.origin(l.site("work").unwrap()), want, "{base}");
