@@ -156,7 +156,8 @@ Return the verdict in the structured output."
   local act_note
   if [ "$call" != human ] && act_note="$(person_option_note "$f" "${answer:-$(field "$f" recommend)}")"; then
     call=human; rule=knowledge
-    verdict="$(jq -c --arg e "$act_note" '.evidence = $e | .reason = "the option picked needs a person to act, which the judge cannot do for them"' <<<"$verdict")"
+    verdict="$(jq -c --arg e "$act_note" '.evidence = $e | .met = ((.met + " knowledge") | ltrimstr(" "))
+      | .reason = "the option picked needs a person to act, which the judge cannot do for them (the model said: \(.reason))"' <<<"$verdict")"
   fi
   local fields=(judge_type "$(oneline "$(jq -r .type <<<"$verdict")")" judge_met "$(oneline "$(jq -r .met <<<"$verdict")")"
     judge_evidence "$(oneline "$(jq -r .evidence <<<"$verdict")")")
@@ -190,23 +191,26 @@ Return the verdict in the structured output."
   return 0
 }
 
-# person_option_note <file> <choice>: when the option <choice> names (or free text, taken as its own
-# note) says a person must act, print that text and succeed. The note is the option's `option_notes`
-# meaning, else its label. The test is the ERE runner.ask-judge.PERSON_ACT, a default here: a
-# note that leads with "you" or "the human", hands the act to "you"/"the human" after "then",
-# "and" or "so", or says "by hand". It errs toward the human: a false hit costs one answer.
+# person_option_note <file> <choice>: when what <choice> picks says a person must act, print that
+# text and succeed. <choice> is an option label, a sentence that names one, or an option's meaning;
+# each option it names is read by its `option_notes` meaning (its label with none), and free text
+# that names none is read as it stands. The test is PERSON_ACT_RE: "you", "yourself", "the human",
+# "manually" or "by hand" as whole words. It errs toward the human, as a false hit costs one answer.
+PERSON_ACT_RE='(^|[^[:alpha:]])(you|yourself|the human|manually|by hand)([^[:alpha:]]|$)'
 person_option_note() {
-  local f="$1" choice="$2" re i note opts notes
-  re="$(judge_conf PERSON_ACT '^(you|the human|human)([ :,]|$)|(then|and|so) (you|the human) |by hand')"
+  local f="$1" choice="$2" i note named=0 opts notes
   [ -n "$choice" ] || return 1
   IFS='|' read -r -a opts <<< "$(field "$f" options)"
   IFS='|' read -r -a notes <<< "$(field "$f" option_notes)"
-  note="$choice"
   for i in "${!opts[@]}"; do
-    if [ "${opts[$i],,}" = "${choice,,}" ]; then note="${notes[$i]:-${opts[$i]}}"; break; fi
+    note="${notes[$i]:-${opts[$i]}}"
+    if [ "${opts[$i],,}" = "${choice,,}" ] || [ "${note,,}" = "${choice,,}" ] || grep -qiwF -- "${opts[$i]}" <<<"$choice"; then
+      named=1
+      if grep -qiE -- "$PERSON_ACT_RE" <<<"$note"; then printf '%s\n' "$note"; return 0; fi
+    fi
   done
-  grep -qiE -- "$re" <<<"$note" || return 1
-  printf '%s\n' "$note"
+  [ "$named" -eq 0 ] && grep -qiE -- "$PERSON_ACT_RE" <<<"$choice" && { printf '%s\n' "$choice"; return 0; }
+  return 1
 }
 
 # human_said <file>: what mem0 and the ask's project lessons already hold on its question, one

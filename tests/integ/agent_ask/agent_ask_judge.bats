@@ -339,8 +339,17 @@ ASK-JUDGE-END'
   run "$AGENT_ASK" show "$ASK_ID"
   assert_line 'status: pending'
   assert_line 'judge: human'
+  # The person is named mid-sentence, and the judge's answer is a sentence that names the option.
+  person 'open=open the PR, then you merge it|drop=drop the branch' open 'Open the PR for the branch or drop it?'
+  run "$AGENT_ASK" show "$ASK_ID"
+  assert_line 'judge: human'
+  assert_line --partial 'judge_met: '
+  assert_line --regexp '^judge_met: .*knowledge'
+  person 'merge=the human merges PR 21 in Forgejo|close=agent-land closes PR 21' merge 'PR 21: merge or close?' 'merge it, close is worse'
+  run "$AGENT_ASK" show "$ASK_ID"
+  assert_line 'judge: human'
   # Negative control: an option the agent carries out is still taken.
-  person 'merge=agent-land merges audio PR 21|close=close it and keep the line in audio' merge 'Audio PR 21: merge or close?'
+  person 'merge=agent-land merges audio PR 21 through the handler|close=close it and keep the line in audio' merge 'Audio PR 21: merge or close?'
   run "$AGENT_ASK" show "$ASK_ID"
   refute_line 'judge: human'
   assert_line --regexp '^judge: (take-recommend|answer)'
