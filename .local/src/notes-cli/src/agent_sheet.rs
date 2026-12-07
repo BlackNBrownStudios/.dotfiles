@@ -306,6 +306,36 @@ pub fn repo_docs(reg: &project_map::Registry, project: &str, vault: &Path) -> Op
     }
 }
 
+/// Whether `target`, a `.repos/<checkout>/<path>` link, opens a doc (`<path>.md` or `<path>`)
+/// once the projects whose checkout carries that name re-export ([`repo_docs`], offline: as fresh
+/// as the clone's last fetch). A hub synced from a machine that fetched later can link a doc this
+/// machine's export predates; the refresh puts it on disk, so `gf` opens it too. False for any
+/// other target, a `..` segment, a checkout no project maps to a clone here, or a doc the default
+/// branch lacks or no export covers.
+pub(crate) fn refresh_export(reg: &project_map::Registry, vault: &Path, target: &str) -> bool {
+    let Some((name, path)) = target
+        .strip_prefix(EXPORT_DIR)
+        .and_then(|r| r.strip_prefix('/'))
+        .and_then(|r| r.split_once('/'))
+    else {
+        return false;
+    };
+    if name.is_empty() || path.split('/').any(|s| s.is_empty() || s == "..") {
+        return false;
+    }
+    let mut found = false;
+    for (project, _) in reg.trackers() {
+        if project_checkout(reg, project).is_some_and(|(_, n)| n == name) {
+            repo_docs(reg, project, vault);
+            found = true;
+        }
+    }
+    found
+        && [vault.join(format!("{target}.md")), vault.join(target)]
+            .iter()
+            .any(|f| f.is_file())
+}
+
 /// Export one repo path (a file or a directory) of the default branch ([`DEFAULT_REFS`]) to
 /// `root/<path>`, read-only so an edit there is refused rather than lost on the next export. As
 /// fresh as the checkout's last fetch: a sheet render never touches the network.

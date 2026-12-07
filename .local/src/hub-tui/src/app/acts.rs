@@ -96,7 +96,7 @@ impl App {
                         gather,
                         ..action_table::Ctx::new(r)
                     };
-                    action_table::run(&def, &args, true, &ctx)
+                    action_table::run(&def, &args, true, &ctx).map_err(String::from)
                 });
             }
             Run::Board(w) => {

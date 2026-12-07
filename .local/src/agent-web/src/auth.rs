@@ -397,7 +397,7 @@ impl Sessions {
     /// does, and a `from` that has already ended starts none.
     pub fn create_from(&self, user: &str, from: Option<&str>) -> Result<String> {
         let id = random_hex(32)?;
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.held();
         let t = now();
         map.retain(|_, e| e.expires > t);
         let mut expires = t + SESSION_TTL_SECS;
@@ -420,7 +420,7 @@ impl Sessions {
     }
 
     pub fn user(&self, id: &str) -> Option<String> {
-        let map = self.map.lock().unwrap();
+        let map = self.held();
         map.get(id)
             .filter(|e| e.expires > now())
             .map(|e| e.user.clone())
@@ -429,7 +429,7 @@ impl Sessions {
     /// Ends the browser's sign-in on every host: the session `id`, the front session it was
     /// handed out from, and every other session handed out from that one.
     pub fn revoke(&self, id: &str) {
-        let mut map = self.map.lock().unwrap();
+        let mut map = self.held();
         let Some(root) = map
             .get(id)
             .map(|e| e.from.clone().unwrap_or_else(|| id.to_string()))
@@ -438,6 +438,14 @@ impl Sessions {
         };
         map.retain(|k, e| *k != root && e.from.as_deref() != Some(root.as_str()));
         let _ = self.save(&map);
+    }
+
+    /// The map, even after a request panicked holding it: each change to it is one insert, retain
+    /// or remove, so it is whole, and without this every later sign-in check would panic too.
+    fn held(&self) -> std::sync::MutexGuard<'_, HashMap<String, Entry>> {
+        self.map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     fn save(&self, map: &HashMap<String, Entry>) -> Result<()> {
@@ -471,7 +479,10 @@ impl Handoffs {
     /// only with `nonce`.
     pub fn mint(&self, site: &str, nonce: &str, user: &str, from: &str) -> Result<String> {
         let code = random_hex(32)?;
-        let mut map = self.map.lock().unwrap();
+        let mut map = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let t = now();
         map.retain(|_, h| h.expires > t);
         map.insert(
@@ -490,7 +501,11 @@ impl Handoffs {
     /// The user and front session of `code`, if site `site` may redeem it now with `nonce`. A code
     /// is gone after its first try, right or wrong.
     pub fn redeem(&self, code: &str, site: &str, nonce: &str) -> Option<(String, String)> {
-        let h = self.map.lock().unwrap().remove(code)?;
+        let h = self
+            .map
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .remove(code)?;
         (h.site == site && matches(nonce, &h.nonce) && h.expires > now())
             .then_some((h.user, h.from))
     }
@@ -499,6 +514,20 @@ impl Handoffs {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_request_that_panicked_holding_the_sessions_does_not_lock_out_the_rest() {
+        let dir = std::env::temp_dir().join(format!("agent-web-auth-{}", random_hex(6).unwrap()));
+        let s = std::sync::Arc::new(Sessions::at(dir.join("sessions.json")));
+        let held = s.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = held.map.lock().unwrap();
+            panic!("a request panicked holding the lock");
+        })
+        .join();
+        assert_eq!(s.user("nope"), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn a_handoff_code_is_single_use_for_its_own_site_and_browser_and_expires() {

@@ -53,7 +53,7 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           the `paths` entry of a tracker with `ciCost`, else null. day-log and
                           fleet-bench read the list here. Exit 1 when the map is unreadable or no
                           feed has ever named its repos
-  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks]
+  schedules-sync prs <repo|all> [--state open|merged|closed|all] [--since T] [--branch B] [--checks] [--by-repo]
                           the PR store's PRs of one repo (owner/repo on GitHub, host/owner/repo
                           on Forgejo) or of every repo, a JSON array, newest number first, one
                           object per PR: forge, repo, number, branch, base, state (OPEN, MERGED,
@@ -63,7 +63,8 @@ takes passes; a 429 or 5xx ends the pass's reads and is recorded as the repo's `
                           lines name), revert (what it says it reverts, or null).
                           --since keeps PRs updated at or after T; --checks adds ci (NONE,
                           PENDING, FAIL, PASS) and red (failed job ids) on the head commit from
-                          the run ledger and job archive. The one reader of the store:
+                          the run ledger and job archive, each read once for every repo asked;
+                          --by-repo prints an object, each repo's store name -> its PRs. The one reader of the store:
                           fleet-sessions, session-outcomes, day-log, fleet-bench, project-timeline,
                           credit-backfill and git_open_prs read PRs here, never from gh pr list.
                           Exit 1 when a repo's PRs last synced over 30 minutes ago (with all,
