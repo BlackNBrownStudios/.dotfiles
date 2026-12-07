@@ -576,7 +576,7 @@ landed_json() {
   [ -r "$BENCH_INGEST" ] || { say "landed: the chain event log cannot be read ($BENCH_INGEST)"; return 1; }
   items=$(bench_read $BENCH_DONE_ITEMS_CMD --since "$(date -d "@$since" +%F)" 2>/dev/null) \
     || { say "landed: the queue's done items cannot be read ($BENCH_DONE_ITEMS_CMD)"; return 1; }
-  # reds_items reads the done items by the day they finished, the same days as above
+  # reds_queue_lines reads the done items by the day they finished, the same days as above
   reds=$(reds_json "$t") || read=false   # reds_json said why; the reds columns read null, the rest stands
   jq -cn --arg p "$p" --argjson days "$LANDED_DAYS" --argjson read "$read" --argjson since "$since" --argjson t "$t" \
      --slurpfile items <(printf '%s\n' "$items") \
