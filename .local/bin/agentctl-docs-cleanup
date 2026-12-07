@@ -32,6 +32,7 @@ SLUG=docs-cleanup-pass
 # Revisit when a pass at high still waits more than one night.
 STARVED_DAYS="${DOCS_CLEANUP_STARVED_DAYS:-2}"
 DRY=0; [ "${1:-}" = --dry-run ] && DRY=1
+case "${1:-}" in '' | --dry-run | --history) ;; *) echo "usage: agentctl-docs-cleanup [--dry-run | --history [N]]" >&2; exit 2 ;; esac
 # A dry run publishes no outcome: it is a look, not a run.
 report() { [ "$DRY" = 1 ] || proof_outcome "$NAME" "$@"; }
 fail() { report FAILED "$1"; echo "$1" >&2; exit 1; }
@@ -139,11 +140,12 @@ dups_max="$(jq '.max' "$dir/dups.json")"
 lessons_kb="$(awk '{s += $1} END {printf "%d", s / 1024}' "$dir/lessons.tsv")"
 summary="skills $skills_n, global docs $docs_n, restated pairs $dups_n (baseline $dups_max), lessons ${lessons_kb} KB, correction chains $chains_n, knowledge $knowledge_n"
 printf '%s\n' "$summary" > "$dir/summary.txt"
+# A count that cannot be published must not stop the pass it records: the summary says so, so the outcome carries it.
 if [ "$DRY" != 1 ]; then
     histdir="$(store_dir bench --write)" && mkdir -p "$histdir" \
-        && jq -cn --arg night "$(date -d "$stamp" +%F)" --arg host "$(uname -n)" --arg knowledge "$knowledge_n" --arg summary "$summary" \
+        && jq -cn --arg night "${stamp:0:4}-${stamp:4:2}-${stamp:6:2}" --arg host "$(uname -n)" --arg knowledge "$knowledge_n" --arg summary "$summary" \
             '{night: $night, host: $host, knowledge: ($knowledge | tonumber), summary: $summary}' >> "$histdir/$HISTF" \
-        || fail "could not record tonight's counts in the bench store ($summary)"
+        || { summary+=" [tonight's counts were not recorded in the bench store]"; echo "agentctl-docs-cleanup: could not record tonight's counts in the bench store" >&2; }
 fi
 
 # Each drifted area is its own pass, so its own board row: the dispatch judge skipped the one row
