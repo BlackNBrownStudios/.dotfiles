@@ -780,7 +780,7 @@ land_brief() {
   echo
   echo "1. Read the PR ($how), the item (agent-queue show $slug) and its board row. Give it one verdict as ~/.claude/skills/ingest-prs/SKILL.md defines them: LAND, FIX-THEN-LAND, or CLOSE when it is superseded, already on its base, or no longer wanted. A draft, or a PR waiting on a human approval, is the human's call (below)."
   echo "2. LAND or FIX-THEN-LAND: work on the PR's own branch ($co; when another worktree has the branch, work in that one), merge its base in if it is behind, never a second PR. A tier-3 item (fleet-dispatch item-tier $slug prints 3) needs /code-review high and the line \"Review: /code-review high, <what it found and what you did>\" in the PR body first. Then run agent-land ${pr##*#}$land_repo --item $slug in the foreground."
-  echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, or why it is no longer wanted)$close, never deleting the branch, and end: reap fails the item on its closed PR."
+  echo "3. CLOSE: close the PR with a one-line comment giving the reason (superseded by #<n>, on its base at <sha>, \"ask <id>\" for an answered ask, or why it is no longer wanted)$close, never deleting the branch, and end: reap fails the item on its closed PR, except an adopt item whose comment cites a decision (any of those but the last), which it closes as done, dropping its row."
   if headless "$2"; then no_human "$slug"; else echo "If the verdict is the human's call (a product decision, or a repo that needs their approval to merge), file it with agent-ask post (options land and close, your recommendation in --recommend) and end: the item waits on the answer."; fi
 }
 
