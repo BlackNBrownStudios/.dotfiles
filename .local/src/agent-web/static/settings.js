@@ -198,7 +198,7 @@ function settingsRender() {
 }
 
 const settingsRefresh = coalesce(async () => {
-  try { sset.data = await api("/api/settings"); sset.err = null; } catch (e) { sset.err = e.message; }
+  try { sset.data = await query("/api/settings", { stale: 0 }); sset.err = null; } catch (e) { sset.err = e.message; }
   settingsRender();
 });
 

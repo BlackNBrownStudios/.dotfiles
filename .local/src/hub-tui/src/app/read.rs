@@ -3,12 +3,20 @@
 use super::*;
 
 impl App {
-    /// Whether the page shown draws a Boards read: Home and Projects (the fleet state), Log (its
-    /// days, history and rundowns), and Sessions' Sessions inner tab (the table's states); Runners
-    /// and Shepherd read their own (rule 10).
+    /// Whether the page shown draws a Boards read: Home, the Overview, the Agents and Ops roots and
+    /// Projects (the fleet state, under their cards), Log (its days, history and rundowns), Flow
+    /// (done's merges by hour, `Boards::today`), and
+    /// Sessions' Sessions inner tab (the table's states); Runners and Shepherd read their own
+    /// (rule 10).
     pub(super) fn boards_shown(&self) -> bool {
         match self.tab {
-            Tab::Home | Tab::Overview | Tab::Projects | Tab::Log | Tab::Flow => true,
+            Tab::Home
+            | Tab::Overview
+            | Tab::Agents
+            | Tab::Ops
+            | Tab::Projects
+            | Tab::Log
+            | Tab::Flow => true,
             Tab::Sessions => self.sessions_inner == "sessions",
             _ => false,
         }
