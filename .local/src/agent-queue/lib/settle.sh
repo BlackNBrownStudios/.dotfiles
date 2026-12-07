@@ -28,7 +28,8 @@ cmd_cancel() {
   # Before the lock: said scans the session transcript, which must not hold every other writer.
   [ -z "$quote" ] || quote_check "$slug" "$quote"
   lock
-  f="$(find_item "$slug")"; [ -n "$f" ] || { cancel_record_only "$slug" "$why" "$by"; return; }
+  f="$(find_item "$slug")"; [ -n "$f" ] || { [ -z "$as" ] || echo "agent-queue: $slug has no item file, so --as $as is recorded nowhere and reap drops no row: notes ptask <project> drop <row id> --why \"$why\"" >&2
+    cancel_record_only "$slug" "$why" "$by"; return; }
   cancel_guard "$f" "$ask" "$quote"
   why="$(cancel_why "$why" "$ask" "$quote")"
   cancel_close "$f" "$why" "$by" "$(dead_cause "$f")" "" "$as"
