@@ -1054,8 +1054,15 @@ fn costs_amber_when_the_budget_needs_a_look_even_with_burn_ok() {
     assert!(c.bar.is_empty());
     k.fleet_cost.why = None;
     k.budget.needs.clear();
-    k.errors = vec!["ccusage: timed out".into()];
-    assert_eq!(costs(&k).level, Level::Warn);
+    k.card_errors = vec!["Prometheus: timed out".into()];
+    let c = costs(&k);
+    assert_eq!(c.level, Level::Warn);
+    assert_eq!(c.error.as_deref(), Some("Prometheus: timed out"));
+    // Negative control: an error of a source only the tab draws neither ambers nor names the card.
+    k.card_errors.clear();
+    k.errors = vec!["fleet-bench models: invalid type: null, expected f64".into()];
+    let c = costs(&k);
+    assert_eq!((c.level, c.error), (Level::Ok, None));
 }
 
 fn need(kind: crate::home::Kind, text: &str, since: Option<i64>) -> crate::home::Need {
