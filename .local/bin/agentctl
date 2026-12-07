@@ -692,12 +692,18 @@ list_hold_lead() {
     [ "${#crit[@]}" -eq 0 ] || printf 'still starting (CRITICAL=yes): %s\n' "${crit[*]}"
 }
 
-# _list_call_last: fill the caller's call_last map with "<at><TAB><verdict>" per agent, from its
-# newest calls.jsonl row by `at` (local ISO time, so a string compare orders it, as budget_spent
-# reads it). The verdict is OK, ERROR (exit 0 with is_error) or EXIT <code>. A line that is not
-# JSON is skipped, so one torn append does not blank every call agent's LAST.
+# _list_call_last: when cmd_list's confs hold a KIND=call agent, fill its call_last map with
+# "<at><TAB><verdict>" per agent from the newest calls.jsonl row by `at` (local ISO time, so a
+# string compare orders it, as budget_spent reads it). A KIND=call agent writes no last-outcome:
+# its caller runs it, and each call is one line in calls.jsonl (lib/calls.sh; ar-7877). The
+# verdict is OK, ERROR (exit 0 with is_error) or EXIT <code>. A line that is not JSON is skipped,
+# so one torn append does not blank every call agent's LAST.
 _list_call_last() {
-    local lib n at verdict
+    local lib n at verdict any=''
+    for n in "${!confs[@]}"; do
+        [ "$(kv_get KIND <<<"${confs[$n]}")" = call ] && { any=1; break; }
+    done
+    [ -n "$any" ] || return 0
     lib="$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")/../src/agent-run/lib"
     # shellcheck source=../src/agent-run/lib/calls.sh
     . "$lib/calls.sh"
@@ -711,16 +717,25 @@ _list_call_last() {
         | [.key, .value.at,
            (if .value.exit == 0 and .value.err != true then "OK" elif .value.exit == 0 then "ERROR"
             else "EXIT \(.value.exit // "?")" end)]
-        | @tsv' "$AGENTCTL_CALLS" 2>/dev/null)
+        | @tsv' "$AGENTCTL_CALLS")
 }
 
-# _list_call_age "<at><TAB><verdict>" <now> -> "<verdict> <age>", or "<verdict>" when `at` does not parse.
-_list_call_age() {
-    local at verdict t
-    IFS=$'\t' read -r at verdict <<<"$1"
-    t=$(date -d "$at" +%s 2>/dev/null) || { printf '%s' "$verdict"; return 0; }
-    [ "$t" -le "$2" ] || t=$2
-    printf '%s %s' "$verdict" "$(fmt_dur $(( $2 - t )))"
+# _list_last <name> <kind> <now> -> the LAST column: "<verdict> <age>", or "-" with none. A call
+# agent's comes from call_last (a verdict alone when its `at` does not parse), any other's from
+# its last-outcome file.
+_list_last() {
+    local at verdict t out
+    if [ "$2" = call ]; then
+        [ -n "${call_last[$1]:-}" ] || { printf -; return 0; }
+        IFS=$'\t' read -r at verdict <<<"${call_last[$1]}"
+        t=$(date -d "$at" +%s 2>/dev/null) || { printf '%s' "$verdict"; return 0; }
+        [ "$t" -le "$3" ] || t=$3
+        printf '%s %s' "$verdict" "$(fmt_dur $(( $3 - t )))"
+        return 0
+    fi
+    out=$(_outcome_file "$1")
+    [ -s "$out" ] || { printf -; return 0; }
+    printf '%s %s' "$(head -c 12 "$out")" "$(fmt_dur $(( $3 - $(stat -c %Y "$out") )))"
 }
 
 cmd_list() {
@@ -743,19 +758,13 @@ cmd_list() {
         if conf=$(load_agent "$name" 2>&1); then confs[$name]=$conf; else bad[$name]=$conf; fi
     done
 
-    # A KIND=call agent writes no last-outcome: its caller runs it, and each call is one line in
-    # calls.jsonl (lib/calls.sh), so its LAST is the newest of those lines by `at` (ar-7877).
     declare -A call_last=()
-    for name in "${!confs[@]}"; do
-        [ "$(kv_get KIND <<<"${confs[$name]}")" = call ] || continue
-        _list_call_last
-        break
-    done
+    _list_call_last
 
     local fmt="  %-${w}s  %-8s %-14s %-13s %s\n" cols="${COLUMNS:-160}"
     # shellcheck disable=SC2059
     printf "$fmt" NAME STATE LAST NEXT PURPOSE
-    local lane state last next desc out age now
+    local lane state last next desc now
     now=$(date +%s)
     for lane in $AGENTCTL_LANES; do
         local header=0
@@ -768,14 +777,7 @@ cmd_list() {
             case "$state" in active) state=running ;; inactive|"") state=idle ;; esac
             [ "$(kv_get KIND <<<"$conf")" = call ] && state=call
             [ "$(kv_get ENABLED <<<"$conf")" = no ] && [ "$state" != running ] && state=off
-            last=-
-            out=$(_outcome_file "$name")
-            if [ "$state" = call ]; then
-                [ -z "${call_last[$name]:-}" ] || last=$(_list_call_age "${call_last[$name]}" "$now")
-            elif [ -s "$out" ]; then
-                age=$(( now - $(stat -c %Y "$out") ))
-                last="$(head -c 12 "$out") $(fmt_dur "$age")"
-            fi
+            last=$(_list_last "$name" "$(kv_get KIND <<<"$conf")" "$now")
             next=$(unit_next_run "$name"); [ -z "$next" ] && next=-
             desc=$(kv_get DESCRIPTION <<<"$conf")
             # One row per runner, even under `watch`: the purpose is cut to the terminal.
