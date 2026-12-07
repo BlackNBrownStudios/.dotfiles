@@ -633,7 +633,8 @@ quote_is_human() {
 # still run the release (ar-7723). Their own shell and agent-web's Flow switch are no session, so
 # --by human is their word; a session relays it with --quote, checked as set checks it. A hold past
 # its until is over, so anyone ends it. Exits 1 or 2 with why on stderr when the release is refused;
-# sets the caller's audit note for a relayed release.
+# sets the caller's audit note for a relayed release. cmd_release writes the note first, as the line is
+# cut at 200 chars: a long reason cut the human's words off, and a session set the hold again (ar-7393).
 human_release() {
   local f=$1 resource=$2 by=$3 quote=$4 quoted=$5
   if [ -n "$quoted" ] && { [ "$by" != human ] || [ -z "$quote" ] || ! caller_in_session; }; then
@@ -703,7 +704,7 @@ cmd_release() {
   dispatch_wake "agent-hold release $resource"
   notify clear -i "hold:$resource"
   notify -p low -t "go: $resource" "released (was: $reason)"
-  audit_append "$(default_by)" hold.released "$resource" ok "was: $reason$note"
+  audit_append "$(default_by)" hold.released "$resource" ok "${note:+${note# }; }was: $reason"
   echo "released: $resource"
   # Printed so the caller can send GO to exactly the sessions that were told to stop.
   [ -n "$roster" ] && echo "roster: $roster"
