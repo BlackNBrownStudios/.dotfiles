@@ -10,6 +10,8 @@ setup() {
   load '../vendor/bats-support/load'
   load '../vendor/bats-assert/load'
   SUBJECT="$BATS_TEST_DIRNAME/../shard.sh"
+  # tests.yml exports SHARD_HOSTED_SPEED and SHARD_POOL_SECONDS to every step, this run's too: each case sets its own.
+  unset SHARD_HOSTED_SPEED SHARD_POOL_SECONDS SHARD_POOL_SHARDS SHARD_POOL_MAX SHARD_FORK
   export SHARD_DIR="$BATS_TEST_TMPDIR/t"
   export SHARD_WEIGHTS="$SHARD_DIR/w.tsv"
   mkdir -p "$SHARD_DIR/unit" "$SHARD_DIR/integ"
