@@ -404,28 +404,7 @@ _test_pick_calls() {
     END { exit !hit }'
 }
 
-# _test_pick_close <touched names> <files> [<changed libs> [<depth>]]: the names closed over calls
-# through the function bodies of <files>, since bash functions are global: a function whose body
-# calls a touched one (scan) is touched too. Prints `N <name>` for each touched name a test can call,
-# `R <file>` for each file with a body or top-level code that calls a touched name it can see, then
-# `F <file>` for each file whose top-level code calls one. A file span() cannot read counts as one
-# body. Each file is read once into an index from a word to the bodies that call it, walked from the
-# touched names (a regex of every name, rebuilt per round, took 16 s on #4301's 797 names).
-# A name a body defines is visible only to the files that share a process with its file
-# (_test_pick_edges: a file and the files a script that sources it sources): two tools' `main`,
-# `settle` or `cmd_list` are not one function, and counted as one they made a one-function change to
-# origin-repo.sh pick 235 of 363 unit files (ar-8039). A word in a trailing comment is not a call. Only
-# a name defined in a file something sources is printed as `N`: a test can call it, and a name of a
-# script nothing sources is no test's. <depth> (default no limit) is how many files out a call is
-# followed: a body in another file than the one that defines the name it calls is one file out, and its
-# own names go no further than <depth>. Limit: a name held whole in a variable set elsewhere, or
-# built for eval, is not seen.
-_test_pick_close() {
-  local -a libs=()
-  local f
-  while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
-  [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
-  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK"'
+_TEST_PICK_CLOSE_AWK='
     # nocomment(s): the line without a trailing comment: a `#` after a blank or separator outside
     # quotes. A word in one is prose (`. session-outcomes.sh   # forge_canonical, so_forgejo_*`).
     function nocomment(s,   i, n, c, q) {
@@ -502,7 +481,29 @@ _test_pick_close() {
       for (q in T) { split(q, qa, SUBSEP); if (qa[2] == "" || qa[2] in srcd) print "N " qa[1] }
       for (f in reach) print "R " f
       for (f in top) print "F " f
-    }' "${libs[@]}")
+    }'
+# _test_pick_close <touched names> <files> [<changed libs> [<depth>]]: the names closed over calls
+# through the function bodies of <files>, since bash functions are global: a function whose body
+# calls a touched one (scan) is touched too. Prints `N <name>` for each touched name a test can call,
+# `R <file>` for each file with a body or top-level code that calls a touched name it can see, then
+# `F <file>` for each file whose top-level code calls one. A file span() cannot read counts as one
+# body. Each file is read once into an index from a word to the bodies that call it, walked from the
+# touched names (a regex of every name, rebuilt per round, took 16 s on #4301's 797 names).
+# A name a body defines is visible only to the files that share a process with its file
+# (_test_pick_edges: a file and the files a script that sources it sources): two tools' `main`,
+# `settle` or `cmd_list` are not one function, and counted as one they made a one-function change to
+# origin-repo.sh pick 235 of 363 unit files (ar-8039). A word in a trailing comment is not a call. Only
+# a name defined in a file something sources is printed as `N`: a test can call it, and a name of a
+# script nothing sources is no test's. <depth> (default no limit) is how many files out a call is
+# followed: a body in another file than the one that defines the name it calls is one file out, and its
+# own names go no further than <depth>. Limit: a name held whole in a variable set elsewhere, or
+# built for eval, is not seen.
+_test_pick_close() {
+  local -a libs=()
+  local f
+  while read -r f; do [ -n "$f" ] && [ -f "$_TEST_PICK_REPO/$f" ] && libs+=("$f"); done <<<"$2"
+  [ "${#libs[@]}" -gt 0 ] || libs=(/dev/null)
+  (cd "$_TEST_PICK_REPO" && PICK_TOUCHED=$1 PICK_DEPTH=${4-99} PICK_CHANGED_LIBS=${3-} PICK_EDGES=$(_test_pick_edges "$2") awk "$_TEST_PICK_SPAN_AWK$_TEST_PICK_TOK_AWK$_TEST_PICK_CLOSE_AWK" "${libs[@]}")
 }
 
 # _test_pick_pkg_entries <changed paths>: the entry point `.local/src/<tool>/<tool>` of each tool folder
@@ -778,6 +779,12 @@ _test_pick_hop_hit() {
   return 1
 }
 
+# _test_pick_own <test path>: succeeds for a test under tests/<tier>/<tool>/ of a tool whose own lib
+# reached a touched name of a lib many files source (_TEST_PICK_OWN).
+_test_pick_own() {
+  [ -n "$_TEST_PICK_OWN" ] && grep -qxF "$(sed -nE 's#^tests/[^/]+/([^/]+)/[^/]*$#\1#p' <<<"$1")" <<<"$_TEST_PICK_OWN"
+}
+
 test_picked() {
   grep -qE '^tests/(helpers|vendor|fixtures/basic)/|^tests/(Makefile|run-bats\.sh)$' <<<"$1" && return 0
   # The scripts that source a changed lib count as changed files, not as changed directories: the
@@ -786,8 +793,7 @@ test_picked() {
   local given=$1
   _test_pick_expand "$1"
   set -- "$_TEST_PICK_EXT" "$2"
-  grep -qxF "$2" <<<"$1" && return 0
-  [ -z "$_TEST_PICK_OWN" ] || ! grep -qxF "$(sed -nE 's#^tests/[^/]+/([^/]+)/[^/]*$#\1#p' <<<"$2")" <<<"$_TEST_PICK_OWN" || return 0
+  { grep -qxF "$2" <<<"$1" || _test_pick_own "$2"; } && return 0
   local text rel inc new more seen=$'\n'
   text="$(cat)" new=$text
   # A file the test loads from beside it (`load 'fleet_dispatch/common'`) is part of its text, and
