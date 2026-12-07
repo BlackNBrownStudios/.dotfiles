@@ -11,8 +11,9 @@ license=(MIT)
 depends=(glibc libgcc pinentry)
 makedepends=(git rust)
 options=(!lto)
-source=("$pkgname::git+https://github.com/doy/rbw.git#tag=$pkgver"
+source=("$pkgname::git+https://github.com/doy/rbw.git#commit=e673049e1fe58a1d266ce64722ea467e2edb9c2a"
         encrypted-for.patch)
+# the commit is tag 1.15.0, pinned so a moved tag cannot change what gets built
 sha256sums=('SKIP'
             'a5421c2196bae6a282f6c124650337cc69831e8711ba11a1a9262d99d0c2130c')
 

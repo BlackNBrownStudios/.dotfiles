@@ -9,12 +9,12 @@ Vaultwarden 1.37.4 and later reject a new or changed cipher that has no `encrypt
 ```bash
 cd ~/.dotfiles/.local/src/rbw/patched
 mkdir -p ~/.cache/rbw-pkg/{build,src,pkg}
-BUILDDIR=~/.cache/rbw-pkg/build PKGDEST=~/.cache/rbw-pkg/pkg SRCDEST=~/.cache/rbw-pkg/src makepkg -f
+BUILDDIR=~/.cache/rbw-pkg/build PKGDEST=~/.cache/rbw-pkg/pkg SRCDEST=~/.cache/rbw-pkg/src makepkg -fs
 sudo pacman -U ~/.cache/rbw-pkg/pkg/rbw-1.15.0-2.2-x86_64.pkg.tar.zst
 rbw stop-agent && rbw unlock && rbw sync
 ```
 
-`install_arch.sh` (`setup_rbw`) runs the build and install. A running `rbw-agent` keeps the old binary and drops the user id from the db on its next sync, so stop it once after installing; the next `rbw unlock` starts the patched one.
+`install_arch.sh` (`setup_rbw`) runs the build and install. A running `rbw-agent` keeps the old binary and drops the user id from the db on its next sync, so stop it once after installing (the installer does); the next `rbw unlock` starts the patched one. The installer skips the build when `pacman -Q rbw` is already 1.15.0-2.2 or newer (`vercmp`).
 
 ## Troubleshooting
 
