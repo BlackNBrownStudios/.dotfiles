@@ -186,7 +186,7 @@ fn live(panes: Vec<tmux::Pane>, asking: &HashMap<String, String>) -> (Vec<Agent>
             activity: 0,
         });
     }
-    // Side by side, since each transcript is read whole (par_map).
+    // Side by side (par_map); each row streams its transcript, keeping only what it reads.
     let infos = par_map(&agents, |a| a.jsonl.as_deref().map(transcript::row_info));
     for (a, info) in agents.iter_mut().zip(infos) {
         let Some(info) = info else { continue };

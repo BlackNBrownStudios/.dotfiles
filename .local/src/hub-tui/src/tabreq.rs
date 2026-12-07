@@ -167,6 +167,7 @@ mod tests {
         assert_eq!(parse("jobs"), Some((Tab::Infra, Some("jobs".into()))));
         assert_eq!(parse("infra"), Some((Tab::Infra, None)));
         assert_eq!(parse("infra ci"), Some((Tab::Infra, Some("ci".into()))));
+        assert_eq!(parse("today"), Some((Tab::Log, Some("day".into()))));
     }
 
     #[test]

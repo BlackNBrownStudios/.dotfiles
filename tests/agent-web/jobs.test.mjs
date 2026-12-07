@@ -61,12 +61,12 @@ test("the table draws the server's rows, sort, chips and dropdowns", () => {
   assert.match(h, /<h2 class="sec" id="sec-jobs">Jobs <span class="n">2 of 3<\/span><\/h2>/, "the head is its title and the view's count");
   // When the list was read, and over what window, is a quiet line at the foot, never a tile.
   assert.match(h, /<div class="muted fold">Read \d\d:\d\d, over the last 24h\.<\/div>/);
-  assert.doesNotMatch(h, /<span class="tl">READ</, "a time is not a count");
+  assert.doesNotMatch(h, /<span class="tl">read</, "a time is not a count");
   assert.doesNotMatch(h, /in 24h, read/, "no sentence after the title");
   assert.match(h, /<th class="n" aria-sort="ascending"[^>]*><button class="thsort" data-tsort="" data-tdir="desc" title="sort by started">started \^<\/button><\/th>/, "the sorted header says its direction and that a click goes back to the default");
   assert.match(h, /<th[^>]*><button class="thsort" data-tsort="name" data-tdir="desc"[^>]*>name<\/button><\/th>/, "every other header sorts");
   assert.doesNotMatch(h, /data-ts="all"|>ALL</, "no tile is every row");
-  assert.match(h, /<button class="kb-tile" data-ts="failed"><span class="tl">FAILED<\/span><span class="tv">1<\/span><\/button>/);
+  assert.match(h, /<button class="kb-tile" data-ts="failed"><span class="tl">failed<\/span><span class="tv">1<\/span><\/button>/);
   assert.match(h, /<tr class="tfilters" data-phone="filters"><td><\/td><th><details class="tfacet on" data-fkey="source" data-fq="source:ci">/, "the filter row sits under the headers, a cell per column");
   assert.match(h, /<details class="tfacet on" data-fkey="source"[^>]*><summary[^>]*>source: ci<\/summary>/, "a filtering column's pill is tinted and names its pick");
   assert.match(h, /<button type="button" class="tfclear" data-tqc="">clear source<\/button>/, "a filtering column can be cleared");
