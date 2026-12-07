@@ -1,7 +1,7 @@
 ---
 name: claude-recall
 description: >-
-  Find past work: `sessions plans` for the plans on a topic, `claude-recall` over transcripts, `sessions` to list or resume one. Use for "did we finish X", "what did we decide about X", "find the session where we debugged Y", "resume that session", "where do our tokens go". Curated: mem0-ops.
+  Find past work: `sessions plans` by topic, `claude-recall` over transcripts, `sessions` to list or resume one. Use for "did we finish X", "what did we decide about X", "find the session where we debugged Y", "resume that session". Curated: mem0-ops.
 metadata:
   category: memory
   tags: [memory, recall, session]

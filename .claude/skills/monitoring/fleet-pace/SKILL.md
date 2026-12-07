@@ -1,7 +1,7 @@
 ---
 name: fleet-pace
 description: >-
-  Keep the machine busy but responsive (about 70% CPU): assess load, hold a resource, lower sessions, GO in batches, pace check. Use for "the machine is melting", "stop all the agents", "is there room for more", "lift the hold". Session progress is shepherd.
+  Keep the machine busy but responsive (about 70% CPU): assess load, hold a resource, lower sessions, GO in batches. Use for "the machine is melting", "stop all the agents", "is there room for more", "lift the hold". Progress: shepherd.
 metadata:
   category: monitoring
   tags: [agents, fleet, load, thermal, hold]

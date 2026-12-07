@@ -1,7 +1,7 @@
 ---
 name: inbox-report
 description: >-
-  File a report for the human with `notes report add`: it shows under Reports: the Reports tab and the top of the status page `status/inbox.md`. Use for "put a report in my inbox", "I want a report tomorrow morning", "send me the writeup". Short pages: agent-notify; wording: comms-standard.
+  File a report for the human with `notes report add`, shown in the Reports tab and atop `status/inbox.md`. Use for "put a report in my inbox", "I want a report tomorrow morning", "send me the writeup". Short pages: agent-notify; wording: comms-standard.
 metadata:
   category: messaging
   tags: [report, notes, inbox]

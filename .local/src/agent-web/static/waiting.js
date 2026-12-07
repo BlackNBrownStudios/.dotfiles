@@ -9,8 +9,7 @@
 // the answer in flight per card key (`ask:<id>`, `ses:<target>`), so a redraw mid-send keeps the
 // card locked and saying what it sent.
 // escaped: by session, the dialog (dialogId) a reply's Escape closed while its text has not gone yet.
-// parkedErr: why the last read of the parked asks failed, which the Parked fold says over what it kept.
-const askst = { open: {}, sending: {}, escaped: {}, parkedErr: null };
+const askst = { open: {}, sending: {}, escaped: {} };
 
 function drawAsks() {
   if (st.tab === "home") renderHome();
@@ -18,7 +17,7 @@ function drawAsks() {
 // Only the Parked fold reads asks here: the asks that wait on you are Home's Needs you rows, each
 // carrying its own record (`need.ask`), so no second read of them exists to disagree with it.
 const refreshAsks = coalesce(async () => {
-  const parked = api("/api/asks/parked").then((p) => { st.parked = p; askst.parkedErr = null; }, (e) => { askst.parkedErr = e.message; });
+  const parked = pkd.refresh();
   await refreshWaiting();
   await parked;
   drawAsks();
@@ -252,23 +251,42 @@ async function parkAsk(id, unpark) {
   try { await post("/api/asks/park", { id, unpark }); }
   catch (x) { markSending(key, "", x.message); if (unpark) { askst.parkErr = x.message; drawAsks(); } return; }
   delete askst.sending[key];
-  st.parked = st.parked.filter((a) => a.id !== id);
+  // The row leaves the page now; the read refreshAsks starts below says the rest.
+  if (pkd.data?.rows.some((a) => a.id === id)) { pkd.data.rows = pkd.data.rows.filter((a) => a.id !== id); pkd.data.table.total--; pkd.data.table.shown--; }
   drawAsks();
   refreshAsks();
   if (typeof refreshHome === "function") refreshHome();
 }
 
-// Home's Parked fold: the asks parked until a date, soonest back first, shut until opened.
+// Home's Parked fold: the asks parked until a date, soonest back first, shut until opened. The
+// shared table (table.js) under its own `p` view keys (pq, ps, psort, pdir, ppg), served by
+// /api/asks/parked (hub_core::parked_asks). A search in it repaints only its own rows, so typing
+// keeps focus; another table's search leaves it for the next draw (home.js HOME_TABLES).
+const PARKED_PRE = "p";
+const PARKED_COLS = { project: ["project"], back: ["back", "n", false], question: ["question"], ask: ["ask"] };
+const pkd = tblTab({
+  tab: "home", id: "home-parked", el: "home", pre: PARKED_PRE, api: "/api/asks/parked", hint: "search, or project:dotfiles",
+  open: () => askst.open, wrap: (h) => `<div data-tbl="${PARKED_PRE}">${h}</div>`,
+  render: () => { if (st.tab === "home" && !pkd.repaint()) renderHome(); },
+  body: (t) => parkedBody(t.data),
+});
+
+// One parked ask: its project, when it comes back, the question and its id beside Unpark.
+const parkedRow = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
+  `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><span class="muted">${esc(a.id)}</span> <button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
+
+const parkedBody = (d) => (d.rows.length ? tblPanel(tblHead(d.table, PARKED_COLS), d.rows.map(parkedRow))
+  : `<div class="panel kb-scroll"><div class="empty">No parked ask matches.</div></div>`);
+
 function parkedSection() {
-  const rows = [...(st.parked || [])].sort((a, b) => (a.parked_until < b.parked_until ? -1 : 1));
-  const unread = askst.parkedErr ? errPanel(`Parked asks ${NOT_READ}: ${askst.parkedErr}`, { card: true }) : "";
-  if (!rows.length) return unread;
-  const row = (a) => `<tr><td>${esc(a.project) || "-"}</td><td class="n" title="${esc(a.parked_until)}">${stamp(a.parked_until)}</td>` +
-    `<td class="wrap">${esc(shownFull(a.title) || a.question)}</td><td><button class="btn sm" data-unpark="${esc(a.id)}">Unpark</button></td></tr>`;
-  const table = tblPanel('<tr><th>project</th><th class="n" data-role="glance">back</th><th data-role="lead">question</th><th></th></tr>', rows.map(row));
+  const t = pkd.data?.table;
+  // Never read: the reason stands alone. Read and none parked: nothing to fold, and a failed
+  // re-read still says so.
+  if (!t) return pkd.err ? errPanel(`Parked asks ${NOT_READ}: ${pkd.err}`, { card: true }) : "";
+  if (!t.total) return stalePanel(pkd.err);
+  // An unpark that failed says why inside the fold, over the rows it kept.
   const err = askst.parkErr ? errPanel(askst.parkErr) : "";
-  // The failed read sits outside the fold, which starts shut, so it is seen over the rows it kept.
-  return unread + cfold("parked", `Parked <span class="muted">${rows.length}</span>`, err + table, askst.open);
+  return cfold("parked", `Parked <span class="muted">${t.total}</span>`, err + pkd.html(), askst.open);
 }
 
 function answerOnEnter(e) {

@@ -34,3 +34,4 @@ What lives in this repo's `docs/` tree. Cross-repo rules (CI, plans, skills, UI,
 - [operations/store-sales.md](operations/store-sales.md): yesterday's store and Steam sales.
 - [operations/test-ledger.md](operations/test-ledger.md): the per-case test ledger `hub-cases` writes, its back-fill and troubleshooting.
 - [operations/windows-vm.md](operations/windows-vm.md): the Windows 11 VM on the workstation for BrightAuthor and other Windows-only apps.
+- [operations/battlenet.md](operations/battlenet.md): the Battle.net launcher and World of Warcraft on the workstation through umu and Proton (`battlenet`).
