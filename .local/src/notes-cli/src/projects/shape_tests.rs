@@ -653,11 +653,8 @@ fn a_release_is_due_a_cadence_after_the_last_cut_with_closed_rows() {
     fs::create_dir_all(dir.join("versions")).unwrap();
     let ix = crate::epics::Index::default();
     let day = |d: &str| chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d").unwrap();
-    let never = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
-    assert_eq!(
-        (never.last_cut, never.due, never.backlog),
-        (None, true, true)
-    );
+    let n = release_due(&dir, 7, 4, &ix, Some((0, 2, 1)), None, day("2026-11-09"));
+    assert_eq!((n.last_cut, n.due, n.backlog), (None, true, true));
     use chrono::TimeZone;
     let cut = chrono::Local
         .from_local_datetime(&day("2026-11-01").and_hms_opt(12, 0, 0).unwrap())
