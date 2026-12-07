@@ -236,6 +236,54 @@ bats_require_minimum_version 1.5.0
   refute_line --regexp '^out 24h'
 }
 
+@test "pipeline: dispatch gates count the work held at each gate now and its waits over 24h, read from the chain event log (P4)" {
+  pipeline_fixture
+  ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts, stage: \"dispatch\"} + $2"; }
+  {
+    ev 7200 '{action: "skipped", id: "g-1", from: "game", why: "gate=judge judge_call=0123456789ab"}'
+    ev 3600 '{action: "skipped", id: "g-1", from: "game", why: "gate=judge judge_call=ba9876543210"}'
+    ev 5400 '{action: "skipped", id: "g-2", from: "game", why: "gate=load"}'
+    ev 3600 '{action: "started", id: "g-2", from: "game"}'
+    ev 9000 '{action: "item-added", id: "g-3", item: "it-1", from: "game"}'
+    ev 3000 '{action: "skipped", item: "it-1", from: "game", why: "gate=load"}'
+    ev 1800 '{action: "skipped", id: "g-3", from: "game", why: "gate=room"}'
+    ev 100000 '{action: "skipped", id: "g-4", from: "game", why: "gate=load"}'
+    ev 90000 '{action: "started", id: "g-4", from: "game"}'
+    ev 4000 '{action: "skipped", id: "g-5", from: "game", why: "gate=hold"}'
+    ev 2000 '{action: "dropped", id: "g-5", from: "game"}'
+    ev 1000 '{action: "started", id: "g-6", from: "game"}'
+    echo 'not json'
+  } > "$BENCH_INGEST"
+  printf '#!/usr/bin/env bash\nprintf "%%s\\n" %s %s %s\n' \
+    "'{\"date\":\"$(date -d "@$T0" +%F)\",\"project\":\"game\",\"cap\":10,\"admitted\":4,\"refused\":1}'" \
+    "'{\"date\":\"$(date -d "@$T0" +%F)\",\"project\":\"app\",\"cap\":10,\"admitted\":2,\"refused\":3}'" \
+    "'{\"date\":\"$(date -d "@$((T0 - 86400))" +%F)\",\"project\":\"game\",\"cap\":10,\"admitted\":9,\"refused\":9}'" > "$SANDBOX/bin/cap-stub"
+  chmod +x "$SANDBOX/bin/cap-stub"
+  export BENCH_INTAKE_CMD=cap-stub
+  run "$SUBJECT" pipeline --json
+  assert_success
+  # g-1's second judge skip continues its wait; it-1 joins g-3 through item-added; g-4 ended before the window; g-6 was never held
+  assert_equal "$(jq -c '.stages[] | select(.stage == "dispatch") | .gates' <<<"$output")" \
+    '[{"gate":"judge","held":1,"oldest_min":120,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"room","held":1,"oldest_min":30,"ended_24h":0,"wait_p50_min":null,"wait_p90_min":null},{"gate":"load","held":0,"oldest_min":null,"ended_24h":2,"wait_p50_min":20,"wait_p90_min":20},{"gate":"hold","held":0,"oldest_min":null,"ended_24h":1,"wait_p50_min":33,"wait_p90_min":33}]'
+  assert_equal "$(jq -c '.stages[] | select(.stage == "intake") | .cap_today' <<<"$output")" \
+    "{\"date\":\"$(date -d "@$T0" +%F)\",\"admitted\":6,\"refused\":4,\"rows\":[{\"project\":\"app\",\"admitted\":2,\"refused\":3},{\"project\":\"game\",\"admitted\":4,\"refused\":1}]}"
+  run "$SUBJECT" pipeline
+  assert_line 'dispatch gates: judge 1 held oldest 2h; room 1 held oldest 30m; load 0 held, 2 waits ended 24h p50 20m p90 20m; hold 0 held, 1 waits ended 24h p50 33m p90 33m'
+  # NEGATIVE CONTROL: with no skipped event the list is empty and the line is gone, not an error
+  jq -c 'select(.action != "skipped")' "$BENCH_INGEST" 2>/dev/null > "$SANDBOX/kept" || :
+  mv "$SANDBOX/kept" "$BENCH_INGEST"
+  export BENCH_INTAKE_CMD=false
+  run "$SUBJECT" pipeline --json
+  assert_success
+  assert_equal "$(jq -c '[.stages[] | select(.stage == "dispatch" or .stage == "intake") | .gates // .cap_today]' <<<"$output")" '[null,[]]'
+  run "$SUBJECT" pipeline
+  refute_line --partial 'dispatch gates'
+  # an unreadable log is null and says so
+  rm "$BENCH_INGEST"
+  run "$SUBJECT" pipeline
+  assert_line 'dispatch gates: the chain event log is unreadable'
+}
+
 @test "pipeline: loops, exits and each arrow's forward moves are counted per registry id over the last 24h of the record (P3)" {
   pipeline_fixture
   ev() { jq -cn --arg ts "$(date -d "@$((T0 - $1))" +%FT%T.123456789%:z)" "{ts: \$ts} + $2"; }

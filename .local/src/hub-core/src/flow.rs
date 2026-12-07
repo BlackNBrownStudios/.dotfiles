@@ -619,6 +619,8 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
             _ => {}
         }
         facts.extend(why_line(key, s));
+        facts.extend(gate_lines(s));
+        facts.extend(cap_lines(s));
     }
     // Land is the move that fails, so its failures are said on it, from the review step's count.
     if key == "land" {
@@ -626,6 +628,56 @@ fn link_facts(key: &str, s: Option<&Step>, review: Option<&Step>) -> Vec<String>
     }
     facts.extend(s.and_then(|s| s.clears.clone()));
     facts
+}
+
+/// The dispatch gates in words, from the snapshot's `gates`: what each holds now and how long the
+/// waits that ended took. `Held at gates now: judge 12 (oldest 3h00m), load 4 (oldest 20m)` and
+/// `Gate waits, 24h: load 30 (p50 12m, p90 1h05m)`; a list with nothing held or ended says nothing.
+fn gate_lines(s: &Step) -> Vec<String> {
+    let dur = agent_core::fmt::age_min;
+    let opt = |m: Option<f64>| m.map_or("-".to_string(), dur);
+    let gates = s.gates.as_deref().unwrap_or_default();
+    let held: Vec<String> = gates
+        .iter()
+        .filter(|g| g.held > 0)
+        .map(|g| format!("{} {} (oldest {})", g.gate, g.held, opt(g.oldest_min)))
+        .collect();
+    let mut ended: Vec<_> = gates.iter().filter(|g| g.ended_24h > 0).collect();
+    ended.sort_by(|a, b| {
+        (std::cmp::Reverse(a.ended_24h), &a.gate).cmp(&(std::cmp::Reverse(b.ended_24h), &b.gate))
+    });
+    let ended: Vec<String> = ended
+        .iter()
+        .map(|g| {
+            let (p50, p90) = (opt(g.wait_p50_min), opt(g.wait_p90_min));
+            format!("{} {} (p50 {p50}, p90 {p90})", g.gate, g.ended_24h)
+        })
+        .collect();
+    let mut out = vec![];
+    if !held.is_empty() {
+        out.push(format!("Held at gates now: {}", held.join(", ")));
+    }
+    if !ended.is_empty() {
+        out.push(format!("Gate waits, 24h: {}", ended.join(", ")));
+    }
+    out
+}
+
+/// The intake cap today, from the snapshot's `cap_today`: `Cap today: 14 admitted, 84 refused`, then
+/// each board it touched as admitted/refused, the most refused first. A day with no row says nothing.
+fn cap_lines(s: &Step) -> Vec<String> {
+    let Some(c) = s.cap_today.as_ref().filter(|c| !c.rows.is_empty()) else {
+        return vec![];
+    };
+    let boards: Vec<String> = c
+        .rows
+        .iter()
+        .map(|r| format!("{} {}/{}", r.project, r.admitted, r.refused))
+        .collect();
+    vec![
+        format!("Cap today: {} admitted, {} refused", c.admitted, c.refused),
+        format!("By board, admitted/refused: {}", boards.join(", ")),
+    ]
 }
 
 fn problems(s: Option<&Step>) -> (usize, Vec<Trouble>) {

@@ -1193,3 +1193,82 @@ fn a_planted_table_and_action_that_exist_nowhere_are_reported() {
     reg["moves"] = reg["arrows"].take();
     assert_eq!(home_problems(&reg), vec!["arrows is no list of steps"]);
 }
+
+/// P4 (plan i-want-the-cleaneast-flickering-wave): the dispatch link says what each gate holds now
+/// and how long its waits took, and the intake link carries the cap counts Settings used to show.
+#[test]
+fn dispatch_says_its_gates_and_intake_its_cap_today() {
+    use crate::pipeline::{CapRow, CapToday, GateWait};
+    let gate = |gate: &str, held, oldest, ended, p50, p90| GateWait {
+        gate: gate.into(),
+        held,
+        oldest_min: oldest,
+        ended_24h: ended,
+        wait_p50_min: p50,
+        wait_p90_min: p90,
+    };
+    let mut p = pipe(0.5);
+    let d = p.stages.iter_mut().find(|s| s.step == "dispatch").unwrap();
+    d.gates = Some(vec![
+        gate("judge", 2, Some(180.0), 0, None, None),
+        gate("load", 1, Some(20.0), 3, Some(12.0), Some(65.0)),
+        gate("hold", 0, None, 5, Some(30.0), Some(40.0)),
+    ]);
+    let mut i = p.stages[0].clone();
+    i.step = "intake".into();
+    let row = |project: &str, admitted, refused| CapRow {
+        project: project.into(),
+        admitted,
+        refused,
+    };
+    i.cap_today = Some(CapToday {
+        date: "2026-12-07".into(),
+        admitted: 11,
+        refused: 4,
+        rows: vec![row("apo", 1, 3), row("game", 10, 1)],
+    });
+    let mut quiet = i.clone();
+    p.stages.push(i);
+    let r = build(Some(&queue()), Some(p), &stages());
+    let has = |key: &str, f: &str| link_at(&r, key).facts.iter().any(|x| x == f);
+    assert!(
+        has(
+            "dispatch",
+            "Held at gates now: judge 2 (oldest 3h00m), load 1 (oldest 20m)"
+        ),
+        "{:?}",
+        link_at(&r, "dispatch").facts
+    );
+    assert!(has(
+        "dispatch",
+        "Gate waits, 24h: hold 5 (p50 30m, p90 40m), load 3 (p50 12m, p90 1h05m)"
+    ));
+    assert!(has("intake", "Cap today: 11 admitted, 4 refused"));
+    assert!(has(
+        "intake",
+        "By board, admitted/refused: apo 1/3, game 10/1"
+    ));
+    // NEGATIVE CONTROL: an empty gate list, an unread one and a day with no row say nothing.
+    let mut p = pipe(0.5);
+    p.stages
+        .iter_mut()
+        .find(|s| s.step == "dispatch")
+        .unwrap()
+        .gates = Some(vec![]);
+    quiet.cap_today = Some(CapToday::default());
+    p.stages.push(quiet);
+    for p in [p.clone(), pipe(0.5)] {
+        let r = build(Some(&queue()), Some(p), &stages());
+        for key in ["dispatch", "intake"] {
+            assert!(
+                !link_at(&r, key)
+                    .facts
+                    .iter()
+                    .any(|f| f.starts_with("Held at gates")
+                        || f.starts_with("Gate waits")
+                        || f.starts_with("Cap today")),
+                "{key}"
+            );
+        }
+    }
+}
