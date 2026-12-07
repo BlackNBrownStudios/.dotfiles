@@ -10,6 +10,8 @@
 // timer; a report lands a few times a day.
 const REPORTS_REFRESH_MS = 60e3;
 const REPORT_DATE = /^\d{4}-\d{2}-\d{2}$/;
+// A report id is its day and slug.
+const REPORT_ID = /^\d{4}-\d{2}-\d{2}-./;
 // data: the head (the day, the moved line, the unread count); open: each fold's state; sel: the
 // open report's id; body: the open report's body html (or its read error) by id; marked: the ids
 // a read was sent for; marks: bumped by each mark-read, so a re-read sent before it never lands
@@ -120,7 +122,10 @@ async function markRead(r) {
   rps.marked.add(r.id);
   rps.marks++;
   try { rps.data = await post("/api/reports/read", { id: r.id }); reportsBadge(); } catch (e) { rps.err = e.message; rps.marked.delete(r.id); }
-  if (st.tab === "reports") { renderReports(); readReportTables(); }
+  // The tables are not re-read: under a `state:unread` view the read would drop the row the reader
+  // is in. The loaded row says read; the next poll brings the counts.
+  for (const x of allReports()) if (x.id === r.id && !rps.err) Object.assign(x, { unread: false, state: "read", level: "" });
+  if (st.tab === "reports") renderReports();
 }
 
 // What the URL names: a report opens (in Today or Archive, whichever holds it), a past day filters
@@ -139,6 +144,8 @@ function openArg() {
   }
   const r = allReports().find((x) => x.id === a);
   if (!r) {
+    // Not a report id (a retired section anchor like `#reports/needs`): Today's top, no search.
+    if (!REPORT_ID.test(a)) { innerGo("reports", "today"); return; }
     if (rps.asked === a) return;
     rps.asked = a;
     const pin = (q, pre) => tblSet(q, { q: "id:=" + a }, pre);

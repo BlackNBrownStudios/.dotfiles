@@ -5,12 +5,11 @@
 
 use crate::table::{Row, Val};
 use crate::vocab::Level;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 
 /// One session of the record's `bench.sessions`. Every figure may be missing in an older record.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-#[serde(default)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize)]
 pub struct BenchSession {
     /// The tmux target, `lab/unity-core-playground-agent-4:1`.
     pub target: String,
@@ -39,21 +38,38 @@ impl BenchSession {
         }
     }
 
+    /// One entry of `bench.sessions`, field by field: a figure or name of the wrong type is a
+    /// blank one, so an odd field does not drop the session. Only a non-object is no session.
+    fn read(v: &Value) -> Option<Self> {
+        let o = v.as_object()?;
+        let text = |k: &str| o.get(k).and_then(Value::as_str).map(str::to_string);
+        let num = |k: &str| o.get(k).and_then(Value::as_f64);
+        Some(Self {
+            target: text("target").unwrap_or_default(),
+            plan: text("plan"),
+            name: String::new(),
+            phase: text("phase"),
+            prs_merged: num("prs_merged"),
+            working_h: num("working_h"),
+            waiting_h: num("waiting_h"),
+            stalled_h: num("stalled_h"),
+            ci_reds: num("ci_reds"),
+            peak_k: num("peak_k"),
+            cost_usd: num("cost_usd"),
+        })
+    }
+
     fn has(v: Option<f64>) -> bool {
         v.is_some_and(|n| n > 0.0)
     }
 }
 
 /// The record's sessions, costliest first, each named by its plan (`plans::named`). A session
-/// that does not read is left out, and a record with no bench has none.
+/// that is not an object is left out, and a record with no bench has none.
 pub fn sessions(rec: &Value) -> Vec<BenchSession> {
     let mut ss: Vec<BenchSession> = rec["bench"]["sessions"]
         .as_array()
-        .map(|a| {
-            a.iter()
-                .filter_map(|s| serde_json::from_value::<BenchSession>(s.clone()).ok())
-                .collect()
-        })
+        .map(|a| a.iter().filter_map(BenchSession::read).collect())
         .unwrap_or_default();
     for s in &mut ss {
         if let Some(p) = s.plan.as_deref().filter(|p| !p.is_empty()) {
@@ -163,6 +179,17 @@ mod tests {
         assert!(
             sessions(&json!({})).is_empty(),
             "a record with no bench has no sessions"
+        );
+        let odd = sessions(&json!({"bench": {"sessions": [
+            {"target": "a/b:1", "phase": null, "working_h": "n/a", "plan": 4, "cost_usd": 2.0}, 7]}}));
+        assert_eq!(
+            odd.len(),
+            1,
+            "an odd field blanks itself, not the session; a non-object is no session"
+        );
+        assert_eq!(
+            (odd[0].cost_usd, odd[0].working_h, odd[0].phase.clone()),
+            (Some(2.0), None, None)
         );
         let _ = std::fs::remove_dir_all(&dir);
     }

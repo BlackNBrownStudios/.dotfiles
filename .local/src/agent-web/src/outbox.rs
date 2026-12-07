@@ -78,8 +78,8 @@ impl StepsCache {
     }
 }
 
-/// Handled today's page of rows with its summary, and the day's counts (`3 filed, 1 left`) over
-/// every step, whatever the view keeps.
+/// Handled today's page of rows with its summary: the chips count every step, and the view keeps
+/// the rest.
 fn handled_shown(steps: &[Step], k: Keys) -> Value {
     let (mut rows, mut t) = k.view::<Step>().summary(steps);
     table::page(

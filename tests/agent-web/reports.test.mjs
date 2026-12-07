@@ -133,6 +133,22 @@ test("opening an unread report reads its body and marks it read once, and the ba
   assert.ok(!asked.some(([m]) => m === "POST"));
 });
 
+test("marking a report read keeps its row drawn and does not re-read the tables", async () => {
+  reset();
+  await open("");
+  asked.length = 0;
+  // openArg is what show() calls; show() also starts the poll, whose own read is not the mark-read's.
+  run(`st.tab = "reports"; st.arg = "2026-11-24-board-cleanup"; openArg()`);
+  await new Promise((r) => setImmediate(r));
+  await new Promise((r) => setImmediate(r));
+  const post = asked.findIndex(([m]) => m === "POST");
+  assert.ok(post >= 0);
+  assert.ok(!asked.slice(post).some(([, u]) => u.startsWith("/api/reports/today") || u.startsWith("/api/reports/archive")), "a read under a state:unread view would drop the open row");
+  const row = /<tr class="wr sel"[^>]*id="sec-r-2026-11-24-board-cleanup".*?<\/tr>/s.exec(box.innerHTML)?.[0] || "";
+  assert.ok(row, "the open row is still drawn");
+  assert.ok(!/unread/.test(row.split(">")[0]), "and no longer unread");
+});
+
 test("a re-read sent before a mark-read never lands over its answer", async () => {
   reset();
   await open("");
