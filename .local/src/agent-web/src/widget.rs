@@ -163,11 +163,21 @@ pub(crate) fn key_refused(s: &Shared, headers: &HeaderMap, t: Option<&str>) -> O
     }
 }
 
+/// How long a widget request waits for the cards before it answers the last read. The app and
+/// agent-mqtt-publish give up at 15 to 25 s, and 79 of the 119 requests dropped in 7 days came
+/// within two minutes of a restart, while every cache was cold (agent-web-bug-bash-1207).
+const WAIT: std::time::Duration = std::time::Duration::from_secs(5); // mechanism: a widget answers in about this
+
 /// The cards `names` lists, in its order (None: every card, in Home's order), the names no card
-/// has, and when they were read.
+/// has, and when they were read. Past `WAIT` they are the last full read, or reading cards before
+/// one has landed, as of when that read was; the read goes on and keeps its answer for the next.
 async fn read<'a>(s: &Shared, names: Option<&[&'a str]>) -> (Vec<Card>, Vec<&'a str>, i64) {
-    let all = crate::cards::read(s).await;
-    let now = hub_core::jobs::now();
+    let s = s.clone();
+    let read = async move { crate::cards::read(&s).await };
+    let (all, now) = match crate::cache::within(WAIT, read, |_| {}).await {
+        Some(Ok(all)) => (all, hub_core::jobs::now()),
+        Some(Err(_)) | None => crate::cards::last(),
+    };
     let Some(names) = names else {
         return (all, Vec::new(), now);
     };
