@@ -414,10 +414,11 @@ cmd_requested_stalled() {
 }
 
 # ROW_STATE_JQ: the Board contract (QUEUE.md "Board contract"; plan mighty-dawn P1, ar-7751) over `notes board --json`,
-# run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $profs the profiles read,
+# run after $ROW_JQ, with $linked, $asks, $story, $c, $jv, $g and $offp from row_state_facts, $unl (unlisted_projects) and $sheets
+# (the decision sheets the human answered among those rows' #ask/<id> gates), $profs the profiles read,
 # $pw plan_wait's words and $prules and $hrules (DISPATCH_PLAN_RULES, DISPATCH_HUMAN_RULES). `row_state` gives one open
 # agent row its state, the owner that moves it, whether that owner is live, and why: the first fit of started, parent,
-# project off, none (dispatch does not list it), waits with move ungate (an #after/ on a row dropped or never filed, as
+# project off, a row of a project dispatch does not list (unlisted: its project's sheet line), waits with move ungate (an #after/ on a row dropped or never filed, as
 # agent-queue gate reads it, with no fix its why names: route takes the gate off and the judge reads the row again;
 # plan mighty-dawn P13, ar-7842), human (a row that needs shaping and already waits on an #ask/, since its answer decides the row), waits
 # (an #after/ on a row that can still clear, ahead of shaping: bk-315 read shaping while promote waited on bk-308),
@@ -426,7 +427,7 @@ cmd_requested_stalled() {
 # area_held: plan why-is-rest-of-floating-cascade P7, ar-7854) and ready; a row no state fits has state and owner none,
 # and a tier-3 row (t3_rows) is dispatch's, never "no worker". The judge's skip is a raw fact here: its latest
 # in-force verdict, mapped by its rule (skip_move), and nothing reads an exit stamp. A row route_rows moves carries
-# `move` (shape, sheet, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
+# `move` (shape, sheet, project, gate, ungate or link) and reads not live until it has moved; a shaping or sheet row that is an open
 # item's unlinked story row (its last `item: <slug>` line, $story) is linked to it in place (story, ar-7563). A row
 # fleet-triage triage filed by key, and check(epics), is its own writer's (bench_keyed, ar-6265): no move. A
 # gate that never clears, or a human row no ask puts to the human, is not live, but #ask/<sheet>/left (the human's
@@ -440,7 +441,8 @@ cmd_requested_stalled() {
 ROW_STATE_JQ='
 ($linked | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $l
 | ($story | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sl
-| ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp
+| ($sheets | split("\n") | map(select(. != "") | {key: ., value: true}) | from_entries) as $sh
+| ($asks | [scan("[A-Za-z0-9_.-]+") | sub("[.]+$"; "") | {key: ., value: true}] | from_entries) as $aw | $c[0] as $c | $jv[0] as $jv | $g[0] as $g | $offp[0] as $offp | $unl[0] as $unl
 | ($prules | split(" ") | map(select(. != ""))) as $plan_rules | ($hrules | split(" ") | map(select(. != ""))) as $human_rules
 | ([.rows[]? | .id // empty | {key: ., value: true}] | from_entries) as $ids
 | .open_of as $oo
@@ -505,11 +507,23 @@ def row_state:
         + (if ($bad | length) > 0 then {live: false, why: ($bad | join("; "))} else {why: ([$open[] | "#\(.t)"] | join(", "))} end)
       end)
       + {after: [$open[] | .t | select(startswith("after/")) | .[6:]]};
+  # unlisted($why): a row of a project dispatch lists none or only part of (unlisted_projects). The one line of its
+  # project on the decision sheet decides it (move project): start the project, or its rows go to its Inbox. Gated on
+  # that line, or any other gate, it reads that gate; a leave (#ask/<sheet>/left) or a start (#ask/<sheet>, cleared, on
+  # a sheet the human answered: $sh) is the answer of the human and live, since only the human starts a project (a lab
+  # stage, a checkout). Any other cleared #ask/<id> is no start: the row goes on the line of its project.
+  def unlisted($why):
+    [(.tags_cased // .tags // [])[] | select(test("^ask/[^/]+(/left)?$"))] as $said
+    | if any($said[]; endswith("/left")) then human(true; "\($why); the human left its rows on the agent board")
+      elif ($open | length) > 0 then gated_state
+      elif any($said[]; $sh[.[4:]]) then human(true; "\($why); the human answered start, so dispatch lists it once the project starts")
+      else st("human"; "its project line on the decision sheet, by route"; false; $why) + {move: "project"} end;
   if $l[$k] then st("started"; "its queue item"; true; "")
     elif ($oo[$id] // 0) > 0 then st("parent"; "its child rows"; true; "\($oo[$id]) open child row(s)")
     elif .state == "doing" then st("started"; "its queue item"; false; "started with no live queue item")
     elif $offp[.project] != null then st("project off"; "none while the project is off"; true; $offp[.project])
-    elif $r == null then st("none"; "none"; false; "dispatch does not list it (no repo checkout, a stage dispatch does not read, or outside the stage scope of a draft project)")
+    elif $r == null and $unl[.project] != null then unlisted("dispatch does not list project \(.project): \($unl[.project])")
+    elif $r == null then st("none"; "none"; false; "dispatch does not list it, though it lists its project")
     elif ($ungate | length) > 0 then
       st("waits"; "the judge, by route"; false; "\($ungate | map("#\(.)") | join(", ")) waits on a row dropped or never filed: route takes the gate off, and the judge reads the row again (or gates it on the open rows that took over that work)") + {move: "ungate", gate: ($ungate | join(" "))}
     elif ($shape | length) > 0 and any($open[]; .t | startswith("ask/")) then
@@ -557,6 +571,9 @@ def chain:
    counts: (group_by([.state, .owner]) | map({state: .[0].state, owner: .[0].owner, rows: length, unowned: (map(select(.live | not)) | length)})),
    rows: sort_by(.live, .state, .project, .key)}'
 
+# tsv_object -- `<key>\t<value>` lines on stdin -> one JSON object {key: value}
+tsv_object() { jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries'; }
+
 # row-state --dry-run [--json] -- each open agent-lane row of DISPATCH_PROFILES with its Board contract state and the owner
 # that moves it (ROW_STATE_JQ), one `  <key> (<project>): <state>, owner <owner>[: <why>]` line each, `[unowned]` on a row
 # whose owner is not live (those first), then the count per state and owner and `board_unowned_rows=N`; --json prints
@@ -580,14 +597,27 @@ cmd_row_state() {
   trap "rm -rf '$facts'" RETURN
   printf '%s\n' "$linked" > "$facts/linked.txt"
   printf '%s\n' "$story" > "$facts/story.txt"
+  # Each project with an agent row, and why dispatch is off it (offp) or does not list it (unl), as {project: why}.
+  jq -r '[.rows[] | select(.lane == "agent") | .project] | unique[]' <<<"$board" > "$facts/projects.txt"
   while read -r p; do
     r=$(off_project "$p"); [ -z "$r" ] || printf '%s\t%s\n' "$p" "$r"
-  done < <(jq -r '[.rows[] | select(.lane == "agent") | .project] | unique[]' <<<"$board") |
-    jq -Rsc 'split("\n") | map(select(. != "") | split("\t") | {key: .[0], value: .[1]}) | from_entries' > "$facts/offp.json"
+  done < "$facts/projects.txt" | tsv_object > "$facts/offp.json"
+  # shellcheck disable=SC2046 # one project a word: a project name has no space
+  unlisted_projects $(cat "$facts/projects.txt") > "$facts/unl.tsv" ||
+    { echo "unreadable: notes projects failed, so which projects dispatch lists is unknown"; return 2; }
+  tsv_object < "$facts/unl.tsv" > "$facts/unl.json"
+  # The decision sheets the human answered among the bare #ask/<id> gates of those rows (human_decision prints only
+  # the human's answer, its question first): a cleared one is the human's start (ROW_STATE_JQ unlisted).
+  jq -r --slurpfile unl "$facts/unl.json" '[.rows[] | select(.lane == "agent" and .state == "open" and $unl[0][.project] != null)
+    | (.tags_cased // .tags // [])[] | select(test("^ask/[A-Za-z0-9_-]+$")) | .[4:]] | unique[]' <<<"$board" |
+    while read -r a; do
+      if human_decision "$a" | grep -q "^$SHEET_Q"; then printf '%s\n' "$a"; fi
+    done > "$facts/sheets.txt"
   row_state_facts "$facts" || return 2
   out=$(jq -c --arg profs " $DISPATCH_PROFILES " --arg pw "$(plan_wait)" --rawfile linked "$facts/linked.txt" --rawfile asks "$facts/asks.txt" \
     --rawfile story "$facts/story.txt" --arg prules "$DISPATCH_PLAN_RULES" --arg hrules "$DISPATCH_HUMAN_RULES" \
-    --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
+    --slurpfile c "$facts/cands.json" --slurpfile jv "$facts/judged.json" --slurpfile g "$facts/gates.json" --slurpfile offp "$facts/offp.json" \
+    --slurpfile unl "$facts/unl.json" --rawfile sheets "$facts/sheets.txt" "$ROW_JQ$ROW_STATE_JQ" <<<"$board") ||
     { echo "unreadable: the board feed could not be read for the contract"; return 2; }
   if [ -n "$json" ]; then
     printf '%s\n' "$out"

@@ -11,7 +11,7 @@ import subprocess
 import sys
 from datetime import timezone
 
-from .base import GhDeferred, GhError, iso, older, parse_iso, read_sync, when, write_json
+from .base import GhDeferred, GhError, iso, older, parse_iso, past_stale, read_sync, when, write_json
 from .config import FAILED, FJ_PAGE, JOBS_LEDGER, LIB_DIR, OVERLAP, PER_PAGE, PRS_ONLY, STALE, WAKE_LIB
 from .forge import fj, gh, gh_page
 from .ledger import job_key, newest_attempts, read_ledger, stale_why, write_ledger
@@ -280,6 +280,13 @@ def sync_prs(forge, repo, host, t, wait=True, finished=()):
     if events:  # once a sync, outside the lock
         dispatch_wake(f"pr-event {name} " + ", ".join(events))
     return err
+
+
+def pr_stale(forge, repo, host, t):
+    """Whether this repo's PR store is past STALE at `t` (past_stale), by the store's sync.json."""
+    name = pr_name("github" if forge == PRS_ONLY else forge, repo, host).lower()
+    state = read_sync(path=PRS_SYNC)
+    return past_stale(next((e.get("synced_at") for k, e in state.items() if k.lower() == name), None), t)
 
 
 def prune_prs(repos, t):

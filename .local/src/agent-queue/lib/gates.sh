@@ -414,8 +414,8 @@ cmd_gate() {
       esac
     elif gate_queue_tag "$t"; then
       q="$GQ"
-      # A tag check_tags refuses (a bad time, an ask that can never release) is dead; the rest hold_for answers.
-      if why="$( (check_tags "$q") 2>&1 >/dev/null)"; then
+      # A tag check_tags refuses (a bad time, an ask that can never release) is dead, as a board gate (AQ_BOARD_GATE); the rest hold_for answers.
+      if why="$( (AQ_BOARD_GATE=1 check_tags "$q") 2>&1 >/dev/null)"; then
         hold_for "" "$q"
         why="${HOLD/:/ }"
         if [ -z "$HOLD" ]; then st=clear
@@ -656,6 +656,13 @@ ask_pending() {
   # gate does not ask again. 2026-11-23: routine retry and drop asks held 40+ rows on the human.
   [ -n "$want" ] || return 0
   ans="$(sed -n '/^answer: /{s///p;q;}' "$f")"; ans="${ans%% *}"; ans="${ans%[.,;:!]}"
+  # A decision sheet's line or project gate (check_tags, AQ_BOARD_GATE) is no option, so no answer picks it, an answer
+  # opening "project ..." or "line ..." included: answered, it reads dead and fleet-dispatch settle_sheet_line settles it.
+  # Only on an ask whose options leave the word out, as a sheet's do: one that offers it, or offers none, matches as any want.
+  case "${want,,}" in line | project)
+    o="$(ask_options "$id" | awk '{ o = tolower($1); sub(/[.,;:!]$/, "", o); print o }')"
+    [ -z "$o" ] || grep -qxF -- "${want,,}" <<<"$o" || { echo "answered ${ans:-nothing}, not $want"; return; } ;;
+  esac
   case "+${want,,}+" in *"+${ans,,}+"*) return 0 ;; esac
   if [ -n "$ans" ] && [ -n "$(ask_options "$id")" ]; then
     # A failed read is no answer naming another option (ask_dead): it holds, and says so.
@@ -875,6 +882,11 @@ check_tags() {
         # With no option named, every answer releases the item, a "stop" among them.
         # A name the ask does not offer can never match an answer, so the item would wait for good.
         # An answer matches on its first word (ask_pending), and a slug may itself contain a +.
+        # A board gate (AQ_BOARD_GATE, gate) names one on purpose: a decision sheet's #ask/<sheet>/line or
+        # /project (fleet-dispatch sheet_open) is the human's while the sheet is pending and reads dead once
+        # answered (ask_pending), when settle_sheet_line settles it. Read here as dead, every row on a pending
+        # sheet was unowned (plan mighty-dawn P14). Any other word on a board gate is still a typo.
+        case "${AQ_BOARD_GATE:-}:${tag##*=}" in 1:line|1:project) continue ;; esac
         opts="$(ask_options "${tag#ask:}")"
         [ -n "$opts" ] || continue
         if [[ "$tag" != *=* ]]; then

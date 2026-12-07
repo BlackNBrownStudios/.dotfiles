@@ -131,7 +131,7 @@ night_file() {
   runs "$(gh_run 32 .github/workflows/test.yml 2025-11-06T11:40:00Z completed failure)" | page1
   : > "$GHD/calls"
   SCHEDULES_NOW=1762431000 run "$SUBJECT"
-  assert_failure 1
+  assert_success  # one missed pass is no failure: the error is recorded, the repo is 10 minutes old (ar-3605)
   assert_output --partial 'o/game: exporter feed'
   run jq -r '.exporter.error, .repos["github:o/game"].error, .repos["github:o/game"].synced_at' "$XDG_STATE_HOME/ci/sync.json"
   assert_line --index 0 --partial 'no endpoints available'
@@ -143,6 +143,10 @@ night_file() {
   assert_output '[30]'
   run jq -c '.repos[0] | [.error != null, (.workflows[0].runs | map([.id, .failed_jobs]))]' "$STATE"
   assert_output '[true,[[30,["Feed fail"]]]]'
+  # still down once the last good sync is past 30 minutes: now the pass fails
+  SCHEDULES_NOW=1762432800 run "$SUBJECT"
+  assert_failure 1
+  assert_output --partial 'o/game: exporter feed'
   # with no feed ever read there is no repo list: nothing is read from GitHub
   rm "$JOBS" "$XDG_STATE_HOME/ci/sync.json"
   : > "$GHD/calls"
@@ -247,7 +251,7 @@ night_file() {
   touch "$GHD/$(key 'repos/o/game/actions/runs?status=queued&per_page=100&page=1').fail"
   : > "$GHD/calls"
   SCHEDULES_NOW=1762432200 run "$SUBJECT"
-  assert_failure 1
+  assert_success  # the repo synced 10 minutes ago: a missed pass, not a failed one (ar-3605)
   run jq -r '.repos["github:o/game"].error' "$XDG_STATE_HOME/ci/sync.json"
   assert_output 'HTTP 502'
   run grep -c 'actions/runs/' "$GHD/calls"
