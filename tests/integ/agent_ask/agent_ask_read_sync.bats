@@ -40,7 +40,7 @@ sync_stub() {
   verbs=$(sed -n 's/^ASK_READ_VERBS="\(.*\)"$/\1/p' "$AGENT_ASK")
   [ -n "$verbs" ]
   dispatched=$(sed -n '/^case "\$sub" in$/,/^esac/s/^  \([a-z|-]*\)).*/\1/p' "$AGENT_ASK" | tr '|' '\n' | tr -d ' ')
-  grep -qx post <<<"$dispatched" && grep -qx list <<<"$dispatched" && grep -qx answer <<<"$dispatched"
+  for v in post list answer; do grep -qx -- "$v" <<<"$dispatched" || fail "the dispatch read misses $v"; done
   for v in $verbs; do grep -qx -- "$v" <<<"$dispatched" || fail "not dispatched: $v"; done
   run grep -qx -- nosuchverb <<<"$dispatched"
   assert_failure
