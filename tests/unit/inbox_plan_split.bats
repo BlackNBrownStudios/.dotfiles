@@ -1,7 +1,7 @@
 #!/usr/bin/env bats
-# agentctl-inbox-plan plan_row: no plan files an Inbox line as a row at size l (ar-7214), and the model's own "needs
-# info" is a decline, not a failed pass (ar-7443). Dry-run, a stub model, no notes binary: the
-# refusal is the script's own, so this runs where the integ cases skip.
+# agentctl-inbox-plan plan_row: no plan files an Inbox line as a row at size l (ar-7214); the model's own "needs
+# info" is a decline, not a failed pass (ar-7443); and notes ptask file exit 4 (not ready for the
+# board) is KEPT, not FAILED (ar-7443 escalation). Stub model, controlled notes stub.
 
 setup() {
   load '../vendor/bats-support/load'
@@ -70,5 +70,30 @@ plan() {
   refute_output --partial 'would plan'
   plan '{"row": "feat(brand): a brand kit #plan #go #size/l #of/sc-9", "goal": "g", "approach": ["a"], "checks": ["c"], "size": "m", "split": []}'
   assert_output --partial 'would plan [scratch] - [ ] a brand kit for the studio -> --as feat\(brand\):\ a\ brand\ kit\ #size/m '
+  refute_output --partial 'REFUSED'
+}
+
+@test "notes ptask file exit 4 (not ready for the board) is KEPT, not FAILED (ar-7443)" {
+  # 2026-12-06: file_planned did not handle EXIT_INBOXED (4) from notes ptask file; a #size/l
+  # row passed split_fault but was refused by notes unready_block, causing exit 4 to fall through
+  # to refused() -> rc=1 -> FAILED. Fix: treat exit 4 as KEPT (row stays in Inbox, no refusal
+  # recorded, retried next pass).
+  # Match `notes ptask <project> --exact file ...`: $1=ptask $2=project $3=--exact $4=file.
+  printf '#!/usr/bin/env bash\nif [[ "$1" == "ptask" && "$4" == "file" ]]; then\n  echo "not ready for the agent board: feat #size/l (#size/l: split it)" >&2\n  exit 4\nfi\nexit 0\n' \
+    >"$SANDBOX/bin/notes"; chmod +x "$SANDBOX/bin/notes"
+  { echo INBOX-PLAN-START
+    printf '{"row":"feat(brand): a brand kit","goal":"g","approach":["a"],"checks":["c"],"size":"l","split":["docs(brand): guide #size/m","feat(brand): logos #size/s"]}\n'
+    echo INBOX-PLAN-END
+  } >"$MODEL_OUT"
+  run bash -c '
+    . "$1"
+    refused() { echo "REFUSED: $2"; FAILED=$((FAILED + 1)); }
+    say() { echo "SAY: $*"; }
+    proof_why() { :; }
+    TYPES="feat fix docs"
+    plan_row "$2" "$3"; echo "rc=$? kept=$KEPT failed=$FAILED"' \
+    _ "$REPO_ROOT/.local/bin/agentctl-inbox-plan" "$ROW" "$BOARD"
+  assert_output --partial 'row not ready for the board, waiting in the Inbox'
+  assert_output --partial 'rc=3 kept=1 failed=0'
   refute_output --partial 'REFUSED'
 }
