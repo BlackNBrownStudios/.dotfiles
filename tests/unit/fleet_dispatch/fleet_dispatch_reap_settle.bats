@@ -604,12 +604,18 @@ load 'common'
   # Negative control: the item whose Claude the record holds stays owed its reopen.
   started_item owed lab:game-agent-1 run
   sed -i 's/^agent: claude$/agent: claude\nsessions: conv-old/' "$AGENT_QUEUE_DIR"/running/*-owed.md
+  # A record that will not read still holds an item that records its Claude: cannot-tell is live.
+  started_item blind default:game-agent-5 run
+  sed -i 's/^agent: claude$/agent: claude\nsessions: conv-blind/' "$AGENT_QUEUE_DIR"/running/*-blind.md
+  : > "$NOTES_FIXTURE/tmux.sessions.default"
+  echo '{"server": "default", "pan' > "$FLEET_DISPATCH_DIR/panes/default.lost.json"
   stub agent-panel 'echo "{\"target\":\"lab/game-agent-9:1\",\"status\":\"busy\",\"session_id\":\"someone-else\"}"'
   stub agent-ask 'exit 0'
   run cmd_reap; run cmd_reap
   assert_success
   [ -z "$(qitem running later)" ] || fail "a lost record held a later item by its recycled lane name"
   [ -n "$(qitem running owed)" ] || fail "reaped an item whose Claude the lost record still owes a reopen"
+  [ -n "$(qitem running blind)" ] || fail "an unreadable lost record let reap settle an item that records its Claude"
 }
 
 @test "tier3 gate: a cleanup row ranks first and promotes high, a feat or a deps bump merges behind the same gate, an L row is left to route" {
