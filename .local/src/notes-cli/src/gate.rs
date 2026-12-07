@@ -385,8 +385,9 @@ fn full_why(project: &str, backlog: usize, mark: usize) -> Option<String> {
 }
 
 /// The agent rows waiting to start on `project`'s board: its open rows that are no epic and not
-/// started (`- [/]` is a queue item's row, counted by [`queued`] while it waits). A project with no
-/// agent sheet has none.
+/// started (`- [/]` is a queue item's row, counted by [`queued`] while it waits). A row released
+/// later (`#after/`) counts too: it is work the board already holds. A project with no agent sheet
+/// has none.
 fn board_waiting(p: &Profile, project: &str) -> Result<usize> {
     let Some(sheet) = crate::project_tasks::sheet_of(p, project, crate::agent_sheet::Lane::Agent)?
     else {
@@ -416,7 +417,11 @@ fn queued(project: &str) -> Result<usize> {
         if path.extension().is_none_or(|x| x != "md") {
             continue;
         }
-        let text = std::fs::read_to_string(&path)?;
+        // Dispatch moves an item out of `queued/` while this reads: a vanished file has started.
+        let text = match std::fs::read_to_string(&path) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            r => r?,
+        };
         if item_project(&text) == Some(project) {
             n += 1;
         }

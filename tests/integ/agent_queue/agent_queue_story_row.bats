@@ -728,7 +728,7 @@ notes ptask game --agent done gm-20 --proof item:p2'
 @test "a story row the board's cap refuses queues no item; any other failed write still does (the next test)" {
   story_notes
   echo 6 > "$NOTES_FIXTURE/story.rc"
-  echo 'level's board is full: 10 rows wait to start, at or over its mark of 10 (the setting intake.backlog_mark), so nothing was added' > "$NOTES_FIXTURE/story.out"
+  echo "level's board is full: 10 rows wait to start, at or over its mark of 10 (the setting intake.backlog_mark), so nothing was added" > "$NOTES_FIXTURE/story.out"
   run "$AQ" add --project level --slug capped "x"
   assert_failure 6
   assert_output --partial "no story row filed on level: level's board is full: 10 rows wait to start, at or over its mark of 10"

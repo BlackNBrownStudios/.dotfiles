@@ -4,7 +4,7 @@
 //!
 //! - outbox: `notes outbox show --json` (`outbox::doc`)
 //! - inbox: each project's `## Inbox` count from `notes board --json` (`tasks::feed`)
-//! - cap today: `notes ingest cap --days 1 --json`, the daily intake cap per board
+//! - full: `notes ingest room --json`, the boards whose backlog is at or over the intake backlog mark
 //! - queue: `agent-queue admission --json`, what can start and the adds sent to the board this week
 //! - runners: the inbox-* runners' switches from `agentctl list --json`
 
@@ -19,11 +19,11 @@ use crate::session_actions::Runner;
 pub const READS: [&[&str]; 5] = [
     &["notes", "outbox", "show", "--json"],
     &["notes", "board", "--json"],
-    CAP,
+    ROOM,
     ADMISSION,
     RUNNERS,
 ];
-const CAP: &[&str] = &["notes", "ingest", "cap", "--days", "1", "--json"];
+const ROOM: &[&str] = &["notes", "ingest", "room", "--json"];
 const ADMISSION: &[&str] = &["agent-queue", "admission", "--json"];
 /// `agentctl list --json`, which the intake review reads for the runner's switch too.
 pub(crate) const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
@@ -31,15 +31,14 @@ pub(crate) const RUNNERS: &[&str] = &["agentctl", "list", "--json"];
 /// The runners that work the intake share this prefix (`inbox-triage`, `inbox-plan`, ...).
 const RUNNER_PREFIX: &str = "inbox-";
 
-/// One board's cap line as `notes ingest cap --json` prints it.
+/// One board's room line as `notes ingest room --json` prints it.
 #[derive(Clone, Debug, Default, PartialEq, Deserialize)]
 #[serde(default)]
-pub struct Cap {
-    pub date: String,
+pub struct Room {
     pub project: String,
-    pub cap: u64,
-    pub admitted: u64,
-    pub refused: u64,
+    pub mark: u64,
+    pub backlog: u64,
+    pub room: u64,
 }
 
 /// What `agent-queue admission --json` prints, the parts the view reads.
@@ -56,7 +55,7 @@ pub struct Intake {
     pub waiting: Result<usize, String>,
     /// `(project, lines)` for each project with a line waiting, most first.
     pub inbox: Result<Vec<(String, usize)>, String>,
-    pub caps: Result<Vec<Cap>, String>,
+    pub rooms: Result<Vec<Room>, String>,
     pub admission: Result<Admission, String>,
     /// `(runner, on)`, in `agentctl list` order.
     pub runners: Result<Vec<(String, bool)>, String>,
@@ -84,10 +83,10 @@ pub fn read(runner: &dyn Runner) -> Intake {
             v.sort_by(|a, b| b.1.cmp(&a.1).then_with(|| a.0.cmp(&b.0)));
             v
         }),
-        caps: run(runner, CAP).and_then(|out| {
+        rooms: run(runner, ROOM).and_then(|out| {
             out.lines()
                 .filter(|l| !l.trim().is_empty())
-                .map(|l| json::<Cap>(CAP, l))
+                .map(|l| json::<Room>(ROOM, l))
                 .collect()
         }),
         admission: run(runner, ADMISSION).and_then(|o| json(ADMISSION, &o)),
@@ -130,16 +129,14 @@ pub fn render(i: &Intake) -> String {
                 "none waiting",
             )
         }),
-        line("cap today", &i.caps, |v| {
+        line("full", &i.rooms, |v| {
             none_or(
                 v.iter()
-                    .map(|c| match c.refused {
-                        0 => format!("{} {}/{}", c.project, c.admitted, c.cap),
-                        r => format!("{} {}/{}, {r} refused", c.project, c.admitted, c.cap),
-                    })
+                    .filter(|r| r.room == 0)
+                    .map(|r| format!("{} {}/{}", r.project, r.backlog, r.mark))
                     .collect(),
-                "; ",
-                "no board admitted or refused a row today",
+                ", ",
+                "every board has room",
             )
         }),
         line("queue", &i.admission, |a| {
@@ -199,18 +196,18 @@ mod tests {
         {"profile":"work","project":"trader","inbox":1},
         {"profile":"home","project":"quiet","inbox":0},
         {"profile":"home","project":"agent-runtime","inbox":42}],"rows":[],"done":[]}"#;
-    const CAPS: &str = "{\"date\":\"2026-11-30\",\"project\":\"agent-runtime\",\"cap\":10,\"admitted\":4,\"refused\":1}\n{\"date\":\"2026-11-30\",\"project\":\"gungan\",\"cap\":10,\"admitted\":10,\"refused\":0}\n";
+    const ROOMS: &str = "{\"project\":\"agent-runtime\",\"mark\":20,\"backlog\":57,\"room\":0}\n{\"project\":\"gungan\",\"mark\":20,\"backlog\":4,\"room\":16}\n";
     const ADMIT: &str = r#"{"runnable":1,"boarded_7d":26,"underway_7d":3}"#;
     const LIST: &str = r#"[{"name":"dream","enabled":true},{"name":"inbox-triage","enabled":true},{"name":"inbox-size","enabled":false}]"#;
 
     #[test]
     fn each_part_is_one_line_from_its_reader() {
-        let f = fake([Ok(OUTBOX), Ok(BOARD), Ok(CAPS), Ok(ADMIT), Ok(LIST)]);
+        let f = fake([Ok(OUTBOX), Ok(BOARD), Ok(ROOMS), Ok(ADMIT), Ok(LIST)]);
         assert_eq!(
             render(&read(&f)),
             "outbox      3 waiting\n\
              inbox       agent-runtime 42, trader 2\n\
-             cap today   agent-runtime 4/10, 1 refused; gungan 10/10\n\
+             full        agent-runtime 57/20\n\
              queue       1 can start; 26 sent to the board this week\n\
              runners     inbox-triage on, inbox-size off"
         );
@@ -230,10 +227,7 @@ mod tests {
         assert_eq!(lines.len(), 5);
         assert_eq!(lines[0], "outbox      3 waiting");
         assert_eq!(lines[1], "inbox       unreadable: notes: no profile");
-        assert_eq!(
-            lines[2],
-            "cap today   no board admitted or refused a row today"
-        );
+        assert_eq!(lines[2], "full        every board has room");
         assert!(lines[3].starts_with("queue       unreadable: agent-queue admission --json:"));
         assert_eq!(lines[4], "runners     inbox-triage on, inbox-size off");
     }
@@ -243,7 +237,7 @@ mod tests {
         let f = fake([
             Ok(OUTBOX),
             Ok(r#"{"projects":[]}"#),
-            Ok(CAPS),
+            Ok(ROOMS),
             Ok(r#"{"runnable":4,"boarded_7d":0,"underway_7d":0}"#),
             Ok("[]"),
         ]);

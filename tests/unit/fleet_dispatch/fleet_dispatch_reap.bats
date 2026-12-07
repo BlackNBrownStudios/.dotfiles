@@ -594,13 +594,13 @@ died() {
       {"id": "gm-9", "title": "shared login", "open": 0, "done": 2}]}]'
   # agent-queue's story_refused output: the cap's reason, then a last line that only points above
   stub agent-queue '[ "$1" = add ] || exit 1
-echo "game's board is full: 10 rows wait to start, at or over its mark of 10" >&2
-echo "agent-queue: no story row filed on game: game's board is full: 10 rows wait to start, at or over its mark of 10" >&2
+echo "the game board is full: 10 rows wait to start, at or over its mark of 10" >&2
+echo "agent-queue: no story row filed on game: the game board is full: 10 rows wait to start, at or over its mark of 10" >&2
 echo "agent-queue: x is not queued: its board row was refused by the backlog mark or the gate (the reason is above)" >&2
 exit 6'
   run reconcile_epics
   assert_success
-  assert_output --partial 'held the verify of 2 landed epic(s) (gm-5 gm-9): game's board is full: 10 rows wait to start, at or over its mark of 10'
+  assert_output --partial 'held the verify of 2 landed epic(s) (gm-5 gm-9): the game board is full: 10 rows wait to start, at or over its mark of 10'
   assert_equal "$(grep -c 'held the verify' <<<"$output")" 1
   refute_output --partial 'the reason is above'
   # NEGATIVE CONTROL: any other refusal still names its epic on its own line

@@ -457,7 +457,7 @@ load 'run'
   [ -f "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] && [ ! -s "$FLEET_DISPATCH_DIR/verdicts.jsonl" ] || fail "$(cat "$FLEET_DISPATCH_DIR/verdicts.jsonl")"
 }
 
-# 2026-11-11 (ar-1675): the judge's backlog mark led every gated pass's reason, so the Stopped line,
+# 2026-11-11 (ar-1675): the judge's daily cap led every gated pass's reason, so the Stopped line,
 # hub Home and the queue-starved red named the judge's budget instead of the account hold.
 @test "a pass a gate held: the gate is the reason and the Stopped line" {
   local d="$HOME/.local/state/agentctl/fleet-dispatch"
