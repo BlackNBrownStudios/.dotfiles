@@ -1220,6 +1220,16 @@ pub(crate) mod tests {
         for c in ["FREE", "RUNAWAY", "MEM FREE", "OTHER", "AGENTS"] {
             assert!(head.contains(c), "{c}: {head}");
         }
+        let names = [
+            "CI", "APPS", "DOCKER", "TRADER", "HAND", "SYSTEM", "USER", "MEDIA",
+        ];
+        let classes = names
+            .iter()
+            .filter(|c| head.split_whitespace().any(|w| w == **c));
+        assert!(
+            classes.count() < names.len(),
+            "a class drops before other: {head}"
+        );
         assert!(has(&narrow, "other 0% of busy"), "{narrow}");
         let space = &narrow[narrow.find("SPACE").unwrap()..narrow.find("MACHINES").unwrap()];
         assert!(space.lines().all(|l| crate::fit::len(l) <= 80), "{space}");
