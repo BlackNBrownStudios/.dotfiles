@@ -344,9 +344,9 @@ cmd_ledger() {
 
 # rules_enforcer <enforced_by> -> none (empty), review, ok, bad or dead: `<kind>:<path>[::<test name>]`
 # resolved against the disk: an absolute path or one under `~`, and the name as written in an `@test "<name>"` line,
-# or in a `.rs` file a `fn <name>(` line (a Rust test, ar-8052).
+# or in a `.rs` file a `fn <name>(` line (a Rust test, ar-8052; the bare fn name, matched as a whole word).
 rules_enforcer() {
-  local v="$1" path name="" mark
+  local v="$1" path name=""
   [ -n "$v" ] || { echo none; return; }
   [ "$v" != review ] || { echo review; return; }
   case "$v" in test:*|hook:*|ci:*) ;; *) echo bad; return ;; esac
@@ -355,9 +355,14 @@ rules_enforcer() {
   [ -n "$path" ] || { echo bad; return; }
   path="${path/#\~/$HOME}"
   [[ "$path" == /* ]] || { echo bad; return; }
-  mark="@test \"$name\""
-  [[ "$path" != *.rs ]] || mark="fn $name("
-  if [ -f "$path" ] && { [ -z "$name" ] || grep -qF -- "$mark" "$path"; }; then echo ok; else echo dead; fi
+  [ -f "$path" ] || { echo dead; return; }
+  [ -n "$name" ] || { echo ok; return; }
+  if [[ "$path" == *.rs ]]; then
+    [[ "$name" =~ ^[A-Za-z_][A-Za-z0-9_]*$ ]] && grep -qE -- "(^|[^A-Za-z0-9_])fn[[:space:]]+${name}[[:space:]]*[(<]" "$path"
+  else
+    grep -qF -- "@test \"$name\"" "$path"
+  fi
+  if [ $? = 0 ]; then echo ok; else echo dead; fi
 }
 
 # rules_source <path> <dir> -> REPLY: the file whose text is <path>'s rule text, empty when there is
