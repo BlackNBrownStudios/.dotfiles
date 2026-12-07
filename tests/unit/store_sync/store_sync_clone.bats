@@ -748,7 +748,7 @@ EOF
   assert [ -f "$SANDBOX/b/queue/done/2026-12-03/20261203-103536-x-2.md" ]
 }
 
-@test "agent-queue reads origin before a transition of the store's own items, never before a read (ar-3439)" {
+@test "agent-queue reads origin before a transition of the store's own items, never before a read it can answer (ar-3439)" {
   mkdir -p "$SANDBOX/bin"
   printf '#!/bin/sh\necho "$*" >> "%s"\n' "$SANDBOX/hook.log" > "$SANDBOX/bin/store-sync"
   chmod +x "$SANDBOX/bin/store-sync"
@@ -761,6 +761,9 @@ EOF
     assert_output 1
     : > "$SANDBOX/hook.log"
   done
+  # A show that finds the item here answers from this clone; only a miss reads origin (agent_queue_read_sync.bats, ar-8035).
+  mkdir -p "$HOME/.agent/queue/queued"
+  printf 'slug: some-item\nproject: dotfiles\nmode: oneshot\npriority: normal\nfrom: human\nagent: claude\nqueued: 2026-12-07T20:00:00Z\n---\ntask\n' > "$HOME/.agent/queue/queued/20261207-120000-some-item.md"
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" show some-item >/dev/null 2>&1 || true
   PATH="$SANDBOX/bin:$PATH" "$REPO_ROOT/.local/bin/agent-queue" move --help >/dev/null 2>&1 || true
   run grep -c fresh "$SANDBOX/hook.log"
