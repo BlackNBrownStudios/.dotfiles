@@ -537,7 +537,11 @@ impl Run {
 /// The ledger's runs: each run once, as its last line wrote it, none older than `KEEP_DAYS`,
 /// with the words a row draws. The second value counts lines that did not parse.
 pub fn parse(text: &str, now: i64) -> (Vec<Run>, usize) {
-    match parse_lines(text.lines().map(Ok::<_, std::convert::Infallible>), now) {
+    match parse_lines(
+        text.lines()
+            .map(|l| Ok::<_, std::convert::Infallible>(Some(l))),
+        now,
+    ) {
         Ok(got) => got,
         Err(never) => match never {},
     }
@@ -545,21 +549,24 @@ pub fn parse(text: &str, now: i64) -> (Vec<Run>, usize) {
 
 /// `parse` over the ledger file as it streams, so its text (54 MB on 2026-12-07) is never held
 /// whole: agent-web reads it on every Builds refresh (agent-web-bug-bash-1207). A line that is not
-/// UTF-8 fails the read, as reading the file whole does.
+/// UTF-8 is one bad line, so it never hides the runs written after it.
 pub fn read_ledger(p: &Path, now: i64) -> Result<(Vec<Run>, usize), String> {
     let at = |e: std::io::Error| format!("{}: {e}", p.display());
     let file = std::fs::File::open(p).map_err(at)?;
-    parse_lines(std::io::BufRead::lines(std::io::BufReader::new(file)), now).map_err(at)
+    parse_lines(crate::jsonl::lines(std::io::BufReader::new(file)), now).map_err(at)
 }
 
 fn parse_lines<S: AsRef<str>, E>(
-    lines: impl Iterator<Item = Result<S, E>>,
+    lines: impl Iterator<Item = Result<Option<S>, E>>,
     now: i64,
 ) -> Result<(Vec<Run>, usize), E> {
     let mut by_key: HashMap<RunKey, Run> = HashMap::new();
     let mut bad = 0;
     for line in lines {
-        let line = line?;
+        let Some(line) = line? else {
+            bad += 1;
+            continue;
+        };
         let line = line.as_ref();
         if line.trim().is_empty() {
             continue;

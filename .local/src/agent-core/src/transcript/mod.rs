@@ -2,6 +2,7 @@
 //! `list --json` adds, the open question, time use and the turn around an ask. Each rule is
 //! defined once here; every view reads it through this module.
 
+use std::collections::VecDeque;
 use std::path::Path;
 
 use serde_json::Value;
@@ -49,23 +50,20 @@ pub struct RowInfo {
     pub plan_slug: String,
 }
 
-/// The row read as the transcript streams, keeping only what its three rules read: the last turn
-/// of the last `TURNS_TAIL` lines, the last permission mode, and the lines `plan_line` keeps. A
+/// The row read in one pass as the transcript streams, keeping only what its three rules read:
+/// the last turn of the last `TURNS_TAIL` lines, the last permission mode, and the lines
+/// `plan_line` keeps. A
 /// live session's transcript runs to tens of MB and `agent::live` reads one per session side by
 /// side, so reading each whole held hundreds of MB at once and grew agent-web past 1 GB
 /// (agent-web-bug-bash-1207). The answer is the one the whole text gives (`row_info_of`).
 pub fn row_info(path: &Path) -> RowInfo {
-    let Some(total) = read::line_count(path) else {
-        return row_info_of("");
-    };
-    let tail_from = total.saturating_sub(read::TURNS_TAIL);
-    let (mut last_turn, mut mode, mut kept, mut prompt_open) = (None, None, String::new(), true);
-    let whole = read::each_line(path, |i, l| {
-        if i >= tail_from {
-            if let Some(v) = read::turn(l) {
-                last_turn = Some(v);
-            }
-        }
+    let (mut tail, mut mode, mut kept, mut prompt_open) = (
+        VecDeque::with_capacity(read::TURNS_TAIL),
+        None,
+        String::new(),
+        true,
+    );
+    let whole = read::each_line(path, |l| {
         if l.contains(PERMISSION_MODE) {
             mode = mode_of(l).or(mode.take());
         }
@@ -73,10 +71,20 @@ pub fn row_info(path: &Path) -> RowInfo {
             kept.push_str(l);
             kept.push('\n');
         }
+        // One pass: the last TURNS_TAIL lines ride in a ring, each new one reusing the oldest's buffer.
+        let mut slot = if tail.len() == read::TURNS_TAIL {
+            tail.pop_front().unwrap_or_default()
+        } else {
+            String::new()
+        };
+        slot.clear();
+        slot.push_str(l);
+        tail.push_back(slot);
     });
     if !whole {
         return row_info_of("");
     }
+    let last_turn = tail.iter().rev().find_map(|l| read::turn(l));
     RowInfo {
         summary: last_turn.map_or_else(|| NO_EVENTS.to_string(), |v| summarize(&v)),
         mode: Mode::of(mode.as_deref()),

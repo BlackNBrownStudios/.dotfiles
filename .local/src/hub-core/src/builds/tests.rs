@@ -203,10 +203,14 @@ fn the_streamed_ledger_reads_as_its_whole_text_does() {
     let keys = |rows: &[Run]| -> Vec<_> { rows.iter().map(|r| (r.id, r.state.clone())).collect() };
     assert_eq!(keys(&streamed), keys(&whole));
     assert_eq!(streamed.len(), 2, "a run's last line wins");
-    std::fs::write(&f, b"\xff\n").unwrap();
-    assert!(
-        read_ledger(&f, NOW).is_err(),
-        "not UTF-8 fails as a whole read does"
+    let mut bytes = text.clone().into_bytes();
+    bytes.splice(0..0, *b"\xff\n");
+    std::fs::write(&f, bytes).unwrap();
+    let (rows, bad) = read_ledger(&f, NOW).unwrap();
+    assert_eq!(
+        (keys(&rows), bad),
+        (keys(&whole), 2),
+        "a line that is not UTF-8 is one bad line, and the runs after it still read"
     );
     std::fs::remove_dir_all(&d).unwrap();
     assert!(read_ledger(&f, NOW).unwrap_err().contains("runs.jsonl"));

@@ -26,4 +26,4 @@ Each module's first `//!` line says what it reads and for which part; this map o
 | Infra: CI | `ci`, `builds`, `run_detail`, `run_page`, `pipelines`, `junit`, `cases`, `class_history`, `flake`, `flake_read`, `flake_watch`, `quarantine` |
 | Costs | `costs`, `burn`, `budget`, `fleet_cost`, `gateway`, `sections`, `spend_history`, `tokens`, `money`, `outbound` |
 | Schedules, Stack, Settings | `schedules`, `stack`, `settings`, `settings_page`, `settings_live`, `stage_switch`, `app_flags` |
-| Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `priority`, `plans`, `areas` |
+| Shared by every part | `layout`, `display`, `links`, `reading`, `table`, `count_line`, `text`, `vocab`, `priority`, `plans`, `areas`, `jsonl` |

@@ -34,7 +34,9 @@ pub fn cap_arenas() -> bool {
 /// The server's tokio runtime, built after `cap_arenas`, so none of its threads has made an arena
 /// of its own.
 pub fn runtime() -> std::io::Result<tokio::runtime::Runtime> {
-    cap_arenas();
+    if !cap_arenas() && cfg!(all(target_os = "linux", target_env = "gnu")) {
+        eprintln!("agent-web: glibc refused the malloc arena cap; freed memory may stay resident");
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()

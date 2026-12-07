@@ -83,9 +83,10 @@ outcomes_lines() {
 
 # outcomes_fold <keep> -> the jq that keeps the last line per session_id, cut to <keep>, in one object. The cut is
 # made in the stream, not in the reduce body: there the accumulator is held while it runs, so each set copied the
-# whole object (13 s against 1.3 s on 66k lines).
+# whole object (13 s against 1.3 s on 66k lines). Only a string session_id is a session, as outcomes_lines keeps:
+# a number would otherwise share its key with the same id as a string.
 outcomes_fold() {
-  printf 'reduce (inputs | select(.session_id) | [(.session_id | tostring), (%s)]) as [$k, $v] ({}; .[$k] = $v)' "$1"
+  printf 'reduce (inputs | select((.session_id | type) == "string") | [.session_id, (%s)]) as [$k, $v] ({}; .[$k] = $v)' "$1"
 }
 
 # outcomes_latest -> {session_id: the newest outcome row, slimmed}. prs keeps each PR's escape facts as

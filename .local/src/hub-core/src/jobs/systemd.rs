@@ -403,11 +403,12 @@ pub(super) fn timers(since: i64, at: i64) -> Got {
     let mut invs = HashMap::new();
     let args = journal_args(since, &units);
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
-    if units.is_empty() {
-        // No match on a unit would read every unit's records, and none of them is kept.
-    } else if let Err(e) = run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, &units)) {
-        errors.push(e);
-        invs.clear();
+    // With no unit to match, journalctl would read every unit's records and keep none.
+    if !units.is_empty() {
+        if let Err(e) = run_lines("journalctl", &args, |l| fold_journal(&mut invs, l, &units)) {
+            errors.push(e);
+            invs.clear();
+        }
     }
     let mut jobs = journal_jobs(invs);
     let patterns: Vec<&str> = units.iter().map(String::as_str).collect();
