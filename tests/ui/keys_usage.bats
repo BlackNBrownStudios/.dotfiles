@@ -121,7 +121,9 @@ press() { local n; n="$(lines)"; tmux -L "$OUT" send-keys -t o "$@"; wait_until 
   assert_line --regexp '^ +0 +never +tmux  Prefix ; +semi$'
   assert_line --regexp '^ +0 +never +tmux  tags: i '
   refute_output --partial 'Mouse'
-  refute_output --partial 'copy-mode'
+  # A copy-mode table row, by its key column: tmux 3.4 and 3.5a's unnoted Prefix > shows its menu
+  # command, which runs copy-mode -q.
+  refute_line --regexp '^ +[0-9]+ +[^ ]+ +tmux  copy-mode'
   [ "$(printf '%s\n' "$output" | tail -n 1 | grep -c 'Prefix Y')" -eq 1 ]
 }
 
