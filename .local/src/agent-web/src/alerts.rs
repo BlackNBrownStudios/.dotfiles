@@ -18,12 +18,18 @@ use hub_core::reds::{self, Reds};
 use hub_core::session_actions::System;
 use hub_core::table::{self, Paged, Summary, View};
 use serde::{Deserialize, Serialize};
+use std::time::Duration;
 use tokio::sync::broadcast;
 
 use crate::cache::{failed, off, EventCache};
 use crate::infra;
 
 const REDS_SECS: u64 = 120;
+/// A queue write lands every 17 s or so on the lease holder and `fleet-bench reds` took 16 s on
+/// average there (74 s at worst), so with no floor it ran back to back; at most once a minute, a
+/// fix filed shows inside a minute (agent-web-bug-bash-1207).
+// mechanism: a bound on how often a costly read reruns, no operator choice
+const REDS_EVERY: Duration = Duration::from_secs(60);
 /// A fix item filed, started or finished outdates the fixes and every owner.
 const KINDS: [&str; 1] = ["queue"];
 
@@ -65,7 +71,7 @@ pub struct Cache(EventCache<Result<Reds, String>, REDS_SECS>);
 
 impl Cache {
     pub fn new(events: broadcast::Receiver<String>) -> Self {
-        Cache(EventCache::new(events, &KINDS, "alerts"))
+        Cache(EventCache::new(events, &KINDS, "alerts").at_most_every(REDS_EVERY))
     }
 
     /// The read, or why it panicked. A failed fixes read is shown and not kept.

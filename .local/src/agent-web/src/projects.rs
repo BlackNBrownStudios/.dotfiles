@@ -6,7 +6,7 @@
 //! `/api/projects/{name}/page` is one project's page (`hub_core::page`: its flow, what needs the
 //! human, epics by system, next stage and shipped versions), for a card to read when it is
 //! opened, never for every card. Its chain is the Deliverables' kept read (`crate::epics`).
-//! A project's intake pause is set in Settings, Projects (`settings::set_project`), not here.
+//! A project's intake pause is set on Flow's intake panel (`settings::set_project`), not here.
 //! `POST /api/projects/prio {profile, name, prio, hours}` sets or clears a project's focus
 //! (`focus` or `normal`) through `projects::set_prio`, the one writer: a focus lasts `hours`
 //! (notes' default when absent).
@@ -29,6 +29,21 @@ use crate::{bad, ApiResult};
 /// The one kept `projects::gather`, which the tab and Home's Projects card both read: a minute,
 /// Home's cadence, answered stale and refreshed behind like every kept read.
 pub static GATHERED: ReadCache<Projects, 60> = ReadCache::new("projects");
+
+/// The kept gather, over the board feed Home keeps (`board::kept`), so it adds no `notes board`
+/// read of its own (1.3 s at load 30 on the lease holder, agent-web-bug-bash-1207).
+pub async fn kept() -> Result<std::sync::Arc<Projects>, String> {
+    GATHERED
+        .get((), async {
+            let feed = crate::board::kept().await.ok();
+            off(move || {
+                let feed = feed.as_deref().and_then(|f| f.as_ref().ok());
+                projects::gather_with(feed)
+            })
+            .await
+        })
+        .await
+}
 
 /// The cards the view keeps, in its order, with the controls that drew them. What no card
 /// claims and what failed are the whole tab's, so no view narrows them.
@@ -55,8 +70,7 @@ fn shown(p: &Projects, q: &TableQuery) -> Value {
 }
 
 pub async fn get(Query(q): Query<TableQuery>) -> ApiResult<Json<Value>> {
-    GATHERED
-        .get((), off(projects::gather))
+    kept()
         .await
         .map(|p| Json(shown(&p, &q)))
         .map_err(|e| bad(StatusCode::INTERNAL_SERVER_ERROR, e))

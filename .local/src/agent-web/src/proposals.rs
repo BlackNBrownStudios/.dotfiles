@@ -12,7 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::queue::act;
 use crate::{bad, ApiResult};
 
-/// The table view, the same keys the page keeps in its URL.
+/// The table views, the same keys the page keeps in its URL: Proposals' plain ones and the
+/// streams table's under the `t` prefix (`tq`, `ts`, `tsort`, `tdir`, `tpg`; home.js `STREAM_PRE`).
 #[derive(Deserialize, Default)]
 #[serde(default)]
 pub struct ViewQuery {
@@ -21,6 +22,11 @@ pub struct ViewQuery {
     sort: String,
     dir: String,
     pg: String,
+    tq: String,
+    ts: String,
+    tsort: String,
+    tdir: String,
+    tpg: String,
 }
 
 /// Home with `proposals` cut to the rows the view keeps, and the controls that drew them.
@@ -29,8 +35,10 @@ pub struct HomePage {
     #[serde(flatten)]
     home: Home,
     proposals_table: Summary,
-    /// Every open proposal one row per stream, whatever the view keeps (`proposals::by_stream`).
+    /// Every open proposal one row per stream, cut to the streams table's view and page
+    /// (`proposals::by_stream`), and the controls that drew them.
     streams: Vec<StreamRow>,
+    streams_table: Summary,
     /// Grafana's base for the flow strip's graph link, as `/api/flow` sends it.
     grafana: Option<String>,
 }
@@ -42,6 +50,7 @@ pub fn page(mut home: Home, q: &ViewQuery) -> HomePage {
         home,
         proposals_table: kept.proposals_table,
         streams: kept.streams,
+        streams_table: kept.streams_table,
         grafana: hub_core::infra::grafana(),
     }
 }
@@ -54,6 +63,7 @@ pub struct ProposalsPage {
     proposals_head: String,
     proposals_table: Summary,
     streams: Vec<StreamRow>,
+    streams_table: Summary,
 }
 
 /// One page of `SHOWN` rows: no other tab lists every proposal, so Home's glance pages them.
@@ -66,9 +76,19 @@ pub fn rows(open: &[Proposal], q: &ViewQuery) -> ProposalsPage {
         q.pg.parse().unwrap_or(1),
         SHOWN,
     );
+    let by_stream = proposals::by_stream(open);
+    let (mut shown, mut streams_table) =
+        View::new::<StreamRow>(&q.tq, &q.ts, &q.tsort, &q.tdir).summary(&by_stream);
+    table::page(
+        &mut shown,
+        &mut streams_table,
+        q.tpg.parse().unwrap_or(1),
+        SHOWN,
+    );
     ProposalsPage {
         proposals_head: hub_core::proposals::heading(open),
-        streams: proposals::by_stream(open),
+        streams: shown.into_iter().cloned().collect(),
+        streams_table,
         proposals: kept.into_iter().cloned().collect(),
         proposals_table,
     }
@@ -139,10 +159,16 @@ mod tests {
         let open = home().proposals;
         let v = serde_json::to_value(rows(&open, &q)).unwrap();
         let full = serde_json::to_value(page(home(), &q)).unwrap();
-        for k in ["proposals", "proposals_head", "proposals_table", "streams"] {
+        for k in [
+            "proposals",
+            "proposals_head",
+            "proposals_table",
+            "streams",
+            "streams_table",
+        ] {
             assert_eq!(v[k], full[k], "{k}");
         }
-        assert_eq!(v.as_object().unwrap().len(), 4);
+        assert_eq!(v.as_object().unwrap().len(), 5);
     }
 
     #[test]
@@ -181,5 +207,44 @@ mod tests {
             "one row per stream"
         );
         assert!(v["needs"].is_array());
+    }
+
+    #[test]
+    fn a_streams_query_keeps_the_matching_streams_and_counts_every_one() {
+        let row = |id: &str, stream: &str, project: &str| Proposal {
+            id: id.into(),
+            stream: stream.into(),
+            project: project.into(),
+            ..Proposal::default()
+        };
+        let open = [
+            row("a", "dream", "dotfiles"),
+            row("b", "ci-failures", "unity"),
+            row("c", "docs-cleanup", "dotfiles"),
+        ];
+        let q = ViewQuery {
+            tq: "project:dotfiles".into(),
+            ..ViewQuery::default()
+        };
+        let v = serde_json::to_value(rows(&open, &q)).unwrap();
+        let names: Vec<&str> = v["streams"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|r| r["stream"].as_str().unwrap())
+            .collect();
+        assert_eq!(names, ["dream", "docs-cleanup"]);
+        assert_eq!(v["streams_table"]["q"], "project:dotfiles");
+        assert_eq!(
+            (
+                v["streams_table"]["shown"].as_u64(),
+                v["streams_table"]["total"].as_u64()
+            ),
+            (Some(2), Some(3))
+        );
+        assert_eq!(
+            v["proposals_table"]["total"], 3,
+            "the proposals' own view is untouched"
+        );
     }
 }
