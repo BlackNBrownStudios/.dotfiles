@@ -500,11 +500,17 @@ watch_trips() {
   printf '%s\n' "$watches"
 }
 
+# came_back: over reds_json's rows, a "fixed" one the same red was queued again after reads "came back", whether or
+# not it is red at this moment (the loop that left fleet-bottleneck 9 "fixed" merges in 7 days, 2026-12-07).
+REDS_CAME_BACK_JQ='def came_back: . as $all | map(((.finished | ep) // 0) as $f | . as $i
+  | if .outcome == "fixed" and $f > 0 and any($all[]; .red == $i.red and ((.queued | ep) // 0) > $f)
+    then .outcome = "came back" else . end);'
+
 # reds_json <now> -> one JSON object a line per red queue item queued in the last REDS_DAYS, then
 # per merged cleanup item (cleanup: true, its outcome the hold: the reds line of the usage above): what
 # was red, its cause, when it was queued and finished, its PR and merge, and its outcome. A merged
 # fix is "fixed" only while nothing it was queued for is red now and no later item was queued for the same red
-# (the loop that left fleet-bottleneck 9 "fixed" merges in 7 days, 2026-12-07); either is "came back", red the whole time is "still red", red now with its row routed
+# (came_back); either is "came back", red the whole time is "still red", red now with its row routed
 # to alert is "alert route" (its owner item files the ask and fixes the rest, so a merge alone does not clear it), and
 # red now with its row routed to owned:<row>, or its watch held by a live quarantine taken after the
 # merge, is "owned" (its owner is that row or the quarantine's, so no merge of this item clears it).
@@ -561,11 +567,7 @@ reds_json() {
          elif .status == "cancelled" then "cancelled"
          elif .pr != null then "needs merge"
          elif .status == "ok" then "cleared"
-         else "no fix" end)}]
-    # a fix the same red was queued again after came back, whether or not it is red at this moment
-    | . as $all | map(((.finished | ep) // 0) as $f | . as $i
-        | if .outcome == "fixed" and $f > 0 and any($all[]; .red == $i.red and ((.queued | ep) // 0) > $f)
-          then .outcome = "came back" else . end) as $reds
+         else "no fix" end)}] | '"$REDS_CAME_BACK_JQ"' came_back as $reds
     # A fix in hand is due once it has taken as long as 9 in 10 of the window'"'"'s merged fixes did
     # (nearest rank), counted from when it was queued; fewer than $n merged fixes give no due time.
     | ([$reds[] | .fix_min // empty] | sort) as $m

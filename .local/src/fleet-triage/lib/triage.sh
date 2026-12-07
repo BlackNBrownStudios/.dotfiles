@@ -354,6 +354,28 @@ cause_slugs() {
   jq -r --arg c " cause:$2 " --arg trip "${3:-}" "$JQ_LIB$CAUSE_JQ"'cause_items | trip_tries | sort_by((.queued | ep) // 0) | map(.slug) | join(",")' <<<"$1"
 }
 
+# cause_loop <items> <cause> <key> <trip>: triage_promote's loop rule for one tripped red. Sets the caller's
+# backs to the closes it came back after when they make it a loop (cause_backs), else empty, and returns 0 to go
+# on (a loop with no owner yet queues its cause item), 1 to queue nothing: its owner is live, its family got one
+# this pass (the caller's owners), or its owner closed with the red back, which adds it to the caller's spent
+# with its loop ask (triage_spent_ask).
+cause_loop() {
+  local fam last ask
+  fam=$(family_prefix "$3")
+  backs=$(cause_backs "$1" "$2" "$4" "$fam")
+  [ "$(grep -c . <<<"$backs")" -ge "$TRIAGE_CAUSE_BACKS" ] || { backs=''; return 0; }
+  if last=$(loop_owner "$1" "$2" "$fam"); then
+    [ "$(cut -f2 <<<"$last")" = done ] && [[ $'\n'"$spent" != *$'\n'"$2"$'\t'* ]] || return 1
+    ask=$(triage_spent_ask "$2" "$3" "$(cut -f1 <<<"$backs" | paste -sd,)" "$1" '' \
+      "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" "$(grep -c . <<<"$backs")")
+    spent+="$2"$'\t'"$3"$'\t'"$ask"$'\n'
+    return 1
+  fi
+  # no owner yet: one for the family this pass, however many of its hosts fire
+  [ -z "$fam" ] || [[ "$owners" != *$'\n'"$fam"$'\n'* ]] || return 1
+  [ -z "$fam" ] || owners+="$fam"$'\n'
+}
+
 # cause_final <items> <cause> [trip] -> the newest of the tries cause_tries counts that is tagged `final` (triage
 # queues one once a cause's escalation did not hold), as `<slug> TAB <capability keys> TAB <what it found>`: the
 # keys are each `capability: <key>` its note or cancel reason names (capabilities.md's form for a human-only
@@ -393,10 +415,10 @@ cause_backs() {
     | .[] | [.slug, .fix, .finished] | @tsv' <<<"$1"
 }
 
-# cause_owner <items> <cause> [family prefix] -> the newest item of the cause's family tagged `cause` (the one
+# loop_owner <items> <cause> [family prefix] -> the newest item of the cause's family tagged `cause` (the one
 # item a looping red gets), as `<slug> TAB <state> TAB <what it found>`, the last its note or cancel reason on one
 # line; rc 1 when the family has none in <items>.
-cause_owner() {
+loop_owner() {
   jq -er --arg c " cause:$2 " --arg fam "${3:-}" "$JQ_LIB$FAMILY_JQ"'family_items | map(select(tagged("cause")))
     | sort_by((.queued | ep) // 0) | last // empty
     | [.slug, .state, ([.note, .cancel_why] | map(select(. != null and . != "")) | join(" ") | gsub("[\t\n\r]+"; " ") | .[0:600])]
@@ -449,7 +471,7 @@ triage_kind() { if key_watch "$1" >/dev/null; then echo ' watch'; elif [[ "$1" =
 # fleet-bottleneck 9 merged "fixes" and ConvergenceDrift 23 items in the 7 days to 2026-12-07 (the human:
 # "it triggers a loop of tasks and the reds never get fixed").
 triage_promote() {
-  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey fam
+  local board key raw route cause tags items citems used trip tries more kind n=0 capped=0 seen=' ' model backs restart err ask standing=' ' final last hkey
   $TRIAGE_HOLD_CMD >/dev/null 2>&1 || { echo 0; return 0; }
   items=$(triage_items) || { echo 0; return 0; }
   used=$(jq --arg d "$(date -u -d "@$(now)" +%F)" \
@@ -488,24 +510,7 @@ triage_promote() {
     backs=''
     # an alert or owned route's merges were beside its red (cause_tries), so none came back
     case "$route" in alert | owned:?*) ;; *)
-      if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then
-        fam=$(family_prefix "$key")
-        backs=$(cause_backs "$items" "$cause" "$trip" "$fam")
-        if [ "$(grep -c . <<<"$backs")" -lt "$TRIAGE_CAUSE_BACKS" ]; then backs=''
-        elif last=$(cause_owner "$items" "$cause" "$fam"); then
-          # a loop with an owner: a live one stands for the family, and one that closed with the red back spends it
-          [ "$(cut -f2 <<<"$last")" = done ] || continue
-          [[ $'\n'"$spent" != *$'\n'"$cause"$'\t'* ]] || continue
-          ask=$(triage_spent_ask "$cause" "$key" "$(cut -f1 <<<"$backs" | paste -sd,)" "$items" '' \
-            "$(cut -f1 <<<"$last")" "$(cut -f3 <<<"$last")" "$(grep -c . <<<"$backs")")
-          spent+="$cause"$'\t'"$key"$'\t'"$ask"$'\n'
-          continue
-        elif [ -n "$fam" ]; then
-          # no owner yet: one for the family this pass, however many of its hosts fire
-          [[ "$owners" != *$'\n'"$fam"$'\n'* ]] || continue
-          owners+="$fam"$'\n'
-        fi
-      fi ;;
+      if [ -n "$trip" ] && [ "$tries" -ge 0 ]; then cause_loop "$items" "$cause" "$key" "$trip" || continue; fi ;;
     esac
     final=''
     if [ "$tries" -gt "$TRIAGE_FIX_TRIES" ]; then
