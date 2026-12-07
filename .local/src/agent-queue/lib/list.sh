@@ -214,17 +214,20 @@ resume_takes() {
   done
 }
 
-# human-work <ask id> -- each active item the human asked for (human_work) that the ask, once answered,
-# could take off the queue past cancel_guard, one slug per line: one its resume command cancels (cancel,
-# move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
-# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard
-# reads. agent-ask makes such an ask an approval and the judge holds an older one, since only the human
-# drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled hc-820, a row the
-# human had requested). The tests are human_work's and cancel_guard's own, so the two cannot drift.
+# human-work <ask id> [--answer <answer>] -- each active item the human asked for (human_work) that the ask,
+# once answered, could take off the queue past cancel_guard, one slug per line: one its resume command cancels
+# (cancel, move --status cancelled), returns with --drop or returns with no board row (the chain a return takes
+# included), and one the ask names while it offers a cancel or drop option, the answer cancel_guard reads.
+# With --answer, the named ones count only when that answer says cancel or drop (AQ_CANCEL_WORD): keep,
+# park or return takes nothing off the queue, so agent-ask lets the judge give it. The resume's count on any
+# answer. Only the human drops their own work (ar-5962: the judge answered PVqj0D, whose resume cancelled
+# hc-820, a row the human had requested). The tests are human_work's and cancel_guard's own, so the two
+# cannot drift.
 cmd_human_work() {
-  local id="${1:-}" f verb slug flag g s FILES=()
+  local id="${1:-}" f verb slug flag g s named=1 FILES=()
   # gate: none
-  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || die "usage: agent-queue human-work <ask id>"
+  [[ "$id" =~ ^[A-Za-z0-9_-]+$ ]] || die "usage: agent-queue human-work <ask id> [--answer <answer>]"
+  if [ "${2:-}" = --answer ]; then grep -qiE "$AQ_CANCEL_WORD" <<<"${3:-}" || named=""; fi
   f="$(compgen -G "$AQ_ASKS/*/$id.md" | awk 'NR == 1')"
   [ -n "$f" ] || die "ask $id: no such ask"
   lock_read
@@ -238,7 +241,7 @@ cmd_human_work() {
       esac
     done < <(resume_takes "$(sed -n '/^resume: */{s///p;q;}' "$f")") |
       while IFS=$'\t' read -r s g; do human_work "$(fm_get "$g" from)" "$(fm_get "$g" tags)" && printf '%s\n' "$s"; done
-    ask_offers_cancel "$id" && list_files waiting review running queued
+    [ -n "$named" ] && ask_offers_cancel "$id" && list_files waiting review running queued
     if ((${#FILES[@]})); then
       # The header's slug, from and tags lines alone, in one pass, as ask-holds reads them. A tab is IFS
       # whitespace, so an empty from would hand the tags to read as from.

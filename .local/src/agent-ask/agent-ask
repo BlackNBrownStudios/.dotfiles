@@ -401,7 +401,7 @@ VERDICT_FIELDS='judge_rule judge_type judge_met judge_evidence judge_call judge_
 VERDICT_KEYS="$VERDICT_FIELDS judge judge_reason judged_at judge_human_said"
 
 # timed_out_reason [again]: the judge_reason of a call the guard ended, at post or (again) on the
-# pass that judged it once more (rejudge_timed_out), which tries only the first, matched up to the
+# pass that judged it once more (rejudge_missed), which tries only the first, matched up to the
 # guard's seconds so a changed AGENT_ASK_JUDGE_TIMEOUT still finds it.
 TIMED_OUT='the judge call timed out after '
 AGAIN=', at post and again on the next pass'

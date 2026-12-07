@@ -65,7 +65,7 @@ human_hold() {
   grep -qx 'status: pending' "$(ask_file "$output")"
 }
 
-@test "a judge budget stop leaves the ask not judged, with no stale verdict; any other exit is an error" {
+@test "a judge budget stop leaves the ask not judged, with no stale verdict, until assume-due judges it; any other exit is an error" {
   sandbox_runner_on ask-judge
   fake_judge "$(score ship_deploy "" "landing is standing authorization")"
   local id; id="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'open the PR?')"
@@ -85,6 +85,17 @@ human_hold() {
   assert_failure 1
   run "$AGENT_ASK" show "$id"
   assert_line 'judge: error'
+  # An ask posted into a budget stop is judged by assume-due's rejudge_missed, one a pass: 2cNU0i and
+  # YGMLab read not judged for 18h (2026-12-07). A judged one is not picked again.
+  printf '#!/usr/bin/env bash\nexit 75\n' > "$BATS_TEST_TMPDIR/judge"
+  local m; m="$("$AGENT_ASK" post --project demo --options 'yes=do it|no=leave it' --recommend yes 'merge the PR?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$m"; refute_line --regexp '^judge: '
+  fake_judge "$(score ship_deploy "" "landing is standing authorization")"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  run "$AGENT_ASK" show "$m"; assert_line --regexp '^judged_at: '; refute_line 'judge: error'
+  rm -f "$BATS_TEST_TMPDIR/judge.calls"
+  "$AGENT_ASK" assume-due 2>/dev/null
+  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
 }
 
 # validate-settings-page-p10-94b9ecf7: a refused call (agentctl-run's EX_OFF) dropped the verdict the ask had.
@@ -701,44 +712,50 @@ drop_items() {
   AGENT_CALLER_FAKE='{"kind":"dispatch"}' "$AGENT_ASK_QUEUE_CMD" add --project demo --from shepherd --slug chore "a shepherd chore" >/dev/null
 }
 
-@test "post: an ask that could take the human's work off the queue is an approval the judge never answers; other work is judged (ar-5962)" {
+@test "judge: an answer that could take the human's work off the queue is held for them; one that drops nothing is the judge's (ar-5962)" {
   drop_items
   sandbox_runner_on ask-judge
   export AGENT_ASK_DELAY_RULES=ship_deploy@repo=0
   fake_judge "$(score ship_deploy "" "the lending code is gone.")"
-  # The 67SUbf case: the resume cancels a #requested row.
+  # The 67SUbf case: the resume cancels a #requested row. The ask stays a question and the judge rules on it,
+  # but its drop is held for the human.
   run --separate-stderr drop_ask hc-820
   assert_success
   local id="$output"
-  assert_equal "$stderr" "agent-ask post: the ask could take hc-820 off the queue, work the human asked for, so it is an approval for the human"
+  assert_equal "$stderr" ""
   run "$AGENT_ASK" show "$id"
-  assert_line 'kind: approval'; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'
+  assert_line 'kind: question'; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'
+  assert_line --partial 'judge_reason: its answer drop could take hc-820 off the queue, work the human asked for'
   refute_line 'answered_by: judge'
+  assert [ -e "$BATS_TEST_TMPDIR/judge.calls" ]
   assert_equal "$("$AGENT_ASK" count demo)" 1
   # from: human and a return --drop: the same.
   id="$(drop_ask mine 'run: agent-queue return mine --why moot --drop' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'
-  # A drop option on an ask naming the item, with no resume, is the answer cancel_guard reads: the same.
+  run "$AGENT_ASK" show "$id"; assert_line 'kind: question'; assert_line 'status: pending'; assert_line 'judge: human'
+  # A drop option on an ask naming the item, with no resume, is the answer cancel_guard reads: drop is held.
   id="$(CLAUDE_CODE_SESSION_ID=sid-o "$AGENT_ASK" post --project demo --options 'drop=drop hc-820|keep=keep it' --recommend drop \
     --context 'hc-820 is a queue item' 'drop hc-820 as moot?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'status: pending'
-  assert [ ! -e "$BATS_TEST_TMPDIR/judge.calls" ]
-  # An agent answer is refused on it, as on any approval.
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'; assert_line 'judge_rule: gate'
+  # An agent's drop is refused on it; its keep drops nothing and goes through.
   run env AGENT_QUEUE_ITEM=ar-1 "$AGENT_ASK" answer "$id" drop
   assert_failure 1
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'
+  # The same ask recommending keep: the judge answers it (2cwwjk, Wx4WhQ: return and park waited on the human).
+  id="$(CLAUDE_CODE_SESSION_ID=sid-k "$AGENT_ASK" post --project demo --options 'drop=drop hc-820|keep=keep it' --recommend keep \
+    --context 'hc-820 is a queue item' 'keep hc-820 open?' 2>/dev/null)"
+  run "$AGENT_ASK" show "$id"; assert_line 'kind: question'; assert_line 'answered_by: judge'; assert_line 'answer: keep'
   # With no options it offers drop|keep, so the human's drop lets the session's cancel through cancel_guard.
   id="$(CLAUDE_CODE_SESSION_ID=sid-n "$AGENT_ASK" post --project demo --context 'hc-820 is a queue item' \
     --resume 'run: agent-queue cancel hc-820 --why moot --ask <id>' 'is hc-820 moot now?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'; assert_line 'options: drop|keep'
+  run "$AGENT_ASK" show "$id"; assert_line 'kind: question'; assert_line 'options: drop|keep'
   "$AGENT_ASK" answer "$id" drop
   run "$AGENT_ASK_QUEUE_CMD" cancel hc-820 --why moot --ask "$id"
   assert_success
-  # Negative control: the same ask for work the human did not ask for stays a question the judge answers.
+  # Negative control: the same ask for work the human did not ask for is answered drop by the judge.
   run --separate-stderr drop_ask chore
   assert_success
   run "$AGENT_ASK" show "$output"
   assert_line 'kind: question'; assert_line 'answered_by: judge'; assert_line 'answer: drop'
-  assert [ -e "$BATS_TEST_TMPDIR/judge.calls" ]
   # PVqj0D's a|b options: no answer of the human's could pass cancel_guard, so post refuses it and files nothing.
   local n; n="$(find "$HOME/.agent/asks" -name '*.md' | wc -l)"
   run --separate-stderr env CLAUDE_CODE_SESSION_ID=sid-ab "$AGENT_ASK" post --project demo --options 'a=drop it|b=keep it' \
@@ -746,11 +763,11 @@ drop_items() {
   assert_failure 2
   [[ "$stderr" == *"post it again with --options 'drop="* ]]
   assert_equal "$(find "$HOME/.agent/asks" -name '*.md' | wc -l)" "$n"
-  # A queue it cannot read holds an ask that runs agent-queue for the human; one that does not stays a question.
+  # A queue it cannot read holds any answer of an ask that runs agent-queue; one that does not is the judge's.
   id="$(AGENT_ASK_QUEUE_CMD=false drop_ask chore 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'kind: approval'
+  run "$AGENT_ASK" show "$id"; assert_line 'status: pending'; assert_line 'judge: human'
   id="$(AGENT_ASK_QUEUE_CMD=false CLAUDE_CODE_SESSION_ID=sid-q "$AGENT_ASK" post --project demo 'is the lint green?' 2>/dev/null)"
-  run "$AGENT_ASK" show "$id"; assert_line 'kind: question'
+  run "$AGENT_ASK" show "$id"; assert_line 'kind: question'; refute_line 'judge_rule: gate'
 }
 
 @test "assume-due and sweep hold for the human an older ask that could take their work off the queue (ar-5962)" {

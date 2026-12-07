@@ -155,6 +155,19 @@ relay_fixture() { # <kind> <text> <shown>
   relay_fixture answer "don't park them, wait for CI" "Ask $id: park or wait?"
   run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'park them' "$id" park
   assert_failure 1; assert_output --partial "whole message does not pick 'park'"
+  # One message answering several asks a line each is read by the lines naming this id: another
+  # line's option is not this ask's (2026-12-07: "2cwwjk return" sat in a list with "jP2iY3 drop").
+  local m; m="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait, again?')"
+  relay_fixture answer "zzz111 wait"$'\n'"$m park"$'\n'"yyy222 wait" "Ask $m: park or wait, again?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote "$m park" "$m" park
+  assert_success
+  run "$AGENT_ASK" show "$m"; assert_line 'answer: park'
+  # Negative control: the line naming the id picks wait, so park is refused.
+  m="$("$AGENT_ASK" post --project demo --options 'park=park them|wait=wait for CI' 'park or wait, once more?')"
+  relay_fixture answer "zzz111 park"$'\n'"$m wait" "Ask $m: park or wait, once more?"
+  run env CLAUDE_CODE_SESSION_ID=sid-r "$AGENT_ASK" answer --by human --quote 'zzz111 park' "$m" park
+  assert_failure 1
+  run "$AGENT_ASK" show "$m"; assert_line 'status: pending'
   # The option's meaning alone picks it, when its name is not in the words.
   local id2; id2="$("$AGENT_ASK" post --project demo --options 'keep=leave it as is|drop=remove it' 'keep or drop?')"
   relay_fixture answer 'Yes, leave it as is please' "Ask $id2: keep or drop?"

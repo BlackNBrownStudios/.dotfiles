@@ -118,9 +118,10 @@
 #   start <slug>   start a queued item's session now, through add's start guards (a low one, a desk wait or the dispatch hold keep it queued)
 #   ask-holds [<id>]   `<slug or row id><TAB><ask id><TAB><releasing options>` per active item, and per open board row gated
 #       #ask/<id>, held on an ask (that ask only, given one)
-#   human-work <ask id>   each active item the human asked for (from: human, or #requested) that the ask, once answered, could
-#       take off the queue: its resume cancels it or returns it with --drop or with no board row, or the ask names it and offers a
-#       cancel or drop option. agent-ask makes such an ask an approval, so only the human answers it (ar-5962)
+#   human-work <ask id> [--answer <a>]   each active item the human asked for (from: human, or #requested) that the ask, once
+#       answered (with <a>, given that answer), could take off the queue: its resume cancels it or returns it with --drop or with
+#       no board row, or the ask names it, offers a cancel or drop option and <a> is one. agent-ask holds such an answer for the
+#       human, so only the human drops their own work (ar-5962)
 #   reopen <slug> [--to running|waiting] [--why text] [--unland <owner>/<repo>#<N>]   a falsely-done item back to running (or waiting),
 #       its row started again. A failed close reopens as it is; an ok close only with --unland naming the PR it
 #       closed on that was not its work, which comes off pr:, merged: and closing_pr:, and its row reopens through

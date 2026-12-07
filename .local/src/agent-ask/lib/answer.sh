@@ -58,11 +58,13 @@ quote_picks() {
 # what is missing (stderr, rc 1). The quote passes human_words since the ask was posted, so a go typed
 # before the ask was shown counts; only an ask at the human floor also needs its id in that entry's
 # words or in what they were shown. The answer is one of the ask's options when it has any, and the
-# words do not contradict it: neither the quote nor the human's whole entry names another option
-# ("don't keep them, drop them" does not pick keep). Words that name no option ("yes, go off your
-# recs") are the human answering in the session, and the session reads which option they mean, because
-# an attended session answers from the conversation; RELAY_NOTE then says so for the answer note. Only
-# a pending ask, or one the judge or a hold answered, takes it.
+# words do not contradict it: neither the quote nor the human's entry names another option ("don't
+# keep them, drop them" does not pick keep). An entry that answers several asks a line each is read by
+# the lines naming this ask's id (2026-12-07: "jP2iY3 drop" on its own line refused "2cwwjk return").
+# Words that name no option ("yes, go off your recs") are the human answering in the session, and the
+# session reads which option they mean, because an attended session answers from the conversation;
+# RELAY_NOTE then says so for the answer note. Only a pending ask, or one the judge or a hold answered,
+# takes it.
 relay_proof() {
   local id="$1" quote="$2" answer="$3" f made hits why rc; RELAY_NOTE=""
   f="$(find_ask "$id")"; [ -n "$f" ] || { echo "no ask '$id'" >&2; return 1; }
@@ -91,11 +93,12 @@ relay_proof() {
       [ "$rc" = 0 ] && reading=""
       [ "$rc" = 1 ] || continue
       echo "the human's whole message does not pick '$picked': $why" >&2; return 1
-    done < <(jq -r '.text | gsub("\\s+"; " ")' <<<"$hits")
+    done < <(jq -r --arg id "$id" '.text | (split("\n") | map(select(ascii_downcase | contains($id | ascii_downcase)))) as $l
+      | (if ($l | length) > 0 then ($l | join(" ")) else . end) | gsub("\\s+"; " ")' <<<"$hits")
   fi
   # Only an ask at the human floor needs its id in what the human was shown or typed: an "okay, do it"
   # given before the session showed it is no yes to a decision the human reserved.
-  if human_floor "$(field "$f" question) $(field "$f" options)" "$f" >/dev/null; then
+  if human_floor "$(field "$f" question) $(field "$f" options)" "$f" "$answer" >/dev/null; then
     jq -e -s --arg id "$id" '
       def n: ascii_downcase | gsub("\\s+"; " ") | sub("^ "; "") | sub(" $"; "");
       any(.[]; ((.shown // "" | n) | contains($id | n)) or ((.text | n) | contains($id | n)))' <<<"$hits" >/dev/null 2>&1 ||
@@ -178,7 +181,7 @@ cmd_answer() {
   # holds, as the judge's does. What takes only the human's is agent_refused's.
   if [ "$by" = agent ]; then
     local mine
-    if mine="$(agent_refused "$f")"; then
+    if mine="$(agent_refused "$f" "$answer")"; then
       echo "agent-ask: $id needs the human ($mine); it stays pending for them (agent-ask recommend $id <option> sets your pick; if what it asks for is done already, agent-ask check $id '<command that exits 0 once it is>' answers it on that proof)" >&2
       return 1
     fi
@@ -208,10 +211,10 @@ cmd_answer() {
   echo "answered $id: $answer" >&2
 }
 
-# agent_refused <ask file>: why only the human may answer this ask, worded to follow "needs the
-# human (", or fail when an agent may: an approval, an ask the judge marked human-only or sent to
-# the human (`judge: human`, unless its rule is `grounded`: answerable, with no option to take),
-# and one at the human floor (human_floor: the judge's own reach). An agent answers the rest: an
+# agent_refused <ask file> [<answer>]: why only the human may give this ask that answer, worded to follow
+# "needs the human (", or fail when an agent may: an approval, an ask the judge marked human-only or sent
+# to the human (`judge: human`, unless its rule is `grounded`: answerable, with no option to take),
+# and one at the human floor (human_floor: the judge's own reach, or an answer that drops the human's work). An agent answers the rest: an
 # ask the judge would answer itself, or one not judged yet or whose call failed. The one list of
 # who may not answer: `answer` refuses by it and `return` reopens by it. Why (ar-5156): MVGdCe, a
 # look approval the judge sent to the human, was answered "merge" by an agent; the asking session
@@ -223,7 +226,7 @@ agent_refused() {
   elif [ "$(field "$f" judge_human_only)" = true ]; then echo "the judge marked it human-only"
   elif [ "$(field "$f" judge)" = human ] && [ "$(field "$f" judge_rule)" != grounded ]; then
     why="$(field "$f" judge_reason)"; echo "the judge sent it to the human${why:+: ${why%.}}"
-  elif why="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then echo "it ${why%$'\n'}"
+  elif why="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f" "${2:-}")"; then echo "it ${why%$'\n'}"
   else return 1; fi
 }
 
@@ -260,7 +263,7 @@ cmd_return() {
       [ -n "$all" ] || { echo "agent-ask: $id is not an agent's answer ($(field "$f" status), by $(field "$f" answered_by))" >&2; rc=1; }
       continue
     fi
-    if ! why="$(agent_refused "$f")"; then
+    if ! why="$(agent_refused "$f" "$(field "$f" answer)")"; then
       [ -n "$all" ] || { echo "agent-ask: $id takes an agent's answer, so it stays answered" >&2; rc=1; }
       continue
     fi

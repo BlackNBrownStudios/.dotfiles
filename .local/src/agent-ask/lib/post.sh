@@ -1,32 +1,28 @@
 # shellcheck shell=bash
-# agent-ask lib/post.sh: The post verb: form and term checks, human work approval, blockers that join one ask, an ask's check and its settle (`check`), and waiting for the answer.
+# agent-ask lib/post.sh: The post verb: form and term checks, the options an ask on the human's work offers, blockers that join one ask, an ask's check and its settle (`check`), and waiting for the answer.
 # Function definitions only; the entry point sources it (docs/architecture.md "Fleet code").
 
-# human_work_approval <file>: make a filed ask that could take the human's work off the queue an
-# approval. Its options must hold drop or cancel, the only answers cancel_guard takes: none, or the
-# approve|hold an approval or gate gets by default, become drop|keep (its recommend and notes kept in
-# place); other options refuse the post, since no answer of the human's could then be acted on. The
-# queue reads the ask by its id, so post runs this on the file, before any reader is told of it.
-human_work_approval() {
+# human_work_options <file>: a filed ask that could take the human's work off the queue must offer
+# drop or cancel, the only answers cancel_guard takes: none, or the approve|hold a gate gets by
+# default, become drop|keep (its recommend and notes kept in place); other options refuse the post,
+# since no answer of the human's could then be acted on. The ask keeps its kind: the judge may give
+# an answer that drops nothing, and a drop or cancel stays the human's (human_floor with the answer).
+# The queue reads the ask by its id, so post runs this on the file, before any reader is told of it.
+human_work_options() {
   local floor opts
   floor="$(human_cancel "$1")" || return 0
   opts="$(field "$1" options)"
-  if ! grep -qiE '(^|\|)(cancel|drop)(\||$)' <<<"$opts"; then
-    case "$opts" in
-      '' | 'approve|hold')
-        FM_LOCKED=1 fm_set "$1" options "drop|keep"
-        case "$(field "$1" recommend)" in approve) FM_LOCKED=1 fm_set "$1" recommend drop ;; hold) FM_LOCKED=1 fm_set "$1" recommend keep ;; esac ;;
-      *)
-        rm -f -- "$1"
-        # gate: aa-human-work
-        echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'" >&2
-        return 2 ;;
-    esac
-  fi
-  [ "$(field "$1" kind)" != approval ] || return 0
-  FM_LOCKED=1 fm_set "$1" kind approval
-  # gate: aa-human-work
-  echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, so it is an approval for the human" >&2
+  grep -qiE '(^|\|)(cancel|drop)(\||$)' <<<"$opts" && return 0
+  case "$opts" in
+    '' | 'approve|hold')
+      FM_LOCKED=1 fm_set "$1" options "drop|keep"
+      case "$(field "$1" recommend)" in approve) FM_LOCKED=1 fm_set "$1" recommend drop ;; hold) FM_LOCKED=1 fm_set "$1" recommend keep ;; esac ;;
+    *)
+      rm -f -- "$1"
+      # gate: aa-human-work
+      echo "agent-ask post: the ask could take $floor off the queue, work the human asked for, and agent-queue cancels or drops it only on a drop or cancel answer: post it again with --options 'drop=<what dropping does>|keep=<what keeping does>'" >&2
+      return 2 ;;
+  esac
 }
 
 # undefined_terms <context> <text...>: the session-jargon terms in the text that the context never
@@ -367,7 +363,7 @@ cmd_post() {
 
   post_write_ask "$file" "$id"
   [ -z "$blk" ] || exec {blk}>&-
-  human_work_approval "$file" || return; queue_changed
+  human_work_options "$file" || return; queue_changed
 
   local rc=0
   post_judge_step "$file" "$id" "$kind" "$blocker$audit_of$resume" "$wait" || rc=$?
@@ -541,7 +537,7 @@ check_answer() {
 # check_settle <file>: answer a pending ask as the judge (rule `check`) when its check passes on its
 # host, a parked one too, since what it waits on is done. The answer delivers to every waiting
 # session and releases the queue items held on the ask. Left to the human: an approval, an audit,
-# one the judge marked human-only, one whose answer could take the human's work off the queue
+# one the judge marked human-only, one whose check answer could take the human's work off the queue
 # (human_cancel), and one check_answer finds no answer for. The verdict replaces the judge's whole
 # cell, so an override of this answer counts against no type.
 check_settle() {
@@ -551,7 +547,7 @@ check_settle() {
   [ -n "$cmd" ] && [ -n "$host" ] || return 1
   [ "$(field "$f" kind)" != approval ] && [ -z "$(field "$f" audit_of)" ] && [ "$(field "$f" judge_human_only)" != true ] || return 1
   ans="$(check_answer "$f")" && check_passes "$host" "$cmd" || return 1
-  ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" >/dev/null || return 1
+  ! human_floor "$(field "$f" question) $(field "$f" options)" "$f" "$ans" >/dev/null || return 1
   # shellcheck disable=SC2086 # a word list
   drop_field "$f" $VERDICT_FIELDS
   judge_record "$f" "answer:$ans" check "its check passed on $host at $(date +%H:%M): $cmd" ""
@@ -574,7 +570,7 @@ cmd_check() {
     echo "agent-ask check: $id is an approval or an audit, the human's own review; a check settles a question or gate" >&2; return 2
   fi
   local floor
-  if floor="$(human_floor "$(field "$f" question) $(field "$f" options)" "$f")"; then
+  if floor="$(human_floor "$(field "$f" question) $(field "$f" options)")"; then
     echo "agent-ask check: $id ${floor%$'\n'}, so only the human answers it" >&2; return 2
   fi
   fm_set "$f" check "$cmd" host "$FLEET_HOST"

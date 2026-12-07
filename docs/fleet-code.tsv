@@ -380,7 +380,7 @@ agent-ask	named_option	.local/src/agent-ask/lib/core.sh
 agent-ask	close_ask	.local/src/agent-ask/lib/core.sh
 agent-ask	is_parked	.local/src/agent-ask/lib/core.sh
 agent-ask	usage	.local/src/agent-ask/lib/core.sh
-agent-ask	human_work_approval	.local/src/agent-ask/lib/post.sh
+agent-ask	human_work_options	.local/src/agent-ask/lib/post.sh
 agent-ask	undefined_terms	.local/src/agent-ask/lib/post.sh
 agent-ask	question_form_ok	.local/src/agent-ask/lib/post.sh
 agent-ask	resume_form_ok	.local/src/agent-ask/lib/post.sh
@@ -481,7 +481,7 @@ agent-ask	verdict_save	.local/src/agent-ask/lib/due.sh
 agent-ask	verdict_restore	.local/src/agent-ask/lib/due.sh
 agent-ask	timed_out_reason	.local/src/agent-ask/lib/due.sh
 agent-ask	rejudge	.local/src/agent-ask/lib/due.sh
-agent-ask	rejudge_timed_out	.local/src/agent-ask/lib/due.sh
+agent-ask	rejudge_missed	.local/src/agent-ask/lib/due.sh
 agent-ask	cmd_sweep	.local/src/agent-ask/lib/due.sh
 agent-ask	cmd_assume_due	.local/src/agent-ask/lib/due.sh
 agent-ask	judge_demote_check	.local/src/agent-ask/lib/due.sh

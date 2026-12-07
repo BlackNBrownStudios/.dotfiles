@@ -674,8 +674,8 @@ ask_names() {
 
 # cancel_guard <file> <ask> -> die when a session or script cancels work the human asked for (human_work)
 # without an answered ask that names the item: an answer about other work is not one about this. Any
-# --ask is checked so, since the item records it as the decision. The judge never answers such an ask:
-# agent-ask reads `human-work` and makes it an approval for the human (ar-5962). A judge answer stays
+# --ask is checked so, since the item records it as the decision. The judge never gives such an ask a
+# cancel or drop: agent-ask reads `human-work --answer` and holds that answer for the human (ar-5962). A judge answer stays
 # accepted (ar-4765), since an ask answered before that is a ruling already given; a session's or
 # shepherd's own answer is no ruling, so only the judge's or the human's counts. The human at
 # a terminal or the Queue tab's button is not held. 2026-11-12: two cleanups cancelled 220 from: human

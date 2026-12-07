@@ -165,22 +165,28 @@ rejudge() {
   printf '%s\n' "$said"
 }
 
-# rejudge_timed_out: judge once more a pending ask whose judge call post's guard ended. Nothing
-# else judged one again but a hand-run sweep, so it stayed the human's: 12 asks from 2026-11-05 to
-# 11-23, 6 of them ended before the model call began (ar-2553). A second timeout is not tried again.
-# One ask a pass: each call can take the guard plus its kill wait, inside fleet-state's
-# TimeoutStartSec, and the pass runs every minute.
-rejudge_timed_out() {
+# rejudge_missed: judge once more one pending ask a pass that has no verdict to stand on: one whose
+# judge call post's guard ended (a second timeout is not tried again), and one never judged, because its
+# call met the judge's budget or the judge was off at post. Nothing else judged one again but a hand-run
+# sweep, so it stayed the human's: 12 timed-out asks from 2026-11-05 to 11-23 (ar-2553), and 2cNU0i and
+# YGMLab read "not judged" for 18h (2026-12-07). One ask a pass: each call can take the guard plus its
+# kill wait, inside fleet-state's TimeoutStartSec, and the pass runs every minute.
+rejudge_missed() {
   local f why
-  # A switched-off judge keeps the error verdict, so the first such ask would be picked every pass.
+  # A switched-off judge keeps the verdict it has, so the first such ask would be picked every pass.
   ! ask_runner_off ask-judge || return 0
   while IFS= read -r f; do
+    is_parked "$f" && continue
     why="$(field "$f" judge_reason)"
-    [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]] && ! is_parked "$f" || continue
-    rejudge "$f" "$(timed_out_reason again)" >/dev/null
+    if [ -z "$(field "$f" judge)" ]; then why="$(timed_out_reason)"
+    elif [[ "$why" == "$TIMED_OUT"* && "$why" != *"$AGAIN" ]]; then why="$(timed_out_reason again)"
+    else continue; fi
+    rejudge "$f" "$why" >/dev/null
     return 0
-  done < <(ask_files --all | xargs -r -d '\n' grep -lx 'judge: error' 2>/dev/null |
-    ask_open_files)
+  done < <(ask_files --all | ask_open_files | xargs -r -d '\n' awk '
+    FNR == 1 { if (p != "" && !s) print p; p = FILENAME; s = 0 }
+    /^judge: / && $0 != "judge: error" { s = 1; nextfile }
+    END { if (p != "" && !s) print p }')
 }
 
 # cmd_sweep [project|--all]: judge every pending ask again and answer or arm the live ones (rejudge).
@@ -218,9 +224,9 @@ cmd_assume_due() {
       echo "agent-ask: ${ASK[id]} not assumed: its verdict moved inside the window, so it stays with the human" >&2
       continue
     fi
-    # An arm set before the ask could take the human's work off the queue (human_cancel) is theirs:
-    # the next judge pass holds it for them, so it never fires in between.
-    if floor="$(human_cancel "$f")"; then
+    # An arm whose answer could take the human's work off the queue (human_cancel) is theirs: the
+    # next judge pass holds it for them, so it never fires in between.
+    if floor="$(human_cancel "$f" "$ans")"; then
       drop_arm "$f"; queue_changed
       echo "agent-ask: ${ASK[id]} not assumed: it could take $floor off the queue, work the human asked for, so it stays with the human" >&2
       continue
@@ -232,7 +238,7 @@ cmd_assume_due() {
   cmd_expire
   standing_pass
   # Last, so a stalled call never holds expiry.
-  rejudge_timed_out
+  rejudge_missed
 }
 
 # judge_demote_check <file>: after an override on this live answer, take its cell (its type at

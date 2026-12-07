@@ -149,6 +149,9 @@ STUB
   run human_cancel "$f"
   assert_success; assert_output 'hc-820, hc-821'
   assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1'
+  # Given the answer, the queue is asked about that answer.
+  run human_cancel "$f" keep
+  assert_equal "$(tail -1 "$BATS_TEST_TMPDIR/aq.log")" 'human-work H1 --answer keep'
   holds_stub 0 ''
   run human_cancel "$f"
   assert_failure; assert_output ''

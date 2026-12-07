@@ -606,11 +606,12 @@ EOF
   [ -n "$(item queued p5)" ]
 }
 
-@test "human-work names the human's items an ask could take off the queue, and no other (ar-5962)" {
+@test "human-work names the human's items an ask or its answer could take off the queue, and no other (ar-5962)" {
   export AGENT_ASK_ROOT="$SANDBOX/asks"; mkdir -p "$AGENT_ASK_ROOT/game"
   # ask <id> <options> <resume> [<question>]
   ask() { printf 'id: %s\nstatus: pending\noptions: %s\nresume: %s\nquestion: %s\n' "$1" "$2" "$3" "${4:-}" > "$AGENT_ASK_ROOT/game/$1.md"; }
   hw() { run "$AQ" human-work "$1"; assert_success; assert_output "$2"; }
+  hwa() { run "$AQ" human-work "$1" --answer "$2"; assert_success; assert_output "$3"; }
   "$AQ" add --project game --slug mine "the human's own add" >/dev/null
   "$AQ" add --project game --from board:game:g2-9 --tags requested --slug asked "row the human asked for" >/dev/null
   "$AQ" add --project game --from shepherd --slug chore "chore" >/dev/null
@@ -639,6 +640,12 @@ EOF
   hw o1 asked
   ask o2 'a|b' '' 'drop asked?'
   hw o2 ''
+  # Given the answer, a named item counts only on a cancel or drop: keep, park or return drops nothing
+  # (2cwwjk, Wx4WhQ waited on the human). A resume's item counts on any answer.
+  hwa o1 keep ''
+  hwa o1 drop asked
+  hwa o1 'cancel it' asked
+  hwa r1 keep mine
   run "$AQ" human-work nope
   assert_failure; assert_output --partial "no such ask"
 }
